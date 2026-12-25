@@ -184,8 +184,3 @@ def entropy(out: Dict[str, torch.Tensor]) -> torch.Tensor:
 def squash(raw: torch.Tensor) -> torch.Tensor:
     """What is sent: each locomotion value in [-1, 1]."""
     return torch.tanh(raw)
-
-
-def unsquash(sent: torch.Tensor) -> torch.Tensor:
-    """The raw value whose squash is ``sent`` (a caregiver's action, to imitate)."""
-    return torch.atanh(sent.clamp(-0.995, 0.995))

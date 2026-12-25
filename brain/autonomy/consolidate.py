@@ -22,7 +22,6 @@ before the first unattended run, not after losing a checkpoint to its absence.
 
 from __future__ import annotations
 
-import copy
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 

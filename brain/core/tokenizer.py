@@ -93,15 +93,6 @@ class ByteTokenizer:
                 raw.append(value - 1)
         return raw.decode("utf-8", errors="replace")
 
-    # -- the fixed-width tensor interface the legacy data pipeline still calls --
-    def encode_fixed(self, text: str, max_tokens: Optional[int] = None) -> torch.Tensor:
-        limit = self.max_tokens if max_tokens is None else max_tokens
-        raw = text.encode("utf-8")[:limit]
-        tokens = torch.full((limit,), self.PAD, dtype=torch.long)
-        if raw:
-            tokens[: len(raw)] = torch.tensor([b + 1 for b in raw], dtype=torch.long)
-        return tokens
-
 
 # Special tokens the film pipeline relies on. <|vision|> marks positions whose
 # embeddings are replaced by projected frame features; the others delimit turns.

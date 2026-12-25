@@ -39,6 +39,16 @@ def sincos_2d_position(height: int, width: int, dim: int) -> torch.Tensor:
     )
 
 
+def integrates(cfg) -> bool:
+    """Whether vision learns to integrate a window's frames into its scene summary: only
+    in a brain that also hears, where audio-visual alignment trains it. Without hearing
+    the summary is the frames' scenes averaged — still what memory recalls of what it
+    saw — and no parameter sits there that nothing trains."""
+    from .. import modalities
+
+    return modalities.hears(cfg)
+
+
 class SlotAttention(nn.Module):
     """Unsupervised competitive grouping of patch tokens into persistent object candidates."""
 
@@ -150,13 +160,20 @@ class VisualCortex(nn.Module):
             nn.Linear(dim, dim), nn.GELU(), nn.Linear(dim, cfg.identity_dim)
         )
 
-        self.temporal_cls = nn.Parameter(torch.zeros(1, 1, dim))
-        self.temporal_position = nn.Parameter(
-            torch.randn(1, cfg.video_frames + 1, dim) * 0.02
-        )
-        # Also rotary=False: the learned temporal embedding below spans at most
-        # video_frames + 1 positions, which is short, bounded, and already learned.
-        self.temporal_encoder = build_encoder(cfg, cfg.temporal_encoder_layers, rotary=False)
+        # The window's scene summary (``latent``) is what audio-visual alignment pairs
+        # with what was heard (``senses.py``), and that is the only objective that
+        # trains it: a brain made without hearing integrates the frames with nothing
+        # learned (``integrates``), as it builds nothing else that only served an
+        # absent sense (``brain/modalities.py``).
+        self.integrates = integrates(cfg)
+        if self.integrates:
+            self.temporal_cls = nn.Parameter(torch.zeros(1, 1, dim))
+            self.temporal_position = nn.Parameter(
+                torch.randn(1, cfg.video_frames + 1, dim) * 0.02
+            )
+            # Also rotary=False: the learned temporal embedding below spans at most
+            # video_frames + 1 positions, which is short, bounded, and already learned.
+            self.temporal_encoder = build_encoder(cfg, cfg.temporal_encoder_layers, rotary=False)
 
     def _mask_patches(self, tokens: torch.Tensor) -> torch.Tensor:
         if not self.training or self.cfg.visual_mask_ratio <= 0.0:
@@ -239,10 +256,13 @@ class VisualCortex(nn.Module):
         attention = torch.stack(frame_attention, dim=1)
 
         scene_tokens = slots.mean(dim=2)
-        cls = self.temporal_cls.expand(batch, -1, -1)
-        temporal = torch.cat([cls, scene_tokens], dim=1)
-        temporal = temporal + self.temporal_position[:, : frames + 1]
-        latent = self.temporal_encoder(temporal)[:, 0]
+        if self.integrates:
+            cls = self.temporal_cls.expand(batch, -1, -1)
+            temporal = torch.cat([cls, scene_tokens], dim=1)
+            temporal = temporal + self.temporal_position[:, : frames + 1]
+            latent = self.temporal_encoder(temporal)[:, 0]
+        else:
+            latent = scene_tokens.mean(dim=1)
 
         result: Dict[str, torch.Tensor] = {
             "latent": latent,

@@ -51,7 +51,7 @@ import torch
 
 from . import wire
 from .corpus import media_samples
-from .encoders import build_encoder, key as spec_key, spec_parameters
+from .encoders import build_encoder, spec_parameters
 from .encoders import raw_only                                              # speaker
 from .runner import RegionError
 

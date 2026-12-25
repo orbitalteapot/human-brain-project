@@ -162,7 +162,10 @@ A grown workspace layer is appended with both output projections at zero, so it 
 exact identity: the brain computes precisely what it did before (tested to the bit).
 The layer only starts to matter as training moves those projections. Optimizer
 statistics are kept for every existing parameter, and the slow target copy grows with
-it. If the round that follows is not kept, the layer is taken out again.
+it. The night's text steps never pass through the workspace, so the round also reads
+its rows as moments, as the connect phase does: after every text step, a step on the
+same rows moves only the new layer. If the round is not kept, or held-out moments are
+no better with the layer than without it, the layer is taken out again.
 
 Growth is considered only when three tuning rounds in a row have learned less than
 0.01 nats. It never goes past 48 layers or the memory budget you set with

@@ -47,7 +47,6 @@ and it is a different thing from experience.
 
 from __future__ import annotations
 
-import json
 import math
 import random
 import time
@@ -56,9 +55,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
-import torch
 
-from ..selfhood.interoception import CHANNELS, InteroceptiveState
+from ..selfhood.interoception import InteroceptiveState
 from ..selfhood.metacognition import (
     adaptive_calibration_error,
     brier_score,

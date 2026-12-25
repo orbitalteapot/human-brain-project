@@ -39,6 +39,8 @@ from brain.training import LifespanTrainer
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIGS = ("text", "text,hearing", "text,hearing,vision")
+#: Every combination of the senses, sight without hearing included.
+EVERY = CONFIGS + ("text,vision",)
 
 
 def tiny(made: str = "text,hearing,vision", **changes) -> Config:
@@ -105,7 +107,7 @@ def test_the_sidecar_and_the_command_line_carry_the_modalities(tmp_path):
 
 
 # ------------------------------------------------------------- nothing absent is built
-@pytest.mark.parametrize("made", CONFIGS)
+@pytest.mark.parametrize("made", EVERY)
 def test_a_sense_that_is_off_is_not_built(made):
     cfg = tiny(made)
     brain = Brain(cfg)
@@ -121,6 +123,8 @@ def test_a_sense_that_is_off_is_not_built(made):
     assert any(n.startswith(vision_only) for n in names) == sees
     assert any(n.startswith(hearing_only) for n in names) == hears
     assert any(n.startswith("association.video_projector.") for n in names) == (sees and hears)
+    # Vision's temporal integration is trained by audio-visual alignment alone.
+    assert any(n.startswith("visual_cortex.temporal_") for n in names) == (sees and hears)
     assert any(n.startswith("self_system.affect.gain_head.") for n in names) == (sees or hears)
     # ... and no EMA copy of it.
     trainer = trainer_for(cfg)
@@ -155,7 +159,7 @@ def test_no_feature_host_spec_for_an_absent_sense():
 
 
 # ----------------------------------------------------- every parameter takes gradient
-@pytest.mark.parametrize("made", CONFIGS)
+@pytest.mark.parametrize("made", EVERY)
 def test_no_parameter_is_dead_in_any_configuration(made, video_file, text_dir, speech_dir):
     """The dead-parameter guarantee, in each configuration: every trainable parameter
     receives gradient from some corpus the brain is fed, and the media batches carry
@@ -210,6 +214,31 @@ def test_no_parameter_is_dead_with_borrowed_hearing_alone(video_file, text_dir, 
     assert not [n for n, ok in reached.items() if not ok]
     assert set(source.encoders) == {"hearing"}
     assert trainer.senses_record()["encoders"].keys() == {"hearing"}
+
+
+def test_no_parameter_is_dead_with_borrowed_sight_alone(video_file, text_dir, speech_dir):
+    """Borrowed sight without hearing: no temporal integration over the frames (nothing
+    trains it without audio-visual alignment), and every parameter learns."""
+    from brain.regions import frozen
+    from brain.regions.sources import LocalFeatures
+
+    cfg = tiny("text,vision", senses="pretrained", vision_encoder="stand-in:32",
+               hearing_encoder="stand-in:32", image_size=56, cerebellum_layers=1)
+    trainer = trainer_for(cfg, features=LocalFeatures(frozen.specs_for(cfg), "cpu"))
+    trainer.curriculum.experience_seconds = cfg.target_experience_seconds * 0.9
+    model = trainer.model
+    assert not model.visual_cortex.integrates
+    assert not any(n.startswith(("visual_cortex.integrate.", "visual_cortex.cls_in."))
+                   for n, _ in model.named_parameters())
+    reached = {name: False for name, _ in model.named_parameters()}
+    for _ in range(3):
+        for kind, loader in loaders_for(cfg, video_file, text_dir, speech_dir).items():
+            model.zero_grad(set_to_none=True)
+            trainer.step(kind, next(iter(loader)))
+            for name, parameter in model.named_parameters():
+                if parameter.grad is not None and float(parameter.grad.abs().sum()) > 0:
+                    reached[name] = True
+    assert not [n for n, ok in reached.items() if not ok]
 
 
 def test_a_brain_without_hearing_has_no_speech_step(text_dir):

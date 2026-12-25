@@ -68,6 +68,7 @@ from typing import Deque, Dict, List, Optional, Tuple
 from . import household_days
 from .api import TICK_SECONDS, Action, Body, Observation
 from .conversation import TURN_SECONDS, Conversations
+from .geometry import wrap as _wrap
 from .moods import Mood                                     # friendship: how they feel
 from .world import PERSON_FIELD_OF_VIEW, PERSON_VERTICAL_VIEW, MIN_LIGHT, TURN_RATE, WALK_SPEED, Agent
 
@@ -1829,10 +1830,6 @@ def _noise(kind: str, x: float, y: float):
 def _kind(world, thing_id: str) -> str:
     thing = world.things.get(thing_id)
     return thing.kind if thing else thing_id
-
-
-def _wrap(angle: float) -> float:
-    return (angle + math.pi) % (2 * math.pi) - math.pi
 
 
 def _words(text: str) -> List[str]:

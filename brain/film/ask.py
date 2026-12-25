@@ -27,12 +27,12 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import List, Optional, Sequence, Tuple
+from typing import List, Optional, Tuple
 
 import torch
 
 from .memory import FilmMemory, SceneRecord
-from .prompt import build_inputs, fit_scenes, token_budget
+from .prompt import build_inputs, fit_scenes
 
 ANSWER_INSTRUCTION = (
     "You are answering questions about a film you have watched. Use only the scene "

@@ -33,7 +33,7 @@ import dataclasses
 import functools
 import json
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, Iterable, List, Optional
 
 from ..regions import senses
 

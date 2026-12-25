@@ -14,7 +14,6 @@ what it can currently learn from, and asks about what it cannot resolve alone.
 
 from __future__ import annotations
 
-import time
 from dataclasses import dataclass
 from enum import Enum
 from typing import Callable, Dict, List, Optional

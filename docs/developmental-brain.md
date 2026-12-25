@@ -77,19 +77,19 @@ what language needs has nothing to do with pixels, and when something fails to l
 there is no way to tell which part failed.
 
 **1. Grow the organs.** Each capability trains alone, against its own corpus and its own
-metric. [`checkpoint.py`](brain/checkpoint.py) merges the results by copying every tensor
+metric. [`checkpoint.py`](../brain/checkpoint.py) merges the results by copying every tensor
 whose name and shape still match.
 
 | Trainer | Learns | Corpus | Gate |
 |---|---|---|---|
-| [`train_reading.py`](train_reading.py) | reading, writing | Gutenberg | bits/byte well below 8.0 |
-| [`train_vision.py`](train_vision.py) | seeing, objects | your video | slots separate; retrieval above chance |
-| [`train_hearing.py`](train_hearing.py) | hearing | LibriSpeech | WER < 30% |
+| [`train_reading.py`](../train_reading.py) | reading, writing | Gutenberg | bits/byte well below 8.0 |
+| [`train_vision.py`](../train_vision.py) | seeing, objects | your video | slots separate; retrieval above chance |
+| [`train_hearing.py`](../train_hearing.py) | hearing | LibriSpeech | WER < 30% |
 
 There is no fourth trainer. A `train_voice.py` would be training a motor output, and the
 being has none.
 
-**2. Live the lifecycle.** [`train.py`](train.py) loads all three and trains the workspace,
+**2. Live the lifecycle.** [`train.py`](../train.py) loads all three and trains the workspace,
 memory, and grounding jointly on a mixed corpus, over eighteen simulated years.
 
 Every weight is still trained from scratch by you. The sensory cortices simply develop
@@ -101,23 +101,23 @@ before the whole mind runs, which is roughly the order it happens in anyway.
 
 | Module | Brain region | Role |
 |---|---|---|
-| [`VisualCortex`](brain/regions/visual_cortex.py) | Occipital / ventral stream | RGB → features → object "slots" |
-| [`AuditoryCortex`](brain/regions/auditory_cortex.py) | Temporal lobe | Waveform → **mel frame sequence** → CTC, prosody |
-| [`LanguageCortex`](brain/regions/language_cortex.py) | Wernicke | Comprehension, as a **token sequence** |
-| [`LanguageProductionCortex`](brain/regions/language_production.py) | Broca | Writes text, byte by byte, with a KV cache — the only output there is |
-| [`Thalamus`](brain/regions/thalamus.py) | Thalamus | Relays interoceptive input |
-| [`Brainstem`](brain/regions/brainstem.py) | Brainstem | Homeostasis: drives + developmental age |
-| [`PrefrontalCortex`](brain/regions/prefrontal_cortex.py) | Prefrontal cortex | **Token workspace** — binds words to things |
-| [`Hippocampus`](brain/regions/hippocampus.py) | Hippocampus | Recurrent trace + episodic recall |
-| [`BasalGanglia`](brain/regions/basal_ganglia.py) | Basal ganglia | **Epistemic** action: attend / ask / read / replay / speak |
-| [`AffectCore`](brain/selfhood/affect.py) | Amygdala | Core affect from appraisal — and it changes what is attended to and remembered |
-| [`Metacognition`](brain/selfhood/metacognition.py) | — | How confident it is that its own answer is right |
-| [`InteroceptiveEncoder`](brain/selfhood/interoception.py) | Insula (loosely) | Its own state, as workspace tokens |
-| [`Hypothalamus`](brain/regions/hypothalamus.py) | Hypothalamus | Curiosity, boredom, sleep pressure |
-| [`Cerebellum`](brain/regions/cerebellum.py) | Cerebellum | World model; supplies surprise |
-| [`AssociationCortex`](brain/regions/association_cortex.py) | Association cortex | Word ↔ object binding |
-| [`InquiryCortex`](brain/regions/inquiry.py) | — | Turns uncertainty into a question |
-| [`NarrativeCortex`](brain/memory/narrative.py) | — | The slow timescale a plot lives on |
+| [`VisualCortex`](../brain/regions/visual_cortex.py) | Occipital / ventral stream | RGB → features → object "slots" |
+| [`AuditoryCortex`](../brain/regions/auditory_cortex.py) | Temporal lobe | Waveform → **mel frame sequence** → CTC, prosody |
+| [`LanguageCortex`](../brain/regions/language_cortex.py) | Wernicke | Comprehension, as a **token sequence** |
+| [`LanguageProductionCortex`](../brain/regions/language_production.py) | Broca | Writes text, byte by byte, with a KV cache — the only output there is |
+| [`Thalamus`](../brain/regions/thalamus.py) | Thalamus | Relays interoceptive input |
+| [`Brainstem`](../brain/regions/brainstem.py) | Brainstem | Homeostasis: drives + developmental age |
+| [`PrefrontalCortex`](../brain/regions/prefrontal_cortex.py) | Prefrontal cortex | **Token workspace** — binds words to things |
+| [`Hippocampus`](../brain/regions/hippocampus.py) | Hippocampus | Recurrent trace + episodic recall |
+| [`BasalGanglia`](../brain/regions/basal_ganglia.py) | Basal ganglia | **Epistemic** action: attend / ask / read / replay / speak |
+| [`AffectCore`](../brain/selfhood/affect.py) | Amygdala | Core affect from appraisal — and it changes what is attended to and remembered |
+| [`Metacognition`](../brain/selfhood/metacognition.py) | — | How confident it is that its own answer is right |
+| [`InteroceptiveEncoder`](../brain/selfhood/interoception.py) | Insula (loosely) | Its own state, as workspace tokens |
+| [`Hypothalamus`](../brain/regions/hypothalamus.py) | Hypothalamus | Curiosity, boredom, sleep pressure |
+| [`Cerebellum`](../brain/regions/cerebellum.py) | Cerebellum | World model; supplies surprise |
+| [`AssociationCortex`](../brain/regions/association_cortex.py) | Association cortex | Word ↔ object binding |
+| [`InquiryCortex`](../brain/regions/inquiry.py) | — | Turns uncertainty into a question |
+| [`NarrativeCortex`](../brain/memory/narrative.py) | — | The slow timescale a plot lives on |
 
 **There is no motor cortex, and nothing inherits its role.** With no body there are no
 limbs to drive, and a vocal cortex would not have been a way around that — the motor
@@ -173,7 +173,7 @@ Four connections make it an integrated system rather than fourteen things in a r
 
 | Connection | Why it matters |
 |---|---|
-| **Top-down modulation** ([`modulation.py`](brain/regions/modulation.py)) | Memory and narrative state produce per-channel gain and shift on the visual and auditory cortices. Without it the workspace only ever *reads* from perception and never writes back, so attention has no mechanism to exist. Zero-initialized, so it starts as the identity and must earn its influence. |
+| **Top-down modulation** ([`modulation.py`](../brain/regions/modulation.py)) | Memory and narrative state produce per-channel gain and shift on the visual and auditory cortices. Without it the workspace only ever *reads* from perception and never writes back, so attention has no mechanism to exist. Zero-initialized, so it starts as the identity and must earn its influence. |
 | **Writing attends the workspace** | Broca's area conditions on the workspace *tokens*, not one summary vector — the same bottleneck that made word-object binding impossible on the input side, avoided on the output side. |
 | **Narrative joins the workspace** | Where the being is in a longer arc is available to what it perceives and says next. |
 | **One surprise signal, two consumers** | The cerebellum's prediction error drives *both* curiosity and event segmentation, so the two can never disagree about what was surprising. |
@@ -209,7 +209,7 @@ survive a restart.
 |---|---|---|
 | Working | seconds | Workspace + attention |
 | Recurrent trace | ~16s | Hippocampal GRU, trained with truncated BPTT |
-| **Episodic** | hours–years | [`EpisodicStore`](brain/memory/episodic.py) — searchable, on disk |
+| **Episodic** | hours–years | [`EpisodicStore`](../brain/memory/episodic.py) — searchable, on disk |
 | Semantic | permanent | Cortical weights, via sleep consolidation |
 
 Episodes are written from **everything it experiences** — video, passages it reads,
@@ -218,13 +218,13 @@ predicted well does not take a slot.
 
 **Event boundaries fall out of machinery already present.** The cerebellum's prediction
 error is the same signal that drives curiosity; when it spikes, an episode closes and is
-written. A [`NarrativeCortex`](brain/memory/narrative.py) then runs over *events* rather
+written. A [`NarrativeCortex`](../brain/memory/narrative.py) then runs over *events* rather
 than windows, so its horizon is minutes — which is what following a plot requires.
 
 Episodes store **raw text beside the embeddings**, so memory is inspectable and it can
 quote you rather than merely behave as though it remembered.
 
-[`MindState`](brain/memory/state.py) persists separately from the weights and far more
+[`MindState`](../brain/memory/state.py) persists separately from the weights and far more
 often. Close the interface and reopen it tomorrow and the conversation continues.
 
 ### Recognizing people
@@ -234,9 +234,9 @@ building an **identity** across every time it has seen you.
 
 | Piece | What it does |
 |---|---|
-| **Identity head** ([`visual_cortex.py`](brain/regions/visual_cortex.py)) | Each object slot gets an embedding of *what it is*, separate from where it is or how it is lit. Slot attention has already separated you from the background, so changing rooms does not change the vector. |
-| **Invariance objective** ([`losses.py`](brain/losses.py)) | The same slot at two moments of a window is a free positive pair — different pose, light, part-occluded — and every other object in the batch is a negative. This is what makes the embedding survive appearance change rather than track it. |
-| **Entity store** ([`entities.py`](brain/memory/entities.py)) | Each identity keeps several *exemplars*, not an average. Averaging views of a face blurs exactly what separates one person from another; matching the nearest exemplar lets one identity cover front-on and profile. Every encounter adds a view, so recognition improves over time. |
+| **Identity head** ([`visual_cortex.py`](../brain/regions/visual_cortex.py)) | Each object slot gets an embedding of *what it is*, separate from where it is or how it is lit. Slot attention has already separated you from the background, so changing rooms does not change the vector. |
+| **Invariance objective** ([`losses.py`](../brain/losses.py)) | The same slot at two moments of a window is a free positive pair — different pose, light, part-occluded — and every other object in the batch is a negative. This is what makes the embedding survive appearance change rather than track it. |
+| **Entity store** ([`entities.py`](../brain/memory/entities.py)) | Each identity keeps several *exemplars*, not an average. Averaging views of a face blurs exactly what separates one person from another; matching the nearest exemplar lets one identity cover front-on and profile. Every encounter adds a view, so recognition improves over time. |
 | **Names** | `POST /api/name` binds a name to whoever is on camera. Tell it once, and afterwards it knows. |
 
 Measured on a controlled task where identity and nuisance occupy separate subspaces,
@@ -262,14 +262,14 @@ it something, reading from a folder you allow it, and asking about what it canno
 
 **Curiosity rewards learning progress, not prediction error.** An agent maximizing raw
 error is captured by noise — point a camera at wind-blown leaves and it stares forever.
-[`curiosity.py`](brain/curiosity.py) rewards the *derivative* instead, so noise (high
+[`curiosity.py`](../brain/curiosity.py) rewards the *derivative* instead, so noise (high
 error, flat) and mastered material (low error, flat) both score zero, and only the edge
 of comprehension pays out.
 
 **Sleep consolidates; a regression alarm protects.** Awake is near-pure inference writing
 episodes. Asleep replays them against the original corpora. Catastrophic forgetting is not
 solved, so four defences are layered — replay ratio, plasticity mask, anchor penalty, and
-a [`RegressionAlarm`](brain/eval/benchmark.py) that **rolls back automatically** if
+a [`RegressionAlarm`](../brain/eval/benchmark.py) that **rolls back automatically** if
 held-out metrics degrade. That last one is what makes running it overnight reasonable.
 
 ---
@@ -611,7 +611,7 @@ quantization is a different problem from training, and int8 training from scratc
 
 **Losses going down is not evidence.** Every degenerate solution here — a constant
 workspace, one slot owning the whole image, a contrastive loss satisfied by noise —
-produces clean-looking curves. That is why [`brain/eval/`](brain/eval/) exists and why
+produces clean-looking curves. That is why [`brain/eval/`](../brain/eval/) exists and why
 the collapse monitor ships from the first run rather than the last.
 
 ```bash
