@@ -167,6 +167,9 @@ PAUSE_TICKS = 5
 ETIQUETTE_METRES = 6.0
 #: How long (ticks) after a mode ends someone coming back is noticed coming in.
 RETURN_TICKS = 1500
+#: A room left with nobody awake in it has its lamp switched off this long (ticks) after:
+#: a step through the doorway and back does not flick it off and on.
+LAMP_OFF_TICKS = 15
 
 
 class Person:
@@ -217,6 +220,7 @@ class Person:
         self.mode_room: Optional[str] = None          # elsewhere: the session's room
         self.mode_since = 0
         self._was_zone: Optional[str] = None          # their zone after the last tick ("away")
+        self._left_rooms: Dict[str, int] = {}         # rooms just left: when to see to their lamps
         # Friendship (docs/friendship.md): how they feel, on its own random stream — their
         # face shows it (World._person_state), training reads it (World.moods).
         self.mood = Mood.of(seed=10_000 + seed)
@@ -588,9 +592,29 @@ class Person:
             if door is not None:
                 world._set_door(door, False)
                 door.locked = not present
-            hearth, _ = spots.spot("hearth")
-            if name in ("light_fire", "evening") and hearth is not None:
-                world.set_fire(True, hearth)
+        lit = self._fire_by_now(key)
+        hearth, _ = world.household_spots.spot("hearth")
+        if lit is not None and hearth is not None:
+            world.set_fire(lit, hearth)
+        if me.present:                             # the lamp of the dark room they are in, on
+            self._light_room(world.place.zone_at(me.x, me.y), quiet=True)
+
+    def _fire_by_now(self, key: Tuple[int, int]) -> Optional[bool]:
+        """Whether their routine has left the fire lit when the world starts in the middle of
+        their day: the last fire step of yesterday's parts and of today's up to the one running
+        now (``key``), or None if their days light none. So a world started at eleven on New
+        Year's Eve has the fire Marit lit that evening still burning, as one started at half
+        past seven on any evening has."""
+        day, index = key
+        lit = None
+        for d in (day - 1, day):
+            for i, (_, name) in enumerate(self.schedule_of(d)):
+                if d == day and i > index:
+                    break
+                for step in self.world.plans.get(name, (False, "", []))[2]:
+                    if step[0] == "fire":
+                        lit = bool(step[1])
+        return lit
 
     def _schedule(self) -> None:
         if self.scripted:
@@ -774,7 +798,46 @@ class Person:
         zone = world.place.zone_at(me.x, me.y) if me.present else "away"
         if self._was_zone is not None and zone != self._was_zone:
             self._moved(self._was_zone, zone)
+            self._left_rooms[self._was_zone] = world.tick + LAMP_OFF_TICKS
+        self._left_rooms.pop(zone, None)              # back in it: its lamp stays as it is
         self._was_zone = zone
+        for room in sorted(self._left_rooms):
+            if world.tick >= self._left_rooms[room]:
+                del self._left_rooms[room]
+                self._left_room(room)
+        self._light_room(zone)
+
+    # ------------------------------------------------------------- the lamps --
+    def _light_room(self, room: str, quiet: bool = False) -> None:
+        """Awake and up in a dark room, its lamp on: as they come in, or as the day goes. (They
+        reach the switch by the doorway on their way in; one already sitting there is taken
+        to get up to it without stopping what they do.) ``quiet``: already on when the world
+        starts."""
+        world, me = self.world, self.agent
+        if not me.present or me.asleep or me.posture == "lying":
+            return
+        light = world.light_of(room)
+        if light is None or light.lit or not world.dark(room):
+            return
+        zone_at = world.place.zone_at                 # in the room, not in its doorway
+        if all(zone_at(me.x + dx, me.y + dy) == room for dx, dy in ((0.3, 0), (-0.3, 0), (0, 0.3), (0, -0.3))):
+            world.set_light(light.id, True, None if quiet else me, quiet=quiet)
+
+    def _left_room(self, room: str) -> None:
+        """Out of a room with nobody awake left in it (``LAMP_OFF_TICKS`` after they left):
+        its lamp off behind them."""
+        world, me = self.world, self.agent
+        light = world.light_of(room)
+        if light is not None and light.lit and not world.awake_in(room, but=me):
+            world.set_light(light.id, False, me)
+
+    def _lights_out(self) -> None:
+        """Going to sleep: every lamp in a room with nobody else awake in it off, so the house
+        is dark for the night (the being's too, if it sleeps with its lamp on)."""
+        world, me = self.world, self.agent
+        for light in world.lights.values():
+            if light.lit and not world.awake_in(light.room, but=me):
+                world.set_light(light.id, False, me)
 
     # ------------------------------------------------------- household modes --
     def set_mode(self, mode: str, room: Optional[str] = None, immediate: bool = False) -> Dict[str, object]:
@@ -1426,6 +1489,7 @@ class Person:
             recent = max(self.conversing.values(), default=-10_000)
             if awake >= 150 and world.tick - recent >= 150:
                 self.state["awake"] = 0
+                self._lights_out()
                 return False, Action(verb="sleep")
             return False, Action()
         if world.tick < self.state.get("retry", 0):

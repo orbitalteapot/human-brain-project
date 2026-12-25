@@ -176,6 +176,8 @@ func state() -> Dictionary:
 	for fid in world.furniture:
 		if bool(world.furniture[fid].get("fire", false)):
 			lights[fid] = {"kind": "fire", "on": bool(world.furniture[fid].get("lit", false))}
+	for id in world.lights:                      # the rooms' lamps
+		lights[id] = {"kind": str(world.lights[id]["kind"]), "on": bool(world.lights[id]["lit"])}
 	var doors := {}
 	for d in world.doors:
 		doors[d] = {"open": bool(world.doors[d]["open"]), "locked": bool(world.doors[d]["locked"])}

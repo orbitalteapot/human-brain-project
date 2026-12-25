@@ -5,8 +5,8 @@ bands, closed doors, window glass, furniture boxes as solid blocks), with a floo
 ceiling (or sky) behind, and billboards for things and bodies on top, all through one
 depth buffer. Field of view: ``world.FIELD_OF_VIEW`` horizontally and vertically (a
 square image), looking along ``heading + gaze yaw``; gaze pitch shears the image
-up or down. Light is the world's light (sun through windows, the lamp, the fire), so a
-dark room is dark.
+up or down. Light is the world's light (sun through windows, the rooms' lamps, the bedside
+lamp, the fire), so a dark room is dark until someone switches its lamp on.
 
 **The mirror** is rendered by a second pass from the eye reflected in the mirror's
 plane, with each column's ray mirrored and starting where the real ray met the glass;
@@ -17,6 +17,9 @@ glass is therefore the same geometry the world's ``Seen(reflection=True)`` descr
 ``world/being.py``: fair skin, blond hair, blue eyes by the owner's choice; or the
 look-alike's copy of it) has its skin, a cap of its hair, and its eyes when it faces the
 eye, as the realistic world draws it; anyone else's head is plain skin, as it always was.
+A robot body (its body file's ``"look": "robot"``) is its white shell, over the crown and
+the back of the head too, with its black face plate towards whoever faces it, as the
+realistic world draws it (``humanoid.gd``).
 """
 
 from __future__ import annotations
@@ -26,12 +29,14 @@ from typing import List, Optional, Tuple
 
 import numpy as np
 
+from .being import ROBOT_FACE, ROBOT_SHELL
+from .being import robot as robot_body
 from .being import shown as shown_look
 from .place import DOOR_HEIGHT, WALL_HEIGHT
 
 SKIN = (0.86, 0.7, 0.56)                      # anyone without a look of their own
 CEILING = (0.93, 0.92, 0.88)
-SNOW = (0.92, 0.94, 0.97)          # snow lying in the garden (world/seasons.py); Godot's is the same
+SNOW = (0.96, 0.975, 1.0)          # snow lying in the garden (world/seasons.py); Godot's is the same
 SNOW_COVER_CM = 5.0                # it covers the ground at this depth, in patches below it
 GLASS = 0.01                     # how far the mirror's glass stands off its wall
 
@@ -87,6 +92,8 @@ class Eyes:
         self.zone_floor = np.array([z.floor for z in zones] + [(0.27, 0.42, 0.22)], dtype=np.float64)
         self.zone_indoor = np.array([z.indoor for z in zones] + [False])
         self.zone_daylight = np.array([z.daylight if z.indoor else 1.0 for z in zones] + [1.0])
+        names = [z.name for z in zones]
+        self.zone_room = np.array([names.index(n) for n in names] + [-1])   # a room drawn as several rects is one
 
     # ---------------------------------------------------------------- light --
     def _zone_index(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
@@ -97,17 +104,24 @@ class Eyes:
             index[inside] = k
         return index
 
-    def _sources(self) -> List[Tuple[float, float, float, int]]:
+    def _sources(self) -> List[Tuple[float, float, float, int, bool]]:
+        """(x, y, brightness, zone index, spills): what lights the house besides the sun. A
+        lamp or the fire spills 1.5 m round it into the next room; a room's lamp lights only
+        its own room (``World.light_at``)."""
         world = self.world
         out = []
         for thing in world.things.values():
             if thing.light > 0 and thing.lit:
                 x, y, _ = world.thing_position(thing)
-                out.append((x, y, thing.light, int(self._zone_index(np.array([x]), np.array([y]))[0])))
+                out.append((x, y, thing.light, int(self._zone_index(np.array([x]), np.array([y]))[0]), True))
         for furn in world.furniture.values():
             if furn.fire and furn.lit:
                 x, y = furn.center
-                out.append((x, y, 0.6, int(self._zone_index(np.array([x]), np.array([y]))[0])))
+                out.append((x, y, 0.6, int(self._zone_index(np.array([x]), np.array([y]))[0]), True))
+        names = [z.name for z in world.place.zones]
+        for light in getattr(world, "lights", {}).values():
+            if light.lit and light.room in names:
+                out.append((light.at[0], light.at[1], light.light, names.index(light.room), False))
         return out
 
     def _light(self, x: np.ndarray, y: np.ndarray, zone: Optional[np.ndarray] = None) -> np.ndarray:
@@ -115,9 +129,9 @@ class Eyes:
         if zone is None:
             zone = self._zone_index(x, y)
         level = np.where(self.zone_indoor[zone], self.zone_daylight[zone] * sun, 0.06 + 0.94 * sun)
-        for sx, sy, power, szone in self._lights:
+        for sx, sy, power, szone, spills in self._lights:
             d = np.hypot(x - sx, y - sy)
-            near = (zone == szone) | (d < 1.5)
+            near = ((zone == szone) | (d < 1.5)) if spills else (self.zone_room[zone] == szone)
             level = level + np.where(near, power * np.clip(1.0 - d / 5.0, 0.0, None), 0.0)
         return level
 
@@ -333,12 +347,17 @@ class Eyes:
             if furn.fire and furn.lit:
                 cx, cy = furn.center
                 items.append((cx, cy, furn.top, furn.top + 0.45, 0.45, (1.0, 0.55, 0.15), True, None))
+        for light in getattr(world, "lights", {}).values():      # a room's lamp: its shade, glowing when lit
+            color = (1.0, 0.95, 0.7) if light.lit else light.color
+            items.append((light.at[0], light.at[1], light.z - 0.12, light.z + 0.08, 0.4, color, light.lit, None))
         for agent in world.agents.values():
             if not agent.present or agent.id == skip:
                 continue
-            # Hair stands a little above the head (a body with a look: world/being.py).
-            top = agent.eye_z + (0.16 if shown_look(agent) is not None else 0.12)
-            items.append((agent.x, agent.y, agent._seat_z, top, 0.46, agent.color, False, agent))
+            # Hair (or a robot's shell) stands a little above the head (world/being.py).
+            capped = shown_look(agent) is not None or robot_body(agent)
+            top = agent.eye_z + (0.16 if capped else 0.12)
+            color = ROBOT_SHELL if robot_body(agent) else agent.color
+            items.append((agent.x, agent.y, agent._seat_z, top, 0.46, color, False, agent))
         for x, y, z0, z1, width, color, glow, agent in items:
             vx, vy = x - ex, y - ey
             angle = math.atan2(vy, vx)
@@ -396,22 +415,25 @@ class Eyes:
             head_r = 0.11 * f / perp
             head_row = horizon - f * (head_z - ez) / perp
             look = shown_look(agent)
+            shell = robot_body(agent)
             head = mask & ((((rr[:, None] + 0.5 - head_row) ** 2) + ((cs[None, :] + 0.5 - column) ** 2))
                            <= head_r ** 2)
-            image[r0:r1, c0:c1][head] = np.array(look.skin_color if look is not None else SKIN) * level
+            face = ROBOT_FACE if shell else look.skin_color if look is not None else SKIN
+            image[r0:r1, c0:c1][head] = np.array(face) * level
             depth[r0:r1, c0:c1][head] = perp - 0.01
             # The camera is real geometry even in the mirror pass (only the image is
             # flipped), so the face shows when the body faces this camera.
             facing = (agent.heading - math.atan2(ey - y, ex - x) + math.pi) % (2 * math.pi) - math.pi
-            if look is not None:
-                # Its hair: over the crown down to the forehead, the whole back of the head
-                # from behind.
+            if look is not None or shell:
+                # Its hair, or a robot's shell: over the crown down to the forehead, the whole
+                # back of the head from behind.
                 crown = head_row - 0.015 * f / perp
                 line = head_row - (0.07 if abs(facing) < math.pi / 2 else -0.06) * f / perp
                 hair = mask & ((((rr[:, None] + 0.5 - crown) ** 2) + ((cs[None, :] + 0.5 - column) ** 2))
                                <= (0.12 * f / perp) ** 2) & (rr[:, None] + 0.5 < line)
-                image[r0:r1, c0:c1][hair] = np.array(look.hair_color) * level
+                image[r0:r1, c0:c1][hair] = np.array(ROBOT_SHELL if shell else look.hair_color) * level
                 depth[r0:r1, c0:c1][hair] = perp - 0.012
+            if look is not None:
                 # Its eyes, at eye height, when it faces this camera and they are big enough
                 # to make out.
                 eye_r = 0.013 * f / perp

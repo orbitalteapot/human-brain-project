@@ -37,8 +37,11 @@ first day of the month after the warmest one, a day whose mean is below
 above freezing melts ``MELT_MM_PER_C`` mm of it a degree, and a millimetre of water is
 ``CM_PER_MM`` cm of settled snow. In Oslo it lies from early December to early April,
 deepest (about 35 cm) in early March. With weather on, a shower that begins
-below ``SNOW_BELOW_C`` is snow, and adds ``FRESH_CM_PER_HOUR`` while it falls; that
-lies until the day ends.
+below ``SNOW_BELOW_C`` is snow, and adds ``FRESH_CM_PER_HOUR`` while it falls. That fresh
+snow lies on, day after day, on top of the typical year's: at each day's end a day above
+freezing melts it as it melts the rest, and it settles (``SETTLE_PER_DAY``). It is counted
+from the season's start, shower by shower, so it is the same for the same seed and date
+whenever the world started.
 
 **The weather** of a world with a date is drawn from the date and the seed with the
 house variation's dice (``world/variation.py``), which Godot computes alike: three days in
@@ -65,6 +68,9 @@ MELT_MM_PER_C = 3.0
 CM_PER_MM = 0.2
 #: A snow shower's fresh snow, cm an hour while it falls.
 FRESH_CM_PER_HOUR = 1.0
+#: Fresh snow packs down as it lies: this share of its depth a day (new snow of about
+#: 100 kg/m³ settles towards the 300 of old snow over a week or two).
+SETTLE_PER_DAY = 0.1
 #: The light of day (``level_of``): nothing with the sun this far below the horizon, full
 #: day this far above (degrees).
 TWILIGHT_DEG = -10.0
@@ -258,12 +264,34 @@ def snow_shower(locale: Locale, seed: int, day: dt.date) -> bool:
     return start is not None and outdoor_c(locale, day, start) < SNOW_BELOW_C
 
 
+@lru_cache(maxsize=16)
+def _fresh_season(locale: Locale, seed: int, start: dt.date) -> List[float]:
+    """Fresh snow from the showers (cm) lying at the start of each day of a year from
+    ``start``: a day's snow shower adds its snow, then at the day's end a day above freezing
+    melts some (the typical year's degree-day melt, as settled snow) and the rest settles."""
+    lying, out = 0.0, []
+    day = start
+    for _ in range(367):
+        out.append(lying)
+        if snow_shower(locale, seed, day):
+            lying += FRESH_CM_PER_HOUR * SHOWER_HOURS
+        mean = day_mean_c(locale, day)
+        if mean > 0.0:
+            lying = max(lying - MELT_MM_PER_C * mean * CM_PER_MM, 0.0)
+        lying *= 1.0 - SETTLE_PER_DAY
+        day += dt.timedelta(days=1)
+    return out
+
+
 def fresh_cm(locale: Locale, seed: int, day: dt.date, hours: float) -> float:
-    """Snow the day's snow shower has left so far (cm); it lies until the day ends."""
-    start = shower(seed, day)
-    if start is None or hours < start or not snow_shower(locale, seed, day):
-        return 0.0
-    return FRESH_CM_PER_HOUR * min(hours - start, SHOWER_HOURS)
+    """Fresh snow from the showers lying now (cm): what the season's earlier snow showers have
+    left (melted on mild days, settled as it lay) and what today's has added so far."""
+    start = _season_start(locale, day)
+    lying = _fresh_season(locale, int(seed), start)[(day - start).days]
+    begins = shower(seed, day)
+    if begins is not None and hours >= begins and snow_shower(locale, seed, day):
+        lying += FRESH_CM_PER_HOUR * min(hours - begins, SHOWER_HOURS)
+    return lying
 
 
 # ------------------------------------------------------------------------ the flag

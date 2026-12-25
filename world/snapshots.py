@@ -48,7 +48,7 @@ milliradians (integers), the clock in whole seconds since midnight::
                      "bat" (a body with a battery: its charge, whole percent; docs/senses.md)}},
      "things": {id: {"kind", "x", "y", "z", "on", "by" (held by), "open", "lit", "full", "hidden", "color"}},
      "doors":  {id: {"open", "locked"}},  "mirrors": {id: {"covered"}},
-     "lights": {id: {"kind" (lamp|fire), "on"}},
+     "lights": {id: {"kind" (lamp|fire|ceiling lamp|standing lamp), "on"}},
      "media":  {id: {"kind" (screen|radio), "item", "title", "playing", "pos" (s)}}}
 
 Words are not in the snapshots: what was said is in the research record (``heard``,
@@ -181,6 +181,8 @@ def state_of(world, variation: Optional[str] = None) -> Dict[str, Any]:
     for furn in world.furniture.values():
         if furn.fire:
             lights[furn.id] = {"kind": "fire", "on": bool(furn.lit)}
+    for light in getattr(world, "lights", {}).values():         # the rooms' lamps
+        lights[light.id] = {"kind": light.kind, "on": bool(light.lit)}
     media: Dict[str, Any] = {}
     activities = getattr(world, "activities", None)
     for group, kind in (("screens", "screen"), ("radios", "radio")):

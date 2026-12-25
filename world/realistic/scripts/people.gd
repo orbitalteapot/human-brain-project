@@ -310,6 +310,7 @@ class Person:
 	var mode_room = ""                 # elsewhere: the session's room
 	var mode_since = 0
 	var _was_zone = ""                 # their zone after the last tick ("away" when out)
+	var _left_rooms: Dictionary = {}   # rooms just left: when to see to their lamps
 	var _returning_until = -1          # coming back after a mode: noticed coming in
 	var _resume_quietly = false        # a day resumed after a mode: without its lines
 	var _kept_out = false              # elsewhere moved them or skipped a step
@@ -702,10 +703,31 @@ class Person:
 			if spots.door_out != null:
 				world.set_door(str(spots.door_out), false)
 				world.doors[str(spots.door_out)]["locked"] = not bool(p.get("present", true))
-			var hearth = spots.spot("hearth")[0]
-			if (name_ == "light_fire" or name_ == "evening") and hearth != null:
-				world.set_fire(true, str(hearth))
+		var lit = _fire_by_now(current)
+		var hearth = world.household_spots.spot("hearth")[0]
+		if lit != null and hearth != null:
+			world.set_fire(bool(lit), str(hearth))
+		if me.present:                     # the lamp of the dark room they are in, on
+			_light_room(_zone_now(), true)
 		world._sync_body(me, true)
+
+	func _fire_by_now(key: Array):
+		# Whether their routine has left the fire lit when the world starts in the middle of their
+		# day: the last fire step of yesterday's parts and of today's up to the one running now,
+		# or null if their days light none (world/people.py's _fire_by_now). A world started at
+		# eleven on New Year's Eve has the fire Marit lit that evening still burning.
+		var d0: int = int(key[0])
+		var index: int = int(key[1])
+		var lit = null
+		for d in [d0 - 1, d0]:
+			var schedule: Array = schedule_of(d)
+			for i in schedule.size():
+				if d == d0 and i > index:
+					break
+				for step in world.plans.get(str(schedule[i][1]), {}).get("steps", []):
+					if str(step[0]) == "fire":
+						lit = bool(step[1])
+		return lit
 
 	func _schedule() -> void:
 		if scripted:
@@ -851,7 +873,43 @@ class Person:
 		var zone_now := _zone_now()
 		if _was_zone != "" and zone_now != _was_zone:
 			_moved(_was_zone, zone_now)
+			_left_rooms[_was_zone] = world.tick + C.LAMP_OFF_TICKS
+		_left_rooms.erase(zone_now)        # back in it: its lamp stays as it is
 		_was_zone = zone_now
+		var rooms: Array = _left_rooms.keys()
+		rooms.sort()
+		for room in rooms:
+			if world.tick >= int(_left_rooms[room]):
+				_left_rooms.erase(room)
+				_left_room(str(room))
+		_light_room(zone_now)
+
+	# -------------------------------------------------------------------- the lamps --
+	# As world/people.py: a dark room's lamp on as they come in or as the day goes, off behind
+	# them (C.LAMP_OFF_TICKS after) when they leave nobody awake in it, and every such lamp off
+	# as they go to sleep.
+	func _light_room(room: String, quiet: bool = false) -> void:
+		var me = agent
+		if not me.present or me.asleep or me.posture == "lying":
+			return
+		var light = world.light_of(room)
+		if light.is_empty() or bool(light["lit"]) or not world.dark(room):
+			return
+		for off in [Vector2(0.3, 0.0), Vector2(-0.3, 0.0), Vector2(0.0, 0.3), Vector2(0.0, -0.3)]:
+			if world.layout.zone_at(Vector2(me.x, me.y) + off) != room:
+				return                     # in its doorway, not in the room
+		world.set_light(str(light["id"]), true, null if quiet else me, quiet)
+
+	func _left_room(room: String) -> void:
+		var light = world.light_of(room)
+		if not light.is_empty() and bool(light["lit"]) and not world.awake_in(room, agent):
+			world.set_light(str(light["id"]), false, agent)
+
+	func _lights_out() -> void:
+		for id in world.lights:
+			var light: Dictionary = world.lights[id]
+			if bool(light["lit"]) and not world.awake_in(str(light["room"]), agent):
+				world.set_light(str(id), false, agent)
 
 	# --------------------------------------------------------- household modes --
 	func set_mode(new_mode: String, room: String = "", immediate: bool = false) -> Dictionary:
@@ -1697,6 +1755,7 @@ class Person:
 				recent = maxi(recent, int(t))
 			if awake >= 150 and world.tick - recent >= 150:
 				state["awake"] = 0
+				_lights_out()
 				return [false, {"verb": "sleep"}]
 			return [false, {}]
 		if world.tick < int(state.get("retry", 0)):

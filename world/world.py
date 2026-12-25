@@ -38,7 +38,7 @@ from .being import shown as shown_look
 from .bodies import BodySpec, load_body, object_info
 from .body import FACE_PLACES, Mark, Needs
 from .geometry import Blockers, Occluders, point_rect_distance, point_segment_distance, reflect_heading, wrap
-from .place import DOOR_HEIGHT, Door, Furniture, Mirror, Place, ThingSpec, default_place
+from .place import DOOR_HEIGHT, SWITCH_HEIGHT, Door, Furniture, Light, Mirror, Place, ThingSpec, default_place
 
 # --- the senses -------------------------------------------------------------------
 FIELD_OF_VIEW = math.radians(90.0)          # a being's eyes: horizontal = vertical (square view)
@@ -46,6 +46,8 @@ PERSON_FIELD_OF_VIEW = math.radians(180.0)  # what people notice, for their beli
 PERSON_VERTICAL_VIEW = math.radians(140.0)
 MAX_SIGHT = 25.0                            # metres
 MIN_LIGHT = 0.05                            # below this a thing is not seen (unless it glows)
+LIGHT_REACH = 5.0                           # a lamp's or the fire's light is gone this far away (m)
+DARK_ROOM = 0.25                            # a room whose daylight is below this is dark: people light its lamp
 MARK_SIGHT = 3.0                            # a mark on skin is made out within this (path) length
 LABEL_SIGHT = 2.5                           # a label can be read within this
 TITLE_SIGHT = 1.5
@@ -318,7 +320,8 @@ class World(WorldClient):
         self._sim_first_date = (dt.date.fromisoformat(date) if isinstance(date, str) else date) \
             if clock == "sim" else None
         self.tick = 0
-        self.place = place or default_place()
+        # Its own copy of the house: worlds built from one Place do not share its doors.
+        self.place = place.own() if place is not None else default_place()
         self.eyes = eyes
         self.view_size = view_size
         self.reveal_reflections = reveal_reflections
@@ -329,6 +332,7 @@ class World(WorldClient):
         self.furniture: Dict[str, Furniture] = {f.id: f for f in self.place.furniture}
         self.doors: Dict[str, Door] = {d.id: d for d in self.place.doors}
         self.mirrors: Dict[str, Mirror] = {m.id: m for m in self.place.mirrors}
+        self.lights: Dict[str, Light] = {light.id: light for light in self.place.lights}   # each room's lamp
         self.windows = {w.id: w for w in self.place.walls if w.kind == "window"}
         self.things: Dict[str, Thing] = {}
         for spec in self.place.things:
@@ -515,8 +519,9 @@ class World(WorldClient):
         return seasons.outdoor_c(self.locale, self.date, self.clock)
 
     def snow_cm(self) -> float:
-        """Snow lying in the garden now (cm): a typical year's there, and what today's snow
-        shower has left; none in a world without a date."""
+        """Snow lying in the garden now (cm): a typical year's there, and what the snow
+        showers have left (with weather: they lie for days, melt when it is mild and settle);
+        none in a world without a date."""
         if self.date is None:
             return 0.0
         lying = seasons.snow_cm(self.locale, self.date)
@@ -875,7 +880,7 @@ class World(WorldClient):
 
     # -------------------------------------------------------------- resolution --
     def resolve(self, agent: Agent, target: Optional[str]):
-        """(kind, object) for an id: thing, furniture, door, window, mirror, agent, self."""
+        """(kind, object) for an id: thing, furniture, door, window, mirror, light, agent, self."""
         if target is None:
             return None, None
         if target == "self" or target.startswith("self:") or target in (agent.id, agent.name):
@@ -893,6 +898,8 @@ class World(WorldClient):
             return "window", self.windows[target]
         if target in self.mirrors:
             return "mirror", self.mirrors[target]
+        if target in self.lights:
+            return "light", self.lights[target]
         if target in self.agents and self.agents[target].present:
             return "agent", self.agents[target]
         if target in self.names and self.agents[self.names[target]].present:
@@ -932,6 +939,9 @@ class World(WorldClient):
         elif kind == "agent":
             distance = max(0.0, math.hypot(obj.x - agent.x, obj.y - agent.y) - obj.radius)
             x, y = obj.x, obj.y
+        elif kind == "light":                         # a room's lamp: its switch on the wall
+            x, y = obj.switch
+            distance = math.hypot(x - agent.x, y - agent.y)
         else:
             return 0.0, 0.0
         if distance < 1e-6:
@@ -1565,6 +1575,10 @@ class World(WorldClient):
             return
         if self.activities is not None and self.activities.touch(agent, kind, obj):
             return                                   # API 2: the television, the radio, the stove
+        if kind == "light":                          # a room's lamp, at its switch
+            self.set_light(obj.id, not obj.lit)
+            self._event(agent, f"the {obj.kind} turned {'on' if obj.lit else 'off'}")
+            return
         if kind == "thing" and obj.light > 0:
             obj.lit = not obj.lit
             self._event(agent, f"the {obj.kind} turned {'on' if obj.lit else 'off'}")
@@ -1737,6 +1751,46 @@ class World(WorldClient):
         if hearth in self.furniture:                     # a home without a hearth has no fire
             self.furniture[hearth].lit = lit
 
+    # ------------------------------------------------------------ the lamps --
+    def set_light(self, light_id: str, lit: bool, by: Optional[Agent] = None, quiet: bool = False) -> None:
+        """Switch a room's lamp on or off: a click at its switch (``quiet``: none, as when a
+        world starts with it already on). ``by``: who switched it (a person on their way; the
+        being's own ``touch`` comes here too), logged as their touch of it."""
+        light = self.lights[light_id]
+        if light.lit == lit:
+            return
+        light.lit = lit
+        if not quiet:
+            self._noises.append(Noise("click", light.switch[0], light.switch[1], 0.1, ""))
+        if by is not None:
+            self.log.append((self.tick, by.id, "touch", light_id,
+                             f"the {light.kind} turned {'on' if lit else 'off'}"))
+
+    def light_of(self, room: str) -> Optional[Light]:
+        """The room's own lamp, if it has one."""
+        return next((light for light in self.lights.values() if light.room == room), None)
+
+    def dark(self, room: str) -> bool:
+        """Whether a room is too dark to be in without its lamp: its daylight below
+        ``DARK_ROOM`` (the garden is never a room with a lamp)."""
+        zone = self.place.zone(room)
+        return zone is not None and zone.indoor and zone.daylight * self.sun() < DARK_ROOM
+
+    def awake_in(self, room: str, but: Optional[Agent] = None) -> bool:
+        """Whether anyone awake is in a room (anyone but ``but``): a being, a visitor, a person."""
+        return any(a.present and not a.asleep and a is not but and self.place.zone_at(a.x, a.y) == room
+                   for a in self.agents.values())
+
+    def light_dark_rooms(self) -> List[str]:
+        """Every dark room's lamp on, as the house is lit with people at home (the research
+        scenarios: what they stage is seen on a winter afternoon as on a summer one)."""
+        lit = []
+        for light in self.lights.values():
+            if not light.lit and self.dark(light.room):
+                self.set_light(light.id, True)
+                lit.append(light.id)
+        return lit
+
     def restock(self) -> List[str]:
         """Put back any food that was eaten (someone brought more)."""
         made = []
@@ -1811,7 +1865,11 @@ class World(WorldClient):
                 tx, ty, tz = self.thing_position(thing)
                 distance = math.hypot(tx - x, ty - y)
                 if self.place.zone_at(tx, ty) == zone_name or distance < 1.5:
-                    level += thing.light * max(0.0, 1.0 - distance / 5.0)
+                    level += thing.light * max(0.0, 1.0 - distance / LIGHT_REACH)
+        for light in self.lights.values():          # a room's lamp lights its own room
+            if light.lit and light.room == zone_name:
+                distance = math.hypot(light.at[0] - x, light.at[1] - y)
+                level += light.light * max(0.0, 1.0 - distance / LIGHT_REACH)
         for furn in self.furniture.values():
             if furn.fire and furn.lit:
                 cx, cy = furn.center
@@ -1882,6 +1940,12 @@ class World(WorldClient):
                                 size=mirror.z1 - mirror.z0, color=(0.8, 0.85, 0.9),
                                 state={"covered": mirror.covered}, ignore=(-1, -1), glow=False, agent=None,
                                 flat=mirror))
+        for light in self.lights.values():          # a room's lamp, and its switch by the way in
+            targets.append(dict(id=light.id, kind=light.kind, obj=light,
+                                points=[(light.at[0], light.at[1], light.z),
+                                        (light.switch[0], light.switch[1], SWITCH_HEIGHT)],
+                                size=0.4, color=light.color, state={"lit": light.lit}, ignore=(-1, -1),
+                                glow=light.lit, agent=None))
         for other in self.agents.values():
             if not other.present:
                 continue
@@ -2204,6 +2268,7 @@ class World(WorldClient):
             "doors": [{"id": d.id, "open": d.open, "locked": d.locked} for d in self.doors.values()],
             "mirrors": [{"id": m.id, "covered": m.covered} for m in self.mirrors.values()],
             "fire": any(f.lit for f in self.furniture.values() if f.fire),
+            "lights": {light.id: light.lit for light in self.lights.values()},
             "opened": {f.id: f.open for f in self.furniture.values() if f.opens},
             "speech": [{"tick": t, "speaker": s, "text": x} for t, s, x in list(self.transcript)[-30:]],
             "activities": self.activities.snapshot() if self.activities is not None else None,

@@ -399,6 +399,8 @@ func _apply(t: float, jumped: bool) -> void:
 		var light: Dictionary = state["lights"][id]
 		if str(light.get("kind", "")) == "fire" and builder.fires.has(id):
 			builder.set_fire(id, bool(light.get("on", false)))
+		elif builder.lamps.has(id):                 # a room's lamp
+			builder.set_light(id, bool(light.get("on", false)))
 	var seen := {}
 	for id in state.get("bodies", {}):
 		var a: Dictionary = state["bodies"][id]

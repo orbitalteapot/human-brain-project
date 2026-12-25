@@ -59,6 +59,14 @@ autumn colours from late September. Without a date it is summer, as the house wa
 
 ![Midsummer Eve, 21:45: the bonfire in the fire pit, the light evening, the pennant](house-midsummer.png)
 
+![A winter evening, 17:30 on 21 January: the living room lit by its ceiling lamp, the stove lit](house-lamps.png)
+
+Every room has its ceiling lamp, a white glass shade on a cord with a real light under it
+and a switch plate on the wall by the room's way in (`docs/world.md`, "The lamps"). Snow is
+drawn white in winter light: the sun is warm only near the horizon (Oslo's January noon sun,
+8° up, is white), the snow's own colour is a near-white with a soft sheen, and lying snow
+turns a share of the sky's ambient a cool blue-white, so its shade is blue-grey, not beige.
+
 These are the **placeholder** house, rendered here under Xvfb on the CPU (llvmpipe, the
 compatibility renderer, `quality medium`) with nothing fetched, by `python
 scripts/house_pictures.py --xvfb` (`scripts/house_pictures.gd` places the cameras): every surface is a
@@ -108,7 +116,7 @@ each new day.
 | sun colour | 4300 .. 6800 K | 5800 K | also the daylight bounced indoors |
 | lamp colour | 2300 .. 4300 K | 2900 K | |
 | indoor intensity | ×0.7 .. ×1.3 | ×1 | the daylight fill and the lamps |
-| a lamp lit at the day's start | 50 % | off | each lamp |
+| a lamp lit at the day's start | 50 % | off | each lamp among the things (the bedside lamp); the rooms' ceiling lamps start off and are the people's |
 | an inner door open | 60 % | shut | the front door never (`doors.never`) |
 | curtains | 25 .. 100 % open | no curtains | never fully shut |
 | materials swapped | 85 % per surface | as drawn | floors per room, walls, exterior, fabric, wood |
@@ -353,7 +361,9 @@ without it the house is drawn from its description).
 little, so it does not learn one picture of its real home either.
 
 In Python: `world.place.load_place("flat")` (or `world.homes.place_for("flat", vary=...)`)
-and `World(place=..., people=False)`.
+and `World(place=..., people=False)`. Each world takes its own copy of the place's doors,
+mirrors, furniture and rooms (`Place.own`), so one loaded home can build many worlds: a door
+opened or locked in one is shut and unlocked, as built, in the next.
 
 ## Moving in
 
@@ -393,4 +403,9 @@ The procedure for the move from the designed house to the real home:
   open, the snapshot says `opened` and marks what is in it `hidden`, and the visit
   client's E opens and shuts it (or puts in it what you hold).
 * RoomPlan does not see mirrors, small things, lamps or curtains: the importer assigns or
-  places them, and says so.
+  places them, and says so. A home whose description has no `lights` gets a ceiling lamp in
+  each room when either world loads it (`world/place.py`'s `room_lights`, `layout.gd`): over
+  the middle of the room's largest rectangle, 0.3 m below the ceiling, its switch 0.25 m past
+  the room's first doorway, 0.12 m off the wall. To put them where the home's own lamps
+  hang, add `lights` to its `house.json` (`id`, `kind`, `room`, `at`, `z`, `switch`, `light`;
+  the designed house's are an example).

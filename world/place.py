@@ -25,9 +25,10 @@ is drawn from a copy of it, so the being's view and the owner's map cannot disag
 
 from __future__ import annotations
 
+import copy
 import json
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -163,6 +164,28 @@ class ThingSpec:
     ingredient: float = 0.0                  # energy it gives once cooked (API 2: the stove)
 
 
+#: A room's own lamp hangs this far below the ceiling, and its switch is at this height.
+LAMP_DROP = 0.3
+SWITCH_HEIGHT = 1.1
+
+
+@dataclass
+class Light:
+    """A room's own lamp: a ceiling lamp (or a standing one) that lights the room it is in,
+    switched at its switch on the wall by the room's way in (``touch`` the light's id there).
+    It lights only its own room: ``light`` at the point under it, falling to nothing 5 m away
+    (``World.light_at``)."""
+    id: str
+    kind: str                                # "ceiling lamp" | "standing lamp"
+    room: str                                # the zone it lights
+    at: Tuple[float, float]
+    z: float = 2.3                           # where the light is (a ceiling lamp's shade)
+    switch: Tuple[float, float] = (0.0, 0.0) # its switch, just off the wall by the room's way in
+    light: float = 0.8                       # brightness when lit
+    lit: bool = False
+    color: Color = (0.95, 0.92, 0.85)
+
+
 @dataclass
 class Place:
     walls: List[Wall]
@@ -184,6 +207,19 @@ class Place:
     name: str = "designed"
     spots: Dict[str, object] = field(default_factory=dict)
     info: Dict[str, object] = field(default_factory=dict)
+    # Each indoor room's own lamp (docs/world.md, "The place"): switched by touch at its
+    # switch, by the being and by the people.
+    lights: List[Light] = field(default_factory=list)
+
+    def own(self) -> "Place":
+        """A copy for one world. Its doors, mirrors, furniture, rooms, lamps and notes are its
+        own, so what one world opens, locks, covers, lights or moves is not carried into the
+        next world built from the same Place. The walls, the paths and the things' specs are
+        only read, and are shared."""
+        return replace(self, doors=[replace(d) for d in self.doors], mirrors=[replace(m) for m in self.mirrors],
+                       furniture=[copy.deepcopy(f) for f in self.furniture], zones=[replace(z) for z in self.zones],
+                       lights=[replace(light) for light in self.lights], spots=dict(self.spots),
+                       info=copy.deepcopy(self.info))
 
     def zone_at(self, x: float, y: float) -> str:
         for zone in self.zones:
@@ -404,8 +440,17 @@ def default_place() -> Place:
         "garden": ["porch", "garden_w", "garden_e", "garden_s"],
     }
     spawn = {"being": (3.0, 6.6, 0.0), "visitor": (6.0, -2.0, 1.5708), "person": (6.0, -7.5, 1.5708)}
+    # A ceiling lamp in every room, its switch by the room's way in (on the side the door
+    # does not swing to): the hall's by the front door, the kitchen's over the table.
+    lights = [
+        Light("living_light", "ceiling lamp", "living room", (2.5, 2.0), switch=(4.88, 2.75)),
+        Light("bedroom_light", "ceiling lamp", "bedroom", (2.5, 6.0), switch=(4.88, 5.25)),
+        Light("hall_light", "ceiling lamp", "hall", (6.0, 4.0), switch=(6.75, 0.12)),
+        Light("study_light", "ceiling lamp", "study", (9.5, 2.0), switch=(7.12, 2.75)),
+        Light("kitchen_light", "ceiling lamp", "kitchen", (9.4, 5.5), switch=(7.12, 5.25)),
+    ]
     return Place(walls, doors, mirrors, furniture, zones, things, waypoints, edges,
-                 zone_waypoints, spawn, gate=(6.0, -8.0), away=(6.0, -9.0))
+                 zone_waypoints, spawn, gate=(6.0, -8.0), away=(6.0, -9.0), lights=lights)
 
 
 # ------------------------------------------------------------ a house as data --
@@ -470,6 +515,7 @@ def place_from_house(data: Dict[str, object]) -> "Place":
     """A Place from a house description (the realistic world's house.json format)."""
     walls: List[Wall] = []
     doors: List[Door] = []
+    ways: List[Tuple[Tuple[float, float], Tuple[float, float]]] = []     # doorways, for lamps' switches
     door_info: Dict[str, dict] = dict(data.get("doors", {}))
     for line in data.get("lines", []):
         style = str(line.get("style", "exterior"))
@@ -480,6 +526,8 @@ def place_from_house(data: Dict[str, object]) -> "Place":
                              "fence" if kind == "fence" else "wall")
         walls.extend(made)
         for gap_kind, gap_id, p, q in holes:
+            if gap_kind in ("door", "arch", "opening"):
+                ways.append((p, q))
             if gap_kind == "window":
                 walls.append(Wall(gap_id, p, q, "window", color))
             elif gap_kind == "door":
@@ -542,7 +590,72 @@ def place_from_house(data: Dict[str, object]) -> "Place":
     spawn = {str(k): (float(v[0]), float(v[1]), float(v[2])) for k, v in data.get("spawn", {}).items()}
     bounds = tuple(float(v) for v in data.get("bounds", (-3.0, -8.0, 15.0, 8.0)))
     info = {"name": str(data.get("name", "designed")), "source": data.get("source", {})}
+    lights = [Light(str(spec["id"]), str(spec.get("kind", "ceiling lamp")), str(spec["room"]), _pair(spec["at"]),
+                    z=float(spec.get("z", 2.3)), switch=_pair(spec.get("switch", spec["at"])),
+                    light=float(spec.get("light", 0.8)), lit=bool(spec.get("lit", False)),
+                    color=_color(spec.get("color"), (0.95, 0.92, 0.85)))
+              for spec in data.get("lights", [])]
+    lights += room_lights(zones, ways, lights, float(data.get("wall_height", 2.6)))
     return Place(walls, doors, mirrors, furniture, zones, things, waypoints, edges, zone_waypoints, spawn,
                  gate=_pair(data.get("gate", (6.0, -8.0))), away=_pair(data.get("away", (6.0, -9.0))),
                  bounds=bounds, name=str(data.get("name", "designed")), spots=dict(data.get("spots", {})),
-                 info=info)
+                 info=info, lights=lights)
+
+
+def _zone_name_at(zones: List[Zone], x: float, y: float) -> str:
+    for zone in zones:
+        if zone.contains(x, y):
+            return zone.name
+    return "away"
+
+
+def room_lights(zones: List[Zone], ways, given: List[Light], wall_height: float = 2.6) -> List[Light]:
+    """A ceiling lamp for each indoor room the house gives none (an imported home: a scan has
+    no lamps): over the middle of the room's largest rectangle, hanging ``LAMP_DROP`` below
+    the ceiling, its switch beside the room's first doorway (``ways``: each door, arch or
+    opening's ends, in the file's order), 0.25 m along the wall past the opening on the
+    first side that is in the room, 0.12 m off the wall; under the lamp if the room has no
+    doorway. The realistic world's ``layout.gd`` makes the same lamps."""
+    lit_rooms = {light.room for light in given}
+    biggest: Dict[str, Zone] = {}
+    order: List[str] = []
+    for zone in zones:
+        if not zone.indoor or zone.name in lit_rooms:
+            continue
+        if zone.name not in biggest:
+            order.append(zone.name)
+            biggest[zone.name] = zone
+        else:
+            x0, y0, x1, y1 = zone.rect
+            bx0, by0, bx1, by1 = biggest[zone.name].rect
+            if (x1 - x0) * (y1 - y0) > (bx1 - bx0) * (by1 - by0):
+                biggest[zone.name] = zone
+    out = []
+    for name in order:
+        x0, y0, x1, y1 = biggest[name].rect
+        at = (round(0.5 * (x0 + x1), 4), round(0.5 * (y0 + y1), 4))
+        switch = at
+        for p, q in ways:
+            length = math.hypot(q[0] - p[0], q[1] - p[1])
+            if length < 1e-9:
+                continue
+            ux, uy = (q[0] - p[0]) / length, (q[1] - p[1]) / length
+            mx, my = 0.5 * (p[0] + q[0]), 0.5 * (p[1] + q[1])
+            found = None
+            for nx, ny in ((-uy, ux), (uy, -ux)):
+                if _zone_name_at(zones, mx + 0.3 * nx, my + 0.3 * ny) != name:
+                    continue
+                for ex, ey, sign in ((q[0], q[1], 1.0), (p[0], p[1], -1.0)):
+                    sx = round(ex + sign * 0.25 * ux + 0.12 * nx, 4)
+                    sy = round(ey + sign * 0.25 * uy + 0.12 * ny, 4)
+                    if _zone_name_at(zones, sx, sy) == name:
+                        found = (sx, sy)
+                        break
+                if found is not None:
+                    break
+            if found is not None:
+                switch = found
+                break
+        out.append(Light(name.replace(" ", "_") + "_light", "ceiling lamp", name, at,
+                         z=round(wall_height - LAMP_DROP, 4), switch=switch))
+    return out

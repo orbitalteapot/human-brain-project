@@ -252,8 +252,10 @@ goes with the being from body to body; a body file's `"look"` only says whether 
 drawn as a human or as a robot. A robot body keeps its robot look, whatever the being file
 says: the shell, the face plate, the hands as they were, and no `look` in what is seen of it
 or in the snapshots. Moved back into a human body, the being looks itself again. Both worlds
-draw it so (the reference world's eyes too; `docs/world.md`, "The being's look"), and
-`tests/test_being_look.py` checks that the robot's colours are unchanged.
+draw it so: the reference world's eyes draw a robot body as its white shell, over the crown
+and the back of the head too, with the black face plate towards whoever faces it
+(`world/being.py`'s `ROBOT_SHELL` and `ROBOT_FACE`, the realistic world's colours;
+`docs/world.md`, "The being's look"), and `tests/test_being_look.py` checks both.
 
 ## Adding another robot's body
 

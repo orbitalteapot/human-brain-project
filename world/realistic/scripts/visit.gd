@@ -448,6 +448,8 @@ func _apply_state() -> void:
 		builder.set_mirror_covered(id, bool(state["mirrors"][id]["covered"]))
 	for id in state.get("fires", {}):
 		builder.set_fire(id, bool(state["fires"][id]))
+	for id in state.get("lights", {}):                 # the rooms' lamps
+		builder.set_light(id, bool(state["lights"][id]))
 	for id in state.get("opened", {}):                 # the fridge's door
 		var opened: bool = bool(state["opened"][id])
 		if layout.furniture.has(id) and bool(layout.furniture[id].get("open", false)) != opened:

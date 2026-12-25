@@ -8,7 +8,8 @@ A world with a date (``--date``: Oslo's sun, cold, snow and flag days, ``docs/wo
 built in Godot and photographed from cameras placed in it (``scripts/house_pictures.gd``):
 the house and garden in snow on a flag day and in summer, the garden through the
 living-room window in a snow shower, the wood-burning stove lit on a winter evening, the
-hall with its shoe shelf, the Midsummer Eve bonfire. Rendered with whatever assets are present: on a machine without
+hall with its shoe shelf, the Midsummer Eve bonfire, the living room lit by its ceiling lamp
+on a winter evening. Rendered with whatever assets are present: on a machine without
 ``fetch_assets.py``'s downloads that is the placeholder house (say so where they are shown).
 """
 
@@ -26,7 +27,7 @@ from screenshots import PROJECT, godot_binary  # noqa: E402  (the Godot binary, 
 
 #: The shots put in docs/, and what they are called there.
 DOCS = {"winter-outside": "house-winter", "summer-outside": "house-summer", "snowing-window": "house-window-snow",
-        "stove": "house-stove", "hall": "house-hall", "midsummer": "house-midsummer"}
+        "stove": "house-stove", "hall": "house-hall", "midsummer": "house-midsummer", "lamps": "house-lamps"}
 
 
 def main(argv=None) -> int:

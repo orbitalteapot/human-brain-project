@@ -86,6 +86,13 @@
     {"id": "eggs", "kind": "eggs", "on": "counter", "at": [8.15, 7.45], "size": 0.12, "color": [0.95, 0.92, 0.82], "home": "counter", "ingredient": 0.25, "model": ""},
     {"id": "potatoes", "kind": "potatoes", "on": "counter", "at": [8.2, 7.72], "size": 0.15, "color": [0.7, 0.55, 0.35], "home": "counter", "ingredient": 0.2, "model": ""}
   ],
+  "lights": [
+    {"id": "living_light", "kind": "ceiling lamp", "room": "living room", "at": [2.5, 2.0], "z": 2.3, "switch": [4.88, 2.75], "light": 0.8},
+    {"id": "bedroom_light", "kind": "ceiling lamp", "room": "bedroom", "at": [2.5, 6.0], "z": 2.3, "switch": [4.88, 5.25], "light": 0.8},
+    {"id": "hall_light", "kind": "ceiling lamp", "room": "hall", "at": [6.0, 4.0], "z": 2.3, "switch": [6.75, 0.12], "light": 0.8},
+    {"id": "study_light", "kind": "ceiling lamp", "room": "study", "at": [9.5, 2.0], "z": 2.3, "switch": [7.12, 2.75], "light": 0.8},
+    {"id": "kitchen_light", "kind": "ceiling lamp", "room": "kitchen", "at": [9.4, 5.5], "z": 2.3, "switch": [7.12, 5.25], "light": 0.8}
+  ],
   "waypoints": {
     "living": [3.6, 2.0], "living_arch": [5.0, 2.0],
     "hall_s": [6.0, 2.0], "hall_m": [6.0, 4.0], "hall_n": [6.0, 6.0], "hall_front": [6.0, 0.6],

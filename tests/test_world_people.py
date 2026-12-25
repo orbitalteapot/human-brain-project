@@ -436,6 +436,46 @@ def test_godot_a_person_seeing_it_done_knows_and_one_who_does_not_does_not():
     assert "Tobias thinks the ball is in the basket" in out["asked"]
 
 
+def _reference_throw():
+    """The reference world's half of the throw: the same bodies, the flight alone."""
+    world = World(start="16:00", seed=1)
+    world.join("Ada")
+    for p in world.people.values():
+        p.do([])
+        p.agent.present = True
+    world.place_agent("Ada", 1.6, 1.0, 0.0)
+    world.place_agent("Tobias", 4.0, 1.0, math.pi)
+    world.place_agent("Marit", 2.8, 3.0, -math.pi / 2)
+    world.place_agent("Ingrid", 8.6, 6.6, 0.0)
+    ada, ball = world.agent("Ada"), world.things["ball"]
+    ball.held_by, ball.on, ada.holding = ada.id, None, "ball"
+    world.activities._throw(ada, ball, world.agent("Tobias"))
+    while world.activities.flights:
+        world.activities._fly()
+    return world, ada
+
+
+@needs_godot
+def test_godot_a_person_who_sees_the_ball_thrown_knows_where_it_went():
+    """The reference world's witness of a throw, in Godot's activities: Marit, who watched Ada
+    throw the ball, knows where it landed as it lands (and that Ada knows), before she looks
+    round again; Ingrid, in the kitchen, does not."""
+    out = godot_people_checks("throw_witness")
+    landed = out["landed"]
+    assert out["on"] == "floor" and out["flown"] > 1
+    assert out["marit_before"][2] == "assumed"
+    assert out["marit"][:2] == pytest.approx(landed, abs=1e-6) and out["marit"][2] == "saw"
+    assert out["marit_of_ada"] == pytest.approx(landed, abs=1e-6)
+    assert out["ingrid"][2] == "assumed" and out["ingrid"][:2] != pytest.approx(landed, abs=0.05)
+    # The reference world: the same throw, the same knowing.
+    world, ada = _reference_throw()
+    ball = world.things["ball"]
+    marit, ingrid = world.person("Marit"), world.person("Ingrid")
+    assert (ball.x, ball.y) == pytest.approx(tuple(landed), abs=0.1)
+    assert marit.where_is("ball").source == "saw" and ingrid.where_is("ball").source != "saw"
+    assert marit.others[ada.id]["ball"].where == "floor"
+
+
 def _tobias_puts_the_ball_away(marit_at):
     world = World(start="16:00", seed=1)
     world.join("Ada")
