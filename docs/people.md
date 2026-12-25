@@ -141,7 +141,8 @@ The being is not given a belief about where it lives. It hears it, as it hears e
 a line like "You live here with us in Oslo, Norway." reaches its life memory from the
 world's observations (`LifeMemory.observe`, every tick of its life), is kept verbatim across
 restarts, and is what it recalls when asked "Where do I live?" (`tests/test_life_memory.py`).
-At night, practice checks what it was told: a question it asked the people it lives with and
+At night its day is relived with the words it heard (the `relive` phase,
+`brain/embodiment/night.py`), and practice checks what it was told: a question it asked the people it lives with and
 their answer is one of its `told` facts, put to it as they would ask it ("Where do you
 live?", `brain/agency/practice.py`, `tests/test_practice.py`).
 
