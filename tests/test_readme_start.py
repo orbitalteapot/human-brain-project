@@ -49,7 +49,7 @@ def test_start_here_leads_with_the_first_day_checklist():
     assert steps == sorted(steps)
     pipeline = section.index("run_pipeline.py")
     assert steps[-1] < pipeline and "### Another way" in section[steps[-1]:pipeline]
-    assert "/mind" in section and "--visit" in section and "enrol_owner.py" in section
+    assert "/mind" in section and "./hbp visit" in section and "enrol_owner.py" in section
 
 
 def test_every_command_in_start_here_exists_with_its_flags():
@@ -61,11 +61,18 @@ def test_every_command_in_start_here_exists_with_its_flags():
         for flag in (w.split("=", 1)[0] for w in words[1:] if w.startswith("--")):
             assert f'"{flag}"' in source, f"{words[0]} takes no {flag}"
         seen.add(words[0])
-    assert {"scripts/enrol_owner.py", "world/realistic/get_godot.py", "run_pipeline.py", "talk.py",
+    assert {"scripts/enrol_owner.py", "run_pipeline.py", "talk.py",
             "selfcheck.py", "scripts/preflight.py", "scripts/fetch_corpora.py", "scripts/transcode_life.py",
             "scripts/index_corpus.py"} <= seen, seen
     assert (REPO / "deploy" / "systemd" / "hbp-life.service").is_file()
+    # Every ./hbp command it names is one ./hbp has; ./hbp visit starts the visit client
+    # with the client's own options.
+    hbp = (REPO / "hbp").read_text(encoding="utf-8")
+    named = set(re.findall(r"\./hbp ([a-z][a-z-]*)", _start_here()))
+    assert {"setup", "fetch", "up", "check", "enrol", "visit", "visitors"} <= named, named
+    for command in named:
+        assert f'sub.add_parser("{command}"' in hbp, f"./hbp has no {command}"
     visit = (REPO / "world" / "realistic" / "scripts" / "main.gd").read_text(encoding="utf-8")
-    for flag in ("--visit", "--name", "--mic", "--tts"):
-        assert flag in visit, flag
+    for flag in ("--visit", "--name", "--mic", "--tts", "--join-token-file"):
+        assert flag in visit and f'"{flag}"' in hbp, flag
     assert (REPO / "brain" / "interface" / "static" / "mind.html").is_file()

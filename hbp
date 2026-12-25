@@ -10,12 +10,15 @@ schedules), world (the world PC: the Godot world server, the person-runner, the 
 gpu (the GPU PC: feature, teacher and ASR hosts), anchors (the anchors' log on another
 machine), all (one GPU machine for spark, world and gpu).
 
-The rest: down, status, logs, check, enrol, participants, visitors, pair, resume, as-life,
-owner, record, update, backup, restore, build, config, compose. `./hbp COMMAND --help`.
+The rest: down, status, logs, check, enrol, participants, visitors, visit, pair, resume,
+as-life, owner, record, update, backup, restore, build, config, compose. `./hbp COMMAND --help`.
+`./hbp visit` runs the Godot visit client on the PC you visit from (a desktop program, not a
+container), with your own join token: it needs no Docker there, only the repository.
 
 Settings live in ~/.config/hbp (HBP_HOME): hbp.json (what setup asked), the files compose
 reads (compose.env, life.env, door.conf, web-gateway.toml) and the owner's own copies of
-the tokens (page-token, world-admin-token, world-being-token), owner-only. The containers
+the tokens (page-token, world-admin-token, world-being-token) and your join token
+(owner.token, which ./hbp up on the Spark writes), owner-only. The containers
 never see this folder but for the files each one needs (deploy/compose.yaml).
 
 Only the standard library; Python 3.9 or newer on the host, and Docker with Compose v2.
@@ -1083,9 +1086,11 @@ def cmd_up(args) -> int:
     if note:
         print(f"NOTE: {note}", file=sys.stderr)
     provision(cfg, home, docker)
+    ensure_owner(cfg, home, docker)          # the owner registered, with a join token of their own
     docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--remove-orphans",
                 *(["--wait"] if args.wait else [])])
     say_after_up(cfg, home)
+    say_visit(cfg, home)
     return 0
 
 
@@ -1362,6 +1367,309 @@ def cmd_enrol(args) -> int:
             code = docker.run(life, input=entry, check=False).returncode
     print("Start it again: ./hbp up")
     return code
+
+
+# ------------------------------------------------------------------ the owner's visit
+#: The owner's own join token, in the owner's settings folder: ./hbp up on the Spark writes
+#: it (the owner registered in the research registry, role owner), ./hbp visit joins with it.
+#: Never the world's admin token: a visit needs no more than to be let in under one's name.
+OWNER_TOKEN = "owner.token"
+WORLD_PORT = 8800
+REALISTIC = REPO / "world" / "realistic"
+GET_GODOT = REALISTIC / "get_godot.py"
+
+
+def owner_name(cfg: dict) -> str:
+    """The owner's visitor name: the life's --owner (its life args may give another), else
+    the avatar setup asked for, else Owner."""
+    name = cfg["owner"].get("avatar") or "Owner"
+    words = shlex.split(cfg["spark"].get("life_args") or "")
+    for i, word in enumerate(words):
+        if word == "--owner" and i + 1 < len(words):
+            name = words[i + 1]
+        elif word.startswith("--owner="):
+            name = word.split("=", 1)[1]
+    return name.strip() or "Owner"
+
+
+def token_text(text: Optional[str]) -> str:
+    """The token a token file holds (one line of 32 characters or more), else ""."""
+    value = (text or "").strip()
+    return value if len(value) >= 32 and not any(c in value for c in "\r\n") else ""
+
+
+def token_digest(token: str) -> str:
+    """SHA-256 of a token, as the registry and the visitors file keep it (world/join_tokens.py)."""
+    import hashlib
+
+    return hashlib.sha256(token.strip().encode("utf-8")).hexdigest() if token.strip() else ""
+
+
+def read_token_file(path: Path) -> str:
+    """A token file of the owner's (never through a link), or "" if there is none."""
+    if path.is_symlink() or not path.is_file():
+        return ""
+    return token_text(path.read_text(encoding="utf-8", errors="replace"))
+
+
+def registry_entry(cfg: dict, home: Path, docker: Docker, name: str) -> Optional[dict]:
+    """``name``'s entry in the research registry (participants show, in the owner's container:
+    the record read-only), or None if it has none."""
+    done = docker.run(owner_command(cfg, home, [*participants_base(), "show", name], interactive=False),
+                      check=False, capture=True)
+    if done.returncode != 0:
+        return None
+    try:
+        entry = json.loads(done.stdout or "")
+    except ValueError:
+        return None
+    return entry if isinstance(entry, dict) and entry.get("pseudonym") else None
+
+
+def record_join_token(cfg: dict, home: Path, docker: Docker, pseudonym: str) -> str:
+    """The join token the record keeps for ``pseudonym`` (its account's alone, as handover reads it)."""
+    return token_text(docker.output(record_command(cfg, home, ["cat", f"/srv/hbp/research/join/{pseudonym}.token"],
+                                                   interactive=False), check=False))
+
+
+def ensure_owner(cfg: dict, home: Path, docker: Docker) -> str:
+    """The owner registered under their visitor name with role owner (no consent record: the
+    owner's role takes part without one), and their join token in ~/.config/hbp/owner.token
+    (0600), as the record's account does it for ``./hbp participants``. Idempotent: registered
+    once; a token file that is missing is issued anew (participants token, which stops the
+    old one). Returns what was done ("registered", "reissued", "copied" or ""); a failure is
+    said, and never stops ./hbp up."""
+    if "spark" not in roles_of(cfg):
+        return ""
+    name, path = owner_name(cfg), home / OWNER_TOKEN
+    if docker.dry:
+        print(f"(dry run) the owner: {name} registered with role owner if not yet (participants add), "
+              f"their join token to {path}")
+        return ""
+    entry = registry_entry(cfg, home, docker, name)
+    done = ""
+    if entry is None:
+        added = docker.run(record_command(cfg, home, [*participants_base(), "add", name, "--role", "owner"],
+                                          interactive=False), check=False, capture=True)
+        entry = registry_entry(cfg, home, docker, name)
+        if added.returncode != 0 or entry is None:
+            said = ((added.stdout or "") + (added.stderr or "")).strip()[-400:]
+            print(f"NOTE: you ({name}) were not registered as the owner: {said or 'no answer'}. By hand: "
+                  f"./hbp participants add {shlex.quote(name)} --role owner; until then ./hbp visit has no "
+                  f"join token.", file=sys.stderr)
+            return ""
+        done = "registered"
+    elif entry.get("role") != "owner":
+        print(f"NOTE: {name} is in the research registry as {entry.get('pseudonym')} ({entry.get('role')}), "
+              f"not as you, the owner: give yourself another visitor name (./hbp setup spark --avatar NAME), "
+              f"then ./hbp up.", file=sys.stderr)
+        return ""
+    pseudonym = str(entry["pseudonym"])
+    wanted = str((entry.get("join") or {}).get("sha256") or "")
+    have = ""
+    if not done:
+        have = read_token_file(path)
+        if have and wanted and token_digest(have) == wanted:
+            return ""                                   # registered, and the token is the one the world knows
+        kept = record_join_token(cfg, home, docker, pseudonym) if have and wanted else ""
+        if kept and token_digest(kept) == wanted:      # renewed by participants token since: the new one
+            write_private(path, kept + "\n")
+            print(f"Your join token was renewed in the record ({pseudonym}): {path} has the new one.")
+            return "copied"
+        # Missing (or not the one the world knows): a new one; the old one stops.
+        issued = docker.run(record_command(cfg, home, [*participants_base(), "token", pseudonym],
+                                           interactive=False), check=False, capture=True)
+        entry = registry_entry(cfg, home, docker, name) if issued.returncode == 0 else None
+        wanted = str(((entry or {}).get("join") or {}).get("sha256") or "")
+        if not wanted:
+            said = ((issued.stdout or "") + (issued.stderr or "")).strip()[-400:]
+            print(f"NOTE: no new join token for you ({pseudonym}): {said or 'no answer'}. By hand: "
+                  f"./hbp participants token {pseudonym}.", file=sys.stderr)
+            return ""
+        done = "reissued"
+    token = record_join_token(cfg, home, docker, pseudonym)
+    if not token or token_digest(token) != wanted:
+        print(f"NOTE: your join token ({pseudonym}) could not be read from the record, so {path} was not "
+              f"written: ./hbp participants handover {pseudonym} DIR gives it to you.", file=sys.stderr)
+        return ""
+    write_private(path, token + "\n")
+    if done == "registered":
+        print(f"You are registered as the owner, {name} ({pseudonym}), with a join token of your own: {path} "
+              f"(yours alone, 0600). ./hbp visit joins with it, never with the world's admin token.")
+    else:
+        why = f"in {path} was not the one the world knows" if have else f"was missing from {path}"
+        print(f"Your join token {why}: a new one is issued (participants token {pseudonym}), and the old one "
+              f"stops working once the world has the new visitors file.")
+    fetch_visitors(cfg, home, docker)
+    return done
+
+
+def say_visit(cfg: dict, home: Path) -> None:
+    """How the owner visits from here."""
+    roles = roles_of(cfg)
+    name = owner_name(cfg)
+    named = "" if name == "Owner" else f" --name {shlex.quote(name)}"
+    have = (home / OWNER_TOKEN).is_file()
+    if "spark" in roles and have and "world" in roles:
+        print(f"Visit it: ./hbp visit{named}   (as {name}, with your join token {home / OWNER_TOKEN})")
+    elif "spark" in roles and have:
+        spark = cfg["spark"].get("address") or socket.gethostname()
+        print(f"Visit it from your PC (the repository cloned there): once, mkdir -p ~/.config/hbp && scp "
+              f"{spark}:.config/hbp/{OWNER_TOKEN} ~/.config/hbp/; then ./hbp visit "
+              f"{cfg['spark'].get('world') or 'WORLDPC'}{named}")
+    elif "world" in roles and "spark" not in roles:
+        print(f"Visit it here: ./hbp visit{named}" if have else
+              f"Visit it here: copy your join token from the Spark (mkdir -p ~/.config/hbp && scp "
+              f"spark:.config/hbp/{OWNER_TOKEN} ~/.config/hbp/), then ./hbp visit{named}")
+
+
+def visit_address(text: str) -> str:
+    """host:port for the visit client (8800 unless given); a ws:// address as it is."""
+    text = text.strip()
+    if "://" in text:
+        return text
+    if text.startswith("["):
+        return text if "]:" in text else f"{text}:{WORLD_PORT}"
+    if text.count(":") > 1:                                  # an IPv6 address without brackets
+        return f"[{text}]:{WORLD_PORT}"
+    return text if ":" in text else f"{text}:{WORLD_PORT}"
+
+
+def visit_world(cfg: dict, given: str = "") -> str:
+    """The world to visit: the one given; the world on this machine (one machine, the world
+    PC); else the world PC this Spark's settings name."""
+    if given.strip():
+        return visit_address(given)
+    if "world" in roles_of(cfg):
+        return f"127.0.0.1:{WORLD_PORT}"
+    if (cfg["spark"].get("world") or "").strip():
+        return visit_address(cfg["spark"]["world"])
+    raise SystemExit("Which world? ./hbp visit WORLDPC (the world PC's name or address on the home network)")
+
+
+def missing_token(cfg: dict, home: Path, path: Path, given: bool) -> str:
+    """Where to get the join token that is not at ``path``."""
+    if given:
+        return (f"No join token at {path}. A researcher's is the file the owner handed over "
+                f"(./hbp participants handover R01 DIR on the Spark: DIR/R01.token); the owner's is "
+                f"{home / OWNER_TOKEN} (leave --token out).")
+    name = owner_name(cfg)
+    if "spark" in roles_of(cfg):
+        return (f"No join token at {path} yet: ./hbp up here registers you as the owner ({name}) and writes it "
+                f"(its lines say why, if it could not).")
+    spark = cfg["spark"].get("address") or "spark"
+    return (f"No join token at {path}. Yours is made on the Spark: ./hbp up there registers you as the owner "
+            f"({name}) and writes it to the Spark's ~/.config/hbp/{OWNER_TOKEN}. Copy it here:\n"
+            f"  mkdir -p {path.parent} && chmod 700 {path.parent}\n"
+            f"  scp {spark}:.config/hbp/{OWNER_TOKEN} {path} && chmod 600 {path}\n"
+            f"(if the Spark has none yet, run ./hbp up there first). A researcher: ./hbp visit WORLD --name NAME "
+            f"--token FILE, the file the owner handed over.")
+
+
+def visit_token(cfg: dict, home: Path, given: str = "") -> Path:
+    """The join token file to visit with (absolute: Godot works in its project's folder)."""
+    path = Path(os.path.abspath(Path(given).expanduser() if given else home / OWNER_TOKEN))
+    if path.is_symlink() or not path.is_file():
+        raise SystemExit(missing_token(cfg, home, path, bool(given)))
+    token = read_token_file(path)
+    if not token:
+        raise SystemExit(f"{path} holds no join token (one line: the Spark's ./hbp up wrote yours, the owner's "
+                         f"handover a researcher's)")
+    admin = read_token_file(home / "world-admin-token")
+    if admin and admin == token:
+        raise SystemExit(f"{path} is the world's admin token: a visit joins with your own join token "
+                         f"({home / OWNER_TOKEN}), which lets you in under your name and nothing more")
+    info = path.stat()
+    if hasattr(os, "getuid") and info.st_mode & 0o077 and info.st_uid == os.getuid():
+        os.chmod(path, 0o600)
+        print(f"NOTE: {path} was readable by others: it is yours alone now (0600)", file=sys.stderr)
+    return path
+
+
+def godot_version() -> str:
+    """The Godot the world's image runs (deploy/container/Dockerfile.world), for the visit client."""
+    try:
+        for line in (DEPLOY / "container" / "Dockerfile.world").read_text().splitlines():
+            if line.startswith("ARG GODOT_VERSION="):
+                return line.split("=", 1)[1].strip()
+    except OSError:
+        pass
+    return "4.4.1"
+
+
+def find_godot(given: str = "", fetch: bool = True) -> str:
+    """The Godot binary for the visit client: given (--godot, $GODOT_BIN), else the one
+    world/realistic/get_godot.py fetched, fetched now if there is none ("" with fetch=False)."""
+    for path in (given, os.environ.get("GODOT_BIN", "")):
+        if path:
+            if Path(path).expanduser().is_file():
+                return str(Path(path).expanduser())
+            if shutil.which(path):
+                return str(shutil.which(path))
+            raise SystemExit(f"No Godot at {path}")
+
+    def installed() -> str:
+        done = subprocess.run([sys.executable, str(GET_GODOT), "--print"], capture_output=True, text=True)
+        found = (done.stdout or "").strip().splitlines()
+        return found[-1] if done.returncode == 0 and found and Path(found[-1]).is_file() else ""
+
+    found = installed()
+    if found or not fetch:
+        return found
+    version = godot_version()
+    print(f"Fetching Godot {version} for the visit client, once (into {REALISTIC / 'bin'}, checked against its "
+          f"published SHA-512) ...", flush=True)
+    found = installed() if subprocess.run([sys.executable, str(GET_GODOT), "--version", version]).returncode == 0 \
+        else ""
+    if not found:
+        raise SystemExit("Godot was not fetched (above). Fetch it by hand (python world/realistic/get_godot.py), "
+                         "or give one: ./hbp visit --godot PATH")
+    return found
+
+
+def visit_command(godot: str, address: str, name: str, token: Path, mic: bool = True, tts: bool = True,
+                  vr: bool = False, research: str = "", research_token: Optional[Path] = None,
+                  headless: bool = False, extra: Sequence[str] = ()) -> List[str]:
+    """The Godot visit client's command line (docs/realistic-world.md, "Visit as the owner")."""
+    command = [godot, *(["--headless"] if headless else []), *(["--xr-mode", "on"] if vr else []),
+               "--path", str(REALISTIC), "--", "--visit", address, "--name", name, "--join-token-file", str(token)]
+    command += [*(["--mic"] if mic else []), *(["--tts"] if tts else []), *(["--vr"] if vr else [])]
+    if research:
+        command += ["--research", research, "--research-token-file", str(research_token)]
+    return command + list(extra)
+
+
+def cmd_visit(args) -> int:
+    """Visit it in its world: the Godot visit client, here (a desktop program: its window, your
+    microphone, a headset), joining with your join token."""
+    home = hbp_home()
+    # A PC with only the repository has no settings: the world and the token are given, or
+    # the token is in ~/.config/hbp.
+    cfg = load(home) if (home / "hbp.json").exists() else {"roles": [], "owner": {}, "spark": {}}
+    address = visit_world(cfg, args.world)
+    token = visit_token(cfg, home, args.token)
+    name = args.name.strip() or owner_name(cfg)
+    research_token = None
+    if args.research:
+        research_token = Path(os.path.abspath(Path(args.research_token).expanduser() if args.research_token
+                                              else token.parent / "research.token"))
+        if not research_token.is_file():
+            raise SystemExit(f"No research token at {research_token}: the owner's handover gives it beside your "
+                             f"join token (research.token), or give it: --research-token FILE")
+    godot = find_godot(args.godot, fetch=not args.dry_run)
+    command = visit_command(godot or "GODOT", address, name, token, mic=args.mic, tts=args.tts, vr=args.vr,
+                            research=args.research, research_token=research_token, headless=args.headless,
+                            extra=args.client)
+    if args.dry_run:
+        if not godot:
+            print("# Godot is not here yet: ./hbp visit fetches it first (world/realistic/get_godot.py)")
+        print(" ".join(shlex.quote(word) for word in command))
+        return 0
+    print(f"Visiting {address} as {name}, with the join token in {token} ...", flush=True)
+    try:
+        return subprocess.run(command).returncode
+    except KeyboardInterrupt:
+        return 130
 
 
 # ------------------------------------------------------------------ fetching
@@ -1964,6 +2272,27 @@ def parser() -> argparse.ArgumentParser:
     v = common(sub.add_parser("visitors", help="the world's visitors file, written again and copied out"))
     v.add_argument("--install", action="store_true", help="world PC: install ~/.config/hbp/visitors.json")
     v.set_defaults(func=cmd_visitors)
+    vi = common(sub.add_parser("visit", help="visit it in its world: the Godot visit client here, with your join "
+                                             "token (anything after -- goes to the client)"))
+    vi.add_argument("world", nargs="?", default="",
+                    help="the world PC's name or address (default: 127.0.0.1 where the world runs here, else the "
+                         "world PC the Spark's settings name)")
+    vi.add_argument("--name", default="", help="your visitor name (default: the owner's, Owner)")
+    vi.add_argument("--token", default="", help=f"your join token file (default ~/.config/hbp/{OWNER_TOKEN}: "
+                                                "./hbp up on the Spark writes it)")
+    vi.add_argument("--mic", action=argparse.BooleanOptionalAction, default=True,
+                    help="speak with V held (--no-mic: type only)")
+    vi.add_argument("--tts", action=argparse.BooleanOptionalAction, default=True,
+                    help="hear the being and the people through this PC's voices")
+    vi.add_argument("--vr", action="store_true", help="a PC VR headset (OpenXR: Godot's --xr-mode on)")
+    vi.add_argument("--research", default="", help="a researcher's tools: the life's research API (http://spark:8080)")
+    vi.add_argument("--research-token", default="",
+                    help="the research token file (default: research.token beside the join token)")
+    vi.add_argument("--headless", action="store_true",
+                    help="no window and no sound, only the join (a check; with -- --quit-after SECONDS)")
+    vi.add_argument("--godot", default="", help="the Godot binary (default: $GODOT_BIN, else "
+                                                "world/realistic/get_godot.py's, fetched once if absent)")
+    vi.set_defaults(func=cmd_visit, client=[], docker=False)
     pr = common(sub.add_parser("pair", help="a join code for a device (the GPU PC's hosts, a phone)"))
     pr.add_argument("name")
     pr.add_argument("--address", default="", help="this Spark's address as the device reaches it")
@@ -2006,12 +2335,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             if argv[i + 1:i + 2] != ["--"]:
                 argv.insert(i + 1, "--")
             break
+    # Everything after `visit ... --` is the visit client's.
+    client: List[str] = []
+    for i, word in enumerate(argv):
+        if word == "visit" and all(w.startswith("-") for w in argv[:i]):
+            if "--" in argv[i + 1:]:
+                at = argv.index("--", i + 1)
+                argv, client = argv[:at], argv[at + 1:]
+            break
     args = parser().parse_args(argv)
+    if args.func is cmd_visit:
+        args.client = client
     for name in ("command", "rest"):
         value = getattr(args, name, None)
         if isinstance(value, list) and value and value[0] == "--":
             setattr(args, name, value[1:])
-    if shutil.which("docker") is None and not args.dry_run:
+    # ./hbp visit runs a desktop program here (a PC with only the repository cloned has no Docker).
+    if shutil.which("docker") is None and not args.dry_run and getattr(args, "docker", True):
         raise SystemExit("Docker is not installed here (docs/setup.md: Docker with Compose v2, and the NVIDIA "
                          "Container Toolkit on a GPU machine).")
     return args.func(args)

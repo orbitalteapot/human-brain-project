@@ -350,6 +350,42 @@ def test_a_researcher_is_registered_handed_over_and_forgotten_between_the_contai
     _wait(lambda: _status("http://127.0.0.1:8080/")[0] == 200, 900, "the life's page after the withdrawal")
 
 
+def test_up_registers_the_owner_once_and_the_visit_joins_with_their_own_token(stack, tmp_path):
+    """./hbp up registered the owner (role owner, O01) and wrote their join token to
+    ~/.config/hbp/owner.token (0600), and the world (one machine) took the visitors file: they
+    join under their name with it, never the admin token. Another ./hbp up registers no one
+    again; a missing token is issued anew and the old one stops."""
+    sys.path.insert(0, str(REPO))
+    from world.visitor import Visitor
+
+    token_file = stack.home / "owner.token"
+    assert token_file.stat().st_mode & 0o777 == 0o600
+    old = token_file.read_text().strip()
+    listed = stack.hbp("participants", "list").stdout
+    assert [line.split()[:2] for line in listed.splitlines() if line.startswith("O")] == [["O01", "owner"]], listed
+
+    def joins(path):
+        try:
+            with Visitor("ws://127.0.0.1:8800/ws", name="Owner", token_file=str(path), admin_token=""):
+                return True
+        except Exception:                                   # noqa: BLE001 — refused
+            return False
+
+    _wait(lambda: joins(token_file), 60, "the owner's join with their own token")
+    token_file.unlink()
+    again = stack.hbp("up", timeout=1800)
+    assert "a new one is issued (participants token O01)" in again.stdout, again.stdout[-3000:]
+    listed = stack.hbp("participants", "list").stdout
+    assert [line.split()[:2] for line in listed.splitlines() if line.startswith("O")] == [["O01", "owner"]], listed
+    stale = tmp_path / "old.token"
+    stale.write_text(old + "\n")
+    stale.chmod(0o600)
+    _wait(lambda: joins(token_file) and not joins(stale), 60, "the new token let in, the old one refused")
+    printed = stack.hbp("visit", "--dry-run").stdout
+    assert f"--visit 127.0.0.1:8800 --name Owner --join-token-file {token_file} --mic --tts" in printed, printed
+    _wait(lambda: _status("http://127.0.0.1:8080/")[0] == 200, 900, "the life's page after ./hbp up")
+
+
 def test_an_update_merges_the_owners_commit_and_keeps_the_lifes_own(stack):
     """./hbp update: the images from the owner's code again, and a merge into the life's own
     clone that keeps what it changed in itself (here a commit as the self-change gate makes

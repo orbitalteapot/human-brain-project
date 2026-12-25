@@ -289,6 +289,281 @@ def test_withdraw_refuses_while_the_life_runs(tmp_path, monkeypatch):
     assert code == 1
 
 
+# ------------------------------------------------------------------ the owner's join token, and the visit
+class LocalDocker(hbp.Docker):
+    """What ./hbp runs in the record's and the owner's containers, run here on a record folder
+    of the test's (the participants command itself, for real: its registry, join tokens and
+    visitors file); the world's provisioning copies the visitors file to the world's place.
+    Nothing else is expected."""
+
+    def __init__(self, home: Path, record: Path, world_visitors: Path):
+        super().__init__(dry=False)
+        self.home, self.record, self.world_visitors = home, record, world_visitors
+
+    @staticmethod
+    def service(command):
+        i = command.index("--no-deps") + 1
+        while command[i].startswith("-"):
+            i += 2 if command[i] in ("-v", "-w", "--user") else 1
+        return command[i], command[i + 1:]
+
+    def run(self, command, check=True, input=None, capture=False, cwd=None):
+        command = list(command)
+        self.ran.append(command)
+        service, rest = self.service(command)
+        if service == "provision-world":
+            shutil.copyfile(self.home / "visitors.json", self.world_visitors)
+            os.chmod(self.world_visitors, 0o600)
+            return subprocess.CompletedProcess(command, 0, "", "")
+        assert service in ("owner", "record-tool") and rest[:1] == ["run"], command
+        inner = [sys.executable if word == "python" else word.replace("/srv/hbp/research", str(self.record))
+                 for word in rest[1:]]
+        done = subprocess.run(inner, capture_output=True, text=True, cwd=REPO, input=input)
+        if check and done.returncode:
+            raise SystemExit(done.stdout + done.stderr)
+        return done
+
+    def output(self, command, check=True):
+        return self.run(command, check=check, capture=True).stdout
+
+    def asked(self, since: int = 0):
+        """The participants subcommands run since ``since`` (show, add, token, ...)."""
+        out = []
+        for command in self.ran[since:]:
+            _, rest = self.service(command)
+            if "brain.research.participants" in rest:
+                words = rest[rest.index("--visitors-file") + 2:]
+                out.append(words[0])
+        return out
+
+
+def _owner_world(tmp_path, *roles, **changes):
+    home, record, world = tmp_path / "hbp", tmp_path / "research", tmp_path / "world-visitors.json"
+    cfg = _cfg(*roles, **changes)
+    hbp.save(cfg, home)
+    return cfg, home, record, world, LocalDocker(home, record, world)
+
+
+def _admits(world_visitors: Path, name: str, token: str) -> bool:
+    sys.path.insert(0, str(REPO))
+    from world.join_tokens import JoinRules
+
+    return JoinRules("a" * 48, "b" * 48, world_visitors).admit("visitor", name, token).ok
+
+
+def test_up_registers_the_owner_once_with_a_join_token_of_their_own(tmp_path, capsys):
+    cfg, home, record, world, docker = _owner_world(tmp_path, "all")
+    assert hbp.ensure_owner(cfg, home, docker) == "registered"
+    token_file = home / "owner.token"
+    assert stat.S_IMODE(token_file.stat().st_mode) == 0o600
+    token = token_file.read_text().strip()
+    assert token == (record / "join" / "O01.token").read_text().strip()
+    people = json.loads((record / "participants.json").read_text())["people"]
+    assert people["Owner"]["role"] == "owner" and people["Owner"]["pseudonym"] == "O01"
+    assert people["Owner"]["consent"] is None                   # the owner's role takes part without one
+    out = capsys.readouterr().out
+    assert "registered as the owner, Owner (O01)" in out and token not in out
+    # One machine: the visitors file went straight to the world, which lets the owner in with
+    # this token only.
+    assert _admits(world, "Owner", token) and not _admits(world, "Owner", "") and not _admits(world, "Owner", "x" * 40)
+    assert "Owner" in (home / "visitors.json").read_text() and token not in (home / "visitors.json").read_text()
+    # Again (every ./hbp up): it only looks.
+    since = len(docker.ran)
+    assert hbp.ensure_owner(cfg, home, docker) == ""
+    assert docker.asked(since) == ["show"] and token_file.read_text().strip() == token
+    assert [k for k, e in json.loads((record / "participants.json").read_text())["people"].items()
+            if e["role"] == "owner"] == ["Owner"]
+
+
+def test_a_missing_owner_token_is_issued_anew_and_the_old_one_stops(tmp_path, capsys):
+    cfg, home, record, world, docker = _owner_world(tmp_path, "all")
+    hbp.ensure_owner(cfg, home, docker)
+    token_file = home / "owner.token"
+    old = token_file.read_text().strip()
+    token_file.unlink()
+    capsys.readouterr()
+    since = len(docker.ran)
+    assert hbp.ensure_owner(cfg, home, docker) == "reissued"
+    assert "token" in docker.asked(since) and "add" not in docker.asked(since)
+    new = token_file.read_text().strip()
+    assert new != old and stat.S_IMODE(token_file.stat().st_mode) == 0o600
+    assert "a new one is issued (participants token O01)" in capsys.readouterr().out
+    assert _admits(world, "Owner", new) and not _admits(world, "Owner", old)
+    # Renewed in the record since (./hbp participants token O01): the record's is copied, no
+    # new one is issued.
+    docker.run(hbp.record_command(cfg, home, [*hbp.participants_base(), "token", "O01"], interactive=False))
+    since = len(docker.ran)
+    assert hbp.ensure_owner(cfg, home, docker) == "copied"
+    assert "token" not in docker.asked(since)
+    assert token_file.read_text().strip() == (record / "join" / "O01.token").read_text().strip() != new
+    # A token file the world does not know, and none in the record to copy: a new one.
+    token_file.write_text("z" * 43 + "\n")
+    (record / "join" / "O01.token").unlink()
+    capsys.readouterr()
+    assert hbp.ensure_owner(cfg, home, docker) == "reissued"
+    assert "was not the one the world knows" in capsys.readouterr().out
+    assert _admits(world, "Owner", token_file.read_text().strip())
+
+
+def test_on_the_spark_alone_the_owner_is_told_to_copy_the_token_and_the_visitors_file(tmp_path, capsys):
+    cfg, home, record, world, docker = _owner_world(tmp_path, "spark", owner={"avatar": "Kari"})
+    assert hbp.ensure_owner(cfg, home, docker) == "registered"
+    assert not world.exists()                                    # no world here: the file waits in ~/.config/hbp
+    assert "Kari" in (home / "visitors.json").read_text()
+    out = capsys.readouterr().out
+    assert "registered as the owner, Kari (O01)" in out and "Copy it to the world PC" in out
+    hbp.say_visit(cfg, home)
+    said = capsys.readouterr().out
+    assert "scp spark:.config/hbp/owner.token ~/.config/hbp/" in said and "./hbp visit worldpc --name Kari" in said
+    # The life's own --owner is the name it listens for: that is the one registered.
+    cfg["spark"]["life_args"] = "--accelerated-days 0 --owner Ingvild"
+    assert hbp.owner_name(cfg) == "Ingvild"
+
+
+def test_a_visitor_name_registered_to_someone_else_is_left_alone(tmp_path, capsys):
+    cfg, home, record, world, docker = _owner_world(tmp_path, "all")
+    docker.run(hbp.record_command(cfg, home, [*hbp.participants_base(), "add", "Owner", "--role", "researcher",
+                                              "--consent-version", "2"], interactive=False))
+    assert hbp.ensure_owner(cfg, home, docker) == ""
+    assert not (home / "owner.token").exists()
+    assert "as R01 (researcher), not as you" in capsys.readouterr().err
+
+
+def test_up_registers_the_owner_after_provisioning_and_before_starting(tmp_path, monkeypatch):
+    _run(tmp_path, monkeypatch, "setup", "spark", "--yes", "--owner-name", "Kari", "--world", "worldpc",
+         "--anchors", "", "--no-build", "--cpu", "--owner-uid", "1000:1000")
+    order = []
+    monkeypatch.setattr(hbp, "provision", lambda *a, **k: order.append("provision"))
+    monkeypatch.setattr(hbp, "ensure_owner", lambda *a, **k: order.append("owner"))
+    _, ran = _run(tmp_path, monkeypatch, "up")
+    assert order == ["provision", "owner"] and " up -d " in " ".join(ran[-1]) + " "
+
+
+def _fake_godot(tmp_path, monkeypatch) -> Path:
+    godot = tmp_path / "bin" / "godot"
+    godot.parent.mkdir(parents=True, exist_ok=True)
+    godot.write_text('#!/bin/sh\nfor a in "$@"; do printf "%s\\n" "$a"; done > "$0.args"\n')
+    godot.chmod(0o755)
+    monkeypatch.setenv("GODOT_BIN", str(godot))
+    return godot
+
+
+def _visit(tmp_path, monkeypatch, capsys, *argv) -> list:
+    monkeypatch.setenv("HBP_HOME", str(tmp_path / "hbp"))
+    assert hbp.main(["visit", *argv, "--dry-run"] if "--" not in argv else
+                    ["visit", *argv[:argv.index("--")], "--dry-run", *argv[argv.index("--"):]]) == 0
+    import shlex
+
+    return shlex.split(capsys.readouterr().out.strip().splitlines()[-1])
+
+
+def _token(path: Path, value: str = "") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text((value or "t" * 43) + "\n")
+    path.chmod(0o600)
+    return path
+
+
+def test_the_visit_command_line_for_each_place_you_visit_from(tmp_path, monkeypatch, capsys):
+    godot = _fake_godot(tmp_path, monkeypatch)
+    home = tmp_path / "hbp"
+    project = str(REPO / "world" / "realistic")
+    # One machine: the world here, as the owner, with the owner's join token; voice both ways.
+    hbp.save(_cfg("all"), home)
+    mine = _token(home / "owner.token")
+    words = _visit(tmp_path, monkeypatch, capsys)
+    assert words == [str(godot), "--path", project, "--", "--visit", "127.0.0.1:8800", "--name", "Owner",
+                     "--join-token-file", str(mine), "--mic", "--tts"]
+    assert "--admin-token-file" not in words
+    # The Spark's settings: its world PC. Another visitor name, no microphone, a headset.
+    hbp.save(_cfg("spark", owner={"avatar": "Kari"}), home)
+    words = _visit(tmp_path, monkeypatch, capsys, "--no-mic", "--vr")
+    assert words[:4] == [str(godot), "--xr-mode", "on", "--path"]
+    assert words[words.index("--") + 1:] == ["--visit", "worldpc:8800", "--name", "Kari", "--join-token-file",
+                                              str(mine), "--tts", "--vr"]
+    # The world PC: its own world.
+    hbp.save(_cfg("world"), home)
+    assert _visit(tmp_path, monkeypatch, capsys)[5] == "127.0.0.1:8800"
+    # A PC with only the repository: the world and a researcher's handed-over files, a check
+    # without a window, and the client's own options after --.
+    (home / "hbp.json").unlink()
+    theirs = _token(tmp_path / "handover" / "R01.token")
+    _token(tmp_path / "handover" / "research.token", "r" * 43)
+    words = _visit(tmp_path, monkeypatch, capsys, "192.168.1.20", "--name", "Anna", "--token", str(theirs),
+                   "--research", "http://spark:8080", "--no-tts", "--headless", "--", "--quit-after", "30")
+    assert words[:2] == [str(godot), "--headless"]
+    assert words[words.index("--") + 1:] == [
+        "--visit", "192.168.1.20:8800", "--name", "Anna", "--join-token-file", str(theirs), "--mic",
+        "--research", "http://spark:8080", "--research-token-file", str(tmp_path / "handover" / "research.token"),
+        "--quit-after", "30"]
+    for given, address in (("worldpc:9000", "worldpc:9000"), ("fd00::5", "[fd00::5]:8800"),
+                           ("[fd00::5]", "[fd00::5]:8800"), ("[fd00::5]:8801", "[fd00::5]:8801"),
+                           ("ws://wsbox:8800/ws", "ws://wsbox:8800/ws")):
+        assert hbp.visit_address(given) == address
+
+
+def test_the_visit_says_where_the_token_is_when_it_is_missing(tmp_path, monkeypatch, capsys):
+    _fake_godot(tmp_path, monkeypatch)
+    home = tmp_path / "hbp"
+    monkeypatch.setenv("HBP_HOME", str(home))
+    with pytest.raises(SystemExit) as said:
+        hbp.main(["visit", "worldpc"])
+    text = str(said.value)
+    assert f"No join token at {home / 'owner.token'}" in text
+    assert f"scp spark:.config/hbp/owner.token {home / 'owner.token'}" in text and "run ./hbp up there first" in text
+    with pytest.raises(SystemExit, match="Which world"):
+        hbp.main(["visit"])
+    hbp.save(_cfg("spark"), home)
+    with pytest.raises(SystemExit, match=r"\./hbp up here registers you as the owner \(Owner\)"):
+        hbp.main(["visit"])
+    with pytest.raises(SystemExit, match="handover"):
+        hbp.main(["visit", "--token", str(tmp_path / "nowhere.token")])
+    # Never the world's admin token.
+    _token(home / "world-admin-token", "a" * 43)
+    _token(home / "owner.token", "a" * 43)
+    with pytest.raises(SystemExit, match="the world's admin token"):
+        hbp.main(["visit"])
+    # A token others could read is made the owner's alone.
+    _token(home / "owner.token").chmod(0o644)
+    _visit(tmp_path, monkeypatch, capsys)
+    assert stat.S_IMODE((home / "owner.token").stat().st_mode) == 0o600
+
+
+def test_the_visit_runs_godot_here_without_docker(tmp_path, monkeypatch, capsys):
+    godot = _fake_godot(tmp_path, monkeypatch)
+    monkeypatch.setenv("HBP_HOME", str(tmp_path / "hbp"))
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))              # no docker on this PC
+    token = _token(tmp_path / "hbp" / "owner.token")
+    assert hbp.main(["visit", "worldpc", "--", "--say", "hello"]) == 0
+    args = (tmp_path / "bin" / "godot.args").read_text().splitlines()
+    assert args[args.index("--") + 1:] == ["--visit", "worldpc:8800", "--name", "Owner", "--join-token-file",
+                                           str(token), "--mic", "--tts", "--say", "hello"]
+    assert godot.exists()
+
+
+def test_the_visit_fetches_godot_once_if_it_is_not_here(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("GODOT_BIN", raising=False)
+    fetched = tmp_path / "bin" / "Godot_v4.4.1-stable_linux.x86_64"
+    script = tmp_path / "get_godot.py"
+    script.write_text("import sys, pathlib\n"
+                      f"exe = pathlib.Path({str(fetched)!r})\n"
+                      f"log = pathlib.Path({str(tmp_path / 'calls')!r})\n"
+                      "log.open('a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+                      "if sys.argv[1:] == ['--print']:\n"
+                      "    print(exe if exe.exists() else 'not installed (run without --print)')\n"
+                      "    sys.exit(0 if exe.exists() else 1)\n"
+                      "exe.parent.mkdir(parents=True, exist_ok=True); exe.write_text('')\n")
+    monkeypatch.setattr(hbp, "GET_GODOT", script)
+    assert hbp.find_godot(fetch=False) == ""
+    assert hbp.find_godot() == str(fetched)
+    assert hbp.find_godot() == str(fetched)
+    calls = (tmp_path / "calls").read_text().splitlines()
+    assert calls == ["--print", "--print", f"--version {hbp.godot_version()}", "--print", "--print"]
+    assert hbp.godot_version() == "4.4.1"                         # the world's image's (Dockerfile.world)
+    with pytest.raises(SystemExit, match="No Godot at"):
+        hbp.find_godot(str(tmp_path / "nowhere"))
+
+
 DOCKER = shutil.which("docker")
 
 

@@ -44,7 +44,7 @@ and piece of furniture is a CC0 scan.*
 | Machine (`./hbp setup ROLE`) | Its containers | Not containers |
 |---|---|---|
 | **DGX Spark** (`spark`; arm64, DGX OS: Docker and the NVIDIA Container Toolkit are there) | `life` (the brain, on the GPU: its infancy, then real time; its night 01:00–05:00 inside it; the daily battery at 05:30 beside it), `coordinator` (the enrolled devices), `writer` (the research record's only writer, no network), `page` (the research page), `door` (the way in from the home network, and the life's one way out, to its world), `web-net` + `gateway` + `searxng` (its computer's read-only web gateway and the house's own search), `web-names` (the names the gateway strips), `record-jobs` (the daily anchor at 06:10, the record's whole walk on Sundays) | |
-| **World PC** (`world`; amd64, an NVIDIA GPU) | `world` (the Godot world server; it renders the being's eyes on the GPU), `people` (the person-runner, `--people`), `library` (your films, books and music, `--library DIR`) | the **visit client** you visit with (Godot's window, microphone, a VR headset): a desktop program, as before |
+| **World PC** (`world`; amd64, an NVIDIA GPU) | `world` (the Godot world server; it renders the being's eyes on the GPU), `people` (the person-runner, `--people`), `library` (your films, books and music, `--library DIR`) | the **visit client** you visit with (Godot's window, microphone, a VR headset): a desktop program, as before, started by `./hbp visit` on whichever PC you visit from |
 | **GPU PC** (`gpu`; amd64, a 12 GB card; may be the world PC) | `features` (DINOv2-B, Whisper turbo's encoder), `teacher` (Qwen3.5-9B in 4-bit), `asr` (visitors' speech into words) | |
 | **The anchors' other machine** (`anchors`; anything with Docker: a NAS, the GPU PC) | `anchors` (an sshd whose one key, the Spark's, may only append an anchor line or read the log) | |
 | **One GPU machine for everything** (`all`) | everything of the Spark, the world PC and the GPU PC, wired together on the machine | |
@@ -162,6 +162,18 @@ Both answer the home network only, under a home-network name (an address, a sing
 name, `.local`, or a name in `--home-names`), through the door, which hands the page each
 client's own address; Docker's own networks never count as home
 ([security-review.md](security-review.md), "In containers").
+
+**You, as a visitor.** `./hbp up` also registers you in the research registry, once, under
+your visitor name (`--avatar`, the name the life listens for, `Owner` by default) with the
+role `owner` (pseudonym `O01`; the owner's role needs no consent record), as the record's
+account, the way `./hbp participants add` does. Your join token goes to
+`~/.config/hbp/owner.token` (yours alone, 0600), and the world's visitors file is written
+with you in it: on one machine it goes straight to the world; otherwise `./hbp up` says to
+copy `~/.config/hbp/visitors.json` to the world PC's `~/.config/hbp/` and run `./hbp visitors
+--install` there. Each later `up` only looks; if `owner.token` is missing it issues you a new
+one (`participants token`, which stops the old one) and says so. `./hbp visit` joins with
+that token, never with the world's admin token: a visit needs no more than to be let in
+under your name.
 
 The life's settings are `~/.config/hbp/life.env`, written from `hbp.json` by `./hbp`
 (`./hbp setup spark --life-args ...` to change them; `./hbp up` to apply). It runs its
@@ -281,10 +293,10 @@ the television, the study shelf and the radio hold them.
 **Who may join, and as whom** (`docs/research/visiting.md`, "Join tokens"). The world
 lets in only peers on the home network; it refuses anyone joining as the being without the
 life's token, and anyone joining under a researcher's name without that person's join token.
-The visitors file (names and their tokens' SHA-256) is written on the Spark by `./hbp
-participants ...` and copied to `~/.config/hbp/visitors.json`; copy it here and run `./hbp
-visitors --install` (the world reads it again by itself). Guests only with `--world-args
---allow-guests`.
+The visitors file (names and their tokens' SHA-256) is written on the Spark by `./hbp up`
+(you, the owner) and `./hbp participants ...`, and copied to `~/.config/hbp/visitors.json`
+there; copy it here and run `./hbp visitors --install` (the world reads it again by
+itself). Guests only with `--world-args --allow-guests`.
 
 ## The GPU PC
 
@@ -351,7 +363,10 @@ In this order:
    again; `./hbp logs world` says who talks through which model.
 2. **Phones / small PCs**: `llama-server --host 0.0.0.0` (or Ollama).
 3. **Spark**: `./hbp setup spark`, `./hbp fetch`, `./hbp up`. It prints the anchor key's
-   line.
+   line, and registers you as the owner with a join token of your own
+   (`~/.config/hbp/owner.token`, for step 10). Copy the visitors file it wrote
+   (`~/.config/hbp/visitors.json`) to the world PC's `~/.config/hbp/` and run `./hbp visitors
+   --install` there.
 4. **GPU PC**: `./hbp pair gpu-pc` on the Spark, then `./hbp setup gpu --join <CODE>`,
    `./hbp fetch`, `./hbp up` there.
 5. **Anchors' machine**: `./hbp setup anchors --key '...'`, `./hbp up`; on the Spark
@@ -370,10 +385,21 @@ In this order:
    researcher --consent-version 2`, then `./hbp participants handover R01 ~/hbp-handover`
    (their join token and the research token, to give them), and the visitors file to the
    world PC ([operations.md](operations.md), section 6).
-10. **Visit it**: on your PC, the Godot visit client (`GODOT=$(python
-    world/realistic/get_godot.py --print)`, then `$GODOT --path world/realistic -- --visit
-    worldpc:8800 --name Owner --mic --tts`; `--xr-mode on ... --vr` for a headset). Walk up
-    to it and say hello. Give it a name: "your name is …".
+10. **Visit it**: from your PC, with the repository cloned there (no `./hbp setup` and no
+    Docker needed on it), and your join token from the Spark (step 3):
+
+    ```bash
+    mkdir -p ~/.config/hbp && scp spark:.config/hbp/owner.token ~/.config/hbp/   # once
+    ./hbp visit worldpc
+    ```
+
+    It runs the Godot visit client here (fetched the first time,
+    `world/realistic/get_godot.py`, the world's own version) as your visitor name, with your
+    join token, your microphone (hold V to speak) and this PC's voices: `--no-mic`, `--vr` for
+    a headset, `--name` for another visitor name; anything after `--` goes to the client. On
+    one machine, or on the world PC, `./hbp visit` alone. Walk up to it and say hello. Give it
+    a name: "your name is …". Without `./hbp`: `$GODOT --path world/realistic -- --visit
+    worldpc:8800 --name Owner --join-token-file ~/.config/hbp/owner.token --mic --tts`.
 11. The next morning, read its night: `./hbp logs life | grep -E "\[night\]|Night [0-9]"`;
     `/embodied` and `/aware` at its terminal measure it.
 
@@ -427,8 +453,12 @@ profile, kept a passing change by itself, and refused what Docker's default refu
 (`tests/test_selfchange_container.py`). With a file over the life's `/proc/meminfo` standing
 in for NVIDIA's mount, the life's own sandbox did not hold, the gate container's did, and the
 change was tested there and kept by itself; with a stand-in for NVIDIA's CDI spec the life got
-its device and libraries through its own copy of the spec and its own sandbox held. Not run
-here: a GPU, arm64, NGC images, the real
+its device and libraries through its own copy of the spec and its own sandbox held. The
+owner's registration in `./hbp up` ran with the
+participants command itself on a record folder (no Docker), and `./hbp visit`'s own command
+line, headless, joined the Godot world with the join token it wrote; another token was
+refused (`tests/test_hbp_visit.py`); its run in the containers
+(`tests/test_containers.py`) was not. Not run here: a GPU, arm64, NGC images, the real
 models, AppArmor (`hbp-life` compiles with Ubuntu 24.04's parser; this machine's kernel
 has no AppArmor to load it into). The rehearsal of the accounts' setup, and what
 the containers' run found, is [rehearsal.md](rehearsal.md).
