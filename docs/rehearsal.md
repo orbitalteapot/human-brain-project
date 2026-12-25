@@ -68,6 +68,21 @@ default. The way there found three things:
 AppArmor could not be rehearsed (this kernel has none): `hbp-life` compiles with Ubuntu
 24.04's parser (4.0.1); the checklist below has what to check on the Spark.
 
+**Joining the world as the owner.** The documented visit gave the client no token, so it
+fell back to the admin token file in the checkout (`world/realistic/.admin-token`). In
+containers the world's admin token is in the world PC's `~/.config/hbp/world-admin-token`,
+and on the owner's own PC there is none: the world refused the join ("this world takes
+known visitors only"). Now `./hbp up` on the Spark registers the owner once (role `owner`,
+as the record's account) and writes their own join token to `~/.config/hbp/owner.token`
+(0600), and `./hbp visit` runs the visit client with it, never with the admin token. Run
+here without Docker: the registration with the participants command itself on a record
+folder of the test's (`tests/test_hbp.py`: registered once, a missing token issued anew and
+the old one refused), and `./hbp visit`'s own command line, headless with a short
+`--quit-after`, against the Godot world (`tests/test_hbp_visit.py`: the owner let in under
+their name, another token refused, the world with "Owner" in it). The same in the
+containers is `tests/test_containers.py` (`test_up_registers_the_owner_once_...`), which
+was not run here: the images were not built in this round.
+
 ## What stood in for what
 
 The rest of this page is the accounts' rehearsal of 24 December 2026.
@@ -387,8 +402,14 @@ Tick each on the machines themselves. The life is set up as containers now
 - [ ] `./hbp logs anchors`: "append-only" (else its volume's file system does not keep the attribute: put Docker's data on ext4 or xfs).
 - [ ] From the Spark: `./hbp record --net -- python -m brain.research.anchor check --root /srv/hbp/research --key /srv/hbp/record/.ssh/hbp-anchor --ssh hbp-anchor@anchors` through every anchor; `ssh ... hbp-anchor@anchors rm anchors.jsonl` refused.
 
+**Your visit** (from your own PC: the repository cloned there, no `./hbp setup`, no Docker)
+- [ ] The Spark's first `./hbp up` said `You are registered as the owner, Owner (O01), with a join token of your own: ~/.config/hbp/owner.token`; `stat -c %a ~/.config/hbp/owner.token` prints `600`; `./hbp participants list` has `O01 owner ... Owner` once, and another `./hbp up` adds no one.
+- [ ] The visitors file it wrote is on the world PC (`./hbp visitors --install` there; on one machine it went there by itself).
+- [ ] From your PC: `mkdir -p ~/.config/hbp && scp spark:.config/hbp/owner.token ~/.config/hbp/`, then `./hbp visit worldpc` fetches Godot the first time and joins: the window's log says `you are in the world as Owner`. Walk into its view and say hello: the being has "Owner" before it, and hears you by that name (`./hbp owner sh -c 'grep -h heard /srv/hbp/research/days/*.jsonl | grep -c Owner'` on the Spark counts your lines). With a headset: `./hbp visit worldpc --vr`. On the world PC itself: `./hbp visit`.
+- [ ] Never the admin token: on the world PC, `./hbp visit --token ~/.config/hbp/world-admin-token` refuses ("the world's admin token"). Delete the Spark's `~/.config/hbp/owner.token` and `./hbp up`: it says `a new one is issued`, and once the new visitors file is on the world PC your PC's old copy is refused until you copy the new one.
+
 **Research**
-- [ ] Register a test researcher (`./hbp participants add ...`), `./hbp participants handover R01 DIR`, the visitors file to the world PC; their join with their token works, with another's is refused.
+- [ ] Register a test researcher (`./hbp participants add ...`), `./hbp participants handover R01 DIR`, the visitors file to the world PC; their join with their token works, with another's is refused; from their PC, `./hbp visit worldpc --name Anna --token DIR/R01.token --research http://spark:8080` joins and begins a session (F3).
 - [ ] Withdraw them with the life stopped (`./hbp compose stop life coordinator`), `--dry-run` first: the life pass runs in a fresh life container (its lines in your terminal), the record pass in the writer; then `./hbp up`.
 
 ### Without containers

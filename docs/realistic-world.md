@@ -230,6 +230,11 @@ is still there. Before the connection is closed, `leave` waits for the world to 
 
 ## Visit as the owner
 
+In the containers' deployment, `./hbp visit worldpc` (on one machine or the world PC,
+`./hbp visit`) runs the first of these for you, with `--mic --tts` and the join token
+`./hbp up` on the Spark made for you (`~/.config/hbp/owner.token`; `docs/setup.md`, step 10);
+`./hbp visit --vr` the third.
+
 ```bash
 $GODOT --path world/realistic -- --visit worldpc:8800 --name Owner --join-token-file ~/hbp/O01.token   # from any PC (desktop)
 $GODOT --path world/realistic -- --visit worldpc:8800 --mic --tts           # speak and listen

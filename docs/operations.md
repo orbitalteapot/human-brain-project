@@ -42,11 +42,25 @@ The everyday ones:
 ./hbp participants add Anna --role researcher --consent-version 2 --date 2027-01-05 --recorded words,voice,face,movement
 ./hbp participants handover R01 ~/hbp-handover   # their join token and the research token, owner-only
 ./hbp visitors                                # the visitors file, out to ~/.config/hbp/visitors.json
+./hbp visit worldpc                           # on your PC: the visit client, with your own join token
 ./hbp enrol --name Anna --role researcher --voice anna.wav
 ./hbp participants withdraw R01 --dry-run     # the life stopped first: ./hbp compose stop life coordinator
 ./hbp update                                  # your new commit: the images, and a merge into the life's clone
 ./hbp backup /mnt/backup                       # a stopped life's volumes and your settings
 ```
+
+**Visiting it.** `./hbp up` on the Spark registers you, once, as the owner under your visitor
+name (role `owner`, `O01`) and writes your own join token to `~/.config/hbp/owner.token`
+(0600), with the visitors file for the world PC (on one machine it goes there by itself).
+Copy the token to the PC you visit from, once (`mkdir -p ~/.config/hbp && scp
+spark:.config/hbp/owner.token ~/.config/hbp/`), then `./hbp visit worldpc` there (the
+repository cloned; no setup and no Docker): the Godot visit client, fetched the first time,
+with your microphone and this PC's voices (`--no-mic`, `--vr`, `--name`; after `--`, the
+client's own options). On one machine or on the world PC, `./hbp visit`. It joins with your
+join token, never the world's admin token. Lost it, or deleted it? `./hbp up` on the Spark
+issues a new one (the old one stops once the world has the new visitors file). A researcher
+visits with the files you handed over: `./hbp visit worldpc --name Anna --token DIR/R01.token
+--research http://spark:8080` ([research/visiting.md](research/visiting.md)).
 
 A withdrawal (section 6) runs its record pass in the writer, as before, and its life pass
 in a fresh life container, as the life, started by `./hbp` through a socket it holds for
@@ -345,6 +359,11 @@ HBP_RECORD_SOCKET=/run/hbp-record/record.sock .venv/bin/python -m brain.research
   (section 6). If their token is lost or seen by others, issue a new one (section 6). A
   refusal that says they withdrew is meant: they come back only by consenting again
   (section 6, "Coming back").
+- **You are refused** ("Owner joins only with their own join token", or "this world takes
+  known visitors only"): the world PC has no visitors file with you in it yet (copy
+  `~/.config/hbp/visitors.json` from the Spark, `./hbp visitors --install` there), or your
+  PC's `~/.config/hbp/owner.token` is older than the Spark's (copy it again), or your visitor
+  name is not `Owner` (`./hbp visit --name NAME`, the name `./hbp up` registered).
 
 ### The anchor push refused
 
@@ -916,7 +935,8 @@ life's clone in the life's). On the machine they are Docker volumes, `hbp_<name>
 volume ls`): `life-home` (the life's clone, checkpoints, workspace, corpora, its tokens),
 `record` (the record), `record-home` (the anchor key), `web-state` (the gateway's audit
 log), `models`, `world-home` (the world's tokens, visitors file, household). Your own:
-`~/.config/hbp` (`hbp.json`, what compose reads, your page token and the world's tokens).
+`~/.config/hbp` (`hbp.json`, what compose reads, your page token, the world's tokens and
+your join token, `owner.token`).
 The anchors' log is append-only even for root: `docker volume rm` refuses it until the
 attribute is lifted (`docker run --rm --cap-add LINUX_IMMUTABLE -v hbp_anchor-home:/v
 --entrypoint chattr hbp-anchors:local -a /v/anchors.jsonl`).

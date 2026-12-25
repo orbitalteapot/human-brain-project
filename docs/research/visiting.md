@@ -11,9 +11,11 @@ goes through the life's research API (`contract.md`, section 3). The code is
 ## Before the visit
 
 - **Your join token.** Nobody can join the world under your name but you. When the owner
-  adds you (`python -m brain.research.participants add Anna --role researcher
-  --consent-version 2`), you are given a *join token*, a file
-  (`research/join/R01.token` on the Spark, owner-only). Keep your copy owner-only
+  adds you (`./hbp participants add Anna --role researcher --consent-version 2` in the
+  containers; `python -m brain.research.participants add ...` without), you are given a
+  *join token*, a file (`research/join/R01.token` on the Spark, owner-only), which the
+  owner hands you with the research token (`./hbp participants handover R01 DIR`:
+  `DIR/R01.token` and `DIR/research.token`). Keep your copy owner-only
   (`chmod 600`) and give it to the visit client with `--join-token-file`. Without it, the
   world refuses to let anyone in under a registered researcher's name, and refuses you
   too. Lost it, or think someone saw it? The owner runs
@@ -38,6 +40,21 @@ goes through the life's research API (`contract.md`, section 3). The code is
   (`world/realistic/scripts/address.gd`).
 
 ## Start
+
+With the repository cloned on your PC (no set-up and no Docker needed there), `./hbp visit`
+starts the visit client with the files the owner handed you. It fetches Godot the first
+time, and passes anything after `--` to the client:
+
+```bash
+./hbp visit worldpc --name Anna --token ~/hbp/R01.token --research http://spark:8080 \
+    -- --observer --protocol mirror-mark --marker-labels "mark placed,looked at mirror,touched mark"
+```
+
+`--research` is the life's page server on the Spark, port 8080, which serves the research
+API (`/api/research/...`; the research page on port 8090 only reads the record). The research
+token is taken from `research.token` beside your join token, or `--research-token FILE`.
+`--no-mic` if you have no microphone, `--vr` for a headset. The same visits with the Godot
+client itself:
 
 ```bash
 # A researcher's visit, the observer panel open from the start
@@ -189,7 +206,8 @@ Who may join the world under which name (both worlds, the same rules:
 |---|---|---|
 | the being (the life) | the world's **being token** (`world/realistic/.being-token` on the world PC; the life keeps a copy), or the admin token | its own name, never a visitor's or a guest's |
 | a registered person (owner, researcher, guest of the record) | their own **join token** | the name it was issued for |
-| the owner | the world's admin token | any name |
+| the owner, as a visitor (`./hbp visit`) | their own **join token** (`~/.config/hbp/owner.token`: `./hbp up` registers them) | their visitor name |
+| the owner's tools (scenarios, the remote, the raw client on the world PC) | the world's admin token | any name |
 | anyone else | nothing | "guest 1", "guest 2", ... and only if the world was started with `--allow-guests` (off by default) |
 
 How a join token gets from the owner to the world and the visit client:
@@ -231,10 +249,20 @@ withdrew"). `participants visitors` rewrites the file on its own.
 person and joins with their own token. `--allow-guests` is for unregistered visitors. They
 take part only as "guest N": their words are recorded under that name, not their own.
 
-**The owner** on the world PC needs no join token. With no `--join-token-file`, the visit
-client joins with the world's admin token file (`--admin-token-file`, default
-`world/realistic/.admin-token`). This also covers `--local`. From any other PC, the
-owner can add themselves to the registry (`--role owner`) and use their own join token.
+**The owner** visits with a join token of their own, as everyone else does. `./hbp up` on
+the Spark registers them once, under their visitor name (the life's `--owner`: the avatar
+`./hbp setup spark` asked for, `Owner` by default), with the role `owner` (`O01`; no consent
+record for that role), as the record's account, and writes the token to
+`~/.config/hbp/owner.token` (0600) and the visitors file with it: straight into the world on
+one machine; otherwise copy it to the world PC (`./hbp visitors --install` there). A later
+`./hbp up` only looks; if `owner.token` is missing it issues a new one (`participants
+token`, which stops the old one) and says so. `./hbp visit [WORLD]`, on the owner's PC, the
+world PC or the one machine, joins with that file (copied from the Spark once: `scp
+spark:.config/hbp/owner.token ~/.config/hbp/`; it says so when it is missing), never with
+the world's admin token: a visit needs no more than to be let in under one's name. The raw
+client given no `--join-token-file` still joins with the world's admin token file
+(`--admin-token-file`, default `world/realistic/.admin-token`): the world PC without
+containers, and `--local`.
 
 ## Safety and failures
 
@@ -280,6 +308,10 @@ join rules on both worlds (the being without its token, a researcher without the
 with another's, guests only with `--allow-guests`, a browser from another origin, the
 cap on sessions, a flood, a guesser), the visit client joining with its token and refused
 without it, and the participants command issuing, reissuing and withdrawing tokens.
+`tests/test_hbp.py` covers the owner's registration in `./hbp up` (once; a missing token
+issued anew, the old one refused; 0600) and `./hbp visit`'s command line for each PC, and
+`tests/test_hbp_visit.py` runs that command line headless against the Godot world: the owner
+let in under their name with their own join token, another token refused.
 
 Your voice: `tests/test_asr_host.py` checks the host's confidence and what it drops with
 a fake recogniser (no Whisper is loaded), and, under Godot, that a spoken line reaches the
