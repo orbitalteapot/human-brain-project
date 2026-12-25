@@ -5,8 +5,8 @@
 * sustained pain ends the session (reason ``welfare``), and a live protocol in progress
   stops at once, asking nothing more of the being;
 * after such a stop no research session may begin (423, and the record itself refuses)
-  until after its next night: the night's report lifts the pause, and so does the owner's
-  ``resume``; the pause survives a restart;
+  until after its next night: the night's report, inside its night by the writer's clock,
+  lifts the pause, and so does the owner's ``resume``; the pause survives a restart;
 * a participant who withdrew is refused; a name the registry does not have is noted;
 * a protocol and a session are learned from unless they say otherwise, and a protocol
   run with neither ``--fork`` nor ``--live`` runs on a fork.
@@ -62,6 +62,16 @@ def _client(app, host: str = "192.168.1.20"):
 
 def _auth(root: Path) -> dict:
     return {"Authorization": f"Bearer {research_token(root)}"}
+
+
+def _next_night(after: float) -> float:
+    """02:00 in the house's time (Europe/Oslo) on the first night after ``after``."""
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+
+    oslo = ZoneInfo("Europe/Oslo")
+    day = dt.datetime.fromtimestamp(after, oslo).date() + dt.timedelta(days=1)
+    return dt.datetime.combine(day, dt.time(2, 0), tzinfo=oslo).timestamp()
 
 
 def _pain(capture: Capture, clock: Clock, samples: int = 8, step: float = 5.0) -> None:
@@ -181,8 +191,11 @@ def test_pain_ends_the_session_and_stops_a_live_protocol_at_once(tmp_path):
             P.run(protocol, again, confirm=P.auto_confirm, log=lambda *_: None)
         assert len(list_sessions(root)) == 1
 
-        # Its next night's report lifts it.
+        # Its next night's report lifts it: inside its night, by the writer's clock
+        # (tests/test_security_welfare_pause.py: a report by day lifts nothing).
+        clock.now = _next_night(clock.now)
         capture.night("report", summary="slept; kept nothing", kept=False)
+        assert capture.paused is None
         sid = client.begin("the next morning")
         client.end(sid, "done")
     capture.close()

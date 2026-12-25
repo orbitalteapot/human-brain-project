@@ -35,7 +35,7 @@ the internet"). Everywhere else in this review, "nothing reaches the internet" n
 
 | ID | Severity | Finding | Status |
 |----|----------|---------|--------|
-| H1 | high | The being's own code runs uncontained in the living process: the protected set is enforced on diffs, not at run time | mitigated (owner's decision): the life runs as its own account `hbp-life`; the record is written by another (`hbp-record`); the code it runs in the life stays uncontained there. What the owner runs as `hbp-life` runs in its service's sandbox (`deploy/as_life.py`): fixed, pending a check on a machine with systemd |
+| H1 | high | The being's own code runs uncontained in the living process: the protected set is enforced on diffs, not at run time | mitigated (owner's decision): the life runs as its own account `hbp-life`; the record is written by another (`hbp-record`); the code it runs in the life stays uncontained there. What the owner runs as `hbp-life` runs in its service's sandbox (`deploy/as_life.py`): fixed, pending a check on a machine with systemd. A night report the life writes lifted the welfare pause at any hour: fixed (the writer's own clock decides) |
 | H2 | high | Self-change gate: a path git quotes (`"world/\303\251.py"`) passed the protected-path check | fixed |
 | H3 | high | Containment: host `/dev/shm` writable, `/run` sockets (session bus, user systemd) and host processes visible, only `/` read-only; later: the covers over hidden files could be unmounted from inside | fixed |
 | H4 | high | Forgetting unpickled any small file beside the checkpoint that held the person's name: a file the being's code wrote ran as the owner | fixed |
@@ -122,8 +122,32 @@ and `brain/research/anchor.py` (`docs/setup-without-containers.md`, step 5):
 
 What remains: the being's code still runs uncontained *inside the life's account* — it can
 do anything `hbp-life` can (its own files, the world's being token, the home network, its
-devices; a `night` report row it writes lifts the welfare pause early, since the writer
-cannot know the night happened).
+devices). It could also lift the welfare pause early, by writing a `night` report row at any
+hour, since the writer took that row's word for the night: that is closed (below).
+
+**The welfare pause lifted by a night report the life wrote (found after the review;
+fixed).** When sustained pain or distress ends a research session, no new session may
+begin until after the entity's next night, and only the owner may lift that sooner
+(`welfare.resume`). The pause was read back (`record.pause_of`) as lifted by any night
+`report` row after the `welfare` row, and that row is the life's own: faulty or self-changed
+code in the life could end the pause at any moment by writing one. Now the writer decides,
+as the row arrives, by **its own clock** (`brain/research/record.py`, "The night that lifts
+it"; `recorder.py`): a report lifts the pause only when that clock, on the house's wall clock
+(`world/locale.json`: Europe/Oslo, summer time included), says it arrived inside the night
+(01:00-05:00, or `--night-window` / `$HBP_NIGHT_WINDOW` given to the writer), after the
+`welfare` row that paused, and as the first report of that night. The writer then writes a
+`welfare.lifted` row of its own. A report at any other time, or a second one the same night,
+is kept as the plain row it is, and the writer adds a `note` saying it lifted nothing, and
+why. Every row's time is the writer's: through the socket the life gives none (`event`
+refuses a `t`, and a time in a row's data is read by nothing); in one process the arrival is
+judged by the record's clock, never by a `t` a caller passes. The pause is read back only
+from rows the writer writes itself (`welfare`, `welfare.lifted`, `welfare.resume`, and its
+`record.open` rows, which now say the pause as it held it, so reading back stops at the
+newest start), so a restart keeps each state. What remains: the life's code can still choose
+*not* to write its report, or write it inside the night without having slept; the pause then
+lasts until the next report inside a night, or the owner's `resume`, never less. A night run
+outside the window (accelerated days, a shrunk test window) lifts nothing; the owner lifts
+such a pause with `resume`. `tests/test_security_welfare_pause.py`.
 
 **The owner's commands as the life (found in the deployment rehearsal; fixed, pending a
 check on a machine with systemd).** The being's code also ran outside its units' sandbox
@@ -968,6 +992,18 @@ to `net_server.gd` are confined to these:
 ---
 
 ## Tests
+
+The welfare pause (H1, found after the review): `tests/test_security_welfare_pause.py` — a
+night report at 14:00 leaves the pause in place, kept as a plain row with a note saying so;
+the night's first report at 02:00 after the welfare row lifts it, with a `welfare.lifted` row;
+a time the sender gives (the row's `t`, a time in its data) changes nothing, either way; a
+second report the same night lifts nothing, also after a restart; the owner's `resume` still
+lifts it; restarts keep each state, read back from the writer's own rows and stopping at its
+newest `record.open`; the house's night is Oslo's wall clock with its summer time, and a window
+across midnight is one night; through the writer's process the life writes neither
+`welfare.lifted` nor `record.open`, every row's time is the writer's, the next night lifts it
+across the writer's restarts, and the writer keeps the window it is told (`--night-window`,
+`$HBP_NIGHT_WINDOW`).
 
 The gate container and the life's GPU through CDI (added with them): `tests/test_gate_container.py`,
 `tests/test_life_gpu.py`, and with Docker `tests/test_selfchange_container.py`
