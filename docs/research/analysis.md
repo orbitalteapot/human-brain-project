@@ -366,6 +366,9 @@ Access rules:
   `aliases`.
 - **The session files are not chained.** Sessions are read from the chain wherever the
   chain has them.
-- **Checking the chain reads the whole record.** That takes time on a long life. The
-  page walks the chain again only when the files changed. `load(..., verdict=...)`
-  reuses a verdict already taken.
+- **Checking the chain reads the whole record's bytes.** Closed days are hashed, not read
+  row by row, but that still takes minutes on a long life. The page walks the chain again
+  only when the files changed, and keeps each closed day's digest by the file's identity
+  (device, inode, size, modification and change times): it hashes a closed day again only
+  when that file changed, so while the life writes a re-check costs today's rows.
+  `load(..., verdict=...)` reuses a verdict already taken.

@@ -109,6 +109,16 @@ routine checks do not walk what is already verified (`brain/research/verified.py
   anchor push and check, `analysis.load` and the research page, `python -m brain.research
   verify`, governance's checks after forgetting, the writer as it starts, and `system_check`
   do. Without an anchored prefix (a new record, or one never anchored) it is the whole walk.
+  The research page keeps each closed day's digest by the file's identity (device, inode,
+  size, modification and change times), so it hashes a closed day again only when that file
+  changed.
+* **The checks of forgetting** (`governance.verify_redactions`, and `system_check`'s
+  withdrawals) read only forget rows, notes and the rows that hold a redacted copy. Each
+  entry of the prefix keeps where those rows are in its day (`indexed`), so in a closed day
+  confirmed by its digest they are read there and nowhere else (`verified.read_indexed`). A
+  copy changed in a closed day changes its digest, and the day is read row by row again; when
+  the chain does not verify, they read every row, as before. An entry made before there was
+  an index has none: that day is read whole for them.
 * **The push** adds an entry for each day it walked that has closed since, and commits to
   the prefix in its anchor. **Forgetting** rewrites closed days: the writer walks each again,
   adds an entry for its new bytes, and says so in a `record.verified` row; those days are

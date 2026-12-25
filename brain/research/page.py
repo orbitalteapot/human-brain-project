@@ -54,6 +54,7 @@ from .capture import ENDED_BY
 from .export import Pseudonymiser, export_zip
 from .record import DEFAULT_ROOT, Verdict, day_files, list_sessions
 from .report import development_report, session_report
+from .verified import DigestCache
 
 _SID = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 _HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
@@ -147,25 +148,32 @@ def token_from_file(path: Path) -> str:
 
 class Verifier:
     """The chain's verdict, walked again whenever a day file changed since the last
-    walk (one walk at a time; callers during a walk wait for it)."""
+    walk (one walk at a time; callers during a walk wait for it). The closed days' digests
+    are kept between walks by each file's identity (``verified.DigestCache``: device,
+    inode, size, modification and change times), so a walk again hashes only a day file
+    that changed: while the life writes, a request costs a ``stat`` per day and the rows
+    walked (today's, and yesterday's until the next anchor), not the record's bytes."""
 
     def __init__(self, root: Path):
         self.root = root
         self._lock = threading.Lock()
         self._key: Optional[Tuple] = None
         self._verdict: Optional[Verdict] = None
+        self.cache = DigestCache()
         self.checked_at: Optional[float] = None
         self.seconds: Optional[float] = None
 
     def _state(self) -> Tuple:
-        return tuple((p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in day_files(self.root))
+        """Every day file's name and identity: a day changed in any way (its times set back
+        included) is walked again."""
+        return tuple((p.name, *DigestCache.identity(p)) for p in day_files(self.root))
 
     def verdict(self, fresh: bool = False) -> Verdict:
         with self._lock:
             key = self._state()
             if fresh or key != self._key or self._verdict is None:
                 started = time.monotonic()
-                self._verdict = check(self.root)
+                self._verdict = check(self.root, cache=self.cache)
                 self.seconds = time.monotonic() - started
                 self._key, self.checked_at = key, time.time()
             return self._verdict

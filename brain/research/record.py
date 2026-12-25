@@ -227,6 +227,17 @@ FORGOTTEN = "[forgotten]"
 RESUME = "welfare.resume"
 #: The participants registry, in the record's folder (``brain/research/participants.py``).
 REGISTRY = "participants.json"
+#: The kinds of row a walk notes the place of, day by day, with every row that holds a
+#: redacted copy (``indexed``): the checks of forgetting read only these
+#: (``governance.verify_redactions``, ``system_check``'s withdrawals), and the verified
+#: prefix keeps where they are in each closed day, so those checks need not read the rest.
+INDEXED_KINDS = ("forget", "note")
+
+
+def indexed(row: Dict[str, Any]) -> bool:
+    """Whether a walk notes where ``row`` is: a forget row, a note, or a row that holds a
+    redacted copy."""
+    return row.get("kind") in INDEXED_KINDS or "redacted" in row
 
 
 def _dumps(value: Any) -> str:
@@ -705,7 +716,8 @@ class ResearchRecord:
         size = copy.stat().st_size
         now = {"kind": "day", "day": day, "bytes": size, "sha256": hasher.hexdigest(), "rows": walker.count,
                "first": entry.get("first"), "start": entry.get("start"), "head": walker.prev,
-               "anchors": {str(s): walker.hashes.get(s) for s in sorted(walker.hashes)}, "why": "rewritten"}
+               "anchors": {str(s): walker.hashes.get(s) for s in sorted(walker.hashes)},
+               "indexed": {str(s): at for s, at in sorted(walker.indexed.items())}, "why": "rewritten"}
         if not problem and any(now[k] != entry.get(k) for k in SAME):
             problem = (f"it now holds {now['rows']} rows ending at {now['head'][:16]}, not the {entry.get('rows')} "
                        f"ending at {str(entry.get('head'))[:16]} it was verified with")
@@ -930,7 +942,7 @@ class Verdict:
 
 def verify(root: PathLike = DEFAULT_ROOT, anchor: Optional[str] = None,
            live: bool = False, anchors: Optional[Sequence[Any]] = None,
-           incremental: bool = False) -> Verdict:
+           incremental: bool = False, cache=None) -> Verdict:
     """Walk the whole chain: every row's hash, every link, every seq in order, days in
     order. ``anchor``: a head hash copied earlier (``head.json``); the chain must still
     pass through it. ``anchors``: many such, each a hash or ``{"seq", "hash"}`` (the
@@ -945,11 +957,12 @@ def verify(root: PathLike = DEFAULT_ROOT, anchor: Optional[str] = None,
     their bytes, and only the rest is walked row by row; the anchors that vouch for the
     prefix are ``anchors`` when given, else the local copy (``anchors.jsonl``). Without a
     prefix, or one that no longer matches its anchors, it is the whole walk (and, in the
-    second case, a problem). The default stays the whole walk."""
+    second case, a problem). The default stays the whole walk. ``cache``: closed days'
+    digests kept between routine checks (``verified.DigestCache``: the research page's)."""
     if incremental:
         from .verified import walk
 
-        return walk(root, anchor=anchor, live=live, anchors=anchors).as_verdict()
+        return walk(root, anchor=anchor, live=live, anchors=anchors, cache=cache).as_verdict()
     walker = _Walk(anchor, anchors)
     files = day_files(root)
     for path in files:
@@ -980,7 +993,9 @@ class _Walk:
     hash, the next seq, the rows counted), and what the anchors ask of it. ``verify``
     walks every day file; ``verified.walk`` walks only those it cannot confirm by their
     digest, with exactly these checks, and steps over the others (``step``).
-    ``collect``: seqs whose hashes to keep (``hashes``), without asking anything of them."""
+    ``collect``: seqs whose hashes to keep (``hashes``), without asking anything of them.
+    ``indexed``: after each ``day``, where its ``indexed`` rows begin (``{seq: byte
+    offset}``), which the verified prefix keeps with the day."""
 
     def __init__(self, anchor: Optional[str] = None, anchors: Optional[Sequence[Any]] = None,
                  collect: Iterable[int] = ()):
@@ -988,6 +1003,7 @@ class _Walk:
         self.looking, self.seen = set(self.loose), set()
         self.keep = {int(s) for s in collect} | set(self.wanted)
         self.hashes: Dict[int, str] = {}
+        self.indexed: Dict[int, int] = {}
         self.prev, self.seq, self.count = GENESIS, 0, 0
 
     def day(self, path: Path, live: bool = False, digest: Any = None, as_day: Optional[str] = None) -> str:
@@ -1001,7 +1017,8 @@ class _Walk:
         stem = as_day or path.stem
         name = f"{as_day}.jsonl" if as_day else path.name
         loads, update = json.loads, digest.update if digest is not None else None
-        number, problem = 0, ""
+        number, problem, offset = 0, "", 0
+        places = self.indexed = {}
         try:
             with path.open("rb") as handle:
                 for number, raw in enumerate(handle, 1):
@@ -1037,6 +1054,9 @@ class _Walk:
                             return (f"row {seq} ({name} line {number}) is not the row anchored there "
                                     f"(anchor {wanted[seq][:16]}, now {value[:16]}): rewritten since")
                         self.hashes[seq] = value
+                    if row.get("kind") in INDEXED_KINDS or "redacted" in row:
+                        places[seq] = offset
+                    offset += len(raw)
                     prev, seq, count = value, seq + 1, count + 1
                     if prev in looking:
                         self.seen.add(prev)
