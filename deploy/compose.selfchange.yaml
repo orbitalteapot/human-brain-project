@@ -26,8 +26,12 @@
 # in gate-stage (its to write, the gate container's to read) and asks through gate-sock (the
 # gate container's to answer, the life's to connect to, read-only). Where neither holds, the
 # gate asks you instead of deciding itself.
+#
+# no-new-privileges:true is not repeated here: compose.yaml gives it to every service, and
+# Compose adds a later file's list to the earlier one's. A Compose that does not then drop the
+# repeat refuses the result ("security_opt items at 0 and 1 are equal"), and with it ./hbp up
+# (tests/test_compose_files.py renders every combination of these files ./hbp uses).
 x-sandbox: &sandbox
-  - no-new-privileges:true
   - seccomp=./container/seccomp-life.json
   - apparmor=hbp-life
   - systempaths=unconfined
