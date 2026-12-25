@@ -73,8 +73,9 @@ AppArmor could not be rehearsed (this kernel has none): `hbp-life` compiles with
 daemon of their own the same way (a stand-in for PyTorch; no GPU, no NVIDIA toolkit), with
 `tests/test_selfchange_container.py` (10 passed), and `tests/test_gate_container.py`,
 `tests/test_selfchange.py` and `tests/test_security_selfchange.py` inside a life container
-(57 passed) and `tests/test_gate_container.py` and `tests/test_security_selfchange.py` inside
-a gate container as its own account (43 passed), none skipped. A file over the life's
+(58 passed) and `tests/test_gate_container.py` and `tests/test_security_selfchange.py` inside
+a gate container as its own account (44 passed), none skipped (the stand-in for PyTorch
+without `tests/conftest.py`, which sets PyTorch's threads). A file over the life's
 `/proc/meminfo` stood in for NVIDIA's tmpfs over `/proc/driver/nvidia`: the life's own probe
 said "... /proc/meminfo is mounted over it", the gate container's held, and the trial change
 was tested there and kept by itself (`contained in the gate container`); `refused.py` refused
