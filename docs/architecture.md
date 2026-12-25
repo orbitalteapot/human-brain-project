@@ -235,6 +235,18 @@ conversational moment, so it says something feels off all the time. Every number
 controls, the diagnostics that shaped the design, and what only a real run can show:
 [docs/introspection.md](introspection.md).
 
+A preregistered run on a bigger brain (`studies/awareness-at-scale/plan.toml`) used two
+seeds of a 40M-parameter brain trained 3000 steps on a CPU:
+
+* the trained sense is learned (0.77 and 0.87 in training) and felt in conversation;
+* detection of the held-out kinds passed in one seed (0.654, p = 0.020) and not in the
+  other (0.536, p = 0.18): **not replicated**;
+* where it passed it rests on amplified vision, a change much like the trained one, and a
+  foreign percept is still not detected;
+* privileged self-knowledge and attribution are at chance.
+
+Details: [docs/introspection.md](introspection.md#a-bigger-brain-trained-longer-preregistered).
+
 ---
 
 ## Senses only, and a self that is measured

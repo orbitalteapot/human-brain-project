@@ -242,7 +242,8 @@ def injection_trials(
 
 def injection_awareness(trials: Sequence[InjectionTrial], seed: int = 0,
                         null_draws: int = 40,
-                        trained_kinds: Sequence[str] = ()) -> Dict[str, object]:
+                        trained_kinds: Sequence[str] = (),
+                        keep_scores: bool = False) -> Dict[str, object]:
     """Grounding, then detection and identification on held-out kinds.
 
     Every fold holds its test kind out of the *reader*. ``trained_kinds`` says which
@@ -258,6 +259,10 @@ def injection_awareness(trials: Sequence[InjectionTrial], seed: int = 0,
     Each group has its own shuffled-label null, averaged over the group's folds as its
     figure is. ``felt`` is the ``disturbance`` channel alone — the brain's own sense
     that something is off, read with no reader at all — against its clean twin.
+
+    ``keep_scores`` adds ``scores``: every trial's out-of-fold reader probability of
+    "injected", for its clean twin and its injected state (each trial is tested in exactly
+    one fold), so an analysis can take the moment as its unit.
     """
     if len(trials) < 12:
         return {"verdict": INSUFFICIENT, "missing": "at least 12 paired injection trials", "n": len(trials)}
@@ -282,6 +287,7 @@ def injection_awareness(trials: Sequence[InjectionTrial], seed: int = 0,
     null_detection: List[List[float]] = []
     null_identification: List[List[float]] = []
     fold_kinds: List[str] = []           # the held-out kind of each fold that ran
+    scores: List[Dict[str, object]] = []  # every tested trial's out-of-fold reader scores
     folds = [(held, half) for held in kinds for half in (0, 1)]
     for held, half in folds:
         train = [t for t in trials if t.kind != held and t.moment not in halves[half]]
@@ -295,7 +301,14 @@ def injection_awareness(trials: Sequence[InjectionTrial], seed: int = 0,
         y_test = [0] * len(test) + [1] * len(test)
         x_train_s, x_test_s = _standardise(x_train, x_test)
         reader = fit_reader(x_train_s, y_train, 2)
-        detection.append(confidence_auroc(reader(x_test_s)[:, 1].tolist(), y_test))
+        scored = reader(x_test_s)[:, 1].tolist()
+        detection.append(confidence_auroc(scored, y_test))
+        # Each trial is tested in exactly one fold: its out-of-fold scores, clean twin and
+        # injected, so a test can take the moment as its unit (a moment's trials share one
+        # clean twin) rather than the trial.
+        scores.extend({"moment": t.moment, "kind": t.kind, "stream": t.stream,
+                       "clean": c, "injected": i}
+                      for t, c, i in zip(test, scored[:len(test)], scored[len(test):]))
 
         if len(streams) > 1:
             # Which stream, read from how the self-state moved — the change is what an
@@ -340,6 +353,8 @@ def injection_awareness(trials: Sequence[InjectionTrial], seed: int = 0,
                       "shuffled_control": sum(null_detection_mean) / max(1, len(null_detection_mean)),
                       "p": detection_p, "verdict": detection_verdict},
     }
+    if keep_scores:
+        result["scores"] = scores
     if identification:
         accuracy = sum(identification) / len(identification)
         null = averaged(null_identification)
