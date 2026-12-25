@@ -158,13 +158,13 @@ Every line the entity hears says where its words came from (`source`):
 
 | `source` | The words came from |
 |---|---|
-| `typed` | a person typing (the visit client's Enter, `talk.py`) |
-| `speech` | a person's voice, turned into words by the speech host (Whisper) |
+| `typed` | a person typing (the visit client's Enter, `talk.py`, the life's page) |
+| `speech` | a person's voice, turned into words by the speech host (Whisper), the life's page's microphone, or a robot body's recogniser |
 | `household` | the household's people |
 | `world` | the world itself: a film or the radio, a protocol's scripted line, another being |
 
-A row with no `source` was written before lines had one, or came through the life's page
-(where its typed line and its microphone are not told apart).
+A row with no `source` was written before lines had one. A line heard by the life's page's
+microphone also says which ear heard it (`ear`: `whisper` or `learned`).
 
 Speech recognition can invent words from silence or room noise ("Thank you for
 watching."). Two things guard against that:
