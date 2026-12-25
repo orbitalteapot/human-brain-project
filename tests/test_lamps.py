@@ -27,7 +27,6 @@ import pytest
 
 from world import Action, World
 from world.place import load_place
-from world.world import MIN_LIGHT
 
 from test_realistic_world import godot_people_checks, needs_godot
 
@@ -275,3 +274,18 @@ def test_godot_has_the_same_lamps_and_the_household_keeps_them_alike(tmp_path):
         got = out["home_lights"][light.id]
         assert got["room"] == light.room and got["drawn"]
         assert close(got["at"], list(light.at)) and close(got["switch"], list(light.switch)), light.id
+
+
+@needs_godot
+def test_godot_lights_the_dark_rooms_for_the_scenarios_on_a_winter_day():
+    """The realistic world stages the scenarios as the reference world does at midwinter: the
+    dark rooms' lamps lit, the being woken on a dark morning, and the false-belief scenario seen
+    and played through (Tobias looks in the basket first)."""
+    out = godot_people_checks("scenario", "", "false_belief", json.dumps({"_date": "2026-12-21", "_start": "16:00"}))
+    assert "living_light" in out["lit_at_start"] and out["done"]
+    assert out["result"]["answers"]["Tobias looked first"] == "basket"
+    assert out["result"]["truth"]["ball"] == "in the box"
+    out = godot_people_checks("scenario", "", "mirror_mark", json.dumps({"_date": "2026-12-21", "minutes": 0.3}))
+    assert "hall_light" in out["lit_at_start"] and out["awake_at_start"]
+    plain = godot_people_checks("scenario", "", "mirror_mark", json.dumps({"minutes": 0.3}))
+    assert plain["lit_at_start"] == [] and plain["awake_at_start"]              # without a date, as before

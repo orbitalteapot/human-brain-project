@@ -591,7 +591,12 @@ the placeholder house.
 The year (`tests/test_seasons.py`, headless): the sun, the house's clock across the changes
 of summer time, the cold, the snow, the showers and the flag computed by `seasons.gd` on
 825 hours of 55 dates and by Godot worlds with dates against the reference world's,
-all equal. The Norwegian house was rendered under Xvfb in winter and summer
+all equal, and the snow drawn white under the low January sun. The lamps
+(`tests/test_lamps.py`, headless): the same lamps and switches, the same light at the same
+points, the household lighting and putting out the same lamps on a winter day and night, the
+being's touch, the lamp seen, an imported home's lamps made alike, and the false-belief and
+mirror scenarios staged with the dark rooms lit at midwinter; the lamp-lit evening was
+rendered under Xvfb (`docs/houses.md`). The Norwegian house was rendered under Xvfb in winter and summer
 (`docs/houses.md`, "A Norwegian house"). The Forward+ look (SDFGI, SSR, volumetric fog, auto-exposure),
 real fetched assets, rigged human figures, VR, the microphone, text-to-speech and GPU
 performance can only be seen on the world PC. So can a real visit's film night: a

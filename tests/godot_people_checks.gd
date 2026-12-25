@@ -596,13 +596,23 @@ func _scenario(home: String, name: String, options: Dictionary) -> Dictionary:
 	# The admin "scenario", played as the server plays it with a being acting in lockstep:
 	# step, the runner's update, the being's observation recorded.
 	var Scenarios = load("res://scripts/scenarios.gd")
-	var world = await make_world({"home": home, "start": str(options.get("_start", "10:00"))})
+	var date := str(options.get("_date", ""))         # a world with a date: Oslo's sun
+	var here: Dictionary = load("res://scripts/seasons.gd").locale()
+	var world = await make_world({"home": home, "start": str(options.get("_start", "10:00")), "date": date,
+		"sun": "auto" if date != "" else "reference", "latitude": float(here["latitude"]),
+		"longitude": float(here["longitude"])})
 	options.erase("_start")
+	options.erase("_date")
 	world.join("Ada", "being", 0)
 	options["being"] = "Ada"
 	var r = Scenarios.start(world, name, options)
 	if r is Dictionary:
 		return {"started": r}
+	var lit_at_start := []                            # the lamps the staging lit
+	for id in world.lights:
+		if bool(world.lights[id]["lit"]):
+			lit_at_start.append(str(id))
+	var awake_at_start: bool = not world.agent("Ada").asleep
 	var ticks := 0
 	var acting := bool(options.get("acting", true))      # false: stepped as the admin "advance" steps it
 	while not r.done and ticks < 4500:
@@ -620,7 +630,8 @@ func _scenario(home: String, name: String, options: Dictionary) -> Dictionary:
 	for p in world.people.values():
 		where[p.agent.name] = [snappedf(p.agent.x, 0.01), snappedf(p.agent.y, 0.01), world.layout.zone_at(Vector2(p.agent.x, p.agent.y))]
 	result["people_at_end"] = where
-	return {"done": r.done, "ticks": ticks, "result": result}
+	return {"done": r.done, "ticks": ticks, "result": result, "lit_at_start": lit_at_start,
+		"awake_at_start": awake_at_start}
 
 
 # ---------------------------------------------------------------------- talk --
