@@ -663,7 +663,9 @@ so a layer moves from the shard to the Spark. Every phase measures the same loss
 saved checkpoint's weights are within 7×10⁻⁷ of the largest weight and the slow copy's
 within 10⁻⁸ (micro-batches change the order of sums, nothing else differs); the living
 brain takes it, grows its shape and lives the same next moment (5×10⁻⁶); an undo point
-holds on the shard (a step taken and undone leaves every layer exactly as it was); a shard
+holds on the shard (a step taken and undone leaves every layer exactly as it was), and a
+practice night — answering through the pipeline, then learning — that forgot is undone on
+both machines exactly; a shard
 killed in the middle of the next night abandons it (nothing saved, the report naming the
 shard), and the night after trains on the Spark alone (the brain fits there) or waits and
 says so (the owner's limit says it does not). Writing it found one real fault: the

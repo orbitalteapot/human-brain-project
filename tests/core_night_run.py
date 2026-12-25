@@ -276,6 +276,17 @@ def spark(ports, folder: Path, shard_pid: int) -> None:
     restored = relative(before, pipe.whole_state(split)[0])
     report["undo"] = {"moved": moved[0], "restored": restored[0], "where": restored[1]}
     del point
+    # Practice across the shard: it answers through the pipeline and learns from its answers;
+    # forced to forget, the whole phase is undone on both machines.
+    from brain.agency import practice as P
+
+    before = {k: v.clone() for k, v in pipe.whole_state(split)[0].items()}
+    practised = P.practice_night(split, folder / "learned" / "journal.txt", folder / "text", minutes=0.1,
+                                 max_forgetting=float("-inf"), config=P.PracticeConfig(items=6),
+                                 eval_windows=4, seed=0)
+    report["practice"] = {"items": practised["items"], "slept": practised.get("slept"),
+                          "kept": practised["kept"],
+                          "restored": relative(before, pipe.whole_state(split)[0])[0]}
     report["nights"] = {"reference": numbers(ref_night), "split": numbers(split_night),
                         "reference_text": ref_night.describe(), "split_text": split_night.describe()}
 

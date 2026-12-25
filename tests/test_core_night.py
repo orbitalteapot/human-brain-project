@@ -14,7 +14,8 @@ settled, after which the stages are cut again (a layer moves to the Spark).
 * the living brain takes the night's brain from that checkpoint, grows its shape, and its
   next moment is the one-machine life's;
 * an undo point holds on the shard too: a step taken and undone leaves every layer, on
-  both machines, as it was;
+  both machines, as it was; a practice night (it answers through the pipeline, then learns)
+  that forgot is undone on both;
 * a shard killed in the middle of a night abandons it: nothing is saved, the report says
   why; the next night, with the shard gone, trains on the Spark alone (the brain fits), or
   waits and says so (the owner's limit says it does not).
@@ -112,6 +113,12 @@ def test_the_living_brain_takes_it_and_lives_the_same_next_moment(report):
 def test_an_undo_point_holds_on_the_shard_too(report):
     assert report["undo"]["moved"] > 0.0            # the step changed the brain, the shard's layers too
     assert report["undo"]["restored"] == 0.0         # and undoing it put every layer back exactly
+
+
+def test_practice_runs_across_the_shard_and_is_undone_there_too(report):
+    practised = report["practice"]
+    assert practised["items"] > 0 and practised["slept"] and not practised["kept"]
+    assert practised["restored"] == 0.0
 
 
 def test_a_shard_lost_mid_night_abandons_it_and_saves_nothing(report):
