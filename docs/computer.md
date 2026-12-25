@@ -60,6 +60,12 @@ What the owner decided:
 
 The world never reaches the internet: it shows what the life gives it.
 
+**In a robot body** (`docs/robot.md`, "Its computer") the bridge handles it the same way:
+sitting with the computer it sees within reach, `open` switches the bridge's screen on, the
+page goes on it with the next action, and the observation carries it, at reading pace. A
+real screen at the desk shows the same when the robot's configuration names one
+(`[computer] screen`). Nothing moves for it, and the bridge never reaches the internet.
+
 ## The gateway's rules
 
 | | |

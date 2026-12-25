@@ -41,3 +41,7 @@ config = "safety.toml"         # the owner's limits (protected from self-change)
 [bridge]
 realtime = false               # true: the simulated body keeps real time (for visitors)
 trace = ""                     # a JSONL file of every tick, for sim2real (no words, no names)
+
+# [computer]                   # its computer at the desk (docs/robot.md, docs/computer.md): a
+# screen = "package.module:Class"   # real screen there, shown what it reads (show(state))
+# [computer.options]           # the screen's arguments

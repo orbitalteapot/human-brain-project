@@ -175,6 +175,94 @@ def test_the_chain_of_observation_and_action_holds(bodies):
     assert any(e.startswith("you could not open") for e in events)
 
 
+# ------------------------------------------------------------------ its computer
+DESK = (9.8, 2.3, math.pi / 2)              # in the study, the desk and its computer ahead
+
+
+def test_its_computer_at_the_desk_shows_its_look_ups_as_the_worlds_do(bodies, tmp_path):
+    """Sitting at its desk, the robot opens its computer: the bridge's screen lights (no
+    skill is sent: nothing moves for it), the page its look-up brought back
+    (``Action.page``) goes on it and comes back as ``Media(source="computer")``, a screenful
+    at a time at reading pace, and a real screen at the desk shows the same; standing up
+    closes it, and a page sent to a closed computer is refused in the worlds' words."""
+    shown = []
+
+    class Screen:                                   # the real screen at the desk
+        def show(self, state):
+            shown.append(state)
+
+    bridge, obs = bodies(at=DESK)
+    bridge.computer.screen = Screen()
+    computer = seen(obs, "computer")
+    obs, events = live(bridge, Action(verb="open", target=computer.id))
+    assert "sit at the desk to use the computer" in events and obs.media == []
+    obs, events = live(bridge, Action(verb="sit", target=seen(obs, "desk").id), 20)     # 3 s to sit
+    assert obs.body.posture == "sitting"
+    before = len(bridge.driver.commands)
+    obs, events = live(bridge, Action(verb="open", target=computer.id))
+    assert "you opened the computer: its screen lit up" in events
+    assert bridge.driver.commands[before:] == []                     # nothing moved for it
+    screen = [m for m in obs.media if m.source == "computer"]
+    assert len(screen) == 1 and screen[0].item == "" and "Look something up" in screen[0].text
+    assert shown[-1]["on"] is True
+
+    page = {"title": "Clouds  & Rain", "text": "cumulonimbus " * 200, "url": "https://example.org/clouds"}
+    obs, events = live(bridge, Action(page=page))
+    assert "your computer shows Clouds & Rain" in events
+    screen = next(m for m in obs.media if m.source == "computer")
+    assert (screen.title, screen.url, screen.item) == ("Clouds & Rain", page["url"], page["url"])
+    assert screen.position == 1.0 and screen.duration == 3.0 and screen.text.startswith("cumulonimbus")
+    assert shown[-1]["title"] == "Clouds & Rain" and shown[-1]["screen"] == 1 and shown[-1]["text"]
+    obs, events = live(bridge, Action(page=page))                    # the same page: it stays
+    assert not any(e.startswith("your computer shows") for e in events)
+    obs, _ = live(bridge, Action(), 100)                             # ~69 words: about 19 s a screenful
+    assert next(m for m in obs.media if m.source == "computer").position == 2.0 and shown[-1]["screen"] == 2
+    _, events = live(bridge, Action(page=["not", "a", "page"]))
+    assert "your computer cannot show that" in events
+
+    obs, events = live(bridge, Action(verb="stand"), 20)
+    assert "the computer closed: you left the desk" in events and obs.media == []
+    assert shown[-1]["on"] is False
+    _, events = live(bridge, Action(page=page))
+    assert "your computer is not open: sit at the desk and open it first" in events
+    obs, events = live(bridge, Action(verb="close", target=computer.id))
+    assert "the computer is already closed" in events
+
+    # Sitting on the floor 1.8 m from it is not sitting at it; and the configuration names
+    # the real screen.
+    far, obs = bodies(at=(9.8, 1.6, math.pi / 2))
+    obs, _ = live(far, Action(verb="sit"), 20)
+    obs, events = live(far, Action(verb="open", target=seen(obs, "computer").id))
+    assert obs.body.posture == "sitting" and "it is too far to reach" in events
+    assert not far.computer.on and obs.media == []
+    config = tmp_path / "robot.toml"
+    config.write_text(f"""
+[driver]
+kind = "sim"
+[driver.options]
+people = false
+[safety]
+config = "{(REPO / 'world/robot/safety.toml').as_posix()}"
+[computer]
+screen = "test_robot_bridge:RecordingScreen"
+[computer.options]
+label = "study"
+""")
+    configured = RobotWorld.from_config(config, log=quiet)
+    assert isinstance(configured.computer.screen, RecordingScreen) and configured.computer.screen.label == "study"
+
+
+class RecordingScreen:
+    """A real screen at the desk, for the configuration test."""
+
+    def __init__(self, label: str = ""):
+        self.label = label
+        self.states = []
+
+    def show(self, state) -> None:
+        self.states.append(state)
+
+
 # ------------------------------------------------------------------ the body file
 def _body_file(folder: Path, name: str, **changes) -> Path:
     """optimus_like with ``changes`` (nested tables replaced whole), as a file of its own."""

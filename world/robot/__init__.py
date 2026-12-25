@@ -13,11 +13,12 @@ See ``docs/robot.md``.
 """
 
 from .bridge import RobotWorld, TraceWriter
+from .computer import DeskComputer
 from .driver import (SKILLS, AudioChunk, CameraFrame, Contact, Detection, Person, Pose, RobotDriver,
                      Sensing, Skill, SkillResult, Target)
 from .perception import Detector, Perception, StandInDetector, Tracker, load_detector
 from .safety import SafetyConfig, SafetyLayer
 
-__all__ = ["RobotWorld", "TraceWriter", "SKILLS", "AudioChunk", "CameraFrame", "Contact", "Detection",
+__all__ = ["RobotWorld", "TraceWriter", "DeskComputer", "SKILLS", "AudioChunk", "CameraFrame", "Contact", "Detection",
            "Person", "Pose", "RobotDriver", "Sensing", "Skill", "SkillResult", "Target", "Detector",
            "Perception", "StandInDetector", "Tracker", "load_detector", "SafetyConfig", "SafetyLayer"]

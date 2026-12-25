@@ -98,6 +98,7 @@ Every tick (0.2 s):
    | `sleep`, `wake` | the bridge: asleep, it only speaks or wakes |
    | `point`, `wave` | `gesture` |
    | `watch`, `read`, `listen` | `look_at` the screen, book or radio (the camera and microphones do the rest) |
+   | `open`, `close`, `touch` on a `computer` | its computer at the desk: the bridge's screen, no skill (below) |
    | `cook` | `cook`, refused by the owner's safety list |
    | `eat`, `drink`, `play` | not this body: it is told so |
    | `say` | `say` (text to speech on the robot) |
@@ -137,6 +138,24 @@ Every tick (0.2 s):
    * **events**: how its skills ended ("you took hold of the cup", "you could not open
      the door: the door is locked"), and every refusal and stop of the safety layer, in
      words.
+
+**Its computer** (`world/robot/computer.py`, `docs/computer.md`). The bridge handles the
+computer as the worlds do. Sitting with a `computer` it sees within 1.2 m (`DESK_RANGE`: a
+desk's depth), `open` (or `touch`) switches the screen on: "you opened the computer: its
+screen lit up". The page its look-up brought back through the house's web gateway comes
+with its next action (`Action.page`) and goes on the screen; the observation carries the
+screen (`Media(source="computer")`), a screenful at a time, turning at reading pace, so the
+life's look-up tools appear while it sits there, as in the worlds. Standing up, falling
+asleep, moving away or leaving closes it ("the computer closed: you left the desk"); a
+page sent to a closed computer is refused in the worlds' words. Nothing moves for it: the
+robot's hands do not work the keys, so the safety layer has nothing to check, and the
+bridge never reaches the internet (it shows what the life gives it). The being is given
+the text, as the worlds give it a book's page; the camera sees the screen, and nothing
+reads the words off it. A real screen at the desk shows the same when the configuration
+names one (`[computer] screen = "package.module:Class"`, `[computer.options]`: anything
+with `show(state)`, called with `{"on", "title", "url", "text", "screen", "screens"}`
+whenever that changes), so the people in the house see what it reads; a screen that fails
+is logged and it reads on.
 
 What the being must learn that differs from the reference world: skills take time and
 can fail; it walks slower; it cannot eat or drink (it charges at its charger, its dock);
@@ -313,6 +332,9 @@ config = "safety.toml"  # the owner's limits (relative to this file)
 [bridge]
 realtime = false        # simulated body: keep real time
 trace = ""              # every tick, JSONL, for sim2real
+[computer]              # its computer at the desk
+screen = ""             # the real screen there: package.module:Class (default: none)
+[computer.options]      # the screen's arguments
 ```
 
 A real driver's configuration must itself be protected or outside the repository,
