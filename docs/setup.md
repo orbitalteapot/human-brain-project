@@ -177,12 +177,30 @@ life's sandbox); here the sandbox is the container itself, so the two cannot dri
 
 **The self-change gate's own sandbox.** The gate tests a change to the being's own code in
 a sandbox of namespaces (`brain/guard/containment.py`), which Docker's default seccomp and
-AppArmor profiles refuse inside a container. Without it the gate asks you instead of
-deciding itself: `--self-change auto` becomes `propose` (it says so in its log, and
-`./hbp check` shows it). `./hbp setup spark --self-change-sandbox` lets the gate make its
-sandbox in the life's container (`deploy/compose.selfchange.yaml`: it lifts seccomp and
-AppArmor for that container only), and on DGX OS also needs `sudo sysctl
-kernel.apparmor_restrict_unprivileged_userns=0`. That is your decision, as it was before.
+AppArmor profiles refuse inside a container. So the life's container has profiles of its
+own, on by default on the Spark (`deploy/compose.selfchange.yaml`): Docker's own default
+seccomp profile plus what the sandbox needs (`deploy/container/seccomp-life.json`), and
+the AppArmor profile `hbp-life`, Docker's `docker-default` plus the same
+(`deploy/container/apparmor-hbp-life`; [deploy/container/README.md](../deploy/container/README.md)
+says what each allows and why). Nothing machine-wide changes:
+`kernel.apparmor_restrict_unprivileged_userns` stays as DGX OS has it.
+
+`./hbp setup spark` puts `hbp-life` in `/etc/apparmor.d/` (AppArmor loads it at every boot,
+before Docker starts the life again) and loads it with `apparmor_parser -r`. That needs
+root: it asks for your password through `sudo`, or prints the two commands to run (with
+`--yes`). `./hbp up` and `./hbp update` load it again when it changed, and do not start the
+life without it. On a machine without AppArmor it is skipped (Docker ignores the option
+there), and the seccomp profile is what holds.
+
+The gate probes its sandbox when the life starts (`./hbp logs life | grep self-change`:
+`containment holds`) and keeps a change that passes the whole suite, run contained, by
+itself (`--self-change auto`). Where the probe fails, it asks you instead (`propose`) and
+the log says why; `./hbp check` probes it too ("life: the gate's sandbox"), and checks that
+what Docker's default refuses still is ("life: what Docker's default refuses"). To leave the
+profiles out: `./hbp setup spark --no-self-change-sandbox`; then every change waits for you.
+Not yet tried with the GPU: NVIDIA's hook mounts over part of the life's `/proc`, which may
+keep the kernel from giving the sandbox a `/proc` of its own; the probe then says so by name
+([deploy/container/README.md](../deploy/container/README.md), "The GPU").
 
 ## The world PC
 
@@ -359,6 +377,9 @@ writer, the life pass in a fresh life container); `./hbp update` merged the owne
 into the life's clone beside a change of its own; `./hbp check` was green. The Godot world
 ran in its own container under Xvfb on the CPU and a being saw through it; the `gpu`
 mode's path (Xvfb, VirtualGL's EGL back end, Godot) ran with Mesa's software EGL device in
-place of the GPU's. Not run here: a GPU, arm64, NGC images, the real models, the
-self-change sandbox overlay with AppArmor. The rehearsal of the accounts' setup, and what
+place of the GPU's. The gate's sandbox held in the life's container with its seccomp
+profile, kept a passing change by itself, and refused what Docker's default refuses
+(`tests/test_selfchange_container.py`). Not run here: a GPU, arm64, NGC images, the real
+models, AppArmor (`hbp-life` compiles with Ubuntu 24.04's parser; this machine's kernel
+has no AppArmor to load it into). The rehearsal of the accounts' setup, and what
 the containers' run found, is [rehearsal.md](rehearsal.md).

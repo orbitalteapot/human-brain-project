@@ -190,7 +190,7 @@ def test_on_one_machine_the_door_relays_no_world_and_the_life_finds_it_on_its_ne
     env = hbp.compose_env(cfg, Path("/home/kari/.config/hbp"))
     assert env["HBP_WORLD_ALIAS"] == "world-relay"         # "world" is the world container itself
     assert "--asr http://asr:8300/v1" in env["HBP_WORLD_ARGS"]
-    assert hbp.compose_files(cfg)[-1].name == "compose.all.yaml"
+    assert [f.name for f in hbp.compose_files(cfg)][-2:] == ["compose.all.yaml", "compose.selfchange.yaml"]
     assert hbp.role_profiles(cfg) == ["spark", "world", "gpu"]
 
 
@@ -216,7 +216,7 @@ def test_compose_env_names_images_ids_and_the_anchors():
     assert hbp.anchors_target(cfg) == "nas.lan:2200"
     cfg["variant"] = "cpu"
     assert hbp.compose_env(cfg, Path("/x"))["HBP_DEVICE"] == "cpu"
-    assert hbp.compose_files(cfg) == [hbp.COMPOSE]
+    assert hbp.compose_files(cfg) == [hbp.COMPOSE, hbp.DEPLOY / "compose.selfchange.yaml"]   # the gate's sandbox: default
 
 
 def test_profiles_follow_the_roles_and_what_setup_was_given():
@@ -300,7 +300,7 @@ def _compose_config(home: Path, cfg: dict) -> subprocess.CompletedProcess:
                     reason="no docker compose CLI here")
 @pytest.mark.parametrize("roles,changes", [
     (("spark",), {}),
-    (("spark",), {"spark": {"self_change_sandbox": True}}),
+    (("spark",), {"spark": {"self_change_sandbox": False}}),
     (("world",), {"world": {"people": True, "library": "/tmp", "display": ":0"}}),
     (("gpu",), {"gpu": {"features_join": "x", "teacher_join": "y"}}),
     (("anchors",), {"anchors": {"key": "ssh-ed25519 AAAA test"}}),

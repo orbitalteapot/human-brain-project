@@ -1,17 +1,28 @@
-# The self-change gate's own sandbox inside the life's container (./hbp setup spark
-# --self-change-sandbox): brain/guard/containment.py makes user, mount, network and PID
-# namespaces with `unshare` to run the code the being wrote where it reaches nothing.
-# Docker's default seccomp profile and AppArmor's docker-default refuse that inside a
-# container, so without this file the gate finds no containment and asks you instead of
-# deciding itself (--self-change auto becomes propose: docs/self-change.md). This file lifts
-# both for the life's container only. It keeps everything else: its own account, no
-# capabilities, no-new-privileges, a read-only root, its internal network and its volumes.
-# On Ubuntu 24.04 (DGX OS) unprivileged user namespaces also need
-#   sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
-# (your decision: it affects every program on the machine; docs/security-review.md).
+# The self-change gate's own sandbox inside the life's container: on by default on the Spark
+# (./hbp setup spark; --no-self-change-sandbox leaves this file out, and then every change it
+# makes to its code waits for you). brain/guard/containment.py runs the code the being wrote
+# in user, mount, network, IPC and PID namespaces of its own (`unshare`), where it reaches
+# nothing of yours. Docker's defaults refuse that inside a container; this file allows what
+# the sandbox needs, for the life's container only, and nothing else (deploy/container/README.md):
+#
+# * seccomp: Docker's own default profile plus unshare (a new user namespace, with mount,
+#   network, IPC and PID namespaces) and the mount calls (container/seccomp-life.json, made
+#   by container/seccomp_life.py). Everything else Docker's default refuses stays refused.
+# * AppArmor: hbp-life, Docker's docker-default plus `userns,` and the sandbox's own mounts
+#   (container/apparmor-hbp-life; ./hbp setup spark loads it, as root). No machine-wide
+#   setting changes: kernel.apparmor_restrict_unprivileged_userns stays as it is.
+# * systempaths=unconfined: the kernel lets a user namespace mount a fresh /proc (the
+#   sandbox's own, for its own PID namespace) only where a /proc is fully visible, and
+#   Docker's masks over /proc keep it from being so. hbp-life refuses those paths instead.
+#
+# Everything else stays: its own account, no capabilities, no-new-privileges, a read-only
+# root, its internal network and its volumes. The gate probes its sandbox at the life's
+# start and before every change (./hbp check probes it too); where it does not hold, the
+# gate asks you instead of deciding itself.
 services:
   life:
     security_opt:
       - no-new-privileges:true
-      - seccomp=unconfined
-      - apparmor=unconfined
+      - seccomp=./container/seccomp-life.json
+      - apparmor=hbp-life
+      - systempaths=unconfined

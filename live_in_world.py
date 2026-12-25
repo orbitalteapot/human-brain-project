@@ -317,6 +317,30 @@ def self_change_mode(args) -> str:
     return "propose" if embodied else "auto"
 
 
+def say_self_change(args, log: Callable[[str], None] = print) -> str:
+    """At the start, the gate's own probe of its sandbox (``containment.available()``, the
+    answer every later change is weighed with): what becomes of a change to its code and of
+    a helper it approves itself, and why. Returns the mode the gate will act in."""
+    from brain.guard import containment
+
+    mode = self_change_mode(args)
+    approval = (getattr(args, "self_approve_tools", "on") or "on") == "on"
+    if mode != "auto" and not approval:
+        log(f"[self-change] {mode}, as the owner set it; its helpers wait for the owner too")
+        return mode
+    held, why = containment.available()
+    if held:
+        log(f"[self-change] containment holds ({why}): "
+            + ("a change to its code that passes the whole suite, run contained, is kept (auto)"
+               if mode == "auto" else f"changes to its code: {mode}, as the owner set it")
+            + ("; its helpers run contained" if approval else ""))
+        return mode
+    log(f"[self-change] containment does NOT hold here ({why}): a change to its code waits for "
+        f"the owner (propose, not {mode})" + (" and so does a helper it writes" if approval else "")
+        + " (docs/self-change.md)")
+    return "propose" if mode == "auto" else mode
+
+
 # ------------------------------------------------------------------ accelerated
 def accelerated(args, cfg, device) -> int:
     from brain import Brain
@@ -430,6 +454,7 @@ class Living:
             # improve: the helpers its nights write are used by day under the owner's
             # settings, as in talk.py (contained, the owner's paths hidden)
             self.mind.toolbox.self_approval, self.mind.toolbox.hidden = helper_settings(args)
+            say_self_change(args)              # the gate's probe of its sandbox, and its answer
             if self.mind.instruments.voice is not None:          # by day and by night
                 self.mind.instruments.voice = OneAtATime(self.mind.instruments.voice)
         self.lock = threading.RLock()

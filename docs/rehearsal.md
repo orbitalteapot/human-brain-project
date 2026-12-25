@@ -49,6 +49,25 @@ CPU and a being saw through it, and the `gpu` mode's whole path (Xvfb, VirtualGL
 end, Godot's OpenGL through it, the view read back) ran with Mesa's software EGL device in
 place of the GPU's: on the world PC only the device differs.
 
+**The self-change gate's sandbox in the life's container** (the owner's narrow exception,
+[deploy/container/README.md](../deploy/container/README.md)) was rehearsed on its own daemon,
+the image's other layers built on a base with a stand-in for PyTorch (the gate needs none):
+`tests/test_selfchange_container.py`, with `tests/test_selfchange.py` and
+`tests/test_security_selfchange.py` run inside the life's container too (46 passed, none
+skipped). Docker's default seccomp profile refused `unshare` (the gate fell back to
+`propose` and said so); with `seccomp-life.json` the probe held, a one-line change was tested
+contained and kept by itself, and every call `refused.py` tries was refused as under the
+default. The way there found three things:
+
+| Found | What happened | Now |
+|---|---|---|
+| The box could unmount what hides your files | the code ran as root of its own user namespace with every capability there; the covers are that namespace's own mounts, so `umount` revealed what they hid (on any machine, not only in containers) | it runs through `setpriv` with no capabilities; the probe tries it and fails closed (security-review.md, H3) |
+| The sandbox did not start under util-linux 2.41 for the life's account | remounting the staging area read-only gave the tmpfs's options back, with an owner the namespace cannot name | a bind remount |
+| A fresh `/proc` was refused ("mount too revealing") | the kernel lets a user namespace mount proc only where a `/proc` is fully visible; Docker's masks over `/proc` keep it from being so | `systempaths=unconfined` for the life's container, and `hbp-life` refuses each masked path instead |
+
+AppArmor could not be rehearsed (this kernel has none): `hbp-life` compiles with Ubuntu
+24.04's parser (4.0.1); the checklist below has what to check on the Spark.
+
 ## What stood in for what
 
 The rest of this page is the accounts' rehearsal of 24 December 2026.
@@ -345,7 +364,13 @@ Tick each on the machines themselves. The life is set up as containers now
 - [ ] From another PC on the home network: `http://spark:8080/mind` asks for the page token and opens with it; `http://spark:8090` with the research token; `python -m brain.research alerts --life http://spark:8080 --token-file ...` answers; `curl -H 'Host: spark.example.com' http://spark:8080/api/research/alerts` is 403.
 - [ ] From off the home network (a phone on mobile data, if the Spark has a public IPv6 address or a forwarded port): nothing answers on 8080 or 8090.
 - [ ] Its computer: `./hbp owner python -m world.web_gateway search "how do clouds form" --socket /run/hbp-web/web.sock` answers from the house's SearXNG; `... open http://192.168.1.1/` is refused.
-- [ ] The self-change gate: `./hbp logs life | grep -i contain`. Without `--self-change-sandbox` it has none and proposes instead of deciding: decide whether that holds (docs/security-review.md, "In containers").
+- [ ] The self-change gate finds its sandbox and keeps a passing change by itself (the narrow exception: [deploy/container/README.md](../deploy/container/README.md)):
+  - `sudo aa-status | grep hbp-life` lists it in enforce mode, `docker inspect --format '{{.AppArmorProfile}}' $(./hbp compose ps -q life)` prints `hbp-life`, and `sysctl kernel.apparmor_restrict_unprivileged_userns` still prints `1` (nothing machine-wide changed);
+  - `./hbp logs life | grep self-change` says `containment holds (...)` and `(auto)`; `./hbp check` has "life's seccomp", "life's AppArmor", "life's /proc" and "life: the gate's sandbox" green;
+  - a self-change is applied automatically: `./hbp as-life --cwd /opt/hbp/code python deploy/container/selfchange_trial.py` ends `Kept by itself: passed the whole test suite, contained ...` (a throwaway repository in `/tmp`; the contained test also checks the life's home is hidden from it);
+  - the container still refuses what Docker's default refuses: `./hbp as-life python /opt/hbp/code/deploy/container/refused.py` lists `keyctl`, `add_key`, `bpf`, `kexec_load`, `init_module`, `finit_module`, `delete_module`, `setns`, `umount2`, `clone (a new user namespace)`, `unshare (a UTS namespace in a user namespace)`, `mount (outside a user namespace)`, `fsopen (outside a user namespace)` and the rest as `refused` and ends `all refused` ("life: what Docker's default refuses" in `./hbp check`);
+  - `sudo journalctl -k -b | grep 'apparmor="DENIED"' | grep hbp-life` prints nothing. If the sandbox does not hold, that line names the mount `hbp-life` refused (its `operation`, `flags`, `name`): add that one rule to `deploy/container/apparmor-hbp-life`, as narrow as the line shows (deploy/container/README.md), and `./hbp up` installs and loads it again. Until then the gate asks you (`propose`), as `./hbp logs life` says;
+  - if instead the reason is "cannot mount a /proc of its own here: ... /proc/driver/nvidia is mounted over it", the GPU driver's hook covers part of the life's `/proc` (`./hbp as-life grep ' /proc/' /proc/self/mountinfo` lists it): the gate asks you, safely, and what would change that is your decision (deploy/container/README.md, "The GPU").
 - [ ] The first night in the log (`Night 01:00-05:00`), the first battery (`./hbp logs life | grep '\[battery\]'`: `delivered`), the first anchor after it (`./hbp logs record-jobs`).
 - [ ] `./hbp update` once with a small commit of yours: `./hbp as-life git -C /srv/hbp/life/human-brain-project --no-pager log --oneline -3` shows it merged beside its own.
 - [ ] `./hbp backup /mnt/backup` once: the folder is 0700 and holds a `.tar` per volume and `settings.tar`.

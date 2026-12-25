@@ -12,7 +12,7 @@ folders, tokens and keys, and starts them. Three commands a machine: `./hbp setu
 | `compose.gpu.yaml` | the GPU for `life`, `world` (with the driver's graphics), `features`, `teacher`, `asr` (NVIDIA device reservations) |
 | `compose.all.yaml` | one machine for every role: the world and the GPU hosts on the life's network |
 | `compose.display.yaml` | the world PC's own desktop as the world server's display (Vulkan, Forward+) |
-| `compose.selfchange.yaml` | the self-change gate's own sandbox inside the life's container (lifts seccomp and AppArmor for it: the owner's decision; docs/security-review.md, "In containers") |
+| `compose.selfchange.yaml` | the self-change gate's own sandbox inside the life's container, on by default on the Spark: a narrow seccomp and AppArmor exception for that container only (`container/seccomp-life.json`, `container/apparmor-hbp-life`; container/README.md says what each allows and why; docs/security-review.md, "In containers") |
 | `container/Dockerfile` | the one image of every Python part: `BASE` (default `python:3.13-slim-trixie`; NGC PyTorch where its Python is 3.13+), PyTorch (PyPI's CUDA build, or PyTorch's CPU index for `--cpu`), `requirements.txt`, the accounts (distinct uids), the owner's commit with its history (a git bundle) at `/opt/hbp/code`, read-only to every role |
 | `container/Dockerfile.world` | the world PC's image: Godot 4.4.1 (fetched by `world/realistic/get_godot.py`, SHA-512 checked), Xvfb, Mesa, VirtualGL 3.1.5 (SHA-256 checked) |
 | `container/Dockerfile.anchors` | the anchors' sshd (`debian:trixie-slim`, `openssh-server`), with `anchor-append.sh` as the one command |
@@ -23,6 +23,10 @@ folders, tokens and keys, and starts them. Three commands a machine: `./hbp setu
 | `container/bridge.py` | the life pass of a withdrawal, from the owner's container to a life container, through a socket `./hbp` holds for that one run |
 | `container/world.sh` | the Godot world server in its container: `gpu` (Xvfb + VirtualGL EGL), `cpu` (llvmpipe), `host` (the desktop's display), `headless` |
 | `container/health.py` | the containers' health checks |
+| `container/seccomp-life.json`, `seccomp_life.py`, `seccomp-default.json` | the life's seccomp profile: Docker's own default (moby/profiles, pinned, unchanged in `seccomp-default.json`) plus what the gate's sandbox needs; `seccomp_life.py` writes, checks and refreshes it |
+| `container/apparmor-hbp-life` | the life's AppArmor profile `hbp-life`: Docker's `docker-default` plus `userns,` and the sandbox's mounts (`./hbp setup spark` loads it) |
+| `container/refused.py`, `selfchange_trial.py` | in the life's container: what Docker's default refuses, still refused; a change to its code tested contained and kept by itself (`./hbp check`, docs/rehearsal.md) |
+| `container/README.md`, `LICENSE.moby-profiles` | what the profiles allow and why, how they were traced and how to refresh them; moby/profiles' licence (Apache 2.0) |
 | `container/anchors-entry.sh`, `anchors-sshd.conf` | the anchors' sshd: its host key, the one authorized key with the forced command, the log append-only |
 
 ## Without containers: accounts, systemd units and cron

@@ -37,7 +37,7 @@ the internet"). Everywhere else in this review, "nothing reaches the internet" n
 |----|----------|---------|--------|
 | H1 | high | The being's own code runs uncontained in the living process: the protected set is enforced on diffs, not at run time | mitigated (owner's decision): the life runs as its own account `hbp-life`; the record is written by another (`hbp-record`); the code it runs in the life stays uncontained there. What the owner runs as `hbp-life` runs in its service's sandbox (`deploy/as_life.py`): fixed, pending a check on a machine with systemd |
 | H2 | high | Self-change gate: a path git quotes (`"world/\303\251.py"`) passed the protected-path check | fixed |
-| H3 | high | Containment: host `/dev/shm` writable, `/run` sockets (session bus, user systemd) and host processes visible, only `/` read-only | fixed |
+| H3 | high | Containment: host `/dev/shm` writable, `/run` sockets (session bus, user systemd) and host processes visible, only `/` read-only; later: the covers over hidden files could be unmounted from inside | fixed |
 | H4 | high | Forgetting unpickled any small file beside the checkpoint that held the person's name: a file the being's code wrote ran as the owner | fixed |
 | H5 | high | Realistic world (`net_server.gd`): anyone who reaches the port joins as any name — takes over the being's body, or speaks as a researcher into the record; any web page can open the socket | fixed (after the merge) |
 | H6 | high | Life page: remembered words (what visitors said) shown with `innerHTML` — a visitor's typed markup runs as script in the page that approves the being's tools | fixed |
@@ -259,6 +259,20 @@ are not visible, and fails closed otherwise. **Tests:**
 `tests/test_security_selfchange.py::test_nothing_leaves_the_box_through_shared_memory_run_or_proc`,
 `::test_the_repository_is_hidden_wherever_it_lives`; the existing
 `tests/test_selfchange.py` still passes.
+
+**Found later, with the containers:** the code in the box ran as root of its own user
+namespace, with every capability there. The empty filesystems that hide your files are
+that namespace's own mounts, so the kernel let it unmount them (`umount /home`, or the
+cover over a hidden checkpoint folder) and read what they hid, or remount a read-only
+mount writable again. Reproduced: a contained `umount2(cover)` succeeded and the hidden key
+was read. And with util-linux 2.41 (Debian trixie, the image's base), remounting the
+staging area read-only failed for any account but root: mount(8) gave the tmpfs's options
+back, with an owner the namespace cannot name, so the sandbox did not start there at all.
+**Fix:** the code starts through `setpriv` with every capability set empty (`CapEff` 0 in
+the box); the staging area is remounted with a bind remount; the probe also tries to
+unmount the covers and to mount a filesystem, and fails closed if either works.
+**Test:** `tests/test_security_selfchange.py::test_the_box_cannot_unmount_what_hides_your_files`
+(fails against the old code).
 
 Still true, as `containment.py` says: it is not a VM (a kernel bug escapes it), and GPU
 devices stay usable.
@@ -848,7 +862,7 @@ setting the gateway's firewall). Probed end to end in `tests/test_containers.py`
 | The life's code is its own clone; everything else runs the owner's (H1, M7) | `/srv/hbp/life/human-brain-project`; `/srv/hbp/code` with its venv, read-only to it | its clone is its own volume, made from the image's code (with the owner's history) at its first start; the image's code and Python environment are root's and the root is read-only. The owner's changes come in as merges (`./hbp update`), its self-changes kept. The protected paths are unchanged, and `hbp` is added | equal |
 | The life's settings: it reads them, cannot change them | `/etc/hbp/life.env` root:hbp-life 0640 | its environment, and the same file mounted read-only | equal |
 | What the owner runs as the life runs in its sandbox (H1) | `deploy/as_life.py`: a transient unit with the life's unit's sandbox | `./hbp as-life`: in the life's container itself (`docker compose exec`, `umask 077`) or a fresh container of the life's own service (its account, network, mounts). The life pass of a withdrawal runs this way too, from the owner's container through a socket `./hbp` holds for that one run, which runs only `python -m brain.research.governance life` (`deploy/container/bridge.py`) | equal; there is no second description of the sandbox to drift from |
-| The self-change gate's own sandbox (`brain/guard/containment.py`) | unprivileged user namespaces (the owner allowed them on DGX OS) | **not by default.** Docker's default seccomp and AppArmor profiles refuse user namespaces in a container, so the gate finds no containment and keeps its autonomy off: `auto` acts as `propose` (it asks the owner), and its helper tools need approval. `./hbp setup spark --self-change-sandbox` (`deploy/compose.selfchange.yaml`) lifts seccomp and AppArmor for the life's container only, so the gate can make its sandbox there, at the price of those two profiles for that container | a capability the containers cannot give without loosening the life's own container: the owner's decision |
+| The self-change gate's own sandbox (`brain/guard/containment.py`) | unprivileged user namespaces (the owner allowed them on DGX OS, machine-wide) | **a narrow exception for the life's container only, on by default on the Spark** (`deploy/compose.selfchange.yaml`; the owner's decision). Docker's defaults refuse the sandbox in a container. **seccomp**: Docker's own default profile (moby/profiles, pinned) plus `unshare` only with a new user namespace and only mount, network, IPC and PID namespaces beside it, and the mount calls (`mount`, `fsopen`, `fsconfig`, `fsmount`, `move_mount`, `open_tree`, `mount_setattr`): `deploy/container/seccomp-life.json`, tested to be exactly upstream plus those two rules. **AppArmor** `hbp-life`: `docker-default` plus `userns,` (AppArmor 4: no `kernel.apparmor_restrict_unprivileged_userns=0`) and the sandbox's mounts (tmpfs and proc only; binds through its staging folder; read-only remounts; moves), loaded by `./hbp setup spark` as root. **`systempaths=unconfined`**: the kernel lets a user namespace mount a fresh `/proc` only where one is fully visible, and Docker's masks over `/proc` keep it from being so; `hbp-life` refuses each masked path instead. The sandboxed code runs with no capabilities, even in its own namespaces (H3). What Docker's default refuses stays refused (`keyctl`, `bpf`, `kexec_load`, `init_module`, mounting outside a user namespace, ...): `./hbp check` tries them in the life's container, and probes the sandbox; the life probes it at its start. Where it does not hold, `auto` acts as `propose`, with the reason. `--no-self-change-sandbox`: Docker's defaults, and every change waits for the owner | a little wider than Docker's defaults for that one container: the user-namespace and mount code of the kernel is reachable from it (every mount still needs `CAP_SYS_ADMIN` in a namespace of its own, which only the sandbox's set-up has). On a machine without AppArmor, Docker's masks over `/proc` are lifted with nothing in their place (the life's account cannot write those files; it can read some, as any account outside a container can). Narrower than the accounts' way, which allowed user namespaces to every program on the machine. Tested: `tests/test_life_profiles.py`, `tests/test_selfchange_container.py`. Not tested: AppArmor, and the GPU, whose driver hook mounts over `/proc/driver/nvidia` and may keep the kernel from giving the sandbox its own `/proc` (the probe then names it, and the gate asks the owner: deploy/container/README.md) |
 | The anchors' other machine (M8) | `hbp-anchor`, forced command, `chattr +a`, the Spark's key | a small sshd container: the Spark's key (made by provisioning, as the record's account) is its one authorized key, with `restrict` and the forced command, in a file root owns (the log's account cannot change what its key may run); the log is that account's, append-only (`chattr +a`, where the volume's file system keeps it; it says so where not). The Spark's record jobs reach it through the door's relay from their own internal network only | equal, a little stronger (`authorized_keys` root's) |
 | The schedules keep the house's clock | timers with `Europe/Oslo` | `deploy/container/clock.py` reads the zone from `world/locale.json` (the image's): the battery at 05:30 in the life's own container, the anchor at 06:10 and the walk on Sundays in `record-jobs`; the night inside the life as before | equal |
 | Logs | the journal | each container's `json-file` log, capped (20 MB × 5) | |
@@ -859,8 +873,10 @@ start a container with the host's root mounted): only the owner, as only the own
 (`python:3.13-slim-trixie`, `nginx:1.30-alpine`, SearXNG's image, `debian:trixie-slim`) and
 Godot and VirtualGL (checked by SHA-512 and SHA-256) are the downloads at set-up, with the
 models and the assets. Not tested here: a GPU (the life, the hosts, the world's rendering
-through VirtualGL), arm64, NVIDIA's NGC images, AppArmor (this machine runs none), and the
-sandbox overlay with Ubuntu's restriction on user namespaces.
+through VirtualGL), arm64, NVIDIA's NGC images, and AppArmor (this machine runs none:
+`hbp-life` was compiled with Ubuntu 24.04's parser, never loaded; the gate's sandbox was
+tested in the life's container under its seccomp profile, with Debian's and Ubuntu's
+util-linux). docs/rehearsal.md's checklist has the Spark's checks.
 
 ---
 
