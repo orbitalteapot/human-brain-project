@@ -110,7 +110,7 @@ both worlds read (`world/household_days.py`; `household_days.gd` in the realisti
   | Day | What they do |
   |---|---|
   | Christmas Eve (julaften) | Nora comes home early to cook; at five everyone sits down to dinner together in the kitchen (Marit: "Christmas Eve dinner is ready: ribbe, potatoes and red cabbage."), and they stay into the evening |
-  | Constitution Day (17 May) | breakfast together in the kitchen (Marit: "Hurra for syttende mai! The flag is up ..."); Nora goes to the parade; Tobias walked in his school's and comes in the afternoon; ice cream in the garden |
+  | Constitution Day (17 May) | breakfast together in the kitchen (Marit: "Hurra for syttende mai! The flag is up ..."); Nora goes to the parade in town; Tobias walks in his school's parade and comes in the afternoon; ice cream in the garden |
   | Midsummer Eve (sankthansaften) | everyone out in the garden from half past eight in the light evening; Marit goes home at eleven |
   | New Year's Eve and Day | everyone in the living room from half past ten; just after midnight Marit says "Godt nyttår! Happy New Year, everyone!", Tobias and Ingrid go home, she locks up; on New Year's Day everyone starts late |
   | Easter (Maundy Thursday to Easter Monday) | Tobias is at the cabin with his family |
@@ -118,7 +118,7 @@ both worlds read (`world/household_days.py`; `household_days.gd` in the realisti
 
   A day's last part runs on past midnight until the next day's first, so New Year's Eve
   ends after midnight. The designed house has no fire pit in the garden: on Midsummer Eve
-  the bonfire is in what they say of the day, not a fire the being can see.
+  the bonfire is only in what they say of the day, not a fire the being can see.
 - **The season.** Their small talk has the season's lines: the dark winter afternoons, the
   skiing, the light summer nights, the evenings drawing in. It is the season by the date
   alone (`locale.season`), never the weather now: the world's weather and snow are its own.
