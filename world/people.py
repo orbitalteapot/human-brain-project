@@ -588,9 +588,27 @@ class Person:
             if door is not None:
                 world._set_door(door, False)
                 door.locked = not present
-            hearth, _ = spots.spot("hearth")
-            if name in ("light_fire", "evening") and hearth is not None:
-                world.set_fire(True, hearth)
+        lit = self._fire_by_now(key)
+        hearth, _ = world.household_spots.spot("hearth")
+        if lit is not None and hearth is not None:
+            world.set_fire(lit, hearth)
+
+    def _fire_by_now(self, key: Tuple[int, int]) -> Optional[bool]:
+        """Whether their routine has left the fire lit when the world starts in the middle of
+        their day: the last fire step of yesterday's parts and of today's up to the one running
+        now (``key``), or None if their days light none. So a world started at eleven on New
+        Year's Eve has the fire Marit lit that evening still burning, as one started at half
+        past seven on any evening has."""
+        day, index = key
+        lit = None
+        for d in (day - 1, day):
+            for i, (_, name) in enumerate(self.schedule_of(d)):
+                if d == day and i > index:
+                    break
+                for step in self.world.plans.get(name, (False, "", []))[2]:
+                    if step[0] == "fire":
+                        lit = bool(step[1])
+        return lit
 
     def _schedule(self) -> None:
         if self.scripted:

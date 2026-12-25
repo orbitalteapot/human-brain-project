@@ -117,7 +117,9 @@ both worlds read (`world/household_days.py`; `household_days.gd` in the realisti
   | any other public holiday | Nora has the day off (her card's `holiday` schedule); Tobias, no school, comes at eleven |
 
   A day's last part runs on past midnight until the next day's first, so New Year's Eve
-  ends after midnight. On Midsummer Eve the bonfire burns in the garden's fire pit from
+  ends after midnight. A world started in the middle of a day finds the fire as their day
+  left it (the last fire step of yesterday's parts and today's so far): lit on any evening,
+  and still burning at half past eleven on New Year's Eve and just after midnight. On Midsummer Eve the bonfire burns in the garden's fire pit from
   half past eight to eleven (`world/seasons.py`'s `bonfire`, drawn by the realistic world,
   `docs/houses.md`): a fire the being sees in the realistic world; the reference world
   reports it (`snapshot()["bonfire"]`) but gives it no warmth or light.

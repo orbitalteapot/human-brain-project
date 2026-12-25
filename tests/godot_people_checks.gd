@@ -617,6 +617,13 @@ func _days(path: String) -> Dictionary:
 		root.remove_child(world)
 		world.free()
 	out["routines"] = routines
+	var hearth := []                            # the fire as the routine left it, the world started then
+	for h in vectors.get("hearth", []):
+		var world = await make_world({"date": str(h["date"]) if h["date"] != null else "", "start": str(h["start"])})
+		hearth.append(bool(world.furniture["hearth"].get("lit", false)))
+		root.remove_child(world)
+		world.free()
+	out["hearth"] = hearth
 	var context := []
 	for c in vectors["context"]:
 		context.append(Days.context(str(c["date"]) if c["date"] != null else ""))

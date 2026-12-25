@@ -702,10 +702,29 @@ class Person:
 			if spots.door_out != null:
 				world.set_door(str(spots.door_out), false)
 				world.doors[str(spots.door_out)]["locked"] = not bool(p.get("present", true))
-			var hearth = spots.spot("hearth")[0]
-			if (name_ == "light_fire" or name_ == "evening") and hearth != null:
-				world.set_fire(true, str(hearth))
+		var lit = _fire_by_now(current)
+		var hearth = world.household_spots.spot("hearth")[0]
+		if lit != null and hearth != null:
+			world.set_fire(bool(lit), str(hearth))
 		world._sync_body(me, true)
+
+	func _fire_by_now(key: Array):
+		# Whether their routine has left the fire lit when the world starts in the middle of their
+		# day: the last fire step of yesterday's parts and of today's up to the one running now,
+		# or null if their days light none (world/people.py's _fire_by_now). A world started at
+		# eleven on New Year's Eve has the fire Marit lit that evening still burning.
+		var d0: int = int(key[0])
+		var index: int = int(key[1])
+		var lit = null
+		for d in [d0 - 1, d0]:
+			var schedule: Array = schedule_of(d)
+			for i in schedule.size():
+				if d == d0 and i > index:
+					break
+				for step in world.plans.get(str(schedule[i][1]), {}).get("steps", []):
+					if str(step[0]) == "fire":
+						lit = bool(step[1])
+		return lit
 
 	func _schedule() -> void:
 		if scripted:
