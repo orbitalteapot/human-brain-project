@@ -197,11 +197,13 @@ class Computer:
             return "you are not at your computer: sit at the study desk and open it"
         if not query:
             return "there is nothing to look up"
-        return self._ask("search", query)
+        return self._busy() or self._ask("search", query)
 
     def open_page(self, link: str) -> str:
         if not self.at:
             return "you are not at your computer: sit at the study desk and open it"
+        if self._busy():
+            return self._busy()
         text = str(link or "").strip().strip("[]")
         if text.isdigit():
             number = int(text)
@@ -282,10 +284,8 @@ class Computer:
         """Ask the gateway, on a thread of its own: what it is told at once. A look-up that
         needs no gateway (a protocol switched the connection off, the house gave it none) is
         refused at once, its row written now; one already under way keeps it busy."""
-        if self.waiting is not None:
-            doing = "looking up " + repr(self.waiting["asked"]) if self.waiting["op"] == "search" \
-                else "opening " + self.waiting["asked"]
-            return f"your computer is still busy {doing}: its answer will be on the screen"
+        if self._busy():
+            return self._busy()
         job: Dict[str, Any] = {"op": op, "asked": asked, "at": self.at, "asked_at": time.monotonic(),
                                "background": False}
         if not self.allowed:
@@ -304,6 +304,14 @@ class Computer:
         if op == "search":
             return f"your computer is looking up {asked!r}: the results will be on its screen"
         return f"your computer is opening {asked}: the page will be on its screen"
+
+    def _busy(self) -> str:
+        """What it is told while a look-up is under way (one at a time), else ""."""
+        if self.waiting is None:
+            return ""
+        doing = "looking up " + repr(self.waiting["asked"]) if self.waiting["op"] == "search" \
+            else "opening " + self.waiting["asked"]
+        return f"your computer is still busy {doing}: its answer will be on the screen"
 
     def _fetch(self, job: Dict[str, Any]) -> None:
         """The gateway's call, off the life's thread; its answer waits to be taken in."""
