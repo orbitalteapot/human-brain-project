@@ -96,6 +96,11 @@ services:
         ipv4_address: ${HBP_LIFE_IP:-10.231.1.10}
     # Its world: the world PC through the door's relay (on one machine, the world itself).
     extra_hosts: ["${HBP_WORLD_ALIAS:-world}:${HBP_LIFE_GW:-10.231.1.1}"]
+    # The device coordinator (the enrolled devices: teacher host, aux brains) is the life's own
+    # process, on 47475, started when it first needs a remote model or has devices enrolled
+    # (brain/remote.py); its feature port is 47476. No separate coordinator runs beside it:
+    # two cannot listen on one port in one network namespace, and the one that lost would be
+    # the life's, leaving it without its teacher (docs/wiring.md).
     shm_size: ${HBP_LIFE_SHM:-2g}
     # A stop saves it (SIGINT, as its unit did).
     stop_signal: SIGINT
@@ -108,28 +113,6 @@ services:
       timeout: 20s
       start_period: 15m
       retries: 3
-
-  coordinator:
-    # The device coordinator (the enrolled devices: teacher host, aux brains), as the life's
-    # account, in the life's own network namespace: the same address and ports as the life,
-    # as both had on the Spark itself (47475 here, 47476 the life's feature port).
-    <<: *service
-    profiles: [spark]
-    user: "10001:10001"
-    command: ["coordinator"]
-    network_mode: service:life
-    environment:
-      TZ: Europe/Oslo
-      HOME: /srv/hbp/life
-    volumes:
-      - life-home:/srv/hbp/life
-    depends_on:
-      life: {condition: service_started, restart: true}
-    healthcheck:
-      test: ["CMD", "python", "/opt/hbp/code/deploy/container/health.py", "tcp", "127.0.0.1:47475"]
-      interval: 60s
-      timeout: 10s
-      start_period: 2m
 
   writer:
     <<: *service

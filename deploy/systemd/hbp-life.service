@@ -7,7 +7,7 @@
 #   loginctl enable-linger $USER          (so it lives while you are logged out)
 [Unit]
 Description=Human Brain Project: the life (run_life.py)
-After=network-online.target hbp-coordinator.service
+After=network-online.target
 Wants=network-online.target
 
 [Service]

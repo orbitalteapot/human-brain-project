@@ -115,26 +115,6 @@ provision)
     # (what deploy/accounts.sh did for the accounts).
     exec python "$CODE/deploy/container/provision.py" "$@"
     ;;
-coordinator)
-    # In the life's network namespace (compose: network_mode service:life). When the life's
-    # container is started again it has a new one: this notices it lost its address and
-    # ends, and its restart policy brings it back into the life's new namespace.
-    umask 077
-    cd /srv/hbp/life/human-brain-project 2>/dev/null || true
-    python -m brain.distributed coordinator --no-beacon "$@" &
-    child=$!
-    trap 'kill -INT "$child" 2>/dev/null; wait "$child"; exit 0' INT TERM
-    while kill -0 "$child" 2>/dev/null; do
-        sleep 20 &
-        wait $! || true
-        if [ ! -e /sys/class/net/eth0 ]; then
-            say "[coordinator] the life's network namespace is gone (the life started again): starting again"
-            kill -INT "$child" 2>/dev/null; wait "$child" || true
-            exit 1
-        fi
-    done
-    wait "$child"
-    ;;
 features)
     # Its copy of the video corpus, if ./hbp setup gpu --media DIR gave one (read-only).
     if [ -n "$(ls -A /srv/hbp/media 2>/dev/null | grep -v '^.keep$')" ]; then set -- --media /srv/hbp/media "$@"; fi
@@ -181,7 +161,7 @@ run)
 help|*)
     cat <<EOF
 This image is run by ./hbp (deploy/compose.yaml); its roles: life, as-life, gate, writer, page,
-web-net, gateway, web-relay, web-names, clock, provision, coordinator, features, teacher, asr,
+web-net, gateway, web-relay, web-names, clock, provision, features, teacher, asr,
 library, people, reference-world, world, run COMMAND. See docs/setup.md.
 EOF
     [ "$role" = help ] || exit 2
