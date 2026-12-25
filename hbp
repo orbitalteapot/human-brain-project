@@ -1768,7 +1768,8 @@ def check_gate(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
     # Who may ask: the life is answered; another account (the gate's own) is refused by the
     # socket's peer credentials before a byte is read.
     ask = ["python", "-m", "brain.guard.sidecar", "probe", "--socket", "/run/hbp-gate/gate.sock"]
-    life_said = _last_json(exec_in(cfg, home, docker, "life", ask)) if running(cfg, home, docker, "life") else {}
+    life_said = _last_json(docker.run(as_life_command(cfg, home, docker, ask, cwd="/opt/hbp/code", interactive=False),
+                                      check=False, capture=True))
     other = _last_json(exec_in(cfg, home, docker, "gate", ask))
     answered = "held" in life_said and "not answer" not in str(life_said.get("why"))
     refused_other = "may not ask" in str(other.get("why"))

@@ -437,10 +437,18 @@ def test_check_reads_the_gate_containers_boundaries_and_who_may_ask_it(monkeypat
                          {"held": True, "why": "held: ..."})
     monkeypatch.setattr(hbp, "exec_in", good)
 
+    class AsLife:                                    # the life's question, in its own container
+        def run(self, command, check=True, capture=False):
+            assert "brain.guard.sidecar" in command and "life" in command
+            return hbp.exec_in(None, None, None, "life", command)
+
+    monkeypatch.setattr(hbp, "as_life_command", lambda cfg, home, docker, command, cwd=None, interactive=None:
+                        ["docker", "compose", "exec", "-T", "life", *command])
+
     def rows(info):
         monkeypatch.setattr(hbp, "inspect", lambda docker, cfg, home, service: info)
         report = hbp.Report()
-        hbp.check_gate(_cfg("spark"), Path("/x"), None, report)
+        hbp.check_gate(_cfg("spark"), Path("/x"), AsLife(), report)
         return {name: (state, detail) for name, state, detail in report.rows}
 
     found = rows(_gate_info())
