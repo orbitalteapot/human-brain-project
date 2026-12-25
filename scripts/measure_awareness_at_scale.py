@@ -70,16 +70,17 @@ from measure_introspection import MOMENTS as FIRST_MOMENTS, session_for, summary
 STUDY = "awareness-at-scale-2026a"
 PROTOCOL = "awareness-at-scale@1"
 
-#: The brains. ``large`` is the size the throughput probe chose for 4 shared CPU cores and
-#: 15 GB (about 80M parameters, ~3.5 GB resident while training); ``tiny`` is the test
-#: suite's brain, for the tests of this script.
+#: The brains. ``large`` is the size that trains on 4 shared CPU cores and 15 GB shared
+#: with other work (about 40M parameters, ~2 GB resident while training: width 512 with an
+#: 8-layer workspace, 80M and ~3.4 GB, was killed for memory twice over before a step);
+#: ``tiny`` is the test suite's brain, for the tests of this script.
 SIZES: Dict[str, dict] = {
     "tiny": dict(model_dim=64, transformer_heads=4, memory_dim=96, transformer_layers=1,
                  frame_encoder_layers=1, temporal_encoder_layers=1, auditory_layers=1,
                  text_encoder_layers=1, language_production_layers=1, narrative_layers=1,
                  video_frames=2, num_object_slots=3, workspace_audio_tokens=4,
                  workspace_text_tokens=4, workspace_memory_tokens=2, text_tokens=32),
-    "large": dict(model_dim=512, transformer_heads=8, memory_dim=768, transformer_layers=8,
+    "large": dict(model_dim=384, transformer_heads=8, memory_dim=512, transformer_layers=6,
                   frame_encoder_layers=2, temporal_encoder_layers=1, auditory_layers=2,
                   text_encoder_layers=2, language_production_layers=2, narrative_layers=1,
                   video_frames=2, num_object_slots=4, workspace_audio_tokens=4,
@@ -180,7 +181,7 @@ def _trainer(cfg: Config, steps: int, seed: int) -> LifespanTrainer:
 
 
 def train(cfg: Config, data: Dict[str, Path], steps: int, seed: int, out: Path,
-          every_text: int = 4, checkpoint_every: int = 250, hours: Optional[float] = None,
+          every_text: int = 4, checkpoint_every: int = 100, hours: Optional[float] = None,
           batch_size: int = 4, until: Optional[int] = None, log=print) -> LifespanTrainer:
     """Train to ``steps`` (resuming from ``out/seed-<seed>.pt`` if it is there), saving
     the untrained brain first (``seed-<seed>-untrained.pt``) and a checkpoint every
@@ -437,7 +438,7 @@ def main(argv=None) -> int:
     t.add_argument("--size", choices=sorted(SIZES), default="large")
     t.add_argument("--steps", type=int, default=3000)
     t.add_argument("--hours", type=float, default=5.5, help="cap on training time, summed over restarts")
-    t.add_argument("--checkpoint-every", type=int, default=250)
+    t.add_argument("--checkpoint-every", type=int, default=100)
     t.add_argument("--every-text", type=int, default=4)
     t.add_argument("--batch-size", type=int, default=4)
     t.add_argument("--learning-rate", type=float, default=3e-4)

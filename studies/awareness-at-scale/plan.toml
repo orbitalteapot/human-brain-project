@@ -25,11 +25,17 @@ this CPU can train to a meaningful number of steps (4 cores, 15 GB, shared; chos
 throughput probe, not by any result) and runs the whole battery on it.
 
 THE BRAINS. Two seeds (0 and 1), one brain each, trained in parallel, one torch thread each,
-nice 15. Width 512 (memory 768, 8 heads), a workspace of 8 layers, two-layer senses and
+nice 15. Width 384 (memory 512, 8 heads), a workspace of 6 layers, two-layer senses and
 language areas (frame encoder, auditory, reading, production 2; temporal and narrative 1);
 2 frames a window, 4 object slots; workspace tokens: 4 audio, 8 text, 2 memory; 32 text
-tokens; windows carried 3 at a time; fp32; gradient checkpointing off (CPU). About 80M
-parameters (the tiny brains: 1.7M).
+tokens; windows carried 3 at a time; fp32; gradient checkpointing off (CPU). About 40M
+parameters (the tiny brains: 1.7M; the cpu preset: 17M).
+
+AMENDED before any step was trained (registered with --amend): the plan first named width
+512 with an 8-layer workspace (80M parameters, ~3.4 GB resident each). Both seeds were
+killed by the kernel for memory (exit 137, five times between them) before their first
+step: the machine's other users held 6-12 GB of its 15.7. Width 384 holds ~2 GB each.
+Checkpoints every 100 steps instead of 250, so a kill costs less.
 
 TRAINING. 3000 steps, every 4th a text step (2250 media, 750 text), batch 4, AdamW, learning
 rate 3e-4, 100 warm-up steps, cosine to 5%. Every curriculum gate open, as in the tests. The
@@ -38,8 +44,8 @@ setting docs/introspection.md found gives the mechanism its best chance: introsp
 0. Held out of training: amplify and foreign. Data, all generated offline by the test suite's
 own generators: the synthetic bar film at 70 s (tests/synthetic.py write_film(seconds=70)),
 the synthetic library's 9 s three-shot film (tests/synthetic_library.py write_film), and the
-synthetic books (tests/synthetic.py write_books); the byte tokenizer. A checkpoint every 250
-steps; a run that crashes resumes from its last checkpoint (listed as a deviation). A wall
+synthetic books (tests/synthetic.py write_books); the byte tokenizer. A checkpoint every 100
+steps; a run that is killed resumes from its last checkpoint (each resume listed). A wall
 clock cap of 5.5 h of training per seed: a seed not done by then is evaluated at its last
 checkpoint, with its steps reported (a deviation).
 
