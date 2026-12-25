@@ -1,7 +1,8 @@
 """Pictures of the life in the realistic world, rendered by Godot.
 
     python scripts/screenshots.py --out docs           # GODOT_BIN, or world/realistic/bin
-    python scripts/screenshots.py --out docs --xvfb    # no display: render under Xvfb (CPU)
+    python scripts/screenshots.py --out docs --xvfb    # no display: render under Xvfb
+    python scripts/screenshots.py --renderer opengl3   # the simpler OpenGL renderer instead
 
 Four pictures (``--scene mirror``, ``household``, or ``all``):
 
@@ -16,9 +17,13 @@ Four pictures (``--scene mirror``, ``household``, or ``all``):
   Ingrid and Nora, each saying a line of their own small talk, their names in the client's log.
 * ``life-eye-household.png`` — the being's own eyes at that moment.
 
-Rendered with whatever assets are present: on a machine without ``fetch_assets.py``'s
-downloads that is the placeholder geometry (say so where the pictures are shown); with
-the fetched CC0 materials, sky and models on the world PC, the same script shows those.
+The house is drawn as the project draws it (``--placeholders``: files of the owner's own
+are not used here). ``--renderer``: ``vulkan`` is Godot's full renderer (Forward+: global
+illumination, ambient occlusion, soft shadows), the one a world PC draws with on its GPU
+from a desktop; ``opengl3`` the simpler compatibility renderer; ``auto`` (the default)
+takes Vulkan where a Vulkan driver works, a GPU's or Mesa's software one (lavapipe, on a
+CPU under Xvfb). The script says which renderer and device drew the pictures: say so
+where they are shown.
 """
 
 from __future__ import annotations
@@ -70,11 +75,65 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
-def launch(godot: str, args, xvfb: bool, log: Path) -> subprocess.Popen:
-    command = [godot, "--path", str(PROJECT)]
-    if xvfb:
-        command = (["xvfb-run", "-a", "-s", "-screen 0 1280x720x24"] + command
-                   + ["--rendering-driver", "opengl3"])
+#: Software rasterisers: a picture drawn by one of these was rendered on a CPU.
+CPU_DEVICES = ("llvmpipe", "lavapipe", "softpipe", "swiftshader")
+
+
+def godot_command(godot: str, driver: str, xvfb: bool) -> list:
+    """Godot in the realistic world's project with this rendering driver, under Xvfb if asked."""
+    command = [godot, "--path", str(PROJECT), "--rendering-driver", driver]
+    return (["xvfb-run", "-a", "-s", "-screen 0 1280x720x24"] + command) if xvfb else command
+
+
+def renderer_line(output: str) -> str:
+    """The line Godot prints when its renderer starts ("Vulkan 1.4 - Forward+ - Using Device
+    ...", "OpenGL API 4.5 ... - Compatibility - Using Device ..."), or ""."""
+    for line in output.splitlines():
+        if " - Using Device" in line and ("Forward+" in line or "Compatibility" in line or "Mobile" in line):
+            return line.strip()
+    return ""
+
+
+def rendered_with(output: str) -> str:
+    """What drew the pictures, in words for their captions."""
+    line = renderer_line(output)
+    if not line:
+        return "unknown (Godot printed no renderer line)"
+    device = line.split("Using Device", 1)[1].lstrip(" #0123456789:").strip()
+    device = device[len("Unknown - "):] if device.startswith("Unknown - ") else device
+    where = " (on a CPU)" if any(name in line.lower() for name in CPU_DEVICES) else ""
+    if "Forward+" in line:
+        return f"Godot's full renderer, Forward+ on Vulkan{where}: {device}"
+    if "Compatibility" in line:
+        return f"Godot's simpler OpenGL renderer (compatibility){where}: {device}"
+    return f"{line}{where}"
+
+
+def choose_driver(godot: str, renderer: str, xvfb: bool) -> str:
+    """``vulkan`` or ``opengl3``: ``auto`` starts Godot once with Vulkan and keeps it if
+    Godot's full renderer came up (Godot falls back to OpenGL where Vulkan does not work)."""
+    if renderer != "auto":
+        return renderer
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as folder:
+        probe = Path(folder) / "probe.gd"
+        probe.write_text("extends SceneTree\n\nfunc _initialize() -> void:\n\tquit(0)\n")
+        try:
+            done = subprocess.run(godot_command(godot, "vulkan", xvfb) + ["--script", str(probe)],
+                                  capture_output=True, text=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired):
+            return "opengl3"
+    return "vulkan" if "Forward+" in renderer_line(done.stdout + done.stderr) else "opengl3"
+
+
+def seconds(args, base: float) -> str:
+    """A client's or the world's time limit, scaled for a slower renderer (``--time-scale``)."""
+    return str(round(base * args.time_scale))
+
+
+def launch(godot: str, args, xvfb: bool, log: Path, driver: str = "vulkan") -> subprocess.Popen:
+    command = godot_command(godot, driver, xvfb)
     # Its own process group: under xvfb-run, Godot and Xvfb are its children, and stopping
     # it must stop them too (stop()).
     return subprocess.Popen(command + ["--"] + list(args), stdout=log.open("w"),
@@ -134,9 +193,9 @@ def mirror(args, godot: str, logs: Path) -> None:
     port = free_port()
     token = secrets.token_urlsafe(16)                # this world's admin token, for this run
     server = launch(godot, ["--server", "--clock", "sim", "--start", "10:30", "--pace", "lockstep",
-                            "--port", str(port), "--no-people", "--quit-after", "600",
-                            "--admin-token", token],
-                    args.xvfb, logs / "screenshot-world.log")
+                            "--port", str(port), "--no-people", "--quit-after", seconds(args, 600),
+                            "--admin-token", token, "--placeholders"],
+                    args.xvfb, logs / "screenshot-world.log", args.driver)
     visit = None
     try:
         wait_for(port, server, logs / "screenshot-world.log")
@@ -153,10 +212,11 @@ def mirror(args, godot: str, logs: Path) -> None:
         visit = launch(godot, ["--visit", f"127.0.0.1:{port}", "--name", "Owner",
                                "--join-token-file", str(owner_key(logs, port, token)),
                                "--at", ",".join(map(str, OWNER)), "--screenshot", str(shot),
-                               "--screenshot-after", "30", "--quit-after", "60"],
-                       args.xvfb, logs / "screenshot-visit.log")
+                               "--screenshot-after", seconds(args, 30), "--quit-after", seconds(args, 60),
+                               "--placeholders"],
+                       args.xvfb, logs / "screenshot-visit.log", args.driver)
         began = time.monotonic()
-        while visit.poll() is None and time.monotonic() - began < 180:
+        while visit.poll() is None and time.monotonic() - began < 180 * args.time_scale:
             obs = world.act(args.name, Action())
             time.sleep(0.1)
         eye = np.frombuffer(obs.view, dtype=np.uint8).reshape(obs.view_size, obs.view_size, 3)
@@ -191,9 +251,9 @@ def household(args, godot: str, logs: Path) -> None:
     port = free_port()
     token = secrets.token_urlsafe(16)
     server = launch(godot, ["--server", "--clock", "sim", "--date", HOUSEHOLD_DATE, "--start", "16:40",
-                            "--pace", "lockstep", "--port", str(port), "--quit-after", "900",
-                            "--admin-token", token],
-                    args.xvfb, logs / "screenshot-household-world.log")
+                            "--pace", "lockstep", "--port", str(port), "--quit-after", seconds(args, 900),
+                            "--admin-token", token, "--placeholders"],
+                    args.xvfb, logs / "screenshot-household-world.log", args.driver)
     visit = None
     try:
         wait_for(port, server, logs / "screenshot-household-world.log")
@@ -212,15 +272,16 @@ def household(args, godot: str, logs: Path) -> None:
         visit = launch(godot, ["--visit", f"127.0.0.1:{port}", "--name", "Owner",
                                "--join-token-file", str(owner_key(logs, port, token)),
                                "--at", ",".join(map(str, HOUSEHOLD_OWNER)), "--screenshot", str(shot),
-                               "--screenshot-after", "45", "--quit-after", "75"],
-                       args.xvfb, logs / "screenshot-household-visit.log")
+                               "--screenshot-after", seconds(args, 45), "--quit-after", seconds(args, 75),
+                               "--placeholders"],
+                       args.xvfb, logs / "screenshot-household-visit.log", args.driver)
         began = time.monotonic()
         while visit.poll() is None and not any(a.get("name") == "Owner" for a in world.snapshot()["agents"]):
-            if time.monotonic() - began > 120:
+            if time.monotonic() - began > 120 * args.time_scale:
                 raise SystemExit("the owner's client did not join: see "
                                  + str(logs / "screenshot-household-visit.log"))
             time.sleep(0.5)
-        time.sleep(8.0)                                  # the client draws the house first
+        time.sleep(8.0 * args.time_scale)                # the client draws the house first
         lines = json.loads((ROOT / "world" / "household.json").read_text(encoding="utf-8"))["household"]
         said = {p["name"]: p["small_talk"][HOUSEHOLD_LINES[p["name"]]] for p in lines if p["name"] in HOUSEHOLD_LINES}
         for _ in range(3):                               # their greetings first
@@ -236,7 +297,7 @@ def household(args, godot: str, logs: Path) -> None:
         for _ in range(2):
             obs = world.act(args.name, Action())
             time.sleep(0.2)
-        while visit.poll() is None and time.monotonic() - began < 240:   # the world waits: still
+        while visit.poll() is None and time.monotonic() - began < 240 * args.time_scale:   # the world waits
             time.sleep(0.5)
         world.place(args.name, HOUSEHOLD_BEING[0], HOUSEHOLD_BEING[1], HOUSEHOLD_EYES)
         obs = world.act(args.name, Action())
@@ -260,16 +321,26 @@ def main(argv=None) -> int:
     parser.add_argument("--name", default="Nova", help="the being in the pictures")
     parser.add_argument("--eye-size", type=int, default=512)
     parser.add_argument("--scene", choices=["mirror", "household", "all"], default="all")
+    parser.add_argument("--renderer", choices=["auto", "vulkan", "opengl3"], default="auto",
+                        help="vulkan: Godot's full renderer (Forward+); opengl3: the simpler one; "
+                             "auto: vulkan where it works")
+    parser.add_argument("--time-scale", type=float, default=0.0,
+                        help="how many times longer the clients take before their pictures (default: 1 "
+                             "with opengl3, 4 with vulkan, whose first frames compile its shaders)")
     args = parser.parse_args(argv)
 
     godot = godot_binary()
     args.out = args.out.resolve()            # the visit client works in the Godot project's folder
     args.out.mkdir(parents=True, exist_ok=True)
     logs = Path(os.environ.get("TMPDIR", "/tmp"))
-    if args.scene in ("mirror", "all"):
-        mirror(args, godot, logs)
-    if args.scene in ("household", "all"):
-        household(args, godot, logs)
+    args.driver = choose_driver(godot, args.renderer, args.xvfb)
+    args.time_scale = args.time_scale or (4.0 if args.driver == "vulkan" else 1.0)
+    print(f"rendering driver: {args.driver}")
+    scenes = [("mirror", mirror, "screenshot-visit.log"), ("household", household, "screenshot-household-visit.log")]
+    for name, scene, log in scenes:
+        if args.scene in (name, "all"):
+            scene(args, godot, logs)
+            print(f"rendered with: {rendered_with((logs / log).read_text(errors='replace'))}")
     return 0
 
 
