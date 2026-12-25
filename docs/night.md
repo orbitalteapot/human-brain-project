@@ -84,8 +84,8 @@ measure it.
 The tune phase measures the room the core has to grow before it chooses
 (`brain/growth/budget.py`: the device's memory, less what stays resident and a headroom —
 [hardware.md](hardware.md#growing-the-main-brain)), every night, so a machine with more
-memory raises it by itself. Its summary ends with the figure: `room to grow: 14.7 GB, about
-20 more workspace layers on NVIDIA GB10`.
+memory raises it by itself. Its summary ends with the figure, e.g. `room to grow: 8.5 GB, about
+7 more workspace layers on NVIDIA GB10`.
 
 * **What it may choose.** Once ordinary tuning has stopped paying (three rounds that
   learned under 0.01 nats), the growth plans that fit are offered first: `grow` (a layer

@@ -76,6 +76,7 @@ school; being spoken to does not.
 
 | Machine | Teacher (default) | Resident |
 |---|---|---|
+| The 32 GB GPU PC, for `spark-max` ([hardware.md](hardware.md)) | `Qwen/Qwen3.5-27B`, 4-bit | ~19 GB (estimated) |
 | DGX Spark, 128 GB | `Qwen/Qwen3.5-9B`, bf16 | ~20 GB |
 | 32 GB card | `Qwen/Qwen3.5-4B`, 4-bit | ~3.5 GB |
 | 16 GB card | `Qwen/Qwen3.5-2B`, bf16 | ~4.5 GB |

@@ -3,10 +3,12 @@ torch
 numpy
 av             # PyAV — video/audio decoding for films and speech corpora
 bitsandbytes   # 4-bit weights for an open core, and 8-bit optimizer state.
-#              # NO aarch64 WHEEL. On a Grace Blackwell desktop (DGX Spark and
-#              # relatives, all arm64) pip will not find this, build_optimizer falls
-#              # back silently to fp32 moments — 13.4 bytes/param instead of 7.4 — and
-#              # the presets are sized for the smaller figure. Install torchao there:
+#              # aarch64 too: 0.51.0 publishes a manylinux aarch64 wheel whose CUDA 13
+#              # libraries carry sm_121 code (the DGX Spark's GB10), read from the wheel
+#              # where this was written. Without any 8-bit backend build_optimizer falls
+#              # back to AdamW with moments in bf16 — 9.4 bytes/param instead of 7.45 —
+#              # and the Spark presets' plan says whether they still fit
+#              # (brain.hardware.life_plan). torchao is the second 8-bit backend:
 #              #   pip install torchao
 #              # The trainer prints which backend it got and what the state costs.
 

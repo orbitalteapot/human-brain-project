@@ -9,11 +9,12 @@ have grown itself past its memory and failed in the middle of a night.
 **The budget is what the training state may reach**::
 
     total memory of the core's device                         (measured)
-  - headroom                                                  (the machine's reserve)
-  - neighbours: the Spark's other containers on the same pool (their share)
+  - headroom: on the Spark the life's plan's (the system, the other containers, the
+    runtime, the page cache); elsewhere the machine's reserve
   - what stays resident here beside the training state:
-        activations at the training batch, the episodic stores at full capacity,
-        a local teacher, the life's own copy of the weights while the night trains one
+        activations at the training batch (or the self-change gate, if larger), the
+        episodic stores at full capacity, a local teacher, the life's own copy of the
+        weights while the night trains one, undo snapshots kept in memory
   = what weights, gradients, optimizer moments and the slow target may take
 
 and the **room to grow** is that budget less what the training state takes now. Growth
@@ -26,9 +27,18 @@ right now.
 **Measured, not configured.** Each start and each night measure it again from the
 device itself (``torch.cuda`` for a GPU, ``/proc/meminfo`` for a CPU), so a machine
 with more memory raises it by itself. The owner may only lower it (``--memory-budget-gb``).
-The resident parts are estimates where nothing can measure them in advance (activations
-are ``brain.hardware``'s measured per-window figure scaled to the width; the Spark's
-other containers are the shares below); every one is listed in ``describe``.
+
+**Built on the life's plan** (``brain/machines.py``, ``brain.hardware.life_plan``): on the
+Spark — a unified pool, or this process among the Spark's containers — what is not the
+brain is the plan's: the operating system, the other containers, the life's runtime and
+the page cache kept free (``machines.SPARK_HEADROOM``), the self-change gate at its limit
+(``GATE_GB``) or a step's activations, whichever is larger (the gate runs a change's tests
+while the trainer rests, as the plan's night phases count it), and the allocator's slack
+(``FRAGMENTATION`` of the tensors). Activations are the plan's measured fits
+(``hardware.activation_bytes``), a stored episode costs what the plan counts (its vectors
+and Python's own memory), and undo snapshots are counted where they stay in memory. On
+any other machine the headroom is ``hardware.Machine``'s reserve. Every part is listed in
+``lines``; the plan's figures are estimates, not measurements on a Spark.
 
 The donor's layers (``brain/regions/donor.py``) are not resident apart from the brain:
 they *are* its reading, speech and workspace, counted with the training state.
@@ -49,20 +59,17 @@ GB = 1e9
 #: checkpoint being written, a page rendering.
 FREE_MARGIN = 2e9
 
-#: The Spark's other containers (``deploy/compose.yaml``) share its one memory pool with
-#: the life, so their memory is the brain's to leave alone. Estimates, not measurements —
-#: nothing here can see the other containers from inside the life's — except the gate,
-#: which is its memory limit (``HBP_GATE_MEMORY``, 16 GB), counted whole because it runs
-#: at night, while the brain grows. ``HBP_NEIGHBOURS_GB`` replaces the sum.
-NEIGHBOURS_GB = {
-    "page": 1.0,
-    "record writer": 1.0,
-    "device coordinator": 0.5,
-    "record jobs": 0.5,
-    "door": 0.2,
-    "web (gateway, search, names) where it still runs here": 2.0,
-    "self-change gate (its memory limit)": 16.0,
-}
+GATE = "self-change gate"
+
+
+def spark_neighbours() -> Dict[str, float]:
+    """What the Spark keeps for everything that is not the life's tensors, by the life's
+    plan (``brain/machines.py``: estimates). The self-change gate is not here: it runs a
+    change's tests at night while the trainer rests, so the larger of it and a step's
+    activations is counted (``_build``), as the plan's night phases do."""
+    from .. import machines
+
+    return {f"{name}: {why}": gb * GB for name, (gb, why) in machines.SPARK_HEADROOM.items()}
 #: The life's settings, mounted into its container (``deploy/compose.yaml``): the sign
 #: that this process runs among the Spark's containers.
 CONTAINER_SIGN = Path("/etc/hbp/life.env")
@@ -138,31 +145,42 @@ def device_memory(device) -> Dict[str, object]:
             "free": free, "unified": True, "gpu": False}
 
 
+def on_the_spark(memory: Dict[str, object], sign: Optional[Path] = None) -> bool:
+    """A unified GPU pool (the Spark's GB10), or this process among the Spark's containers."""
+    sign = CONTAINER_SIGN if sign is None else sign
+    return bool(memory.get("gpu") and memory.get("unified")) or sign.exists()
+
+
 def headroom(memory: Dict[str, object]) -> float:
-    """What is left alone on the device: ``brain.hardware.Machine.reserve_gb`` for a GPU
-    (a fifth of a unified pool, at least 16 GB; a gigabyte of a card), and a tenth of a
-    CPU's memory (at least 2 GB) for the operating system."""
+    """What is left alone on a machine that is not the Spark (whose headroom is the
+    plan's, itemised in ``neighbours``): ``brain.hardware.Machine.reserve_gb`` for a GPU (a
+    gigabyte of a card), and a tenth of a CPU's memory (at least 2 GB) for the system."""
     from ..hardware import Machine
 
+    if on_the_spark(memory):
+        return 0.0
     total = float(memory["total"])
     if memory.get("gpu"):
         return Machine(total_gb=total / 2**30, unified=bool(memory.get("unified"))).reserve_gb * 2**30
     return max(0.10 * total, 2 * GB)
 
 
-def neighbours(environ=None, sign: Optional[Path] = None) -> Dict[str, float]:
-    """The Spark's other containers' share of its pool, when this runs among them."""
+def neighbours(memory: Optional[Dict[str, object]] = None, environ=None,
+               sign: Optional[Path] = None) -> Dict[str, float]:
+    """On the Spark: everything that is not the life's tensors, by the life's plan.
+    ``HBP_NEIGHBOURS_GB`` (anywhere): what the other processes and containers beside the
+    life take, instead of the plan's containers and gate."""
     environ = os.environ if environ is None else environ
-    sign = CONTAINER_SIGN if sign is None else sign
+    out = spark_neighbours() if on_the_spark(memory or {}, sign) else {}
     given = environ.get("HBP_NEIGHBOURS_GB")
     if given:
         try:
-            return {"other containers (HBP_NEIGHBOURS_GB)": max(float(given), 0.0) * GB}
+            share = max(float(given), 0.0) * GB
         except ValueError:
-            pass
-    if not sign.exists():
-        return {}
-    return {name: share * GB for name, share in NEIGHBOURS_GB.items()}
+            return out
+        out = {k: v for k, v in out.items() if not k.startswith("containers")}
+        out["other processes and containers (HBP_NEIGHBOURS_GB)"] = share
+    return out
 
 
 # ------------------------------------------------------------------ the brain
@@ -195,18 +213,15 @@ def _activation_bytes(cfg) -> float:
 
 
 def activations(cfg, windows: int) -> float:
-    """The whole brain's activations at ``windows`` per step (``brain.hardware``'s
-    measured per-window figure at width 1152, scaled as width**0.6 and by the compute
-    share of the senses it has)."""
-    from ..hardware import ACTIVATION_PER_WINDOW
+    """The whole brain's activations at ``windows`` per step: the life's plan's measured
+    fits (``brain.hardware.activation_bytes``), or for a brain they do not cover the
+    measured per-window figure at width 1152 scaled as width**0.6."""
+    from .. import hardware
 
     try:
-        from ..modalities import compute_share
-
-        share = float(compute_share(cfg))
-    except Exception:  # noqa: BLE001 — the share is a refinement; all senses is the upper bound
-        share = 1.0
-    return ACTIVATION_PER_WINDOW * (cfg.model_dim / 1152) ** 0.6 * windows * share
+        return float(hardware.activation_bytes(cfg, windows))
+    except Exception:  # noqa: BLE001 — the fits need its tokenizer; the scaled figure bounds it
+        return hardware.ACTIVATION_PER_WINDOW * (cfg.model_dim / 1152) ** 0.6 * windows
 
 
 def layer_activation(cfg, windows: int, hidden: int, dim: Optional[int] = None,
@@ -232,10 +247,18 @@ def unit_activation(cfg, windows: int, layers: int, checkpointing: Optional[bool
     return float(windows * tokens * 4 * count * _activation_bytes(cfg))
 
 
+def episode_bytes(cfg) -> float:
+    """One stored episode, as the life's plan counts it: fp16 vector and identity, its flag,
+    and Python's own memory for its text (``hardware.EPISODE_PYTHON_BYTES``)."""
+    from ..hardware import EPISODE_PYTHON_BYTES
+
+    return (cfg.model_dim + getattr(cfg, "identity_dim", 128)) * 2.0 + 1 + EPISODE_PYTHON_BYTES
+
+
 def episodic_bytes(cfg, stores: int = NIGHT_STORES, capacity: Optional[int] = None) -> float:
-    """``stores`` episodic stores at full capacity (fp16 vectors and identities)."""
+    """``stores`` episodic stores at full capacity."""
     capacity = int(cfg.episodic_capacity if capacity is None else capacity)
-    return float(stores) * capacity * (cfg.model_dim + getattr(cfg, "identity_dim", 128)) * 2.0
+    return float(stores) * capacity * episode_bytes(cfg)
 
 
 # ------------------------------------------------------------------ the budget
@@ -258,6 +281,7 @@ class Budget:
     unit_parameters: int                # parameters one more feed-forward unit adds (all layers)
     unit_activation: float
     episode_bytes: float                # bytes of one more episode across the stores
+    slack: float = 0.0                  # the allocator's, as a share of the tensors (the Spark's plan)
     free: Optional[float] = None
     cap: Optional[float] = None         # the owner's limit on the training state
     measured_at: float = field(default_factory=time.time)
@@ -266,7 +290,7 @@ class Budget:
     # ---------------------------------------------------------------- figures
     @property
     def state(self) -> float:
-        return self.trainable * self.bytes_per_parameter
+        return self.trainable * self.bytes_per_parameter * (1.0 + self.slack)
 
     @property
     def for_state(self) -> float:
@@ -281,10 +305,11 @@ class Budget:
         return max(self.for_state - self.state, 0.0)
 
     def parameter_cost(self, parameters: int) -> float:
-        return parameters * (self.grown_bytes_per_parameter + self.copy_bytes_per_parameter)
+        return parameters * (self.grown_bytes_per_parameter + self.copy_bytes_per_parameter) \
+            * (1.0 + self.slack)
 
     def cost(self, parameters: int = 0, activation: float = 0.0, resident: float = 0.0) -> float:
-        return self.parameter_cost(parameters) + activation + resident
+        return self.parameter_cost(parameters) + (activation + resident) * (1.0 + self.slack)
 
     @property
     def layer_cost(self) -> float:
@@ -342,7 +367,9 @@ class Budget:
         cap = f" (your limit {self.cap / GB:.1f} GB)" if self.cap is not None else ""
         out.append(f"  = the training state may reach {self.for_state / GB:.1f} GB{cap}")
         out.append(f"training state now: {self.trainable / 1e6:.1f}M parameters x "
-                   f"{self.bytes_per_parameter:.1f} B ({self.optimizer}) = {self.state / GB:.2f} GB")
+                   f"{self.bytes_per_parameter:.2f} B ({self.optimizer})"
+                   + (f" + {self.slack:.0%} allocator slack" if self.slack else "")
+                   + f" = {self.state / GB:.2f} GB")
         out.append(f"{self.describe()} (a layer costs {self.layer_cost / GB:.3f} GB)")
         out.extend(f"note: {n}" for n in self.notes)
         return out
@@ -368,19 +395,37 @@ def _teacher_bytes(trainer) -> float:
 def _build(cfg, memory: Dict[str, object], *, trainable: int, optimizer: str, shape: Dict[str, int],
            windows: int, stores: int, life_copy: bool, extra: Dict[str, float],
            cap_gb: Optional[float], notes: List[str]) -> Budget:
+    from .. import hardware, machines
+
     weights = _activation_bytes(cfg)
-    resident = {f"activations at {windows} windows a step": activations(cfg, windows)}
+    spark = on_the_spark(memory)
+    stepping = activations(cfg, windows)
+    if spark and machines.GATE_GB * GB > stepping:
+        # The gate runs while the trainer rests: the larger of the two at any moment.
+        resident = {f"{GATE} at its limit (while the trainer rests: more than a step's "
+                    f"{stepping / GB:.1f} GB of activations)": machines.GATE_GB * GB}
+    else:
+        resident = {f"activations at {windows} windows a step"
+                    + (" (more than the self-change gate's limit, which runs while the "
+                       "trainer rests)" if spark else ""): stepping}
     if stores:
         resident[f"{stores} episodic store{'s' if stores != 1 else ''} at "
                  f"{cfg.episodic_capacity:,} episodes"] = episodic_bytes(cfg, stores)
     if life_copy:
         resident["the life's own copy of the weights, while the night trains one"] = trainable * weights
+    if not (spark and memory.get("unified")) and memory.get("gpu"):
+        # Undo snapshots stay in memory where the GPU has its own (``unified_snapshots``).
+        resident[f"undo snapshots ({hardware.NESTED_SNAPSHOTS} nested), in memory"] = \
+            hardware.NESTED_SNAPSHOTS * trainable * weights
     resident.update({k: v for k, v in extra.items() if v})
+    slack = machines.FRAGMENTATION if spark else 0.0
+    if slack:
+        resident = {k: v * (1.0 + slack) for k, v in resident.items()}
     hidden = shape["hidden"] or int(getattr(cfg, "workspace_ffn_hidden", 0) or 0)
     dim = shape["dim"] or cfg.model_dim
     budget = Budget(
         device=str(memory["name"]), total=float(memory["total"]), headroom=headroom(memory),
-        neighbours=neighbours(), resident=resident, optimizer=optimizer,
+        neighbours=neighbours(memory), resident=resident, optimizer=optimizer, slack=slack,
         bytes_per_parameter=bytes_per_parameter(optimizer, cfg.param_dtype),
         grown_bytes_per_parameter=grown_bytes_per_parameter(optimizer, cfg.param_dtype),
         copy_bytes_per_parameter=weights if life_copy else 0.0,
@@ -388,7 +433,7 @@ def _build(cfg, memory: Dict[str, object], *, trainable: int, optimizer: str, sh
         layer_activation=layer_activation(cfg, windows, hidden, dim),
         unit_parameters=3 * dim * max(shape["layers"], 1),
         unit_activation=unit_activation(cfg, windows, shape["layers"]),
-        episode_bytes=float(stores or 1) * (cfg.model_dim + getattr(cfg, "identity_dim", 128)) * 2.0,
+        episode_bytes=float(stores or 1) * episode_bytes(cfg),
         free=None if memory.get("free") is None else float(memory["free"]),
         notes=notes)
     return budget.with_cap(cap_gb)
@@ -428,23 +473,26 @@ def measure_config(cfg, device="auto", *, batch: Optional[int] = None, stores: i
     import torch
 
     from ..brain import Brain
+    from ..hardware import sized
     from ..memory import NarrativeCortex
 
     if device == "auto":
         device = "cuda" if torch.cuda.is_available() else "cpu"
-    with torch.device("meta"), torch.random.fork_rng(devices=[]):
-        brain = Brain(cfg)
-        narrative = NarrativeCortex(cfg)
-    unique = {id(p): p for p in list(brain.parameters()) + list(narrative.parameters())}
-    trainable = sum(p.numel() for p in unique.values() if p.requires_grad)
-    shape = workspace_shape(brain)
     memory = device_memory(device)
     optimizer = optimizer or predicted_optimizer(cfg)
-    windows = int(batch or NIGHT_BATCH) * int(cfg.sequence_length)
-    return _build(cfg, memory, trainable=trainable, optimizer=optimizer, shape=shape,
-                  windows=windows, stores=stores, life_copy=life_copy,
-                  extra={"a teacher loaded here": float(teacher_gb) * GB}, cap_gb=cap_gb,
-                  notes=[])
+    # Countable where its donor and tokenizer are not (the life's plan's ``sized``).
+    with sized(cfg) as (counted, notes):
+        with torch.device("meta"), torch.random.fork_rng(devices=[]):
+            brain = Brain(counted)
+            narrative = NarrativeCortex(counted)
+        unique = {id(p): p for p in list(brain.parameters()) + list(narrative.parameters())}
+        trainable = sum(p.numel() for p in unique.values() if p.requires_grad)
+        shape = workspace_shape(brain)
+        windows = int(batch or NIGHT_BATCH) * int(counted.sequence_length)
+        return _build(counted, memory, trainable=trainable, optimizer=optimizer, shape=shape,
+                      windows=windows, stores=stores, life_copy=life_copy,
+                      extra={"a teacher loaded here": float(teacher_gb) * GB}, cap_gb=cap_gb,
+                      notes=list(notes))
 
 
 def report_line(budget: Optional[Budget]) -> str:

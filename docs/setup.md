@@ -3,8 +3,12 @@
 One life: a developmental brain on the **DGX Spark** that lives, with a body, in a
 realistic house served by the **world PC**, sees through frozen encoders on a **GPU PC**,
 learns language from a teacher on that GPU PC, sleeps 01:00–05:00 every night, and that
-you visit as a person in its world. The people of the house (Marit, Tobias, Ingrid and Nora,
-the housemate who lives there) talk through small models on **phones or small PCs**.
+you visit as a person in its world. With a **32 GB and a 16 GB GPU PC** the Spark holds the
+largest brain that fits it (`--preset spark-max`): the 32 GB PC serves the teacher and the
+senses, the 16 GB PC is the world PC and recognises visitors' speech
+([hardware.md](hardware.md) has every part's memory). The people of the house (Marit,
+Tobias, Ingrid and Nora, the housemate who lives there) talk through small models on
+**phones or small PCs**.
 Everything stays on your home network: **the being's world never reaches the internet**
 (only you, at set-up, download software, weights and corpora). The one door is the being's
 own computer on the study desk: it may search and read pages through a **read-only web
@@ -47,7 +51,9 @@ renderer (Forward+ on Vulkan; on a CPU here, Mesa's lavapipe under Xvfb).*
 | **DGX Spark** (`spark`; arm64, DGX OS: Docker and the NVIDIA Container Toolkit are there) | `life` (the brain, on the GPU: its infancy, then real time; its night 01:00–05:00 inside it; the daily battery at 05:30 beside it), `coordinator` (the enrolled devices), `writer` (the research record's only writer, no network), `page` (the research page), `door` (the way in from the home network, and the life's one way out, to its world), `web-relay` (its computer's way to the gateway PC: the names stripped here, on its own internal network), `web-names` (the names the relay strips), `record-jobs` (the daily anchor at 06:10, the record's whole walk on Sundays) | |
 | **World PC** (`world`; amd64, an NVIDIA GPU) | `world` (the Godot world server; it renders the being's eyes on the GPU), `people` (the person-runner, `--people`), `library` (your films, books and music, `--library DIR`) | the **visit client** you visit with (Godot's window, microphone, a VR headset): a desktop program, as before, started by `./hbp visit` on whichever PC you visit from |
 | **GPU PC** (`gpu`; amd64, a 12 GB card; may be the world PC) | `features` (DINOv2-B, Whisper turbo's encoder), `teacher` (Qwen3.5-9B in 4-bit), `asr` (visitors' speech into words) | |
-| **The gateway PC** (`gateway`; the 32 GB GPU PC by default: `./hbp setup gpu gateway`; any machine can take it, the world PC's best not) | `web-net` + `gateway` + `searxng` (its computer's read-only web gateway and the house's own search, behind their own firewall: the public internet, and the Spark's address alone on port 47480) | |
+| **The 32 GB GPU PC** (`gpu --card 32gb`; with `spark-max`) | `features` (DINOv2-L, Whisper turbo's encoder, the speaker model), `teacher` (Qwen3.5-27B in 4-bit): ~27 GB of its card, estimated; and the gateway PC by default (below) | |
+| **The 16 GB GPU PC** as the world PC (`world gpu --card 16gb`) | `world` (Godot, the being's eyes), `asr` (Whisper large-v3, the full model), `people`, `library`: ~11 GB of 16, estimated | the visit client, as on any world PC |
+| **The gateway PC** (`gateway`; the 32 GB GPU PC by default: `./hbp setup gpu gateway --card 32gb`; any machine can take it, the world PC's best not) | `web-net` + `gateway` + `searxng` (its computer's read-only web gateway and the house's own search, behind their own firewall: the public internet, and the Spark's address alone on port 47480; ~1-2 GB of the PC's memory, no GPU) | |
 | **The anchors' other machine** (`anchors`; anything with Docker: a NAS, the GPU PC) | `anchors` (an sshd whose one key, the Spark's, may only append an anchor line or read the log) | |
 | **One GPU machine for everything** (`all`) | everything of the Spark, the world PC, the GPU PC and the gateway, wired together on the machine (the gateway beside the life, on its socket) | |
 | **Phones / small PCs** | | the people's small models: **apps**, not containers (Termux's `llama-server` on Android). A PC may run Ollama, natively or as its own container (`docker run -d -p 11434:11434 ollama/ollama`) |
@@ -65,9 +71,10 @@ renderer (Forward+ on Vulkan; on a CPU here, Mesa's lavapipe under Xvfb).*
  └──────┬──────────────────────────────┬────────────────────┬──────────┬───────┘
         │ ws :8800                     │ TLS-PSK :47476      │ :47475   │ TLS-PSK :47480
  ┌──────┴───────── world PC ──────┐ ┌──┴──────── GPU PC (32 GB) ───────┴──────────┴───┐
- │ world (Godot; Xvfb + VirtualGL │ │ features, teacher, asr :8300                     │
- │ on the GPU): :8800             │ │ ┌ web-net (firewall: the internet, and the Spark ┐│
- │ people, library                │◀┤ │ alone on :47480) gateway, searxng            ──┼┼──▶ the internet
+ │ world (Godot; Xvfb + VirtualGL │ │ features, teacher (+ asr :8300 on one 12 GB PC; │
+ │ on the GPU): :8800             │ │ with spark-max on the 16 GB world PC)           │
+ │ people, library (+ asr :8300   │ │ ┌ web-net (firewall: the internet, and the Spark ┐│
+ │ on spark-max's 16 GB world PC) │◀┤ │ alone on :47480) gateway, searxng            ──┼┼──▶ the internet
  └──────┬─────────────────────────┘ │ └────────────────────────────────────────────────┘│
         │                           └──────────────────────────────────────────────────┘
         │ HTTP :8080 / :11434 (OpenAI-compatible)
@@ -332,6 +339,27 @@ key from the join code there (TLS 1.3), and its log keeps no query and no addres
 --join <CODE>`, then `./hbp setup gateway --join <GATEWAY CODE>` (the roles add up). `./hbp
 check` here shows its firewall, SearXNG, and that it refuses the house.
 
+**Two GPU PCs, a 32 GB and a 16 GB card** (`--preset spark-max` on the Spark, the largest
+brain that fits it: [hardware.md](hardware.md)). `--card` says which plan a PC follows
+(`brain/machines.py`), and so which hosts it runs and which models it fetches:
+
+```bash
+# the 32 GB PC: the teacher (Qwen3.5-27B in 4-bit), the frozen senses (DINOv2-L, Whisper's
+# encoder, the speaker model) and its computer's gateway (in the PC's memory, no GPU)
+./hbp setup gpu gateway --card 32gb --join <CODE> --gateway-join <GATEWAY CODE>
+./hbp fetch && ./hbp up
+# the 16 GB PC: the world PC, and the speech recogniser beside it (Whisper large-v3)
+./hbp setup world gpu --card 16gb
+./hbp fetch && ./hbp up
+```
+
+`--hosts features,teacher,asr` overrides a card's hosts, `--serves PRESET` the Spark preset
+whose senses and teacher it fetches. `./hbp check` on each says whether what it runs fits
+its card (by the plan's estimates against the card `nvidia-smi` reports), and on the Spark
+whether the preset fits it day and night. The 27B teacher, DINOv2-L, Whisper large-v3 and
+Qwen3.5-4B-Base could not be confirmed on Hugging Face from where this was written: `./hbp
+fetch` says so plainly if a name is not there.
+
 The ASR host answers the home network on port 8300 (Whisper large-v3-turbo, fp16; it
 never writes audio or words to disk). No host downloads a model: `./hbp fetch` is the one
 download, into the models volume, which every container that uses it mounts read-only.
@@ -453,9 +481,10 @@ In this order:
    (`~/.config/hbp/visitors.json`) to the world PC's `~/.config/hbp/` and run `./hbp visitors
    --install` there.
 4. **GPU PC** (the 32 GB one): `./hbp pair gpu-pc` and `./hbp pair gateway` on the Spark,
-   then `./hbp setup gpu gateway --join <CODE> --gateway-join <GATEWAY CODE>`, `./hbp
-   fetch`, `./hbp up` there. On the Spark, `./hbp check` shows "gateway PC: reachable" and
-   "gateway PC: authenticated".
+   then `./hbp setup gpu gateway --join <CODE> --gateway-join <GATEWAY CODE>` (with
+   `spark-max`: `--card 32gb` too), `./hbp fetch`, `./hbp up` there. On the Spark, `./hbp
+   check` shows "gateway PC: reachable" and "gateway PC: authenticated". With two GPU PCs
+   the 16 GB one is the world PC, set up in step 1 as `./hbp setup world gpu --card 16gb`.
 5. **Anchors' machine**: `./hbp setup anchors --key '...'`, `./hbp up`; on the Spark
    `./hbp setup spark --anchors <that machine>` (if not given), `./hbp up`.
 6. **Every machine**: `./hbp check` until it is green (the boundaries from the host, then
@@ -508,7 +537,13 @@ training, so the tiny brain's accelerated step got only about 3% faster (0.144 t
 paired measurements on a shared 4-core CPU), and with a brain thousands of times larger on
 the Spark's GPU the house's share is smaller still. Measure the Spark itself with
 `python scripts/bench.py --preset spark-donor --device cuda accelerated` (or run everything
-on the tiny brain with `python scripts/bench.py`).
+on the tiny brain with `python scripts/bench.py`). With `spark-max` a step is about 2.1
+times the arithmetic (counted from its regions' parameters and tokens: ~0.70 PFLOP for its
+4 beings x 16 windows with the backward pass and the recompute, against ~0.33 for
+`spark-donor`), so an estimated 15–30 s with the beings' moments at the 30–60 TFLOP/s the
+Spark may sustain in bf16, and the two days about **two to three and a half hours**; its
+undo snapshots go to disk, a few seconds each. Nothing has run on the Spark: its first
+day's log prints the real seconds per step.
 
 **What the speed-ups gave, measured** (`scripts/bench.py`, the tiny brain on this
 repository's 4-core CPU, shared with other work: process time, the best of many runs, the
@@ -545,7 +580,9 @@ coherent self.
 
 **After day 2**, every night consolidates what it was told, practises checkable questions,
 forms connections where the day's evidence says they help, and tunes itself, each change
-measured and kept or undone before 05:00. The embodied measures (`/embodied`) and the
+measured and kept or undone before 05:00. The window is fixed, so a larger brain takes
+fewer steps in it: `spark-max` about 2.1 times fewer than `spark-donor`, each on twice the
+parameters. The embodied measures (`/embodied`) and the
 awareness battery (`/aware`) say, against their controls, whether self-awareness is
 appearing; expect them to fail early on.
 

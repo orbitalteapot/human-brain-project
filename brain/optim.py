@@ -71,7 +71,7 @@ def build_optimizer(
             pass
     return (
         torch.optim.AdamW(params, lr=lr, weight_decay=default_decay),
-        "AdamW (fp32 state)",
+        "AdamW (moments in the weights' dtype)",
     )
 
 

@@ -32,13 +32,16 @@ def plateau(tuner: Tuner) -> None:
 
 # ------------------------------------------------------------------ bytes
 def test_bytes_per_parameter_follow_the_optimizer_in_use():
+    from brain.hardware import EIGHT_BIT_MOMENTS
+
     eight = B.bytes_per_parameter("AdamW8bit (bitsandbytes)", "bf16")
     full = B.bytes_per_parameter("AdamW (fp32 state)", "bf16")
-    assert eight == pytest.approx(7.42)
-    assert full == pytest.approx(13.42)
-    assert B.bytes_per_parameter("AdamW (fp32 state)", "fp32") == pytest.approx(17.42)
+    assert eight == pytest.approx(2 + 2 + EIGHT_BIT_MOMENTS + 2 * 0.71)      # 7.45
+    assert full == pytest.approx(2 + 2 + 4 + 2 * 0.71)                      # moments in bf16: 9.42
+    assert B.bytes_per_parameter("AdamW (fp32 state)", "fp32") == pytest.approx(4 + 4 + 8 + 4 * 0.71)
+    assert full > eight
     # A workspace parameter's slow copy is whole (the presets' figure averages 71%).
-    assert B.grown_bytes_per_parameter("AdamW (fp32 state)", "bf16") == pytest.approx(14.0)
+    assert B.grown_bytes_per_parameter("AdamW (fp32 state)", "bf16") == pytest.approx(10.0)
 
 
 def test_the_trainer_says_which_optimizer_it_built(trainer):
@@ -52,29 +55,42 @@ def test_the_trainer_says_which_optimizer_it_built(trainer):
 
 # ------------------------------------------------------------------ measuring
 def test_the_budget_is_the_device_less_what_stays_and_a_headroom(trainer, monkeypatch):
-    monkeypatch.setattr(B, "device_memory", lambda device: {
-        "name": "a test machine", "total": 64e9, "free": 40e9, "unified": True, "gpu": True})
+    from brain import machines
+
     monkeypatch.delenv("HBP_NEIGHBOURS_GB", raising=False)
+    # The Spark (a unified pool): what is not the brain is the life's plan's.
+    monkeypatch.setattr(B, "device_memory", lambda device: {
+        "name": "a GB10", "total": 128e9, "free": 100e9, "unified": True, "gpu": True})
     budget = measure(trainer, batch=4, stores=2)
+    assert budget.headroom == 0.0 and budget.slack == machines.FRAGMENTATION
+    plan = sum(gb for gb, _ in machines.SPARK_HEADROOM.values())
+    assert sum(budget.neighbours.values()) == pytest.approx(plan * 1e9)
+    # The gate runs while the trainer rests: the larger of it and a step's activations.
+    assert any("gate" in name for name in budget.resident)
     resident = sum(budget.resident.values())
-    assert budget.headroom == pytest.approx(16 * 2**30)          # unified: a fifth, at least 16 GiB
-    assert budget.for_state == pytest.approx(64e9 - budget.headroom - resident)
+    assert budget.for_state == pytest.approx(128e9 - plan * 1e9 - resident)
     assert budget.room == pytest.approx(budget.for_state - budget.state)
     assert any("episodic" in name for name in budget.resident)
-    assert any("activations" in name for name in budget.resident)
     assert budget.layers_left == int(budget.room // budget.layer_cost) > 0
     assert "room to grow" in budget.describe() and "more workspace layer" in budget.describe()
     # The life's own copy of the weights, while the night trains one, is resident too.
     life = measure(trainer, batch=4, life_copy=True)
     assert life.for_state < budget.for_state and life.layer_cost > budget.layer_cost
-    # Among the Spark's containers, their share is left alone; the owner can set it.
-    monkeypatch.setenv("HBP_NEIGHBOURS_GB", "20")
-    assert measure(trainer).for_state == pytest.approx(budget.for_state - 20e9)
-    # The owner's limit can only lower it.
+    # The owner can say what the other containers take, and only lower the whole.
+    monkeypatch.setenv("HBP_NEIGHBOURS_GB", "30")
+    other = measure(trainer)
+    assert other.for_state == pytest.approx(budget.for_state - 30e9 + 3.0e9)
+    monkeypatch.delenv("HBP_NEIGHBOURS_GB")
     capped = measure(trainer, cap_gb=0.001)
     assert capped.for_state == pytest.approx(1e6)
-    monkeypatch.delenv("HBP_NEIGHBOURS_GB")
     assert measure(trainer, cap_gb=1e6).for_state == pytest.approx(budget.for_state)
+    # A discrete card: a gigabyte of headroom, and the undo snapshots stay in memory.
+    monkeypatch.setattr(B, "device_memory", lambda device: {
+        "name": "a 32 GB card", "total": 32 * 2**30, "free": 30e9, "unified": False, "gpu": True})
+    card = measure(trainer)
+    assert card.headroom == pytest.approx(2**30) and not card.neighbours and card.slack == 0.0
+    assert any("snapshots" in name for name in card.resident)
+    assert any("activations" in name for name in card.resident)
 
 
 def test_new_hardware_raises_the_budget_by_itself(trainer, monkeypatch):
