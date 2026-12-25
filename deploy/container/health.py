@@ -56,7 +56,9 @@ def life() -> bool:
     try:
         state = json.loads(schedule.read_text())
     except (OSError, ValueError):
-        return True                      # not started its schedule yet: starting
+        # Not started its schedule yet: not healthy, so Docker says "starting" through the
+        # start period and "unhealthy" after, never "healthy" for a life that stops at its start.
+        return False
     days, done = state.get("accelerated_days"), state.get("days_done")
     growing = state.get("stage") == "accelerated" and isinstance(days, int) and isinstance(done, int) \
         and done < days

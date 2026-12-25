@@ -396,6 +396,62 @@ def test_a_checkout_git_will_not_read_is_said_plainly(tmp_path):
         os.environ["PATH"] = old
 
 
+class StatusDocker(hbp.Docker):
+    """A running stack where the life starts again and again (a model not fetched), the ASR
+    host is unhealthy and the rest is well."""
+
+    def __init__(self):
+        super().__init__(dry=False)
+
+    def run(self, command, check=True, input=None, capture=False, cwd=None):
+        command = list(command)
+        self.ran.append(command)
+        if command[:2] == ["docker", "logs"]:
+            said = {"c-life": ("[clock] battery: next at 05:30\n",
+                               "Preset spark-donor: ...\n--language-init donor:Qwen/Qwen3.5-2B-Base: not in the "
+                               "local Hugging Face cache; fetch it once with `./hbp fetch` on the host\n"),
+                    "c-asr": ("", "x" * 400 + "\n")}[command[-1]]
+            return subprocess.CompletedProcess(command, 0, said[0], said[1])
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    def output(self, command, check=True):
+        command = list(command)
+        self.ran.append(command)
+        if "ps" in command and "-q" in command:
+            return "c-life\nc-asr\nc-writer\n"
+        if command[:2] == ["docker", "inspect"]:
+            def one(cid, service, restarts=0, health=None, status="running", code=0):
+                return {"Id": cid, "Config": {"Labels": {"com.docker.compose.service": service}},
+                        "RestartCount": restarts, "State": {"Status": status, "ExitCode": code, "Restarting": False,
+                                                            **({"Health": {"Status": health}} if health else {})}}
+            return json.dumps([one("c-life", "life", 5, "healthy"), one("c-asr", "asr", 0, "unhealthy"),
+                               one("c-writer", "writer", 0, "healthy")])
+        return ""
+
+
+def test_status_names_what_keeps_failing_with_its_last_words(tmp_path):
+    cfg = _cfg("all", variant="cpu")
+    lines = hbp.troubles(cfg, tmp_path, StatusDocker())
+    text = "\n".join(lines)
+    assert "life: started again 5 times; it said last:" in text and "`./hbp fetch` on the host" in text
+    assert "[clock]" not in text                                   # its schedule's lines are not its trouble
+    assert "asr: unhealthy" in text and "x" * 237 + "..." in text   # a long line is cut
+    assert "writer" not in text
+
+
+def test_the_lifes_health_is_not_healthy_before_it_has_begun(tmp_path, monkeypatch):
+    health = _load("hbp_health", CONTAINER / "health.py")
+    monkeypatch.setattr(health.urllib.request, "build_opener",
+                        lambda *a: SimpleNamespace(open=lambda *a, **k: (_ for _ in ()).throw(OSError("refused"))))
+    repo = tmp_path / "life"
+    monkeypatch.setattr(health, "Path", lambda p: repo if p == "/srv/hbp/life/human-brain-project" else Path(p))
+    assert health.life() is False                                  # no schedule yet: not "healthy"
+    (repo / "checkpoints").mkdir(parents=True)
+    (repo / "checkpoints" / "life.pt.life.json").write_text(json.dumps(
+        {"stage": "accelerated", "accelerated_days": 2, "days_done": 1}))
+    assert health.life() is True                                   # growing up: its page is not there yet
+
+
 # ------------------------------------------------------------------ the owner's join token, and the visit
 class LocalDocker(hbp.Docker):
     """What ./hbp runs in the record's and the owner's containers, run here on a record folder

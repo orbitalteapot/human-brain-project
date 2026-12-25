@@ -1151,6 +1151,7 @@ def cmd_up(args) -> int:
                 *(["--wait"] if args.wait else [])])
     say_after_up(cfg, home)
     say_visit(cfg, home)
+    print("Starting takes a minute or two: then ./hbp status names anything that keeps failing, and why.")
     return 0
 
 
@@ -1182,7 +1183,48 @@ def cmd_down(args) -> int:
 def cmd_status(args) -> int:
     cfg, home, docker = prepared(args)
     docker.run([*compose(cfg, home, role_profiles(cfg)), "ps", "-a"])
-    return 0
+    unwell = troubles(cfg, home, docker)
+    if unwell:
+        print("\nNot well:\n" + "\n".join(unwell) + "\n(more: ./hbp logs SERVICE --tail 100)")
+    return 1 if unwell else 0
+
+
+def last_words(docker: Docker, container: str, lines: int = 3) -> List[str]:
+    """What a container said last (its errors first: docker logs gives them on stderr)."""
+    done = docker.run(["docker", "logs", "--tail", "20", container], check=False, capture=True)
+    said = [line.strip() for text in (done.stderr or "", done.stdout or "") for line in text.splitlines()
+            if line.strip() and not line.startswith("[clock]")]
+    return [line if len(line) <= 240 else line[:237] + "..." for line in said[-lines:]]
+
+
+def troubles(cfg: dict, home: Path, docker: Docker) -> List[str]:
+    """The services that keep starting again, are unhealthy, or stopped with an error, each
+    with its last words: what `docker compose ps` shows as "Up 10 seconds (healthy)" between
+    two failed starts."""
+    if docker.dry:
+        return []
+    ids = docker.output([*compose(cfg, home, role_profiles(cfg)), "ps", "-a", "-q"], check=False).split()
+    try:
+        found = json.loads(docker.output(["docker", "inspect", *ids], check=False) or "[]") if ids else []
+    except ValueError:
+        return []
+    out: List[str] = []
+    for info in found:
+        service = ((info.get("Config") or {}).get("Labels") or {}).get("com.docker.compose.service", info.get("Name"))
+        state = info.get("State") or {}
+        restarts = int(info.get("RestartCount") or 0)
+        health = (state.get("Health") or {}).get("Status")
+        why = []
+        if restarts or state.get("Restarting"):
+            why.append(f"started again {restarts} time{'s' if restarts != 1 else ''}")
+        if health == "unhealthy":
+            why.append("unhealthy")
+        if state.get("Status") == "exited" and state.get("ExitCode"):
+            why.append(f"stopped (exit {state.get('ExitCode')})")
+        if why:
+            out.append(f"  {service}: {', '.join(why)}; it said last:")
+            out += [f"      {line}" for line in last_words(docker, info.get("Id", ""))] or ["      (nothing)"]
+    return out
 
 
 def cmd_logs(args) -> int:
