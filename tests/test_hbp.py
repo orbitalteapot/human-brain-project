@@ -517,6 +517,44 @@ def test_a_withdrawal_writes_the_visitors_file_again_as_the_records_account(tmp_
     assert "./hbp writes it again without them" in out and "Errno 30" not in out
 
 
+class TakenVolumes(hbp.Docker):
+    """Every volume exists and holds something: a running deployment."""
+
+    def __init__(self):
+        super().__init__(dry=False)
+
+    def run(self, command, check=True, input=None, capture=False, cwd=None):
+        self.ran.append(list(command))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    def output(self, command, check=True):
+        self.ran.append(list(command))
+        return "checkpoints\n" if "ls -A /v | head -1" in command else ""
+
+
+def test_restore_refuses_a_living_deployment_before_it_stops_anything(tmp_path, monkeypatch):
+    _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--owner-name", "Kari", "--no-build", "--cpu",
+         "--owner-uid", "1000:1000")
+    backup = tmp_path / "hbp-2026-12-25"
+    backup.mkdir()
+    for volume in ("life-home", "record"):
+        (backup / f"{volume}.tar").write_bytes(b"")
+    docker = TakenVolumes()
+    monkeypatch.setattr(hbp, "Docker", lambda dry=False, verbose=False: docker)
+    monkeypatch.setattr(hbp, "missing_images", lambda cfg, d: [])
+    with pytest.raises(SystemExit, match="nothing stopped: hbp_life-home, hbp_record hold a life already"):
+        hbp.main(["restore", str(backup)])
+    assert not any(c[-1:] == ["stop"] for c in docker.ran)
+    docker.ran.clear()
+    assert hbp.main(["restore", str(backup), "--force"]) == 0
+    words = [" ".join(c) for c in docker.ran]
+    stop = next(i for i, w in enumerate(words) if w.endswith(" stop"))
+    created = [i for i, w in enumerate(words) if w.startswith("docker volume create")]
+    assert created and stop < created[0]
+    assert "--label com.docker.compose.project=hbp --label com.docker.compose.volume=life-home hbp_life-home" \
+        in words[created[0]]
+
+
 class FailingBuild(hbp.Docker):
     """A docker whose builds fail, as a build that could not fetch torch does (``fail``: the
     image whose build fails; every build by default)."""

@@ -2003,18 +2003,23 @@ def cmd_restore(args) -> int:
     if missing:
         raise SystemExit(f"The images are not here yet ({', '.join(missing)}): ./hbp build first (it takes your "
                          f"settings as they are), then ./hbp restore {args.dir} again.")
-    docker.run([*compose(cfg, home, role_profiles(cfg)), "stop"], check=False)
     image = images_for(cfg)[0] if images_for(cfg) else "hbp-anchors:local"
-    for volume in backup_volumes(cfg):
-        archive = source / f"{volume}.tar"
-        if not archive.exists():
-            continue
+    volumes = [v for v in backup_volumes(cfg) if (source / f"{v}.tar").exists()]
+    # Looked at first, while everything still runs: a refusal stops nothing.
+    taken = [] if args.force else [
+        f"{cfg['project']}_{v}" for v in volumes
+        if docker.run(["docker", "volume", "inspect", f"{cfg['project']}_{v}"], check=False, capture=True).returncode
+        == 0 and docker.output(["docker", "run", "--rm", "--network", "none", "-v", f"{cfg['project']}_{v}:/v:ro",
+                                "--entrypoint", "sh", image, "-c", "ls -A /v | head -1"], check=False).strip()]
+    if taken:
+        raise SystemExit(f"Not restored, nothing stopped: {', '.join(taken)} hold a life already. --force replaces "
+                         f"them with the backup's (everything lived since the backup is lost).")
+    docker.run([*compose(cfg, home, role_profiles(cfg)), "stop"], check=False)
+    for volume in volumes:
         name = f"{cfg['project']}_{volume}"
-        docker.run(["docker", "volume", "create", name], capture=True)
-        empty = docker.output(["docker", "run", "--rm", "--network", "none", "-v", f"{name}:/v", "--entrypoint",
-                               "sh", image, "-c", "ls -A /v | head -1"], check=False).strip()
-        if empty and not args.force:
-            raise SystemExit(f"{name} is not empty: --force replaces it (the life since the backup is lost)")
+        # As compose makes it (its labels), so that ./hbp up takes it as its own on a new machine.
+        docker.run(["docker", "volume", "create", "--label", f"com.docker.compose.project={cfg['project']}",
+                    "--label", f"com.docker.compose.volume={volume}", name], capture=True)
         docker.run(["docker", "run", "--rm", "--network", "none", "-v", f"{name}:/v", "-v", f"{source}:/backup:ro",
                     "--entrypoint", "sh", image, "-c",
                     f"find /v -mindepth 1 -delete && tar -C /v --numeric-owner --xattrs -xpf /backup/{volume}.tar"])
