@@ -1123,6 +1123,16 @@ def cmd_down(args) -> int:
 def cmd_status(args) -> int:
     cfg, home, docker = prepared(args)
     docker.run([*compose(cfg, home, role_profiles(cfg)), "ps", "-a"])
+    machines = load_machines(home)
+    if "spark" in roles_of(cfg):
+        # Every machine in the brain's body, its roles and what it gives (./hbp add).
+        print()
+        for line in machines_lines(devices_status(cfg, home, docker), machines):
+            print(line)
+    elif machines.get("this"):
+        mine = machines["this"]
+        print(f"\nThis machine gives the brain: {', '.join(mine.get('roles') or [])} "
+              f"(added {mine.get('added', '?')}; the Spark at {mine.get('spark', '?')})")
     return 0
 
 
@@ -1227,6 +1237,325 @@ def cmd_pair(args) -> int:
     return docker.run(as_life_command(cfg, home, docker, [
         "python", "-m", "brain.distributed", "pair", "--name", args.name, "--address", f"{address}:47475"],
         cwd="/opt/hbp/code"), check=False).returncode
+
+
+# ------------------------------------------------------------------ machines: ./hbp add
+# One way to add a machine to the brain's body (docs/setup.md, "Adding a machine"). The
+# boundary is the device layer's (docs/distributed.md, "Boundary first"): a machine takes
+# part only because its owner runs ./hbp add on the Spark *and* ./hbp add --join on it;
+# nothing here scans the network, logs into anything or installs itself anywhere.
+
+#: What a machine can give the brain, and what each needs of it.
+MACHINE_ROLES = {
+    "encoders": "the senses' frozen encoders (DINOv2-B, Whisper's encoder): a feature host",
+    "teacher": "the language teacher (Qwen3.5-9B, ~20 GB in bf16): a teacher host",
+    "aux": "an aux brain: a small model under llama.cpp or Ollama that the self may consult",
+    "gateway": "its computer's read-only internet gateway (one machine in the house, with the internet)",
+    "core": "a core shard: part of the main brain's workspace, over a fast direct link",
+}
+#: Roles a machine is never given without the owner naming them: only one machine is the
+#: house's way to the internet, and a core shard needs a direct cable (docs/region-parallel.md).
+ASK_FIRST = ("gateway", "core")
+#: The GPU memory each role needs, in GiB (estimates; the hosts measure themselves when they start).
+TEACHER_GIB, ENCODERS_GIB, CORE_GIB, AUX_RAM_GIB = 20.0, 6.0, 48.0, 8.0
+
+
+def machines_path(home: Path) -> Path:
+    return home / "machines.json"
+
+
+def load_machines(home: Path) -> dict:
+    try:
+        return json.loads(machines_path(home).read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def save_machines(home: Path, machines: dict) -> Path:
+    home.mkdir(parents=True, exist_ok=True)
+    return write_private(machines_path(home), json.dumps(machines, indent=1, sort_keys=True) + "\n")
+
+
+def _nvidia_gpus() -> List[dict]:
+    smi = shutil.which("nvidia-smi")
+    if not smi:
+        return []
+    try:
+        done = subprocess.run([smi, "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
+                              capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    gpus = []
+    for line in done.stdout.splitlines() if done.returncode == 0 else []:
+        name, _, memory = line.rpartition(",")
+        name, memory = name.strip(), memory.strip()
+        try:
+            gib = float(memory) / 1024
+            unified = False
+        except ValueError:                  # "[N/A]": no memory of its own (a unified pool)
+            gib, unified = 0.0, True
+        gpus.append({"name": name or memory, "memory_gib": gib, "unified": unified})
+    return gpus
+
+
+def machine_resources() -> dict:
+    """What this machine has: cores, memory, GPUs (nvidia-smi; a unified GPU counts the
+    machine's memory). Read here, by its owner; nothing is sent anywhere."""
+    memory = 0.0
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemTotal:"):
+                memory = float(line.split()[1]) / 2**20
+    except (OSError, ValueError, IndexError):
+        try:
+            memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
+        except (ValueError, OSError, AttributeError):
+            memory = 0.0
+    gpus = _nvidia_gpus()
+    for gpu in gpus:
+        if gpu["unified"]:
+            gpu["memory_gib"] = memory
+    return {"host": socket.gethostname(), "cores": os.cpu_count() or 0, "memory_gib": round(memory, 1),
+            "gpus": gpus, "docker": shutil.which("docker") is not None}
+
+
+def suggest_roles(resources: dict) -> List[Tuple[str, str]]:
+    """The roles this machine can run, each with why — the owner confirms."""
+    gpus = resources.get("gpus") or []
+    gpu = max((g.get("memory_gib") or 0.0 for g in gpus), default=0.0)
+    unified = any(g.get("unified") for g in gpus)
+    ram = float(resources.get("memory_gib") or 0.0)
+    out: List[Tuple[str, str]] = []
+    if gpu >= TEACHER_GIB:
+        out.append(("teacher", f"its {gpu:.0f} GB GPU holds the 9B teacher (~20 GB in bf16)"))
+    if gpu >= ENCODERS_GIB:
+        out.append(("encoders", f"its {gpu:.0f} GB GPU serves the frozen encoders (~2 GB in fp16)"))
+    if gpu >= CORE_GIB:
+        out.append(("core", f"its {gpu:.0f} GB {'unified pool' if unified else 'GPU'} could hold part of "
+                            f"the core's workspace — only over a direct link of 10 Gb/s or more"))
+    if not gpus and ram >= AUX_RAM_GIB:
+        out.append(("aux", f"{ram:.0f} GB and {resources.get('cores', 0)} cores: a 1-8B model in Q4 "
+                           f"(1-5 GB) under llama.cpp or Ollama"))
+    out.append(("gateway", "if this is the machine you want online: its computer's one way to the "
+                           "internet (only one machine runs it)"))
+    return out
+
+
+def describe_resources(resources: dict) -> str:
+    gpus = resources.get("gpus") or []
+    parts = [f"{resources.get('cores', 0)} cores", f"{resources.get('memory_gib', 0):.0f} GB memory"]
+    parts += [f"{g['name']} ({g['memory_gib']:.0f} GB{', unified' if g.get('unified') else ''})" for g in gpus]
+    if not gpus:
+        parts.append("no NVIDIA GPU")
+    return ", ".join(parts)
+
+
+def _join_parts(code: str) -> Tuple[str, str]:
+    """The device id and the Spark's address in a join code (brain/distributed/devices.py)."""
+    import base64
+    import hashlib
+
+    text = "".join(code.split())
+    if not text.startswith("brain1."):
+        raise SystemExit("not a join code: it starts with brain1. (./hbp add NAME on the Spark prints one)")
+    try:
+        raw = base64.urlsafe_b64decode(text[7:] + "=" * (-len(text[7:]) % 4))
+        if len(raw) < 1 + 8 + 64 + 1 + 4 or hashlib.sha256(raw[:-4]).digest()[:4] != raw[-4:]:
+            raise ValueError("checksum")
+        device = raw[1:9].hex()
+        length = raw[1 + 8 + 64]
+        address = raw[1 + 8 + 64 + 1:1 + 8 + 64 + 1 + length].decode("utf-8")
+    except (ValueError, IndexError, UnicodeDecodeError):
+        raise SystemExit("the join code is damaged: was it copied whole?") from None
+    return device, address
+
+
+def confirm(question: str, default: bool, yes: bool) -> bool:
+    if yes or not tty():
+        return default
+    answer = input(f"{question} [{'Y/n' if default else 'y/N'}] ").strip().lower()
+    return default if not answer else answer in ("y", "yes", "j", "ja")
+
+
+def choose_roles(resources: dict, given: Sequence[str], yes: bool) -> List[str]:
+    """The owner's choice: the roles given, or each suggestion confirmed (the gateway and a
+    core shard only when named or answered yes)."""
+    suggested = suggest_roles(resources)
+    able = {role for role, _ in suggested}
+    if given:
+        unknown = [r for r in given if r not in MACHINE_ROLES]
+        if unknown:
+            raise SystemExit(f"no such role: {', '.join(unknown)} (one of {', '.join(MACHINE_ROLES)})")
+        missing = [r for r in given if r not in able]
+        if missing:
+            raise SystemExit(f"this machine cannot run {', '.join(missing)} ({describe_resources(resources)}); "
+                             f"it can: {', '.join(sorted(able))}")
+        return list(dict.fromkeys(given))
+    chosen = []
+    for role, why in suggested:
+        if confirm(f"{MACHINE_ROLES[role]}\n  ({why}). Run it here?", role not in ASK_FIRST, yes):
+            chosen.append(role)
+    return chosen
+
+
+def _join_code(text: str) -> str:
+    for word in text.split():
+        if word.startswith("brain1."):
+            return word
+    return ""
+
+
+def cmd_add(args) -> int:
+    """On the Spark: ./hbp add NAME pairs a new machine and prints what to run on it. On the
+    machine: ./hbp add --join CODE reads what it has, suggests roles, and sets up the ones the
+    owner confirms. --detect only shows what it has and could do."""
+    if args.detect or args.join:
+        return add_here(args)
+    if not args.name:
+        raise SystemExit("./hbp add NAME on the Spark (pairs it), then ./hbp add --join CODE on that machine")
+    if shutil.which("docker") is None and not getattr(args, "dry_run", False):
+        raise SystemExit("Docker is not installed here: ./hbp add NAME runs on the Spark")
+    cfg, home, docker = prepared(args)
+    if "spark" not in roles_of(cfg):
+        raise SystemExit("./hbp add NAME runs on the Spark; on the new machine run ./hbp add --join CODE")
+    roles = [r for r in (args.roles or "").split(",") if r]
+    for role in roles:
+        if role not in MACHINE_ROLES:
+            raise SystemExit(f"no such role: {role} (one of {', '.join(MACHINE_ROLES)})")
+    address = args.address or (net_hosts(cfg["nets"]["life"])[1] if single(cfg) else
+                                (cfg["spark"].get("address") or socket.gethostname()))
+    done = docker.run(as_life_command(cfg, home, docker, [
+        "python", "-m", "brain.distributed", "pair", "--name", args.name, "--address", f"{address}:47475"],
+        cwd="/opt/hbp/code", interactive=False), check=False, capture=True)
+    if done.returncode != 0:
+        print((done.stderr or done.stdout or "").strip(), file=sys.stderr)
+        return done.returncode or 1
+    code = _join_code(done.stdout or "") or "<the join code>"
+    machines = load_machines(home)
+    machines[args.name] = {"roles": roles, "paired": dt.datetime.now().isoformat(timespec="seconds"),
+                           "address": "", "resources": {}}
+    save_machines(home, machines)
+    print(f"Enrolled {args.name}. On it, as its owner, in its copy of this repository, run:\n\n"
+          f"  ./hbp add --join {code}" + (f" --roles {','.join(roles)}" if roles else "") + "\n\n"
+          f"It reads what it has (GPU, memory, cores), suggests what it can run, and asks you. "
+          f"The code is a password for {args.name} until `python -m brain.distributed revoke "
+          f"{args.name}` (as the life); it is shown once. ./hbp status lists it once it is running.")
+    return 0
+
+
+def add_here(args) -> int:
+    resources = machine_resources()
+    print(f"This machine: {resources['host']}: {describe_resources(resources)}")
+    suggested = suggest_roles(resources)
+    print("It can run:")
+    for role, why in suggested:
+        print(f"  {role:9s} {MACHINE_ROLES[role]}\n            ({why})")
+    if args.detect:
+        return 0
+    device, spark = _join_parts(args.join)
+    given = [r for r in (args.roles or "").split(",") if r]
+    chosen = choose_roles(resources, given, args.yes)
+    if not chosen:
+        print("Nothing chosen; nothing changed.")
+        return 0
+    home = hbp_home()
+    machines = load_machines(home)
+    machines["this"] = {"roles": chosen, "device": device, "spark": spark, "resources": resources,
+                        "added": dt.datetime.now().isoformat(timespec="seconds")}
+    save_machines(home, machines)
+    host = spark.rsplit(":", 1)[0]
+    flags = [*(["--dry-run"] if getattr(args, "dry_run", False) else []),
+             *(["--yes"] if args.yes else []), *(["--no-build"] if args.no_build else [])]
+    code = 0
+    gpu = [r for r in chosen if r in ("encoders", "teacher")]
+    if (gpu or "gateway" in chosen) and shutil.which("docker") is None and not getattr(args, "dry_run", False):
+        raise SystemExit("Docker is not installed here, and the hosts run in containers (docs/setup.md: "
+                         "Docker with Compose v2 and the NVIDIA Container Toolkit)")
+    if gpu:
+        setup = ["setup", "gpu", *flags]
+        if "encoders" in gpu:
+            setup += ["--features-join", args.join]
+        if "teacher" in gpu:
+            setup += ["--teacher-join", args.join]
+        print(f"\nSetting up {' and '.join(gpu)} (./hbp setup gpu):")
+        code |= main(setup)
+    if "gateway" in chosen:
+        if "gateway" in ROLES:
+            print("\nSetting up its computer's gateway (./hbp setup gateway):")
+            code |= main(["setup", "gateway", *flags])
+        else:
+            print("\nIts computer's gateway runs on the Spark in this version (docs/computer.md); "
+                  "nothing to set up here.")
+    if "aux" in chosen:
+        print("\nAn aux brain: start llama.cpp's server or Ollama on this machine's loopback address, "
+              "then, in this repository:\n\n"
+              "  python -m brain.distributed worker --join - --aux small=ollama:qwen2.5:1.5b < code.txt\n"
+              "  (or --aux small=llamacpp:http://127.0.0.1:8080; docs/distributed.md, Aux brains)")
+    if "core" in chosen:
+        print("\nA core shard needs a direct link to the Spark (a cable between them, its own subnet; "
+              "docs/region-parallel.md, The core across machines). On this machine, with that link up:\n\n"
+              "  python -m brain.regionparallel shard --join - --link THIS_MACHINES_ADDRESS_ON_THE_LINK < code.txt\n\n"
+              "and on the Spark your training run names it (--core-shard NAME, --core-link CIDR).")
+    print(f"\nDone here: {', '.join(chosen)}. On the Spark ({host}), ./hbp status lists this machine "
+          "and what it gives the brain.")
+    return code
+
+
+# ------------------------------------------------------------------ machines: what each gives
+def devices_status(cfg: dict, home: Path, docker: Docker) -> List[dict]:
+    """The enrolled devices as the life's registry and the coordinator see them."""
+    text = docker.output(as_life_command(cfg, home, docker, ["python", "-m", "brain.distributed", "status", "--json"],
+                                         cwd="/opt/hbp/code", interactive=False), check=False)
+    try:
+        rows = json.loads(text) if text.strip() else []
+    except ValueError:
+        return []
+    return [r for r in rows if isinstance(r, dict)]
+
+
+def gives(row: dict, roles: Sequence[str]) -> str:
+    """What a device gives the brain, in words: its roles and what it measured of itself."""
+    caps = row.get("capabilities") or {}
+    parts = []
+    gpus = caps.get("gpus") or []
+    for gpu in gpus:
+        memory = gpu.get("memory_bytes") or gpu.get("memory") or 0
+        parts.append(f"{gpu.get('name', 'GPU')}" + (f" {float(memory) / 2**30:.0f} GB" if memory else ""))
+    if caps.get("cpu_cores"):
+        parts.append(f"{caps['cpu_cores']} cores")
+    ram = (caps.get("memory") or {}).get("total") if isinstance(caps.get("memory"), dict) else None
+    if ram:
+        parts.append(f"{float(ram) / 2**30:.0f} GB")
+    for aux in caps.get("aux") or []:
+        parts.append(f"aux brain {aux.get('name')}" + (f" ({aux.get('model')})" if aux.get("model") else ""))
+    if row.get("link_mbit"):
+        parts.append(f"link {row['link_mbit']} Mb/s")
+    if row.get("tasks_per_hour"):
+        parts.append(f"{row['tasks_per_hour']} tasks/h")
+    what = ", ".join(MACHINE_ROLES[r].split(":")[0] for r in roles if r in MACHINE_ROLES)
+    return (what + ("; " if what and parts else "") + ", ".join(parts)) or "nothing yet"
+
+
+def machines_lines(rows: Sequence[dict], machines: dict) -> List[str]:
+    lines = ["Machines (enrolled by you; ./hbp add NAME to add one):",
+             "  this Spark        the core: workspace, memory, self, choosing, drives "
+             "(./hbp grow --plan: the room it has to grow)"]
+    named = {r.get("name"): r for r in rows}
+    for name in sorted(set(named) | {n for n in machines if n != "this"}):
+        row = named.get(name) or {"name": name, "connected": False}
+        roles = list((machines.get(name) or {}).get("roles") or [])
+        if not roles:
+            caps = row.get("capabilities") or {}
+            if caps.get("aux"):
+                roles.append("aux")
+            if "teacher_targets" in (row.get("kinds") or []):
+                roles.append("teacher")
+        state = ("revoked" if row.get("revoked") else "connected" if row.get("connected")
+                 else "not connected" if name in named else "paired, not seen yet")
+        lines.append(f"  {name:17s} {state:22s} {gives(row, roles)}")
+    if len(lines) == 2:
+        lines.append("  (no other machine yet)")
+    return lines
 
 
 # ------------------------------------------------------------------ people
@@ -2332,6 +2661,17 @@ def parser() -> argparse.ArgumentParser:
     vi.add_argument("--godot", default="", help="the Godot binary (default: $GODOT_BIN, else "
                                                 "world/realistic/get_godot.py's, fetched once if absent)")
     vi.set_defaults(func=cmd_visit, client=[], docker=False)
+    ad = common(sub.add_parser("add", help="add a machine: NAME on the Spark (pairs it), --join CODE on the "
+                                           "machine (what it has, the roles it can run, you confirm)"))
+    ad.add_argument("name", nargs="?", default="", help="on the Spark: the new machine's name")
+    ad.add_argument("--join", default="", help="on the new machine: the code ./hbp add NAME printed")
+    ad.add_argument("--roles", default="", help=f"comma-separated, instead of being asked ({', '.join(MACHINE_ROLES)})")
+    ad.add_argument("--detect", action="store_true", help="only show what this machine has and could run")
+    ad.add_argument("--address", default="", help="on the Spark: its address as the new machine reaches it")
+    ad.add_argument("--yes", action="store_true", help="take the suggested roles (never the gateway or a core shard "
+                                                       "unless --roles names them)")
+    ad.add_argument("--no-build", action="store_true", help="only write the settings")
+    ad.set_defaults(func=cmd_add, docker=False)      # --detect and an aux brain need no Docker
     gr = common(sub.add_parser("grow", help="after adding hardware: grow the core to the largest it now "
                                             "allows, over the next nights (--plan: show only)"))
     gr.add_argument("--plan", action="store_true", help="show the plan; change nothing")
