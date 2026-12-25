@@ -363,3 +363,16 @@ def test_status_shows_each_core_shards_stage_and_memory(tmp_path, monkeypatch, c
     text = "\n".join(lines)
     assert "this Spark          workspace layers 0-3" in text
     assert "spark2             workspace layers 4-27, 128.0 GB unified GPU" in text
+
+
+def test_a_machine_without_the_life_is_not_told_of_the_life_s_clone(monkeypatch):
+    """Found in the two-machine rehearsal: on a core shard ./hbp up and ./hbp update spoke of
+    "the life's clone", which only the Spark has."""
+    cfg = hbp.defaults()
+    cfg.update(roles=["gpu"], variant="cpu")
+    docker = hbp.Docker()
+    monkeypatch.setattr(docker, "output", lambda command, check=True: "0123456789abcdef0123\n")
+    note = hbp.images_behind(cfg, docker)
+    assert note.startswith("NOTE: the images hold commit 0123456789ab") and "life" not in note
+    cfg["roles"] = ["spark"]
+    assert "and the life's clone" in hbp.images_behind(cfg, docker)

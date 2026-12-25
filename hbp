@@ -1706,7 +1706,7 @@ def images_behind(cfg: dict, docker: Docker) -> str:
     if not head or label.split()[0] == head:
         return ""
     return (f"NOTE: the images hold commit {label[:12]}, your checkout is at {head[:12]}: ./hbp update takes it "
-            f"into the images and the life's clone.")
+            f"into the images" + (" and the life's clone." if "spark" in roles_of(cfg) else "."))
 
 
 def missing_images(cfg: dict, docker: Docker) -> List[str]:
@@ -3058,7 +3058,8 @@ def cmd_update(args) -> int:
             return 1
     provision(cfg, home, docker)
     docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--remove-orphans"])
-    print("Updated: every container runs the new images; the life its clone with your change merged in.")
+    print("Updated: every container runs the new images" + ("; the life its clone with your change merged in."
+                                                            if "spark" in roles_of(cfg) else "."))
     return 0
 
 
