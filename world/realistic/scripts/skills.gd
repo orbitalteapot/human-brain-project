@@ -507,6 +507,9 @@ func goal_of(a, kind: String, obj) -> Dictionary:
 			var pb: Vector2 = obj["b"]
 			return {"kind": "segment", "x": 0.5 * (pa.x + pb.x), "y": 0.5 * (pa.y + pb.y), "size": 0.0,
 				"segment": [pa.x, pa.y, pb.x, pb.y], "stand_off": stand_off}
+		"light":                              # a room's lamp: to its switch
+			var sw: Vector2 = obj["switch"]
+			return {"kind": "point", "x": sw.x, "y": sw.y, "size": 0.0, "stand_off": stand_off}
 	return {"kind": "point", "x": obj.x, "y": obj.y, "size": obj.radius, "stand_off": maxf(stand_off, 0.6)}
 
 

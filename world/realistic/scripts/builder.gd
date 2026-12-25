@@ -13,6 +13,7 @@ var doors: Dictionary = {}        # id -> {pivot: Node3D, body: StaticBody3D, op
 var mirrors: Dictionary = {}      # id -> {node, cover, plane_point: Vector3, normal: Vector3, size: Vector2, centre: Vector3}
 var furniture_nodes: Dictionary = {}
 var fires: Dictionary = {}        # furniture id -> {light, particles, embers}
+var lamps: Dictionary = {}        # each room's lamp: id -> {light: OmniLight3D, shade: its emissive material}
 var colliders: Dictionary = {}    # instance id -> {id, kind}
 var fills: Array = []             # [{light, daylight}] daylight bounced indoors (no baked GI)
 var screens: Dictionary = {}      # API 2: television id -> its picture's material (the film drawn on it)
@@ -40,6 +41,8 @@ func build(parent: Node3D, the_layout, the_assets, high_quality: bool) -> Node3D
 		_mirror(layout.mirrors[id])
 	for id in layout.furniture_order:
 		_furniture(layout.furniture[id])
+	for id in layout.lights:
+		_lamp(layout.lights[id])
 	_roof()
 	_scenery()
 	if high_quality:
@@ -718,6 +721,52 @@ func set_fire(id: String, lit: bool) -> void:
 		var glow = furniture_nodes[id].find_child("glow", true, false) if furniture_nodes.has(id) else null
 		if glow != null:
 			glow.visible = lit
+
+
+func _lamp(spec: Dictionary) -> void:
+	# A room's lamp (layout.gd's lights): a ceiling lamp, a white glass shade on a cord, or a
+	# standing lamp on its pole, and a real light under it; a switch plate on the wall by the
+	# room's way in. Nothing of it collides: the logic's lamp is light and a switch, not a body.
+	var at: Vector2 = spec["at"]
+	var z := float(spec["z"])
+	var node := Node3D.new()
+	node.name = "lamp_" + str(spec["id"])
+	root.add_child(node)
+	var metal: StandardMaterial3D = assets.plain(Color(0.2, 0.2, 0.21), 0.4, 0.8)
+	var glass := StandardMaterial3D.new()
+	glass.albedo_color = Color(0.96, 0.95, 0.92)
+	glass.roughness = 0.35
+	glass.emission_enabled = true
+	glass.emission = Color(1.0, 0.86, 0.66)
+	glass.emission_energy_multiplier = 0.0
+	if z >= 1.9:
+		Props.cyl(0.006, layout.wall_height - z - 0.1, metal, C.p2g(at.x, at.y, (layout.wall_height + z + 0.1) * 0.5), node)
+		Props.cyl(0.05, 0.02, metal, C.p2g(at.x, at.y, layout.wall_height - 0.01), node)
+		Props.cyl(0.19, 0.2, glass, C.p2g(at.x, at.y, z), node, 0.07)
+	else:
+		Props.cyl(0.15, 0.03, metal, C.p2g(at.x, at.y, 0.015), node)
+		Props.cyl(0.012, z - 0.1, metal, C.p2g(at.x, at.y, (z - 0.1) * 0.5), node)
+		Props.cyl(0.2, 0.26, glass, C.p2g(at.x, at.y, z), node, 0.14)
+	var sw: Vector2 = spec["switch"]
+	var plate: MeshInstance3D = Props.box(Vector3(0.08, 0.12, 0.08), assets.plain(Color(0.95, 0.95, 0.93), 0.4), C.p2g(sw.x, sw.y, C.SWITCH_HEIGHT), node)
+	plate.name = "switch"
+	var light := OmniLight3D.new()
+	light.name = "light"
+	light.light_color = Color(1.0, 0.84, 0.64)
+	light.light_energy = 1.6
+	light.omni_range = 7.5
+	light.omni_attenuation = 1.1
+	light.shadow_enabled = true
+	light.position = C.p2g(at.x, at.y, z - 0.15)
+	node.add_child(light)
+	lamps[str(spec["id"])] = {"light": light, "shade": glass}
+	set_light(str(spec["id"]), bool(spec.get("lit", false)))
+
+
+func set_light(id: String, lit: bool) -> void:
+	if lamps.has(id):
+		lamps[id]["light"].visible = lit
+		(lamps[id]["shade"] as StandardMaterial3D).emission_energy_multiplier = 3.0 if lit else 0.0
 
 
 func daylight(level: float, gi: bool, tint: Color = Color(0.95, 0.97, 1.0)) -> void:

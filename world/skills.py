@@ -475,6 +475,8 @@ class Skills:
         if kind in ("door", "window", "mirror"):
             mx, my = 0.5 * (obj.a[0] + obj.b[0]), 0.5 * (obj.a[1] + obj.b[1])
             return Goal("segment", mx, my, segment=(obj.a[0], obj.a[1], obj.b[0], obj.b[1]), stand_off=stand_off)
+        if kind == "light":                       # a room's lamp: to its switch
+            return Goal("point", obj.switch[0], obj.switch[1], size=0.0, stand_off=stand_off)
         return Goal("point", obj.x, obj.y, size=obj.radius, stand_off=max(stand_off, 0.6))
 
     def _what(self, agent, kind: str, obj) -> str:

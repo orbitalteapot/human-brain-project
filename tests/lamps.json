@@ -1,0 +1,37 @@
+{
+  "about": "The rooms' lamps, as test vectors both worlds are checked against: the reference world (world/world.py, world/people.py; tests/test_lamps.py) and the realistic world (world.gd, people.gd; tests/godot_people_checks.gd 'lamps', run by the same test with Godot). A date of null is a world whose clock keeps no calendar: the reference day's sun. 'lights': the designed house's lamps, their rooms and switches. 'light_at': the light at points with these lamps lit (none else), a world started then without people. 'rooms': the lamps lit after a world with its household was started then and ran so many minutes (people light a dark room's lamp, put it out behind them when they leave nobody awake in it, and every lamp out when they go to sleep). 'touch': the being touches a lamp from where it stands: what happens. 'seen': the lamp the being sees, lit or not, from where it stands.",
+  "lights": {
+    "living_light": {"room": "living room", "switch": [4.88, 2.75]},
+    "bedroom_light": {"room": "bedroom", "switch": [4.88, 5.25]},
+    "hall_light": {"room": "hall", "switch": [6.75, 0.12]},
+    "study_light": {"room": "study", "switch": [7.12, 2.75]},
+    "kitchen_light": {"room": "kitchen", "switch": [7.12, 5.25]}
+  },
+  "light_at": [
+    {"date": "2027-01-15", "start": "17:00", "lit": [], "points": [[2.5, 2.0], [0.3, 0.3], [9.4, 5.5], [6.0, 4.0], [6.0, 7.5], [3.0, -3.0]]},
+    {"date": "2027-01-15", "start": "17:00", "lit": ["living_light", "kitchen_light", "hall_light"], "points": [[2.5, 2.0], [0.3, 0.3], [9.4, 5.5], [6.0, 4.0], [6.0, 7.5], [3.0, -3.0], [2.5, 6.0]]},
+    {"date": null, "start": "12:00", "lit": ["study_light"], "points": [[9.5, 2.0], [11.5, 0.5], [6.0, 2.0]]},
+    {"date": null, "start": "22:00", "lit": ["bedroom_light"], "points": [[2.5, 6.0], [4.8, 4.2], [5.5, 6.0], [2.5, 2.0]]}
+  ],
+  "rooms": [
+    {"date": "2027-01-15", "start": "17:40", "minutes": 5, "lit": ["kitchen_light", "living_light"]},
+    {"date": "2027-01-15", "start": "12:00", "minutes": 2, "lit": []},
+    {"date": "2027-01-15", "start": "20:40", "minutes": 20, "lit": ["living_light"]},
+    {"date": "2027-01-15", "start": "00:55", "minutes": 12, "lit": []},
+    {"date": "2027-01-15", "start": "02:00", "minutes": 1, "lit": []},
+    {"date": "2027-01-15", "start": "05:20", "minutes": 3, "lit": ["kitchen_light"]},
+    {"date": null, "start": "12:00", "minutes": 1, "lit": []},
+    {"date": null, "start": "20:00", "minutes": 30, "lit": ["kitchen_light", "living_light"]},
+    {"date": null, "start": "21:30", "minutes": 1, "lit": ["living_light"]}
+  ],
+  "touch": [
+    {"at": [6.4, 0.6, -0.94], "target": "hall_light", "events": ["the ceiling lamp turned on"], "lit": true},
+    {"at": [6.4, 0.6, -0.94], "target": "hall_light", "twice": true, "events": ["the ceiling lamp turned off"], "lit": false},
+    {"at": [6.0, 4.0, -1.57], "target": "hall_light", "events": ["it is too far to reach"], "lit": false},
+    {"at": [4.3, 5.4, 0.2], "target": "bedroom_light", "events": ["the ceiling lamp turned on"], "lit": true}
+  ],
+  "seen": [
+    {"date": "2027-01-15", "start": "17:00", "lit": [], "at": [4.0, 1.0, 2.7], "pitch": 0.4},
+    {"date": "2027-01-15", "start": "17:00", "lit": ["living_light"], "at": [4.0, 1.0, 2.7], "pitch": 0.4}
+  ]
+}

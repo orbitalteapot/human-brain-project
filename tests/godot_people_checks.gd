@@ -11,6 +11,8 @@
 #   put_turn              a person with their back to the basket turns to put the ball in it
 #   witness               who sees a thing put somewhere knows where it went, at once
 #   throw_witness         who sees the ball thrown knows where it went, at once
+#   lamps VECTORS [HOME]  tests/lamps.json: the rooms' lamps, their light, the people's habits with
+#                         them, a touch of one and seeing one; an imported home's lamps
 #   door_turn HOME        a person by a shut door, turned away from it, turns, opens it, goes through
 #   fridge_being HOME     the being opens a home's fridge, puts the apple in, shuts it
 #   fridge_person HOME    Marit puts the eggs in the fridge and fetches them, opening and shutting it
@@ -20,6 +22,7 @@
 #   scenario HOME NAME [OPTIONS JSON]   a scenario played through, stepped as the server steps it
 extends SceneTree
 
+const C = preload("res://scripts/consts.gd")
 const Conversation = preload("res://scripts/conversation.gd")
 const Minds = preload("res://scripts/minds.gd")
 const WorldScript = preload("res://scripts/world.gd")
@@ -95,6 +98,8 @@ func _main() -> void:
 			out = await _witness()
 		"throw_witness":
 			out = await _throw_witness()
+		"lamps":
+			out = await _lamps(argv[1], argv[2] if argv.size() > 2 else "")
 		"door_turn":
 			out = await _door_turn(argv[1])
 		"fridge_being":
@@ -317,6 +322,97 @@ func _throw_witness() -> Dictionary:
 		"marit": [mine["x"], mine["y"], mine["source"]],
 		"marit_of_ada": [of_ada["x"], of_ada["y"]] if of_ada != null else null,
 		"ingrid": [hers["x"], hers["y"], hers["source"]] if hers != null else null}
+
+
+func _lamps(path: String, home: String) -> Dictionary:
+	# tests/lamps.json, as tests/test_lamps.py runs it through the reference world. The sun is the
+	# real one where the house is, as the reference world's with a date (or its curve without).
+	var vectors: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var here: Dictionary = load("res://scripts/seasons.gd").locale()
+	var sky := {"sun": "auto", "latitude": float(here["latitude"]), "longitude": float(here["longitude"])}
+	var out := {}
+	var world = await make_world(sky.merged({"people": false}))
+	out["lights"] = _lamp_list(world)
+	root.remove_child(world)
+	world.free()
+	var levels := []
+	for spec in vectors["light_at"]:
+		world = await make_world(sky.merged({"people": false, "start": str(spec["start"]),
+			"date": str(spec["date"]) if spec["date"] != null else ""}))
+		for id in spec["lit"]:
+			world.set_light(str(id), true)
+		var got := []
+		for p in spec["points"]:
+			got.append(world.light_at(float(p[0]), float(p[1])))
+		levels.append(got)
+		root.remove_child(world)
+		world.free()
+	out["light_at"] = levels
+	var rooms := []
+	for spec in vectors["rooms"]:
+		world = await make_world(sky.merged({"start": str(spec["start"]),
+			"date": str(spec["date"]) if spec["date"] != null else ""}))
+		for _i in int(float(spec["minutes"]) * 60.0 / C.TICK_SECONDS):
+			world.step()
+		var lit := []
+		for id in world.lights:
+			if bool(world.lights[id]["lit"]):
+				lit.append(str(id))
+		lit.sort()
+		var switched := []
+		for e in world.log_entries:
+			if str(e[2]) == "touch" and world.lights.has(str(e[3])):
+				switched.append([world.agents[e[1]].name, str(e[3]), str(e[4])])
+		rooms.append({"lit": lit, "switched": switched})
+		root.remove_child(world)
+		world.free()
+	out["rooms"] = rooms
+	var touches := []
+	for spec in vectors["touch"]:
+		world = await make_world({"people": false, "start": "12:00"})
+		world.join("Ada", "being", 0)
+		world.place_agent("Ada", float(spec["at"][0]), float(spec["at"][1]), float(spec["at"][2]))
+		if bool(spec.get("twice", false)):
+			act(world, "Ada", {"verb": "touch", "target": spec["target"]})
+		var events: Array = act(world, "Ada", {"verb": "touch", "target": spec["target"]})
+		touches.append({"events": events, "lit": bool(world.lights[str(spec["target"])]["lit"])})
+		root.remove_child(world)
+		world.free()
+	out["touch"] = touches
+	var sights := []
+	for spec in vectors["seen"]:
+		world = await make_world(sky.merged({"people": false, "start": str(spec["start"]),
+			"date": str(spec["date"]) if spec["date"] != null else ""}))
+		for id in spec["lit"]:
+			world.set_light(str(id), true)
+		world.join("Ada", "being", 0)
+		world.place_agent("Ada", float(spec["at"][0]), float(spec["at"][1]), float(spec["at"][2]))
+		world.agent("Ada").gaze_pitch = float(spec["pitch"])
+		var lamps := {}
+		for item in world.observe("Ada")["seen"]:
+			if world.lights.has(str(item["id"])):
+				lamps[item["id"]] = [item["kind"], item["state"].get("lit", null)]
+		sights.append(lamps)
+		root.remove_child(world)
+		world.free()
+	out["seen"] = sights
+	if home != "":
+		world = await make_world({"home": home, "people": false})
+		out["home_lights"] = _lamp_list(world)
+		out["drawn"] = world.builder.lamps.size()
+		root.remove_child(world)
+		world.free()
+	return out
+
+
+func _lamp_list(world) -> Dictionary:
+	var lamps := {}
+	for id in world.lights:
+		var l: Dictionary = world.lights[id]
+		lamps[id] = {"kind": l["kind"], "room": l["room"], "at": [l["at"].x, l["at"].y], "z": l["z"],
+			"switch": [l["switch"].x, l["switch"].y], "light": l["light"], "lit": l["lit"],
+			"drawn": world.builder.lamps.has(id)}
+	return lamps
 
 
 func _door_turn(home: String) -> Dictionary:

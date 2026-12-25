@@ -20,6 +20,8 @@ var windows: Dictionary = {}      # id -> piece
 var mirrors: Dictionary = {}      # id -> {id, a, b, z0, z1, front: Vector2, covered}
 var zones: Array = []             # [{name, rect: Rect2-like [x0,y0,x1,y1], indoor, daylight, floor, walls}]
 var furniture: Dictionary = {}    # id -> dict (+ center, top, size)
+var lights: Dictionary = {}       # id -> {id, kind, room, at: Vector2, z, switch: Vector2, light, lit, color}
+var ways: Array = []              # doorways (door, arch, opening): [a, b], for lamps' switches
 var furniture_order: Array = []
 var things: Array = []            # specs in file order
 var waypoints: Dictionary = {}    # name -> Vector2
@@ -92,6 +94,7 @@ func load_data(parsed: Dictionary, base_dir: String = "res://data") -> bool:
 		furniture[furn["id"]] = furn
 		furniture_order.append(furn["id"])
 	things = data.get("things", []).duplicate(true)
+	_lights()
 	for name in data.get("waypoints", {}):
 		waypoints[name] = C.v2(data["waypoints"][name])
 	edges = data.get("edges", [])
@@ -116,6 +119,78 @@ func load_data(parsed: Dictionary, base_dir: String = "res://data") -> bool:
 		if not zone_waypoints.has(alias) and zone_waypoints.has(aliases[alias]):
 			zone_waypoints[alias] = zone_waypoints[aliases[alias]]
 	return true
+
+
+const LAMP_DROP := 0.3            # a room's lamp hangs this far below the ceiling
+
+
+func _lights() -> void:
+	# Each room's own lamp: the house's, then a ceiling lamp for each indoor room it gives none
+	# (an imported home): over the middle of the room's largest rectangle, its switch 0.25 m past
+	# the first doorway on the first side in the room, 0.12 m off the wall; under the lamp if the
+	# room has no doorway. world/place.py's room_lights, the same lamps.
+	var lit_rooms := {}
+	for spec in data.get("lights", []):
+		var at := C.v2(spec["at"])
+		lights[str(spec["id"])] = {"id": str(spec["id"]), "kind": str(spec.get("kind", "ceiling lamp")),
+			"room": str(spec["room"]), "at": at, "z": float(spec.get("z", 2.3)),
+			"switch": C.v2(spec.get("switch", spec["at"])), "light": float(spec.get("light", 0.8)),
+			"lit": bool(spec.get("lit", false)), "color": C.color_of(spec.get("color", [0.95, 0.92, 0.85]))}
+		lit_rooms[str(spec["room"])] = true
+	var order := []
+	var biggest := {}
+	for zone in zones:
+		var room := str(zone["name"])
+		if not bool(zone.get("indoor", false)) or lit_rooms.has(room):
+			continue
+		var r: Array = zone["rect"]
+		if not biggest.has(room):
+			order.append(room)
+			biggest[room] = r
+		else:
+			var b: Array = biggest[room]
+			if (float(r[2]) - float(r[0])) * (float(r[3]) - float(r[1])) > (float(b[2]) - float(b[0])) * (float(b[3]) - float(b[1])):
+				biggest[room] = r
+	for room in order:
+		var r: Array = biggest[room]
+		var at := Vector2(snappedf(0.5 * (float(r[0]) + float(r[2])), 0.0001), snappedf(0.5 * (float(r[1]) + float(r[3])), 0.0001))
+		var switch := at
+		for way in ways:
+			var p: Vector2 = way[0]
+			var q: Vector2 = way[1]
+			var length := p.distance_to(q)
+			if length < 1e-9:
+				continue
+			var u: Vector2 = (q - p) / length
+			var m: Vector2 = (p + q) * 0.5
+			var found = null
+			for n in [Vector2(-u.y, u.x), Vector2(u.y, -u.x)]:
+				if zone_at(m + 0.3 * n) != room:
+					continue
+				for end in [[q, 1.0], [p, -1.0]]:
+					var e: Vector2 = end[0]
+					var sp: Vector2 = e + float(end[1]) * 0.25 * u + 0.12 * n
+					sp = Vector2(snappedf(sp.x, 0.0001), snappedf(sp.y, 0.0001))
+					if zone_at(sp) == room:
+						found = sp
+						break
+				if found != null:
+					break
+			if found != null:
+				switch = found
+				break
+		var id: String = room.replace(" ", "_") + "_light"
+		lights[id] = {"id": id, "kind": "ceiling lamp", "room": room, "at": at,
+			"z": snappedf(wall_height - LAMP_DROP, 0.0001), "switch": switch, "light": 0.8, "lit": false,
+			"color": Color(0.95, 0.92, 0.85)}
+
+
+func light_of(room: String) -> Dictionary:
+	# The room's own lamp, if it has one ({} if not).
+	for id in lights:
+		if str(lights[id]["room"]) == room:
+			return lights[id]
+	return {}
 
 
 func centre() -> Vector2:
@@ -160,6 +235,8 @@ func _build_lines() -> void:
 			var gp = {"id": gap_id, "kind": gap_kind, "style": style, "a": _point(a, horizontal, start, b),
 				"b": _point(a, horizontal, end, b), "host": kind}
 			pieces.append(gp)
+			if gap_kind in ["door", "arch", "opening"]:
+				ways.append([gp["a"], gp["b"]])
 			if gap_kind == "door":
 				var info: Dictionary = door_info.get(gap_id, {})
 				doors[gap_id] = {"id": gap_id, "a": gp["a"], "b": gp["b"], "rooms": info.get("rooms", ["", ""]),

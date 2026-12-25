@@ -5,8 +5,8 @@ bands, closed doors, window glass, furniture boxes as solid blocks), with a floo
 ceiling (or sky) behind, and billboards for things and bodies on top, all through one
 depth buffer. Field of view: ``world.FIELD_OF_VIEW`` horizontally and vertically (a
 square image), looking along ``heading + gaze yaw``; gaze pitch shears the image
-up or down. Light is the world's light (sun through windows, the lamp, the fire), so a
-dark room is dark.
+up or down. Light is the world's light (sun through windows, the rooms' lamps, the bedside
+lamp, the fire), so a dark room is dark until someone switches its lamp on.
 
 **The mirror** is rendered by a second pass from the eye reflected in the mirror's
 plane, with each column's ray mirrored and starting where the real ray met the glass;
@@ -92,6 +92,8 @@ class Eyes:
         self.zone_floor = np.array([z.floor for z in zones] + [(0.27, 0.42, 0.22)], dtype=np.float64)
         self.zone_indoor = np.array([z.indoor for z in zones] + [False])
         self.zone_daylight = np.array([z.daylight if z.indoor else 1.0 for z in zones] + [1.0])
+        names = [z.name for z in zones]
+        self.zone_room = np.array([names.index(n) for n in names] + [-1])   # a room drawn as several rects is one
 
     # ---------------------------------------------------------------- light --
     def _zone_index(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
@@ -102,17 +104,24 @@ class Eyes:
             index[inside] = k
         return index
 
-    def _sources(self) -> List[Tuple[float, float, float, int]]:
+    def _sources(self) -> List[Tuple[float, float, float, int, bool]]:
+        """(x, y, brightness, zone index, spills): what lights the house besides the sun. A
+        lamp or the fire spills 1.5 m round it into the next room; a room's lamp lights only
+        its own room (``World.light_at``)."""
         world = self.world
         out = []
         for thing in world.things.values():
             if thing.light > 0 and thing.lit:
                 x, y, _ = world.thing_position(thing)
-                out.append((x, y, thing.light, int(self._zone_index(np.array([x]), np.array([y]))[0])))
+                out.append((x, y, thing.light, int(self._zone_index(np.array([x]), np.array([y]))[0]), True))
         for furn in world.furniture.values():
             if furn.fire and furn.lit:
                 x, y = furn.center
-                out.append((x, y, 0.6, int(self._zone_index(np.array([x]), np.array([y]))[0])))
+                out.append((x, y, 0.6, int(self._zone_index(np.array([x]), np.array([y]))[0]), True))
+        names = [z.name for z in world.place.zones]
+        for light in getattr(world, "lights", {}).values():
+            if light.lit and light.room in names:
+                out.append((light.at[0], light.at[1], light.light, names.index(light.room), False))
         return out
 
     def _light(self, x: np.ndarray, y: np.ndarray, zone: Optional[np.ndarray] = None) -> np.ndarray:
@@ -120,9 +129,9 @@ class Eyes:
         if zone is None:
             zone = self._zone_index(x, y)
         level = np.where(self.zone_indoor[zone], self.zone_daylight[zone] * sun, 0.06 + 0.94 * sun)
-        for sx, sy, power, szone in self._lights:
+        for sx, sy, power, szone, spills in self._lights:
             d = np.hypot(x - sx, y - sy)
-            near = (zone == szone) | (d < 1.5)
+            near = ((zone == szone) | (d < 1.5)) if spills else (self.zone_room[zone] == szone)
             level = level + np.where(near, power * np.clip(1.0 - d / 5.0, 0.0, None), 0.0)
         return level
 
@@ -338,6 +347,9 @@ class Eyes:
             if furn.fire and furn.lit:
                 cx, cy = furn.center
                 items.append((cx, cy, furn.top, furn.top + 0.45, 0.45, (1.0, 0.55, 0.15), True, None))
+        for light in getattr(world, "lights", {}).values():      # a room's lamp: its shade, glowing when lit
+            color = (1.0, 0.95, 0.7) if light.lit else light.color
+            items.append((light.at[0], light.at[1], light.z - 0.12, light.z + 0.08, 0.4, color, light.lit, None))
         for agent in world.agents.values():
             if not agent.present or agent.id == skip:
                 continue

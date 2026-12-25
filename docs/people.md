@@ -460,7 +460,9 @@ with their own.
 
 ## What they can and cannot do
 
-They **can** walk anywhere in the house and garden, open and close doors and the box,
+They **can** walk anywhere in the house and garden, open and close doors and the box, light
+the lamp of a dark room they are in and put it out when they leave it empty or go to sleep
+(`docs/world.md`, "The lamps"),
 carry, put and hand over things, sit, cook, play ball, put a film on, read, wave, look,
 talk to whoever is near, answer what they are asked from what they believe, remember
 the being and their days together, and (Nora) sleep in her own bed.

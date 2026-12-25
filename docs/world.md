@@ -78,10 +78,31 @@ and takes it back by joining with the same name.
 | kitchen (API 2) | the **stove**, the **radio**, the **eggs** and **potatoes** on the counter |
 | study | the desk with a tin, the **box**, labelled *tea* and full of **buttons**, and the **board** (*Lantern Path*); the shelf with the **book** (*Notes on Clouds*) and the owner's books |
 | garden | a tree, a bench, a low fence (1.1 m: you see over it) with a gate to the road |
+| every room | its own **ceiling lamp** (`living_light`, `bedroom_light`, `hall_light`, `study_light`, `kitchen_light`; kind `ceiling lamp`), switched by `touch` within reach of its switch on the wall by the room's way in (the hall's by the front door) |
 
 Food eaten is brought back by Marit each morning. Day and night follow the sun; with
 `weather=True` some days have two hours of rain (heard, darker, colder outside). A world
 with a date lives Oslo's year (below, "The year where the house is").
+
+**The lamps.** A world with a date has Oslo's sun, so a January afternoon is dark indoors by
+four: the living room at 17:00 on 15 January has 0.02 of light, too dark to see in. Each room
+has its ceiling lamp (the house file's `lights`; `world/place.py`'s `Light`; an imported home
+gets one over the middle of each room, its switch by the room's first doorway). Lit, it gives
+its own room 0.8 under it, falling to nothing 5 m away (0.3 in the living room's corners),
+and it is seen glowing. The being switches one by touching it (`touch` with its id) within
+reach of its switch, as it lights the bedside lamp. The people keep them as people do: whoever
+is awake and up in a room whose daylight is below a quarter of full day (`DARK_ROOM`) lights
+its lamp, on the way in or as the day goes; whoever leaves a room with nobody awake left in it
+puts its lamp out behind them, three seconds after (`LAMP_OFF_TICKS`: a step back through the
+doorway does not flick it); and whoever goes to sleep puts out every lamp in a room where
+nobody is awake, so the house is dark at night, the being's room too if it sleeps with its lamp
+on. Each switch is a click at the switch and a `touch` in the log. Without a date the
+reference day is light from 07:00 to 19:30, so the lamps come on only in the late evening and
+the early morning, and every test and scenario sees what it saw. The research scenarios light
+the lamps of the rooms that are dark when they are staged (`World.light_dark_rooms`), so a
+false-belief scenario on a winter afternoon or the mirror test on a dark morning is seen as on
+a summer day (and the being woken for the mirror test is woken in the dark too).
+`snapshot()["lights"]` and the session record's `lights` say which are lit.
 
 ### The year where the house is
 
@@ -138,7 +159,8 @@ answers, small talk and a few of their days follow the year as it is kept there
 | **Ingrid** | 11:00 visits and tidies things back to where they belong (the ball to the basket) · 12:15 leaves · 16:30 to 18:15 coffee in the kitchen |
 | **Nora** | 01:00 lies down on the sofa bed and sleeps (woken, she talks, then sleeps again) · 05:00 up, tea in the kitchen · 06:15 the study · 08:30 off to work · 17:30 home, cooks the eggs and potatoes (a meal on the stove) · 19:30 a film on the sofa · 22:30 reads before bed |
 
-They walk the same physics as the being, open doors, carry and put things, greet the
+They walk the same physics as the being, open doors, light a dark room's lamp and put it out
+behind them (above, "The lamps"), carry and put things, greet the
 being the first time each day they see it ("Good morning, Ada! I'm Marit."), answer when
 spoken to, name what is pointed at, wave back. They talk like people
 (`world/conversation.py`, [`docs/people.md`](people.md)): one answer a turn, not every
@@ -413,7 +435,9 @@ sight). Light: outdoors 0.06 + 0.94 × sun; indoors the room's share (0.7; the h
 the sun's elevation there from −10° to 8° (smoothstep, `world/seasons.py`) — × 0.6 in rain
 or snow; a lit
 lamp adds 0.8 and the fire 0.6, falling linearly to 0 at 5 m, in the same room (or
-within 1.5 m). Nothing inside a closed container is seen. Asleep, nothing is seen.
+within 1.5 m); a room's lit ceiling lamp adds its `light` (0.8) the same way, in its own
+room only. A room's lamp is a target with two points, the lamp (2.3 m up) and its switch
+(1.1 m up, 0.12 m off the wall), seen through the first that is visible. Nothing inside a closed container is seen. Asleep, nothing is seen.
 `seen` is sorted by distance, then id.
 
 **Seen fields.** `id`: things keep theirs ("cup", "ball", …); furniture, doors, windows
@@ -421,7 +445,7 @@ and the mirror theirs; bodies have opaque ids (`p1`, `p2`, …) that never revea
 `kind`: the thing's kind; every body is `"person"`. `name`: a body's name only if the
 observer knows it. `state`, by kind — things: `on` (support id) or `in` (container id)
 or `held_by` (holder's id); `open` for lidded containers; `lit` for lamps; `full` for
-the cup; `label` within 2.5 m; `title` within 1.5 m. Furniture: `lit` for the hearth;
+the cup; `label` within 2.5 m; `title` within 1.5 m. A room's lamp: `lit`. Furniture: `lit` for the hearth;
 `open` for furniture with a door (an imported home's fridge), and what is in it is `in` it,
 out of sight and out of reach while it is shut.
 Doors: `open`. Mirror: `covered`. Bodies: `posture`, `facing` (the body's heading
@@ -520,7 +544,7 @@ Unknown targets: "you reach for nothing". Each verb's first event:
 | sleep | "you fell asleep" (not standing, rest < 0.95) | "you cannot sleep standing up", "you are not sleepy" |
 | wake | "you woke up" | "you are already awake" |
 | point / wave | "you pointed at the cup" / "you waved" (a 1 s gesture others see) | |
-| touch | "you touched your face" + "you feel something: red spot on the forehead"; a lamp: "the lamp turned on"; the lit fire: "you burned your hand on the fire" (pain +0.5); a person: "you touched Marit" (they feel it) | "it is too far to reach" |
+| touch | "you touched your face" + "you feel something: red spot on the forehead"; a lamp: "the lamp turned on"; a room's lamp, within reach of its switch: "the ceiling lamp turned on" / "off"; the lit fire: "you burned your hand on the fire" (pain +0.5); a person: "you touched Marit" (they feel it) | "it is too far to reach" |
 
 Asleep, every action but `wake` does nothing. It wakes by itself when rested (rest = 1)
 in daylight, in pain ≥ 0.4, at a sound ≥ 0.5, or when touched. Others' doings that
@@ -560,4 +584,4 @@ nothing leaves the house ·
 owner's page · `tests/test_world.py`, `tests/test_world_people.py`,
 `tests/test_world_server.py`, `tests/world_visit.js`, `tests/test_activities.py`,
 `tests/test_people_host.py`, `tests/test_body_skills.py`, `tests/test_being_look.py`,
-`tests/test_locale.py`, `tests/test_seasons.py`.
+`tests/test_locale.py`, `tests/test_seasons.py`, `tests/test_lamps.py` (with `tests/lamps.json`).

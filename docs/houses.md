@@ -395,4 +395,9 @@ The procedure for the move from the designed house to the real home:
   open, the snapshot says `opened` and marks what is in it `hidden`, and the visit
   client's E opens and shuts it (or puts in it what you hold).
 * RoomPlan does not see mirrors, small things, lamps or curtains: the importer assigns or
-  places them, and says so.
+  places them, and says so. A home whose description has no `lights` gets a ceiling lamp in
+  each room when either world loads it (`world/place.py`'s `room_lights`, `layout.gd`): over
+  the middle of the room's largest rectangle, 0.3 m below the ceiling, its switch 0.25 m past
+  the room's first doorway, 0.12 m off the wall. To put them where the home's own lamps
+  hang, add `lights` to its `house.json` (`id`, `kind`, `room`, `at`, `z`, `switch`, `light`;
+  the designed house's are an example).

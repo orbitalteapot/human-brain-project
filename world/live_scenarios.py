@@ -63,8 +63,9 @@ def options_of(name: str) -> Dict[str, Any]:
 # ------------------------------------------------------------------ staging
 def reset(world) -> None:
     """The house as it is kept: things back in their places, doors as built, the mirror
-    bare, the fire out, no marks, the look-alike gone, the people scripted to nothing and
-    away. (The realistic world's ``reset``.)"""
+    bare, the fire out and the lamps off, no marks, the look-alike gone, the people scripted
+    to nothing and away. (The realistic world's ``reset``.) The scenario's set-up then lights
+    the lamps of the rooms that are dark (``World.light_dark_rooms``)."""
     from .place import default_place
     from .world import Thing
 
@@ -95,6 +96,8 @@ def reset(world) -> None:
             door.locked = original.locked
     for mirror in world.mirrors:
         world.cover_mirror(False, mirror)
+    for light in getattr(world, "lights", {}).values():  # the rooms' lamps off
+        world.set_light(light.id, False, quiet=True)
     spots = getattr(world, "household_spots", None)
     hearth = spots.spot("hearth")[0] if spots is not None else "hearth"
     if hearth in world.furniture:                         # an imported home's own, if it has one
@@ -148,6 +151,7 @@ def start(world, name: str, options: Optional[Dict[str, Any]] = None) -> Union["
     world.transcript.clear()
     try:
         scenario.setup(world)
+        world.light_dark_rooms()                  # a winter afternoon's scenario is seen too
         scenario.prepare(world)
     except (ValueError, KeyError) as error:
         return {"ok": False, "error": f"{name}: {error}"}
