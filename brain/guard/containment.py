@@ -26,15 +26,20 @@ using the kernel's namespaces (``unshare``):
 * **Its own process tree**: a PID namespace with its own ``/proc`` (the machine's
   processes and their command lines are not visible), killed as a whole when the call
   ends.
+* **No capabilities**, not even in its own namespaces: the code runs as root there in
+  name only (``setpriv`` empties every capability set first), so it cannot unmount what
+  hides your files or make a read-only mount writable again.
 
 What it does not do: it is not a virtual machine. Code that exploits a kernel bug can
 still escape, and devices under ``/dev`` (a GPU) stay usable. It is the standard
 container boundary, and it is checked on every machine before it is relied on:
-``available()`` runs a probe that tries to read a hidden file, write outside the box
-and open a socket, and reports unavailable if any of those succeed. Where the kernel
-does not allow unprivileged namespaces (some distributions restrict them), the probe
-fails and the callers fall back to asking a person — autonomy is only granted where
-containment actually holds.
+``available()`` runs a probe that tries to read a hidden file, write outside the box,
+open a socket and unmount what hides things, and reports unavailable if any of those
+succeed. Where namespaces are not allowed (some distributions restrict them; in a
+container, Docker's default seccomp and AppArmor profiles refuse them, and the life's
+container has its own for this: deploy/container/README.md), the probe fails and the
+callers fall back to asking a person — autonomy is only granted where containment
+actually holds. ``python -m brain.guard.containment`` runs the probe and says why.
 """
 
 from __future__ import annotations
@@ -129,14 +134,19 @@ while IFS= read -r h; do
 done <<EOF
 $HIDE
 EOF
-mount -o remount,ro /mnt || exit 98
+# (A bind remount: it changes the mount, not the tmpfs under it, whose options mount(8)
+# would otherwise read back and give again, with an owner this namespace cannot name.)
+mount -o remount,bind,ro /mnt || exit 98
 mount -t tmpfs -o "size=$TMP_SIZE,mode=1777" none /tmp || exit 99
 # Its own /proc: the machine's processes (their command lines, which can hold a token
 # given as an argument) are not its to see.
 mount -t proc -o nosuid,nodev,noexec proc /proc || exit 103
 export HOME=/mnt/box TMPDIR=/tmp
 cd /mnt/box || exit 100
-exec "$@"
+# The code itself runs with no capabilities at all, even in its own namespace: as root
+# there it could otherwise unmount what hides your files (the covers above are its
+# namespace's own mounts, so the kernel would let it) or make a mount writable again.
+exec setpriv --no-new-privs --inh-caps=-all --ambient-caps=-all --bounding-set=-all -- "$@"
 """
 
 # What the probe does inside: each line must FAIL for containment to count as holding.
@@ -162,10 +172,26 @@ except OSError:
     pass
 if sum(name.isdigit() for name in os.listdir("/proc")) > 16:
     failures.append("saw the machine's processes")
+try:                                        # its /proc is its own PID namespace's (a container has few)
+    if os.readlink("/proc/self") != str(os.getpid()):
+        failures.append("its /proc is not its own")
+except OSError:
+    failures.append("its /proc is not its own")
 try:
     if set(os.listdir(sys.argv[4])) - {"mount"}:     # mount(8)'s own bookkeeping aside
         failures.append("saw the runtime folder")
 except OSError:
+    pass
+try:                                        # what hides things must stay where it is
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    for cover in ("/proc", "/tmp", "/run", "/dev/shm", "/mnt", os.path.dirname(secret)):
+        if libc.umount2(cover.encode(), 2) == 0:                   # MNT_DETACH
+            failures.append("unmounted what hides your files (" + cover + ")")
+            break
+    if libc.mount(b"none", b"/mnt", b"tmpfs", 0, None) == 0:
+        failures.append("mounted a filesystem")
+except (ImportError, OSError, AttributeError):
     pass
 try:
     open("probe-ok", "w").write("ok")
@@ -245,6 +271,24 @@ def run(argv: Sequence[str], box: Path, hide: Sequence[Path] = (), timeout: floa
                          "timed out", timed_out=True)
 
 
+def mounts_over_proc(mountinfo: str = "/proc/self/mountinfo") -> List[str]:
+    """What is mounted over parts of /proc here: in a container, Docker's masks (unless
+    systempaths=unconfined) or a GPU driver's /proc/driver/nvidia. Any of them keeps the
+    kernel from letting a user namespace mount a fresh /proc."""
+    try:
+        lines = Path(mountinfo).read_text().splitlines()
+    except OSError:
+        return []
+    points = []
+    for line in lines:
+        fields = line.split()
+        if len(fields) > 4:
+            point = fields[4].encode().decode("unicode_escape")
+            if point.startswith("/proc/"):
+                points.append(point)
+    return points
+
+
 def _probe_root() -> Path:
     """A real, normally writable place outside the box for the probe to aim at."""
     for candidate in (Path("/var/tmp"), Path.home() / ".cache", Path(tempfile.gettempdir())):
@@ -256,8 +300,9 @@ def _probe_root() -> Path:
 @functools.lru_cache(maxsize=1)
 def available() -> Tuple[bool, str]:
     """Does containment hold on this machine? Probed, never assumed."""
-    if shutil.which("unshare") is None:
-        return False, "the unshare command is not installed"
+    for tool in ("unshare", "setpriv"):
+        if shutil.which(tool) is None:
+            return False, f"the {tool} command is not installed (util-linux)"
     with tempfile.TemporaryDirectory(prefix="contain-probe-", dir=_probe_root()) as scratch:
         scratch = Path(scratch)
         secret_dir = scratch / "secret"
@@ -277,6 +322,14 @@ def available() -> Tuple[bool, str]:
             leaked = shared.exists()
         finally:
             shared.unlink(missing_ok=True)
+        said = next((line.strip() for line in (result.stderr or "").splitlines()
+                     if line.strip() and not line.strip().startswith("dmesg")), "")
+        if result.returncode == 103:
+            covered = mounts_over_proc()
+            return False, ("it cannot mount a /proc of its own here: the kernel allows one in a user "
+                           "namespace only where /proc is fully visible, and "
+                           + (f"{', '.join(covered[:6])} {'is' if len(covered) == 1 else 'are'} mounted over it"
+                              if covered else "something is mounted over it") + f" ({said[-120:]})")
         if result.returncode != 0:
             return False, f"namespaces are not allowed here ({(result.stderr or '').strip()[-200:]})"
         verdict = result.stdout.strip().splitlines()[-1] if result.stdout.strip() else ""
@@ -287,4 +340,26 @@ def available() -> Tuple[bool, str]:
         if leaked:
             return False, "containment did not hold: it wrote to the machine's shared memory"
         return True, ("held: hidden files unreadable, nothing writable outside its box, no shared "
-                      "memory or runtime sockets, no network")
+                      "memory or runtime sockets, no network, no capabilities")
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """``python -m brain.guard.containment``: probe it here and say so (``./hbp check`` runs
+    this in the life's container). Exit status 0 when it holds."""
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="python -m brain.guard.containment", description=main.__doc__)
+    parser.add_argument("--json", action="store_true", help="one line of JSON: {held, why}")
+    args = parser.parse_args(argv)
+    held, why = available()
+    if args.json:
+        import json
+
+        print(json.dumps({"held": held, "why": why}))
+    else:
+        print(f"containment {'holds' if held else 'does NOT hold'}: {why}")
+    return 0 if held else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

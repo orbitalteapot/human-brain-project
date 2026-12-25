@@ -10,7 +10,9 @@ git's own files, instructions to the owner's coding assistants) was not protecte
 Containment: the host's ``/dev/shm`` was writable from inside (a channel out of the box
 that outlives it), ``/run`` (the session bus, the user's systemd: a command started there
 runs outside the box) and the machine's processes were visible, and only ``/`` was made
-read-only. Here, all of that is closed, and checked by running code inside.
+read-only. The code inside ran as root in its own namespaces, with every capability there:
+it could unmount the empty filesystems that hide your files (its namespace's own mounts) and
+read what they hid. Here, all of that is closed, and checked by running code inside.
 """
 
 from __future__ import annotations
@@ -138,6 +140,46 @@ def test_nothing_leaves_the_box_through_shared_memory_run_or_proc(tmp_path):
     assert not leaked                                       # whatever it wrote stayed in its own /dev/shm
     assert "run:seen" not in words and "procs:few" in words and "outside-pid:False" in words, words
     assert "repo:hidden" in words, words
+
+
+@needs_containment
+def test_the_box_cannot_unmount_what_hides_your_files():
+    """No capabilities inside, even in its own namespaces: unmounting the cover over a hidden
+    folder (or over its own /proc, /tmp, /run), or mounting anything, is refused."""
+    import shutil
+    import tempfile
+
+    secret = Path(tempfile.mkdtemp(prefix="hbp-hidden-", dir=containment._probe_root()))
+    try:
+        (secret / "key").write_text("not for the box")
+        script = textwrap.dedent(f"""
+            import ctypes, os
+            libc = ctypes.CDLL(None, use_errno=True)
+            out = []
+            for cover in ({str(secret)!r}, "/proc", "/tmp", "/run", "/mnt"):
+                out.append(cover + ":" + ("unmounted" if libc.umount2(cover.encode(), 2) == 0 else "refused"))
+            out.append("mount:" + ("made" if libc.mount(b"none", b"/mnt", b"tmpfs", 0, None) == 0 else "refused"))
+            try:
+                out.append("key:" + open({str(secret / "key")!r}).read().replace(" ", "-"))
+            except OSError:
+                out.append("key:hidden")
+            caps = [line.split()[1] for line in open("/proc/self/status") if line.startswith("CapEff")]
+            out.append("caps:" + caps[0])
+            print(" ".join(out))
+        """)
+        box = Path(tempfile.mkdtemp(prefix="hbp-box-", dir=containment._probe_root()))
+        try:
+            result = containment.run([sys.executable, "-I", "-c", script], box, hide=[secret], timeout=60,
+                                     tmp_size="16m")
+        finally:
+            shutil.rmtree(box, ignore_errors=True)
+    finally:
+        shutil.rmtree(secret, ignore_errors=True)
+    assert result.returncode == 0, result.stderr
+    words = result.stdout.split()
+    assert "key:hidden" in words and "mount:refused" in words, words
+    assert not [w for w in words if w.endswith(":unmounted")], words
+    assert "caps:0000000000000000" in words, words
 
 
 @needs_containment
