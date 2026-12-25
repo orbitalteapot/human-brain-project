@@ -1141,7 +1141,7 @@ class World(WorldClient):
                 self._event(agent, "there is nothing here to pick up")
                 return
         kind, obj = self.resolve(agent, target)
-        if kind in ("furniture", "door", "window", "mirror"):
+        if kind in ("furniture", "door", "window", "mirror", "light"):     # a ceiling lamp too
             self._event(agent, f"you cannot lift the {getattr(obj, 'kind', kind)}")
             return
         if kind == "agent" or kind == "self":

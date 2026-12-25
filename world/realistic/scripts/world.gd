@@ -1129,7 +1129,7 @@ func _do_grab(a, target) -> void:
 	var r = resolve(a, target)
 	var kind = r[0]
 	var obj = r[1]
-	if kind in ["furniture", "door", "window", "mirror"]:
+	if kind in ["furniture", "door", "window", "mirror", "light"]:      # a ceiling lamp too
 		_event(a, "you cannot lift the " + str(obj.get("kind", kind)))
 		return
 	if kind == "agent" or kind == "self":

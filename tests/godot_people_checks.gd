@@ -372,9 +372,10 @@ func _lamps(path: String, home: String) -> Dictionary:
 		world = await make_world({"people": false, "start": "12:00"})
 		world.join("Ada", "being", 0)
 		world.place_agent("Ada", float(spec["at"][0]), float(spec["at"][1]), float(spec["at"][2]))
+		var verb := str(spec.get("verb", "touch"))
 		if bool(spec.get("twice", false)):
-			act(world, "Ada", {"verb": "touch", "target": spec["target"]})
-		var events: Array = act(world, "Ada", {"verb": "touch", "target": spec["target"]})
+			act(world, "Ada", {"verb": verb, "target": spec["target"]})
+		var events: Array = act(world, "Ada", {"verb": verb, "target": spec["target"]})
 		touches.append({"events": events, "lit": bool(world.lights[str(spec["target"])]["lit"])})
 		root.remove_child(world)
 		world.free()

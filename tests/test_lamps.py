@@ -58,7 +58,7 @@ def touched(spec):
     world = World(seed=0, people=False, start="12:00")
     world.join("Ada")
     world.place_agent("Ada", *spec["at"])
-    action = Action(verb="touch", target=spec["target"])
+    action = Action(verb=spec.get("verb", "touch"), target=spec["target"])
     if spec.get("twice"):
         world.act("Ada", action)
     events = world.act("Ada", action).events
