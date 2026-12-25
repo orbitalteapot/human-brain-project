@@ -1,10 +1,12 @@
 # Its computer: looking things up on the internet, read-only
 
 The being has a computer on the study desk. When it sits there and opens it, it may look
-things up on the live internet: search, and read pages as text. That computer is the only
-way anything of the system reaches the internet, and only for reading. The life, its
-world, the people's models and the code it writes for itself stay on the home network, as
-before.
+things up on the live internet: search, and read pages as text. That computer is the being's
+only way to the internet, and only for reading. The life, its world, the people's models and
+the code it writes for itself stay on the home network, as before. The one other thing that
+leaves the house is not the being's to use: at night, the writer of its code changes on the
+gateway PC sends the Anthropic API the code a change is for, its test output and the
+weakness it is for, sanitised ([self-change.md](self-change.md#who-writes-its-code-changes)).
 
 What the owner decided:
 
@@ -97,7 +99,7 @@ little as can be.
 |---|---|
 | **The gateway PC** (`./hbp setup gpu gateway --join CODE`; the role `gateway`, which any machine can take) | `web-net`, `gateway`, `searxng`, as before: one network namespace whose firewall (`deploy/container/fence.py`) lets them reach the public internet and never the house. One port more, **47480**, published from that namespace (`deploy/compose.gateway.yaml`): the firewall lets the Spark's address alone reach it and the namespace answer that connection and nothing else (it still cannot open one to the house, the Spark included); the gateway closes any other address's connection before it reads a byte; the Spark's must complete a **TLS 1.3 handshake with a pre-shared key** (the device links' handshake, `brain/distributed/transport.py`: no certificates, forward secrecy, a wrong key or identity fails it). Then the gateway's own requests (`search`, `open`, `status`), under every rule below (`world/web_remote.py`) |
 | **The Spark** (`./hbp setup spark --gateway gpupc`) | `web-relay` (the gateway's account, 10003) answers on the gateway's own socket, `/run/hbp-web/web.sock`, exactly as the gateway did: the life's account and yours (`SO_PEERCRED`), anyone else refused before a byte is read. It strips the names, emails and phone numbers **on the Spark** (the same sanitiser and name sources: the registry's names through `web-names`, the household's, `web-names.txt`), refuses your blocklist and literal home addresses itself, keeps the audit log on the Spark as before, and asks the gateway PC for the rest. It sits on an internal network of its own; its one way out is the door |
-| **The door** | one more upstream: on the relay's network only, port 47480, to the gateway PC's address and that port. The life's network has no route there: the life reaches the gateway PC only by asking the relay on its socket. The door now reaches the world PC, the anchors' machine and the gateway PC, and nothing else |
+| **The door** | one more upstream: on the relay's network only, port 47480, to the gateway PC's address and that port (and 47481 beside it, for the code relay to the code writer). The life's network has no route there: the life reaches the gateway PC only by asking the relays on their sockets. The door now reaches the world PC, the anchors' machine and the gateway PC, and nothing else |
 | **The key** | `./hbp pair gateway` on the Spark makes it (32 random bytes and an identity) and prints a join code that carries it with the Spark's address (the one the gateway PC will see it come from); `./hbp setup gpu gateway --join CODE` there keeps it. Each machine's copy: `~/.config/hbp/gateway.key` (yours, 0600) and, through `./hbp up`, `/etc/hbp/gateway.key` in the relay's or the gateway's settings volume (root's, its group's to read). Both read it again at every connection: `./hbp pair gateway --new`, then `--join` there and `./hbp up` on both, changes it with no other restart |
 | **What stays the same** | the life's client (`brain/agency/computer.py`) and its socket; look-ups asynchronous; every `web` row in the record, sealed; names, emails and phones stripped before anything leaves the Spark (and again on the gateway PC, with the household's names and any list you put there); every SSRF rule (private addresses, DNS rebinding, redirects, ports, schemes, credentials), the blocklist, robots.txt, safe search, the limits |
 
@@ -106,6 +108,19 @@ little as can be.
 shipped one and `web-blocklist.txt` there), SearXNG's settings with its secret key, and the
 image's code. Not the registry, not the participants' names (they are stripped on the
 Spark), not the record, not the being.
+
+**The gateway PC also hosts the writer of its code changes**, when you give it an Anthropic
+API key and a model (`./hbp setup gateway --code-writer-key-file PATH --code-writer-model
+MODEL`; [self-change.md](self-change.md#who-writes-its-code-changes), [setup.md](setup.md#the-writer-of-its-code-changes)):
+the service `code-writer`, in the same namespace behind the same wall (the public internet,
+never the house), as its own account (`hbp-code-writer`), with your key in a settings volume
+of its own (0600, its alone; the gateway, SearXNG and everything else never mount it). It
+answers the Spark's code relay alone: the Spark's address, one port more (**47481**, which the
+namespace's firewall opens to that address only, `deploy/compose.code-writer.yaml`), the same
+TLS 1.3 handshake with the same pairing key. Its log keeps when, what kind, refused or not,
+the tokens and the stop reason; never what was asked or answered, never the key. On the
+Spark, the code relay (`code-relay`, on its own account) sits on the web relay's internal
+network and reaches it through the door's port for it, and only by night.
 
 **What it logs**: its audit log (`/var/lib/hbp-web/web.jsonl`) keeps when, which operation,
 who asked (`spark-life`, `spark-admin`), refused or not and its code, how many results or
