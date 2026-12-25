@@ -441,15 +441,18 @@ def safe_save(
     return result
 
 
-def load_newest_valid(path: Union[str, Path], map_location="cpu") -> Tuple[Optional[dict], Path]:
+def load_newest_valid(path: Union[str, Path], map_location="cpu",
+                      mmap: bool = False) -> Tuple[Optional[dict], Path]:
     """Load the newest generation that actually loads, falling back through them.
 
     A truncated or corrupt newest file costs one generation rather than the run.
+    ``mmap``: its tensors mapped from the file, read as they are used.
     """
     path = Path(path)
     for candidate in generations(path):
         try:
-            payload = torch.load(candidate, map_location=map_location, weights_only=False)
+            payload = torch.load(candidate, map_location=map_location, weights_only=False,
+                                 **({"mmap": True} if mmap else {}))
             if find_corruption(payload.get("model", {})):
                 print(f"  {candidate.name}: non-finite weights, trying the previous generation")
                 continue

@@ -556,6 +556,10 @@ class LifespanTrainer:
 
         pipeline = self.core_pipeline
         self.optimizer.zero_grad(set_to_none=True)
+        if pipeline.dirty:
+            # A pass since the last step asked for some gradients only (a moments step,
+            # a probe) and reached the shards: theirs are not this step's.
+            pipeline.zero_grad()
         loss.backward()
         total = math.sqrt(squared_norm(self._trainable) + pipeline.squared_norm())
         coefficient = clip_coefficient(self.cfg.grad_clip, total)
@@ -570,6 +574,20 @@ class LifespanTrainer:
         self.steps += 1
         pipeline.step(coefficient, rates, self.target.momentum)
         return total
+
+    # -------------------------------------------------------------- parts held elsewhere
+    def hold_elsewhere(self):
+        """An undo point for what this trainer holds on other machines (the workspace's
+        later layers on core shards, ``brain/regionparallel/pipeline.py``): None when
+        everything is here. The night's undo points (``brain/agency/sleep.py``) take one
+        beside their own, so a round that is undone is undone there too."""
+        pipeline = getattr(self, "core_pipeline", None)
+        return pipeline.hold() if pipeline is not None and pipeline.installed else None
+
+    def restore_elsewhere(self, point) -> None:
+        pipeline = getattr(self, "core_pipeline", None)
+        if point is not None and pipeline is not None and pipeline.installed:
+            pipeline.restore(point)
 
     def _autocast(self):
         return torch.autocast(
@@ -2084,7 +2102,13 @@ class LifespanTrainer:
 
     def load(self, path: Path) -> None:
         path = Path(path)
-        checkpoint, source = load_newest_valid(path, map_location=self.device)
+        pipeline = getattr(self, "core_pipeline", None)
+        if pipeline is not None and pipeline.installed:
+            # Mapped from the file, not read into memory: the shards' parts go to them from
+            # the page cache, and only this machine's are copied into its tensors.
+            checkpoint, source = load_newest_valid(path, map_location="cpu", mmap=True)
+        else:
+            checkpoint, source = load_newest_valid(path, map_location=self.device)
         if checkpoint is None:
             print(f"No loadable checkpoint at {path}; starting fresh.")
             self.begin_life()
@@ -2106,6 +2130,10 @@ class LifespanTrainer:
         # checkpoint's order) before their weights and moments load
         connectomics.adopt(self, checkpoint)
         # <<< connectome
+        if pipeline is not None and pipeline.installed:
+            # The workspace's later layers are on core shards: each gets its part (weights,
+            # slow copy, moments by name), and the rest loads here as one machine's.
+            pipeline.load_stages(self, checkpoint)
         # >>> growth: moments by name when the saved groups were laid out otherwise (a
         # brain that grew appended its new parameters; this trainer has them in place)
         saved_names = checkpoint.get("optimizer_names")

@@ -162,6 +162,8 @@ class Admitted:
     link: str
     memory: float = 0.0          # bytes the shard's device holds
     throughput: float = 0.0      # what it measured of itself (0: not measured)
+    gpu: bool = False            # its device is a GPU
+    unified: bool = False        # whose memory is the machine's (a second Spark)
     connection: object = field(default=None, repr=False)
 
 
@@ -204,8 +206,13 @@ class CoreDoor:
         self.port = self._server.getsockname()[1]
         return self
 
-    def admit(self, timeout: float = 600.0) -> List[Admitted]:
-        """Wait for every named shard; each says where it is on the link and is checked."""
+    def missing(self) -> List[str]:
+        return [n for i, n in self.wanted.items() if i not in self.admitted]
+
+    def admit(self, timeout: float = 600.0, partial: bool = False) -> List[Admitted]:
+        """Wait for every named shard; each says where it is on the link and is checked.
+        ``partial``: those here when the time is up (a night trains on what came, or not
+        at all, ``lifecore.py``); otherwise a shard missing then is refused."""
         import time
 
         from ..distributed.transport import accept
@@ -213,8 +220,9 @@ class CoreDoor:
         deadline = time.monotonic() + timeout
         while len(self.admitted) < len(self.wanted):
             if time.monotonic() > deadline:
-                missing = [n for i, n in self.wanted.items() if i not in self.admitted]
-                raise LinkRefused(f"core shards not here in time: {', '.join(missing)}")
+                if partial:
+                    break
+                raise LinkRefused(f"core shards not here in time: {', '.join(self.missing())}")
             try:
                 raw, _ = self._server.accept()
             except socket.timeout:
@@ -227,7 +235,9 @@ class CoreDoor:
                 link = check_link(str(hello.get("link", "")), self.networks, self.allow_loopback, local=False)
                 self.admitted[identity] = Admitted(self.wanted[identity], identity, link,
                                                    float(hello.get("memory", 0) or 0),
-                                                   float(hello.get("throughput", 0) or 0), connection)
+                                                   float(hello.get("throughput", 0) or 0),
+                                                   bool(hello.get("gpu")), bool(hello.get("unified")),
+                                                   connection)
                 self.log(f"[core] admitted {self.wanted[identity]} on the core link at {link}")
             except Exception as error:  # noqa: BLE001 — a refused peer never stops the door
                 self.log(f"[core] refused a connection: {type(error).__name__}: {error}")
@@ -237,14 +247,75 @@ class CoreDoor:
                     pass
         return [self.admitted[i] for i in self.wanted if i in self.admitted]
 
-    def assign(self, backend: str) -> Tuple[str, bytes]:
-        """Tell each admitted shard its rank, the rendezvous on the link and the token."""
+    def assign(self, backend: str, only: Optional[Sequence[str]] = None) -> Tuple[str, bytes]:
+        """Tell each admitted shard its rank, the rendezvous on the link and the token.
+        ``only``: those shards (by name), in that order; the others are let go (they go
+        back to waiting at the door)."""
         store = f"{self.link}:{self.store_port}"
         shards = [self.admitted[i] for i in self.wanted if i in self.admitted]
+        if only is not None:
+            order = {name: index for index, name in enumerate(only)}
+            for shard in [s for s in shards if s.name not in order]:
+                self.let_go(shard)
+            shards = sorted([s for s in shards if s.name in order], key=lambda s: order[s.name])
         for rank, shard in enumerate(shards, start=1):
             shard.connection.send("core_assign", rank=rank, world=len(shards) + 1, store=store,
                                   token=self.token.hex(), backend=backend)
         return store, self.token
+
+    def probe(self, megabytes: float = 64.0, timeout: float = 60.0) -> Dict[str, dict]:
+        """``./hbp check``: each admitted shard (so: reachable, and authenticated as its
+        enrolled device) is sent ``megabytes`` over a plain TCP stream on the core link —
+        the kind of socket the tensors use, bound to this machine's link address — and
+        the speed is what both ends measured. The shards go back to waiting."""
+        import time
+
+        out: Dict[str, dict] = {}
+        size = int(max(megabytes, 1.0) * 2**20)
+        for shard in list(self.admitted.values()):
+            row = {"reachable": True, "authenticated": True, "link": shard.link,
+                   "memory": shard.memory, "gpu": shard.gpu, "unified": shard.unified}
+            server = socket.create_server((self.link, 0))
+            server.settimeout(timeout)
+            token = secrets.token_bytes(16)
+            try:
+                shard.connection.send("core_probe", port=server.getsockname()[1], token=token.hex(),
+                                      bytes=size)
+                peer, _ = server.accept()
+                peer.settimeout(timeout)
+                with peer:
+                    shown = b""
+                    while len(shown) < len(token):
+                        piece = peer.recv(len(token) - len(shown))
+                        if not piece:
+                            break
+                        shown += piece
+                    if not hmac.compare_digest(shown, token):
+                        raise LinkRefused("the speed probe's stream did not carry the token")
+                    block = b"\0" * (1 << 20)
+                    began = time.monotonic()
+                    sent = 0
+                    while sent < size:
+                        peer.sendall(block[:min(len(block), size - sent)])
+                        sent += min(len(block), size - sent)
+                    reply, _ = shard.connection.recv(timeout=timeout)
+                    seconds = max(time.monotonic() - began, 1e-6)
+                row["speed_gbps"] = round(size * 8 / seconds / 1e9, 3)
+                row["seconds"] = round(seconds, 4)
+                row["shard_seconds"] = float(reply.get("seconds") or 0.0)
+            except Exception as error:  # noqa: BLE001 — said, not raised: it is a check
+                row["error"] = f"{type(error).__name__}: {error}"
+            finally:
+                server.close()
+            out[shard.name] = row
+        return out
+
+    def let_go(self, shard: Admitted) -> None:
+        try:
+            shard.connection.close()
+        except Exception:  # noqa: BLE001
+            pass
+        self.admitted.pop(shard.device_id, None)
 
     def close(self) -> None:
         for shard in self.admitted.values():
@@ -257,34 +328,93 @@ class CoreDoor:
 
 
 def knock(code: str, spark: str, link: str, *, port: int = CORE_PORT, memory: float = 0.0,
-          throughput: float = 0.0, timeout: float = 600.0) -> dict:
+          throughput: float = 0.0, gpu: bool = False, unified: bool = False,
+          timeout: Optional[float] = 600.0) -> dict:
     """A core shard's side of admission: over TLS-PSK as its enrolled device, say where it
-    is on the link; returns ``{"rank", "world", "store", "token", "backend"}``."""
+    is on the link; returns ``{"rank", "world", "store", "token", "backend"}`` — or
+    ``{"probe": {...}}`` when the Spark only checked the link (``CoreDoor.probe``), after
+    answering it. ``timeout`` None: wait for the Spark's door as long as it takes (the
+    door opens for a night, or for ``./hbp check``), and for its answer."""
+    import time
+
     from ..distributed.devices import JoinCode
     from ..distributed.transport import connect
 
-    import time
-
     join = JoinCode.decode(code)
-    deadline = time.monotonic() + timeout
+    deadline = None if timeout is None else time.monotonic() + timeout
     while True:                       # the Spark's door may open after the shard starts
         try:
             connection = connect((spark, port), join.device_id, join.secret, timeout=30)
             break
-        except ConnectionRefusedError:
-            if time.monotonic() > deadline:
+        except (ConnectionRefusedError, socket.timeout, TimeoutError):
+            if deadline is not None and time.monotonic() > deadline:
                 raise
-            time.sleep(0.5)
+            time.sleep(0.5 if deadline is not None else 2.0)
     try:
         connection.send("core_hello", protocol=PROTOCOL, link=link, memory=memory,
-                        throughput=throughput)
-        reply, _ = connection.recv(timeout=timeout)
+                        throughput=throughput, gpu=bool(gpu), unified=bool(unified))
+        while True:
+            reply, _ = connection.recv(timeout=timeout)
+            if reply.get("type") != "core_probe":
+                break
+            return {"probe": answer_probe(connection, reply, spark, link)}
     finally:
         connection.close()
     if reply.get("type") != "core_assign":
         raise LinkRefused(f"the Spark did not assign a rank ({reply.get('type')})")
     return {"rank": int(reply["rank"]), "world": int(reply["world"]), "store": str(reply["store"]),
             "token": bytes.fromhex(reply["token"]), "backend": str(reply["backend"])}
+
+
+def answer_probe(connection, reply: dict, spark: str, link: str, timeout: float = 60.0) -> dict:
+    """The shard's side of ``CoreDoor.probe``: a plain TCP stream from this machine's link
+    address to the Spark's, the token first, then everything the Spark sends, timed."""
+    import time
+
+    size = int(reply.get("bytes") or 0)
+    began = time.monotonic()
+    received = 0
+    with socket.create_connection((spark, int(reply["port"])), timeout=timeout,
+                                  source_address=(link, 0)) as stream:
+        stream.sendall(bytes.fromhex(str(reply["token"])))
+        while received < size:
+            piece = stream.recv(min(1 << 20, size - received))
+            if not piece:
+                break
+            received += len(piece)
+    seconds = max(time.monotonic() - began, 1e-6)
+    connection.send("core_probe_done", seconds=seconds, bytes=received)
+    return {"at": time.time(), "bytes": received, "seconds": round(seconds, 4),
+            "speed_gbps": round(received * 8 / seconds / 1e9, 3)}
+
+
+class ShardStatus:
+    """What a core shard is doing, in a small JSON file (``./hbp check`` on its machine
+    reads it): waiting, probed (with the speed it measured), serving, the last night."""
+
+    def __init__(self, path, **fixed):
+        from pathlib import Path
+
+        self.path = Path(path)
+        memory = dict(fixed.pop("memory", {}) or {})
+        self.data = {**fixed, "memory_gb": round(float(memory.get("total") or 0) / 1e9, 1),
+                     "gpu": bool(memory.get("gpu")), "unified": bool(memory.get("unified"))}
+
+    def update(self, **fields) -> None:
+        import json
+        import os
+        import time
+
+        self.data.update(fields, updated=time.time())
+        if "probe" in fields:
+            self.data["last_probe"] = fields["probe"]
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self.path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(self.data, indent=1, default=str))
+            os.replace(temporary, self.path)
+        except OSError:
+            pass
 
 
 def run_in_thread(target, *args, **kwargs) -> threading.Thread:
