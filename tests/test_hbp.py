@@ -804,8 +804,8 @@ def test_the_visit_command_line_for_each_place_you_visit_from(tmp_path, monkeypa
     words = _visit(tmp_path, monkeypatch, capsys, "192.168.1.20", "--name", "Anna", "--token", str(theirs),
                    "--research", "http://spark:8080", "--no-tts", "--headless", "--", "--quit-after", "30")
     assert words[:2] == [str(godot), "--headless"]
-    assert words[words.index("--") + 1:] == [
-        "--visit", "192.168.1.20:8800", "--name", "Anna", "--join-token-file", str(theirs), "--mic",
+    assert words[words.index("--") + 1:] == [                    # headless: no microphone, no voices
+        "--visit", "192.168.1.20:8800", "--name", "Anna", "--join-token-file", str(theirs),
         "--research", "http://spark:8080", "--research-token-file", str(tmp_path / "handover" / "research.token"),
         "--quit-after", "30"]
     for given, address in (("worldpc:9000", "worldpc:9000"), ("fd00::5", "[fd00::5]:8800"),
@@ -858,6 +858,7 @@ def test_the_visit_fetches_godot_once_if_it_is_not_here(tmp_path, monkeypatch, c
     fetched = tmp_path / "bin" / "Godot_v4.4.1-stable_linux.x86_64"
     script = tmp_path / "get_godot.py"
     script.write_text("import sys, pathlib\n"
+                      "print('Run the world:  godot --path world/realistic -- --server')\n"
                       f"exe = pathlib.Path({str(fetched)!r})\n"
                       f"log = pathlib.Path({str(tmp_path / 'calls')!r})\n"
                       "log.open('a').write(' '.join(sys.argv[1:]) + '\\n')\n"
@@ -868,6 +869,8 @@ def test_the_visit_fetches_godot_once_if_it_is_not_here(tmp_path, monkeypatch, c
     monkeypatch.setattr(hbp, "GET_GODOT", script)
     assert hbp.find_godot(fetch=False) == ""
     assert hbp.find_godot() == str(fetched)
+    out = capsys.readouterr().out
+    assert "Fetching Godot" in out and "Run the world" not in out        # the world's command is not the visit's
     assert hbp.find_godot() == str(fetched)
     calls = (tmp_path / "calls").read_text().splitlines()
     assert calls == ["--print", "--print", f"--version {hbp.godot_version()}", "--print", "--print"]

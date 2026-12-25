@@ -1757,8 +1757,11 @@ def find_godot(given: str = "", fetch: bool = True) -> str:
     version = godot_version()
     print(f"Fetching Godot {version} for the visit client, once (into {REALISTIC / 'bin'}, checked against its "
           f"published SHA-512) ...", flush=True)
-    found = installed() if subprocess.run([sys.executable, str(GET_GODOT), "--version", version]).returncode == 0 \
-        else ""
+    fetched = subprocess.run([sys.executable, str(GET_GODOT), "--version", version], stdout=subprocess.PIPE, text=True)
+    for line in (fetched.stdout or "").splitlines():
+        if not line.startswith("Run the world:"):          # the world's own command: not this visit's
+            print(line, flush=True)
+    found = installed() if fetched.returncode == 0 else ""
     if not found:
         raise SystemExit("Godot was not fetched (above). Fetch it by hand (python world/realistic/get_godot.py), "
                          "or give one: ./hbp visit --godot PATH")
@@ -1795,7 +1798,8 @@ def cmd_visit(args) -> int:
             raise SystemExit(f"No research token at {research_token}: the owner's handover gives it beside your "
                              f"join token (research.token), or give it: --research-token FILE")
     godot = find_godot(args.godot, fetch=not args.dry_run)
-    command = visit_command(godot or "GODOT", address, name, token, mic=args.mic, tts=args.tts, vr=args.vr,
+    command = visit_command(godot or "GODOT", address, name, token, mic=args.mic and not args.headless,
+                            tts=args.tts and not args.headless, vr=args.vr,
                             research=args.research, research_token=research_token, headless=args.headless,
                             extra=args.client)
     if args.dry_run:

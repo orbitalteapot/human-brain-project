@@ -335,6 +335,29 @@ hosts: the world and the GPU hosts join the life's internal network, so it reach
 there; nothing else changes. It asks your name, the anchors' machine and this machine's name
 on the home network (no world PC: the world is here).
 
+**Without a GPU: the first day rehearsed on one machine.** Before the real machines (or to
+learn the commands on any Linux box with Docker), the whole first day runs on the CPU, with
+the tiny brain and stand-ins for what needs a GPU or the models. As a fresh owner did it
+([rehearsal.md](rehearsal.md), "A fresh owner's first day, in containers"):
+
+```bash
+./hbp setup all --preset cpu --modalities text,scene --asr-args=--stand-in \
+    --life-args "--accelerated-days 2 --day-steps 2 --beings 1 --accelerated-night-minutes 0.2 --self-change propose"
+./hbp enrol --voice me.wav      # no ./hbp fetch: the tiny brain needs no model
+./hbp up
+```
+
+What differs from the real machines: CPU images (chosen where Docker has no NVIDIA runtime)
+take PyTorch from PyTorch's CPU index (`--torch-index pypi` where that cannot be reached: a
+larger image); the tiny brain (`--preset cpu`, 17M: the plumbing, not learning) needs no
+donor and no teacher, so `./hbp fetch` is skipped (on `all` it would download the GPU PC's
+models, about 20 GB, that nothing here uses); the ASR host is a stand-in (typed words reach
+the life, spoken ones are not understood); an accelerated day is two steps of one being,
+not 200 of four; the self-change gate proposes rather than testing a change itself (its
+whole test suite in the sandbox would hold the CPU for long). Everything else, the record,
+the boundaries, `./hbp check`, the visit, the people's registry, the welfare pause, `./hbp
+update`, `backup` and `restore`, is the real thing.
+
 ## Phones and small PCs: the people's models
 
 These are apps, not containers. On an Android phone (Termux): `pkg install llama-cpp`, a
