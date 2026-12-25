@@ -1,0 +1,20 @@
+# One machine for every role (./hbp setup all): the world and the GPU hosts join the life's
+# internal network, so the life reaches its world and its devices there directly (no relay
+# through the door); everything else stays as on separate machines.
+services:
+  world:
+    networks:
+      world:
+        aliases: [world]
+      life:
+        aliases: [world]
+  asr:
+    networks:
+      world:
+        aliases: [asr]
+      life:
+        aliases: [asr]
+  features:
+    networks: [world, life]
+  teacher:
+    networks: [world, life]

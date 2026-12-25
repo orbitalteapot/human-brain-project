@@ -1,0 +1,613 @@
+# Every part of the life as containers (docs/setup.md). Run through ./hbp, which writes the
+# settings this file reads (~/.config/hbp/compose.env) and chooses the profiles for this
+# machine's roles; `docker compose` by hand works the same with those two:
+#   docker compose -f deploy/compose.yaml --env-file ~/.config/hbp/compose.env --profile spark ps
+#
+# Profiles: spark (the life, its record, its pages, its computer's gateway, the schedules),
+# world (the Godot world server; people, library), gpu (features, teacher, asr), anchors (the
+# anchors' log on another machine), tools (the owner's commands, run one at a time) and the
+# provision-* services ./hbp runs before `up` (folders, owners, modes, tokens, keys).
+# deploy/compose.gpu.yaml gives the GPU to the services that use one; deploy/compose.all.yaml
+# joins the world and the GPU hosts to the life's network when one machine runs everything.
+#
+# The boundaries the accounts kept (docs/security-review.md, "In containers"):
+# * the life is on an internal network (no route out); the door (nginx, host network) is the
+#   only way in, from the home network only, and the only way out, to the world PC (and, for
+#   the record's jobs, to the anchors' machine);
+# * the record is written by the writer alone (network: none); the life reaches it only by
+#   its socket (record-sock), and the writer reads the peer's uid from that socket;
+# * each container mounts its own tokens only; the life's code is its own clone (a volume),
+#   everything else runs this image's code, which no role can change;
+# * its computer's gateway and SearXNG are the only containers that reach the internet, behind
+#   a firewall in their own network namespace (web-net) that refuses the house.
+
+name: ${HBP_PROJECT:-hbp}
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "${HBP_LOG_SIZE:-20m}"
+    max-file: "${HBP_LOG_FILES:-5}"
+
+x-service: &service
+  image: ${HBP_IMAGE:-hbp:cpu}
+  init: true
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: *logging
+  tmpfs: ["/tmp:size=2g"]
+  pull_policy: never
+
+x-tool: &tool
+  <<: *service
+  restart: "no"
+  profiles: [tools]
+
+x-life-env: &life-env
+  TZ: Europe/Oslo
+  HOME: /srv/hbp/life
+  HBP_RECORD_SOCKET: /run/hbp-record/record.sock
+  HBP_WEB_SOCKET: /run/hbp-web/web.sock
+  # The life's page sees each client's real address from the door (X-Forwarded-For, trusted
+  # from the door's address only), and never counts Docker's own networks as home.
+  HBP_TRUSTED_PROXY: ${HBP_LIFE_GW:-10.231.1.1}
+  HBP_NOT_HOME: ${HBP_NOT_HOME:-}
+  HBP_HOME_NAMES: ${HBP_HOME_NAMES:-}
+
+x-provision: &provision
+  image: ${HBP_IMAGE:-hbp:cpu}
+  init: true
+  restart: "no"
+  user: "0:0"
+  network_mode: none
+  cap_drop: [ALL]
+  # Root, to give each folder and file its owner: nothing else.
+  cap_add: [CHOWN, DAC_OVERRIDE, DAC_READ_SEARCH, FOWNER, SETUID, SETGID]
+  security_opt: ["no-new-privileges:true"]
+  logging: *logging
+  pull_policy: never
+
+services:
+  # ------------------------------------------------------------------ the DGX Spark
+  life:
+    <<: *service
+    profiles: [spark]
+    user: "10001:10001"
+    command: ["life"]
+    env_file: ["${HBP_CONFIG:?run ./hbp setup first}/life.env"]
+    environment:
+      <<: *life-env
+    volumes:
+      - life-home:/srv/hbp/life
+      - record-sock:/run/hbp-record:ro
+      - web-sock:/run/hbp-web:ro
+      - models:/srv/hbp/models:ro
+      # Its settings, which it reads and cannot change (the life pass of a withdrawal reads them too).
+      - ${HBP_CONFIG}/life.env:/etc/hbp/life.env:ro
+    networks:
+      life:
+        ipv4_address: ${HBP_LIFE_IP:-10.231.1.10}
+    # Its world: the world PC through the door's relay (on one machine, the world itself).
+    extra_hosts: ["${HBP_WORLD_ALIAS:-world}:${HBP_LIFE_GW:-10.231.1.1}"]
+    shm_size: ${HBP_LIFE_SHM:-2g}
+    # A stop saves it (SIGINT, as its unit did).
+    stop_signal: SIGINT
+    stop_grace_period: 120s
+    depends_on:
+      writer: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "/opt/hbp/code/deploy/container/health.py", "life"]
+      interval: 60s
+      timeout: 20s
+      start_period: 15m
+      retries: 3
+
+  coordinator:
+    # The device coordinator (the enrolled devices: teacher host, aux brains), as the life's
+    # account, in the life's own network namespace: the same address and ports as the life,
+    # as both had on the Spark itself (47475 here, 47476 the life's feature port).
+    <<: *service
+    profiles: [spark]
+    user: "10001:10001"
+    command: ["coordinator"]
+    network_mode: service:life
+    environment:
+      TZ: Europe/Oslo
+      HOME: /srv/hbp/life
+    volumes:
+      - life-home:/srv/hbp/life
+    depends_on:
+      life: {condition: service_started, restart: true}
+    healthcheck:
+      test: ["CMD", "python", "/opt/hbp/code/deploy/container/health.py", "tcp", "127.0.0.1:47475"]
+      interval: 60s
+      timeout: 10s
+      start_period: 2m
+
+  writer:
+    <<: *service
+    profiles: [spark]
+    user: "10002:10100"
+    command: ["writer"]
+    network_mode: none
+    environment:
+      TZ: Europe/Oslo
+      HOME: /srv/hbp/record
+      HBP_OWNER_UID: ${HBP_OWNER_UID:?the owner's uid}
+      HBP_DEPOSITS_MAX: ${HBP_DEPOSITS_MAX:-}
+    volumes:
+      - record:/srv/hbp/research
+      - record-sock:/run/hbp-record
+      - ${HBP_CONFIG}/welfare.toml:/etc/hbp/welfare.toml:ro
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python", "/opt/hbp/code/deploy/container/health.py", "socket", "/run/hbp-record/record.sock"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+
+  page:
+    <<: *service
+    profiles: [spark]
+    user: "10004:10100"
+    command: ["page"]
+    environment:
+      TZ: Europe/Oslo
+      HOME: /var/cache/hbp-page
+      MPLCONFIGDIR: /tmp
+      HBP_TRUSTED_PROXY: ${HBP_PAGE_GW:-10.231.2.1}
+      HBP_NOT_HOME: ${HBP_NOT_HOME:-}
+    volumes:
+      - record:/srv/hbp/research:ro
+    networks:
+      page:
+        ipv4_address: ${HBP_PAGE_IP:-10.231.2.10}
+    healthcheck:
+      test: ["CMD", "python", "/opt/hbp/code/deploy/container/health.py", "tcp", "127.0.0.1:8090"]
+      interval: 60s
+      timeout: 10s
+      start_period: 60s
+
+  door:
+    # The way in from the home network (the life's page and research API, the research page,
+    # the device links) and the life's one way out (its world): nginx on the host's network,
+    # so it sees every client's own address. Its rules: ~/.config/hbp/door.conf (./hbp writes it).
+    image: ${HBP_DOOR_IMAGE:-nginx:1.30-alpine}
+    profiles: [spark]
+    init: true
+    restart: unless-stopped
+    network_mode: host
+    user: "101:101"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:size=64m"]
+    logging: *logging
+    command: ["nginx", "-c", "/etc/hbp/door.conf", "-g", "daemon off;"]
+    volumes:
+      - ${HBP_CONFIG}/door.conf:/etc/hbp/door.conf:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:${HBP_DOOR_HEALTH:-18079}/health"]
+      interval: 30s
+      timeout: 5s
+
+  web-net:
+    # Root, once: the gateway's and SearXNG's firewall in the network namespace they share
+    # (the public internet only, never the house: what hbp-web-gateway.service's
+    # IPAddressDeny was). Then it only holds the namespace.
+    <<: *service
+    profiles: [spark]
+    user: "0:0"
+    command: ["web-net"]
+    cap_add: [NET_ADMIN]
+    networks: [web]
+    healthcheck:
+      test: ["CMD", "test", "-e", "/tmp/fenced"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+
+  gateway:
+    <<: *service
+    profiles: [spark]
+    user: "10003:10003"
+    group_add: ["977"]
+    command: ["gateway"]
+    network_mode: service:web-net
+    environment:
+      TZ: Europe/Oslo
+      HOME: /var/lib/hbp-web
+    volumes:
+      - web-sock:/run/hbp-web
+      - web-state:/var/lib/hbp-web
+      - web-config:/etc/hbp:ro
+      - web-names:/run/hbp-web-names:ro
+      - search-sock:/run/hbp-searxng:ro
+    depends_on:
+      web-net: {condition: service_healthy, restart: true}
+      searxng: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "python", "/opt/hbp/code/deploy/container/health.py", "socket", "/run/hbp-web/web.sock"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+
+  searxng:
+    # The house's own SearXNG (docs/computer.md): its socket only the gateway mounts; safe
+    # search strict, no request log. Behind the same firewall as the gateway.
+    image: ${HBP_SEARXNG_IMAGE:-searxng/searxng:2026.12.25-06c57d66c}
+    profiles: [spark]
+    init: true
+    restart: unless-stopped
+    user: "977:977"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:size=64m", "/var/cache/searxng:size=64m,uid=977,gid=977"]
+    logging: *logging
+    network_mode: service:web-net
+    entrypoint: ["/bin/sh", "-c", "/usr/local/searxng/.venv/bin/python /hbp/fence.py --check && exec /usr/local/searxng/entrypoint.sh"]
+    environment:
+      GRANIAN_UDS: /run/hbp-searxng/searxng.sock
+      GRANIAN_UDS_PERMISSIONS: "432"         # 0660: the gateway's group only
+      SEARXNG_SETTINGS_PATH: /etc/searxng/settings.yml
+      FORCE_OWNERSHIP: "false"
+    volumes:
+      - search-sock:/run/hbp-searxng
+      - search-config:/etc/searxng:ro
+      - ./container/fence.py:/hbp/fence.py:ro
+    depends_on:
+      web-net: {condition: service_healthy, restart: true}
+    healthcheck:
+      test: ["CMD", "test", "-S", "/run/hbp-searxng/searxng.sock"]
+      interval: 30s
+      timeout: 5s
+      start_period: 2m
+
+  web-names:
+    <<: *service
+    profiles: [spark]
+    user: "10002:10003"
+    command: ["web-names"]
+    network_mode: none
+    environment:
+      TZ: Europe/Oslo
+    volumes:
+      - record:/srv/hbp/research:ro
+      - web-names:/run/hbp-web-names
+
+  record-jobs:
+    # The record's schedules, by the house's clock: the daily anchor at 06:10 and the whole
+    # walk on Sundays at 07:20 (what hbp-anchor.timer and hbp-verify.timer were), as the
+    # record's account, reaching only the anchors' machine (through the door).
+    <<: *service
+    profiles: [spark]
+    user: "10002:10100"
+    command: ["clock",
+              "--at", "06:10", "--spread", "600", "--nice", "10", "--",
+              "sh", "-c", "exec python -m brain.research.anchor push --root /srv/hbp/research --key /srv/hbp/record/.ssh/hbp-anchor $$ANCHOR_TARGETS",
+              ";;",
+              "--at", "sun 07:20", "--spread", "600", "--nice", "19", "--",
+              "sh", "-c", "exec python -m brain.research.anchor check --full --root /srv/hbp/research --key /srv/hbp/record/.ssh/hbp-anchor $$ANCHOR_TARGETS"]
+    environment:
+      TZ: Europe/Oslo
+      HOME: /srv/hbp/record
+      ANCHOR_TARGETS: ${HBP_ANCHOR_TARGETS:-}
+    volumes:
+      - record:/srv/hbp/research
+      - record-home:/srv/hbp/record
+    networks: [record]
+    extra_hosts: ["anchors:${HBP_RECORD_GW:-10.231.3.1}"]
+
+  # ------------------------------------------------------------------ the world PC
+  world:
+    <<: *service
+    image: ${HBP_WORLD_IMAGE:-hbp-world:cpu}
+    profiles: [world]
+    user: "10010:10010"
+    command: ["${HBP_WORLD_ROLE:-world}"]
+    environment:
+      TZ: Europe/Oslo
+      HOME: /srv/hbp/world
+      HBP_RENDER: ${HBP_RENDER:-cpu}
+      WORLD_ARGS: ${HBP_WORLD_ARGS:-}
+      NVIDIA_DRIVER_CAPABILITIES: all
+    volumes:
+      - world-home:/srv/hbp/world
+      - world-assets:/srv/hbp/world-assets:ro
+    networks:
+      world:
+        aliases: [world]
+    ports: ["${HBP_BIND:-0.0.0.0}:8800:8800"]
+    shm_size: 1g
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python", "/opt/hbp/code/deploy/container/health.py", "tcp", "127.0.0.1:8800"]
+      interval: 30s
+      timeout: 10s
+      start_period: 5m
+
+  people:
+    <<: *service
+    profiles: [people]
+    user: "10012:10012"
+    command: ["people", "--memory", "/srv/hbp/people/.people"]
+    environment:
+      TZ: Europe/Oslo
+      HOME: /srv/hbp/people
+      HBP_PEOPLE_WORLD: ${HBP_PEOPLE_WORLD:-ws://world:8800/ws}
+    volumes:
+      - people-home:/srv/hbp/people
+    networks: [world]
+    depends_on:
+      world: {condition: service_healthy}
+
+  library:
+    <<: *service
+    profiles: [library]
+    user: "10013:10013"
+    command: ["library"]
+    environment:
+      TZ: Europe/Oslo
+    volumes:
+      - ${HBP_LIBRARY:-/nonexistent}:/srv/hbp/library:ro
+    networks:
+      world:
+        aliases: [library]
+    healthcheck:
+      test: ["CMD", "python", "/opt/hbp/code/deploy/container/health.py", "tcp", "127.0.0.1:8810"]
+      interval: 60s
+      timeout: 10s
+      start_period: 2m
+
+  # ------------------------------------------------------------------ the GPU PC
+  features:
+    <<: *service
+    profiles: [features]
+    user: "10011:10011"
+    command: ["features", "--workdir", "/srv/hbp/host/features"]
+    environment:
+      TZ: Europe/Oslo
+      HOME: /srv/hbp/host
+      HBP_FEATURES_JOIN: ${HBP_FEATURES_JOIN:-}
+      HBP_DEVICE: ${HBP_DEVICE:-cuda}
+    volumes:
+      - host-home:/srv/hbp/host
+      - models:/srv/hbp/models:ro
+      - ${HBP_MEDIA:-./container/empty}:/srv/hbp/media:ro
+    networks: [world]
+
+  teacher:
+    <<: *service
+    profiles: [teacher]
+    user: "10011:10011"
+    command: ["teacher"]
+    environment:
+      TZ: Europe/Oslo
+      HOME: /srv/hbp/host
+      HBP_TEACHER_JOIN: ${HBP_TEACHER_JOIN:-}
+      HBP_TEACHER_ARGS: ${HBP_TEACHER_ARGS:-}
+    volumes:
+      - host-home:/srv/hbp/host
+      - models:/srv/hbp/models:ro
+    networks: [world]
+
+  asr:
+    <<: *service
+    profiles: [gpu]
+    user: "10011:10011"
+    command: ["asr"]
+    environment:
+      TZ: Europe/Oslo
+      HOME: /srv/hbp/host
+      HBP_DEVICE: ${HBP_DEVICE:-cuda}
+      HBP_ASR_ARGS: ${HBP_ASR_ARGS:-}
+    volumes:
+      - models:/srv/hbp/models:ro
+    networks:
+      world:
+        aliases: [asr]
+    ports: ["${HBP_BIND:-0.0.0.0}:8300:8300"]
+    healthcheck:
+      test: ["CMD", "python", "/opt/hbp/code/deploy/container/health.py", "tcp", "127.0.0.1:8300"]
+      interval: 60s
+      timeout: 10s
+      start_period: 10m
+
+  # ------------------------------------------------------------------ the anchors' machine
+  anchors:
+    image: ${HBP_ANCHORS_IMAGE:-hbp-anchors:local}
+    profiles: [anchors]
+    init: true
+    restart: unless-stopped
+    read_only: true
+    logging: *logging
+    tmpfs: ["/run:size=8m", "/tmp:size=8m"]
+    cap_drop: [ALL]
+    # sshd: its privilege separation and the forced command's account; LINUX_IMMUTABLE once,
+    # to keep the log append-only (chattr +a) even for its owner.
+    cap_add: [CHOWN, SETUID, SETGID, SYS_CHROOT, AUDIT_WRITE, LINUX_IMMUTABLE, DAC_OVERRIDE, FOWNER]
+    ports: ["${HBP_BIND:-0.0.0.0}:${HBP_ANCHOR_PORT:-2222}:2222"]
+    volumes:
+      - anchor-home:/home/hbp-anchor
+      - anchor-keys:/etc/ssh/keys
+    environment:
+      HBP_ANCHOR_KEY: ${HBP_ANCHOR_KEY:-}
+      HBP_ANCHOR_FROM: ${HBP_ANCHOR_FROM:-}
+
+  # ------------------------------------------------------------------ the owner's commands
+  owner:
+    # The owner's own commands (./hbp owner ..., ./hbp resume, withdraw, check): as the
+    # owner's own uid in the record's readers' group, with the owner's tokens.
+    <<: *tool
+    user: "${HBP_OWNER_UID}:10100"
+    command: ["run", "true"]
+    network_mode: none
+    environment:
+      TZ: Europe/Oslo
+      HOME: /srv/hbp/owner
+      USER: owner
+      HBP_RECORD_SOCKET: /run/hbp-record/record.sock
+      HBP_WEB_SOCKET: /run/hbp-web/web.sock
+      HBP_AS_LIFE: python /opt/hbp/code/deploy/container/bridge.py ask /run/hbp-bridge/bridge.sock
+    tmpfs: ["/tmp:size=2g", "/srv/hbp/owner:size=64m,uid=${HBP_OWNER_UID},mode=0700"]
+    volumes:
+      - record:/srv/hbp/research:ro
+      - record-sock:/run/hbp-record:ro
+      - web-sock:/run/hbp-web:ro
+      - ${HBP_CONFIG}:/srv/hbp/owner/.config/hbp:ro
+
+  owner-live:
+    # The same, in the life's own network: its page on 127.0.0.1:8080, its world through the
+    # door (live protocols, ./hbp check). Only while the life runs.
+    <<: *tool
+    profiles: [live]
+    user: "${HBP_OWNER_UID}:10100"
+    command: ["run", "true"]
+    network_mode: service:life
+    environment:
+      TZ: Europe/Oslo
+      HOME: /srv/hbp/owner
+      USER: owner
+      HBP_RECORD_SOCKET: /run/hbp-record/record.sock
+      HBP_WEB_SOCKET: /run/hbp-web/web.sock
+    tmpfs: ["/tmp:size=2g", "/srv/hbp/owner:size=64m,uid=${HBP_OWNER_UID},mode=0700"]
+    volumes:
+      - record:/srv/hbp/research:ro
+      - record-sock:/run/hbp-record:ro
+      - web-sock:/run/hbp-web:ro
+      - ${HBP_CONFIG}:/srv/hbp/owner/.config/hbp:ro
+
+  record-tool:
+    # As the record's account (participants add, token, consent, visitors; the anchors by
+    # hand): what `sudo -u hbp-record` was.
+    <<: *tool
+    user: "10002:10100"
+    command: ["run", "true"]
+    network_mode: none
+    environment:
+      TZ: Europe/Oslo
+      HOME: /srv/hbp/record
+    volumes:
+      - record:/srv/hbp/research
+      - record-home:/srv/hbp/record
+
+  record-net:
+    # The same with the record's network (an anchor check or rebase by hand, through the door).
+    <<: *tool
+    user: "10002:10100"
+    command: ["run", "true"]
+    environment:
+      TZ: Europe/Oslo
+      HOME: /srv/hbp/record
+      ANCHOR_TARGETS: ${HBP_ANCHOR_TARGETS:-}
+    volumes:
+      - record:/srv/hbp/research
+      - record-home:/srv/hbp/record
+    networks: [record]
+    extra_hosts: ["anchors:${HBP_RECORD_GW:-10.231.3.1}"]
+
+  fetch:
+    # Models (and corpora), once, with the internet: into the models volume (read-only to
+    # everything that uses them).
+    <<: *tool
+    user: "0:0"
+    read_only: false
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
+    command: ["run", "true"]
+    environment:
+      HF_HUB_OFFLINE: "0"
+      TRANSFORMERS_OFFLINE: "0"
+      HOME: /root
+    volumes:
+      - models:/srv/hbp/models
+      - life-home:/srv/hbp/life
+      - world-assets:/srv/hbp/world-assets
+    networks: [web]
+
+  # ------------------------------------------------------------------ provision (./hbp up runs these first)
+  provision-spark:
+    <<: *provision
+    profiles: [provision-spark]
+    command: ["provision", "spark"]
+    environment:
+      HBP_OWNER_UID: ${HBP_OWNER_UID}
+      HBP_RECORD_GW: ${HBP_RECORD_GW:-10.231.3.1}
+      HBP_ANCHOR_RELAY_PORT: ${HBP_ANCHOR_RELAY:-47422}
+    volumes:
+      - life-home:/srv/hbp/life
+      - record:/srv/hbp/research
+      - record-home:/srv/hbp/record
+      - record-sock:/run/hbp-record
+      - web-sock:/run/hbp-web
+      - web-state:/var/lib/hbp-web
+      - web-config:/etc/hbp-web
+      - search-config:/etc/hbp-searxng
+      - web-names:/run/hbp-web-names
+      - search-sock:/run/hbp-searxng
+      - models:/srv/hbp/models
+      - ${HBP_CONFIG}:/hbp-config
+
+  provision-world:
+    <<: *provision
+    profiles: [provision-world]
+    command: ["provision", "world"]
+    environment:
+      HBP_OWNER_UID: ${HBP_OWNER_UID}
+    volumes:
+      - world-home:/srv/hbp/world
+      - world-assets:/srv/hbp/world-assets
+      - people-home:/srv/hbp/people
+      - ${HBP_CONFIG}:/hbp-config
+
+  provision-gpu:
+    <<: *provision
+    profiles: [provision-gpu]
+    command: ["provision", "gpu"]
+    environment:
+      HBP_OWNER_UID: ${HBP_OWNER_UID}
+    volumes:
+      - host-home:/srv/hbp/host
+      - models:/srv/hbp/models
+      - ${HBP_CONFIG}:/hbp-config
+
+networks:
+  life:
+    internal: true
+    ipam:
+      config: [{subnet: "${HBP_NET_LIFE:-10.231.1.0/24}", gateway: "${HBP_LIFE_GW:-10.231.1.1}"}]
+  page:
+    internal: true
+    ipam:
+      config: [{subnet: "${HBP_NET_PAGE:-10.231.2.0/24}", gateway: "${HBP_PAGE_GW:-10.231.2.1}"}]
+  record:
+    internal: true
+    ipam:
+      config: [{subnet: "${HBP_NET_RECORD:-10.231.3.0/24}", gateway: "${HBP_RECORD_GW:-10.231.3.1}"}]
+  web:
+    ipam:
+      config: [{subnet: "${HBP_NET_WEB:-10.231.4.0/24}"}]
+  world:
+    ipam:
+      config: [{subnet: "${HBP_NET_WORLD:-10.231.5.0/24}"}]
+
+volumes:
+  life-home:
+  record:
+  record-home:
+  record-sock:
+  web-sock:
+  web-state:
+  web-config:
+  search-config:
+  web-names:
+  search-sock:
+  models:
+  world-home:
+  world-assets:
+  people-home:
+  host-home:
+  anchor-home:
+  anchor-keys:

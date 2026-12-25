@@ -1,0 +1,30 @@
+# The GPU for the services that use one (./hbp adds this file on a machine set up with a GPU).
+# Needs the NVIDIA Container Toolkit (DGX OS has it; on a PC: nvidia-container-toolkit, then
+# `sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker`).
+x-gpu: &gpu
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: nvidia
+            count: all
+            capabilities: [gpu, compute, utility]
+
+services:
+  life:
+    <<: *gpu
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+  features: *gpu
+  teacher: *gpu
+  asr: *gpu
+  world:
+    # The being's eyes: OpenGL through EGL on the GPU (VirtualGL), so the driver's graphics
+    # libraries too.
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, graphics, compute, utility, display]

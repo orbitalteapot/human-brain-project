@@ -1,0 +1,20 @@
+# syntax=docker/dockerfile:1.7
+# The anchors' other machine (docs/setup.md): a small sshd that keeps the daily copy of the
+# record's newest hash. The Spark's key may run one command only, deploy/anchor-append.sh:
+# append one anchor line, or read the log. The log is append-only (chattr +a), even for
+# the account that keeps it. Built from deploy/ (./hbp build --role anchors).
+FROM debian:trixie-slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends openssh-server e2fsprogs \
+ && rm -rf /var/lib/apt/lists/* /etc/ssh/ssh_host_* \
+ && useradd --uid 10020 --user-group --home-dir /home/hbp-anchor --no-create-home --shell /bin/sh \
+        --comment "Human Brain Project (the anchors' log)" hbp-anchor \
+ && mkdir -p /home/hbp-anchor /etc/ssh/keys \
+ && usermod -p "*" hbp-anchor
+COPY anchor-append.sh /usr/local/bin/anchor-append.sh
+COPY container/anchors-sshd.conf /etc/ssh/hbp_sshd_config
+COPY container/anchors-entry.sh /usr/local/bin/anchors-entry.sh
+RUN chmod 0755 /usr/local/bin/anchor-append.sh /usr/local/bin/anchors-entry.sh \
+ && chmod 0644 /etc/ssh/hbp_sshd_config
+EXPOSE 2222
+ENTRYPOINT ["/usr/local/bin/anchors-entry.sh"]

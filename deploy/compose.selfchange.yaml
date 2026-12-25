@@ -1,0 +1,17 @@
+# The self-change gate's own sandbox inside the life's container (./hbp setup spark
+# --self-change-sandbox): brain/guard/containment.py makes user, mount, network and PID
+# namespaces with `unshare` to run the code the being wrote where it reaches nothing.
+# Docker's default seccomp profile and AppArmor's docker-default refuse that inside a
+# container, so without this file the gate finds no containment and asks you instead of
+# deciding itself (--self-change auto becomes propose: docs/self-change.md). This file lifts
+# both for the life's container only. It keeps everything else: its own account, no
+# capabilities, no-new-privileges, a read-only root, its internal network and its volumes.
+# On Ubuntu 24.04 (DGX OS) unprivileged user namespaces also need
+#   sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+# (your decision: it affects every program on the machine; docs/security-review.md).
+services:
+  life:
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=unconfined
+      - apparmor=unconfined

@@ -1,0 +1,54 @@
+# syntax=docker/dockerfile:1.7
+# The world PC's image: the Godot world server, which renders the being's eyes, on top of the
+# hbp image (the person-runner and the library run from that one). ./hbp build --role world.
+#
+# How it renders (docs/realistic-world.md, "In a container"): HBP_RENDER
+#   gpu       Xvfb gives Godot an X display; VirtualGL's EGL back end sends its OpenGL to the
+#             NVIDIA GPU (NVIDIA_DRIVER_CAPABILITIES includes graphics). Godot's OpenGL
+#             (compatibility) renderer: no X server on the GPU, no monitor, nothing privileged.
+#   cpu       Xvfb and Mesa's llvmpipe: the same renderer in software (tests; no GPU).
+#   host      the world PC's own desktop (its X socket mounted, --display host): Godot's
+#             Vulkan (Forward+) renderer on the GPU, every quality setting.
+#   headless  no views at all (the world without the being's eyes).
+ARG HBP_IMAGE=hbp:cpu
+FROM ${HBP_IMAGE}
+
+ARG GODOT_VERSION=4.4.1
+ARG VIRTUALGL_VERSION=3.1.5
+ARG VIRTUALGL_SHA256_AMD64=df3f7788ce41b182a47c0d298e5cd6d2d63579522cb41825970b7726e825485e
+ARG VIRTUALGL_SHA256_ARM64=9ac238e8a18c06d84ef65444a591a7a5bb4c4ce9e8cfdd92f8a2aea35edbb5d7
+
+USER root
+# X (Xvfb), OpenGL and EGL through glvnd (Mesa for the CPU; the NVIDIA Container Toolkit
+# mounts the driver's own libraries for the GPU), and what Godot's X11 display loads.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends xvfb xauth libgl1 libegl1 libgles2 libopengl0 libglx-mesa0 \
+        libgl1-mesa-dri libegl-mesa0 libglu1-mesa libvulkan1 libx11-6 libxcursor1 libxinerama1 libxrandr2 \
+        libxi6 libxext6 libxrender1 libxkbcommon0 libfontconfig1 libxv1 libxtst6 unzip \
+ && rm -rf /var/lib/apt/lists/*
+
+# VirtualGL, pinned and checked against its SHA-256 (no checksum is published beside it).
+RUN --mount=type=secret,id=ca,required=false set -eu; \
+    if [ -s /run/secrets/ca ]; then export SSL_CERT_FILE=/run/secrets/ca; fi; \
+    arch="$(dpkg --print-architecture)"; \
+    case "$arch" in amd64) sum="$VIRTUALGL_SHA256_AMD64" ;; arm64) sum="$VIRTUALGL_SHA256_ARM64" ;; \
+        *) echo "no VirtualGL for $arch"; exit 1 ;; esac; \
+    deb="/tmp/virtualgl_${VIRTUALGL_VERSION}_${arch}.deb"; \
+    python -c "import sys, urllib.request; open(sys.argv[2], 'wb').write(urllib.request.urlopen(sys.argv[1], timeout=120).read())" \
+        "https://github.com/VirtualGL/virtualgl/releases/download/${VIRTUALGL_VERSION}/virtualgl_${VIRTUALGL_VERSION}_${arch}.deb" "$deb"; \
+    echo "$sum  $deb" | sha256sum -c -; \
+    apt-get update; apt-get install -y --no-install-recommends "$deb"; rm -rf /var/lib/apt/lists/* "$deb"
+
+# Godot, the version the world was made with, from its release, checked against the
+# published SHA-512 (world/realistic/get_godot.py).
+RUN --mount=type=secret,id=ca,required=false set -eu; \
+    if [ -s /run/secrets/ca ]; then export SSL_CERT_FILE=/run/secrets/ca; fi; \
+    python /opt/hbp/code/world/realistic/get_godot.py --version "$GODOT_VERSION"; \
+    chmod -R go-w /opt/hbp/code/world/realistic/bin; \
+    ln -s /srv/hbp/world/godot-import /opt/hbp/code/world/realistic/.godot; \
+    mkdir -p /srv/hbp/world /srv/hbp/world-assets /srv/hbp/people; \
+    chown 10010:10010 /srv/hbp/world; chown 10012:10012 /srv/hbp/people; chmod 0700 /srv/hbp/people
+
+ENV NVIDIA_DRIVER_CAPABILITIES=all \
+    HBP_RENDER=cpu
+CMD ["world"]
