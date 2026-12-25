@@ -10,7 +10,49 @@ then the security review's boundaries probed against what had been started. This
 each step, the command, what happened, what was changed, and what could only be simulated.
 It ends with a checklist for the real machines.
 
+## In containers (25 December 2026)
+
+The deployment then became containers ([setup.md](setup.md)), and the containers were
+rehearsed the same way on the same kind of box (4 cores, no GPU, Docker 29 with the overlay2
+store; NVIDIA's registry and PyTorch's own index not reachable, so the CPU images took
+PyTorch from PyPI). `./hbp setup all` on one machine with the anchors' role beside it, the
+CPU images, the tiny brain (`--preset cpu`) and the reference world;
+`tests/test_containers.py` (`HBP_DOCKER_TESTS=1`) is that run, repeatable. What it showed,
+and what it found on the way:
+
+| Found | What happened | Now |
+|---|---|---|
+| A socket's folder lost its owner | Docker copies a mount point's owner and mode from the image into a volume that is still empty, and a socket's folder is empty until its server starts: the writer could not make its socket in the folder provisioning had given it | the image's mount points carry the owners and modes provisioning gives (`deploy/container/Dockerfile`) |
+| The firewall's own check | a TCP connection to a dropped address does not fail at once (the kernel retries), so the gateway's check could not tell "walled" from "slow" | the firewall rejects (no route to host, at once), and the check sends a datagram, which the kernel's firewall alone refuses with EPERM |
+| The anchors' sshd refused the key | Debian's `useradd` leaves the password locked, and sshd without PAM refuses a locked account even with a key | the account has no password and is not locked |
+| The door and the anchors' sshd on one machine | both wanted port 2222 | the door's relay for the record's jobs is 47422 on the record network's gateway only |
+| A whole volume could not be removed | the anchors' log is append-only even for root, as it should be | the procedure says how to lift it first (operations.md, section 11) |
+| Every rebuild reinstalled PyTorch | a build argument declared at the top is part of every step's cache key; the commit's id was one | each argument is declared where it is first used |
+| Two `--dirty` builds did not merge | `./hbp update` from a working tree that changed since the last `--dirty` build made a sibling of the life's commit, and the merge conflicted (it stopped as it should, nothing merged) | `update` merges commits (operations.md, section 8); after a conflict the life goes on living on its clone as it was |
+| The person-runner had no token | provisioning gave it a copy of the world's admin token that nothing read | its container reads it into its environment |
+
+The boundaries were probed against what was started: the life could not reach the internet
+(no route), did not have the record's volume, could not change the image's code or the
+writer's socket, held its being token only; the writer told the life's and the owner's
+uids from the research page's across containers (`SO_PEERCRED`); the gateway refused a
+private address, and its firewall refused the house; the life's page answered a stand-in
+for a home PC (a network made after `up`, 192.168.77.0/24) through the door, with and
+without the page token, refused this box's documentation address, docker0's range, and the
+host past the door, whatever `X-Forwarded-For` said; the daily anchor went through the
+door to the anchors' sshd, whose forced command refused anything else. The owner was
+enrolled as the life in its own container; a researcher was registered, handed their two
+files, let in with her join token and refused with another, then forgotten with the life
+stopped (the record pass in the writer, the life pass in a fresh life container through
+the socket `./hbp` held for it); `./hbp update` merged the owner's commit into the life's
+clone beside a commit of its own. The Godot world ran in its container under Xvfb on the
+CPU and a being saw through it, and the `gpu` mode's whole path (Xvfb, VirtualGL's EGL back
+end, Godot's OpenGL through it, the view read back) ran with Mesa's software EGL device in
+place of the GPU's: on the world PC only the device differs.
+
 ## What stood in for what
+
+The rest of this page is the accounts' rehearsal of 24 December 2026.
+
 
 | The real thing | Here | Why |
 |---|---|---|
@@ -38,7 +80,7 @@ The venvs were made `--system-site-packages` (no downloads). The owner's clone o
 repository another account owns needed `safe.directory` in the owner's `~/.gitconfig`: an
 artefact of cloning from this box, not from the project's remote.
 
-### 2. The world PC (setup.md, step 1)
+### 2. The world PC (setup-without-containers.md, step 1)
 
 | Command | Result |
 |---|---|
@@ -48,13 +90,13 @@ artefact of cloning from this box, not from the project's remote.
 | `system_check.py --role world --world ws://127.0.0.1:8800 --admin-token-file ... --being-token-file ... --asr ...` | all green but `godot` (`GODOT_BIN` unset: `get_godot.py` was not run) and `assets` (placeholders). It said **"the life's token opens it"** of the admin token: wrong since the life holds only its being token (H5). **Fixed** (a0dd363), and setup.md's sentence too |
 | copy `.admin-token`, `.being-token` to `~/.config/hbp/world-*-token`, `chmod 600` | done |
 
-### 3. The Spark, single-user part (setup.md, step 4)
+### 3. The Spark, single-user part (setup-without-containers.md, step 4)
 
 `scripts/preflight.py --preset cpu --modalities text,hearing,scene --corpora corpora`: CUDA,
 disk (29 GiB free) and the corpora red, as expected here. The single-user life was not
 started: step 5 replaces it.
 
-### 4. The life's own account (setup.md, step 5)
+### 4. The life's own account (setup-without-containers.md, step 5)
 
 `sudo mkdir -p /srv/hbp && sudo chown $USER: /srv/hbp`, `git clone ~/human-brain-project /srv/hbp/code`, the venv, then
 `sudo deploy/accounts.sh --owner $USER --from ~/human-brain-project --install-units`
@@ -105,7 +147,7 @@ uid(s) [996] (the life) and [30033] (the owner)"), `hbp-coordinator`, `hbp-life`
   network ("living in real time"), recorded through the writer, and its computer reached
   the gateway's socket.
 
-### 6. Its computer (setup.md, step 6; computer.md)
+### 6. Its computer (setup-without-containers.md, step 6; computer.md)
 
 `python -m world.web_gateway search "how do clouds form"` as the owner: results from the
 stand-in, `safesearch=2` sent, the blocklisted result dropped. `system_check` later: "web
@@ -161,7 +203,7 @@ night keeps its last 15 minutes for saving, so a shrunk window must be well over
 (kept), improve (a tune tried and undone), "saved: True", awake, and "the night ended
 session s-... (open into the night)". A restart inside the window starts the night again.
 
-### 12. The anchors (setup.md, step 5; operations.md, section 3)
+### 12. The anchors (setup-without-containers.md, step 5; operations.md, section 3)
 
 * The other machine, as written: `sudo -u hbp-anchor sh -c 'touch ~/anchors.jsonl; mkdir -p ~/.ssh'`
   made `~/.ssh` **0775** and the log 0664 (`sudo` takes the account's umask, 0002 on Ubuntu
@@ -282,7 +324,49 @@ tests (`tests/test_security_as_life.py`) check the call against the unit with a 
 
 ## Checklist for the real machines
 
-Tick each on the machines themselves.
+Tick each on the machines themselves. The life is set up as containers now
+([setup.md](setup.md)); the second list is for the accounts' setup
+([setup-without-containers.md](setup-without-containers.md)), if you use it.
+
+### In containers
+
+**Every machine**
+- [ ] `docker compose version` answers (Compose v2); your account is in the `docker` group and no one else's is (`getent group docker`).
+- [ ] With a GPU: `docker info` lists the `nvidia` runtime, and `docker run --rm --gpus all nvidia/cuda:13.0.3-base-ubuntu24.04 nvidia-smi` shows the card.
+- [ ] `./hbp setup ROLE` built the images here (`docker images`: `hbp:gpu`, on the world PC `hbp-world:gpu`), with no download refused.
+- [ ] `./hbp up` ends without an error; `./hbp status`: every container running, `(healthy)` where it has a check.
+- [ ] `./hbp check` green, or each red understood (`disk` is red under 60 GiB free beside the life).
+- [ ] `sudo ss -ltnp`: on the home network only the ports [setup.md](setup.md) names listen (the Spark: 8080, 8090, 47475, 47476 by nginx; the world PC: 8800; the GPU PC: 8300; the anchors' machine: 2222).
+
+**Spark**
+- [ ] PyTorch sees the GB10: `./hbp as-life python -c "import torch; print(torch.__version__, torch.cuda.is_available(), torch.cuda.get_arch_list())"` prints `True` and an architecture the GB10 runs (`sm_120` or `sm_121`); `./hbp logs life` names the CUDA device.
+- [ ] `./hbp check`: "life's network" internal, "life: the internet" refused, "life: the record" not in its container, "life's world key" its being token only, "writer: who may ask", "gateway's wall", "page: Docker's gateway" 403, "page: through the door" 401.
+- [ ] The life's sandbox: `./hbp as-life sh -c 'id; umask; grep CapEff /proc/self/status; grep -o " /srv/hbp[^ ]*" /proc/self/mounts'` prints uid 10001, `0077`, `CapEff: 0000000000000000`, and of `/srv/hbp` only its own `/srv/hbp/life` and the read-only `/srv/hbp/models` mounted.
+- [ ] From another PC on the home network: `http://spark:8080/mind` asks for the page token and opens with it; `http://spark:8090` with the research token; `python -m brain.research alerts --life http://spark:8080 --token-file ...` answers; `curl -H 'Host: spark.example.com' http://spark:8080/api/research/alerts` is 403.
+- [ ] From off the home network (a phone on mobile data, if the Spark has a public IPv6 address or a forwarded port): nothing answers on 8080 or 8090.
+- [ ] Its computer: `./hbp owner python -m world.web_gateway search "how do clouds form" --socket /run/hbp-web/web.sock` answers from the house's SearXNG; `... open http://192.168.1.1/` is refused.
+- [ ] The self-change gate: `./hbp logs life | grep -i contain`. Without `--self-change-sandbox` it has none and proposes instead of deciding: decide whether that holds (docs/security-review.md, "In containers").
+- [ ] The first night in the log (`Night 01:00-05:00`), the first battery (`./hbp logs life | grep '\[battery\]'`: `delivered`), the first anchor after it (`./hbp logs record-jobs`).
+- [ ] `./hbp update` once with a small commit of yours: `./hbp as-life git -C /srv/hbp/life/human-brain-project --no-pager log --oneline -3` shows it merged beside its own.
+- [ ] `./hbp backup /mnt/backup` once: the folder is 0700 and holds a `.tar` per volume and `settings.tar`.
+- [ ] A reboot: everything comes back by itself (`./hbp status`), the life in real time again.
+
+**World PC**
+- [ ] `./hbp logs world` says `rendering: gpu` and `ready`; the being's eyes are not black (`python system_check.py --role world --world ws://127.0.0.1:8800 --admin-token-file ~/.config/hbp/world-admin-token` from a checkout with its venv: "the rendered view arrives"). If VirtualGL's EGL back end does not take Godot's context: `./hbp setup world --display :0` (docs/realistic-world.md, "In a container").
+- [ ] Its tokens copied to the Spark's `~/.config/hbp/` (0600); the visitors file installed (`./hbp visitors --install`).
+
+**GPU PC**
+- [ ] `./hbp logs features teacher asr`: each started on `cuda`; on the Spark, `./hbp check`'s system_check has "feature hosts" and "teacher host" green.
+
+**Anchors' other machine**
+- [ ] `./hbp logs anchors`: "append-only" (else its volume's file system does not keep the attribute: put Docker's data on ext4 or xfs).
+- [ ] From the Spark: `./hbp record --net -- python -m brain.research.anchor check --root /srv/hbp/research --key /srv/hbp/record/.ssh/hbp-anchor --ssh hbp-anchor@anchors` through every anchor; `ssh ... hbp-anchor@anchors rm anchors.jsonl` refused.
+
+**Research**
+- [ ] Register a test researcher (`./hbp participants add ...`), `./hbp participants handover R01 DIR`, the visitors file to the world PC; their join with their token works, with another's is refused.
+- [ ] Withdraw them with the life stopped (`./hbp compose stop life coordinator`), `--dry-run` first: the life pass runs in a fresh life container (its lines in your terminal), the record pass in the writer; then `./hbp up`.
+
+### Without containers
 
 **Every machine**
 - [ ] Python 3.13 venv; `pip install -r requirements.txt` finished without errors.

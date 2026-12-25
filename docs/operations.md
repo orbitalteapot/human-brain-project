@@ -5,7 +5,58 @@ something fails, enrolling and withdrawing people, updating the code, backups, a
 day it moves into a robot. Setting it all up the first time is [setup.md](setup.md).
 Researchers have their own [handbook](research/handbook.md). Written on 24 December 2026.
 
-Commands are for the Spark set up with its own accounts ([setup.md](setup.md), step 5):
+## 0. In containers: your commands
+
+The life runs as containers ([setup.md](setup.md)), and everything below is done with
+`./hbp` from your checkout on each machine. Inside the containers the paths are the ones
+the accounts' setup used: the record at `/srv/hbp/research`, the life's clone at
+`/srv/hbp/life/human-brain-project`, the writer's socket at `/run/hbp-record/record.sock`,
+the gateway's at `/run/hbp-web/web.sock`, the anchor key at `/srv/hbp/record/.ssh/hbp-anchor`.
+So every command in sections 1–11, written for the accounts, works in the containers with
+its prefix changed:
+
+| Written below (accounts) | In containers |
+|---|---|
+| `$IN_LIFE COMMAND`, `$AS_LIFE -m ...` (as the life, in its sandbox) | `./hbp as-life COMMAND` (in the life's container, or a fresh one of its own when it is stopped); `./hbp as-life --cwd /opt/hbp/code python -m ...` runs the image's code, which the life cannot change |
+| `.venv/bin/python -m ...` or `python -m ...` as you (the record read-only, the writer's socket, your tokens) | `./hbp owner python -m ...` (as your own uid in the record's readers' group; your current folder is `/work`, your `~/.config/hbp` is `/srv/hbp/owner/.config/hbp`); `./hbp owner --live ...` in the life's network (its page on `http://127.0.0.1:8080`, its world as `ws://world:8800`) |
+| `sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m ...` | `./hbp record python -m ...` (`./hbp record --net ...` with the record's network: the anchors' machine is `hbp-anchor@anchors`) |
+| `sudo systemctl stop/start/restart hbp-life` (and the other units) | `./hbp compose stop life coordinator`, `./hbp up` (starts what is stopped), `./hbp compose restart writer` |
+| `journalctl -u hbp-life -f` (`hbp-battery`, `hbp-anchor`, ...) | `./hbp logs life -f` (the battery's lines are in the life's log; the anchor's and the walk's in `record-jobs`'s) |
+| `sudoedit /etc/hbp/life.env`, `record.env` | `./hbp setup spark --life-args "..."`, `--anchors HOST`; then `./hbp up` |
+| `/etc/hbp/welfare.toml` | `~/.config/hbp/welfare.toml`, then `./hbp compose restart writer` |
+| `sudo deploy/accounts.sh --owner $USER` | `./hbp up` (it provisions every time: owners, modes, tokens) |
+
+The everyday ones:
+
+```bash
+./hbp status                                  # every container, its health
+./hbp check                                   # the boundaries from the host, then system_check.py inside
+./hbp logs life | grep -E "\[night\]|Night [0-9]"   # last night
+./hbp logs life | grep "\[battery\]" | tail -n 3     # the daily battery
+./hbp logs record-jobs | tail -n 5             # the daily anchor and the weekly walk
+./hbp owner python -m brain.research.recorder status
+./hbp resume --reason "visited at 16:10; calm for an hour; the cause was the cold room, now warm"
+./hbp owner python -m brain.research.welfare --root /srv/hbp/research alerts -n 20
+./hbp as-life python -m brain.guard.selfchange list --repo /srv/hbp/life/human-brain-project
+./hbp as-life git -C /srv/hbp/life/human-brain-project --no-pager log --oneline -10
+./hbp participants add Anna --role researcher --consent-version 2 --date 2027-01-05 --recorded words,voice,face,movement
+./hbp participants handover R01 ~/hbp-handover   # their join token and the research token, owner-only
+./hbp visitors                                # the visitors file, out to ~/.config/hbp/visitors.json
+./hbp enrol --name Anna --role researcher --voice anna.wav
+./hbp participants withdraw R01 --dry-run     # the life stopped first: ./hbp compose stop life coordinator
+./hbp update                                  # your new commit: the images, and a merge into the life's clone
+./hbp backup /mnt/backup                       # a stopped life's volumes and your settings
+```
+
+A withdrawal (section 6) runs its record pass in the writer, as before, and its life pass
+in a fresh life container, as the life, started by `./hbp` through a socket it holds for
+that one run (`deploy/container/bridge.py`): the owner's container itself cannot start
+containers. A live protocol with `measure` steps (section 7) runs as the life with
+`./hbp as-life`, the admin token lent to it as a file of its own as below.
+
+## Without containers
+
+Commands are for the Spark set up with its own accounts ([setup-without-containers.md](setup-without-containers.md), step 5):
 the life runs as `hbp-life`, the record is written by `hbp-record`, and you are in the
 group `hbp-research`, which reads the record. Run them from your services' checkout,
 `/srv/hbp/code`, unless a step says otherwise. Three shorthands are used throughout:
@@ -45,20 +96,22 @@ syslog). Use it only while you watch.
 
 ## 1. What runs, and when
 
-| When (Spark time) | What | Unit |
-|---|---|---|
-| always | the record's writer | `hbp-record.service` |
-| always | the life (`run_life.py`) | `hbp-life.service` |
-| always | the device coordinator | `hbp-coordinator.service` |
-| always | the research page, port 8090 | `hbp-research-page.service` |
-| 01:00-05:00 | its night, inside the life (diary, relive, consolidate, practice, connect, tune, improve) | (`hbp-life`) |
-| 05:30 | the daily battery on a fork of the newest checkpoint, on the CPU | `hbp-battery.timer` |
-| 06:10 (up to 10 min later) | the daily anchor: the record's newest hash and its verified prefix's to another machine, after a routine check of the chain | `hbp-anchor.timer` |
-| Sunday 07:20 (up to 10 min later) | the record's whole walk: every row, through every anchor | `hbp-verify.timer` |
+| When (the house's time, Oslo's) | What | Container | Unit (without containers) |
+|---|---|---|---|
+| always | the record's writer | `writer` | `hbp-record.service` |
+| always | the life (`run_life.py`) | `life` | `hbp-life.service` |
+| always | the device coordinator | `coordinator` | `hbp-coordinator.service` |
+| always | the research page, port 8090 | `page` (behind `door`) | `hbp-research-page.service` |
+| always | its computer's gateway and the house's SearXNG | `gateway`, `searxng` (`web-net`) | `hbp-web-gateway.service`, `hbp-searxng.service` |
+| 01:00-05:00 | its night, inside the life (diary, relive, consolidate, practice, connect, tune, improve) | `life` | (`hbp-life`) |
+| 05:30 | the daily battery on a fork of the newest checkpoint, on the CPU | `life` (beside it, in its container) | `hbp-battery.timer` |
+| 06:10 (up to 10 min later) | the daily anchor: the record's newest hash and its verified prefix's to another machine, after a routine check of the chain | `record-jobs` | `hbp-anchor.timer` |
+| Sunday 07:20 (up to 10 min later) | the record's whole walk: every row, through every anchor | `record-jobs` | `hbp-verify.timer` |
 
-On the world PC: `hbp-world.service` (user unit) and the person-runner (`python -m
-world.people_host`, started by hand, [setup.md](setup.md) step 3). On the GPU PC:
-`hbp-features`, `hbp-teacher` and `hbp-asr` (user units).
+On the world PC: the `world` container (`people` and `library` too, if set up), or
+`hbp-world.service` (user unit) and the person-runner (`python -m world.people_host`, started
+by hand) without containers. On the GPU PC: `features`, `teacher`, `asr`, or the user units
+`hbp-features`, `hbp-teacher` and `hbp-asr`.
 
 ## 2. Every morning
 
@@ -678,6 +731,22 @@ live session's do; the measures' fork is deposited and freed as any fork's.
 
 ## 8. Updating the code
 
+**In containers**: commit your change in your checkout, then on each machine
+
+```bash
+./hbp update      # the images from your commit; on the Spark the life stopped, its own newest
+                  # commits shown, your commit merged into its clone (its self-changes kept), all started
+```
+
+If the merge conflicts with one of its own changes, nothing is merged and the life goes on
+living on its clone as it was (the rest runs your new images): undo that change with the gate (section 4, `./hbp as-life python -m
+brain.guard.selfchange undo ID --repo /srv/hbp/life/human-brain-project`), then `./hbp
+update` again. Changes to `deploy/` or `./hbp` itself come in the same way. `./hbp update`
+merges commits: commit your change first (`--dirty` builds take the working tree as it is, for
+trying something, and two of them from different working trees do not merge cleanly).
+
+**Without containers:**
+
 Three checkouts: yours (`~/human-brain-project`, where you work), the services'
 (`/srv/hbp/code`: the writer, the page, the anchors, and the Python environment the life
 runs in), and
@@ -718,6 +787,15 @@ What makes up the life, should the Spark's disk fail:
 | `/srv/hbp/research/` | the record, sessions, the registry with real names, the tokens, the local anchors |
 | `/etc/hbp/`, `/srv/hbp/record/.ssh/` | its settings, the welfare rules, the anchor key |
 | the world PC | `world/realistic/.admin-token`, `.being-token`, `world/household.json`, `world/visitors.json`, `world/.people` |
+
+**In containers**, `./hbp backup /mnt/backup` stops the containers, writes each of this
+machine's volumes (the life's home with its clone, checkpoints and memories; the record; the
+record's home with the anchor key; the gateway's state and settings; the world's) as a tar
+archive, and your `~/.config/hbp` (settings and tokens), into `/mnt/backup/hbp-YYYY-MM-DD/`
+(0700), and starts them again. `./hbp restore DIR` puts them back (it refuses a volume that
+is not empty without `--force`); then re-baseline the anchors (below, with `./hbp record
+--net python -m brain.research.anchor ...`) before the life starts. Everything below about
+forgetting and restoring holds the same.
 
 Back up a stopped life, so its stores agree with each other: in a maintenance window,
 `sudo systemctl stop hbp-life hbp-record`, copy (for example `sudo rsync -aHAX /srv/hbp/
@@ -777,7 +855,7 @@ still hold, and the next day's `push` goes on as usual. If a place did not take 
 - **The life wrote before you re-baselined**: give the backup's last row with `--seq N`
   (`check` says which anchors still hold; the newest of them is at or before N).
 - **The other machine's `anchor-append.sh`** must be the current one (it takes the
-  re-baseline line): copy `deploy/anchor-append.sh` there again (setup.md, step 5).
+  re-baseline line): copy `deploy/anchor-append.sh` there again (setup-without-containers.md, step 5).
 - Write what happened in the record too, as a note, once the writer runs:
   `HBP_RECORD_SOCKET=/run/hbp-record/record.sock .venv/bin/python -m brain.research note "restored
   from the backup of 1 March; re-baselined the anchors"`.
@@ -831,6 +909,18 @@ In the body, every refusal and stop of the safety layer is told to it as an even
 written to the record as a `safety` row.
 
 ## 11. Where things are
+
+**In containers** the paths below are the same inside the containers (the record at
+`/srv/hbp/research` in the writer's, the page's, the record's jobs' and your tools'; the
+life's clone in the life's). On the machine they are Docker volumes, `hbp_<name>` (`docker
+volume ls`): `life-home` (the life's clone, checkpoints, workspace, corpora, its tokens),
+`record` (the record), `record-home` (the anchor key), `web-state` (the gateway's audit
+log), `models`, `world-home` (the world's tokens, visitors file, household). Your own:
+`~/.config/hbp` (`hbp.json`, what compose reads, your page token and the world's tokens).
+The anchors' log is append-only even for root: `docker volume rm` refuses it until the
+attribute is lifted (`docker run --rm --cap-add LINUX_IMMUTABLE -v hbp_anchor-home:/v
+--entrypoint chattr hbp-anchors:local -a /v/anchors.jsonl`).
+
 
 | What | Where (two accounts) |
 |---|---|

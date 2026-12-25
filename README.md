@@ -161,36 +161,39 @@ and the hard safety layer between them.
 
 ## Start here
 
-The life is set up and started as [docs/setup.md](docs/setup.md) says, machine by machine.
-Its **first-day checklist** is the way through. In short:
+The life runs as containers, set up machine by machine as [docs/setup.md](docs/setup.md)
+says: Docker on each machine (with the NVIDIA Container Toolkit where there is a GPU), then
+three commands each. Its **first-day checklist** is the way through. In short:
 
-1. **Every machine.** Clone, a Python 3.13 venv, `pip install -r requirements.txt`. Then the
-   world PC (Godot, the house, the world server), the GPU PC (the senses, the teacher, the
-   ASR host) and the phones (the people's models), until `system_check.py` is green on each.
+1. **Every machine.** Clone the repository, then `./hbp setup spark` on the DGX Spark
+   (`world` on the world PC, `gpu` on the GPU PC, `anchors` on the anchors' machine, or
+   `all` on one GPU machine): it asks only what it must and builds the images there. Then
+   `./hbp fetch` (the models, once) and `./hbp up`, until `./hbp check` is green on each.
+   The phones serve the people's models as apps (Termux's `llama-server`).
 2. **Enrol the owner** on the Spark, before its first day, so it knows you from its first
-   moment (your name, your visitor name in the world, your voice):
+   moment (your name, your visitor name in the world, your voice): record 20 s of yourself
+   (`me.wav`), then `./hbp enrol --voice me.wav`, which runs, as the life in its container,
 
    ```bash
-   python scripts/enrol_owner.py --name <your name> --avatar Owner --record 15
+   python scripts/enrol_owner.py --name <your name> --avatar Owner --voice me.wav
    ```
 
-3. **Start the life.** Its settings go in `~/.config/hbp/life.env` (where its world is) and
-   its units in `~/.config/systemd/user/` (setup.md, step 4); then:
-
-   ```bash
-   systemctl --user enable --now hbp-life.service && loginctl enable-linger $USER
-   ```
-
+3. **Start the life.** `./hbp up` on the Spark: the life, its record's writer, its pages, its
+   computer's gateway and its schedules start, each in a container of its own
+   (`./hbp status`, `./hbp logs life -f`).
 4. **Two accelerated days.** Its infancy runs in the fast reference house, an hour or two on
    the Spark, until the log says `living in real time (2 accelerated day(s) behind it)`.
-5. **Visit it.** Walk up to it in the house with the Godot client and say hello:
+5. **Visit it.** Walk up to it in the house with the Godot visit client on your PC (a desktop
+   program, not a container) and say hello:
    `$GODOT --path world/realistic -- --visit worldpc:8800 --name Owner --mic --tts`
    (`GODOT=$(python world/realistic/get_godot.py --print)`). Or type to it on
-   `http://spark:8080/mind`, with the page token in `research/.page-token`. It has no name
-   until you give it one: "your name is …".
+   `http://spark:8080/mind`, with the page token in `~/.config/hbp/page-token`. It has no
+   name until you give it one: "your name is …".
 
 Every step, its commands and what to expect: [docs/setup.md, "The first-day
-checklist"](docs/setup.md#the-first-day-checklist).
+checklist"](docs/setup.md#the-first-day-checklist). The owner's daily and weekly work is
+[docs/operations.md](docs/operations.md). Without containers (a venv, systemd units, the
+life under its own account): [docs/setup-without-containers.md](docs/setup-without-containers.md).
 
 ### Another way: train a brain on your own recordings, then talk at the terminal
 

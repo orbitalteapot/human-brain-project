@@ -364,7 +364,7 @@ fi
 
 cat <<EOF
 
-Done. Next (docs/setup.md, step 5: the life's own account):
+Done. Next (docs/setup-without-containers.md, step 5: the life's own account):
   sudoedit $ETC/life.env $ETC/record.env                  # WORLD, LIFE_ARGS; ANCHOR_TARGETS
   sudo systemctl enable --now hbp-record.service           # the record's writer
   sudo systemctl enable --now hbp-coordinator.service hbp-life.service hbp-research-page.service \\

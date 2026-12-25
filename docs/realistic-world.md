@@ -179,6 +179,33 @@ an X session on the NVIDIA GPU (`nvidia-xconfig --allow-empty-initial-configurat
 --virtual=1920x1080`, or a dummy HDMI plug) and run with `DISPLAY` set. Xvfb works too,
 but renders on the CPU with `--rendering-driver opengl3`. That is how the tests here run.
 
+### In a container
+
+On the world PC the server runs in its own container (`./hbp setup world`, `./hbp up`;
+`deploy/container/Dockerfile.world`, `deploy/container/world.sh`), as account 10010, with
+no capabilities and a read-only root; its tokens, visitors file and household are its own
+volume's. Godot is fetched while the image is built (`get_godot.py --version 4.4.1`, checked
+against the release's SHA-512), and its import cache lives in the volume. How it renders the
+being's eyes (`HBP_RENDER`, set by `./hbp setup world --render` and `--display`):
+
+| Mode | How | Renderer | For |
+|---|---|---|---|
+| `gpu` (default with a GPU) | Xvfb gives Godot an X display; VirtualGL's EGL back end (`vglrun -d egl`, VirtualGL 3.1.5) sends its OpenGL to the NVIDIA GPU through EGL; the NVIDIA Container Toolkit gives the container the GPU with the driver's `graphics` libraries (`deploy/compose.gpu.yaml`). No X server on the GPU, no monitor, nothing privileged | OpenGL (`--rendering-driver opengl3`, the compatibility renderer) | a world PC as a server |
+| `host` (`--display :0`) | the desktop's own X server: its socket is mounted read-only and `DISPLAY` set (allow the world's account once: `xhost +SI:localuser:#10010`) | Vulkan, Forward+: SDFGI, SSIL, every `--quality` | a world PC with a desktop session, where the views should be as good as they get |
+| `cpu` (default without a GPU) | Xvfb and Mesa's llvmpipe | OpenGL in software | tests, a PC without a GPU (as "The life over the network" measured below) |
+| `headless` | `--headless` | none: no views | the world without the being's eyes |
+
+Godot 4.4 has no off-screen GPU path of its own (`--headless` renders nothing), so the
+display comes from Xvfb or the desktop. What was run here, without a GPU:
+`tests/test_containers.py` runs the `cpu` mode, a being joining and seeing through the
+container; and the `gpu` mode's whole path ran too, with Mesa's software EGL device standing
+in for the GPU's: Xvfb, VirtualGL's EGL back end (its faker loaded into Godot), Godot's
+OpenGL 4.5 context through it, a being's 64×64 view rendered and read back. On the world PC
+only the EGL device differs: `./hbp logs world` must say `rendering: gpu` and Godot's
+`Using Device: NVIDIA ...` (the script offers VirtualGL NVIDIA's EGL alone, and warns when
+the container was not given the driver's graphics libraries). If VirtualGL's EGL back end
+does not take Godot's context there, `--display :0` is the way that needs nothing new.
+
 ## Connect the brain
 
 The server speaks the reference world's protocol, so either client works:
@@ -242,7 +269,7 @@ When you let go of V, the world posts what you said (a 16 kHz WAV) to `--asr`, a
 words that come back are said in the world in your name: the being hears
 `Heard(speaker=<you>, text=...)`, the people hear it too, and the being's research record
 holds your words beside its own. Without `--asr` your voice is sound only. The ASR host
-for this is `world/asr_host.py` on the GPU PC (`docs/setup.md`, step 2): Whisper
+for this is `world/asr_host.py` on the GPU PC (`docs/setup-without-containers.md`, step 2): Whisper
 large-v3-turbo from the cache only, answering the home network only, keeping no audio and
 no words, its log durations, timings and confidences only. A muted microphone (digital
 silence) gives no words. Whisper can still invent a short phrase ("Thank you for

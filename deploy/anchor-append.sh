@@ -6,7 +6,7 @@
 #   sudo -u hbp-anchor sh -c 'umask 077; touch ~/anchors.jsonl; mkdir -p ~/.ssh'
 #   sudo chattr +a /home/hbp-anchor/anchors.jsonl     # append-only, even for its owner
 # and the key in ~hbp-anchor/.ssh/authorized_keys as deploy/anchor-authorized_keys.example
-# (made with umask 077 too: sshd refuses a group-writable ~/.ssh; docs/setup.md, step 5).
+# (made with umask 077 too: sshd refuses a group-writable ~/.ssh; docs/setup-without-containers.md, step 5).
 #
 #   append   one anchor line on standard input: checked, then appended under a lock — an
 #            anchor (with "verified": the hash of the record's verified prefix, the closed days
