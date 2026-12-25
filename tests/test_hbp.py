@@ -975,6 +975,14 @@ def test_pairing_the_spark_and_the_gateway_pc(tmp_path, monkeypatch, capsys):
                    "--spark-address", "192.168.1.11", *common)
     cfg = hbp.load(pc / "hbp")
     assert cfg["gpu"]["features_join"] == "brain1.DEVICE" and cfg["gateway"]["from"] == ["192.168.1.11"]
+    # With its card (brain/machines.py): the 32 GB PC runs the senses, the teacher and the
+    # gateway, and leaves the speech recogniser to the 16 GB world PC.
+    code, _ = _run(pc, monkeypatch, "setup", "gpu", "gateway", "--card", "32gb", "--join", "brain1.DEVICE",
+                   "--gateway-join", join, "--spark-address", "192.168.1.11", *common)
+    cfg = hbp.load(pc / "hbp")
+    assert code == 0 and cfg["gpu"]["card"] == "32gb" and cfg["roles"] == ["gpu", "gateway"]
+    assert hbp.role_profiles(cfg) == ["gateway", "features", "teacher"]
+    assert "Qwen/Qwen3.5-27B" in hbp.compose_env(cfg, pc / "hbp")["HBP_TEACHER_ARGS"]
     # ./hbp up there: its folders and key first, then its containers, its one port open.
     _, ran = _run(pc, monkeypatch, "up")
     words = [" ".join(c) for c in ran]

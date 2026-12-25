@@ -1134,25 +1134,50 @@ def machine_memory_gb() -> float:
     return 0.0
 
 
-def check_memory(checklist: Checklist, cfg, batch: int, encode_here: bool = False) -> None:
+def check_memory(checklist: Checklist, cfg, batch: int, encode_here: bool = False,
+                 gate_gb: Optional[float] = None) -> None:
+    """Whether the life's brain fits this machine. Where the GPU shares the machine's memory
+    (a DGX Spark): day and night, by ``brain.hardware.life_plan`` (the living brain, the
+    night's trainer, its activations, both episodic stores, a fork, the gate container at
+    its limit and the headroom the machine keeps). Elsewhere (a card, or the CPU) the
+    training run alone against 90% of it, as before."""
     if cfg is None:
         checklist.add("memory budget", SKIP, "no brain configured (--preset/--checkpoint)")
         return
-    from brain.hardware import training_memory
+    from brain.hardware import eight_bit_available, life_plan, probe, training_memory
 
+    machine = probe()
+    have = machine_memory_gb()
+    if not machine.unified:
+        try:
+            need = training_memory(cfg, batch, encoders_here=encode_here)["total_gb"]
+        except Exception as error:  # noqa: BLE001
+            checklist.add("memory budget", WARN, f"not estimated: {error}"[:200])
+            return
+        state = OK if need <= 0.9 * have else FAIL
+        checklist.add("memory budget", state, f"training at batch {batch}: <= {need:.0f} GB of "
+                      f"{have:.0f} GB here", "" if state == OK else
+                      "Lower --batch-size, or a smaller preset; scripts/vram_probe.py measures it.")
+        return
+    eight, _ = eight_bit_available()
     try:
-        need = training_memory(cfg, batch, encoders_here=encode_here)["total_gb"]
+        plan = life_plan(cfg, eight_bit=eight, gate_gb=gate_gb, snapshots="disk",
+                         machine_gb=have or None)
     except Exception as error:  # noqa: BLE001
         checklist.add("memory budget", WARN, f"not estimated: {error}"[:200],
-                      "Its vocabulary is read from the teacher's tokenizer: run once with "
-                      "network access on the home network's model mirror, or build it.")
+                      "Its vocabulary is read from the teacher's tokenizer: fetch it "
+                      "(./hbp fetch), or name a preset whose teacher is of the Qwen3.5 family.")
         return
-    have = machine_memory_gb()
-    # The life holds the living brain beside the night's trainer: ~2 bytes/param more.
-    state = "ok" if need <= 0.9 * have else FAIL
-    checklist.add("memory budget", state, f"training at batch {batch}: <= {need:.0f} GB of "
-                  f"{have:.0f} GB here", "" if state == OK else
-                  "Lower --batch-size, or a smaller preset; scripts/vram_probe.py measures it.")
+    name, peak = plan["peak"]
+    state = OK if plan["fits"] else FAIL
+    checklist.add("memory budget", state,
+                  f"{plan['trainable'] / 1e9:.2f}B: peak {peak:.0f} GB ({name}) of {plan['machine_gb']:.0f} GB "
+                  f"here, headroom included; {plan['margin_gb']:+.0f} GB to spare"
+                  + ("" if eight else "; NO 8-bit optimizer backend"),
+                  "" if state == OK else
+                  "A smaller preset (spark-donor), the 8-bit optimizer (pip install bitsandbytes), or "
+                  "a smaller gate_memory; scripts/preflight.py --preset NAME prints every phase, and "
+                  "docs/hardware.md has the table.")
 
 
 def check_godot(checklist: Checklist) -> None:
@@ -1301,6 +1326,37 @@ def check_python(checklist: Checklist, psk: bool = True) -> None:
 
 
 # ------------------------------------------------------------------ running
+def plan_config(args):
+    """The brain ``--plan PRESET`` would make, for its memory plan alone: a new life's
+    shape, its teacher's vocabulary, without its donor's or tokenizer's files (the plan
+    counts them by size: ``brain.hardware.sized``). None without ``--plan``."""
+    name = getattr(args, "plan", None)
+    if not name:
+        return None
+    import dataclasses
+
+    from brain.config import Config, apply_overrides, apply_preset
+    from brain.teachers import choose_teacher
+
+    cfg = apply_overrides(apply_preset(Config(), name), args.set)
+    choice = choose_teacher(name, "auto")
+    if choice is not None and cfg.tokenizer == "byte":
+        cfg = dataclasses.replace(cfg, tokenizer=choice.tokenizer())
+    return cfg
+
+
+def _gigabytes(text: Optional[str]) -> Optional[float]:
+    """Docker's ``16g`` (or ``512m``) as GB; None when not given."""
+    if not text:
+        return None
+    text = str(text).strip().lower()
+    scale = {"g": 2 ** 30, "m": 2 ** 20, "k": 2 ** 10}.get(text[-1:], None)
+    try:
+        return float(text[:-1]) * scale / 1e9 if scale else float(text) / 1e9
+    except ValueError:
+        return None
+
+
 def run_checks(args, cfg=None) -> Checklist:
     checklist = Checklist()
     role = args.role
@@ -1337,7 +1393,8 @@ def run_checks(args, cfg=None) -> Checklist:
         _guard(checklist, "night schedule", lambda: check_schedule(checklist))
         _guard(checklist, "disk", lambda: check_disk(checklist, args.checkpoint.parent))
         _guard(checklist, "memory budget", lambda: check_memory(
-            checklist, cfg, args.batch_size, args.encode_on_coordinator))
+            checklist, cfg if cfg is not None else plan_config(args), args.batch_size,
+            args.encode_on_coordinator, gate_gb=_gigabytes(getattr(args, "gate_memory", None))))
         _guard(checklist, "withdrawals", lambda: check_withdrawals(
             checklist, _record_here(getattr(args, "record_root", RECORD_ROOT)), args.checkpoint,
             getattr(args, "visitors_file", None)))
@@ -1372,6 +1429,11 @@ def main(argv=None) -> int:
     parser.add_argument("--preset", default=None)
     parser.add_argument("--set", action="append", metavar="field=value")
     parser.add_argument("--batch-size", type=int, default=4)
+    parser.add_argument("--plan", default=None, metavar="PRESET",
+                        help="the preset whose memory plan to hold this machine to, when no "
+                             "checkpoint gives the brain (./hbp check passes the Spark's)")
+    parser.add_argument("--gate-memory", default=None,
+                        help="the gate container's memory limit (./hbp's gate_memory, 16g)")
     parser.add_argument("--household", type=Path, default=None,
                         help="the household file whose people's models are checked "
                              "(default world/household.json)")
@@ -1413,7 +1475,7 @@ def main(argv=None) -> int:
     modalities.add_argument(parser)
     args = parser.parse_args(argv)
     cfg = None
-    if args.preset or args.checkpoint.exists() or args.set:
+    if args.preset or args.checkpoint.exists() or (args.set and not args.plan):
         try:
             from brain.cli import load_config
 

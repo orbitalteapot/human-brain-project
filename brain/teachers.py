@@ -69,6 +69,14 @@ RECOMMENDED: Dict[str, Optional[TeacherChoice]] = {
                                       "on an enrolled machine with a GPU (~5.5 GB in 4-bit); "
                                       "the Spark holds none of it"),
     # <<< donor
+    # The largest that fits: the 32 GB GPU PC serves the family's 27B dense model in 4-bit
+    # (~19 GB, brain/machines.py) beside the senses. Named in the installed transformers'
+    # Qwen3.5 configuration; to verify on the hub. Its vocabulary is the family's, so a
+    # brain begun with the 9B keeps distilling.
+    "spark-max": TeacherChoice("remote:auto:Qwen/Qwen3.5-27B", "4bit", 0.0,
+                               "on the 32 GB GPU PC (~19 GB in 4-bit); the Spark holds none of it"),
+    "spark-max-chat": TeacherChoice("remote:auto:Qwen/Qwen3.5-27B", "4bit", 0.0,
+                                    "on the 32 GB GPU PC (~19 GB in 4-bit); the Spark holds none of it"),
     "32gb": TeacherChoice("Qwen/Qwen3.5-4B", "4bit", 3.5, "NF4 beside a full card"),
     "24gb": TeacherChoice("Qwen/Qwen3.5-4B", "4bit", 3.5, "NF4 beside a full card"),
     "16gb": TeacherChoice("Qwen/Qwen3.5-2B", "none", 4.5, "bf16; small enough unquantized"),

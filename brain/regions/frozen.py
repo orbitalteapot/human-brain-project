@@ -440,6 +440,10 @@ def stand_in_specs(image_size: int = 28, window_seconds: float = 2.0, width: int
 #: parameters, and the feature width.
 PRETRAINED = {
     "facebook/dinov2-base": {"parameters": 86_600_000, "width": 768},
+    # The larger DINOv2 ViTs (``spark-max``'s vision: brain/machines.py), the same 14-pixel
+    # patches: their published sizes and widths, to verify on first download.
+    "facebook/dinov2-large": {"parameters": 304_400_000, "width": 1024},
+    "facebook/dinov2-giant": {"parameters": 1_136_000_000, "width": 1536},
     "openai/whisper-large-v3-turbo": {"parameters": 635_000_000, "width": 1280},
     SPEAKER_MODEL: {"parameters": 101_100_000, "width": 512},                 # speaker
 }

@@ -7,10 +7,11 @@
 
 Roles: spark (the DGX Spark: the life, its record, its pages, the schedules), world (the
 world PC: the Godot world server, the person-runner, the library), gpu (the GPU PC: feature,
-teacher and ASR hosts), gateway (its computer's read-only web gateway and the house's SearXNG,
-the one part with the internet: the 32 GB GPU PC by default, ./hbp setup gpu gateway --join
-CODE), anchors (the anchors' log on another machine), all (one GPU machine for spark, world,
-gpu and gateway).
+teacher and ASR hosts; --card 32gb runs the teacher and the senses, --card 16gb the speech
+recogniser beside the world: brain/machines.py), gateway (its computer's read-only web
+gateway and the house's SearXNG, the one part with the internet: the 32 GB GPU PC by
+default, ./hbp setup gpu gateway --card 32gb --join CODE), anchors (the anchors' log on
+another machine), all (one GPU machine for spark, world, gpu and gateway).
 
 The rest: down, status, logs, check, offline, enrol, participants, visitors, visit, pair,
 resume, as-life, owner, record, update, backup, restore, build, config, compose. `./hbp
@@ -116,8 +117,10 @@ def defaults() -> dict:
                   "gate_memory": "16g", "gate_cpus": "4"},
         "world": {"kind": "godot", "render": "", "asr": "", "library": "", "people": False, "display": "",
                   "args": ""},
+        # The GPU PC's card ("32gb", "16gb", "12gb": brain/machines.py GPU_PCS, what each serves)
+        # and the GPU hosts it runs ("" = its card's: features, teacher, asr).
         "gpu": {"features_join": "", "teacher_join": "", "teacher_args": "", "asr_args": "", "device": "",
-                "media": ""},
+                "media": "", "card": "", "hosts": "", "preset": ""},
         "anchors": {"key": "", "from": "", "port": 2222},
         # The gateway PC: the Spark's address(es), the only ones it answers (from the join code).
         "gateway": {"from": [], "spark": ""},
@@ -399,8 +402,9 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
         "HBP_ANCHOR_PORT": cfg["anchors"].get("port") or 2222,
         "HBP_FEATURES_JOIN": gpu.get("features_join") or "",
         "HBP_TEACHER_JOIN": gpu.get("teacher_join") or "",
-        "HBP_TEACHER_ARGS": gpu.get("teacher_args") or "",
-        "HBP_ASR_ARGS": gpu.get("asr_args") or "",
+        "HBP_TEACHER_ARGS": gpu.get("teacher_args") or (machines().teacher_args(gpu_card(cfg))
+                                                         if gpu.get("card") else ""),
+        "HBP_ASR_ARGS": gpu.get("asr_args") or (machines().asr_args(gpu_card(cfg)) if gpu.get("card") else ""),
         "HBP_DEVICE": gpu.get("device") or ("cuda" if var == "gpu" else "cpu"),
         "HBP_LIBRARY": world.get("library") or "/nonexistent",
         "HBP_MEDIA": gpu.get("media") or str(DEPLOY / "container" / "empty"),
@@ -422,7 +426,7 @@ def world_args(cfg: dict) -> str:
     world = cfg["world"]
     words = []
     asr = (world.get("asr") or "").strip()
-    if "gpu" in roles_of(cfg) and not asr:                 # the ASR host on this machine, beside the world
+    if "gpu" in roles_of(cfg) and "asr" in gpu_hosts(cfg) and not asr:   # the ASR host here, beside the world
         asr = "http://asr:8300/v1"
     if asr and world.get("kind") != "reference":           # the reference world hears typed words only
         if "://" not in asr:
@@ -807,6 +811,30 @@ def _cdi_module():
     return module
 
 
+MACHINES_SOURCE = REPO / "brain" / "machines.py"
+
+
+def machines():
+    """brain/machines.py: what each of the owner's machines holds (standard library only)."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("hbp_machines", str(MACHINES_SOURCE))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def gpu_card(cfg: dict) -> str:
+    """The GPU PC's plan by its card: what setup was told, else the old single GPU PC's."""
+    return cfg["gpu"].get("card") or "12gb"
+
+
+def gpu_hosts(cfg: dict) -> List[str]:
+    """The GPU hosts this machine runs: features, teacher, asr (its card's, by default)."""
+    given = [h.strip() for h in (cfg["gpu"].get("hosts") or "").split(",") if h.strip()]
+    return given or list(machines().GPU_PCS[gpu_card(cfg)]["hosts"])
+
+
 def life_gpu(cfg: dict) -> str:
     """How the life gets the GPU: "cdi" or "runtime" (NVIDIA's hook); "" without one."""
     if variant(cfg) != "gpu" or "spark" not in roles_of(cfg):
@@ -938,10 +966,12 @@ def role_profiles(cfg: dict) -> List[str]:
         if cfg["world"].get("library"):
             out.append("library")
     if "gpu" in roles:
-        out.append("gpu")
-        if cfg["gpu"].get("features_join"):
+        hosts = gpu_hosts(cfg)
+        if "asr" in hosts:
+            out.append("gpu")
+        if cfg["gpu"].get("features_join") and "features" in hosts:
             out.append("features")
-        if cfg["gpu"].get("teacher_join"):
+        if cfg["gpu"].get("teacher_join") and "teacher" in hosts:
             out.append("teacher")
     if "anchors" in roles:
         out.append("anchors")
@@ -1108,6 +1138,16 @@ def cmd_setup(args) -> int:
             cfg[key] = getattr(args, key)
     every = roles_of(cfg)
     spark, world, gpu, anchors = cfg["spark"], cfg["world"], cfg["gpu"], cfg["anchors"]
+    if "gpu" in every:                  # first: the world's own ASR follows which hosts run here
+        if args.card:
+            gpu["card"] = args.card
+        if args.hosts is not None:
+            unknown = sorted({h.strip() for h in args.hosts.split(",") if h.strip()} - {"features", "teacher", "asr"})
+            if unknown:
+                raise SystemExit(f"--hosts: {', '.join(unknown)} is not a GPU host (features, teacher, asr)")
+            gpu["hosts"] = args.hosts
+        if args.serves:
+            gpu["preset"] = args.serves
     if "spark" in every:
         cfg["owner"]["name"] = args.owner_name or cfg["owner"]["name"] or ask(
             "Your name, as you will tell it to the life", yes=yes, required=True)
@@ -1150,7 +1190,7 @@ def cmd_setup(args) -> int:
             world["display"] = args.display
         if args.asr is not None:
             world["asr"] = args.asr
-        elif "gpu" not in every and not world["asr"]:
+        elif ("gpu" not in every or "asr" not in gpu_hosts(cfg)) and not world["asr"]:
             world["asr"] = ask("The GPU PC's address for visitors' speech (its ASR host; Enter for none yet)",
                                yes=yes)
         if args.library is not None:
@@ -2042,7 +2082,17 @@ def cmd_fetch(args) -> int:
                                 "scripts/fetch_corpora.py", "--root", f"{LIFE_REPO}/corpora", "--all"],
                                check=False).returncode
     if "gpu" in roles:
-        code |= docker.run([*base, "fetch", "run", "python", "scripts/fetch_models.py", "--role", "gpu-pc"],
+        hosts = gpu_hosts(cfg)
+        preset = cfg["gpu"].get("preset") or machines().PRESET_FOR_CARD.get(gpu_card(cfg), "")
+        words = ["--role", "gpu-pc"] if set(hosts) >= {"features", "teacher", "asr"} else \
+            [word for host in hosts for word in ("--role", host)]
+        if "spark" in roles and (cfg["spark"].get("preset") or ""):
+            preset = cfg["spark"]["preset"]
+        if preset:
+            words += ["--preset", preset]
+        if "asr" in hosts and machines().GPU_PCS[gpu_card(cfg)].get("asr"):
+            words += ["--asr", machines().GPU_PCS[gpu_card(cfg)]["asr"]]
+        code |= docker.run([*base, "fetch", "run", "python", "scripts/fetch_models.py", *words],
                            check=False).returncode
     if "world" in roles and cfg["world"].get("kind") != "reference":
         # Nothing is downloaded for the world: the house is drawn as the project draws it. The
@@ -2885,6 +2935,8 @@ def cmd_check(args) -> int:
         report.add(f"image {image}", exists, "built" if exists else "missing: ./hbp build")
     if "spark" in roles:
         check_spark(cfg, home, docker, report)
+    if "gpu" in roles:
+        check_card(cfg, report)
     if gateway_mode(cfg) in ("local", "remote"):
         check_gateway(cfg, home, docker, report)
     elif gateway_mode(cfg) == "relay":
@@ -2903,7 +2955,10 @@ def cmd_check(args) -> int:
     if "spark" in roles and not args.no_system_check:
         live = running(cfg, home, docker, "life")
         print("\nsystem_check.py in the owner's container" + (" (in the life's network)" if live else "") + ":")
-        command = ["python", "/opt/hbp/code/system_check.py", "--role", "spark", "--record-root", "/srv/hbp/research",
+        command = ["python", "/opt/hbp/code/system_check.py", "--role", "spark",
+                   "--plan", cfg["spark"].get("preset") or "spark-donor",
+                   "--modalities", cfg["spark"].get("modalities") or "text,hearing,scene",
+                   "--gate-memory", cfg["spark"].get("gate_memory") or "16g", "--record-root", "/srv/hbp/research",
                    "--record-socket", "/run/hbp-record/record.sock", "--web-socket", "/run/hbp-web/web.sock",
                    "--checkpoint", "/srv/hbp/research/.disk", "--no-color"]
         if live:
@@ -2915,6 +2970,38 @@ def cmd_check(args) -> int:
         code |= docker.run(owner_command(cfg, home, command, live=live, interactive=False, workdir="/opt/hbp/code"),
                            check=False).returncode
     return code
+
+
+def card_memory_gb() -> Optional[float]:
+    """The first GPU's memory as its driver reports it (nvidia-smi on this host), in GB."""
+    smi = shutil.which("nvidia-smi")
+    if not smi:
+        return None
+    try:
+        out = subprocess.run([smi, "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=30).stdout.split()
+        return float(out[0]) * 2 ** 20 / 1e9 if out else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def check_card(cfg: dict, report: "Report") -> None:
+    """Whether the GPU hosts this machine runs fit its card, by brain/machines.py's plan
+    (estimates: the hosts print what they really hold when they load)."""
+    plan = machines()
+    card = gpu_card(cfg)
+    world = "world" in roles_of(cfg)
+    hosts = gpu_hosts(cfg)
+    have = card_memory_gb()
+    fits, need, usable = plan.card_fits(card, hosts, world, memory_gb=have)
+    what = ", ".join(hosts) + (" and the world" if world else "")
+    if have is None:
+        report.add(f"GPU plan ({card})", None, f"{what}: ~{need:.0f} GB estimated; no nvidia-smi here to read the card")
+        return
+    report.add(f"GPU plan ({card})", fits,
+               f"{what}: ~{need:.1f} GB estimated of {usable:.1f} usable ({have:.0f} GB card, "
+               f"{plan.CARD_HEADROOM:.0%} kept free)" + ("" if fits else
+               f"; too much for this card: ./hbp setup gpu --card {plan.card_for(have)}, or fewer --hosts"))
 
 
 SERVICES_BY_PROFILE = {
@@ -2962,7 +3049,8 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--world", default="", help="spark: the world PC's name or address (worldpc, 192.168.1.20)")
     s.add_argument("--anchors", default=None, help="spark: the anchors' machine (name or address[:port])")
     s.add_argument("--address", default="", help="spark: this Spark's name or address for the devices")
-    s.add_argument("--preset", default="", help="spark: the brain's preset (spark-donor)")
+    s.add_argument("--preset", default="", help="spark: the brain's preset (spark-donor; spark-max for the "
+                                               "largest that fits, with a 32 GB and a 16 GB GPU PC: docs/hardware.md)")
     s.add_argument("--modalities", default="", help="spark: text,hearing,scene (add ,vision to see)")
     s.add_argument("--life-args", default=None, help="spark: more options for run_life.py")
     s.add_argument("--self-change-sandbox", action=argparse.BooleanOptionalAction, default=None,
@@ -2985,6 +3073,13 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--library", default=None, help="world: your library folder (films, books, music)")
     s.add_argument("--people", action=argparse.BooleanOptionalAction, default=None, help="world: the person-runner")
     s.add_argument("--world-args", default=None, help="world: more options for the world server")
+    s.add_argument("--card", choices=("32gb", "16gb", "12gb"), default="",
+                   help="gpu: this PC's card, and so what it serves (brain/machines.py): 32gb the teacher (Qwen3.5-27B, "
+                        "4-bit) and the frozen senses; 16gb the speech recogniser (with the world role: ./hbp setup world "
+                        "gpu --card 16gb); 12gb every GPU host, as one GPU PC (the default)")
+    s.add_argument("--hosts", default=None, help="gpu: the GPU hosts here, instead of the card's (features,teacher,asr)")
+    s.add_argument("--serves", default="", help="gpu: the Spark's preset it serves (the senses' encoders and the teacher "
+                                                "follow it; default: its card's)")
     s.add_argument("--join", default="", help="gpu: the join code ./hbp pair gpu-pc printed on the Spark (both hosts); "
                                               "gateway: the one ./hbp pair gateway printed (told apart by itself)")
     s.add_argument("--gateway-join", default="", help="gateway: its join code, beside a gpu --join in one command")
