@@ -376,3 +376,29 @@ def test_a_machine_without_the_life_is_not_told_of_the_life_s_clone(monkeypatch)
     assert note.startswith("NOTE: the images hold commit 0123456789ab") and "life" not in note
     cfg["roles"] = ["spark"]
     assert "and the life's clone" in hbp.images_behind(cfg, docker)
+
+
+def test_status_shows_a_feature_host_that_serves_the_life_as_connected():
+    """Found in the two-machine rehearsal: the GPU PC's feature host served the life's every
+    sense on the feature port, and ./hbp status said "gpu-pc  not connected  nothing yet"."""
+    row = {"name": "gpu-pc", "connected": True, "revoked": False, "feature_host": ["hearing", "speaker", "vision"]}
+    line, = [l for l in hbp.machines_lines([row], {}) if "gpu-pc" in l]
+    assert "connected" in line and "not connected" not in line
+    assert "feature host: serves hearing, speaker, vision" in line
+
+
+
+def test_pairing_in_the_life_s_container_names_the_owner_s_commands(tmp_path, monkeypatch, capsys):
+    """Found in the two-machine rehearsal: ./hbp pair gpu-pc printed "python -m
+    brain.distributed worker --join CODE" and a bare `revoke`, which a containers owner does
+    not run; the GPU PC joins with ./hbp setup gpu --join CODE."""
+    from brain.distributed.cli import main as devices
+
+    monkeypatch.setenv("HBP_CONTAINER", "1")
+    assert devices(["--devices", str(tmp_path / "devices.json"), "pair", "--name", "gpu-pc",
+                    "--address", "spark:47475"]) == 0
+    out = capsys.readouterr().out
+    assert "./hbp setup gpu --join brain1." in out and "./hbp as-life python -m brain.distributed revoke gpu-pc" in out
+    monkeypatch.delenv("HBP_CONTAINER")
+    assert devices(["--devices", str(tmp_path / "devices.json"), "pair", "--name", "phone"]) == 0
+    assert "python -m brain.distributed worker --join brain1." in capsys.readouterr().out

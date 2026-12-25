@@ -40,6 +40,8 @@ host's share.
 from __future__ import annotations
 
 import itertools
+import json
+import os
 import statistics
 import threading
 import time
@@ -386,6 +388,29 @@ class FeaturePool:
             except Exception as error:          # never let the scheduler die silently
                 self._say_once(f"error:{error}", f"!! feature pool: {type(error).__name__}: "
                                                  f"{error}")
+            if time.monotonic() >= getattr(self, "_status_at", 0.0):
+                self._status_at = time.monotonic() + STATUS_EVERY
+                self.write_status()
+
+    def write_status(self) -> Optional[Path]:
+        """Which hosts serve this pool now, beside the device coordinator's status
+        (``features.json`` next to the registry): a feature host connects to the feature
+        port, not to the coordinator, so ``python -m brain.distributed status`` (``./hbp
+        status``) would otherwise call it not connected while it serves every sense."""
+        path = getattr(getattr(self.server, "registry", None), "path", None)
+        if path is None:
+            return None
+        path = Path(path).with_name(FEATURES_STATUS)
+        with self._lock:
+            hosts = {w.name: {"serves": sorted(w.encoders), "ready": bool(w.ready)}
+                     for w in self.workers.values() if not w.gone}
+        try:
+            temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+            temporary.write_text(json.dumps({"time": time.time(), "hosts": hosts}))
+            os.replace(temporary, path)
+        except OSError:
+            return None
+        return path
 
     def _discover(self) -> None:
         with self.server._cond:
@@ -622,6 +647,12 @@ class FeaturePool:
             self._finish(shard, HERE, 0)
         except Exception as error:
             self._fail(shard, f"encoding {shard.path} here failed: {error}")
+
+
+#: The feature pool's status file, beside the device registry (``FeaturePool.write_status``),
+#: and how often it is written while the pool runs (seconds).
+FEATURES_STATUS = "features.json"
+STATUS_EVERY = 10.0
 
 
 def _runs(windows: Sequence[WindowId]) -> List[Tuple[int, List[WindowId]]]:

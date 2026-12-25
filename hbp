@@ -2408,6 +2408,8 @@ def gives(row: dict, roles: Sequence[str]) -> str:
         parts.append(f"{float(ram) / 2**30:.0f} GB")
     for aux in caps.get("aux") or []:
         parts.append(f"aux brain {aux.get('name')}" + (f" ({aux.get('model')})" if aux.get("model") else ""))
+    if row.get("feature_host"):
+        parts.append(f"feature host: serves {', '.join(row['feature_host'])}")
     if row.get("link_mbit"):
         parts.append(f"link {row['link_mbit']} Mb/s")
     if row.get("tasks_per_hour"):

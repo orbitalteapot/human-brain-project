@@ -341,6 +341,23 @@ def test_a_host_without_a_corpus_gives_a_life_its_sight_and_hearing(hosts):
         assert set(served) == set(local)
         for name in local:
             assert torch.allclose(served[name].float(), local[name].float(), atol=1e-3)
+        # ./hbp status: the host serves the life on the feature port, not the coordinator's;
+        # the pool says so beside the registry, and the device status reads it.
+        import json as _json
+
+        from brain.distributed.cli import main as devices
+
+        written = life.write_status()
+        assert written == hosts.registry.path.with_name("features.json")
+        assert _json.loads(written.read_text())["hosts"]["bare"]["serves"] == ["hearing", "vision"]
+        import contextlib
+        import io
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert devices(["--devices", str(hosts.registry.path), "status", "--json"]) == 0
+        row, = [r for r in _json.loads(out.getvalue()) if r["name"] == "bare"]
+        assert row["connected"] and row["feature_host"] == ["hearing", "vision"]
     finally:
         life.stop()
     # A training run's pool (corpus windows) is still refused by such a host, as before:
