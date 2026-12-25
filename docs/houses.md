@@ -116,7 +116,7 @@ each new day.
 | sun colour | 4300 .. 6800 K | 5800 K | also the daylight bounced indoors |
 | lamp colour | 2300 .. 4300 K | 2900 K | |
 | indoor intensity | ×0.7 .. ×1.3 | ×1 | the daylight fill and the lamps |
-| a lamp lit at the day's start | 50 % | off | each lamp |
+| a lamp lit at the day's start | 50 % | off | each lamp among the things (the bedside lamp); the rooms' ceiling lamps start off and are the people's |
 | an inner door open | 60 % | shut | the front door never (`doors.never`) |
 | curtains | 25 .. 100 % open | no curtains | never fully shut |
 | materials swapped | 85 % per surface | as drawn | floors per room, walls, exterior, fabric, wood |
