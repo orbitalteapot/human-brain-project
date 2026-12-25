@@ -477,8 +477,9 @@ def _tokenizer(raw: bytes, digest: str):
 
 
 def split_pieces(text: str, size: int = _PIECE_CHARS) -> List[str]:
-    """``scripts/build_vocabulary.py``'s cut: after a line break that is followed by
-    visible text, so no pre-tokenizer word (or run of blank lines) is split."""
+    """A block cut into pieces for one parallel batch encode, here and in
+    ``scripts/build_vocabulary.py``: after a line break that is followed by visible
+    text, so no pre-tokenizer word (or run of blank lines) is split."""
     pieces = []
     start = 0
     while len(text) - start > size:
