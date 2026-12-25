@@ -37,8 +37,10 @@ TOL = 1e-5
 
 @pytest.fixture
 def deep(tiny):
-    """Two workspace layers, no dropout: outputs comparable in training mode too."""
-    cfg = dataclasses.replace(tiny, transformer_layers=2, dropout=0.0)
+    """Two workspace layers, no dropout: outputs comparable in training mode too. Plain
+    AdamW's moments, wherever bitsandbytes is installed too: these tests check how they are
+    extended, and an 8-bit state is restarted instead (brain/growth/ops.py)."""
+    cfg = dataclasses.replace(tiny, transformer_layers=2, dropout=0.0, use_8bit_optimizer=False)
     torch.manual_seed(0)
     return LifespanTrainer(Brain(cfg), cfg, torch.device("cpu"), total_steps=200,
                            curriculum=Curriculum(cfg))
