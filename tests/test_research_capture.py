@@ -586,6 +586,42 @@ def test_a_night_writes_its_phases_and_its_report_with_provenance(tmp_path, monk
     assert final["phases"][0]["phase"] == "relive"
 
 
+def test_what_a_night_cut_short_or_left_behind_is_said_in_the_record(tmp_path, monkeypatch):
+    """docs/night.md, "Ending on time": a phase whose time cut its work short says so in its
+    night row, and the report row says which phases were cut short and which was left
+    behind; a night with a phase left behind is not taken, whatever it says it kept."""
+    import torch
+
+    from brain.agency.night import NightReport
+
+    living = _living(tmp_path, monkeypatch)
+    living.run(ticks=8)
+    phases = living._phases()
+    improve = living._recorded_phase("improve", lambda minutes: {
+        "summary": "aimed at calibration", "kept": False,
+        "cut_short": "its survey was cut short by its deadline: 3-4 of 24 items per family scored"})
+    report = NightReport(window="01:00-05:00", began="01:00", ended="04:53")
+    report.phases.append({"phase": "relive", **phases["relive"](1.0)})
+    report.phases.append({"phase": "improve", **improve(0.5)})
+    report.phases.append({"phase": "tune", "summary": "left behind", "kept": False,
+                          "cut_short": "still running when the night had to end; left behind"})
+    report.abandoned, report.changed = "tune", True
+    with torch.no_grad():                                  # what the night's brain became
+        next(p for p in living.trainer.model.parameters() if p.is_floating_point()).add_(1.0)
+    before = {k: v.clone() for k, v in living.model.state_dict().items()}
+    living._woke(report)
+    assert living.trainer is None
+    assert all(torch.equal(v, before[k]) for k, v in living.model.state_dict().items())
+    living.close()
+    night = [row["data"] for row in rows(tmp_path / "research", kinds=["night"])]
+    assert [n["phase"] for n in night] == ["begin", "relive", "improve", "report"]
+    assert night[2]["cut_short"].startswith("its survey was cut short") and "cut_short" not in night[1]
+    final = night[-1]
+    assert final["cut_short"] == ["improve", "tune"] and final["abandoned"] == "tune"
+    assert final["saved"] is False
+    assert [p.get("cut_short", "")[:13] for p in final["phases"]] == ["", "its survey wa", "still running"]
+
+
 def test_night_transitions_and_resting_ticks(tmp_path, monkeypatch):
     living = _living(tmp_path, monkeypatch)
     living.run(ticks=2)
