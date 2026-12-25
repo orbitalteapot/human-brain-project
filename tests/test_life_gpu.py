@@ -527,3 +527,13 @@ def test_check_says_how_the_life_has_its_gpu(tmp_path, monkeypatch):
                         {"HostConfig": {}})
     assert state == "skip" and "gate container" in detail and "not CDI: off" in detail
     assert row({**_cfg("spark"), "variant": "cpu"}, {"HostConfig": {}}) is None
+
+
+@pytest.mark.skipif(shutil.which("systemd-analyze") is None, reason="systemd-analyze is not here")
+def test_the_boot_unit_writes_the_spec_before_docker_and_passes_systemd_analyze():
+    unit = (CONTAINER / "hbp-cdi.service").read_text()
+    assert "Before=docker.service" in unit and "WantedBy=multi-user.target" in unit and "Type=oneshot" in unit
+    assert "ExecStart=/usr/bin/python3 -I /usr/local/lib/hbp/cdi.py write --out /etc/cdi/hbp-life.json" in unit
+    done = subprocess.run(["systemd-analyze", "verify", "--man=no", str(CONTAINER / "hbp-cdi.service")],
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr

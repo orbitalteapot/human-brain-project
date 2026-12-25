@@ -11,6 +11,7 @@ After=systemd-modules-load.service nvidia-persistenced.service
 
 [Service]
 Type=oneshot
+Environment=PYTHONUNBUFFERED=1
 ExecStart=/usr/bin/python3 -I /usr/local/lib/hbp/cdi.py write --out /etc/cdi/hbp-life.json --nvidia /etc/cdi/nvidia.yaml
 TimeoutStartSec=300
 
