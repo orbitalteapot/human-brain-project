@@ -167,13 +167,15 @@ def test_rotary_is_a_separate_decision_from_the_block():
 
 # --------------------------------------------------------------- the machine
 def test_the_silent_optimizer_fallback_costs_what_it_claims():
-    """The presets are sized for the 8-bit path. The fallback is nearly twice as
-    expensive and says nothing, which is how a configuration that fits on paper
-    overflows in practice."""
+    """The presets are sized for the 8-bit path. The fallback keeps AdamW's moments in
+    the weights' dtype (bf16 here: measured in tests/test_sizing.py), a quarter more
+    state, and says nothing, which is how a configuration that fits on paper overflows
+    in practice."""
     eight = optimizer_state_bytes(True, "bf16")
     fallback = optimizer_state_bytes(False, "bf16")
-    assert eight == pytest.approx(6.0 + 2.0 * EMA_FRACTION)
-    assert fallback > eight * 1.5
+    assert eight == pytest.approx(6.0 + 2 * 4 / 256 + 2.0 * EMA_FRACTION)
+    assert fallback == pytest.approx(eight + 4.0 - (2.0 + 2 * 4 / 256))
+    assert fallback > eight * 1.2
     assert optimizer_state_bytes(True, "fp32") > eight
 
 

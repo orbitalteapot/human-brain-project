@@ -33,6 +33,20 @@ step and not the ten-thousandth is a configuration that does not fit:
     python scripts/vram_probe.py --target-params 1.2e9
     python scripts/vram_probe.py --preset spark \\
         --set tokenizer=hf:Qwen/Qwen2.5-7B-Instruct --set teacher=Qwen/Qwen2.5-7B-Instruct
+    python scripts/vram_probe.py --activations --preset spark-max   # any machine, ~1.4 GB
+
+``--activations`` measures, on any device and the CPU included, what one training step
+of a preset's brain holds in activations: every depth, token count, head count and head
+size as the preset has them (the donor's shape from ``brain.hardware.DONOR_SHAPES`` when
+its files are not here), only the residual, feed-forward and memory widths scaled down, so
+that each tensor is linear in the width; a media step after a warm-up step, the peak of
+tensor bytes alive (``brain.hardware.TensorPeak``) less the step's gradients and the
+optimizer's update. Four points at widths 32 and 64, two and four windows, with an 8,192-
+token vocabulary give the per-window and the fixed part; two at widths 128 and 256 with the
+preset's own vocabulary give the vocabulary's term (or ``--vocabulary-term`` takes it from
+a brain with the same lexicon). Each point runs in a process of its own. It prints the fit
+``brain.hardware.ACTIVATION_FITS`` holds and what it extrapolates to at the preset's width;
+it is how those figures were made.
 
 Borrowed senses (``senses=pretrained``, every preset from 16 GB up): the frozen encoders
 run on the feature hosts, so the coordinator is measured holding what it holds in such
@@ -51,9 +65,94 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
-import torch
-
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+
+def _orchestrate_activations(argv: Sequence[str]) -> int:
+    """``--activations`` without ``--point``: each point measured in a process of its own,
+    one after another, and this process never imports torch, so the measurement holds no
+    more than one small brain's memory at a time (~1.4 GB at the small vocabulary; the two
+    points at the full vocabulary, widths 128 and 256, take ~3 GB)."""
+    import os
+    import subprocess
+
+    def option(name: str, default: str) -> str:
+        return argv[argv.index(name) + 1] if name in argv else default
+
+    ours = ("--widths", "--lengths", "--small-vocabulary", "--full-widths", "--vocabulary-term")
+    widths = [int(w) for w in option("--widths", "32,64").split(",")]
+    lengths = [int(n) for n in option("--lengths", "2,4").split(",")]
+    small = int(option("--small-vocabulary", "8192"))
+    term = option("--vocabulary-term", "")
+    full_widths = [] if term else [int(w) for w in option("--full-widths", "128,256").split(",")]
+    passed = [word for i, word in enumerate(argv)
+              if not (word in ours or (i and argv[i - 1] in ours))]
+    env = {**os.environ, **LEAN_MALLOC}
+    points = {}
+    plan = [(small, d, w) for d in widths for w in lengths] + [(0, d, lengths[0]) for d in full_widths]
+    print(f"measured at widths {widths} x {lengths} windows with {small:,} tokens"
+          + (f", and at widths {full_widths} with the full vocabulary" if full_widths else
+             f", the vocabulary's term given ({term})") + "; a process for each point", flush=True)
+    for vocab, width, length in plan:
+        done = subprocess.run([sys.executable, __file__, *passed, "--point",
+                               f"{vocab},{width},{length}"], capture_output=True, text=True, env=env)
+        line = next((l for l in done.stdout.splitlines() if l.startswith("POINT ")), None)
+        if line is None:
+            print(f"the point {vocab},{width},{length} was not measured:\n{done.stderr[-2000:]}")
+            return 1
+        got = json.loads(line[6:])
+        points[tuple(got["point"])] = got["activations"]
+        print(f"  vocabulary {got['point'][0]:>7,} width {width:>4} x {length:>2} windows: "
+              f"{got['activations'] / 1e6:8.1f} MB (peak {got['peak'] / 1e6:.1f}, "
+              f"gradients {got['gradients'] / 1e6:.1f})", flush=True)
+    given = tuple(float(x) for x in term.split(",")) if term else None
+    fit = fit_from_points(points, small, vocabulary_term=given)
+    record = {**fit, "points": {",".join(map(str, k)): round(x) for k, x in points.items()}}
+    print("fit: " + " ".join(f"{k}={fit[k]:.5g}" for k in ("a0", "a1", "b0", "b1", "c0", "c1")))
+    print("FIT " + json.dumps(record), flush=True)
+    done = subprocess.run([sys.executable, __file__, *passed, "--estimate", json.dumps(fit)],
+                          capture_output=True, text=True, env=env)
+    print(done.stdout.strip() or done.stderr[-2000:])
+    return 0
+
+
+def fit_from_points(P: dict, small: int, vocabulary_term=None) -> dict:
+    """``bytes = a0 + a1*D + V*(c0 + c1*D) + w*(b0 + b1*D)`` from ``P[(V, D, w)]``: at the
+    small vocabulary two widths and two lengths give the per-window part ``b`` and the
+    fixed part there; at the full vocabulary ``V`` two wider points (the shortest length)
+    give the vocabulary's own term ``c`` (its logits and its rows' gradients, ~6 bytes a
+    token per unit of width), unless ``vocabulary_term`` gives ``(c0, c1)`` measured on
+    another brain with the same lexicon. Every tensor of a step is linear in the width (the
+    heads kept) and in the windows (truncated BPTT holds each one's)."""
+    low = sorted((d, w) for v, d, w in P if v == small)
+    (d1, d2), (w1, w2) = sorted({d for d, _ in low})[:2], sorted({w for _, w in low})[:2]
+    s1 = (P[(small, d1, w2)] - P[(small, d1, w1)]) / (w2 - w1)
+    s2 = (P[(small, d2, w2)] - P[(small, d2, w1)]) / (w2 - w1)
+    b1 = (s2 - s1) / (d2 - d1)
+    b0 = s1 - b1 * d1
+    f1 = ((P[(small, d2, w1)] - w1 * s2) - (P[(small, d1, w1)] - w1 * s1)) / (d2 - d1)
+    f0 = P[(small, d1, w1)] - w1 * s1 - f1 * d1
+    if vocabulary_term is not None:
+        c0, c1 = vocabulary_term
+    else:
+        wide = sorted((v, d, w) for v, d, w in P if v != small)
+        (V, D1, W), (_, D2, _) = wide[0], wide[1]
+        g = {d: (P[(V, d, W)] - W * (b0 + b1 * d) - (f0 + f1 * d)) / (V - small) for d in (D1, D2)}
+        c1 = (g[D2] - g[D1]) / (D2 - D1)
+        c0 = g[D1] - c1 * D1
+    return {"a0": f0 - small * c0, "a1": f1 - small * c1, "b0": b0, "b1": b1, "c0": c0, "c1": c1,
+            "e0": 0.0}
+
+
+#: glibc gives freed memory back at once, so a point holds what it uses and no more.
+LEAN_MALLOC = {"MALLOC_MMAP_THRESHOLD_": "131072", "MALLOC_TRIM_THRESHOLD_": "131072",
+               "MALLOC_ARENA_MAX": "2"}
+
+if __name__ == "__main__" and "--activations" in sys.argv[1:] \
+        and not {"--point", "--estimate"} & set(sys.argv[1:]):
+    sys.exit(_orchestrate_activations(sys.argv[1:]))
+
+import torch  # noqa: E402
 
 from brain import Brain, Config  # noqa: E402
 from brain.cli import load_config  # noqa: E402
@@ -507,7 +606,145 @@ def search(
     return best
 
 
+# ------------------------------------------------------- activations on any device
+def scaled_config(cfg: Config, width: int) -> Config:
+    """``cfg`` at residual width ``width``: the memory width and the donor's feed-forward
+    scaled with it, every head count, head size, depth and token count kept."""
+    from brain.regions import donor
+
+    factor = width / float(cfg.model_dim)
+    changes = {"model_dim": width,
+               "memory_dim": max(64, int(round(cfg.memory_dim * factor / 64)) * 64)}
+    if (cfg.donor_shape or "").strip():
+        arch = json.loads(cfg.donor_shape)
+        shape = arch["shape"]
+        shape["hidden"] = width
+        shape["intermediate"] = max(64, int(round(shape["intermediate"] * factor / 64)) * 64)
+        for key in ("workspace", "reading", "name"):
+            arch.pop(key, None)
+        small = dataclasses.replace(cfg, donor_shape="", **changes)
+        small.donor_shape = donor.record(small, arch)
+        return small
+    return dataclasses.replace(cfg, **changes)
+
+
+def step_activations(cfg: Config, rows: int, sequence: int, device: torch.device) -> dict:
+    """One measured media step's activation bytes (after a warm-up step), and the
+    step's peak, forward peak and gradients, as ``TensorPeak`` counts them: the peak less
+    the step's own gradients (training state, counted apart)."""
+    from brain.hardware import TensorPeak
+
+    torch.manual_seed(0)
+    vocab, pad = vocabulary(cfg)
+    trainer = build_trainer(cfg, device)
+    if cfg.senses == "pretrained" and trainer.sense_features is None:
+        trainer.sense_features = _GivenFeatures()        # the batch carries them
+    # The update is not what is measured (fused on a GPU, and its moments are training
+    # state): it is not taken at all, so no moment is ever allocated and the measurement
+    # stays small. Every step's forward and backward are as in training.
+    trainer.optimizer.step = lambda *args, **kwargs: None
+    generator = torch.Generator().manual_seed(0)
+    batch = media_batch(cfg, rows, sequence, vocab, pad, generator)
+    trainer.media_step(batch)
+    meter = TensorPeak()
+    with meter:
+        trainer.media_step(batch)
+    grads = {}
+    for param in list(trainer.model.parameters()) + list(trainer.narrative.parameters()):
+        if param.grad is not None:
+            storage = param.grad.untyped_storage()
+            grads[storage.data_ptr()] = storage.nbytes()
+    gradient_bytes = sum(grads.values())
+    out = {"activations": max(meter.forward, meter.peak - gradient_bytes), "peak": meter.peak,
+           "forward": meter.forward, "gradients": gradient_bytes}
+    trainer = batch = None
+    release(device)
+    return out
+
+
+class _GivenFeatures:
+    """A feature source for batches that carry their features already (a measurement)."""
+
+
+def with_vocabulary(cfg: Config, size: int, folder: Path) -> Config:
+    """``cfg`` speaking a vocabulary of ``size`` tokens (a ``sub:`` cut of that size, counted
+    by ``brain.hardware.sized``): the measurements' smaller vocabularies."""
+    path = folder / f"vocabulary-{size}.json"
+    if not path.exists():
+        path.write_text(json.dumps({"kept": list(range(size)), "teacher": "measured"}))
+    return dataclasses.replace(cfg, tokenizer=f"sub:{path}")
+
+
+def measure_point(cfg: Config, vocab: int, width: int, length: int, device: torch.device,
+                  folder: Path) -> dict:
+    """One point: ``cfg`` at ``width`` speaking ``vocab`` tokens, one row of ``length``."""
+    from brain.hardware import sized
+
+    with sized(with_vocabulary(cfg, vocab, folder)) as (counted, _):
+        return step_activations(scaled_config(counted, width), 1, length, device)
+
+
+def activation_config(args) -> Config:
+    from brain.config import apply_overrides, apply_preset
+    from brain.teachers import choose_teacher
+
+    cfg = apply_overrides(apply_preset(Config(), args.preset), args.set) if args.preset \
+        else apply_overrides(Config(), args.set)
+    choice = choose_teacher(args.preset, "auto") if args.preset else None
+    if choice is not None and cfg.tokenizer == "byte":
+        cfg = dataclasses.replace(cfg, tokenizer=choice.tokenizer())
+    return cfg
+
+
+def main_activations(args) -> None:
+    """``--point V,D,W``: one point, printed as JSON (``_orchestrate_activations`` runs
+    them); ``--estimate FIT``: what a fit extrapolates to at the preset's width."""
+    import tempfile
+
+    from brain.hardware import activation_bytes, sized
+
+    cfg = activation_config(args)
+    device = torch.device(args.device)
+    if args.point:
+        vocab, width, length = (int(x) for x in args.point.split(","))
+        with sized(cfg) as (full, _), tempfile.TemporaryDirectory(prefix="activations-") as folder:
+            if not vocab:                            # the preset's own vocabulary
+                vocab = vocabulary(full)[0]
+                got = step_activations(scaled_config(full, width), 1, length, device)
+            else:
+                got = measure_point(full, vocab, width, length, device, Path(folder))
+        print("POINT " + json.dumps({"point": [vocab, width, length], **got}))
+        return
+    fit = json.loads(args.estimate)
+    with sized(cfg) as (full, notes):
+        D, V, windows = full.model_dim, vocabulary(full)[0], 4 * full.sequence_length
+        per_window = fit["b0"] + fit["b1"] * D + V * fit["e0"]
+        estimate = (fit["a0"] + fit["a1"] * D + V * (fit["c0"] + fit["c1"] * D)
+                    + windows * per_window)
+        for note in notes:
+            print(f"({note})")
+        print(f"{args.preset or 'config'} at width {D} and {V:,} tokens: {per_window / 1e6:.0f} MB "
+              f"a window, {estimate / 1e9:.1f} GB at 4 x {full.sequence_length} windows (the "
+              f"planner holds {activation_bytes(full, windows) / 1e9:.1f})")
+
+
 def main() -> None:
+    if "--activations" in sys.argv[1:]:
+        parser = argparse.ArgumentParser(description="Measure a preset's activations at small widths.")
+        parser.add_argument("--activations", action="store_true")
+        parser.add_argument("--preset", choices=sorted(PRESETS))
+        parser.add_argument("--set", action="append", metavar="field=value")
+        parser.add_argument("--widths", default="32,64")
+        parser.add_argument("--lengths", default="2,4")
+        parser.add_argument("--small-vocabulary", default="8192")
+        parser.add_argument("--full-widths", default="128,256")
+        parser.add_argument("--vocabulary-term", default="",
+                            help="c0,c1 of another brain with the same lexicon, instead of "
+                                 "measuring at the full vocabulary")
+        parser.add_argument("--device", default="cpu")
+        parser.add_argument("--point", default=None, help=argparse.SUPPRESS)
+        parser.add_argument("--estimate", default=None, help=argparse.SUPPRESS)
+        return main_activations(parser.parse_args())
     parser = argparse.ArgumentParser(
         description="Measure the largest configuration that fits, and fill the card."
     )

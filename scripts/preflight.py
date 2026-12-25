@@ -104,15 +104,19 @@ def check_gpu(report: Report, device: str) -> float:
             "the memory on model size and sequence length rather than on more steps.",
         )
 
+    from brain.hardware import optimizer_state_bytes
+
     ok_8bit, backend = eight_bit_available()
+    eight, plain = optimizer_state_bytes(True), optimizer_state_bytes(False)
     if ok_8bit:
-        report.add(OK, "8-bit optimizer", f"{backend} — state at 7.4 bytes/param")
+        report.add(OK, "8-bit optimizer", f"{backend} — state at {eight:.2f} bytes/param")
     else:
         report.add(
-            WARN, "8-bit optimizer", "no backend loads; fp32 moments will be used",
-            "That is 13.4 bytes/param instead of 7.4, and the presets are sized for "
-            "the smaller figure. On aarch64 try `pip install torchao`; otherwise drop "
-            "to the next preset down.",
+            WARN, "8-bit optimizer", "no backend loads; AdamW's moments in bf16 will be used",
+            f"That is {plain:.1f} bytes/param instead of {eight:.2f}, and the presets are sized "
+            "for the smaller figure. `pip install bitsandbytes` (0.49 and later publish aarch64 "
+            "wheels with GB10 kernels), else `pip install torchao`; the memory plan below "
+            "says whether the preset still fits without it.",
         )
 
     if torch.cuda.is_bf16_supported():
@@ -140,6 +144,11 @@ def check_preset(report: Report, memory: float, preset: str | None, cfg=None) ->
                        f" — size not estimated ({str(error)[:100]})")
     if memory <= 0:
         return
+    from brain.hardware import probe as probe_machine
+
+    if probe_machine().unified or (preset or "").startswith("spark"):
+        # A big unified machine is sized by the life's plan (check_plan), not by a card's.
+        return
     suggested = (
         "32gb" if memory >= 30 else "24gb" if memory >= 22 else
         "16gb" if memory >= 14 else "12gb" if memory >= 11 else
@@ -162,6 +171,42 @@ def check_preset(report: Report, memory: float, preset: str | None, cfg=None) ->
                        f"Add --preset {suggested} to size the brain for this card.")
 
 
+def check_plan(report: Report, cfg, preset: Optional[str], gate: Optional[float] = None) -> None:
+    """The life's memory, day and night, on the machine it is planned for
+    (``brain.hardware.life_plan``): on a unified-memory machine against this machine's
+    memory, elsewhere against the Spark the ``spark`` presets are for. Said with the 8-bit
+    optimizer this machine has, and without it."""
+    if cfg is None or not (preset or "").startswith("spark"):
+        return
+    from brain.hardware import describe_plan, eight_bit_available, life_plan
+    from brain.hardware import probe as probe_machine
+
+    machine = probe_machine()
+    here = machine.unified and machine.is_gpu
+    target = machine.total_gb * 2 ** 30 / 1e9 if here else None
+    where = "this machine" if here else "a DGX Spark (128 GB)"
+    ok_8bit, _ = eight_bit_available()
+    try:
+        plan = life_plan(cfg, eight_bit=ok_8bit or not here, machine_gb=target, gate_gb=gate)
+        bare = life_plan(cfg, eight_bit=False, machine_gb=target, gate_gb=gate)
+    except Exception as error:  # noqa: BLE001 — preflight reports, it does not crash
+        report.add(WARN, "memory plan", f"not computed: {type(error).__name__}: {error}"[:160])
+        return
+    name, peak = plan["peak"]
+    print("\n".join(["", f"The life's memory on {where} ({preset}):",
+                     *("  " + line for line in describe_plan(plan))]))
+    report.add(OK if plan["fits"] else FAIL, "memory plan",
+               f"{preset} on {where}: peak {peak:.0f} of {plan['machine_gb']:.0f} GB ({name}), "
+               f"{plan['margin_gb']:+.0f} GB beyond the headroom",
+               "" if plan["fits"] else "A smaller preset: spark-donor; docs/hardware.md has the table.")
+    bare_name, bare_peak = bare["peak"]
+    report.add(OK if bare["fits"] else WARN, "without 8-bit",
+               f"with AdamW's bf16 moments: peak {bare_peak:.0f} GB ({bare_name}), "
+               f"{bare['margin_gb']:+.0f} GB" + ("" if bare["fits"] else ": does not fit"),
+               "" if bare["fits"] else "Keep the 8-bit optimizer (bitsandbytes, else torchao) for "
+               f"{preset}, or run spark-donor without it.")
+
+
 def configured(preset: Optional[str], overrides):
     """The Config a run with this ``--preset`` and ``--set`` would train.
 
@@ -173,6 +218,22 @@ def configured(preset: Optional[str], overrides):
 
     cfg = apply_preset(Config(), preset) if preset in PRESETS else Config()
     return apply_overrides(cfg, overrides)
+
+
+def planned(preset: Optional[str], overrides):
+    """The brain a new life with this preset makes, for its memory plan: its teacher's
+    vocabulary as the life takes it (``load_config`` with the preset's teacher), without
+    reading the donor's or the tokenizer's files (the plan counts them by size)."""
+    import dataclasses
+
+    from brain.teachers import choose_teacher
+
+    cfg = configured(preset, overrides)
+    choice = choose_teacher(preset, "auto") if preset else None
+    if choice is not None and cfg.tokenizer == "byte" and "tokenizer" not in \
+            {item.partition("=")[0].strip() for item in overrides or []}:
+        cfg = dataclasses.replace(cfg, tokenizer=choice.tokenizer())
+    return cfg
 
 
 def module_version(name: str) -> Optional[str]:
@@ -554,6 +615,7 @@ def main() -> None:
     report = Report()
     memory = check_gpu(report, args.device)
     check_preset(report, memory, args.preset, configured(args.preset, args.set))
+    check_plan(report, planned(args.preset, args.set), args.preset)
     check_teacher(report, configured(args.preset, args.set))
     from brain.config import PRESETS
 

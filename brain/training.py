@@ -263,10 +263,10 @@ class LifespanTrainer:
                     "without --split here.")
             regions.attach(initial_regions, total_steps, steps=0)
         # Say what the state actually costs. build_optimizer falls back silently from
-        # bitsandbytes to torchao to plain AdamW, and plain AdamW keeps fp32 moments —
-        # 13.4 bytes per parameter against 7.4. The presets are sized for the 8-bit
-        # path, so on a machine where no 8-bit backend loads (aarch64 often has no
-        # bitsandbytes wheel) a configuration that fits on paper overflows in practice.
+        # bitsandbytes to torchao to plain AdamW, and plain AdamW keeps its moments in the
+        # weights' dtype — 9.4 bytes per parameter on bf16 weights against 7.45. The
+        # presets are sized for the 8-bit path, so on a machine where no 8-bit backend
+        # loads a configuration that fits on paper can overflow in practice.
         # Reporting it is the difference between a puzzling OOM and an obvious one.
         count = sum(p.numel() for p in trainable)
         eight_bit = "8bit" in optimizer_name.lower()
@@ -279,8 +279,10 @@ class LifespanTrainer:
             f"Training state: {bytes_each:.1f} bytes/param -> "
             f"{count*bytes_each/2**30:.1f} GiB"
             + ("" if eight_bit else
-               "  !! no 8-bit optimizer backend loaded; the presets are sized for 7.4 "
-               "bytes/param, so expect ~80% more state than the preset note claims")
+               f"  !! no 8-bit optimizer backend loaded; the presets are sized for "
+               f"{optimizer_state_bytes(True, cfg.param_dtype):.1f} bytes/param, so expect "
+               f"~{bytes_each / optimizer_state_bytes(True, cfg.param_dtype) - 1:.0%} more state "
+               f"than the preset note claims")
         )
 
         self.steps = 0
