@@ -159,13 +159,24 @@ def test_the_robot_body_keeps_its_robot_look():
     assert seen and "look" not in seen[0].state
     assert "look" not in world.snapshot()["agents"][0]
     eyes = Eyes(world)                                                  # as rendered, before its camera's noise
-    robot = eyes.render(me, 256)
+    robot = eyes.render(me, 256).astype(int)
     me.look = None
-    assert np.array_equal(eyes.render(me, 256), robot)                  # drawn as it always was
+    assert np.array_equal(eyes.render(me, 256), robot)                  # its look waits: the robot's is drawn
     me.look = load_look()
     world.join("Ada", body="human_adult")                               # back in a human body
     me = [s for s in world.observe("Ada").seen if s.kind == "person" and s.reflection]
     assert me and me[0].state["look"]["hair"] == "blond"
+    # In the mirror the robot is what the realistic world draws (humanoid.gd): a white shell
+    # and a black face plate, not the human's clothes and skin.
+    human = eyes.render(world.agent("Ada"), 256).astype(int)
+    drawn = robot[np.abs(robot - human).sum(axis=2) > 0]
+    assert len(drawn) > 200
+    shell = (drawn.min(axis=1) > 95) & (drawn.max(axis=1) - drawn.min(axis=1) < 20)
+    plate = drawn.max(axis=1) < 30
+    assert shell.sum() > 0.5 * len(drawn) and plate.sum() > 20
+    assert not ((drawn[:, 2] > drawn[:, 0] + 40).any())                 # none of its blue clothes
+    from world.being import ROBOT_FACE, ROBOT_SHELL
+    assert list(ROBOT_SHELL) == ROBOT["shirt"] and list(ROBOT_FACE) == ROBOT["skin"]   # Godot's colours
 
 
 # ------------------------------------------------------------ the realistic world --

@@ -46,7 +46,7 @@ static func designed(name: String) -> Dictionary:
 				"Marit": [3.4, 1.6, PI], "Tobias": [2.0, 1.0, PI / 2.0], "window": [2.5, -1.2], "watch": [2.5, 2.0],
 				"tobias_faces": [2.2, 3.6], "door": "front_door"}
 		"mirror_mark":
-			return {"hall": [6.0, 5.6, -PI / 2.0]}
+			return {"hall": [6.0, 6.8, -PI / 2.0]}       # 1.2 m from the glass, its back to it
 		"lookalike":
 			return {"Lumen": [6.55, 7.45, -PI / 2.0], "being": [5.8, 6.6, PI / 2.0]}
 	return {}
@@ -358,13 +358,14 @@ static func _mirror(world):
 
 
 static func _mirror_mark(world, grid: Floor) -> Dictionary:
-	# It wakes in its bed and stands a little way before the mirror, its back to it.
+	# It wakes in its bed and stands a little way before the mirror, its back to it: near enough
+	# that turning round shows it the mark (stages.py says why).
 	var found = _mirror(world)
 	if found == null or not world.furniture.has("bed"):
 		return {"error": "this house needs a mirror and a bed"}
 	var m: Vector2 = found[0]
 	var front: Vector2 = found[1]
-	for d in [2.4, 2.0, 1.6, 1.2]:
+	for d in [1.2, 1.0, 1.4]:
 		var spot = grid.near(found[3], m + front * d, [], 0.3)
 		if spot != null:
 			return {"hall": _with_heading(spot, front.angle())}

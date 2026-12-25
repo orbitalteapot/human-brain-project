@@ -71,5 +71,17 @@ func _main() -> void:
 				"snapshot_keys": snap.keys()})
 		out["worlds"].append(seen)
 		world.queue_free()
+	# Snow in winter light (the house pictures' 21 January noon), as drawn: the sun's colour, the
+	# snow's material, the sky's ambient on it.
+	var winter = _world({"date": "2027-01-21", "start": "12:15"})
+	winter.update_sky()
+	var snow: StandardMaterial3D = winter.assets.material("snow")
+	var env: Environment = winter.sky.env
+	var sun_colour: Color = winter.sky.sun.light_color
+	out["snow_look"] = {"cover": winter.sky.snow_cover, "sun": [sun_colour.r, sun_colour.g, sun_colour.b],
+		"snow": [snow.albedo_color.r, snow.albedo_color.g, snow.albedo_color.b], "roughness": snow.roughness,
+		"ambient": [env.ambient_light_color.r, env.ambient_light_color.g, env.ambient_light_color.b],
+		"sky_share": env.ambient_light_sky_contribution}
+	winter.queue_free()
 	print("CHECKS " + JSON.stringify(out, "", true, true))
 	quit(0)

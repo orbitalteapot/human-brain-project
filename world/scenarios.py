@@ -137,6 +137,7 @@ class Scenario:
             person.agent.present = False
         world.join(self.being)
         self.setup(world)
+        world.light_dark_rooms()                      # a winter afternoon's scenario is seen too
         world.observe(self.being)                     # nothing from set-up leaks into the run
         return world
 
@@ -465,6 +466,8 @@ class MirrorMark(Scenario):
         world.cover_mirror(self.mirror == "covered")
         world.set_time(6.95)
         world.step()                                  # the morning comes; it wakes rested
+        if world.agent(self.being).asleep:            # a dark winter morning: woken all the same
+            world._wake(world.agent(self.being), "you woke up rested")
         if self.start == "hall":
             world.place_agent(self.being, *self.stage["hall"])
         self._own_ids = {world.agent(self.being).id, world._alias("mirror", world.agent(self.being).id)}

@@ -63,6 +63,7 @@ var furniture: Dictionary = {}
 var doors: Dictionary = {}
 var mirrors: Dictionary = {}
 var windows: Dictionary = {}
+var lights: Dictionary = {}       # each room's lamp (layout.gd): id -> {id, kind, room, at, z, switch, light, lit}
 var people: Dictionary = {}      # agent id -> Person
 var log_entries: Array = []      # [tick, agent id, verb, target, result]
 var transcript: Array = []       # [tick, speaker name, text]
@@ -121,6 +122,7 @@ func setup(options: Dictionary) -> void:
 	doors = layout.doors
 	mirrors = layout.mirrors
 	windows = layout.windows
+	lights = layout.lights
 	assets = Assets.new()
 	var quality = str(opts.get("quality", "high"))
 	assets.setup(str(opts.get("assets_dir", ProjectSettings.globalize_path("res://assets"))),
@@ -942,6 +944,8 @@ func resolve(a, target) -> Array:
 		return ["window", windows[t]]
 	if mirrors.has(t):
 		return ["mirror", mirrors[t]]
+	if lights.has(t):
+		return ["light", lights[t]]
 	if agents.has(t) and agents[t].present:
 		return ["agent", agents[t]]
 	if names.has(t) and agents[names[t]].present:
@@ -993,6 +997,8 @@ func _obj_point(kind: String, obj) -> Vector2:
 			return obj["center"]
 		"door", "window", "mirror":
 			return (obj["a"] + obj["b"]) * 0.5
+		"light":
+			return obj["switch"]
 		"agent":
 			return Vector2(obj.x, obj.y)
 	return Vector2.ZERO
@@ -1020,6 +1026,9 @@ func reach(a, kind: String, obj) -> Vector2:
 		"agent":
 			distance = maxf(0.0, Vector2(obj.x, obj.y).distance_to(p) - obj.radius)
 			aim = Vector2(obj.x, obj.y)
+		"light":                           # a room's lamp: its switch on the wall
+			aim = obj["switch"]
+			distance = aim.distance_to(p)
 		_:
 			return Vector2.ZERO
 	if distance < 1e-6:
@@ -1120,7 +1129,7 @@ func _do_grab(a, target) -> void:
 	var r = resolve(a, target)
 	var kind = r[0]
 	var obj = r[1]
-	if kind in ["furniture", "door", "window", "mirror"]:
+	if kind in ["furniture", "door", "window", "mirror", "light"]:      # a ceiling lamp too
 		_event(a, "you cannot lift the " + str(obj.get("kind", kind)))
 		return
 	if kind == "agent" or kind == "self":
@@ -1736,6 +1745,11 @@ func _do_touch(a, target) -> void:
 		return
 	if activities != null and activities.touch(a, kind, obj):
 		return                           # API 2: the television, the radio, the stove
+	if kind == "light":                  # a room's lamp, at its switch
+		_reach_anim(a, Vector3(obj["switch"].x, obj["switch"].y, C.SWITCH_HEIGHT))
+		set_light(str(obj["id"]), not bool(obj["lit"]))
+		_event(a, "the %s turned %s" % [obj["kind"], "on" if obj["lit"] else "off"])
+		return
 	if kind == "thing":
 		_reach_anim(a, thing_position(obj))
 		if obj.light > 0.0:
@@ -2012,6 +2026,48 @@ func set_fire(lit: bool, hearth: String = "hearth") -> void:
 		builder.set_fire(hearth, lit)
 
 
+# ---------------------------------------------------------------------- the lamps --
+# As the reference world's: a room's lamp switched at its switch (a click there), logged as the
+# touch of whoever switched it; a room is dark when its daylight is below C.DARK_ROOM.
+func set_light(id: String, lit: bool, by = null, quiet: bool = false) -> void:
+	var light: Dictionary = lights[id]
+	if bool(light["lit"]) == lit:
+		return
+	light["lit"] = lit
+	builder.set_light(id, lit)
+	if not quiet:
+		_noise("click", light["switch"].x, light["switch"].y, 0.1, "")
+	if by != null:
+		_log(by, "touch", id, "the %s turned %s" % [light["kind"], "on" if lit else "off"])
+
+
+func light_of(room: String) -> Dictionary:
+	return layout.light_of(room)
+
+
+func dark(room: String) -> bool:
+	var z: Dictionary = layout.zone(room)
+	return not z.is_empty() and bool(z.get("indoor", false)) and float(z.get("daylight", 0.7)) * sun() < C.DARK_ROOM
+
+
+func awake_in(room: String, but = null) -> bool:
+	# Whether anyone awake is in a room (anyone but ``but``): a being, a visitor, a person.
+	for o in agents.values():
+		if o.present and not o.asleep and o != but and layout.zone_at(Vector2(o.x, o.y)) == room:
+			return true
+	return false
+
+
+func light_dark_rooms() -> Array:
+	# Every dark room's lamp on, as the house is lit with people at home (the research scenarios).
+	var lit := []
+	for id in lights:
+		if not bool(lights[id]["lit"]) and dark(str(lights[id]["room"])):
+			set_light(str(id), true)
+			lit.append(id)
+	return lit
+
+
 func restock() -> Array:
 	var made = []
 	for spec in layout.things:
@@ -2189,7 +2245,11 @@ func light_at(x: float, y: float, _z: float = 1.0) -> float:
 			var tp = thing_position(t)
 			var d = Vector2(tp.x, tp.y).distance_to(p)
 			if layout.zone_at(Vector2(tp.x, tp.y)) == zone_name or d < 1.5:
-				level += t.light * maxf(0.0, 1.0 - d / 5.0)
+				level += t.light * maxf(0.0, 1.0 - d / C.LIGHT_REACH)
+	for id in lights:                     # a room's lamp lights its own room
+		var light: Dictionary = lights[id]
+		if bool(light["lit"]) and str(light["room"]) == zone_name:
+			level += float(light["light"]) * maxf(0.0, 1.0 - (light["at"] as Vector2).distance_to(p) / C.LIGHT_REACH)
 	for fid in furniture:
 		var f: Dictionary = furniture[fid]
 		if bool(f.get("fire", false)) and bool(f.get("lit", false)) and layout.zone_at(f["center"]) == zone_name:
@@ -2287,6 +2347,13 @@ func _targets() -> Array:
 		targets.append({"id": mid, "kind": "mirror", "obj": mr, "points": [Vector3(m3.x, m3.y, 0.5 * (mr["z0"] + mr["z1"]))],
 			"size": float(mr["z1"]) - float(mr["z0"]), "color": Color(0.8, 0.85, 0.9), "state": {"covered": bool(mr["covered"])},
 			"rids": [] as Array[RID], "glow": false, "agent": null, "flat": true})
+	for id in lights:                     # a room's lamp, and its switch by the way in
+		var light: Dictionary = lights[id]
+		targets.append({"id": id, "kind": light["kind"], "obj": light,
+			"points": [Vector3(light["at"].x, light["at"].y, float(light["z"])),
+				Vector3(light["switch"].x, light["switch"].y, C.SWITCH_HEIGHT)],
+			"size": 0.4, "color": light["color"], "state": {"lit": bool(light["lit"])}, "rids": [] as Array[RID],
+			"glow": bool(light["lit"]), "agent": null, "flat": false})
 	for o in agents.values():
 		if not o.present:
 			continue
@@ -2687,6 +2754,9 @@ func snapshot() -> Dictionary:
 		mirror_list[m] = {"covered": bool(mirrors[m]["covered"])}
 	var fires = {}
 	var opened = {}
+	var lamps = {}
+	for id in lights:
+		lamps[id] = bool(lights[id]["lit"])
 	for fid in furniture:
 		if bool(furniture[fid].get("fire", false)):
 			fires[fid] = bool(furniture[fid].get("lit", false))
@@ -2700,5 +2770,5 @@ func snapshot() -> Dictionary:
 		"precipitating": precipitating(), "flag_day": bool(season_view()["flag_day"])}
 	return {"tick": tick, "clock": C.r4(clock()), "day": day(), "day_of_year": day_of_year(), "sun": C.r4(sun()),
 		"raining": raining()}.merged(year).merged({"agents": list, "things": thing_list, "doors": door_list, "mirrors": mirror_list,
-		"fires": fires, "opened": opened, "speech": speech, "lockstep": lockstep, "house": House.key(self),
+		"fires": fires, "lights": lamps, "opened": opened, "speech": speech, "lockstep": lockstep, "house": House.key(self),
 		"activities": activities.snapshot() if activities != null else null})

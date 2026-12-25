@@ -3,7 +3,8 @@
 # with the opengl3 driver where there is no display) and puts the chosen ones in docs/.
 #   godot --path world/realistic --rendering-driver opengl3 --script THIS -- OUTDIR [names]
 # Each shot: the date and hour, the weather's seed (a snow shower on 22 January with seed 2),
-# the fire lit or not, and where the camera stands and looks (plan metres, height).
+# the fire lit or not, the rooms' lamps lit, and where the camera stands and looks (plan
+# metres, height).
 extends SceneTree
 
 const WorldScript = preload("res://scripts/world.gd")
@@ -21,6 +22,8 @@ const SHOTS := [
 	{"name": "snowing-outside", "date": "2027-01-22", "start": "12:10", "seed": 2, "weather": true, "at": [12.0, -7.6, 1.7], "look": [5.0, -1.5, 3.4]},
 	{"name": "midsummer", "date": "2027-06-23", "start": "21:45", "at": [12.5, -7.4, 1.6], "look": [6.0, -4.5, 1.4]},
 	{"name": "hall", "date": "2027-01-21", "start": "12:15", "at": [6.45, 3.6, 1.6], "look": [5.3, 0.4, 0.7]},
+	{"name": "lamps", "date": "2027-01-21", "start": "17:30", "fire": true, "lights": ["living_light", "hall_light"],
+		"at": [4.7, 0.35, 1.6], "look": [0.8, 3.2, 1.2]},
 ]
 
 
@@ -52,6 +55,8 @@ func _main() -> void:
 		world.setup(_options(shot))
 		if bool(shot.get("fire", false)):
 			world.set_fire(true)
+		for id in shot.get("lights", []):        # the rooms' lamps lit (a winter evening)
+			world.set_light(str(id), true)
 		world.step(30)
 		world.builder.set_season(world.season_view())
 		var cam := Camera3D.new()

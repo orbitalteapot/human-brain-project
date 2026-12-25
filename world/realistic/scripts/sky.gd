@@ -176,8 +176,10 @@ func update(hours: float, day_of_year: int, is_raining: bool) -> void:
 	var a = angles.y + deg_to_rad(float(lighting.get("sun_azimuth_deg", 0.0)))
 	var dir = Vector3(cos(e) * cos(a), sin(e), -cos(e) * sin(a))
 	_aim(sun, dir)
-	var low = clampf(1.0 - sin(maxf(e, 0.0)) * 2.5, 0.0, 1.0)
-	sun.light_color = Color(1.0, 0.95, 0.88).lerp(Color(1.0, 0.62, 0.35), low)
+	# Warm near the horizon only: a winter noon sun in Oslo stands 6-13 degrees up, and its light
+	# on snow reads white (an orange sun there made the snow beige).
+	var low = clampf(1.0 - sin(maxf(e, 0.0)) * 6.0, 0.0, 1.0)
+	sun.light_color = Color(1.0, 0.96, 0.9).lerp(Color(1.0, 0.66, 0.4), low)
 	if lighting.has("sun_kelvin"):
 		sun.light_color = V.retint(sun.light_color, float(lighting["sun_kelvin"]), 5800.0)
 		sky_mat.turbidity = float(lighting.get("turbidity", 4.0))
@@ -196,7 +198,11 @@ func update(hours: float, day_of_year: int, is_raining: bool) -> void:
 	# Snow on the ground throws the daylight back up: the sky's lower half is white, not earth.
 	sky_mat.ground_color = Color(0.25, 0.22, 0.18).lerp(Color(0.82, 0.85, 0.9), snow_cover)
 	for e2 in [env] + mirrors_env:
-		e2.ambient_light_energy = 0.25 + 0.75 * seen
+		# Snow lit by the sky: its shade is the sky's cool blue-white, and the snow throws light
+		# back up (a share of the ambient drawn as that colour, and a little more of it).
+		e2.ambient_light_color = Color(0.78, 0.85, 1.0)
+		e2.ambient_light_sky_contribution = 1.0 - 0.45 * snow_cover
+		e2.ambient_light_energy = (0.25 + 0.75 * seen) * (1.0 + 0.35 * snow_cover)
 		e2.fog_density = 0.0015 + (0.01 if raining else 0.0)
 		e2.background_energy_multiplier = 1.0 if seen > 0.05 else 0.6
 		if not forward_plus:

@@ -1,5 +1,5 @@
 {
-  "about": "The household's days in Norway, as test vectors both worlds are checked against: the reference world's world/household_days.py, people.py and minds.py (tests/test_household_days.py) and the realistic world's household_days.gd, people.gd and minds.gd (tests/godot_people_checks.gd 'days', run by the same test with Godot). A date of null is a world whose clock keeps no calendar: nothing of the days. 'answers': what the household answers (null: not a question about where it lives, the day or the season, or no date to answer it from). 'greetings': what their first greeting of the day adds; 'greeted': the whole line Marit greets Ada with. 'schedules': whose schedule a person keeps that day ('usual', 'holiday' on a public holiday or a weekend, or the kept day's name). 'routines': where everyone is, and in which part of their day, in a world started then (at times away from a part's start, as each world's jitter is its own). 'context': what a model playing them is told of the day and the place. 'midnight': a world started late on New Year's Eve; Marit's line after midnight.",
+  "about": "The household's days in Norway, as test vectors both worlds are checked against: the reference world's world/household_days.py, people.py and minds.py (tests/test_household_days.py) and the realistic world's household_days.gd, people.gd and minds.gd (tests/godot_people_checks.gd 'days', run by the same test with Godot). A date of null is a world whose clock keeps no calendar: nothing of the days. 'answers': what the household answers (null: not a question about where it lives, the day or the season, or no date to answer it from). 'greetings': what their first greeting of the day adds; 'greeted': the whole line Marit greets Ada with. 'schedules': whose schedule a person keeps that day ('usual', 'holiday' on a public holiday or a weekend, or the kept day's name). 'routines': where everyone is, and in which part of their day, in a world started then (at times away from a part's start, as each world's jitter is its own). 'hearth': whether the fire is lit in a world started then, as the routine left it (New Year's Eve's still burns at half past eleven). 'context': what a model playing them is told of the day and the place. 'midnight': a world started late on New Year's Eve; Marit's line after midnight.",
   "where": "Oslo, Norway",
   "answers": [
     {"date": null, "text": "Where do I live?", "expect": "You live here with us in Oslo, Norway."},
@@ -76,6 +76,15 @@
     {"date": "2027-01-01", "start": "03:00", "expect": {"Marit": ["marit_leave", "away"], "Tobias": ["leave", "away"], "Ingrid": ["leave", "away"], "Nora": ["nora_night", "living room"]}},
     {"date": "2027-03-26", "start": "16:00", "expect": {"Marit": ["read", "living room"], "Tobias": ["tobias_cabin", "away"], "Ingrid": ["leave", "away"], "Nora": ["nora_holiday", "study"]}},
     {"date": "2026-12-25", "start": "10:30", "expect": {"Marit": ["garden", "garden"], "Tobias": ["leave", "away"], "Ingrid": ["leave", "away"], "Nora": ["nora_holiday", "study"]}}
+  ],
+  "hearth": [
+    {"date": "2026-12-31", "start": "23:30", "lit": true},
+    {"date": "2027-01-01", "start": "00:20", "lit": true},
+    {"date": "2027-01-01", "start": "03:00", "lit": false},
+    {"date": "2026-12-24", "start": "19:00", "lit": true},
+    {"date": null, "start": "19:30", "lit": true},
+    {"date": null, "start": "21:30", "lit": false},
+    {"date": null, "start": "12:00", "lit": false}
   ],
   "context": [
     {"date": null, "expect": "You live in Oslo, Norway."},

@@ -7,7 +7,8 @@ it lives with (``docs/people.md``). Checked here, in the reference world
 * asked where it lives, they say the place (``world/locale.json``), with or without a date;
 * with a date, their first greeting carries the day, they say what the day is and why, a
   few days change what they do (Christmas Eve dinner together, the seventeenth of May,
-  Midsummer Eve, New Year's Eve up at midnight), and their small talk has the season;
+  Midsummer Eve, New Year's Eve up at midnight, its fire lit whenever the world starts), and
+  their small talk has the season;
 * without a date nothing of it changes anything;
 * a model playing a person is told the date, the day and the place, and its role card
   says where they live;
@@ -157,6 +158,8 @@ def test_the_reference_world_runs_the_shared_vectors():
         assert world.person(s["person"]).schedule_of(world.day) == _schedule(data, s["person"], s["from"]), s
     for r in VECTORS["routines"]:
         assert _where(_world(r["date"], r["start"])) == r["expect"], r
+    for h in VECTORS["hearth"]:
+        assert _world(h["date"], h["start"]).furniture["hearth"].lit is h["lit"], h
     for c in VECTORS["context"]:
         assert H.context(_date(c["date"]), here) == c["expect"], c
     m = VECTORS["midnight"]
@@ -262,6 +265,7 @@ def test_godot_says_the_same_on_the_same_days():
         assert [(float(h), str(p)) for h, p in got] == _schedule(data, s["person"], s["from"]), s
     for got, r in zip(out["routines"], VECTORS["routines"]):
         assert got == r["expect"], (r, got)
+    assert out["hearth"] == [h["lit"] for h in VECTORS["hearth"]]
     assert out["context"] == [c["expect"] for c in VECTORS["context"]]
     assert out["talk"] == [H.talk(data, _date(d), here) for d in VECTORS["talk"]]
     world = _world(None)

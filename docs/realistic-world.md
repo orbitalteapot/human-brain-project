@@ -534,8 +534,17 @@ capsules that slide along what they hit.
   agree with it either way. What only this world shows of the year: the snow on the
   ground, the roof and the bare trees, snow falling, the trees' seasons (bare from November
   to April, autumn colours from late September), and the flag or the pennant on the pole.
-* **Who saw it done.** Someone who sees a person put, take, drop or give a thing knows where
-  it went and that the person knows it, in both worlds; and the person who did it, seeing
+* **The lamps** are the reference world's (`docs/world.md`, "The lamps"): the same lamps in the
+  same rooms (`layout.gd`, an imported home's made alike), the same light in the logic, the
+  same switching by the being and the people (`world.gd`, `people.gd`); `tests/lamps.json`
+  checks both. Here each is also drawn: a white glass shade on its cord with a real light
+  under it (an `OmniLight3D` with shadows, the day's lamp colour when the house is varied),
+  its glass glowing when lit, and a switch plate on the wall; the owner's visit client and the
+  replays show them lit as the world says (`lights` in the snapshot). Nothing of a lamp
+  collides.
+* **Who saw it done.** Someone who sees a person put, take, drop or give a thing, or throw the
+  ball (it lands where they may not see it), knows where it went and that the person knows it,
+  in both worlds; and the person who did it, seeing
   them watch, knows at once that they saw it, in both worlds too (the reference world used
   to leave that to the person's next look round, which a box closed straight after can
   come too late for).
@@ -566,7 +575,8 @@ On an RTX world PC with the fetched assets at `--quality high`, you get:
 * a physical sky with the sun and moon moving with the clock, stars at night and
   auto-exposure;
 * real-time global illumination (SDFGI) and soft shadows: daylight through the windows,
-  the fire flickering on the walls, a lamp lighting the bedroom at night.
+  the fire flickering on the walls, the rooms' ceiling lamps lighting them on a winter
+  evening.
 
 That is the look of a good modern indie game, not film. CC0 furniture models replace the
 placeholder blocks, scaled into the same footprints, so physics and sight do not change.
@@ -608,7 +618,12 @@ the placeholder house.
 The year (`tests/test_seasons.py`, headless): the sun, the house's clock across the changes
 of summer time, the cold, the snow, the showers and the flag computed by `seasons.gd` on
 825 hours of 55 dates and by Godot worlds with dates against the reference world's,
-all equal. The Norwegian house was rendered under Xvfb in winter and summer
+all equal, and the snow drawn white under the low January sun. The lamps
+(`tests/test_lamps.py`, headless): the same lamps and switches, the same light at the same
+points, the household lighting and putting out the same lamps on a winter day and night, the
+being's touch, the lamp seen, an imported home's lamps made alike, and the false-belief and
+mirror scenarios staged with the dark rooms lit at midwinter; the lamp-lit evening was
+rendered under Xvfb (`docs/houses.md`). The Norwegian house was rendered under Xvfb in winter and summer
 (`docs/houses.md`, "A Norwegian house"). The Forward+ look (SDFGI, SSR, volumetric fog, auto-exposure),
 real fetched assets, rigged human figures, VR, the microphone, text-to-speech and GPU
 performance can only be seen on the world PC. So can a real visit's film night: a

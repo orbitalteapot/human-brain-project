@@ -146,6 +146,8 @@ static func reset(world) -> void:
 		world.doors[id]["locked"] = false
 	for id in world.mirrors:
 		world.cover_mirror(false, id)
+	for id in world.lights:               # the rooms' lamps off
+		world.set_light(str(id), false, null, true)
 	var hearth = world.household_spots.spot("hearth")[0]
 	if hearth != null:                    # an imported home's own, if it has one
 		world.set_fire(false, str(hearth))
@@ -354,6 +356,8 @@ static func start(world, name_: String, options: Dictionary):
 			world.cover_mirror(mirror == "covered")
 			world.set_time(6.95)
 			world.step()
+			if being.asleep:              # a dark winter morning: woken all the same
+				world._wake(being, "you woke up rested")
 			if str(options.get("start", "hall")) == "hall":
 				stand(world, being_name, staged["hall"])
 			var own_ids = [being.id, world.alias("mirror", being.id)]
@@ -466,6 +470,7 @@ static func start(world, name_: String, options: Dictionary):
 			return {"ok": true, "name": name_}
 		"empty":
 			return {"ok": true, "name": name_}
+	world.light_dark_rooms()                  # a winter afternoon's scenario is seen too
 	world.observe(being_name)                 # nothing from the set-up leaks into the run
 	return r
 

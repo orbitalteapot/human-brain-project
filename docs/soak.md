@@ -371,8 +371,9 @@ household's routine remarks to the room ("I'll be in the garden for a while.", "
 clouds.", "That was a good lunch.", "There, the fire is lit. That's warmer.", "I'll leave
 my ball here."), and each began a conversation it had not chosen. A remark that asks
 nothing, greets or thanks no one, says neither "you" nor "everyone" and calls no one, from
-someone it is not talking with who is neither its owner nor a session participant, is
-now an aside: heard, not answered (`aside`, weight -5). The same day it heard 31 lines and
+someone it is not talking with who is neither its owner nor a session participant, and
+not face to face with it (within 1.5 m and turned to it), is now an aside: heard, not
+answered (`aside`, weight -5). The same day it heard 31 lines and
 answered 20: greetings, questions and the conversations they began. Every remark in a
 long exchange is no longer possible with the household. It answers each line of a
 conversation, but a person closes it after four to six answers, rests two to five minutes,

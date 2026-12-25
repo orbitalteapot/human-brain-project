@@ -14,6 +14,7 @@ const SNOW_BELOW_C := 1.0          # a day's precipitation is snow below this me
 const MELT_MM_PER_C := 3.0         # degree-day melt, mm of water a day per °C above freezing
 const CM_PER_MM := 0.2             # a mm of water is this many cm of snow lying
 const FRESH_CM_PER_HOUR := 1.0     # a snow shower's fresh snow
+const SETTLE_PER_DAY := 0.1        # fresh snow packs down: this share of its depth a day
 const TWILIGHT_DEG := -10.0        # no daylight with the sun this far down...
 const DAY_DEG := 8.0               # ...full day this far up
 const SUNSET_DEG := -0.833         # the sun's centre at sunset (refraction and its disc)
@@ -33,6 +34,7 @@ const OSLO := {"country": "Norway", "place": "Oslo", "latitude": 59.91, "longitu
 
 static var _here: Dictionary = {}
 static var _seasons: Dictionary = {}     # "lat|start" -> water in the snow at each day's start
+static var _fresh: Dictionary = {}       # "climate|seed|start" -> the showers' snow at each day's start
 
 
 # ------------------------------------------------------------------------- the locale --
@@ -287,11 +289,40 @@ static func snow_shower(here: Dictionary, seed_value: int, date: String) -> bool
 	return start >= 0.0 and outdoor_c(here, date, start) < SNOW_BELOW_C
 
 
+static func _fresh_season(here: Dictionary, seed_value: int, start: String) -> PackedFloat64Array:
+	# Fresh snow from the showers (cm) at the start of each day of a year from start: a day's snow
+	# shower adds its snow, then at the day's end a day above freezing melts some and the rest
+	# settles (world/seasons.py's _fresh_season).
+	var key := "%s|%s|%s|%d|%s|%s" % [str(here["min_c"]), str(here["max_c"]), str(here["precipitation_mm"]),
+		seed_value, start, str([here["latitude"], here["longitude"], here["utc_offset_hours"]])]
+	if _fresh.has(key):
+		return _fresh[key]
+	var lying := 0.0
+	var out := PackedFloat64Array()
+	var day := day_number(start)
+	for _i in 367:
+		out.append(lying)
+		var date := date_of(day)
+		if snow_shower(here, seed_value, date):
+			lying += FRESH_CM_PER_HOUR * SHOWER_HOURS
+		var mean := day_mean_c(here, date)
+		if mean > 0.0:
+			lying = maxf(lying - MELT_MM_PER_C * mean * CM_PER_MM, 0.0)
+		lying *= 1.0 - SETTLE_PER_DAY
+		day += 1
+	_fresh[key] = out
+	return out
+
+
 static func fresh_cm(here: Dictionary, seed_value: int, date: String, hours: float) -> float:
-	var start := shower(seed_value, date)
-	if start < 0.0 or hours < start or not snow_shower(here, seed_value, date):
-		return 0.0
-	return FRESH_CM_PER_HOUR * minf(hours - start, SHOWER_HOURS)
+	# The showers' snow lying now (cm): what earlier snow showers left (melted when mild, settled)
+	# and what today's has added so far.
+	var start := _season_start(here, date)
+	var lying: float = _fresh_season(here, seed_value, start)[day_number(date) - day_number(start)]
+	var begins := shower(seed_value, date)
+	if begins >= 0.0 and hours >= begins and snow_shower(here, seed_value, date):
+		lying += FRESH_CM_PER_HOUR * minf(hours - begins, SHOWER_HOURS)
+	return lying
 
 
 # -------------------------------------------------------------------------- the flag --

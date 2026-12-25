@@ -816,6 +816,11 @@ func _fly() -> void:
 				thrower.events.append(world.what(thrower, receiver.id) + " did not catch the ball")
 			games.append({"game": "ball", "tick": world.tick, "thrower": thrower.name if thrower != null else "",
 				"receiver": receiver.name if receiver != null else "", "caught": false, "rally": 0})
+		# Who saw the throw knows where the ball went, caught or not (world/activities.py), even
+		# where they cannot see it land.
+		if thrower != null:
+			for person in world.people.values():
+				person.witness(thrower, ball.id)
 
 
 func _kick(a, ball) -> void:
@@ -826,6 +831,8 @@ func _kick(a, ball) -> void:
 		body.apply_central_impulse(C.p2g(dir.x, dir.y, 0.05) * 0.9)
 	else:
 		world._place_on_floor(ball, ball.x + 1.0 * dir.x, ball.y + 1.0 * dir.y)
+		for person in world.people.values():
+			person.witness(a, ball.id)      # where it went is known at once (a rolling ball: their looks)
 	world._event(a, "you kicked the ball")
 	world._noise("thud", ball.x, ball.y, 0.3, "")
 

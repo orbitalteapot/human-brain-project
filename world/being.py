@@ -16,7 +16,7 @@ it (``Seen.state["look"]``), and in the owner's view, the snapshots and the repl
 The file names the look in words, and gives each word its colour, so the owner chooses
 "fair" and "blond", not numbers. The look is the human body's: a body whose file says
 ``"look": "robot"`` (``optimus_like``) keeps its robot look, a white shell and a black face
-plate (``docs/body.md``). The people of the house keep their own looks; nothing here
+plate (``docs/body.md``; ``ROBOT_SHELL``, ``ROBOT_FACE``), in both worlds' eyes. The people of the house keep their own looks; nothing here
 changes them. The look-alike of the ``lookalike`` scenario copies the being's.
 """
 
@@ -30,6 +30,10 @@ from typing import Dict, Optional, Tuple, Union
 BEING_FILE = Path(__file__).with_name("being.json")
 PARTS = ("skin", "hair", "eyes")
 RGB = Tuple[float, float, float]
+#: A robot body's look, as the realistic world draws it (``humanoid.gd``): its shell white
+#: over the crown and the back of the head, the face plate and the hands black.
+ROBOT_SHELL: RGB = (0.9, 0.9, 0.88)
+ROBOT_FACE: RGB = (0.07, 0.07, 0.08)
 
 
 @dataclass(frozen=True)
@@ -87,12 +91,18 @@ def load_look(path: Union[str, Path, None] = None) -> Look:
     return Look(words["skin"], words["hair"], words["eyes"], colors["skin"], colors["hair"], colors["eyes"])
 
 
+def robot(agent) -> bool:
+    """Whether a body is a robot's (its body file says ``"look": "robot"``): drawn in the
+    robot's shell and face plate, whatever the being's own look is."""
+    spec = getattr(agent, "spec", None)
+    return spec is not None and getattr(spec, "look", "human") == "robot"
+
+
 def shown(agent) -> Optional[Look]:
     """The look a body shows: its look (a being's, or a look-alike's copy of it), unless it
     lives in a robot body, which keeps its robot look. None for anyone without one (the
     people of the house, visitors)."""
     look = getattr(agent, "look", None)
-    spec = getattr(agent, "spec", None)
-    if look is None or (spec is not None and getattr(spec, "look", "human") == "robot"):
+    if look is None or robot(agent):
         return None
     return look

@@ -162,6 +162,26 @@ def test_a_locked_door_says_so():
     assert obs.events == ["the door is locked"]
 
 
+def test_worlds_built_from_one_place_do_not_share_its_doors():
+    """A Place given to several worlds (a home loaded once, a scenario's house): what one world
+    does to its doors, mirror and fire is not carried into the next."""
+    from world.place import load_place
+
+    place = load_place()
+    first = World(people=False, place=place)
+    first.join("Ada")
+    first.place_agent("Ada", 5.6, 6.0, math.pi)
+    assert "you opened the door" in first.act("Ada", Action(verb="open", target="bedroom_door")).events
+    first.doors["front_door"].locked = True
+    first.cover_mirror(True)
+    first.set_fire(True)
+    second = World(people=False, place=place)
+    assert not second.doors["bedroom_door"].open and not second.doors["front_door"].locked
+    assert not second.mirrors["mirror"].covered and not second.furniture["hearth"].lit
+    assert not any(d.open or d.locked for d in place.doors) and not place.furniture_by_id()["hearth"].lit
+    assert second.blockers.collides(5.0, 6.0, 0.25) == "bedroom_door"   # and it blocks, shut
+
+
 # --------------------------------------------------------------------------- sight --
 def test_nothing_behind_a_wall_or_behind_the_eyes_is_seen():
     world = quiet()

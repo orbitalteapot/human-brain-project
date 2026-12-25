@@ -42,8 +42,9 @@ The cues, each a number times its weight (``Weights``; ``docs/research/household
                     ("I'll be in the garden for a while.", "This book is all about
                     clouds."), from someone it is not talking with (no ``reply``, not
                     a partner, its name not said), who is neither its owner nor a
-                    participant: 1. Its weight is more than every other cue but its
-                    name can add, so an aside is heard, not answered.
+                    participant nor face to face with it (within 1.5 m and turned to
+                    it): 1. Its weight is more than every other cue but its name can
+                    add, so an aside is heard, not answered.
 ==================  ==================================================================
 
 Score = the sum of weight x cue. A line scoring below ``threshold`` is not for it. The
@@ -78,7 +79,10 @@ _LEADS = ("hey", "hi", "hello", "oh", "ok", "okay", "thanks", "thank you", "good
 _CLAUSES = re.compile(r"[,.!?;:\u2014\u2013]+|\s-\s")
 #: What makes a line said to a listener: a question; a greeting, goodbye, thanks, sorry or
 #: please (in the house's Norwegian too); "you" or "everyone"; a request ("look ...",
-#: "come ...", "let's ..."). A line with none of these is said to the room (``aside``).
+#: "come ...", "let's ..."). A line with none of these is said to the room (``aside``),
+#: unless its speaker is face to face with it: within ``FACE_TO_FACE`` metres and turned to it.
+#: Within this many metres and turned to it, a speaker is face to face with it (``aside``).
+FACE_TO_FACE = 1.5
 _TO_SOMEONE = re.compile(
     r"\?\s*$|^\s*(?:\w+\s*,\s*)?(?:what|where|who|whose|when|why|how|which|is|are|am|do|does|did|"
     r"can|could|will|would|shall|should)\b"
@@ -234,8 +238,11 @@ class Addressee:
             reply = 1.0 if to == speaker else (0.5 if to is None else 0.0)
         partners = {s for s, t in self._partners.items() if tick - t <= within}
         is_owner = bool(owner) and speaker == owner
+        # Face to face (close, turned to it) a remark is said to it, whatever its words: a
+        # visitor standing before it telling it something is talking to it, not to the room.
+        face_to_face = facing > 0.7 and distance <= FACE_TO_FACE
         aside = 1.0 if (names_it == 0.0 and reply == 0.0 and speaker not in partners
-                        and not is_owner and speaker not in participants
+                        and not is_owner and speaker not in participants and not face_to_face
                         and not _TO_SOMEONE.search(text.replace("\u2019", "'"))) else 0.0
         reply_to_other = 0.0
         low = speaker.lower()
