@@ -21,11 +21,13 @@ Each test pins one promise of ``brain/agency/improve.py`` and the measure it can
 from __future__ import annotations
 
 import dataclasses
+import json
 import random
 import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -533,6 +535,93 @@ def test_the_phase_keeps_to_its_budget_and_is_remembered(night, tmp_path):
                           text=True).stdout == status
     assert is_protected("brain/eval/improvement.py") and is_protected("brain/agency/night.py")
     assert not is_protected("brain/agency/improve.py")
+
+
+def _slow_answers(monkeypatch, seconds: float = 0.05):
+    """Every answer takes ``seconds`` longer: a brain far slower than this one, as a bigger
+    brain on a CPU is, without being bigger."""
+    real = P.answer
+
+    def slow(*args, **kwargs):
+        time.sleep(seconds)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(P, "answer", slow)
+
+
+def test_a_night_of_a_few_seconds_ends_the_phase_on_time(night, tmp_path, monkeypatch):
+    """The survey (every family, 24 items each) ran whole before the phase looked at its
+    time: 69 minutes against a night of 0.2 on a small CPU brain. Now it looks between
+    items: the phase keeps to a budget of seconds, uses what it measured, and says how
+    many items per family that was."""
+    trainer, journal, corpus = night
+    _slow_answers(monkeypatch)
+    phase = I.improve_phase(trainer, journal, corpus, checkpoint=tmp_path / "brain.pt",
+                            workspace=tmp_path / "workspace", tuner=Tuner(), seed=0)   # n=24, every family
+    budget = 3.0
+    started = time.monotonic()
+    result = phase(budget / 60.0)
+    elapsed = time.monotonic() - started
+    assert elapsed < budget + 2.0, elapsed
+    assert result["cut_short"].startswith("its survey was cut short by its deadline")
+    assert "items per family scored" in result["summary"] and "cut short" in result["summary"]
+    assert result["report"]["survey"].startswith("cut short by its deadline: ")
+    row = json.loads((tmp_path / "brain.pt.improve.jsonl").read_text().splitlines()[-1])
+    families = {d: n for d, n in row["surveyed"].items() if d != M.CONVERSATION}
+    assert families and max(families.values()) < 24                       # a partial survey ...
+    assert max(families.values()) - min(families.values()) <= 1           # ... of every family, in turn
+
+
+def test_a_survey_cut_short_is_scored_on_what_it_answered_and_judged_on_the_same_items(
+        night, tmp_path, monkeypatch):
+    _slow_answers(monkeypatch)
+    with context(night, tmp_path, n=24) as ctx:
+        cut = M.survey(ctx.mind, ctx.material, n=24, seed=1, texts=ctx.texts,
+                       deadline=time.monotonic() + 1.0)
+        assert cut.cut and "items per family scored" in cut.coverage()
+        scored = cut.scored()
+        assert all(cut.scores[d].n == n for d, n in scored.items() if d in cut.scores)
+        again = M.survey(ctx.mind, ctx.material, n=24, seed=1, texts=ctx.texts, limits=scored)
+        assert not again.cut and again.scored() == scored                  # the same items
+        for domain, score in cut.scores.items():
+            assert again.scores[domain].outcomes == score.outcomes, domain
+        none = M.survey(ctx.mind, ctx.material, n=24, seed=1, deadline=time.monotonic())
+        assert none.cut and not none.scores and "deadline came before" in none.missing["practice:arithmetic"]
+    # Before and after are judged on the items both scored, item by item.
+    before = M.Score("practice:x", 0.5, 0.25, 4, True, [1.0, 0.0, 1.0, 0.0], items=["0", "1", "2", "3"])
+    after = M.Score("practice:x", 1.0, 0.25, 2, True, [1.0, 1.0], items=["0", "1"])
+    verdict = M.judge(before, after)
+    assert (verdict.n, verdict.before, verdict.after) == (2, 0.5, 1.0)
+
+
+def test_the_gates_tests_get_the_time_left_when_the_change_is_proposed():
+    """Its voice takes its time writing a change; the suite gets what is left after that,
+    not what was left before it began."""
+    seen = []
+
+    class Gate:
+        timeout = 3600.0
+
+        def propose(self, why, diff):
+            seen.append(self.timeout)
+            return SimpleNamespace(id="c1", status="failed")
+
+    class Writer:
+        instruments = SimpleNamespace(voice=object())
+        selfchange = None
+        last_change = None
+
+        def write_change(self, why):
+            time.sleep(0.5)                                  # its voice, writing
+            self.last_change = self.selfchange.propose(why, "a diff")
+            return "it wrote a change"
+
+    gate = Gate()
+    applied = I.means_code(SimpleNamespace(gate=gate, mind=Writer()), I.Improver(), "practice:dates",
+                           "dates are its weakest", time.monotonic() + 3.0)
+    assert applied["ran"] and applied["status"] == "failed"
+    assert seen and 1.0 <= seen[0] <= 2.6, seen                 # 3 s less the half second it took
+    assert gate.timeout == 3600.0 and "propose" not in vars(gate)
 
 
 def test_twins_credit_the_phase_only_beyond_the_twin():

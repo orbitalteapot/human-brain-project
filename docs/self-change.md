@@ -22,7 +22,11 @@ the above on purpose, for a weakness it measured, and learns which of them work.
    would have said itself, and any registered probe (an embodied or memory battery). What
    it lived by day is read beside that. The weakest, on a scale from chance to perfect,
    is the target, with the reason logged in a sentence. A target that has not moved in
-   three tries is set aside for two nights.
+   three tries is set aside for two nights. The survey keeps to a third of the phase's
+   time: it asks an item of each family in turn and stops at its deadline, so on a slow
+   brain or a short night it scores fewer items of every family, says how many
+   (`3-4 of 24 items per family scored`), and is compared after a means on the same items
+   only ([night.md](night.md#ending-on-time-whatever-the-brains-size)).
 2. **How.** It chooses among **practice** (questions of that family lived as turns, then
    learned through sleep's guard), **helper** (it writes a helper — with its voice from
    examples, or from the calculators and counters it knows — approves it itself only
