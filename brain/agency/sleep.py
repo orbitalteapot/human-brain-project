@@ -52,8 +52,8 @@ so the trace is suppressed for the duration.
 
 What this is not: a guarantee. Two percent of held-out loss is a threshold, not a proof
 that nothing of value was lost, and a held-out slice of a few dozen windows is a sample
-of what it knows, not all of it. It is the same bargain as ``Consolidator``'s rollback —
-the cheap check that makes leaving it unattended reasonable.
+of what it knows, not all of it. It is the cheap check that makes leaving it unattended
+reasonable.
 """
 
 from __future__ import annotations

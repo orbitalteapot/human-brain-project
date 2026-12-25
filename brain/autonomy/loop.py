@@ -1,22 +1,28 @@
-"""The awake/asleep state machine.
+"""The awake/asleep state machine of a conversation left alone (``live.py --autonomous``).
 
 Awake is near-pure inference: perceive, update the working trace, decide what to do
-next, write episodes. Only the hippocampus and its neighbours learn, at a very low rate.
-This is not a compromise — a full backward pass through a billion parameters cannot run
-at interactive rates, and the brain that inspired it does not try.
+next, write episodes. What the being does while awake is chosen by the basal ganglia from
+the epistemic action space, weighted by learning progress: it attends to what is teaching
+it something, reads what it can currently learn from (a passage at a time, from the folder
+the owner allowed, ``--library``), asks about what it cannot resolve alone, and replays.
 
-Asleep is where the learning happens, on replayed episodes mixed with corpus samples.
+``unprompted`` is one such moment on the live conversation's own session (the same
+hippocampal trace, the same curiosity and segmenter), and ``drive`` runs it on the page
+server's event loop whenever nobody has spoken for a while, one at a time with the turns.
 
-What the being does while awake is chosen by the basal ganglia from the epistemic action
-space, weighted by learning progress: it attends to what is teaching it something, reads
-what it can currently learn from, and asks about what it cannot resolve alone.
+Asleep is resting here: sleep pressure (its waking moments, or the hypothalamus's drive)
+sends it to rest, its state is saved, and the pressure is relieved. Learning from what it
+lived is the night's (``night.py --wait`` on the same checkpoint and state: replay of what
+it knew, every change measured and undone if it forgot; ``docs/night.md``), not this loop's.
 """
 
 from __future__ import annotations
 
+import time
+from collections import deque
 from dataclasses import dataclass
 from enum import Enum
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Deque, Dict, List, Optional
 
 import torch
 
@@ -51,29 +57,25 @@ class AutonomyLoop:
         library: Optional[Library] = None,
         curiosity: Optional[Curiosity] = None,
         segmenter: Optional[EventSegmenter] = None,
-        consolidator=None,
         sleep_after: int = 2_000,
-        continuity=None,
+        passage_bytes: int = 320,
     ):
         self.model = model
         self.cfg = cfg
         self.device = device
         self.state = state or MindState()
-        # >>> continuity: its moments are assembled as training's are, and carry the
-        # same stream as the conversation sharing its state (``session.continuity``).
-        if continuity is None:
-            from ..interface.continuity import Continuity
-
-            continuity = Continuity(cfg)
-            continuity.begin(self.state, model)
-        self.continuity = continuity
-        # <<< continuity
         self.curiosity = curiosity or Curiosity()
         self.library = library
         self.segmenter = segmenter or EventSegmenter(
             percentile=cfg.event_boundary_percentile, min_windows=cfg.event_min_windows
         )
-        self.consolidator = consolidator
+        # What it is reading: the document, and its chunk's passages still to perceive.
+        self.passage_bytes = int(passage_bytes)
+        self.reading: str = ""
+        self.passages: Deque[str] = deque()
+        self.last_surprise = 0.0
+        self.last_heard = ""                      # what it perceived last (what it asks about)
+        self._asked_at_turn = 0                   # the transcript's length when it asked
         # Sleep pressure builds with waking steps; the hypothalamus also votes.
         self.sleep_after = sleep_after
         self.phase = Phase.AWAKE
@@ -131,54 +133,83 @@ class AutonomyLoop:
         return decision
 
     # ------------------------------------------------------------------- awake
-    @torch.no_grad()
-    def perceive(
-        self,
-        video: torch.Tensor,
-        audio: torch.Tensor,
-        text: torch.Tensor,
-        episodic_store: Optional[torch.Tensor] = None,
-    ) -> Dict[str, torch.Tensor]:
-        """One waking moment. Inference only — learning happens during sleep.
-        ``video`` / ``audio`` are None for a sense the brain was made without."""
-        batch = text.shape[0]
-        dtype = self.cfg.torch_dtype
-        sensors = torch.zeros(batch, self.cfg.sensor_dim, device=self.device, dtype=dtype)
-        # >>> continuity: telemetry, drives, age, narrative, its own state and affect's
-        # gain, as training hands them to encode (brain/interface/continuity.py)
-        carried = self.continuity.inputs(self.state, batch, self.device, dtype)
-        # <<< continuity
+    def observe_surprise(self, outputs: Dict[str, torch.Tensor], stream: str = "world",
+                         surprise: Optional[float] = None) -> bool:
+        """Feed prediction error to curiosity and segmentation; report a boundary.
 
-        outputs = self.model.encode(
-            video=None if video is None else video.to(dtype),
-            audio=None if audio is None else audio.to(dtype), text=text,
-            sensors=sensors, telemetry=carried["telemetry"], drives=carried["drives"],
-            age_fraction=carried["age_fraction"],
-            language_gate=torch.ones(batch, 1, device=self.device, dtype=dtype),
-            memory=self.state.memory, episodic_store=episodic_store,
-            narrative=carried["narrative"], interoception=carried["interoception"],
-            affect_gain=carried["affect_gain"],                  # continuity
-            decode_visual=False, mask_audio=False,
-            previous=self.state.sources,                         # connectome
-        )
-        self.state.memory = outputs["memory"]
-        self.state.sources = outputs.get("sources")              # connectome
-        # >>> continuity: drives regulated by the hypothalamus's delta, the narrative's chunk
-        self.continuity.after(self.state, self.model, outputs, None, carried)
-        # <<< continuity
-        self.state.steps += 1
+        ``surprise``: as a live session measured it (how wrong the last moment's prediction
+        was about this one, graded as training grades it: ``InteractionSession.last_surprise``).
+        Without one, this moment's passive prediction against its own workspace."""
+        if surprise is None:
+            predicted = self.model.cerebellum.predict_next_passive(
+                outputs.get("cerebellum_input", outputs["memory"]))  # connectome
+            surprise = float(self.model.cerebellum.surprise(predicted, outputs["workspace"]).mean())
+        self.last_surprise = float(surprise)
+        self.curiosity.observe(stream, self.last_surprise)
+        return self.segmenter.observe(self.last_surprise)
+
+    # -------------------------------------------------------------- unprompted
+    def _passages(self, text: str) -> List[str]:
+        """A chunk cut into passages of about ``passage_bytes``, at spaces."""
+        words, out, size = text.split(), [], 0
+        current: List[str] = []
+        for word in words:
+            current.append(word)
+            size += len(word) + 1
+            if size >= self.passage_bytes:
+                out.append(" ".join(current))
+                current, size = [], 0
+        if current:
+            out.append(" ".join(current))
+        return out
+
+    def unprompted(self, session) -> Dict[str, object]:
+        """One moment nobody prompted, lived on a live conversation's ``session``.
+
+        It perceives through the session (its camera and microphone, and the passage it is
+        reading, if it is reading), so the moment is in the same trace as its conversation;
+        the surprise the session measured feeds curiosity and segmentation, and is credited
+        to what it chose a moment ago (learning progress per action); then the policy
+        chooses, and what it chose is done: ``read`` takes the next chunk of the document
+        that affords the most learning, ``ask`` puts a question to you (shown on the page,
+        until someone speaks), ``replay`` recalls what the last passage brings back,
+        ``attend`` looks again. When sleep pressure says so, it rests. Returns what happened.
+        """
+        transcript = len(getattr(session.state, "transcript", ()) or ())
+        if self.pending_question is not None and transcript > self._asked_at_turn:
+            self.pending_question = None           # someone spoke since it asked
+        text = self.passages.popleft() if self.passages else ""
+        outputs = session.perceive(text)
+        if text:
+            self.last_heard = text
+        surprise = getattr(session, "last_surprise", None)
+        boundary = self.observe_surprise(outputs, surprise=surprise)
+        if self.last_decision is not None:
+            self.curiosity.observe(f"action:{self.last_decision.action}", self.last_surprise)
+        if text and self.library is not None and self.reading:
+            self.library.report(self.reading, self.last_surprise)
         self.awake_steps += 1
-        return outputs
-
-    def observe_surprise(self, outputs: Dict[str, torch.Tensor], stream: str = "world") -> bool:
-        """Feed prediction error to curiosity and segmentation; report a boundary."""
-        predicted = self.model.cerebellum.predict_next_passive(
-            outputs.get("cerebellum_input", outputs["memory"]))  # connectome
-        surprise = float(
-            self.model.cerebellum.surprise(predicted, outputs["workspace"]).mean()
-        )
-        self.curiosity.observe(stream, surprise)
-        return self.segmenter.observe(surprise)
+        decision = self.decide(outputs)
+        done: Dict[str, object] = {"action": decision.action, "boundary": bool(boundary),
+                                   "surprise": round(self.last_surprise, 6)}
+        if decision.action == "read" and self.library is not None:
+            chosen = self.library.documents.get(decision.target) if decision.target else None
+            chunk = self.library.read(chosen)
+            if chunk is not None:
+                self.reading = str(chunk["name"])
+                self.passages.extend(self._passages(str(chunk["text"])))
+                done["read"] = {"name": self.reading, "progress": round(float(chunk["progress"]), 4)}
+        elif decision.action == "ask" and self.pending_question is None:
+            about = (self.last_heard or "what I am looking at").strip()
+            self.pending_question = f"I'm not sure I understand '{about[:80]}'. Can you say more?"
+            self._asked_at_turn = transcript
+            done["asked"] = self.pending_question
+        elif decision.action == "replay":
+            recalled = session.recall(self.last_heard or "recent", top_k=1)
+            done["recalled"] = [r.get("text", "") for r in recalled if r.get("text")][:1]
+        if self.should_sleep(outputs):
+            done["slept"] = self.sleep()
+        return done
 
     def should_sleep(self, outputs: Optional[Dict[str, torch.Tensor]] = None) -> bool:
         """Enough waking, or the hypothalamus says so."""
@@ -189,26 +220,25 @@ class AutonomyLoop:
         return False
 
     # ------------------------------------------------------------------ asleep
-    def sleep(self, corpus_batches: Callable[[int], List[tuple]], rounds: int = 32,
-              evaluate: Optional[Callable[[], Dict[str, float]]] = None) -> Dict[str, object]:
-        """Consolidate. Returns what happened, including any rollback."""
-        if self.consolidator is None:
-            self.awake_steps = 0
-            return {"skipped": "no consolidator configured"}
-
+    def sleep(self) -> Dict[str, object]:
+        """Rest: the pressure that sent it is relieved and a sleep cycle counted. What it
+        lived is learned from at night (``night.py``), with replay and an undo; nothing
+        trains here."""
         self.phase = Phase.ASLEEP
         try:
-            result = self.consolidator.sleep(corpus_batches, rounds=rounds, evaluate=evaluate)
+            return {"rested_after": self.awake_steps, "cycle": self.state.sleep_cycles + 1,
+                    "learning": "at night (night.py --wait), not here"}
         finally:
             self.phase = Phase.AWAKE
             self.awake_steps = 0
             self.state.sleep_cycles += 1
             if self.state.drives is not None:
                 self.state.drives[:, 2] = 0.0  # rested
-        return result
 
     # ---------------------------------------------------------------- persist
     def checkpoint_state(self, path) -> None:
+        """Its curiosity and segmenter into the mind state, saved at ``path`` (``live.py``
+        does it with every save, so what interests it carries across a restart)."""
         self.state.curiosity = self.curiosity.state()
         self.state.segmenter = self.segmenter.state()
         self.state.save(path)
@@ -227,7 +257,50 @@ class AutonomyLoop:
                 "progress": round(self.last_decision.progress, 6),
             },
             "pending_question": self.pending_question,
+            "reading": self.reading or None,
             "curiosity": self.curiosity.summary(),
             "events": self.segmenter.boundaries,
             "library": None if self.library is None else self.library.summary(),
         }
+
+
+def drive(app, loop: AutonomyLoop, session, *, every: float = 2.0, quiet: float = 20.0,
+          log: Callable[[str], None] = print):
+    """Run ``loop.unprompted(session)`` every ``every`` seconds while nobody has spoken for
+    ``quiet`` seconds, for as long as the page ``app`` serves (its lifespan). It runs on the
+    server's own event loop, where every turn runs too (``brain/interface/server.py``: its
+    handlers are ``async`` so that two turns never interleave in one trace), so a turn and
+    an unprompted moment never do either. Returns ``app``."""
+    import asyncio
+    import contextlib
+
+    def spoken_since() -> float:
+        transcript = getattr(session.state, "transcript", None) or []
+        last = getattr(transcript[-1], "timestamp", 0.0) if transcript else 0.0
+        return time.time() - float(last or 0.0)
+
+    async def run() -> None:
+        while True:
+            await asyncio.sleep(every)
+            if spoken_since() < quiet:
+                continue
+            try:
+                loop.unprompted(session)
+            except Exception as error:  # noqa: BLE001 — a bad moment does not end its day
+                log(f"[autonomy] an unprompted moment failed: {type(error).__name__}: {error}")
+
+    before = app.router.lifespan_context
+
+    @contextlib.asynccontextmanager
+    async def lifespan(served):
+        task = asyncio.get_running_loop().create_task(run())
+        try:
+            async with before(served) as state:
+                yield state
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+
+    app.router.lifespan_context = lifespan
+    return app
