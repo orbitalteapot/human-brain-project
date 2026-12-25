@@ -50,9 +50,9 @@ system.
 **Kinds** and their ``data`` (every field optional unless marked; readers must accept
 fields they do not know, and the writer may add more):
 
-* ``record.open`` — a process began writing: ``{"pid", "host", "provenance"}``
+* ``record.open`` — a process began writing: ``{"pid", "host", "provenance", "paused"}``
   (``provenance()``: code commit, whether the tree was dirty, the checkpoint's
-  fingerprint).
+  fingerprint; ``paused``: the welfare pause as the writer held it then, or null).
 * ``day.begin`` — the first row of a day file: ``{"previous_day"}``.
 * ``life.start`` / ``life.stop`` — the life began or ended: ``{"name", "world",
   "preset", "modalities", "provenance"}``.
@@ -104,6 +104,11 @@ fields they do not know, and the writer may add more):
   into one row with ``repeats``).
 * ``welfare.resume`` — the owner lifted the welfare pause (below) before the entity's
   next night: ``{"reason"*, "paused_by": seq of the welfare row, "rule"}``.
+* ``welfare.lifted`` — the writer lifted the welfare pause (below): the entity's next
+  night reported, inside its night by the writer's own clock: ``{"by": "night", "night"
+  (the date its window opened, on the house's wall clock), "report" (the night row's
+  seq), "at" (the house's wall clock when it arrived), "zone", "window", "paused_by", "rule"}``.
+  The writer's own row, never the life's.
 * ``record.verified`` — the writer rewrote closed days the verified prefix holds
   (``rewrite_rows``, to forget someone), walked each again and added an entry for its new
   bytes (``verified.py``): ``{"after": "rewrite", "days": {day: {"sha256", "bytes", "rows",
@@ -162,12 +167,23 @@ rows already written change, and only in ways that keep their hashes.
 
 **The welfare pause** (the owner's decision, ``docs/research/governance.md``): once a
 ``welfare`` row has ended research sessions (``action: "end_sessions"``), no new session
-may begin until after the entity's next night. ``begin`` raises ``ResearchPaused``. The
-pause is read from the record itself (``pause_of``): the newest such ``welfare`` row that
-is later than the newest night ``report`` row (``{"phase": "report"}``) and the newest
-``welfare.resume`` row. So it survives restarts, and it is lifted by the next night's
-report or by the owner (``resume``: ``python -m brain.research.recorder resume --reason TEXT``
-with the record's own writer, else ``python -m brain.research resume --life ... --reason TEXT``).
+may begin until after the entity's next night. ``begin`` raises ``ResearchPaused``. Only
+rows the writer writes itself decide it, never one the life sends: the pause is read from
+the record (``pause_of``) as the newest such ``welfare`` row unless a ``welfare.lifted`` or
+a ``welfare.resume`` row came after it. So it survives restarts, and it is lifted by the
+entity's next night or by the owner (``resume``: ``python -m brain.research.recorder resume
+--reason TEXT`` with the record's own writer, else ``python -m brain.research resume --life
+... --reason TEXT``).
+
+**The night that lifts it** is decided by the writer as a night ``report`` row
+(``{"phase": "report"}``) arrives, by **its own clock** (``clock``; never a time the row's
+sender gives) on the house's wall clock (``HouseNight``: ``world/locale.json``'s zone,
+Europe/Oslo, and the night's window, 01:00-05:00 unless the writer is given another). The
+report lifts the pause only when it arrives inside the night, after the ``welfare`` row
+that paused, and is the first report of that night; the writer then writes a
+``welfare.lifted`` row. Any other report is kept as the plain row it is, and the writer
+adds a ``note`` saying that it did not lift the pause, and why. A life whose code writes a
+report by day (faulty, or changed by itself) so lifts nothing.
 
 **Participants** given to ``begin`` are checked against ``participants.json`` in the
 record's folder when it exists (``brain/research/participants.py``): one who withdrew is
@@ -226,6 +242,13 @@ WHO = "@who"
 FORGOTTEN = "[forgotten]"
 #: The row that says the owner lifted the welfare pause before the entity's next night.
 RESUME = "welfare.resume"
+#: The row that says the entity's next night lifted the welfare pause: the writer's own,
+#: written when the night's first report arrived inside the night by the writer's clock.
+LIFTED = "welfare.lifted"
+#: The entity's night on the house's wall clock (``brain/agency/night.py``'s ``Window``),
+#: unless the writer is given another: ``--night-window`` or ``$HBP_NIGHT_WINDOW``.
+NIGHT_WINDOW = "01:00-05:00"
+NIGHT_ENV = "HBP_NIGHT_WINDOW"
 #: The participants registry, in the record's folder (``brain/research/participants.py``).
 REGISTRY = "participants.json"
 #: The kinds of row a walk notes the place of, day by day, with every row that holds a
@@ -448,19 +471,69 @@ class ParticipantRefused(ValueError):
     """Someone given as a participant may not take part: the registry says they withdrew."""
 
 
+class HouseNight:
+    """The entity's night as the record's writer keeps it: ``window`` (``HH:MM-HH:MM``,
+    ``brain/agency/night.py``'s ``Window``; it may cross midnight) on the house's wall
+    clock, in the house's time zone (``locale``: ``world/locale.json``, Europe/Oslo with
+    its summer time; the file's rule where the machine has no zone database). Only the
+    writer's own clock is read against it."""
+
+    def __init__(self, window: Any = NIGHT_WINDOW, locale: Any = None):
+        from brain.agency.night import Window
+        from world.locale import load_locale
+
+        self.window = window if isinstance(window, Window) else Window.parse(str(window))
+        self.locale = locale if locale is not None else load_locale()
+
+    @classmethod
+    def configured(cls, window: Optional[str] = None) -> "HouseNight":
+        """The night a writer keeps: ``window``, else ``$HBP_NIGHT_WINDOW``, else 01:00-05:00."""
+        return cls(window or os.environ.get(NIGHT_ENV, "").strip() or NIGHT_WINDOW)
+
+    @property
+    def zone(self) -> str:
+        return str(self.locale.timezone)
+
+    def wall(self, t: float) -> dt.datetime:
+        """The house's wall clock at Unix time ``t`` (aware, in its zone)."""
+        return self.locale.at(dt.datetime.fromtimestamp(float(t), dt.timezone.utc))
+
+    def night_of(self, t: float) -> Optional[str]:
+        """The night Unix time ``t`` falls in, named by the date on the house's wall clock
+        when its window opened (``2027-01-06``), or None when ``t`` is in no night."""
+        wall = self.wall(t)
+        if not self.window.contains(wall):
+            return None
+        start, end = self.window._times()
+        day = wall.date()
+        if end <= start and wall.time() < end:           # a window across midnight, after it
+            day -= dt.timedelta(days=1)
+        return day.isoformat()
+
+    def __str__(self) -> str:
+        return f"{self.window} {self.zone}"
+
+
 class ResearchRecord:
     """The writer: one per record, in the living process. Thread-safe (the tick loop,
     the page's API and the night all write). Rows are flushed and fsynced in batches:
     ``sync_every`` rows or ``sync_seconds``, whichever comes first, and at ``close``.
 
     ``event(kind, data, who, tick)`` appends a row and returns it; ``begin``/``end``
-    open and close a research session; ``mark`` and ``note`` are a researcher's."""
+    open and close a research session; ``mark`` and ``note`` are a researcher's.
+
+    ``clock`` is the writer's own clock: it gives each row its time, and it alone says
+    whether a night's report arrived inside the night (``night``: a ``HouseNight``,
+    default ``$HBP_NIGHT_WINDOW``, else 01:00-05:00, in the house's zone) and so lifts the
+    welfare pause."""
 
     def __init__(self, root: PathLike = DEFAULT_ROOT, clock: Callable[[], float] = time.time,
                  sync_every: int = 50, sync_seconds: float = 2.0,
-                 provenance_of: Optional[Dict[str, Any]] = None):
+                 provenance_of: Optional[Dict[str, Any]] = None,
+                 night: Optional[HouseNight] = None):
         self.root = Path(root)
         self.clock = clock
+        self.night = night if night is not None else HouseNight.configured()
         self.sync_every, self.sync_seconds = int(sync_every), float(sync_seconds)
         for folder in (self.root, self.root / "days", self.root / "sessions"):
             private_folder(folder)
@@ -478,15 +551,19 @@ class ResearchRecord:
         self.seq, self.prev = self._resume()
         #: The welfare pause in force (``pause_of``), or None; kept up to date row by row.
         self.paused: Optional[Dict[str, Any]] = pause_of(self.root)
+        #: The newest night that has reported (``HouseNight.night_of``), or None: only a
+        #: night's first report may lift the pause.
+        self.reported_night: Optional[str] = newest_reported_night(self.root, self.night)
         self.open_sessions: Dict[str, Dict[str, Any]] = {
             info["id"]: info for info in list_sessions(self.root) if not info.get("ended")}
         self.closed = False
         #: Called with each row just written (welfare rules, live views). A listener may
         #: write rows itself; one that raises is dropped, with a ``note`` saying so.
         self.listeners: List[Callable[[Dict[str, Any]], None]] = []
+        # ``paused``: the pause as this writer found it, so reading back stops here (pause_of).
         self.event("record.open", {"pid": os.getpid(), "host": socket.gethostname(),
                                    "provenance": provenance_of if provenance_of is not None
-                                   else provenance()})
+                                   else provenance(), "paused": self.paused})
 
     # -------------------------------------------------------------- the chain
     def _resume(self) -> Tuple[int, str]:
@@ -555,6 +632,9 @@ class ResearchRecord:
             if self.closed:
                 raise RuntimeError("the research record is closed")
             when = float(self.clock() if t is None else t)
+            # When it arrived, by the writer's own clock: what a night's report is judged
+            # by, whatever time a caller gave the row.
+            arrived = when if t is None else float(self.clock())
             # Days only move forward: a clock set back across midnight (a time sync)
             # keeps writing the newest day, so the files stay in the chain's order. The
             # row's own ``t`` says what the clock said.
@@ -574,7 +654,36 @@ class ResearchRecord:
                     self._append("note", {"text": f"listener {getattr(listener, '__name__', listener)!s} "
                                                   f"dropped: {type(error).__name__}: {error}"},
                                  "", None, None)
+            if night_report(row):
+                self._night_reported(row, arrived)
             return row
+
+    def _night_reported(self, row: Dict[str, Any], arrived: float) -> None:
+        """A night's ``report`` row arrived at ``arrived`` (the writer's clock). It lifts
+        the welfare pause in force only when it arrived inside the night (``self.night``)
+        and is the first report of that night (the pause came before it, since it is in
+        force): then a ``welfare.lifted`` row. Otherwise the report stays a plain row, and
+        a ``note`` says why it lifted nothing."""
+        night = self.night.night_of(arrived)
+        first = night is not None and night != self.reported_night
+        if night is not None:
+            self.reported_night = night
+        pause = self.paused
+        if pause is None:
+            return
+        at = self.night.wall(arrived).strftime("%Y-%m-%d %H:%M")
+        if first:
+            self.event(LIFTED, {"by": "night", "night": night, "report": row["seq"], "at": at,
+                                "zone": self.night.zone, "window": str(self.night.window),
+                                "paused_by": pause.get("seq"), "rule": pause.get("rule")})
+            return
+        why = (f"it arrived at {at} ({self.night.zone}) by the record's writer's clock, outside "
+               f"the night ({self.night.window})" if night is None
+               else f"the night of {night} had already reported (only a night's first report counts)")
+        self.event("note", {"text": f"A night report (row {row['seq']}) did not lift the welfare pause: "
+                                    f"{why}. Research stays paused (rule {pause.get('rule')!r}, row "
+                                    f"{pause.get('seq')}) until a night's first report arrives inside "
+                                    f"its night, or the owner lifts it."})
 
     def mark(self, label: str, note: str = "", who: str = "") -> Dict[str, Any]:
         return self.event("marker", {"label": label, "note": note}, who=who)
@@ -753,19 +862,26 @@ class ResearchRecord:
 
 
 # ------------------------------------------------------------------ the welfare pause
-_PAUSE_MARKS = ('"kind":"welfare"', '"kind":"night"', f'"kind":"{RESUME}"')
+#: What a line must hold to be read for the pause: only rows the writer writes itself.
+_PAUSE_MARKS = ('"kind":"welfare"', f'"kind":"{LIFTED}"', f'"kind":"{RESUME}"')
+_OPEN_MARK = '"kind":"record.open"'
+
+
+def night_report(row: Dict[str, Any]) -> bool:
+    """Whether ``row`` is a night's ``report`` (``{"kind": "night", "data": {"phase": "report"}}``)."""
+    return row.get("kind") == "night" and (row.get("data") or {}).get("phase") == "report"
 
 
 def _pausing(row: Dict[str, Any]) -> Optional[bool]:
     """True for a row that pauses research sessions (a ``welfare`` row that ended
-    sessions), False for one that lifts the pause (a night's ``report``, the owner's
-    ``welfare.resume``), None for any other."""
+    sessions), False for one that lifts the pause (the writer's ``welfare.lifted``: the
+    entity's next night; the owner's ``welfare.resume``), None for any other. A night's
+    ``report`` itself decides nothing: the writer judges it as it arrives
+    (``ResearchRecord._night_reported``)."""
     kind, data = row.get("kind"), row.get("data") or {}
     if kind == "welfare":
         return True if data.get("action") == "end_sessions" and data.get("sessions") else None
-    if kind == "night":
-        return False if data.get("phase") == "report" else None
-    if kind == RESUME:
+    if kind in (LIFTED, RESUME):
         return False
     return None
 
@@ -783,28 +899,66 @@ def _pause(row: Dict[str, Any]) -> Dict[str, Any]:
             "sessions": data.get("sessions"), "message": message}
 
 
+def _held(row: Dict[str, Any]) -> Optional[Tuple[Optional[Dict[str, Any]]]]:
+    """What a row says of the pause, as ``(pause or None,)``, or None when it says nothing:
+    a pausing or lifting row (``_pausing``), or a ``record.open`` row, which says the pause
+    as its writer held it then (``"paused"``), so that reading back stops there."""
+    effect = _pausing(row)
+    if effect is not None:
+        return (_pause(row) if effect else None,)
+    data = row.get("data") or {}
+    if row.get("kind") == "record.open" and "paused" in data:
+        held = data["paused"]
+        return (dict(held) if isinstance(held, dict) and "seq" in held else None,)
+    return None
+
+
 def pause_of(root: PathLike = DEFAULT_ROOT) -> Optional[Dict[str, Any]]:
     """The welfare pause in force in the record at ``root``, or None: the newest
-    ``welfare`` row that ended sessions, unless a night's ``report`` or a
-    ``welfare.resume`` came after it. ``{"seq", "t", "rule", "sessions", "message"}``.
-    Reads day files newest first and stops at the first that decides (a night a day, so
-    usually one file)."""
+    ``welfare`` row that ended sessions, unless a ``welfare.lifted`` (its next night) or a
+    ``welfare.resume`` (the owner) came after it. ``{"seq", "t", "rule", "sessions",
+    "message"}``. Only rows the writer writes itself are read: a night's ``report`` is
+    the life's, and lifts nothing by being there. Reads day files newest first and stops
+    at the first that decides; each writer's ``record.open`` row says the pause as it held
+    it, so that is usually the newest file."""
     for path in reversed(day_files(root)):
         decided = None
         with path.open("r", encoding="utf-8") as handle:
             for line in handle:
-                if not line.endswith("\n") or not any(mark in line for mark in _PAUSE_MARKS):
+                if not line.endswith("\n") or not (any(mark in line for mark in _PAUSE_MARKS)
+                                                    or (_OPEN_MARK in line and '"paused":' in line)):
                     continue
                 try:
                     row = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                effect = _pausing(row)
-                if effect is not None:
-                    decided = (effect, row)
+                held = _held(row)
+                if held is not None:
+                    decided = held
         if decided is not None:
-            return _pause(decided[1]) if decided[0] else None
+            return decided[0]
     return None
+
+
+def newest_reported_night(root: PathLike, night: HouseNight) -> Optional[str]:
+    """The newest night (``night.night_of``) a ``report`` row arrived in, by the rows' own
+    times (the writer's clock), among the two newest day files: a night lasts less than a
+    day, so a report of the night now going on is in them. None when there is none."""
+    newest = None
+    for path in day_files(root)[-2:]:
+        with path.open("r", encoding="utf-8") as handle:
+            for line in handle:
+                if not line.endswith("\n") or '"kind":"night"' not in line or '"report"' not in line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if night_report(row):
+                    found = night.night_of(float(row.get("t") or 0.0))
+                    if found is not None:
+                        newest = found
+    return newest
 
 
 def check_participants(root: PathLike, participants: Sequence[Dict[str, str]]) -> List[str]:

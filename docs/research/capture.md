@@ -62,7 +62,10 @@ a Unix socket.
   `python -m brain.research resume` without `--life` does the same with
   `HBP_RECORD_SOCKET` set); any other account is refused before a byte of it is read. The
   life cannot write the writer's own rows (`record.open`, `day.begin`, sessions other than
-  through `begin`/`end`, `welfare`, `welfare.resume`, `forget`) nor choose a row's time.
+  through `begin`/`end`, `welfare`, `welfare.resume`, `welfare.lifted`, `forget`) nor
+  choose a row's time. Whether its night's `report` lifts the welfare pause is the writer's
+  to judge, by its own clock (`--night-window`, `$HBP_NIGHT_WINDOW`; default 01:00-05:00 in
+  the house's time).
   Through the life's research API, `resume` answers 423 with how the owner lifts it.
 * **Welfare runs in the writer**, attached to the record there (`/etc/hbp/welfare.toml`,
   else the defaults): every `state` row passes through the rules whoever wrote it; their
@@ -327,11 +330,14 @@ before it is copied; `Living` hands its `save` to its capture as `save_life`).
   session's file. Fields the API does not know are ignored. 400 for a malformed field,
   404 for a session that is not open.
 * **The welfare pause.** After a welfare rule ended sessions (sustained pain or distress),
-  beginning a session answers 423 with the reason in words until the entity's next night
-  has written its `report` row, or the owner lifts it: `POST /api/research/resume` with a
-  `reason`, answered only on the life's own machine (loopback; 403 elsewhere, 409 when
-  nothing is paused), writes a `welfare.resume` row. The pause is read from the record, so
-  a restart keeps it (`record.py`).
+  beginning a session answers 423 with the reason in words until the entity's next night,
+  or until the owner lifts it: `POST /api/research/resume` with a `reason`, answered only on
+  the life's own machine (loopback; 403 elsewhere, 409 when nothing is paused), writes a
+  `welfare.resume` row. The night counts as the record's writer sees it: the night's first
+  `report` row arriving inside the night (01:00-05:00 in the house's time) by the writer's
+  own clock, which then writes a `welfare.lifted` row; a report at another hour lifts
+  nothing, and a note says so (`record.py`, "The night that lifts it"). The pause is read
+  from the writer's own rows, so a restart keeps it.
 * **Participants** are checked against `research/participants.json` when it exists: one
   who withdrew is refused (403), by pseudonym or by the salted digest the registry keeps
   of their name, and the answer says they withdrew and come back only by consenting
@@ -512,7 +518,7 @@ are the life's, source and confidence included.
 `tests/test_research_join.py` (where capture meets protocols and governance): the API
 takes a protocol's rows and only those; sustained pain ends the session with reason
 `welfare` and a live protocol waiting in it stops at once; sessions then answer 423 until
-the next night's report or the owner's `resume`, through a restart and from the command
+the next night's report (inside its night) or the owner's `resume`, through a restart and from the command
 line; a withdrawn participant is refused and an unknown one noted; one who withdrew is
 refused by name (the registry keeps only a salted digest of it) until they consent again,
 under a new pseudonym; one of the household is not taken for a registered person; a person

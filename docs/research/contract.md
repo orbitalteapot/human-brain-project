@@ -113,9 +113,12 @@ life owns the record's writer lock, so every write while it lives goes through t
   pain or distress), no research session may begin until after the entity's next night
   (the owner's decision, `governance.md`). `POST /api/research/sessions` then answers
   **423** with the reason in words (`{"error", "paused": {"seq", "t", "rule", "sessions",
-  "message"}}`). The pause is read from the record (`brain/research/record.py`): a
-  `welfare` row with `"action": "end_sessions"` later than the newest night `report` row
-  and the newest `welfare.resume` row. It survives restarts. The owner can lift it sooner
+  "message"}}`). The pause is read from the record (`brain/research/record.py`), from rows
+  only the record's writer writes: a `welfare` row with `"action": "end_sessions"` later
+  than the newest `welfare.lifted` and `welfare.resume` rows. It survives restarts. The
+  writer writes `welfare.lifted` when the night's first `report` row arrives inside the
+  night (01:00-05:00 in the house's time, or the writer's `--night-window`) by its own
+  clock; a report at another hour lifts nothing (a `note` says so). The owner can lift it sooner
   with `POST /api/research/resume`, which is answered only on the life's own machine
   (loopback) and writes a `welfare.resume` row with the reason (409 when nothing is
   paused).
