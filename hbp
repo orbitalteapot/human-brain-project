@@ -1452,7 +1452,8 @@ def withdraw(cfg: dict, home: Path, docker: Docker, words: List[str]) -> int:
 def cmd_enrol(args) -> int:
     """Enrol a voice into the life's people memory, as the life, with the life stopped."""
     cfg, home, docker = prepared(args)
-    if running(cfg, home, docker, "life"):
+    was_running = running(cfg, home, docker, "life")
+    if was_running:
         print("Stopping the life for the enrolment (it saves itself) ...")
         docker.run([*compose(cfg, home, role_profiles(cfg)), "stop", "coordinator", "life"])
     voice = Path(args.voice).expanduser().resolve()
@@ -1476,7 +1477,8 @@ def cmd_enrol(args) -> int:
                                                 interactive=False))
             life += ["--role", args.role, "--registry", "-", "--state", "checkpoints/world.state"]
             code = docker.run(life, input=entry, check=False).returncode
-    print("Start it again: ./hbp up")
+    print("Start it again: ./hbp up" if was_running else
+          "Then: ./hbp up (it knows you from its first moment)" if args.role == "owner" else "Then: ./hbp up")
     return code
 
 

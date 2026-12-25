@@ -357,6 +357,23 @@ def test_setup_again_builds_nothing_when_the_images_are_there(tmp_path, monkeypa
     assert len(built) == 2
 
 
+def test_enrol_says_what_comes_next_whether_the_life_ran_or_not(tmp_path, monkeypatch, capsys):
+    _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--owner-name", "Kari", "--no-build", "--cpu",
+         "--owner-uid", "1000")
+    voice = tmp_path / "me.wav"
+    voice.write_bytes(b"RIFF")
+    capsys.readouterr()
+    _, ran = _run(tmp_path, monkeypatch, "enrol", "--voice", str(voice))          # before its first up
+    assert "Then: ./hbp up (it knows you from its first moment)" in capsys.readouterr().out
+    assert not any(" stop " in " ".join(c) + " " for c in ran)
+    assert any("scripts/enrol_owner.py" in c and "--avatar" in c for c in ran)
+    monkeypatch.setattr(hbp, "running", lambda *a: True)
+    _, ran = _run(tmp_path, monkeypatch, "enrol", "--voice", str(voice))
+    out = capsys.readouterr().out
+    assert "Stopping the life" in out and "Start it again: ./hbp up" in out
+    assert any(c[-3:] == ["stop", "coordinator", "life"] for c in ran)
+
+
 class FailingBuild(hbp.Docker):
     """A docker whose builds fail, as a build that could not fetch torch does."""
 

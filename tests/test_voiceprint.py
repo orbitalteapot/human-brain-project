@@ -336,8 +336,16 @@ def test_enrolment_records_the_owners_print_through_the_model(tmp_path, stand_in
     other = tmp_path / "other" / "mind.state"
     assert enrol(["--name", "Alex", "--voice", str(tmp_path / "owner.wav"), "--state", str(other),
                   "--voice-model", "stand-in"]) == 0
-    assert "voice print: none" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "voice print: none" in out and "python -m brain.regionparallel host" in out
     assert not PeopleMemory.load(other.parent / "memory" / "people").prints.prints
+    # Through ./hbp enrol, in the life's container: what to do is ./hbp's.
+    monkeypatch.setenv("HBP_CONTAINER", "1")
+    third = tmp_path / "third" / "mind.state"
+    assert enrol(["--name", "Alex", "--voice", str(tmp_path / "owner.wav"), "--state", str(third),
+                  "--voice-model", "stand-in"]) == 0
+    out = capsys.readouterr().out
+    assert "`./hbp pair gpu-pc`" in out and "`./hbp enrol` again" in out and "regionparallel" not in out
 
 
 def test_prints_survive_a_restart_and_follow_a_merge(tmp_path):

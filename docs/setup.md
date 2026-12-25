@@ -365,7 +365,8 @@ In this order:
    (`chmod 600`). Fill each person's `mind` in `~/.config/hbp/household.json` and `./hbp up`
    again; `./hbp logs world` says who talks through which model.
 2. **Phones / small PCs**: `llama-server --host 0.0.0.0` (or Ollama).
-3. **Spark**: `./hbp setup spark`, `./hbp fetch`, `./hbp up`. It prints the anchor key's
+3. **Spark**: `./hbp setup spark`, `./hbp fetch`, then enrol yourself (step 7: its first `./hbp
+   up` is its first moment), then `./hbp up`. It prints the anchor key's
    line, and registers you as the owner with a join token of your own
    (`~/.config/hbp/owner.token`, for step 10). Copy the visitors file it wrote
    (`~/.config/hbp/visitors.json`) to the world PC's `~/.config/hbp/` and run `./hbp visitors
@@ -376,11 +377,14 @@ In this order:
    `./hbp setup spark --anchors <that machine>` (if not given), `./hbp up`.
 6. **Every machine**: `./hbp check` until it is green (the boundaries from the host, then
    `system_check.py` inside the containers, a fix under each red).
-7. **Enrol the owner** on the Spark, before its first day, so it knows you from its first
-   moment: record 10–30 s of yourself speaking on your PC (`arecord -d 20 -f S16_LE -r 16000
-   me.wav`), copy it to the Spark, then `./hbp enrol --voice me.wav` (`scripts/enrol_owner.py`
-   as the life, in its container, with the life stopped: your name, your visitor name, your
-   voice's print). Then `./hbp up`.
+7. **Enrol the owner** on the Spark, before its first day (before its first `./hbp up`, step
+   3), so it knows you from its first moment: record 10–30 s of yourself speaking on your PC
+   (`arecord -d 20 -f S16_LE -r 16000 me.wav`), copy it to the Spark, then `./hbp enrol --voice
+   me.wav` (`scripts/enrol_owner.py` as the life, in its container, with the life stopped: your
+   name, your visitor name, your voice's print). Then `./hbp up`. Enrolled later, it knows you
+   from then on: `./hbp enrol` stops the life first and says to start it again. Your voice's
+   print needs the GPU PC's feature host (step 4); until then it knows your voice by its
+   signature, and says so: enrol again once the GPU PC is up.
 8. **Its infancy**: `./hbp logs life -f` prints each accelerated step;
    `living in real time (2 accelerated day(s) behind it)` when it moves into the world.
 9. Open `http://spark:8080/mind`: its body, needs, regions and thoughts, live (the page
