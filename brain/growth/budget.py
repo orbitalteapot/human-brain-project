@@ -286,6 +286,7 @@ class Budget:
     cap: Optional[float] = None         # the owner's limit on the training state
     measured_at: float = field(default_factory=time.time)
     notes: List[str] = field(default_factory=list)
+    hidden: int = 0                     # the workspace feed-forward's units, as measured (0: unknown)
 
     # ---------------------------------------------------------------- figures
     @property
@@ -435,7 +436,7 @@ def _build(cfg, memory: Dict[str, object], *, trainable: int, optimizer: str, sh
         unit_activation=unit_activation(cfg, windows, shape["layers"]),
         episode_bytes=float(stores or 1) * episode_bytes(cfg),
         free=None if memory.get("free") is None else float(memory["free"]),
-        notes=notes)
+        notes=notes, hidden=int(hidden or 0))
     return budget.with_cap(cap_gb)
 
 
@@ -648,7 +649,9 @@ class CoreBudget:
         copy = grown * self.spark.copy_bytes_per_parameter * (1.0 + self.spark.slack)
         # The activations of the layers it has now are in what stays resident already; a
         # layer's own cost counts them again, so they are given back here once.
-        spark = (self.spark.for_state * spend - self._rest_state() - copy
+        # ``spend`` keeps the one-machine plan's margin on the Spark (a share of its room
+        # now, for the estimates' error) and that share of each shard's.
+        spark = (self.spark.for_state - (1.0 - spend) * self.spark.room - self._rest_state() - copy
                  + self.layers * self.spark.layer_activation * (1.0 + self.spark.slack)
                  - resident * (1.0 + self.spark.slack))
         per_layer = self.per_layer_at(hidden)

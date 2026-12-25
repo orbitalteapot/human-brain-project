@@ -78,7 +78,10 @@ class Shape:
 
 
 def shape_of(cfg, budget: Budget) -> Shape:
-    hidden = int(getattr(cfg, "workspace_ffn_hidden", 0) or 0) or ops.default_hidden(cfg.model_dim)
+    # The width measured on the brain itself where the budget has it: a donor's workspace is
+    # as wide as its donor made it, not the block's default.
+    hidden = int(getattr(budget, "hidden", 0) or 0) or int(getattr(cfg, "workspace_ffn_hidden", 0) or 0) \
+        or ops.default_hidden(cfg.model_dim)
     return Shape(int(cfg.transformer_layers), hidden, int(cfg.episodic_capacity), budget.trainable)
 
 
