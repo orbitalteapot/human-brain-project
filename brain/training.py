@@ -229,8 +229,16 @@ class LifespanTrainer:
             device=device, dtype=cfg.torch_dtype
         )
 
-        self.audiovisual_queue = NegativeQueue(cfg.model_dim, cfg.negative_queue_size).to(device)
-        self.grounding_queue = NegativeQueue(cfg.model_dim, cfg.negative_queue_size).to(device)
+        # Each bank of negatives serves one objective, and exists only where it does:
+        # audio-visual alignment needs both senses, word-to-object grounding needs sight.
+        # (At full width each bank is negative_queue_size x model_dim floats that a brain
+        # made without those senses would hold and never read.)
+        self.audiovisual_queue = (
+            NegativeQueue(cfg.model_dim, cfg.negative_queue_size).to(device)
+            if self.sees and self.hears else None)
+        self.grounding_queue = (
+            NegativeQueue(cfg.model_dim, cfg.negative_queue_size).to(device)
+            if self.sees else None)
 
         groups = parameter_groups(self.model, cfg.weight_decay)
         groups[0]["params"] += [

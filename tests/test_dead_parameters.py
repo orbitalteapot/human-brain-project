@@ -1,10 +1,11 @@
-"""No dead parameters: what a brain on the legacy blocks trains with.
+"""No dead parameters, and no buffer the brain or its trainer holds and never reads.
 
 The owner's standing rule is that every part of the brain has a real connection and a
 purpose. The day's steps are held per configuration elsewhere (``test_modalities``,
 ``test_embodiment``, ``test_borrowed_senses``, ``test_language_donor``,
 ``test_robot_senses``). This file holds:
 
+* the trainer holds a bank of negatives only for an objective the brain has;
 * the legacy blocks (``modern_blocks=False``) train, causal narrative included, with no
   dead parameter.
 """
@@ -20,6 +21,17 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_modalities import loaders_for, tiny, trainer_for  # noqa: E402
+
+from brain import modalities  # noqa: E402
+
+
+def test_the_trainer_holds_a_bank_of_negatives_only_for_an_objective_it_has():
+    for made in ("text", "text,hearing", "text,vision", "text,hearing,vision", "text,scene"):
+        cfg = tiny(made)
+        trainer = trainer_for(cfg)
+        sees, hears = modalities.sees(cfg), modalities.hears(cfg)
+        assert (trainer.audiovisual_queue is not None) == (sees and hears), made
+        assert (trainer.grounding_queue is not None) == sees, made
 
 
 @pytest.mark.parametrize("made", ["text", "text,hearing,vision"])
