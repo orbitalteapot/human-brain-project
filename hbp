@@ -71,6 +71,18 @@ GATEWAY_PORT = 47480
 #: up gives the relay or the gateway a copy it reads and cannot change).
 GATEWAY_KEY = "gateway.key"
 GATEWAY_CODE_PREFIX = "hbpgw1."
+#: The writer of its code changes (world/code_writer.py) on the gateway's machine: its port for the
+#: Spark's code relay (world/code_relay.py), the owner's API key (owner-only here; ./hbp up gives the
+#: code writer alone a copy), and the relay's socket the life's night asks.
+CODE_WRITER_PORT = 47481
+CODE_WRITER_KEY = "code-writer.key"
+CODE_SOCKET = "/run/hbp-code/code.sock"
+CODE_RELAY_UID, CODE_WRITER_UID = 10006, 10007
+#: The code writer's budget a night unless the owner sets another (requests, input and output
+#: tokens), and the prices a night at the cap is costed at (dollars per million tokens; the
+#: owner's to correct for the model they chose).
+CODE_WRITER_BUDGET = {"requests": 5, "input_tokens": 250_000, "output_tokens": 60_000}
+CODE_WRITER_PRICES = {"price_in": 4.0, "price_out": 20.0}
 LIFE_UID, RECORD_UID, WEB_UID, PAGE_UID, WORLD_UID, RESEARCH_GID = 10001, 10002, 10003, 10004, 10010, 10100
 LIFE_REPO = "/srv/hbp/life/human-brain-project"
 DEFAULT_BASE = "python:3.13-slim-trixie"
@@ -133,8 +145,11 @@ def defaults() -> dict:
                 # address on the core link, the link, this machine's interface and address on it.
                 "core_join": "", "core_spark": "", "core_link": "", "core_iface": "", "core_address": ""},
         "anchors": {"key": "", "from": "", "port": 2222},
-        # The gateway PC: the Spark's address(es), the only ones it answers (from the join code).
-        "gateway": {"from": [], "spark": ""},
+        # The gateway PC: the Spark's address(es), the only ones it answers (from the join code);
+        # the writer of its code changes beside it: on (a key and a model given), the Claude model
+        # the owner chose (no default), the budget a night and the prices it is costed at.
+        "gateway": {"from": [], "spark": "",
+                    "code_writer": {"enabled": False, "model": "", **CODE_WRITER_BUDGET, **CODE_WRITER_PRICES}},
         "nets": {},
     }
 
@@ -226,6 +241,36 @@ def gateway_mode(cfg: dict) -> str:
     if "spark" in roles and (cfg["spark"].get("gateway") or "").strip():
         return "relay"
     return ""
+
+
+def code_writer_on(cfg: dict) -> bool:
+    """Whether the writer of its code changes runs on this machine: beside its gateway, with a
+    key and a model given at setup."""
+    writer = cfg["gateway"].get("code_writer") or {}
+    return "gateway" in roles_of(cfg) and bool(writer.get("enabled")) and bool(str(writer.get("model") or "").strip())
+
+
+def code_relay_on(cfg: dict) -> bool:
+    """Whether the Spark's code relay runs here: where the gateway is on another PC (the Spark
+    learns from that PC, over the paired link, whether it has a code writer), or beside the
+    life with a code writer of its own."""
+    if "spark" not in roles_of(cfg):
+        return False
+    mode = gateway_mode(cfg)
+    return mode == "relay" or (mode == "local" and code_writer_on(cfg))
+
+
+def code_writer_cost(writer: dict) -> Tuple[float, str]:
+    """What a night at the code writer's cap costs, and the sentence that says so."""
+    requests = int(writer.get("requests") or CODE_WRITER_BUDGET["requests"])
+    tokens_in = int(writer.get("input_tokens") or CODE_WRITER_BUDGET["input_tokens"])
+    tokens_out = int(writer.get("output_tokens") or CODE_WRITER_BUDGET["output_tokens"])
+    price_in = float(writer.get("price_in") if writer.get("price_in") is not None else CODE_WRITER_PRICES["price_in"])
+    price_out = float(writer.get("price_out") if writer.get("price_out") is not None else CODE_WRITER_PRICES["price_out"])
+    cost = (tokens_in * price_in + tokens_out * price_out) / 1e6
+    return cost, (f"a night at the cap ({requests} requests, {tokens_in:,} input and {tokens_out:,} output tokens) "
+                  f"costs at most ${cost:.2f} at ${price_in:g} / ${price_out:g} per million (about ${cost * 30:.0f} "
+                  f"a month if every night used it all; cache reads cost less)")
 
 
 def machine_name(cfg: dict) -> str:
@@ -378,6 +423,12 @@ def gateway_target(cfg: dict) -> str:
     return text if ":" in text else f"{text}:{GATEWAY_PORT}"
 
 
+def code_writer_target(cfg: dict) -> str:
+    """The gateway PC's code writer, host:port, for the door's relay (empty: not in relay mode)."""
+    target = gateway_target(cfg)
+    return f"{target.rsplit(':', 1)[0]}:{CODE_WRITER_PORT}" if target else ""
+
+
 def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[str, object]:
     nets = cfg["nets"]
     life_gw, life_ip = net_hosts(nets["life"])
@@ -434,6 +485,7 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
         **core_env(cfg),
         # The gateway PC: its one port, and the Spark's address(es), the only ones it answers.
         "HBP_GATEWAY_PORT": GATEWAY_PORT,
+        "HBP_CODE_WRITER_PORT": CODE_WRITER_PORT,
         "HBP_GATEWAY_FROM": ",".join(cfg["gateway"].get("from") or []) if gateway_mode(cfg) == "remote" else "",
     }
 
@@ -480,6 +532,10 @@ def life_env(cfg: dict) -> Dict[str, object]:
              "--being-token-file", "/srv/hbp/life/.config/hbp/world-being-token"]
     if spark.get("life_args"):
         words += shlex.split(spark["life_args"])
+    if code_relay_on(cfg):
+        # Its code changes at night, written by the owner's code writer through the code relay
+        # (world/code_relay.py): by night only, within the owner's budget.
+        words += ["--code-writer", CODE_SOCKET]
     if core_on_spark(cfg):
         # Its nights across its core shards, on the core link only (brain/regionparallel/lifecore.py).
         for name in spark.get("core_shards") or []:
@@ -560,7 +616,11 @@ def door_conf(cfg: dict, docker_nets: Iterable[str] = ()) -> str:
         streams.append(f"""
   # Its computer's web relay to the gateway PC's one port (only from the relay's network: the
   # life's has no route here; TLS with a pre-shared key end to end, which the door never holds).
-  server {{ listen {relay_gw}:{GATEWAY_PORT}; allow {nets['relay']}; deny all; proxy_pass {gateway}; }}""")
+  server {{ listen {relay_gw}:{GATEWAY_PORT}; allow {nets['relay']}; deny all; proxy_pass {gateway}; }}
+  # The code relay to the gateway PC's code writer (the same network, the same pairing key end to
+  # end); an answer may take the night's half hour to be written.
+  server {{ listen {relay_gw}:{CODE_WRITER_PORT}; allow {nets['relay']}; deny all; proxy_timeout 40m;
+    proxy_pass {code_writer_target(cfg)}; }}""")
     return f"""# The door (deploy/compose.yaml, service door): nginx on the host's network. Written by ./hbp
 # up from hbp.json; it is the only way into the life's and the research page's networks, and
 # the only way out of the life's (to its world), the record's (to the anchors' machine) and the
@@ -648,6 +708,61 @@ resolver = "system"
 """
 
 
+def _toml_list(values: Iterable[object]) -> str:
+    return "[" + ", ".join(json.dumps(str(v)) for v in values) + "]"
+
+
+def code_writer_toml(cfg: dict) -> str:
+    """The code writer's settings (world/code_writer.py) on the gateway's machine: the owner's model
+    and budget, its key's place, and whom it answers (on the gateway PC: the Spark's address alone, on
+    its own port, with the pairing key; on one machine: the relay's account on its socket)."""
+    writer = cfg["gateway"]["code_writer"]
+    remote = gateway_mode(cfg) == "remote"
+    text = f"""# The writer of its code changes (world/code_writer.py, docs/self-change.md): the Claude model
+# you chose at setup, through the Anthropic API, at night only. Written by ./hbp from hbp.json;
+# ./hbp up gives the code writer alone a copy, and your API key (code-writer.key beside this file,
+# owner-only), which it alone reads.
+key_file = "/etc/hbp/{CODE_WRITER_KEY}"
+model = {json.dumps(str(writer.get('model') or ''))}
+requests = {int(writer.get('requests') or CODE_WRITER_BUDGET['requests'])}
+input_tokens = {int(writer.get('input_tokens') or CODE_WRITER_BUDGET['input_tokens'])}
+output_tokens = {int(writer.get('output_tokens') or CODE_WRITER_BUDGET['output_tokens'])}
+max_tokens = 64000
+effort = "high"
+price_in = {float(writer.get('price_in') if writer.get('price_in') is not None else 4.0)}
+price_out = {float(writer.get('price_out') if writer.get('price_out') is not None else 20.0)}
+socket = "/run/hbp-code-link/writer.sock"
+relay_user = ["{CODE_RELAY_UID}"]
+ledger = "/var/lib/hbp-code-writer/ledger.json"
+log = "/var/lib/hbp-code-writer/writer.jsonl"
+"""
+    if remote:
+        text += (f'listen = "0.0.0.0:{CODE_WRITER_PORT}"\nlisten_key = "/etc/hbp/{GATEWAY_KEY}"\n'
+                 f"listen_from = {_toml_list(cfg['gateway'].get('from') or [])}\n")
+    return text
+
+
+def code_relay_toml(cfg: dict) -> str:
+    """The Spark's code relay's settings (world/code_relay.py): whom it answers, where the code
+    writer is, the names it strips and the names that refuse a request whole."""
+    remote = (f'remote = "code-writer:{CODE_WRITER_PORT}"\nremote_key = "/etc/hbp/{GATEWAY_KEY}"'
+              if gateway_mode(cfg) == "relay" else 'remote = "unix:/run/hbp-code-link/writer.sock"')
+    return f"""# The Spark's code relay (world/code_relay.py, docs/self-change.md): the night's narrow way to the
+# writer of its code changes. Written by ./hbp from hbp.json. By night only (the life's window, by
+# its own clock: HBP_NIGHT_WINDOW), within the budget the code writer's machine was given; the
+# names, emails and phones stripped here; participants' names (the registry's, web-names.txt
+# beside this file) refuse a request whole. It holds no API key.
+socket = "{CODE_SOCKET}"
+life_user = ["{LIFE_UID}"]
+admin_user = ["{cfg['owner']['uid']}"]
+{remote}
+names = ["/run/hbp-web-names/names.txt", "/opt/hbp/code/world/household.json"]
+participants = ["/run/hbp-web-names/participants.txt", "/etc/hbp/web-names.txt"]
+ledger = "/var/lib/hbp-code-relay/ledger.json"
+record_socket = "/run/hbp-record/record.sock"
+"""
+
+
 OWNER_FILES = {
     "welfare.toml": "# The welfare rules the record's writer runs (brain/research/welfare.py). Empty: the\n"
                     "# defaults. ./hbp owner python -m brain.research.welfare --root /work defaults\n"
@@ -672,6 +787,12 @@ def render(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> List[Path]
         written.append(write_private(home / "door.conf", door_conf(cfg, docker_nets), 0o644))
     if gateway_mode(cfg):
         written.append(write_private(home / "web-gateway.toml", gateway_toml(cfg)))
+    for name, on, text in (("code-writer.toml", code_writer_on(cfg), code_writer_toml),
+                           ("code-relay.toml", code_relay_on(cfg), code_relay_toml)):
+        if on:
+            written.append(write_private(home / name, text(cfg)))
+        elif (home / name).exists():
+            (home / name).unlink()                # off again: provisioning then removes its copies
     # The owner's own files: the welfare rules and the names to strip where the life is; the
     # sites to block wherever its computer's gateway or relay is.
     owned = [n for n in OWNER_FILES if "spark" in roles or (n == "web-blocklist.txt" and gateway_mode(cfg))]
@@ -735,6 +856,8 @@ def compose_files(cfg: dict) -> List[Path]:
         files.append(DEPLOY / "compose.selfchange.yaml")
     if gateway_mode(cfg) == "remote":
         files.append(DEPLOY / "compose.gateway.yaml")
+        if code_writer_on(cfg):
+            files.append(DEPLOY / "compose.code-writer.yaml")
     if core_on_spark(cfg):
         files.append(DEPLOY / "compose.core-life.yaml")
     if core_shard_here(cfg):
@@ -1149,8 +1272,12 @@ def role_profiles(cfg: dict) -> List[str]:
             out.append("gate")
     if "gateway" in roles:
         out.append("gateway")
+        if code_writer_on(cfg):
+            out.append("code-writer")
     elif gateway_mode(cfg) == "relay":
         out.append("web-relay")
+    if code_relay_on(cfg):
+        out.append("code-relay")
     if "world" in roles:
         out.append("world")
         if cfg["world"].get("people"):
@@ -1472,6 +1599,7 @@ def cmd_setup(args) -> int:
         setup_core_shard(gpu, args)                     # a core shard here (--core-join)
     if gateway_mode(cfg) == "remote":
         setup_gateway(cfg, home, gateway_codes[0] if gateway_codes else "", args.spark_address, yes)
+    setup_code_writer(cfg, home, args)
     if "anchors" in roles:
         anchors["key"] = args.key or anchors["key"] or ask(
             "The Spark's anchor key (the line ./hbp up printed on the Spark: ssh-ed25519 AAAA...)",
@@ -1662,6 +1790,77 @@ def say_gateway(cfg: dict, home: Path) -> None:
               "run it here.")
 
 
+def read_api_key(source: Path) -> str:
+    """The owner's API key from its file: a regular file only its owner reads (0600), one line;
+    SystemExit saying what to fix otherwise. Its value is never printed."""
+    try:
+        info = source.lstat()
+    except OSError:
+        raise SystemExit(f"--code-writer-key-file: {source} does not exist") from None
+    if not stat_regular(info.st_mode):
+        raise SystemExit(f"--code-writer-key-file: {source} is not a plain file")
+    if info.st_mode & 0o077:
+        raise SystemExit(f"--code-writer-key-file: {source} can be read by others (mode {info.st_mode & 0o777:o}): "
+                         f"chmod 600 {shlex.quote(str(source))}, then give it again")
+    key = source.read_text(encoding="utf-8", errors="replace").strip()
+    if not key or "\n" in key or len(key) < 20 or len(key) > 1024 or any(c.isspace() or not c.isprintable() for c in key):
+        raise SystemExit(f"--code-writer-key-file: {source} holds no API key (one line: the key you created in the "
+                         f"Claude Console)")
+    return key
+
+
+def stat_regular(mode: int) -> bool:
+    import stat
+
+    return stat.S_ISREG(mode)
+
+
+def setup_code_writer(cfg: dict, home: Path, args) -> None:
+    """The writer of its code changes beside its gateway (world/code_writer.py): the owner's API
+    key (copied here, owner-only; ./hbp up gives the code writer alone a copy), the Claude model
+    they chose (no default), the budget a night. It is on only with both a key and a model."""
+    writer = cfg["gateway"]["code_writer"]
+    flags = {name: getattr(args, f"code_writer_{name}", None) for name in
+             ("key_file", "model", "requests", "input_tokens", "output_tokens", "prices")}
+    given = {k: v for k, v in flags.items() if v not in (None, "")}
+    if not given and not getattr(args, "no_code_writer", False):
+        return
+    if "gateway" not in roles_of(cfg):
+        raise SystemExit("The code writer runs beside its computer's gateway, on the gateway PC: there, "
+                         "./hbp setup gateway --code-writer-key-file PATH --code-writer-model MODEL.")
+    if getattr(args, "no_code_writer", False):
+        writer["enabled"] = False
+        (home / CODE_WRITER_KEY).unlink(missing_ok=True)
+        print("The code writer is off, and your API key is gone from here (./hbp up removes its copy).")
+        return
+    for name in ("requests", "input_tokens", "output_tokens"):
+        if name in given:
+            if int(given[name]) < 1:
+                raise SystemExit(f"--code-writer-{name.replace('_', '-')} is at least 1")
+            writer[name] = int(given[name])
+    if "prices" in given:
+        try:
+            price_in, price_out = (float(v) for v in str(given["prices"]).split(","))
+        except ValueError:
+            raise SystemExit("--code-writer-prices IN,OUT: dollars per million input and output tokens (4,20)") from None
+        writer["price_in"], writer["price_out"] = price_in, price_out
+    key = read_api_key(Path(given["key_file"]).expanduser()) if "key_file" in given else None
+    model = str(given.get("model", writer.get("model") or "")).strip()
+    has_key = key is not None or (home / CODE_WRITER_KEY).exists()
+    if ("key_file" in given or "model" in given or writer.get("enabled")) and not (model and has_key):
+        missing = " and ".join(w for w, ok in (("--code-writer-model MODEL (the Claude model you chose)", model),
+                                               ("--code-writer-key-file PATH (your API key's file, 0600)", has_key))
+                               if not ok)
+        raise SystemExit(f"The code writer needs a model and an API key: give {missing}. Nothing was changed.")
+    if key is not None:
+        write_private(home / CODE_WRITER_KEY, key + "\n")
+        print(f"Your API key is in {home / CODE_WRITER_KEY} (owner-only); ./hbp up gives the code writer alone a copy.")
+    if model:
+        writer["model"] = model
+        writer["enabled"] = True
+        print(f"The code writer writes its code changes at night with {model}; {code_writer_cost(writer)[1]}.")
+
+
 def copy_token(source: Path, target: Path) -> None:
     text = source.read_text().strip()
     if len(text) < 32 or "\n" in text:
@@ -1787,6 +1986,8 @@ def cmd_status(args) -> int:
               f"(added {mine.get('added', '?')}; the Spark at {mine.get('spark', '?')})")
     for line in core_status_lines(cfg, home, docker):     # each core shard's stage and memory
         print(line)
+    for line in code_writer_lines(cfg, home, docker):     # the code writer: tonight's use and the budget
+        print(line)
     behind = images_behind(cfg, docker)
     if behind:
         print(f"\n{behind}")
@@ -1797,6 +1998,27 @@ def cmd_status(args) -> int:
     if unwell:
         print("\nNot well:\n" + "\n".join(unwell) + "\n(more: ./hbp logs SERVICE --tail 100)")
     return 1 if unwell else 0
+
+
+def code_writer_lines(cfg: dict, home: Path, docker: Docker) -> List[str]:
+    """./hbp status: the code writer's use tonight and its budget, as the relay (the Spark) or the
+    code writer (the gateway PC) counts it."""
+    if docker.dry:
+        return []
+    if code_relay_on(cfg) and running(cfg, home, docker, "code-relay"):
+        done = exec_in(cfg, home, docker, "code-relay", ["python", "-m", "world.code_relay", "status", "--config",
+                                                          "/etc/hbp/code-relay.toml"])
+        return [""] + [line for line in (done.stdout or "").splitlines() if line.strip()][-3:]
+    if code_writer_on(cfg) and running(cfg, home, docker, "code-writer"):
+        status = _last_json(exec_in(cfg, home, docker, "code-writer", ["python", "-m", "world.code_writer", "status",
+                                                                        "--config", "/etc/hbp/code-writer.toml"]))
+        budget, used = status.get("budget") or {}, status.get("tonight") or {}
+        if status:
+            return ["", f"Code writer ({status.get('model')}), the night of {status.get('night')}: "
+                        f"{used.get('requests', 0)} of {budget.get('requests')} requests, {used.get('input_tokens', 0):,} of "
+                        f"{budget.get('input_tokens', 0):,} input tokens ({used.get('cache_read_input_tokens', 0):,} read from "
+                        f"the cache), {used.get('output_tokens', 0):,} of {budget.get('output_tokens', 0):,} output tokens"]
+    return []
 
 
 def last_words(docker: Docker, container: str, lines: int = 3) -> List[str]:
@@ -3622,6 +3844,96 @@ def check_relay(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
                    else f"{reached or 'no answer'}")
 
 
+# ------------------------------------------------------------------ check: the writer of its code changes
+#: In the code writer's container: the Anthropic API's host answers a connection (nothing sent).
+API_REACHED = ("import socket\nfrom urllib.parse import urlsplit\nimport tomllib\n"
+               "c = tomllib.load(open('/etc/hbp/code-writer.toml', 'rb'))\n"
+               "u = urlsplit(c.get('base_url') or 'https://api.anthropic.com')\n"
+               "try:\n    socket.create_connection((u.hostname, u.port or 443), 5).close()\n    print('reached', u.hostname)\n"
+               "except OSError as e:\n    print('refused', u.hostname, type(e).__name__)\n")
+
+
+def check_code_writer(cfg: dict, home: Path, docker: Docker, report: Report, key: bool = False) -> None:
+    """The code writer beside the gateway: its own account and the gateway's namespace, the key
+    its alone, a model, the API's host reached; with ``key``, one very small request."""
+    info = inspect(docker, cfg, home, "code-writer")
+    if not info or not info["State"]["Running"]:
+        report.add("code writer", False, "not running: ./hbp up")
+        return
+    named = {d: name.rsplit("_", 1)[-1] for d, (name, _) in mounts_of(info).items()}
+    user = info["Config"].get("User")
+    ok = user == f"{CODE_WRITER_UID}:{CODE_WRITER_UID}" and info["HostConfig"].get("NetworkMode", "").startswith(
+        "container:") and not {"life-home", "record", "web-config", "code-relay-config"} & set(named.values())
+    report.add("code writer", ok, f"its own account ({CODE_WRITER_UID}), the gateway's namespace (the public internet, "
+               "never the house), your key in its own settings and nowhere else" if ok else
+               f"runs as {user}, network {info['HostConfig'].get('NetworkMode')}, mounts {named}")
+    command = ["python", "-m", "world.code_writer", "check", "--config", "/etc/hbp/code-writer.toml"]
+    status = _last_json(exec_in(cfg, home, docker, "code-writer", command + (["--key"] if key else [])))
+    own = (status.get("key_file") or {})
+    good = bool(status.get("configured")) and own.get("mode") == "0o600" and bool(own.get("own"))
+    report.add("code writer: configured", good, f"{status.get('model')}; your key its alone (0600); budget a night "
+               f"{(status.get('budget') or {}).get('requests')} requests" if good else
+               (status.get("why") or f"its key file is {own or 'missing'}: ./hbp setup gateway --code-writer-key-file "
+                                      f"PATH, then ./hbp up"))
+    out = (exec_in(cfg, home, docker, "code-writer", ["python", "-c", API_REACHED]).stdout or "").strip()
+    report.add("code writer: reachable", out.startswith("reached"), f"the API ({out.split()[1]}) answers a connection "
+               "from its namespace" if out.startswith("reached") else f"{out or 'no answer'}: its nights cannot ask")
+    if key:
+        verdict = status.get("key") or {}
+        report.add("code writer: the key accepted", bool(verdict.get("accepted")), verdict.get("reason") or "no answer")
+    else:
+        report.add("code writer: the key accepted", None, "not tried: ./hbp check --code-writer makes one very small "
+                                                          "request")
+    if gateway_mode(cfg) == "remote":
+        net = inspect(docker, cfg, home, "web-net")
+        bound = ((net or {}).get("HostConfig", {}).get("PortBindings") or {}).get(f"{CODE_WRITER_PORT}/tcp") or []
+        report.add("code writer: its port", bool(bound), f"{CODE_WRITER_PORT}/tcp, the Spark's address alone "
+                   f"({', '.join(cfg['gateway'].get('from') or [])}), TLS with the pairing key" if bound
+                   else f"{CODE_WRITER_PORT} is not published: ./hbp up")
+    report.note("code writer: a night at the cap", code_writer_cost(cfg["gateway"]["code_writer"])[1])
+
+
+RELAY_CODE_PROBE = ["python", "-m", "world.code_relay", "probe", "--config", "/etc/hbp/code-relay.toml"]
+
+
+def check_code_relay(cfg: dict, home: Path, docker: Docker, report: Report, key: bool = False) -> None:
+    """The Spark's code relay: its boundaries; the code writer reached (through the door, or its
+    socket on one machine), configured, and with ``key`` its key accepted; what a night costs."""
+    relay = inspect(docker, cfg, home, "code-relay")
+    if not relay or not relay["State"]["Running"]:
+        report.add("code relay", False, "not running: ./hbp up")
+        return
+    project = cfg["project"]
+    networks = sorted((relay["NetworkSettings"].get("Networks") or {}).keys())
+    internal = all(json.loads(docker.output(["docker", "network", "inspect", n]))[0].get("Internal")
+                   for n in networks) if networks else False
+    named = {d: name.rsplit("_", 1)[-1] for d, (name, _) in mounts_of(relay).items()}
+    user = relay["Config"].get("User")
+    ok = internal and networks == [f"{project}_relay"] and user == f"{CODE_RELAY_UID}:{CODE_RELAY_UID}" \
+        and not {"record", "life-home", "code-writer-config", "web-config"} & set(named.values())
+    report.add("code relay", ok, f"its own account ({CODE_RELAY_UID}), the relay's internal network only, the record "
+               "only through its writer, no API key" if ok else
+               f"runs as {user}, networks {networks} ({'internal' if internal else 'NOT internal'}), mounts {named}")
+    status = _last_json(exec_in(cfg, home, docker, "code-relay", RELAY_CODE_PROBE + (["--key"] if key else [])))
+    where = "the gateway PC" if gateway_mode(cfg) == "relay" else "this machine"
+    report.add("code writer: reachable", bool(status.get("reachable")),
+               f"{where} answers the relay" + (" through the door, TLS with the pairing key" if where != "this machine"
+                                              else " on its socket") if status.get("reachable") else
+               f"{status.get('why') or 'no answer'}: is it up there (./hbp up)?")
+    if status.get("reachable"):
+        report.add("code writer: configured", True if status.get("configured") else None,
+                   f"{status.get('model')} on {where}; open in the night ({status.get('window')}) by the relay's clock"
+                   if status.get("configured") else f"not on {where} ({status.get('why')}): its nights change no code; "
+                   "./hbp setup gateway --code-writer-key-file PATH --code-writer-model MODEL there")
+    if key:
+        verdict = status.get("key") or {}
+        report.add("code writer: the key accepted", bool(verdict.get("accepted")), verdict.get("reason") or "no answer")
+    if status.get("configured"):
+        prices = status.get("prices") or {}
+        report.note("code writer: a night at the cap", code_writer_cost(
+            {**(status.get("budget") or {}), "price_in": prices.get("input"), "price_out": prices.get("output")})[1])
+
+
 # ------------------------------------------------------------------ check: the way out to the internet
 PUBLIC_PROBES = (("1.1.1.1", 443), ("9.9.9.9", 443), ("8.8.8.8", 443))
 
@@ -3899,6 +4211,10 @@ def cmd_check(args) -> int:
         check_gateway(cfg, home, docker, report)
     elif gateway_mode(cfg) == "relay":
         check_relay(cfg, home, docker, report)
+    if code_writer_on(cfg):
+        check_code_writer(cfg, home, docker, report, key=getattr(args, "code_writer", False))
+    if code_relay_on(cfg):
+        check_code_relay(cfg, home, docker, report, key=getattr(args, "code_writer", False))
     if not args.no_internet_check:
         check_offline(cfg, home, docker, report)
     for service in [s for p in role_profiles(cfg) for s in SERVICES_BY_PROFILE.get(p, ())]:
@@ -4013,6 +4329,7 @@ def check_card(cfg: dict, report: "Report") -> None:
 SERVICES_BY_PROFILE = {
     "spark": ("life", "writer", "page", "door", "web-names", "record-jobs"),
     "gateway": ("web-net", "gateway", "searxng"), "web-relay": ("web-relay",),
+    "code-writer": ("code-writer",), "code-relay": ("code-relay",),
     "world": ("world",), "people": ("people",), "library": ("library",), "gpu": ("asr",),
     "features": ("features",), "teacher": ("teacher",), "anchors": ("anchors",), "core": ("core-shard",),
 }
@@ -4094,6 +4411,21 @@ def parser() -> argparse.ArgumentParser:
                                                    "PC: its name or address); '' for none")
     s.add_argument("--spark-address", default=None, help="gateway: the Spark's address(es) it answers, in place "
                                                          "of the join code's")
+    s.add_argument("--code-writer-key-file", default=None, metavar="PATH",
+                   help="gateway: your Anthropic API key's file (0600; created in the Claude Console), copied into "
+                        "the settings: the writer of its code changes, at night (docs/self-change.md)")
+    s.add_argument("--code-writer-model", default=None, metavar="MODEL",
+                   help="gateway: the Claude model the code writer uses (yours to choose: there is no default)")
+    s.add_argument("--code-writer-requests", type=int, default=None, metavar="N",
+                   help=f"gateway: the code writer's requests a night (default {CODE_WRITER_BUDGET['requests']})")
+    s.add_argument("--code-writer-input-tokens", type=int, default=None, metavar="N",
+                   help=f"gateway: its input tokens a night (default {CODE_WRITER_BUDGET['input_tokens']:,})")
+    s.add_argument("--code-writer-output-tokens", type=int, default=None, metavar="N",
+                   help=f"gateway: its output tokens a night (default {CODE_WRITER_BUDGET['output_tokens']:,})")
+    s.add_argument("--code-writer-prices", default=None, metavar="IN,OUT",
+                   help="gateway: dollars per million input and output tokens of your model, for what ./hbp check "
+                        "says a night costs (default 4,20)")
+    s.add_argument("--no-code-writer", action="store_true", help="gateway: no code writer; your key removed")
     s.add_argument("--features-join", default=None, help="gpu: the feature host's join code (./hbp pair on the Spark)")
     s.add_argument("--teacher-join", default=None, help="gpu: the teacher host's join code")
     s.add_argument("--teacher-args", default=None, help="gpu: the teacher worker's options")
@@ -4152,6 +4484,8 @@ def parser() -> argparse.ArgumentParser:
     lg.set_defaults(func=cmd_logs)
     c = common(sub.add_parser("check", help="the boundaries, then system_check.py inside the containers"))
     c.add_argument("--no-system-check", action="store_true")
+    c.add_argument("--code-writer", action="store_true",
+                   help="also see the code writer's key accepted: one very small request to the API (a few tokens)")
     c.add_argument("--no-internet-check", action="store_true",
                    help="do not try whether this machine still reaches the internet (a connection to 1.1.1.1, "
                         "9.9.9.9 and 8.8.8.8 on 443, nothing sent)")
