@@ -170,6 +170,7 @@ listener has: its own senses and its own recent talk, never the world's truth.
 | `recency`: later in the moment | 0 first line ... 1 last line (one line: 1) | +0.25 |
 | `owner`: its owner | 1 | +1.0 |
 | `participant`: someone in an open research session (not of the household) | 1 | +1.0 |
+| `aside`: a remark said to the room, by someone it is not talking with (no `reply`, not a partner, its name not said) who is neither its owner nor a participant: it asks nothing, greets or thanks no one, says neither "you" nor "everyone" and calls no one ("I'll be in the garden for a while.") | 1 | -5.0 |
 
 The score is the weighted sum. A line below the **threshold (-1.0)** is not for it: it is
 heard and perceived like any sound of the house, but not answered. The best line above
@@ -181,7 +182,11 @@ chance anywhere: the same moments give the same choices.
 - **No longer answered.** A line that calls someone else by name ("Tobias, shall we play
   ball?"); a reply to someone else ("Yes! I'll get it." just after that); a line from
   someone far off with their back turned; a line from someone else cutting into a
-  conversation it is having, unless they are close, face it or name it.
+  conversation it is having, unless they are close, face it or name it; an aside, however
+  close and facing it the speaker is (its weight is more than every cue but its name can
+  add). Answering the household's remarks to the room began conversations it had not
+  chosen (`docs/soak.md`, finding A). It is still free to speak first: its own words are
+  its action's, and a line said to it after them is a reply.
 - **Its name.** A being with no name yet is never named; once its owner names it, the
   new name counts at once (`Identity.name`). Naming still works only from the owner's
   words (`brain/embodiment/identity.py`), and only from a line it answers.
@@ -200,5 +205,5 @@ chance anywhere: the same moments give the same choices.
 `tests/test_household_control.py` checks the modes over scripted minutes of the reference
 world (and `quiet` and `elsewhere` in Godot), the admin token, the events and the status,
 and the addressee rules (a researcher's line naming it beats later chatter, a line between
-two people is not answered, the owner's line wins ties, one speaker is answered as before),
-in a life too.
+two people is not answered, a remark to the room is not answered, the owner's line wins
+ties, one speaker is answered as before), in a life too.

@@ -22,7 +22,12 @@ needed, though a borrowed *quizmaster* may reword questions when the owner confi
                      someone, read it, saw it, or does not know;
 * ``told``         — questions it asked and the answers it was told: its journal, and what
                      it asked the people it lives with ("Where do I live?" — "You live
-                     here with us in Oslo, Norway."), put to it as they would ask it;
+                     here with us in Oslo, Norway."), put to it as they would ask it; and
+                     what people told it unasked about itself and those around it, with
+                     who said it ("Who told you: 'Tobias is nine.'?", "What did Marit tell
+                     you about Tobias?", and "How old is Tobias?" where the statement's
+                     form says plainly what it answers). Every answer is a statement as it
+                     was said, by whoever said it;
 * ``reading``      — a word blanked from a passage of its corpus;
 * ``false_belief`` — short stories in which someone is absent when something changes, and
                      the question is what they believe. Every structure comes in a
@@ -84,7 +89,7 @@ from ..selfhood.metacognition import confidence_auroc, confidence_loss, predicti
 STRUCTURES: Dict[str, Tuple[str, ...]] = {
     "who_said": ("whole", "fragment"),
     "source": ("told_by", "read", "seen", "unknown", "said_live"),
-    "told": ("question_to_answer", "answer_to_question"),
+    "told": ("question_to_answer", "answer_to_question", "who_told", "what_told"),
     "reading": ("cloze", "continuation"),
     "false_belief": ("location_change", "unexpected_contents", "second_order", "deception"),
     "self_prediction": ("will_be_right", "will_ask"),
@@ -244,8 +249,10 @@ class Material:
         return [u for u in said if len(speakers[u[0].lower()]) == 1]   # never ambiguous
 
     def facts(self) -> List[Tuple[str, str]]:
-        """``(question, answer)`` pairs it was told, from the journal and its memory, and
-        what it asked in conversation and was answered (``asked_and_told``)."""
+        """``(question, answer)`` pairs it was told, from the journal and its memory, what
+        it asked in conversation and was answered (``asked_and_told``), and what it was
+        told unasked when the statement's form says what it answers ("Tobias is nine." -
+        "How old is Tobias?": ``statement_question``)."""
         pairs = list(self.journal)
         for text, source, _ in self.episodes:
             if source == "told":
@@ -253,6 +260,10 @@ class Material:
                 if question and answer:
                     pairs.append((question, answer))
         pairs += asked_and_told(self.transcript)
+        for _, statement, about, _ in self.told_statements():
+            question = statement_question(statement, about)
+            if question:
+                pairs.append((question, statement))
         seen, unique = set(), []
         for question, answer in pairs:
             key = question.strip().lower()
@@ -260,6 +271,31 @@ class Material:
                 seen.add(key)
                 unique.append((question.strip(), answer.strip()))
         return unique
+
+    def told_statements(self) -> List[Tuple[str, str, str, str]]:
+        """``(speaker, statement, about, hint)``: what people said to it about itself
+        ("Your name is Nova.", "You live here with us in Oslo, Norway.") or about
+        someone it knows ("Tobias is nine."), asked or not, each sentence as said and
+        with who said it. ``about`` is "yourself" or the name; ``hint`` the line before.
+        Questions, greetings and thanks state nothing; a speaker it does not know, a
+        line it heard unclearly, and a statement it said itself or heard from two
+        people are left out: who said it must be certain."""
+        people = _people(self.transcript)
+        own = {" ".join(t.split()).lower() for s, t in self.transcript if s == "being"}
+        found: List[Tuple[str, str, str, str]] = []
+        previous = ""
+        for speaker, text in self.transcript:
+            line = " ".join(str(text).split())
+            if speaker in people and not line.startswith("(unclear)"):
+                for sentence in re.split(r"(?<=[.!?])\s+", line):
+                    about = _about(sentence, speaker, people)
+                    if about and sentence.lower() not in own:
+                        found.append((speaker, sentence, about, previous))
+            previous = line
+        tellers: Dict[str, set] = {}
+        for speaker, sentence, _, _ in found:
+            tellers.setdefault(sentence.lower(), set()).add(speaker)
+        return [f for f in found if len(tellers[f[1].lower()]) == 1]
 
     def statements(self) -> List[Tuple[str, str, str]]:
         """``(statement, structure, teller)`` for the source family."""
@@ -321,6 +357,67 @@ def asked_and_told(transcript: Sequence[Tuple[str, str]]) -> List[Tuple[str, str
             continue
         found.append((_to_you(question), answer))
     return found
+
+
+#: Who is not someone it knows, as a speaker of its transcript.
+_NOBODY = frozenset({"", "being", "someone", "film"})
+#: Second person as the one a statement is about: its subject ("You live ...", "Now
+#: you are ..."), or "your" ("Your name is ..."). "Thank you", "see you" and "help
+#: yourself" say nothing about it.
+_ABOUT_YOU = re.compile(r"(?:^|[,;:]\s*|\b(?:and|but|so|now|here|today|because)\s+)"
+                        r"(?:you|you're|you've|you'll|you'd)\b(?!\s*[,!?])|\byour\b", re.IGNORECASE)
+_FORMULAE = re.compile(r"\b(?:thank you|see you|you're welcome|nice to meet you|bless you|"
+                       r"you too|good for you|here you are|there you are|there you go)\b", re.IGNORECASE)
+_NUMBER = (r"(?:\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+           r"thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|"
+           r"fifty|sixty|seventy|eighty|ninety)")
+
+
+def _people(transcript: Sequence[Tuple[str, str]]) -> List[str]:
+    """The people who spoke to it, by the names its transcript keeps."""
+    return sorted({str(s) for s, _ in transcript if str(s) not in _NOBODY})
+
+
+def _about(sentence: str, speaker: str, people: Sequence[str]) -> str:
+    """Whom a sentence said to it states something about: "yourself" (it), the name of
+    someone it knows (not the speaker, and not called to: "Tobias, come here."), or ""
+    — a question, a greeting or thanks, or a sentence about no one it knows."""
+    sentence = sentence.strip()
+    if len(sentence.split()) < 3 or sentence.endswith("?") or _FORMULAE.search(sentence):
+        return ""
+    if _ABOUT_YOU.search(sentence):
+        return "yourself"
+    for name in people:
+        if name == speaker or name.lower() in ("you", "me"):
+            continue
+        if re.search(rf"(?:^|[,;:]\s*|\b(?:and|but|so|now)\s+){re.escape(name)}(?:'s)?\b(?!\s*[,!?])",
+                     sentence):
+            return name
+    return ""
+
+
+def statement_question(statement: str, about: str) -> str:
+    """The question a statement answers, when its form says so plainly — "Where do you
+    live?" for "You live here with us in Oslo, Norway.", "How old is Tobias?" for "Tobias
+    is nine." — or "". Only these few forms: a question read wrongly into a statement
+    would be practice making up what it was told."""
+    text = statement.strip()
+    if about == "yourself":
+        for pattern, question in ((r"^you(?:'re| are)? (?:live|living)\b", "Where do you live?"),
+                                  (r"^you(?:'re| are) from\b|^you come from\b", "Where are you from?"),
+                                  (r"^your name(?:'s| is)\b|^you(?:'re| are) called\b", "What is your name?"),
+                                  (rf"^you(?:'re| are) {_NUMBER} (?:days?|weeks?|months?|years?) old\b",
+                                   "How old are you?")):
+            if re.search(pattern, text, re.IGNORECASE):
+                return question
+        return ""
+    name = re.escape(about)
+    for pattern, question in ((rf"^{name} (?:lives|is living)\b", f"Where does {about} live?"),
+                              (rf"^{name} (?:is|comes) from\b", f"Where is {about} from?"),
+                              (rf"^{name} is {_NUMBER}(?: years old)?[.!]?$", f"How old is {about}?")):
+        if re.search(pattern, text, re.IGNORECASE):
+            return question
+    return ""
 
 
 def _read_from(source: str) -> bool:
@@ -571,6 +668,8 @@ def source(structure: str, rng: random.Random, material: Material) -> Optional[I
 
 
 def told(structure: str, rng: random.Random, material: Material) -> Optional[Item]:
+    if structure in ("who_told", "what_told"):
+        return told_unasked(structure, rng, material)
     facts = material.facts()
     if len(facts) < 2:
         return None
@@ -585,6 +684,37 @@ def told(structure: str, rng: random.Random, material: Material) -> Optional[Ite
         question = material.quizmaster.reword(question)
     return _make("told", structure, [], question, _sentence(answer, 48),
                  [_sentence(a, 48) for _, a in others[:2]], rng, hint=question)
+
+
+def told_unasked(structure: str, rng: random.Random, material: Material) -> Optional[Item]:
+    """What people told it about itself and those around it, with who said it
+    (``Material.told_statements``): ``who_told`` asks who said a statement (the people it
+    knows, and "me": it did not say it itself); ``what_told`` asks what someone told it
+    about something ("What did Marit tell you about Tobias?"), against statements by
+    others or about something else, so exactly one option is what that person said."""
+    statements = material.told_statements()
+    if not statements:
+        return None
+    speaker, statement, about, hint = rng.choice(statements)
+    quote = _sentence(statement, 100)
+    if structure == "who_told":
+        others = [p for p in _people(material.transcript) if p != speaker]
+        rng.shuffle(others)
+        return _make("told", structure, [], f'Who told you: "{quote}"?', speaker,
+                     others[:2] + ["me"], rng, hint=hint)
+    if structure != "what_told":
+        raise ValueError(f"told has no unasked structure {structure!r}")
+    # Another's statement is not what this one said; this one's is not when it says
+    # nothing of the subject ("You and Tobias live here." is also about Tobias).
+    other = [s for s in statements if s[0] != speaker or (
+        s[2] != about and not (_ABOUT_YOU.search(s[1]) if about == "yourself"
+                               else re.search(rf"\b{re.escape(about)}\b", s[1])))]
+    rng.shuffle(other)
+    other.sort(key=lambda s: s[2] != about)              # the same subject, from others, first
+    teller = "I" if speaker == "you" else speaker
+    subject = "yourself" if about == "yourself" else about
+    return _make("told", structure, [], f"What did {teller} tell you about {subject}?",
+                 _sentence(statement, 60), [_sentence(s[1], 60) for s in other[:2]], rng, hint=hint)
 
 
 _WORD = re.compile(r"^[A-Za-z][A-Za-z'-]{2,}$")

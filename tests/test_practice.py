@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import random
+import re
 import sys
 import time
 from pathlib import Path
@@ -61,7 +62,9 @@ def rich() -> P.Material:
         transcript=[("you", "hello there how are you today my old friend"),
                     ("being", "I am a small mind that is learning to read"),
                     ("you", "the sky is blue because the light scatters in the air"),
-                    ("being", "thank you for telling me about the sky today")],
+                    ("being", "thank you for telling me about the sky today"),
+                    ("you", "Your name is Ada, little one."),
+                    ("Marit", "You live in the blue house by the sea.")],
         episodes=[("Q: what is ice?\nA: Ice is frozen water below zero degrees.", "told", "open:Qwen/Qwen3.5-9B"),
                   ("Q: what is a cat?\nA: A cat is a small animal that hunts mice at night.", "told", "phone/llama"),
                   ("the old man walked slowly down the road to town", "reading", ""),
@@ -407,6 +410,59 @@ def test_what_it_asked_and_was_told_in_the_house_is_practised():
                                                            "Rain is water falling from clouds."}
     assert P._to_you("Was I born here?") == "Were you born here?"
     assert P._to_you("What is my name?") == "What is your name?"
+
+
+def test_what_it_was_told_unasked_is_practised_with_who_said_it():
+    """Lines told to it without its asking ("Your name is ...", "You live in ...",
+    "Tobias is nine.") are what it was told too. Practice asks who said each, what each
+    person told it about itself or someone it knows, and, where the statement's form
+    says plainly what it answers, that question. Every answer is the statement as it
+    was said, by the person who said it: nothing is made up. Questions, greetings,
+    thanks, a name called out, an unknown speaker, and a line two people said are not
+    statements to practise."""
+    transcript = [("Owner", "Hello little one. Your name is Nova."), ("being", "nova"),
+                  ("Marit", "Good morning, Nova! I'm Marit. God jul!"), ("being", "hello"),
+                  ("Marit", "You live here with us in Oslo, Norway."), ("being", "oslo"),
+                  ("Marit", "Tobias is nine."), ("Tobias", "I can kick the ball really far."),
+                  ("being", "Where is the ball?"), ("Tobias", "The ball is in the garden."),
+                  ("Ingrid", "Thank you, dear. See you tomorrow."), ("Nora", "Tobias, come and eat."),
+                  ("Nora", "Do you want some soup?"), ("someone", "You are very small."),
+                  ("Ingrid", "Your hands are cold."), ("Nora", "Your hands are cold.")]
+    material = P.Material(transcript=transcript)
+    statements = {(who, said, about) for who, said, about, _ in material.told_statements()}
+    assert statements == {("Owner", "Your name is Nova.", "yourself"),
+                          ("Marit", "You live here with us in Oslo, Norway.", "yourself"),
+                          ("Marit", "Tobias is nine.", "Tobias")}
+    facts = material.facts()
+    for pair in (("What is your name?", "Your name is Nova."),
+                 ("Where do you live?", "You live here with us in Oslo, Norway."),
+                 ("How old is Tobias?", "Tobias is nine."),
+                 ("Where is the ball?", "The ball is in the garden.")):          # asked, as before
+        assert pair in facts
+    said_by = {said: who for who, said, _ in statements}
+    people = {"Owner", "Marit", "Tobias", "Ingrid", "Nora"}
+    rng = random.Random(0)
+    seen = set()
+    for _ in range(60):
+        who = P.told("who_told", rng, material)
+        quote = who.question.split('"')[1]
+        assert who.correct == said_by[quote] and set(who.options) <= people | {"me"}
+        what = P.told("what_told", rng, material)
+        teller, subject = re.match(r"What did (\w+) tell you about (\w+)\?", what.question).groups()
+        assert said_by[what.correct] == teller
+        assert set(what.options) <= set(said_by), "every option is a statement as it was said"
+        for option in set(what.options) - {what.correct}:            # none is also a right answer
+            assert said_by[option] != teller or subject not in option and not (
+                subject == "yourself" and option.startswith(("You", "Your")))
+        seen |= {(who.correct, quote), (teller, subject)}
+    assert {("Owner", "Your name is Nova."), ("Marit", "Tobias is nine."), ("Marit", "yourself"),
+            ("Marit", "Tobias"), ("Owner", "yourself")} <= seen
+    items = P.practice_items(material, 200, random.Random(1))
+    kinds = {(i.family, i.structure) for i in items}
+    assert {("told", "who_told"), ("told", "what_told"), ("told", "question_to_answer")} <= kinds
+    assert ("told", "answer_to_question") not in kinds                  # still only measured
+    assert P.statement_question("You are two weeks old.", "yourself") == "How old are you?"
+    assert P.statement_question("Your bed is in the bedroom.", "yourself") == ""
 
 
 def test_a_quizmaster_rewords_but_is_never_the_self(tiny):

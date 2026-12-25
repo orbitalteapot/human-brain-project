@@ -352,14 +352,35 @@ print(len(heard), set(heard))                  # 547 {'Nice to meet you, Not.'}
 Suggested: a person tires of a conversation (a few exchanges, then a cooldown), and the
 introduction pattern refuses words that are not names ("not", "going", "sure", ...).
 
-**Fixed** (the household's side; the life's Mind answering every line it hears is
-`brain/agency/mind.py`'s, still open there). The people take turns (`world/conversation.py`):
+**Fixed** (the household's side). The people take turns (`world/conversation.py`):
 one answer a turn, not every remark answered, a conversation closed after four to six answers
 and two to five minutes' rest from it, at most six answers a minute, around the templates,
 a person's own model and a hosting model alike. Names are read only from clear forms
 (`world/minds.py`, `introduced_name`). The reproduction above now hears 5 lines, the last
 her closing one; a being saying something every tick hears at most six a minute. Tests:
 `tests/test_conversation.py`; how they talk: `docs/people.md`, "How they talk with it".
+
+**The remainder, the being's side: fixed.** The life no longer answers every line it hears.
+Since the soak it answers only the line its addressee chooses
+(`brain/embodiment/addressee.py`): never a film, a line calling someone else, a reply to
+someone else, someone far off with their back turned, or someone cutting into a
+conversation it is having. Measured again in the reference world (seed 0, 23 December, the
+being kept 0.8 m from Marit all its waking day, answering every line the addressee chose
+at once): silent, it heard 46 lines and answered 39 of them. Five of those were the
+household's routine remarks to the room ("I'll be in the garden for a while.", "This book is all about
+clouds.", "That was a good lunch.", "There, the fire is lit. That's warmer.", "I'll leave
+my ball here."), and each began a conversation it had not chosen. A remark that asks
+nothing, greets or thanks no one, says neither "you" nor "everyone" and calls no one, from
+someone it is not talking with who is neither its owner nor a session participant, is
+now an aside: heard, not answered (`aside`, weight -5). The same day it heard 31 lines and
+answered 20: greetings, questions and the conversations they began. Every remark in a
+long exchange is no longer possible with the household. It answers each line of a
+conversation, but a person closes it after four to six answers, rests two to five minutes,
+and gives at most six answers a minute. Saying something itself every ten seconds or so
+(its freedom to start talking: its own words are its action's, untouched here), it took
+46 turns in 30 minutes, about one every 40 s, against a turn every couple of seconds in the
+soak. Its owner and a researcher are answered as before: they come to talk with it. Test:
+`tests/test_household_control.py`, `test_a_remark_said_to_the_room_is_heard_not_answered`.
 
 **B. What the life keeps adding to, for as long as the process lives** (`brain/agency/mind.py`,
 `live_in_world.py`, `brain/memory/state.py`, `brain/memory/recollection.py`). The per-day table's
