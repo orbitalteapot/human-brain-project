@@ -52,8 +52,8 @@ def across(args, cfg, budget, shape):
         for name in named:
             row = rows.get(name, {})
             if row.get("authenticated"):
-                memory = {"total": float(row.get("memory") or 0), "gpu": row.get("gpu"),
-                          "unified": row.get("unified")}
+                memory = {"total": float(row.get("memory") or 0), "free": row.get("free"),
+                          "gpu": row.get("gpu"), "unified": row.get("unified")}
                 rooms.append(StageRoom.of(name, memory, budget.optimizer, cfg.param_dtype))
             elif row.get("busy") and name in known:
                 memory = {"total": float(known[name]["memory_gb"]) * 1e9, "gpu": known[name].get("gpu"),

@@ -1,0 +1,59 @@
+# A core shard: part of the main brain's workspace at night (brain/regionparallel/lifecore.py),
+# on a GPU machine the owner enrolled for it (./hbp add NAME --roles core on the Spark, then
+# ./hbp add --join CODE --roles core here; docs/setup.md, "Adding a core shard"). ./hbp adds
+# this file where ./hbp setup gpu was given --core-join.
+#
+# Its one network is the core link: a macvlan on the interface of the direct cable to the
+# Spark (HBP_CORE_IFACE), on that cable's own subnet (HBP_CORE_LINK), at its own address there
+# (HBP_CORE_ADDRESS). Nothing else: not the home network, not the GPU hosts' network, no port
+# published. It knocks at the Spark's core door on that link (47478), is admitted over TLS with
+# the pre-shared key of its enrolment (HBP_CORE_JOIN), proves the night's token, trains its
+# stage, and waits for the next night; the tensors never leave the link (corelink.py refuses
+# any other address). Its status (./hbp check here) and the stage on its way into the Spark's
+# checkpoint pass through the GPU hosts' own folder (host-home, provisioned by ./hbp up).
+services:
+  core-shard:
+    image: ${HBP_IMAGE:-hbp:gpu}
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:size=1g"]
+    pull_policy: never
+    logging:
+      driver: json-file
+      options: {max-size: "${HBP_LOG_SIZE:-20m}", max-file: "${HBP_LOG_FILES:-5}"}
+    profiles: [core]
+    user: "10011:10011"
+    command: ["core-shard"]
+    environment:
+      TZ: Europe/Oslo
+      HOME: /srv/hbp/host
+      HBP_CORE_JOIN: ${HBP_CORE_JOIN:?the core shard's join code (./hbp add --join CODE --roles core)}
+      HBP_CORE_SPARK: ${HBP_CORE_SPARK:?the Spark's address on the core link (--core-spark)}
+      HBP_CORE_ADDRESS: ${HBP_CORE_ADDRESS:?this machine's address on the core link (--core-address)}
+      HBP_CORE_LINK: ${HBP_CORE_LINK:?the core link's network (--core-link)}
+    volumes:
+      - host-home:/srv/hbp/host
+    networks:
+      core:
+        ipv4_address: ${HBP_CORE_ADDRESS:?this machine's address on the core link (--core-address)}
+    shm_size: 2g
+    stop_grace_period: 30s
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, compute, utility]
+
+networks:
+  core:
+    driver: macvlan
+    driver_opts:
+      parent: ${HBP_CORE_IFACE:?the interface of the direct cable to the Spark (--core-iface)}
+    ipam:
+      config:
+        - subnet: ${HBP_CORE_LINK:?the core link's network (--core-link)}

@@ -1567,9 +1567,10 @@ def run_shard(code: str, spark: str, link: str, networks: Sequence[str], *,
         if note:
             note.update(state="waiting at the Spark's door")
         try:
+            memory = device_memory(device)            # what is free now, as it knocks
             assigned = corelink.knock(code, spark, link, port=port, memory=float(memory["total"]),
                                       gpu=bool(memory.get("gpu")), unified=bool(memory.get("unified")),
-                                      timeout=None if forever else 600.0)
+                                      free=memory.get("free"), timeout=None if forever else 600.0)
         except (OSError, corelink.LinkRefused) as error:
             if not forever:
                 raise

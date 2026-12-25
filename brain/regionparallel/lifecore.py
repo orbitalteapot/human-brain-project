@@ -267,7 +267,7 @@ def open_night(settings: CoreSettings, cfg, device, *, life_copy: bool = True, b
         admitted = door.admit(settings.wait, partial=True)
         night.missing = door.missing()
         optimizer = alone.optimizer
-        rooms = [StageRoom.of(a.name, {"total": a.memory, "gpu": a.gpu, "unified": a.unified},
+        rooms = [StageRoom.of(a.name, {"total": a.memory, "free": a.free, "gpu": a.gpu, "unified": a.unified},
                               optimizer, cfg.param_dtype) for a in admitted]
         rooms += [StageRoom.of(name, {"total": 0.0}, optimizer, cfg.param_dtype, online=False,
                                why="did not come tonight") for name in night.missing]

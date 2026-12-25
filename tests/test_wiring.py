@@ -236,6 +236,11 @@ def _cfg(*roles, **changes) -> dict:
 
 
 JOINS = {"features_join": "hbp1.features", "teacher_join": "hbp1.teacher"}
+#: The core link: the direct cable's own subnet, the life at .11 on it, a shard at .12.
+CORE_SPARK = {"core_shards": ["spark2"], "core_link": "192.168.100.0/24", "core_iface": "enP2p1s0f1np1",
+              "core_address": "192.168.100.11"}
+CORE_SHARD = {"core_join": "hbp1.core", "core_spark": "192.168.100.11", "core_link": "192.168.100.0/24",
+              "core_iface": "enp5s0", "core_address": "192.168.100.12"}
 
 #: Every machine ./hbp sets up (docs/setup.md), and the settings that change its wiring.
 MACHINES = {
@@ -254,6 +259,11 @@ MACHINES = {
                                        gateway={"from": ["192.168.1.10"]}),
     "GPU PC (12 GB)": _cfg("gpu", gpu={"card": "12gb", **JOINS}),
     "anchors": _cfg("anchors", anchors={"key": "ssh-ed25519 AAAA test"}),
+    # The core across machines (brain/regionparallel/lifecore.py): the life's way to its core
+    # shards, and a shard on a GPU PC beside its hosts, or on a second Spark alone.
+    "spark, with a core shard": _cfg("spark", spark={"gateway": "gpupc", "preset": "spark-max", **CORE_SPARK}),
+    "GPU PC (32 GB), hosts and a core shard": _cfg("gpu", gpu={"card": "32gb", **JOINS, **CORE_SHARD}),
+    "second Spark, a core shard alone": _cfg("gpu", gpu={"hosts": "none", **CORE_SHARD}),
     "all": _cfg("all", gpu=dict(JOINS), world={"library": "/srv/library", "people": True}),
     "all, cpu, tiny": _cfg("all", "anchors", variant="cpu", spark={"preset": "cpu", "modalities": "text,scene"},
                            anchors={"key": "ssh-ed25519 AAAA test"}),
@@ -417,6 +427,50 @@ def test_every_machine_is_wired_as_its_capabilities_need(machine, tmp_path, monk
             assert words[words.index("--models") + 1] == plan["teacher"]
             assert words[words.index("--join") + 1] == cfg["gpu"]["teacher_join"]
 
+    # The core across machines: on the core link, and only there.
+    if hbp.core_on_spark(cfg):
+        spark = cfg["spark"]
+        life = services["life"]
+        assert set(life["networks"]) == {"life", "core"}                 # the core link is all that is new
+        assert life["networks"]["core"] == {"ipv4_address": spark["core_address"]}
+        args = life_args(life)
+        assert args.core_shard == spark["core_shards"] and args.core_link == [spark["core_link"]]
+        assert args.core_address == spark["core_address"]
+        core = _core_network(cfg, "compose.core-life.yaml", env)
+        assert core == {"driver": "macvlan", "parent": spark["core_iface"], "subnet": spark["core_link"]}
+        assert not any(f":{port}" in p for s in services.values() for p in s.get("ports") or []
+                       for port in hbp.CORE_PORTS)                     # nothing of the core is published
+    elif "spark" in roles:
+        args = life_args(services["life"])
+        assert not args.core_shard and "core" not in services["life"]["networks"]
+    if hbp.core_shard_here(cfg):
+        gpu = cfg["gpu"]
+        shard = services["core-shard"]
+        # The shard service and the core-link binding only: its one network, no port, no namespace
+        # of anyone else's, the GPU reserved.
+        assert shard["networks"] == {"core": {"ipv4_address": gpu["core_address"]}}
+        assert not shard.get("ports") and "network_mode" not in shard
+        assert _core_network(cfg, "compose.core-shard.yaml", env) == {
+            "driver": "macvlan", "parent": gpu["core_iface"], "subnet": gpu["core_link"]}
+        devices = shard["deploy"]["resources"]["reservations"]["devices"]
+        assert devices[0]["driver"] == "nvidia" and "gpu" in devices[0]["capabilities"]
+        assert shard["command"] == ["core-shard"] and shard["user"] == f"{provision.HOST}:{provision.HOST}"
+        assert shard["volumes"]["/srv/hbp/host"]["source"] == "host-home"
+        assert shard["environment"]["HBP_CORE_JOIN"] == gpu["core_join"]
+        # Its process, as entry.sh starts it, parsed by the shard's own parser.
+        words = [w for w in shell_words(entry_command("core-shard", "brain.regionparallel shard"),
+                                        shard["environment"]) if w != "$@"]      # (no arguments of its own)
+        assert words[:4] == ["python", "-m", "brain.regionparallel", "shard"]
+        parsed = _shard_args(words[4:])
+        assert parsed.join == "env:HBP_CORE_JOIN" and parsed.forever
+        assert parsed.spark == gpu["core_spark"] and parsed.link == gpu["core_address"]
+        assert parsed.core_link == [gpu["core_link"]]
+        assert str(parsed.status).startswith("/srv/hbp/host/") and str(parsed.spool).startswith("/srv/hbp/host/")
+        if hbp.gpu_hosts(cfg) == []:
+            assert set(services) == {"core-shard"}                       # a second Spark: the shard alone
+    else:
+        assert "core-shard" not in services
+
     if hbp.gateway_mode(cfg) == "remote":
         net = services["web-net"]
         assert net["environment"]["HBP_FENCE_FROM"] == ",".join(cfg["gateway"]["from"])
@@ -429,6 +483,34 @@ def test_every_machine_is_wired_as_its_capabilities_need(machine, tmp_path, monk
         assert services["anchors"]["environment"]["HBP_ANCHOR_KEY"] == cfg["anchors"]["key"]
 
 
+def _core_network(cfg: dict, name: str, env: Dict[str, str]) -> dict:
+    """The core link's network as Compose would make it from ``name``."""
+    data = interpolate(yaml.safe_load((ROOT / "deploy" / name).read_text(encoding="utf-8")), env)
+    net = data["networks"]["core"]
+    return {"driver": net["driver"], "parent": net["driver_opts"]["parent"],
+            "subnet": net["ipam"]["config"][0]["subnet"]}
+
+
+def _shard_args(words: List[str]):
+    """``python -m brain.regionparallel shard``'s options, by its own parser."""
+    import argparse
+    from unittest import mock
+
+    from brain.regionparallel import __main__ as shard_main
+
+    seen = {}
+
+    def run_shard(code, spark, link, networks, **kw):
+        seen.update(code=code, spark=spark, link=link, networks=networks, **kw)
+
+    with mock.patch("brain.regionparallel.pipeline.run_shard", run_shard), \
+            mock.patch.dict("os.environ", {"HBP_CORE_JOIN": "hbp1.core"}):
+        shard_main.shard(words)
+    return argparse.Namespace(join="env:HBP_CORE_JOIN" if seen["code"] == "hbp1.core" else seen["code"],
+                              spark=seen["spark"], link=seen["link"], core_link=list(seen["networks"]),
+                              forever=seen["forever"], status=seen["status"], spool=seen["spool"])
+
+
 def test_the_machines_cover_every_compose_file_and_profile():
     """The walk above meets every file ./hbp composes with, and every profile it starts."""
     files, profiles = set(), set()
@@ -437,7 +519,7 @@ def test_the_machines_cover_every_compose_file_and_profile():
         profiles |= set(hbp.role_profiles(cfg))
     assert files == {p.name for p in (ROOT / "deploy").glob("compose*.yaml")}
     assert profiles >= {"spark", "gate", "gateway", "web-relay", "world", "people", "library", "gpu", "features",
-                        "teacher", "anchors"}
+                        "teacher", "anchors", "core"}
 
 
 def test_each_cards_plan_serves_the_spark_preset_it_is_for():

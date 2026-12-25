@@ -565,7 +565,13 @@ class StageRoom:
 
     @property
     def capacity(self) -> float:
-        return max(self.total - self.headroom, 0.0)
+        """What its stage may take: its device less what its machine keeps; on a card (not a
+        pool the machine shares) no more than it had free when it came, less a margin — a
+        card that also serves the teacher holds the stage beside it, not instead of it."""
+        out = max(self.total - self.headroom, 0.0)
+        if self.gpu and not self.unified and self.free is not None:
+            out = min(out, max(self.free - FREE_MARGIN, 0.0))
+        return out
 
     def layer_cost(self, parameters: int, activation: float) -> float:
         return (parameters * self.bytes_per_parameter + activation) * (1.0 + self.slack)

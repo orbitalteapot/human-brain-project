@@ -164,6 +164,7 @@ class Admitted:
     throughput: float = 0.0      # what it measured of itself (0: not measured)
     gpu: bool = False            # its device is a GPU
     unified: bool = False        # whose memory is the machine's (a second Spark)
+    free: Optional[float] = None  # bytes free on it as it knocked (a card it shares, say)
     connection: object = field(default=None, repr=False)
 
 
@@ -237,7 +238,8 @@ class CoreDoor:
                                                    float(hello.get("memory", 0) or 0),
                                                    float(hello.get("throughput", 0) or 0),
                                                    bool(hello.get("gpu")), bool(hello.get("unified")),
-                                                   connection)
+                                                   connection=connection,
+                                                   free=None if hello.get("free") is None else float(hello["free"]))
                 self.log(f"[core] admitted {self.wanted[identity]} on the core link at {link}")
             except Exception as error:  # noqa: BLE001 — a refused peer never stops the door
                 self.log(f"[core] refused a connection: {type(error).__name__}: {error}")
@@ -274,7 +276,7 @@ class CoreDoor:
         size = int(max(megabytes, 1.0) * 2**20)
         for shard in list(self.admitted.values()):
             row = {"reachable": True, "authenticated": True, "link": shard.link,
-                   "memory": shard.memory, "gpu": shard.gpu, "unified": shard.unified}
+                   "memory": shard.memory, "free": shard.free, "gpu": shard.gpu, "unified": shard.unified}
             server = socket.create_server((self.link, 0))
             server.settimeout(timeout)
             token = secrets.token_bytes(16)
@@ -329,7 +331,7 @@ class CoreDoor:
 
 def knock(code: str, spark: str, link: str, *, port: int = CORE_PORT, memory: float = 0.0,
           throughput: float = 0.0, gpu: bool = False, unified: bool = False,
-          timeout: Optional[float] = 600.0) -> dict:
+          free: Optional[float] = None, timeout: Optional[float] = 600.0) -> dict:
     """A core shard's side of admission: over TLS-PSK as its enrolled device, say where it
     is on the link; returns ``{"rank", "world", "store", "token", "backend"}`` — or
     ``{"probe": {...}}`` when the Spark only checked the link (``CoreDoor.probe``), after
@@ -352,7 +354,7 @@ def knock(code: str, spark: str, link: str, *, port: int = CORE_PORT, memory: fl
             time.sleep(0.5 if deadline is not None else 2.0)
     try:
         connection.send("core_hello", protocol=PROTOCOL, link=link, memory=memory,
-                        throughput=throughput, gpu=bool(gpu), unified=bool(unified))
+                        throughput=throughput, gpu=bool(gpu), unified=bool(unified), free=free)
         while True:
             reply, _ = connection.recv(timeout=timeout)
             if reply.get("type") != "core_probe":

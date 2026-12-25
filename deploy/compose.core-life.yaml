@@ -1,0 +1,26 @@
+# The life's way to its core shards (brain/regionparallel/lifecore.py): the core link, and
+# only it. ./hbp adds this file on the Spark once a core shard is enrolled there
+# (./hbp add NAME --roles core --core-link CIDR --core-iface IFACE; docs/setup.md, "Adding a
+# core shard").
+#
+# A macvlan on the interface of the direct cable (HBP_CORE_IFACE), on that cable's own subnet
+# (HBP_CORE_LINK), at the life's own address there (HBP_CORE_ADDRESS). The life's other
+# networks stay as they are (internal, no route out); this one reaches the machines on that
+# cable and nothing else — not the home network, unless the owner declared the home network
+# itself as the core link, which corelink.py would then allow and docs/region-parallel.md
+# advises against (the core's tensors are not encrypted). Its core door (47478) and the
+# night's rendezvous (47479) listen on that address alone; the shards come to them.
+services:
+  life:
+    networks:
+      core:
+        ipv4_address: ${HBP_CORE_ADDRESS:?the life's address on the core link (./hbp add NAME --roles core)}
+
+networks:
+  core:
+    driver: macvlan
+    driver_opts:
+      parent: ${HBP_CORE_IFACE:?the interface of the direct cable to the core shards (--core-iface)}
+    ipam:
+      config:
+        - subnet: ${HBP_CORE_LINK:?the core link's network (--core-link)}
