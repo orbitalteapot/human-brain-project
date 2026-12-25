@@ -72,6 +72,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .api import VERBS, Action, Body, Contact, Heard, Media, Observation, Seen, Sound, WorldClient
 from .client import attach_frames, join_extras, receive_depth
+from .join_tokens import refused_for_token
 
 DEFAULT_PORT = 8800
 TOKEN_FILE = Path(__file__).resolve().parent / "realistic" / ".admin-token"
@@ -194,7 +195,7 @@ class RealisticWorld(WorldClient):
             message = json.loads(raw, strict=False)
             kind = message.get("type")
             if kind == "error":
-                raise (WorldTokenRefused if message.get("refused") == "token" else WorldError)(
+                raise (WorldTokenRefused if refused_for_token(message) else WorldError)(
                     message.get("error", "error"))
             if kind == "audio":
                 pcm = socket.recv(timeout=self.timeout)

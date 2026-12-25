@@ -326,10 +326,9 @@ class JoinRules:
 def refusal(admission: Admission) -> Dict[str, str]:
     """The error a refused join is answered with (``"refused": "token"`` when it was
     refused for its token)."""
-    out = {"type": "error", "error": admission.error}
     if admission.about_token:
-        out["refused"] = REFUSED
-    return out
+        return token_refusal(admission.error)
+    return {"type": "error", "error": admission.error}
 
 
 class Budget:
@@ -401,7 +400,16 @@ def visitor_tokens(token: str = "", path: Optional[os.PathLike] = None, admin_to
 
 
 def refused_for_token(message: Dict[str, object]) -> bool:
-    return message.get("type") == "error" and message.get("refused") == REFUSED
+    """Whether a world's message is a refusal for a missing or wrong token (the one check
+    every client and the server make: ``world/client.py``, ``realistic_client.py``,
+    ``visitor.py``, ``server.py``)."""
+    return isinstance(message, dict) and message.get("type") == "error" and message.get("refused") == REFUSED
+
+
+def token_refusal(error: str, **extra: object) -> Dict[str, object]:
+    """The error an admin call or a join is refused with for its token: what
+    ``refused_for_token`` recognises."""
+    return {"type": "error", **extra, "error": error, "refused": REFUSED}
 
 
 class TokenRefused(RuntimeError):
