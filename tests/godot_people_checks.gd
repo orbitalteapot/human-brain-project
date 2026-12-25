@@ -10,6 +10,7 @@
 #   feet                  a thing at a person's feet is not missed when they look round
 #   put_turn              a person with their back to the basket turns to put the ball in it
 #   witness               who sees a thing put somewhere knows where it went, at once
+#   throw_witness         who sees the ball thrown knows where it went, at once
 #   door_turn HOME        a person by a shut door, turned away from it, turns, opens it, goes through
 #   fridge_being HOME     the being opens a home's fridge, puts the apple in, shuts it
 #   fridge_person HOME    Marit puts the eggs in the fridge and fetches them, opening and shutting it
@@ -92,6 +93,8 @@ func _main() -> void:
 			out = await _put_turn()
 		"witness":
 			out = await _witness()
+		"throw_witness":
+			out = await _throw_witness()
 		"door_turn":
 			out = await _door_turn(argv[1])
 		"fridge_being":
@@ -280,6 +283,40 @@ func _witness() -> Dictionary:
 		"tobias_of_marit": of_marit["where"] if of_marit != null else null,
 		"tobias_of_ingrid": of_ingrid["where"] if of_ingrid != null else null,
 		"asked": world.ask("Marit", "Where does Tobias think the ball is?")}
+
+
+func _throw_witness() -> Dictionary:
+	# Ada throws the ball to Tobias, who does not catch it (a person never does); Marit watches
+	# Ada throw it, Ingrid in the kitchen does not. Where it landed is known as it lands, before
+	# anyone looks round again, as the reference world's witness of a throw (world/activities.py).
+	var world = await make_world({"start": "16:00", "seed": 1})
+	world.join("Ada", "being", 0)
+	for p in world.people.values():
+		p.do([])
+		world._set_body_present(p.agent, true)
+	world.place_agent("Ada", 1.6, 1.0, 0.0)
+	world.place_agent("Tobias", 4.0, 1.0, PI)
+	world.place_agent("Marit", 2.8, 3.0, -PI / 2)
+	world.place_agent("Ingrid", 8.6, 6.6, 0.0)
+	hold(world, "Ada", "ball")
+	var ada = world.agent("Ada")
+	var marit = world.agent("Marit").controller
+	var ingrid = world.agent("Ingrid").controller
+	var before = marit.where_is("ball").duplicate()
+	world.activities._throw(ada, world.things["ball"], world.agent("Tobias"))
+	var flown := 0
+	while not world.activities.flights.is_empty() and flown < 100:
+		world.activities._fly()                    # the flight alone: nobody looks round meanwhile
+		flown += 1
+	var ball = world.things["ball"]
+	var mine = marit.where_is("ball")
+	var of_ada = marit.others.get(ada.id, {}).get("ball", null)
+	var hers = ingrid.where_is("ball")
+	return {"landed": [ball.x, ball.y], "on": ball.on, "flown": flown,
+		"marit_before": [before["x"], before["y"], before["source"]],
+		"marit": [mine["x"], mine["y"], mine["source"]],
+		"marit_of_ada": [of_ada["x"], of_ada["y"]] if of_ada != null else null,
+		"ingrid": [hers["x"], hers["y"], hers["source"]] if hers != null else null}
 
 
 func _door_turn(home: String) -> Dictionary:

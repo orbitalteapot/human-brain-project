@@ -507,8 +507,9 @@ capsules that slide along what they hit.
   agree with it either way. What only this world shows of the year: the snow on the
   ground, the roof and the bare trees, snow falling, the trees' seasons (bare from November
   to April, autumn colours from late September), and the flag or the pennant on the pole.
-* **Who saw it done.** Someone who sees a person put, take, drop or give a thing knows where
-  it went and that the person knows it, in both worlds; and the person who did it, seeing
+* **Who saw it done.** Someone who sees a person put, take, drop or give a thing, or throw the
+  ball (it lands where they may not see it), knows where it went and that the person knows it,
+  in both worlds; and the person who did it, seeing
   them watch, knows at once that they saw it, in both worlds too (the reference world used
   to leave that to the person's next look round, which a box closed straight after can
   come too late for).
