@@ -744,6 +744,11 @@ def test_a_row_that_cannot_be_written_does_not_stop_the_life(tmp_path):
     assert capture.write("note", {"text": "x"}) is None
     assert capture.write("note", {"text": "y"}) is None
     assert capture.failures == 2 and len(said) == 1           # said once, counted always
+    # Another kind is said too, however recently one was: a lost night row is never
+    # hidden behind the state rows lost beside it.
+    assert capture.night("report", summary="slept") is None
+    assert capture.failures == 3 and capture.lost == {"note": 2, "night": 1}
+    assert len(said) == 2 and "a night row was not written (1 night row so far, 3 in all)" in said[1]
     assert public({"seq": 1, "salt": {"text": "x"}}) == {"seq": 1}
 
 

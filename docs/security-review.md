@@ -1069,7 +1069,10 @@ owner's `resume`; an account that is neither the life's nor the owner's is refus
 (`SO_PEERCRED`), roles come from the peer's account; welfare runs in the writer, ends
 sessions and holds the pause, which only the owner's account lifts; a withdrawn
 participant is refused there; messages are bounded and a stalled client blocks nobody; a
-dead writer fails a request and the next connects again; a short life records through the
+dead writer fails a request and the next connects again; a row sent after the writer closed
+an idle connection is written once, and one whose answer was lost when the writer died
+mid-request (or died and was started again) is answered with the row already written, by
+the request's id, never written twice; the writer refuses a malformed id; a short life records through the
 writer and its research API answers; a life refuses a missing writer or one without
 welfare; a record shared with its readers' group is 0750/0640; anchors are pushed through
 the real forced command, checked, and a rewrite since an anchor (which `verify` alone does

@@ -88,8 +88,19 @@ a Unix socket.
   everything stays owner-only.
 * **A writer that does not answer**: the life refuses to start, as with a record it
   cannot open; once living, a request that the writer does not answer is a row not
-  written (counted, as always) and the next request connects again. A request is never
-  retried, so no row is written twice.
+  written (counted by kind, and said in the life's log at least once a minute for each
+  kind) and the next request connects again.
+* **A connection the writer closed, and never a row twice.** The writer closes a
+  connection idle for an hour. The next request finds it closed and connects again
+  first; a request whose send fails because the connection was already closed (EPIPE,
+  ECONNRESET) is sent once more on a new one: the writer had read none of it. A row
+  (`event`, `mark`, `note`) carries an id, random, that the writer keeps in the row
+  (`request`, outside the hash, as the salts are) and checks: when the request went and
+  its answer never came (the writer died mid-request), the client sends it once more, and
+  the writer answers with the row it already wrote instead of writing it again, also after
+  it was started again (it reads the ids back from the end of the record). Other requests
+  whose answer was lost (`begin`, `end`) are not sent again: they raise, saying they may
+  have been carried out. The chain never gets a row twice.
 
 Each day `hbp-anchor.timer` appends the record's newest `{seq, hash, t, day}` to a log on
 another machine (`brain/research/anchor.py`), and `python -m brain.research.anchor check`

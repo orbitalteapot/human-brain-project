@@ -314,7 +314,8 @@ journalctl -u hbp-record -n 50
 
 Then `sudo systemctl restart hbp-record`. A running life connects again at its next row;
 no restart is needed. Rows the life tried to write while the writer was down are lost
-(the life counts them; a row is never retried, so none is written twice). Write a note
+(the life counts them, by kind, and says so in its log; a row is sent again only once,
+right away, and the writer knows it by its id, so none is written twice). Write a note
 saying when it was down:
 
 ```bash

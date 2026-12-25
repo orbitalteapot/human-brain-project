@@ -45,7 +45,10 @@ A **row** is::
 the world's tick when there is one; ``session`` the research sessions open at that
 moment (one id, or a list when several overlap; absent when none). ``who`` is who
 acted: a name as the world knows it, ``"entity"`` for the entity, ``""`` for the
-system.
+system. A row the record's writer process wrote for a request that carried an id
+(``recorder.py``: ``event``, ``mark``, ``note``) keeps it in ``request``, outside the
+hash as ``salt`` is: the writer's own bookkeeping, read back as it starts, so a request
+sent again after a broken connection is answered with its row and never written twice.
 
 **Kinds** and their ``data`` (every field optional unless marked; readers must accept
 fields they do not know, and the writer may add more):
@@ -593,12 +596,14 @@ class ResearchRecord:
         return self._handle
 
     def _append(self, kind: str, data: Optional[Dict[str, Any]], who: str,
-                tick: Optional[int], t: Optional[float]) -> Dict[str, Any]:
+                tick: Optional[int], t: Optional[float], request: Optional[str] = None) -> Dict[str, Any]:
         t = float(self.clock() if t is None else t)
         row: Dict[str, Any] = {"seq": self.seq, "t": round(t, 6), "day": self._day, "kind": str(kind),
                                "who": str(who or ""), "tick": None if tick is None else int(tick),
                                "session": self._session_field(), "data": _clean(data or {}),
                                "prev": self.prev}
+        if request:
+            row["request"] = str(request)      # outside the hash (canonical): the writer's bookkeeping
         seal(row)
         self._handle.write(json.dumps(row, ensure_ascii=False, separators=(",", ":"),
                                       allow_nan=False) + "\n")
@@ -627,7 +632,10 @@ class ResearchRecord:
 
     # -------------------------------------------------------------- writing rows
     def event(self, kind: str, data: Optional[Dict[str, Any]] = None, who: str = "",
-              tick: Optional[int] = None, t: Optional[float] = None) -> Dict[str, Any]:
+              tick: Optional[int] = None, t: Optional[float] = None,
+              request: Optional[str] = None) -> Dict[str, Any]:
+        """Append a row and return it. ``request``: the id of the request it answers
+        (the record's writer process, ``recorder.py``), kept in the row outside its hash."""
         with self._lock:
             if self.closed:
                 raise RuntimeError("the research record is closed")
@@ -641,7 +649,7 @@ class ResearchRecord:
             day = max(utc_day(when), self._latest_day)
             self._latest_day = day
             self._file_for(day)
-            row = self._append(kind, data, who, tick, when)
+            row = self._append(kind, data, who, tick, when, request=request)
             for listener in list(self.listeners):
                 if listener not in self.listeners:          # dropped while this row was out
                     continue
@@ -685,11 +693,11 @@ class ResearchRecord:
                                     f"{pause.get('seq')}) until a night's first report arrives inside "
                                     f"its night, or the owner lifts it."})
 
-    def mark(self, label: str, note: str = "", who: str = "") -> Dict[str, Any]:
-        return self.event("marker", {"label": label, "note": note}, who=who)
+    def mark(self, label: str, note: str = "", who: str = "", request: Optional[str] = None) -> Dict[str, Any]:
+        return self.event("marker", {"label": label, "note": note}, who=who, request=request)
 
-    def note(self, text: str, who: str = "") -> Dict[str, Any]:
-        return self.event("note", {"text": text}, who=who)
+    def note(self, text: str, who: str = "", request: Optional[str] = None) -> Dict[str, Any]:
+        return self.event("note", {"text": text}, who=who, request=request)
 
     def begin(self, title: str, protocol: str = "", participants: Sequence[Dict[str, str]] = (),
               learn: bool = True, notes: str = "", live: bool = True, who: str = "",
