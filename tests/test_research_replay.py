@@ -33,7 +33,8 @@ from world.world import World
 
 ROOT = Path(__file__).resolve().parents[1]
 START = 1799150400.0                      # 2027-01-05 12:00 UTC
-SHOTS = Path(os.environ.get("REPLAY_SHOTS", "/tmp/claude-0/s/454227636633/scratchpad/replay"))
+#: Where the rendered replay's picture is kept to be looked at; the test's own folder otherwise.
+SHOTS = os.environ.get("REPLAY_SHOTS")
 
 
 class Clock:
@@ -340,8 +341,9 @@ def test_the_browser_replay_is_self_contained_and_pseudonymised(session, tmp_pat
 def test_the_browser_replay_renders(session, tmp_path):
     root = _node()
     out = rp.write_browser_replay(session["root"], session["sid"], tmp_path / "replay.html")
-    SHOTS.mkdir(parents=True, exist_ok=True)
-    result = subprocess.run(["node", str(ROOT / "tests" / "replay_shot.js"), str(out), str(SHOTS / "browser-replay.png")],
+    shots = Path(SHOTS) if SHOTS else tmp_path
+    shots.mkdir(parents=True, exist_ok=True)
+    result = subprocess.run(["node", str(ROOT / "tests" / "replay_shot.js"), str(out), str(shots / "browser-replay.png")],
                             capture_output=True, text=True, timeout=180, env=dict(os.environ, NODE_PATH=root))
     assert result.returncode == 0, result.stderr[-2000:]
     report = json.loads(result.stdout.strip().splitlines()[-1])
