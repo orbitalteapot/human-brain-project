@@ -627,7 +627,7 @@ def main() -> None:
         enrolled = None
     if args.feature_hosts:
         enrolled = len(args.feature_hosts)
-    check_senses(report, configured(args.preset, args.set), args.encode_on_coordinator,
+    check_senses(report, planned(args.preset, args.set), args.encode_on_coordinator,
                  batch=args.batch_size or (PRESETS[args.preset]["batch_size"]
                                            if args.preset in PRESETS else 4),
                  enrolled=enrolled)
