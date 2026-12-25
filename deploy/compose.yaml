@@ -5,11 +5,14 @@
 #
 # Profiles: spark (the life, its record, its pages, the schedules), gateway (its computer's
 # gateway and the house's SearXNG: on the gateway PC, or beside the life on one machine),
-# web-relay (on the Spark when the gateway runs on another PC: the life's way to it), world
+# web-relay (on the Spark when the gateway runs on another PC: the life's way to it),
+# code-writer (beside the gateway: the writer of its code changes, with the owner's API key),
+# code-relay (on the Spark: the night's narrow way to the code writer), world
 # (the Godot world server; people, library), gpu (features, teacher, asr), anchors (the
 # anchors' log on another machine), tools (the owner's commands, run one at a time) and the
 # provision-* services ./hbp runs before `up` (folders, owners, modes, tokens, keys).
-# deploy/compose.gateway.yaml opens the gateway PC's one port to the Spark.
+# deploy/compose.gateway.yaml opens the gateway PC's one port to the Spark;
+# deploy/compose.code-writer.yaml its code writer's port, when it has one.
 # deploy/compose.gpu.yaml gives the GPU to the services that use one; deploy/compose.all.yaml
 # joins the world and the GPU hosts to the life's network when one machine runs everything.
 #
@@ -88,6 +91,8 @@ services:
       - life-home:/srv/hbp/life
       - record-sock:/run/hbp-record:ro
       - web-sock:/run/hbp-web:ro
+      # The code relay's socket: its night asks the writer of its code changes there (--code-writer).
+      - code-sock:/run/hbp-code:ro
       - models:/srv/hbp/models:ro
       # Its settings, which it reads and cannot change (the life pass of a withdrawal reads them too).
       - ${HBP_CONFIG}/life.env:/etc/hbp/life.env:ro
@@ -337,6 +342,68 @@ services:
     volumes:
       - record:/srv/hbp/research:ro
       - web-names:/run/hbp-web-names
+
+  code-writer:
+    # The writer of its code changes (world/code_writer.py, docs/self-change.md): the Claude
+    # model the owner chose, through the Anthropic API, at night only, within the owner's budget.
+    # Beside the gateway, in the same namespace (web-net: the public internet, never the house),
+    # as its own account; the owner's API key is a file in its own settings volume, its alone
+    # (0600), which nothing else mounts. It answers the Spark's code relay alone: on the gateway
+    # PC over TLS with the pairing key, on its own port (compose.code-writer.yaml), and on one
+    # machine on its socket (the relay's account alone).
+    <<: *service
+    profiles: [code-writer]
+    user: "10007:10007"
+    command: ["code-writer"]
+    network_mode: service:web-net
+    environment:
+      TZ: Europe/Oslo
+      HOME: /var/lib/hbp-code-writer
+    volumes:
+      - code-writer-config:/etc/hbp:ro
+      - code-writer-state:/var/lib/hbp-code-writer
+      - code-link:/run/hbp-code-link
+    depends_on:
+      web-net: {condition: service_healthy, restart: true}
+    healthcheck:
+      test: ["CMD", "python", "/opt/hbp/code/deploy/container/health.py", "socket", "/run/hbp-code-link/writer.sock"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+
+  code-relay:
+    # On the Spark: the night's way to the code writer (world/code_relay.py). It answers the
+    # life's account and the owner's on its socket (SO_PEERCRED), by its own clock inside the
+    # night's window only, the two request shapes only, within the owner's budget; it strips the
+    # names, emails and phones before anything leaves, refuses participants' data and the record,
+    # gives the life back only files, and seals every exchange in the record through the writer
+    # (code_writer rows, its account's alone). It holds no API key: only the pairing key it shares
+    # with the gateway PC. Its own internal network: its one way out is the door's port to the
+    # gateway PC's code writer (on one machine, the code writer's socket).
+    <<: *service
+    profiles: [code-relay]
+    user: "10006:10006"
+    command: ["code-relay"]
+    environment:
+      TZ: Europe/Oslo
+      HOME: /var/lib/hbp-code-relay
+      HBP_NIGHT_WINDOW: ${HBP_NIGHT_WINDOW:-}
+    volumes:
+      - code-sock:/run/hbp-code
+      - code-relay-state:/var/lib/hbp-code-relay
+      - code-relay-config:/etc/hbp:ro
+      - web-names:/run/hbp-web-names:ro
+      - record-sock:/run/hbp-record:ro
+      - code-link:/run/hbp-code-link:ro
+    networks: [relay]
+    extra_hosts: ["code-writer:${HBP_RELAY_GW:-10.231.6.1}"]
+    depends_on:
+      writer: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "/opt/hbp/code/deploy/container/health.py", "socket", "/run/hbp-code/code.sock"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
 
   record-jobs:
     # The record's schedules, by the house's clock: the daily anchor at 06:10 and the whole
@@ -605,6 +672,9 @@ services:
       - web-state:/var/lib/hbp-web
       - web-config:/etc/hbp-web
       - web-names:/run/hbp-web-names
+      - code-sock:/run/hbp-code
+      - code-relay-state:/var/lib/hbp-code-relay
+      - code-relay-config:/etc/hbp-code-relay
       - models:/srv/hbp/models
       - ${HBP_CONFIG}:/hbp-config
 
@@ -620,6 +690,9 @@ services:
       - web-config:/etc/hbp-web
       - search-config:/etc/hbp-searxng
       - search-sock:/run/hbp-searxng
+      - code-writer-config:/etc/hbp-code-writer
+      - code-writer-state:/var/lib/hbp-code-writer
+      - code-link:/run/hbp-code-link
       - ${HBP_CONFIG}:/hbp-config
 
   provision-world:
@@ -683,6 +756,12 @@ volumes:
   search-config:
   web-names:
   search-sock:
+  code-sock:
+  code-link:
+  code-relay-state:
+  code-relay-config:
+  code-writer-state:
+  code-writer-config:
   models:
   world-home:
   world-assets:

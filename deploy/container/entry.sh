@@ -56,9 +56,10 @@ writer)
     umask 0027
     welfare=/etc/hbp/welfare.toml
     [ -s "$welfare" ] || welfare=/srv/hbp/research/welfare.toml
+    # The code relay's account writes its code_writer rows, and nothing else (world/code_relay.py).
     exec python -m brain.research.recorder --root /srv/hbp/research --socket /run/hbp-record/record.sock \
         --life-user "${HBP_LIFE_UID:-10001}" --admin-user "${HBP_OWNER_UID:?the owner's uid}" \
-        --welfare-config "$welfare" "$@"
+        --relay-user "${HBP_CODE_RELAY_UID:-10006}" --welfare-config "$welfare" "$@"
     ;;
 gate)
     # The gate container (brain/guard/sidecar.py): the self-change gate's contained runs where
@@ -98,12 +99,27 @@ web-relay)
     ;;
 web-names)
     # The names the gateway strips (docs/computer.md), written again whenever the
-    # participants registry or the household changes.
+    # participants registry or the household changes; and the registry's alone, which the code
+    # relay refuses a request for (world/code_relay.py).
     umask 0027
     exec python "$CODE/deploy/container/clock.py" --watch /srv/hbp/research/participants.json \
         --watch "$CODE/world/household.json" --every 10 -- \
-        python -m world.web_privacy names --from /srv/hbp/research/participants.json \
-        --from "$CODE/world/household.json" --out /run/hbp-web-names/names.txt
+        sh -c 'python -m world.web_privacy names --from /srv/hbp/research/participants.json --from "$1" --out /run/hbp-web-names/names.txt && exec python -m world.web_privacy names --from /srv/hbp/research/participants.json --out /run/hbp-web-names/participants.txt' \
+        sh "$CODE/world/household.json"
+    ;;
+code-writer)
+    # The writer of its code changes (world/code_writer.py): beside the gateway, behind the same
+    # wall (a home address must be refused by the kernel, or it does not start), as its own
+    # account; the owner's API key is a file in its own settings, its alone.
+    umask 0077
+    python "$CODE/deploy/container/fence.py" --check
+    exec python -m world.code_writer serve --config /etc/hbp/code-writer.toml "$@"
+    ;;
+code-relay)
+    # On the Spark: the night's narrow way to the code writer (world/code_relay.py): by night,
+    # the two request shapes, the owner's budget, names stripped, every exchange in the record.
+    umask 0077
+    exec python -m world.code_relay serve --config /etc/hbp/code-relay.toml "$@"
     ;;
 clock)
     # A schedule kept by the house's clock (world/locale.json: Oslo): the battery, the daily
@@ -172,8 +188,8 @@ run)
 help|*)
     cat <<EOF
 This image is run by ./hbp (deploy/compose.yaml); its roles: life, as-life, gate, writer, page,
-web-net, gateway, web-relay, web-names, clock, provision, features, teacher, asr,
-library, people, reference-world, world, core-shard, run COMMAND. See docs/setup.md.
+web-net, gateway, web-relay, web-names, code-writer, code-relay, clock, provision, features,
+teacher, asr, library, people, reference-world, world, core-shard, run COMMAND. See docs/setup.md.
 EOF
     [ "$role" = help ] || exit 2
     ;;
