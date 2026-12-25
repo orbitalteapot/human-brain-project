@@ -50,6 +50,10 @@ min_confidence = 0.5
 [safety]
 config = "/etc/hbp/safety.toml"   # the owner's limits for this home (start from world/robot/safety.toml)
 
+[estop]                        # the hardware emergency stop, read from the robot's estop topic
+source = "topic"               # ([driver.options.topics] estop; docs/robot.md, before power-on).
+                               # Without it the robot role never serves the body (world/robot/serve.py)
+
 [bridge]
 trace = "/var/lib/hbp/robot-trace.jsonl"   # every tick, for sim2real (no words, no names)
 

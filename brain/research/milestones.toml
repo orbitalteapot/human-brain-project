@@ -183,6 +183,19 @@ chance = 0.0
 p = ["privileged.p"]
 why = "Its self-state predicts its next choice better than an observer who sees what it sees."
 
+[[milestone]]
+id = "self_state_drives"
+short = "Self-state drives its choices"
+title = "Its own self-state changes what it chooses"
+type = "measure"
+measure = "selfstate"
+test = "neutral"
+controls = ["shuffled"]
+statistic = "neutral.tv"
+chance = "neutral.chance"
+p = ["neutral.p"]
+why = "Neutral self tokens change at least 5% of its choices beyond chance, and so does another moment's own self-state: it acts on which state it is in (brain/eval/selfstate.py)."
+
 # ------------------------------------------------------------------ changing itself
 
 [[milestone]]
@@ -256,6 +269,14 @@ path = "mark.rates.mirror"
 chance = "mark.rates.covered"
 chance_label = "self-touch with the mirror covered"
 milestone = "mirror_mark"
+
+[[trajectory]]
+label = "Self-state's effect on its choices (share changed by neutral self tokens)"
+measure = "selfstate"
+path = "neutral.tv"
+chance = 0.0
+chance_label = "no effect"
+milestone = "self_state_drives"
 
 [[trajectory]]
 label = "Practice accuracy (all families)"

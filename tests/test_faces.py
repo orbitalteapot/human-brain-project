@@ -1,0 +1,332 @@
+"""Knowing a face from its own eyes: the world says where a face is, the life crops it,
+the borrowed vision encoder embeds it, and the people memory takes it as a face cue.
+
+A tiny randomly initialised DINOv2 built from a ``transformers`` config stands in for
+``facebook/dinov2-base`` (nothing is downloaded; Hugging Face is not reached): it carries
+the real code path — the world's face box, the crop, the feature source, the people
+memory, enrolment — not a verdict on how well DINOv2 knows faces (``scripts/measure_faces.py``
+measures that, on the machine that holds it).
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import math
+import os
+import shutil
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from brain.memory import faces
+from brain.memory.people import PeopleMemory
+from brain.memory.recollection import LifeMemory
+from brain.regions import frozen
+from brain.regions.sources import LocalFeatures
+
+ROOT = Path(__file__).resolve().parent.parent
+SPEC = frozen.stand_in_specs(image_size=28, width=32)[frozen.VISION]
+CUE = faces.cue_for(frozen.build_encoder(SPEC).digest())
+
+
+class Holder:
+    """A ``Brain``, as far as looking goes: its feature source."""
+
+    def __init__(self, source=None):
+        self.feature_source = source
+
+
+class Clock:
+    def __init__(self, start: float = 1_000_000.0):
+        self.now = start
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _world(view: int = 112):
+    from world import World
+
+    world = World(seed=0, clock="sim", start="12:00", people=True, eyes=True, view_size=view)
+    world.join("Ada")
+    return world
+
+
+def _face_to_face(world, name: str = "Marit", distance: float = 1.2, towards: bool = True):
+    """``name`` stands ``distance`` in front of the being, facing it (or turned away)."""
+    me, other = world.agent("Ada"), next(a for a in world.agents.values() if a.name == name)
+    other.present = True
+    other.x = me.x + distance * math.cos(me.heading)
+    other.y = me.y + distance * math.sin(me.heading)
+    other.heading = me.heading + (math.pi if towards else 0.0)
+    for someone in world.agents.values():         # nobody else in the way
+        if someone is not me and someone is not other and someone.kind == "person":
+            someone.present = False
+    return world.observe("Ada")
+
+
+def _life(tmp_path, clock=None, source="stand-in"):
+    life = LifeMemory(tmp_path / "memory", clock=clock or Clock(), block=256, lists=16)
+    holder = Holder(LocalFeatures({frozen.VISION: SPEC}, "cpu") if source == "stand-in" else source)
+    said = []
+    life.faces = faces.FaceListener(log=said.append, clock=life.now)
+    life.faces.attach(holder)
+    return life, holder, said
+
+
+def _person(obs):
+    return next(s for s in obs.seen if s.kind == "person")
+
+
+def _face_views(life, pid):
+    return {c: len(b) for c, b in life.people.banks.get(pid, {}).items() if faces.is_face(c)}
+
+
+# ------------------------------------------------------------------ the world says where
+def test_the_world_gives_the_box_of_a_face_turned_towards_it_and_none_from_behind():
+    world = _world(view=224)
+    obs = _face_to_face(world)
+    seen = _person(obs)
+    left, top, right, bottom = seen.face
+    assert 0.0 < left < 0.5 < right < 1.0 and top < bottom
+    image = np.frombuffer(obs.view, np.uint8).reshape(224, 224, 3)
+    from world.being import named
+
+    inside = image[int(top * 224) + 2:int(bottom * 224) - 2, int(left * 224) + 2:int(right * 224) - 2]
+    skin = np.asarray(named("Marit").skin_color)
+    # Her face is what is in the box: mostly her skin (in the room's light), not the wall.
+    tone = inside.reshape(-1, 3).astype(float) / 255.0
+    lit = tone / np.maximum(tone.max(axis=1, keepdims=True), 1e-6)
+    assert (np.abs(lit - skin / skin.max()).max(axis=1) < 0.12).mean() > 0.5
+    behind = _person(_face_to_face(world, towards=False))
+    assert behind.face == [], "seen from behind: no face"
+    assert "face" not in obs.to_dict()["seen"][0] or obs.to_dict()["seen"][0]["face"]
+    plain = world.observe("Ada").to_dict()
+    from world.api import Observation
+
+    assert Observation.from_dict(plain).seen[0].face == _person(world.observe("Ada")).face
+
+
+def test_the_reference_world_draws_the_households_faces_as_godot_does():
+    from world.being import NAMED_HAIRS, NAMED_SKINS, name_hash, named
+
+    # Godot's String.hash (djb2), as humanoid.gd's _colors reads it: checked against Godot 4.4.1.
+    assert [name_hash(n) for n in ("Marit", "Tobias", "Ingrid", "Nora")] == [
+        229081762, 3554705991, 3123220482, 2089401429]
+    assert named("Marit").skin_color == NAMED_SKINS[2] and named("Marit").hair_color == NAMED_HAIRS[0]
+    assert named("Tobias").skin_color == NAMED_SKINS[3]
+
+
+# ------------------------------------------------------------------ the cue reaches the memory
+def test_a_face_in_view_reaches_the_people_memory_as_a_face_cue(tmp_path):
+    clock = Clock()
+    life, _, said = _life(tmp_path, clock)
+    world = _world()
+    obs = _face_to_face(world)
+    life.observe(obs)
+    marit = life.people.by_track(f"{life.run}:{_person(obs).id}")
+    assert marit is not None
+    assert _face_views(life, marit.pid) == {CUE: 1}, "her face, kept as one view"
+    assert life.faces.looks == 1 and not said
+    life.observe(obs)                                    # the next tick: not looked at again yet
+    assert life.faces.looks == 1
+    clock.now += faces.EVERY + 0.1
+    life.observe(obs)                                    # every few seconds, while following her
+    assert life.faces.looks == 2
+    life.close()
+
+
+def test_a_person_seen_from_behind_gives_no_face_cue(tmp_path):
+    life, _, _ = _life(tmp_path)
+    obs = _face_to_face(_world(), towards=False)
+    life.observe(obs)
+    person = life.people.by_track(f"{life.run}:{_person(obs).id}")
+    assert person is not None and _face_views(life, person.pid) == {}
+    assert life.faces.looks == 0, "no face, so nothing was asked of the encoder"
+    life.close()
+
+
+def test_without_an_encoder_served_it_says_so_once_and_knows_people_without_faces(tmp_path):
+    life, holder, said = _life(tmp_path, source=None)
+    obs = _face_to_face(_world())
+    life.observe(obs)
+    life.clock.now += faces.EVERY + 1
+    life.observe(obs)
+    assert len(said) == 1 and "vision encoder" in said[0], "said once, not at every look"
+    holder.feature_source = LocalFeatures({frozen.VISION: SPEC}, "cpu")
+    life.clock.now += faces.EVERY + 1
+    life.observe(obs)
+    assert len(said) == 2 and "served again" in said[1]
+    life.close()
+
+
+def test_a_tiny_or_cut_off_face_is_not_looked_at():
+    image = np.zeros((64, 64, 3), np.uint8)
+    assert faces.crop(image, [0.5, 0.5, 0.55, 0.55]) is None            # 3 pixels across
+    assert faces.crop(image, [1.2, 0.2, 1.5, 0.5]) is None              # outside the view
+    edge = faces.crop(image, [-0.1, 0.2, 0.25, 0.55])                    # half outside: kept, padded
+    assert edge is not None and edge.shape[0] == edge.shape[1]
+
+
+# ------------------------------------------------------------------ recognition
+def _cluster(rng, centre, n, spread=0.08):
+    return [faces.unit(centre + spread * rng.standard_normal(centre.size)) for _ in range(n)]
+
+
+def test_a_known_face_raises_recognition_when_the_voice_is_absent():
+    rng = np.random.default_rng(0)
+    cue = CUE
+    marit, tobias = faces.unit(rng.standard_normal(32)), faces.unit(rng.standard_normal(32))
+    memory = PeopleMemory()
+    when = 0.0
+    for name, centre in (("Marit", marit), ("Tobias", tobias)):
+        for view in _cluster(rng, centre, 3):
+            when += 700.0
+            memory.perceive({cue: view}, name=name, when=when)            # met by name, face seen
+    # Later, silent (no voice), no name, no track: her face alone.
+    unseen = {"world": np.array([0.5, 0.5, 0.5, 0.85, 0.0], np.float32)}
+    without = memory.identify(unseen)
+    assert without.person is None, "nothing to go on without her face"
+    found = memory.identify({cue: _cluster(rng, marit, 1)[0]})
+    assert found.person is not None and found.person.name == "Marit" and found.evidence > 0
+    assert found.cues[cue] > 0.8
+    other = memory.identify({cue: _cluster(rng, tobias, 1)[0]})
+    assert other.person is not None and other.person.name == "Tobias"
+    stranger = memory.identify({cue: faces.unit(rng.standard_normal(32))})
+    assert stranger.person is None, "a face it never saw is someone it does not know"
+
+
+def test_her_face_through_its_own_eyes_raises_its_evidence_for_her(tmp_path):
+    """The same path end to end: met by name in the house, then seen again in another run
+    (a new body id, no name said): her face adds to what her look alone gives."""
+    clock = Clock()
+    life, _, _ = _life(tmp_path, clock)
+    world = _world()
+    obs = _face_to_face(world)
+    seen = _person(obs)
+    life.people.perceive({"world": np.asarray([0.1, 0.9, 0.1, 0.1, 0.0], np.float32)}, name="Marit",
+                         when=clock())
+    marit = life.people.by_name("Marit")
+    life.people._learn(marit, life.faces.cues(obs.view, seen.face, obs.view_size), "", True)
+    cue = CUE
+    assert cue in life.people.banks[marit.pid]
+    life.faces._looked.clear()
+    query = life.faces.cues(obs.view, seen.face, obs.view_size)
+    look = {"world": np.asarray([0.1, 0.9, 0.1, 0.1, 0.0], np.float32)}
+    alone = life.people.identify(look)
+    both = life.people.identify({**look, **query})
+    assert both.person is not None and both.person.pid == marit.pid
+    assert both.evidence > alone.evidence and both.cues[cue] > 0.99
+    life.close()
+
+
+# ------------------------------------------------------------------ enrolment
+def _enrol():
+    spec = importlib.util.spec_from_file_location("enrol_owner", ROOT / "scripts" / "enrol_owner.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.main
+
+
+def test_enrolment_stores_the_owners_face_through_the_vision_encoder(tmp_path, capsys):
+    from PIL import Image
+
+    rng = np.random.default_rng(1)
+    photo = tmp_path / "me.png"
+    picture = np.zeros((120, 160, 3), np.uint8)
+    picture[20:100, 40:120] = (rng.random((80, 80, 3)) * 255).astype(np.uint8)
+    Image.fromarray(picture).save(photo)
+    state = tmp_path / "checkpoints" / "mind.state"
+    assert _enrol()(["--name", "Alex", "--face", str(photo), "--face", str(photo), "--state", str(state),
+                     "--vision-model", "stand-in", "--encode-on-coordinator"]) == 0
+    out = capsys.readouterr().out
+    assert "face: 1 view of your face" in out and "this machine" in out      # the same photo twice: one view
+    memory = PeopleMemory.load(state.parent / "memory" / "people")
+    owner = memory.owner
+    assert owner is not None and owner.name == "Alex"
+    assert [c for c in memory.banks[owner.pid] if faces.is_face(c)]
+    # It is the crop the life's own listener makes of that face: a match, by face alone.
+    import dataclasses
+
+    from brain.config import Config
+
+    enrolled = frozen.specs_for(dataclasses.replace(Config(), vision_encoder="stand-in",
+                                                    modalities="text,vision"))[frozen.VISION]
+    listener = faces.FaceListener(log=lambda _: None)
+    listener.attach(LocalFeatures({frozen.VISION: enrolled}, "cpu"))
+    cue = faces.cue_for(frozen.build_encoder(enrolled).digest())
+    image = np.asarray(Image.open(photo).convert("RGB"))
+    _, embedding = listener.embed(faces.crop(image, [0.125, 0.0, 0.875, 1.0], margin=0.0))
+    found = memory.identify({cue: embedding})
+    assert found.person is not None and found.person.owner
+    # Without a host and without the flag: no face kept, and it says why.
+    other = tmp_path / "other" / "mind.state"
+    os.environ.setdefault("BRAIN_DEVICES", str(tmp_path / "devices.json"))
+    assert _enrol()(["--name", "Alex", "--face", str(photo), "--state", str(other), "--vision-model",
+                     "stand-in"]) == 0
+    assert "face: none" in capsys.readouterr().out
+    assert not [c for c in PeopleMemory.load(other.parent / "memory" / "people").banks.get(
+        PeopleMemory.load(other.parent / "memory" / "people").owner.pid, {}) if faces.is_face(c)]
+
+
+# ------------------------------------------------------------------ the robot's camera
+def test_the_robots_detector_gives_a_face_and_its_depth_says_when_it_is_hidden():
+    from world.robot.driver import CameraFrame, Detection, Pose, Sensing
+    from world.robot.perception import Perception, face_in_view
+
+    frame = CameraFrame(color=bytes(80 * 40 * 3), width=80, height=40, depth=np.full((40, 80), 2.0, np.float32))
+    person = Detection(kind="person", box=(0.4, 0.1, 0.6, 0.9), distance=2.0, face=(0.45, 0.1, 0.55, 0.3),
+                       bearing=0.0, elevation=0.0)
+    assert face_in_view(person, frame, 2.0) == [0.4, 0.1, 0.6, 0.3]          # the 40x40 centre crop
+    frame.depth[0:20, 30:50] = 0.6                                             # a hand before her face
+    assert face_in_view(person, frame, 2.0) == []
+    back = Detection(kind="person", box=(0.4, 0.1, 0.6, 0.9), distance=2.5, bearing=0.5,
+                     elevation=0.0)                                          # from behind: no face found
+    seen = Perception(detector=None).seen(Sensing(pose=Pose(), detections=[back, person], camera=None))
+    assert sorted(len(s.face) for s in seen) == [0, 4]
+
+
+def test_the_simulated_robot_passes_the_worlds_face_through_its_stand_in_detector():
+    from world.robot.driver import CameraFrame
+    from world.robot.perception import StandInDetector
+
+    world = _world(view=112)
+    obs = _face_to_face(world)
+    frame = CameraFrame(color=obs.view, width=112, height=112, truth=list(obs.seen))
+    found = [d for d in StandInDetector().detect(frame) if d.kind == "person"]
+    assert found and tuple(found[0].face) == tuple(_person(obs).face)
+
+
+# ------------------------------------------------------------------ the realistic world
+GODOT = next((c for c in (os.environ.get("GODOT_BIN"), shutil.which("godot"), shutil.which("godot4")) if c), None)
+
+
+@pytest.mark.skipif(GODOT is None, reason="no Godot binary (set GODOT_BIN)")
+def test_godot_gives_a_face_box_for_a_face_towards_it_and_none_from_behind():
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_realistic_world import GodotWorld
+
+    from world.api import Action
+
+    server = GodotWorld()
+    try:
+        world = server.client(timeout=60, view_size=64)
+        world.join("Ada")
+        world.scenario("unexpected_contents")             # Marit in the kitchen, the lights on
+        world.place("Ada", 9.2, 2.0, 0.0)
+        marit = [s for s in world.act("Ada", Action()).seen if s.kind == "person"]
+        assert marit and len(marit[0].face) == 4 and abs(float(marit[0].state["facing"])) < math.pi / 2
+        left, top, right, bottom = marit[0].face
+        column = 0.5 - 0.5 * math.tan(marit[0].bearing) / math.tan(math.radians(45.0))
+        assert left < column < right and top < bottom
+        snapshot = {a["name"]: a for a in world.snapshot()["agents"]}
+        world.place("Marit", snapshot["Marit"]["x"], snapshot["Marit"]["y"], 0.0)   # her back to it
+        behind = [s for s in world.act("Ada", Action()).seen if s.kind == "person"]
+        assert behind and behind[0].face == []
+        world.close()
+    finally:
+        out = server.output()
+        server.close()
+    assert "SCRIPT ERROR" not in out, out[-3000:]

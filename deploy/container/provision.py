@@ -136,6 +136,9 @@ def spark() -> None:
         as_user(LIFE, LIFE, ["chmod", "2750", "/srv/hbp/gate-stage"], groups=[GATE])
     if os.path.ismount("/run/hbp-gate"):
         root_dir(Path("/run/hbp-gate"), GATE, GATE, 0o755)
+    if os.path.ismount("/run/hbp-robot"):       # the robot role's socket: the owner's to serve
+        owner = int(os.environ.get("HBP_OWNER_UID") or 0)
+        root_dir(Path("/run/hbp-robot"), owner, owner, 0o755)
 
     # The life's own clone of the code: its self-changes commit there; the owner's changes
     # come in as merges (./hbp update). Made as the life, from this image's code.

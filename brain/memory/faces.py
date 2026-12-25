@@ -1,0 +1,229 @@
+"""Faces from its own eyes: who someone is by the look of their face.
+
+The people memory takes a ``face:<width>`` cue (``brain/memory/people.py``): a face in a
+stable feature space. This is where the life gets one. When it sees a person whose face
+is turned towards it, the world says where that face is in its view (``Seen.face``: the
+reference world and the realistic world from where each body's head is; a robot from its
+detector's face box, checked against the camera's depth, ``world/robot/perception.py``).
+The life crops its view there and asks the **borrowed vision encoder** for the crop's
+features — DINOv2, frozen, on the feature hosts (the GPU PC), the same function that sees
+everything else it sees, reached the way its senses and its voice prints are
+(``Brain.feature_source``: ``HostFeatures``, or this machine only with
+``--encode-on-coordinator``). The crop's class token, unit length, is the face cue; the
+encoder's weights' fingerprint names its space (``face:<fingerprint>``, as a voice print's
+is ``speaker:<fingerprint>``), so views from two encoders (DINOv2-B and spark-max's
+DINOv2-L, or a stand-in) are never compared.
+
+**Why the borrowed vision encoder, not a face model** (the owner's rule: no new model and
+no files from random sites; a dedicated face model only if this clearly fails, and then
+only from its makers' official repository under a licence that allows this use): the
+household is a handful of people, and DINOv2 is already on the GPU PC. Whether it tells
+the world's faces apart is measured, not assumed: ``scripts/measure_faces.py`` renders
+each person's face from several distances, angles and lights and reports identification
+and false-match rates through this very path (``docs/people.md``, "Faces").
+
+What a face cue is worth is the people memory's to judge, as for every cue: its threshold
+is calibrated on the people it has actually met (genuine against impostor similarities),
+so faces that look alike to the encoder soon count for little, and a wrong face never
+outweighs a name.
+
+**When there is no face cue** (said once, like the voice prints' fallback): no view, no
+face in it (a person seen from behind, in a mirror, lying down), a face too small to make
+out (``MIN_PIXELS``), or no machine serving the vision encoder now. A person's face is
+looked at once every ``EVERY`` seconds at most, so the feature host is asked a few times a
+minute, not five times a second.
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Callable, Dict, Optional, Sequence, Tuple
+
+import numpy as np
+
+PREFIX = "face:"
+VISION = "vision"
+#: A face narrower than this many pixels of the view is not made out.
+MIN_PIXELS = 8
+#: Seconds between two looks at the same person's face.
+EVERY = 2.0
+#: The box is grown by this share of its side on each side (hair, chin, the face's edge).
+MARGIN = 0.15
+RETRY_AFTER = 300.0                  # seconds before an encoder that failed is asked again
+
+
+def cue_for(fingerprint) -> str:
+    """The face cue of an encoder: its weights' fingerprint (its feature width when a
+    source cannot say which encoder it is)."""
+    return f"{PREFIX}{fingerprint}"
+
+
+def is_face(cue: str) -> bool:
+    return str(cue).startswith(PREFIX)
+
+
+def unit(vector) -> np.ndarray:
+    vector = np.asarray(vector, dtype=np.float32).reshape(-1)
+    return vector / max(float(np.linalg.norm(vector)), 1e-9)
+
+
+def as_image(view, size: int = 0) -> Optional[np.ndarray]:
+    """A view as ``[H, W, 3]`` uint8: the observation's bytes (``size`` a side), or an
+    array already."""
+    if view is None:
+        return None
+    if isinstance(view, (bytes, bytearray, memoryview)):
+        data = np.frombuffer(bytes(view), dtype=np.uint8)
+        if not size or data.size != size * size * 3:
+            return None
+        return data.reshape(size, size, 3)
+    image = np.asarray(view)
+    if image.ndim != 3 or image.shape[2] != 3:
+        return None
+    if image.dtype != np.uint8:
+        image = (np.clip(image.astype(np.float32), 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
+    return image
+
+
+def crop(view, box: Sequence[float], size: int = 0, margin: float = MARGIN,
+         min_pixels: int = MIN_PIXELS) -> Optional[np.ndarray]:
+    """The face's square crop of ``view`` (``[h, w, 3]`` uint8), ``box`` being
+    ``[left, top, right, bottom]`` in 0..1 of the view, grown by ``margin``; None when it
+    is too small to make out (``min_pixels`` across) or not in the view at all. Parts of
+    the square outside the view are left black."""
+    image = as_image(view, size)
+    if image is None or len(box) != 4:
+        return None
+    height, width = image.shape[:2]
+    left, top, right, bottom = (float(v) for v in box)
+    if right <= left or bottom <= top:
+        return None
+    if (right - left) * width < min_pixels or (bottom - top) * height < min_pixels:
+        return None
+    cx, cy = 0.5 * (left + right) * width, 0.5 * (top + bottom) * height
+    half = 0.5 * max((right - left) * width, (bottom - top) * height) * (1.0 + 2.0 * margin)
+    x0, y0 = int(round(cx - half)), int(round(cy - half))
+    side = max(int(round(2.0 * half)), 1)
+    if x0 >= width or y0 >= height or x0 + side <= 0 or y0 + side <= 0:
+        return None
+    out = np.zeros((side, side, 3), dtype=np.uint8)
+    sx0, sy0 = max(x0, 0), max(y0, 0)
+    sx1, sy1 = min(x0 + side, width), min(y0 + side, height)
+    out[sy0 - y0:sy1 - y0, sx0 - x0:sx1 - x0] = image[sy0:sy1, sx0:sx1]
+    return out
+
+
+def embed_with(encoder, image: np.ndarray) -> Tuple[str, np.ndarray]:
+    """``(cue, unit embedding)`` of a face crop by a built ``VisionEncoder`` on this
+    machine — what ``scripts/measure_faces.py`` and the tests use; the life asks its hosts."""
+    import torch
+
+    pixels = torch.from_numpy(np.ascontiguousarray(image)).float().div(255.0)
+    out = encoder(pixels.permute(2, 0, 1).reshape(1, 1, 3, *image.shape[:2]))
+    cls = out["cls"].reshape(-1).float().numpy()
+    return cue_for(encoder.digest()), unit(cls)
+
+
+class FaceListener:
+    """How a face in view becomes a face cue: its crop, through the vision encoder the
+    brain's feature source serves (read at each look: hosts come and go). With none
+    served it says so once, and once more when it is back."""
+
+    def __init__(self, log: Callable[[str], None] = print, every: float = EVERY,
+                 min_pixels: int = MIN_PIXELS, clock: Callable[[], float] = time.monotonic):
+        self.log = log
+        self.every = float(every)
+        self.min_pixels = int(min_pixels)
+        self.clock = clock
+        self._holder = None
+        self.mode: Optional[str] = None                 # "model" | "none" | None
+        self.reason = ""
+        self.cue = ""
+        self._retry_at = float("-inf")
+        self._looked: Dict[str, float] = {}
+        self.looks = 0                                   # crops sent to the encoder
+
+    def attach(self, holder) -> None:
+        """Where the feature source is: a ``Brain`` (its ``feature_source``) or a source."""
+        self._holder = holder
+
+    def source(self):
+        holder = self._holder
+        if holder is None:
+            return None
+        if hasattr(holder, "encode") and hasattr(holder, "digests"):
+            return holder
+        return getattr(holder, "feature_source", None)
+
+    def _unavailable(self, reason: str) -> None:
+        self.reason = reason
+        if self.mode != "none":
+            self.mode = "none"
+            self.log(f"[memory] Faces: {reason}; people are known by name, look and voice until "
+                     f"a machine serves the vision encoder.")
+
+    def _served(self, cue: str) -> None:
+        if self.mode == "none":
+            self.log(f"[memory] Faces: the vision encoder is served again; faces are known by "
+                     f"their look ({cue}).")
+        self.mode, self.reason, self.cue = "model", "", cue
+
+    def due(self, key: str, now: Optional[float] = None) -> bool:
+        """Whether ``key`` (a person's track) may be looked at now (``every``)."""
+        now = self.clock() if now is None else float(now)
+        return now - self._looked.get(key, float("-inf")) >= self.every
+
+    def embed(self, image: np.ndarray) -> Optional[Tuple[str, np.ndarray]]:
+        """``(cue, unit embedding)`` for a face crop (``[h, w, 3]`` uint8), or None (no
+        encoder served now — said once)."""
+        source = self.source()
+        if source is None:
+            self._unavailable("no machine serves frozen encoders to this life")
+            return None
+        available = getattr(source, "available", None)
+        if available is not None and not available(VISION):
+            self._unavailable("no machine serves the vision encoder now")
+            return None
+        if self.clock() < self._retry_at:
+            return None
+        try:
+            import torch
+
+            pixels = torch.from_numpy(np.ascontiguousarray(image)).float().div(255.0)
+            out = source.encode(VISION, pixels.permute(2, 0, 1).reshape(1, 1, 3, *image.shape[:2]),
+                                wait=False)
+        except Exception as error:     # a host that left mid-request, an encoder that failed
+            self._retry_at = self.clock() + RETRY_AFTER
+            self._unavailable(f"the vision encoder could not be used ({type(error).__name__}: "
+                              f"{str(error)[:160]})")
+            return None
+        if not out or "cls" not in out:
+            self._unavailable("no machine serves the vision encoder now")
+            return None
+        cls = out["cls"]
+        cls = cls.float().cpu().numpy() if hasattr(cls, "cpu") else np.asarray(cls, np.float32)
+        cls = cls.reshape(-1)
+        self.looks += 1
+        digest = (source.digests() or {}).get(VISION) if hasattr(source, "digests") else None
+        cue = cue_for(digest or cls.size)
+        self._served(cue)
+        return cue, unit(cls)
+
+    def cues(self, view, box: Sequence[float], size: int = 0, key: str = "",
+             now: Optional[float] = None) -> Dict[str, np.ndarray]:
+        """The face cue of the face at ``box`` in ``view``: ``{"face:<fingerprint>": embedding}``,
+        or nothing (no face to see, too small, looked at less than ``every`` seconds ago
+        when ``key`` names whose face it is, or no encoder)."""
+        if not box:
+            return {}
+        if key and not self.due(key, now):
+            return {}
+        image = crop(view, box, size, min_pixels=self.min_pixels)
+        if image is None:
+            return {}
+        if key:
+            self._looked[key] = self.clock() if now is None else float(now)
+            if len(self._looked) > 512:
+                self._looked = dict(list(self._looked.items())[-256:])
+        found = self.embed(image)
+        return {found[0]: found[1]} if found is not None else {}

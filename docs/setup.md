@@ -532,6 +532,12 @@ offers the matching preset and sets it when you say yes (`--yes` takes it withou
 asked nowhere, it only says so). A life already born keeps the brain it has; the preset is
 what a new life is made as and what `./hbp fetch` brings. `./hbp check` flags a mismatch.
 
+**Into a robot body**, when the time comes ([robot.md](robot.md), "The robot role"): `./hbp
+setup spark --world robot` (the simulated humanoid; `--robot-config FILE` for a real one, which
+must name its emergency stop) or `./hbp body robot`, then `./hbp up`: the robot's bridge and its
+safety layer start beside the life, and the move is recorded on its checkpoint as the change of
+body it is. `./hbp body house` brings it home.
+
 After adding memory or a machine, `./hbp grow --plan` shows the largest brain the machines
 now allow and `./hbp grow` asks for it: the next nights grow it in steps
 ([hardware.md](hardware.md#growing-the-main-brain)).
@@ -608,7 +614,10 @@ In this order:
    name, your visitor name, your voice's print). Then `./hbp up`. Enrolled later, it knows you
    from then on: `./hbp enrol` stops the life first and says to start it again. Your voice's
    print needs the GPU PC's feature host (step 4); until then it knows your voice by its
-   signature, and says so: enrol again once the GPU PC is up.
+   signature, and says so: enrol again once the GPU PC is up. Your face too, for a robot's
+   camera: `./hbp enrol --face me.jpg` (a photo cropped to your face, or `--face-box
+   L,T,R,B`; repeatable), through the GPU PC's DINOv2 like what its eyes see. In the house it
+   learns your avatar's face the first time it meets you.
 8. **Its infancy**: `./hbp logs life -f` prints each accelerated step;
    `living in real time (2 accelerated day(s) behind it)` when it moves into the world.
 9. Open `http://spark:8080/mind`: its body, needs, regions and thoughts, live (the page

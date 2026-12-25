@@ -492,6 +492,7 @@ SMOKE_ARGS: Dict[str, Dict[str, Any]] = {
     "memory": {"quick": True},
     "embodied": {"episodes": 2},
     "practice": {"count": 4},
+    "selfstate": {"draws": 8, "permutations": 50},
 }
 
 

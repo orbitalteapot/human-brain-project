@@ -29,6 +29,13 @@ the checkpoint (``<checkpoint>.decisions.jsonl``, ``.competence.jsonl``,
 given); when one is absent this says so and what it would take, rather than estimate it
 from something else.
 
+**Does its self-state drive its choices?** The one measure here that runs the brain: it
+is loaded from the checkpoint (on the CPU unless ``--device``), lives a fixed set of moments
+through a fresh session, and computes each moment's policy again with neutral self tokens
+and with another moment's own self-state (``brain/eval/selfstate.py``): the share of its
+choices each changes, and whether beyond chance, by the threshold fixed beforehand (p < 0.05
+and at least 5%). ``--no-self-state`` skips it (it loads the whole brain).
+
 What this does *not* do is score self-reports. That needs the being generating
 statements about itself while its state is measured alongside — ``report_validity`` in
 ``brain/eval/selfhood.py`` — and it needs a core good enough to write sentences. The
@@ -125,7 +132,39 @@ def decides_and_feels(life: SelfModel, decisions: Path, competence: Path,
         print("                InstrumentAudit in brain/eval/selfhood.py does, around a live Mind.")
 
 
-def main() -> None:
+def load_brain(checkpoint: Path, payload: dict, device: str = "cpu"):
+    """The brain the checkpoint holds, built from its own architecture (its sidecar), in
+    evaluation mode, and a fresh conversation session on it."""
+    from brain import Brain
+    from brain.checkpoint import load_compatible
+    from brain.cli import load_config
+    from brain.interface import InteractionSession
+
+    cfg = load_config(checkpoint, [], None)
+    model = Brain(cfg).to(device=torch.device(device), dtype=cfg.torch_dtype)
+    load_compatible(model, payload.get("model", payload))
+    model.eval()
+    return InteractionSession(model, cfg, torch.device(device))
+
+
+def self_state(checkpoint: Path, payload: dict, device: str = "cpu", seed: int = 0) -> dict:
+    """Does its self-state drive its choices? (``brain/eval/selfstate.py``)"""
+    from brain.eval.selfstate import lines, measure
+
+    print("\nWhat its self-state does to its choices")
+    try:
+        session = load_brain(checkpoint, payload, device)
+    except Exception as error:      # an architecture this code cannot build: say so, do not guess
+        print(f"Self-state      not measured: the brain could not be loaded ({type(error).__name__}: "
+              f"{str(error)[:200]})")
+        return {}
+    result = measure(session, seed=seed)
+    for line in lines(result):
+        print(line)
+    return result
+
+
+def main(argv=None) -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -140,7 +179,11 @@ def main() -> None:
                         help="the same from a run with the goal drive ablated")
     parser.add_argument("--audit", type=Path, default=None,
                         help="language-model calls per turn, from InstrumentAudit, JSON lines")
-    args = parser.parse_args()
+    parser.add_argument("--no-self-state", action="store_true",
+                        help="skip the self-state ablation (it loads the whole brain)")
+    parser.add_argument("--device", default="cpu", help="where the brain runs for the ablation (default cpu)")
+    parser.add_argument("--seed", type=int, default=0, help="the ablation's seed (default 0)")
+    args = parser.parse_args(argv)
 
     payload = load_state(args.checkpoint)
 
@@ -223,6 +266,9 @@ def main() -> None:
         for line in awareness_lines({"privileged": privileged_self_knowledge(rows)})[1:]:
             print(line)
         print("                (injection detection runs on the live brain: /aware in talk.py)")
+
+    if not args.no_self_state:
+        self_state(args.checkpoint, payload, args.device, args.seed)
 
     from brain.agency.practice import practice_lines
 

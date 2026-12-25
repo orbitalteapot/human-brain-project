@@ -38,6 +38,10 @@ anonymous = false              # true: no simulator ids; the tracker tells thing
 [safety]
 config = "safety.toml"         # the owner's limits (protected from self-change)
 
+[estop]                        # where its emergency stop is read: without one the robot role
+source = "sim"                 # never serves the body (world/robot/serve.py). "sim": the simulated
+                               # body's button (SimDriver.press_estop); a ROS 2 robot's: "topic"
+
 [bridge]
 realtime = false               # true: the simulated body keeps real time (for visitors)
 trace = ""                     # a JSONL file of every tick, for sim2real (no words, no names)

@@ -255,6 +255,9 @@ MACHINES = {
     "spark, its night moved": _cfg("spark", spark={"gateway": "gpupc", "life_args": "--window 23:30-04:00"}),
     "spark, cpu": _cfg("spark", variant="cpu", spark={"gateway": "gpupc", "preset": "cpu"}),
     "spark, cdi": _cfg("spark", spark={"gateway": "gpupc", "life_gpu": "cdi"}),
+    # The robot role: it lives in a robot body (./hbp setup spark --world robot, ./hbp body robot).
+    "spark, in the robot body": _cfg("spark", spark={"gateway": "gpupc", "lives_in": "robot",
+                                                    "robot_body": "optimus_like"}),
     "world PC (16 GB, the speech recogniser)": _cfg("world", "gpu", gpu={"card": "16gb"},
                                                     world={"people": True, "library": "/srv/library"}),
     "world PC, its own desktop": _cfg("world", world={"display": ":0", "asr": "gpupc"}),
@@ -311,16 +314,21 @@ def test_every_machine_is_wired_as_its_capabilities_need(machine, tmp_path, monk
         args = life_args(life)
         mounts = life["volumes"]
 
-        # Its world: the world PC through the door, or on one machine the world itself.
-        host = args.world.split("://", 1)[1].split(":", 1)[0].split("/", 1)[0]
-        extra = dict(h.split(":", 1) for h in life.get("extra_hosts") or [])
-        if hbp.single(cfg):
-            assert host not in extra
-            assert host in services["world"]["networks"]["life"].get("aliases", [])
+        # Its world: the world PC through the door, or on one machine the world itself; or its
+        # robot body, through the robot role beside it.
+        if hbp.lives_in_robot(cfg):
+            _robot_body_is_wired(cfg, deployed, life, args, tmp_path / "hbp")
         else:
-            assert extra[host] == life_gw
-            assert f"listen {life_gw}:8800;" in deployed["door"] and f"proxy_pass {hbp.world_target(cfg)};" \
-                in deployed["door"]
+            assert "robot" not in services and not args.world.startswith("robot:")
+            host = args.world.split("://", 1)[1].split(":", 1)[0].split("/", 1)[0]
+            extra = dict(h.split(":", 1) for h in life.get("extra_hosts") or [])
+            if hbp.single(cfg):
+                assert host not in extra
+                assert host in services["world"]["networks"]["life"].get("aliases", [])
+            else:
+                assert extra[host] == life_gw
+                assert f"listen {life_gw}:8800;" in deployed["door"] and f"proxy_pass {hbp.world_target(cfg)};" \
+                    in deployed["door"]
         # Its key to its world: the being token, where provisioning puts it, in its own volume.
         assert str(args.being_token_file) == str(provision.LIFE_HOME / ".config/hbp/world-being-token")
         assert mounts["/srv/hbp/life"]["source"] == "life-home" and not mounts["/srv/hbp/life"]["read_only"]
@@ -494,6 +502,43 @@ def test_every_machine_is_wired_as_its_capabilities_need(machine, tmp_path, monk
         assert services["anchors"]["environment"]["HBP_ANCHOR_KEY"] == cfg["anchors"]["key"]
 
 
+def _robot_body_is_wired(cfg: dict, deployed: dict, life: dict, args, home: Path) -> None:
+    """The robot role beside the life (deploy/compose.robot.yaml): the life's world is its socket,
+    in the volume the robot role serves it from; the robot role's process is the bridge and its
+    safety layer, with the owner's configuration, answering the life's account alone; the life
+    starts once it is healthy; and the life's own process reaches it as a robot body."""
+    import live_in_world
+    from test_embodiment import tiny
+    from world.robot import serve
+    from world.robot.remote import RemoteRobot
+
+    services = deployed["services"]
+    robot = services["robot"]
+    sock = Path(hbp.ROBOT_SOCKET)
+    assert args.world == f"robot:{sock}" and args.body == cfg["spark"]["robot_body"]
+    assert life["volumes"][str(sock.parent)] == {"source": "robot-sock", "read_only": True}
+    assert robot["volumes"][str(sock.parent)] == {"source": "robot-sock", "read_only": False}
+    assert robot["volumes"]["/etc/hbp/robot"] == {"source": str(home / hbp.ROBOT_DIR), "read_only": True}
+    assert robot["command"] == ["robot"] and robot["network_mode"] == "host" and robot["read_only"]
+    assert robot["user"] == f"{cfg['owner']['uid']}:{cfg['owner']['gid']}"            # the owner's, not the life's
+    assert life["depends_on"]["robot"] == {"condition": "service_healthy"}              # the safety layer first
+    assert robot["healthcheck"]["test"][-2].endswith("deploy/container/robot_health.py")
+    overlay = yaml.safe_load((ROOT / "deploy" / "compose.robot.yaml").read_text(encoding="utf-8"))
+    assert f"robot-sock:{sock.parent}" in overlay["services"]["provision-spark"]["volumes"]   # made the owner's
+    assert "/run/hbp-robot" in (ROOT / "deploy" / "container" / "provision.py").read_text()
+    # Its process, as entry.sh starts it, parsed by the robot server's own parser.
+    words = shell_words(entry_command("robot", "world.robot.serve"), robot["environment"])
+    assert words[:3] == ["python", "-m", "world.robot.serve"]
+    parsed = serve.build_parser().parse_args([w for w in words[3:] if w != "$@"])
+    assert parsed.socket == sock and parsed.allow_uid == hbp.LIFE_UID
+    assert str(parsed.config) == "/etc/hbp/robot/robot.toml" and parsed.status == Path(hbp.ROBOT_STATUS)
+    # The life's own process makes its world from that command line: a robot body, served.
+    cfg_brain = tiny("text,vision,scene")
+    world = live_in_world.world_factory(args.world, cfg_brain, body=args.body)(0)
+    assert isinstance(world, RemoteRobot) and world.path == str(sock) and world.body == cfg["spark"]["robot_body"]
+    assert live_in_world.self_change_mode(args) == "propose"                      # in a robot: it waits for you
+
+
 def _code_writer_wired(cfg: dict, deployed: dict, home: Path, monkeypatch) -> None:
     """The writer of its code changes, from the life's night to the API key (docs/self-change.md)."""
     from world import code_relay, code_writer
@@ -626,7 +671,7 @@ def test_the_machines_cover_every_compose_file_and_profile():
         profiles |= set(hbp.role_profiles(cfg))
     assert files == {p.name for p in (ROOT / "deploy").glob("compose*.yaml")}
     assert profiles >= {"spark", "gate", "gateway", "web-relay", "world", "people", "library", "gpu", "features",
-                        "teacher", "anchors", "core", "code-writer", "code-relay"}
+                        "teacher", "anchors", "core", "code-writer", "code-relay", "robot"}
 
 
 def test_each_cards_plan_serves_the_spark_preset_it_is_for():
@@ -723,6 +768,58 @@ def test_the_life_s_body_is_its_enrolled_devices_and_their_models_are_its_consul
         assert set(living.mind.carried) == {"phone/qwen", "remote:gpu-pc:Qwen/Qwen3.5-27B"}
         assert set(loaded) == {"remote:phone:aux:qwen", "remote:gpu-pc:Qwen/Qwen3.5-27B"}
         assert living.session.senses_reporter == living.body.sense
+    finally:
+        living.close()
+
+
+def test_the_life_knows_a_face_from_its_own_eyes_through_its_hosts_vision_encoder(tmp_path):
+    """Knowing a face from its camera, on the life's own path: the world's observation says
+    where a face turned towards it is (``Seen.face``), the life's tick gives it to its life
+    memory, which crops its view there and asks the brain's feature source (the hosts'
+    DINOv2; here a stand-in on this machine) for the crop's features, and the people memory
+    keeps them as a face cue. From behind, nothing is asked."""
+    import math
+
+    import torch
+
+    import live_in_world
+    from brain.memory import faces
+    from brain.regions import frozen
+    from brain.regions.sources import LocalFeatures
+    from test_embodiment import tiny
+
+    cfg = tiny("text,vision,scene", senses="pretrained", vision_encoder="stand-in:32",
+               hearing_encoder="stand-in:32", image_size=112, cerebellum_layers=1)
+    source = LocalFeatures(frozen.specs_for(cfg), "cpu")
+    args = live_in_world.build_parser().parse_args(
+        ["--world", "inprocess", "--checkpoint", str(tmp_path / "brain.pt"), "--state", str(tmp_path / "world.state"),
+         "--no-research", "--no-mind", "--fast", "--name", "Kit", "--corpora", str(tmp_path / "corpora"),
+         "--journal", str(tmp_path / "journal.txt"), "--workspace", str(tmp_path / "workspace")])
+    args.features = source
+    living = live_in_world.Living(args, cfg, torch.device("cpu"))
+    try:
+        assert living.model.feature_source is source
+        life = living.session.life
+        assert life.faces.source() is source, "the life memory looks through the brain's own hosts"
+        world, me = living.world, living.world.agent(living.identity.world_name)
+        marit = next(a for a in world.agents.values() if a.name == "Marit")
+        for other in world.agents.values():
+            other.present = other is me or other is marit
+        marit.x, marit.y = me.x + 1.0 * math.cos(me.heading), me.y + 1.0 * math.sin(me.heading)
+        marit.heading = me.heading + math.pi + 0.3
+        living.being.observation = world.observe(me.name)
+        assert [s.face for s in living.being.observation.seen if s.kind == "person"][0]
+        living.tick()
+        person = life.people.by_track(f"{life.run}:{marit.id}")
+        assert person is not None
+        cue = faces.cue_for(source.digests()[frozen.VISION])
+        assert len(life.people.banks[person.pid].get(cue, [])) == 1, "her face, from its own eyes"
+        looks = life.faces.looks
+        marit.heading = me.heading                                          # her back to it
+        living.being.observation = world.observe(me.name)
+        life.clock = lambda: 1e12                                           # long after: due again
+        living.tick()
+        assert life.faces.looks == looks, "from behind: no face, nothing asked"
     finally:
         living.close()
 

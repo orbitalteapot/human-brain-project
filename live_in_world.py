@@ -87,7 +87,13 @@ def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False, body: O
         return lambda i: FakeWorld(seed=seed + i, render=renders, depth=depth)
     if spec.startswith("robot:"):
         # A robot body (world/robot/, docs/robot.md): the bridge, its hard safety layer
-        # and a driver, from the driver configuration named after "robot:".
+        # and a driver, from the driver configuration named after "robot:" — or, the robot
+        # role's (./hbp), served beside the life on the socket named there (world/robot/serve.py).
+        from world.robot.remote import RemoteRobot, is_served
+
+        if is_served(spec[len("robot:"):]):
+            return lambda i: RemoteRobot(spec[len("robot:"):], view_size=max(cfg.image_size, 64) if renders else 0,
+                                         depth=depth, audio="hearing" in cfg.modalities, body=body)
         from world.robot import RobotWorld
 
         config = spec[len("robot:"):]

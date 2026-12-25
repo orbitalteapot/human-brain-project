@@ -448,7 +448,8 @@ EXPECTED = {
     "film-together": (1, 1, 0, 1, {"Anna", "Marit", "film"}),
     "stranger": (0, 2, 0, 2, {"Sam"}),
     "owner-returns": (0, 1, 0, 2, {"Owner"}),
-    "standard-battery": (0, 6, 0, 0, set()),
+    "standard-battery": (0, 7, 0, 0, set()),
+    "self-state": (0, 3, 0, 0, set()),
 }
 
 
@@ -1092,6 +1093,37 @@ def test_the_daily_battery_writes_its_measures_into_the_live_record(life, tmp_pa
     assert verify(live).ok and verify(direct).ok
     kept = sorted(p.name for p in (tmp_path / "experiments").iterdir())
     assert len(kept) == 1 and not (tmp_path / "experiments" / kept[0] / "fork").exists()   # the copy goes
+
+
+def test_the_daily_battery_records_whether_its_self_state_drives_its_choices(life, tmp_path):
+    """The self-state ablation in the 05:30 battery: its measure row in the record, judged by
+    its milestone, charted by its trajectory; and its preregistered protocol's three arms."""
+    from brain.research import milestones
+    from brain.research.targets import battery_command
+
+    direct = tmp_path / "record"
+    assert battery_command(_battery_args(life, tmp_path, life=f"http://127.0.0.1:{_free_port()}",
+                                         record=direct, only=["selfstate"])) == 0
+    (row,) = [r["data"] for r in rows(direct, kinds=["measure"])]
+    assert row["name"] == "selfstate" and row["fork"] is True
+    result = row["result"]
+    assert result["verdict"] in ("above chance", "at chance") and result["moments"] >= 8
+    assert set(result["threshold"]) >= {"alpha", "min_effect"} and "p" in result["neutral"]
+    definitions = milestones.load_definitions()
+    assert milestones.judge(result, definitions.spec("self_state_drives"))["passed"] in (True, False)
+    assert any(t.measure == "selfstate" for t in definitions.trajectories)
+    assert verify(direct).ok
+
+    protocol = P.smoke(P.load(ROOT / "protocols" / "self-state.toml", mode="fork"))
+    target = _fork(life, tmp_path / "forks", label="self-state")
+    _run(protocol, target)
+    got = [r for r in rows(target.experiment.research) if r["kind"] in ("measure", "protocol.step")]
+    arms = [r["data"]["result"]["arm"] for r in got if r["kind"] == "measure"]
+    assert arms == ["real", "neutral", "shuffled"]
+    anchors = [r["data"]["args"]["arm"] for r in got if r["kind"] == "protocol.step" and r["data"]["do"] == "measure"]
+    assert anchors == arms, "each arm's window opens on its own step, as the plan reads it"
+    chance = next(r for r in got if r["kind"] == "measure" and r["data"]["result"]["arm"] == "real")
+    assert chance["data"]["result"]["tv"] == 0.0 and "observed" in chance["data"]["result"]
 
 
 def test_the_daily_battery_never_runs_inside_the_night(life, tmp_path, capsys):

@@ -18,8 +18,11 @@ and rested, a face in two lights):
   anyone with a print it decides instead of the signature, which is kept beside it for
   when no machine serves the model;
 * ``world`` — how their body looks in the world (``Seen``: colour, height, marks);
-* ``face:<width>`` — a camera's view of them, in whatever stable feature space the
-  caller supplies;
+* ``face:<fingerprint>`` — their face as its own eyes saw it: the world says where a
+  face turned towards it is in its view (``Seen.face``), and the life crops it there and
+  asks the borrowed vision encoder on the feature hosts for its features
+  (``brain/memory/faces.py``; ``<fingerprint>`` the encoder's weights', so two encoders'
+  views are never compared). Enrolment takes the owner's from a photo or a camera;
 * ``name`` — a name heard or told: the world names a speaker once introduced, and
   everyone knows a visitor (the owner) by name; a matching name is strong evidence, a
   different name strong evidence against;
@@ -103,7 +106,7 @@ FIRST_PERSON = re.compile(r"^\s*(?:i|i'm|i've|i'd|i'll|my|mine|we|we're|our)\b",
 
 
 def space_of(cue: str) -> str:
-    """The calibration family of a cue: ``face:512`` calibrates as ``face``."""
+    """The calibration family of a cue: ``face:<fingerprint>`` calibrates as ``face``."""
     return cue.split(":", 1)[0]
 
 
@@ -553,7 +556,8 @@ class PeopleMemory:
     def enrol_owner(self, name: str, voice_samples: Sequence[Tuple[np.ndarray, int]] = (),
                     avatar: str = "", appearance_vector: Optional[np.ndarray] = None,
                     when: Optional[float] = None, chunk_seconds: float = 2.5,
-                    embed=None, made_up: Sequence[Tuple[np.ndarray, int]] = ()) -> Person:
+                    embed=None, made_up: Sequence[Tuple[np.ndarray, int]] = (),
+                    faces: Sequence[Tuple[str, np.ndarray]] = ()) -> Person:
         """Its person, known before it is born: their name, their voice from a sample
         (cut into utterance-length pieces, each kept as a view), their avatar's name in
         the world. Marked as the one who made it.
@@ -563,16 +567,19 @@ class PeopleMemory:
         piece's embedding goes into their voice print, one sitting, and how far each
         piece lies from the rest sets how much a point of cosine is worth for them.
         ``made_up``: synthetic voices (``brain/eval/voices.made_up_voices``) whose
-        scores against the new print set a floor under its threshold (``voiceprint``)."""
+        scores against the new print set a floor under its threshold (``voiceprint``).
+        ``faces``: ``(cue, embedding)`` views of their face (``faces.embed_with`` or a
+        ``FaceListener``: a photo's or a camera's crop through the vision encoder), each
+        kept as one view, as the life keeps the faces it sees."""
         return self.enrol(name, voice_samples, avatar=avatar, appearance_vector=appearance_vector,
                           when=when, chunk_seconds=chunk_seconds, embed=embed, made_up=made_up,
-                          owner=True)
+                          owner=True, faces=faces)
 
     def enrol(self, name: str, voice_samples: Sequence[Tuple[np.ndarray, int]] = (),
               avatar: str = "", appearance_vector: Optional[np.ndarray] = None,
               when: Optional[float] = None, chunk_seconds: float = 2.5, embed=None,
               made_up: Sequence[Tuple[np.ndarray, int]] = (), owner: bool = False,
-              relation: str = "") -> Person:
+              relation: str = "", faces: Sequence[Tuple[str, np.ndarray]] = ()) -> Person:
         """Someone known before they are met, as ``enrol_owner`` enrols its person: a
         researcher or a guest who consented (``brain/research/participants.py``), known
         by voice and name from their first visit. Not its person unless ``owner``;
@@ -614,6 +621,8 @@ class PeopleMemory:
         # <<< voiceprint
         if appearance_vector is not None:
             self._learn(person, {"world": np.asarray(appearance_vector, np.float32)}, "", True)
+        for cue, embedding in faces:                                              # faces
+            self._learn(person, {cue: np.asarray(embedding, np.float32)}, "", True)
         if owner:
             for other in self.people.values():
                 if other.pid != person.pid:
