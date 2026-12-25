@@ -1308,7 +1308,13 @@ def account_ids(names: Iterable[Union[str, int]]) -> List[int]:
 
 class GatewayServer:
     """``Gateway`` behind a Unix socket: only ``life_uids`` and ``admin_uids`` may ask.
-    ``credentials(conn)`` is the kernel's (``SO_PEERCRED``) unless a test injects one."""
+    ``credentials(conn)`` is the kernel's (``SO_PEERCRED``) unless a test injects one.
+    ``max_request`` and ``tag`` (its log's) are a subclass's to change (the code relay's
+    socket, ``world/code_relay.py``, takes a night's files)."""
+
+    max_request = MAX_REQUEST
+    tag = "web"
+    what = "the web gateway"
 
     def __init__(self, gateway: Gateway, socket_path: PathLike, life_uids: Iterable[int],
                  admin_uids: Iterable[int] = (), socket_mode: int = 0o666, max_clients: int = 8,
@@ -1383,8 +1389,8 @@ class GatewayServer:
                 continue
             role = "admin" if uid in self.admin_uids else "life" if uid in self.life_uids else None
             if role is None:
-                self.log(f"[web] refused uid {uid} (pid {pid}): not the life's account nor the owner's")
-                self._refuse(conn, f"uid {uid} may not use the web gateway (only the life's account and "
+                self.log(f"[{self.tag}] refused uid {uid} (pid {pid}): not the life's account nor the owner's")
+                self._refuse(conn, f"uid {uid} may not use {self.what} (only the life's account and "
                                    f"the owner's)")
                 continue
             with self._lock:
@@ -1410,7 +1416,7 @@ class GatewayServer:
         try:
             while not self._stopping.is_set():
                 try:
-                    request = receive_message(conn, MAX_REQUEST, IO_SECONDS, idle=self.idle_seconds)
+                    request = receive_message(conn, self.max_request, IO_SECONDS, idle=self.idle_seconds)
                 except GatewayError as error:
                     send_message(conn, {"ok": False, "error": {"type": "Protocol", "message": str(error)}})
                     return
