@@ -872,7 +872,7 @@ start a container with the host's root mounted): only the owner, as only the own
 `sudo`. The images are built on each machine from the owner's commit; their bases
 (`python:3.13-slim-trixie`, `nginx:1.30-alpine`, SearXNG's image, `debian:trixie-slim`) and
 Godot and VirtualGL (checked by SHA-512 and SHA-256) are the downloads at set-up, with the
-models and the assets. Not tested here: a GPU (the life, the hosts, the world's rendering
+models and the corpora (nothing for the house: it is drawn by the project). Not tested here: a GPU (the life, the hosts, the world's rendering
 through VirtualGL), arm64, NVIDIA's NGC images, and AppArmor (this machine runs none:
 `hbp-life` was compiled with Ubuntu 24.04's parser, never loaded; the gate's sandbox was
 tested in the life's container under its seccomp profile, with Debian's and Ubuntu's
