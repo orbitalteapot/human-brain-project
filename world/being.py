@@ -98,6 +98,37 @@ def robot(agent) -> bool:
     return spec is not None and getattr(spec, "look", "human") == "robot"
 
 
+#: Anyone else's skin and hair (the people of the house, visitors), one of four each by
+#: their name, and their eyes: as the realistic world gives them (``humanoid.gd``
+#: ``_colors``, from Godot's hash of the name), so a face looks the same in either world.
+NAMED_SKINS: Tuple[RGB, ...] = ((0.87, 0.7, 0.58), (0.72, 0.53, 0.4), (0.55, 0.38, 0.27), (0.93, 0.78, 0.67))
+NAMED_HAIRS: Tuple[RGB, ...] = ((0.22, 0.15, 0.1), (0.55, 0.4, 0.22), (0.12, 0.1, 0.09), (0.62, 0.6, 0.58))
+NAMED_IRIS: RGB = (0.18, 0.13, 0.1)
+
+
+def name_hash(text: str) -> int:
+    """Godot's hash of a string (``String.hash``: djb2 over its characters, 32 bits)."""
+    value = 5381
+    for character in str(text):
+        value = (value * 33 + ord(character)) & 0xFFFFFFFF
+    return value
+
+
+def named(name: str) -> Look:
+    """The face of someone without a look of their own, by their name (``NAMED_SKINS``):
+    no words, only how they are drawn."""
+    tint = name_hash(name)
+    return Look("", "", "", NAMED_SKINS[tint % 4], NAMED_HAIRS[(tint // 4) % 4], NAMED_IRIS)
+
+
+def drawn(agent) -> Optional[Look]:
+    """How a human body's head is drawn: its look (``shown``), else its name's (``named``);
+    None for a robot body (its shell and face plate)."""
+    if robot(agent):
+        return None
+    return shown(agent) or named(getattr(agent, "name", "") or getattr(agent, "id", ""))
+
+
 def shown(agent) -> Optional[Look]:
     """The look a body shows: its look (a being's, or a look-alike's copy of it), unless it
     lives in a robot body, which keeps its robot look. None for anyone without one (the

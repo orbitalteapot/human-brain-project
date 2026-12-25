@@ -116,7 +116,13 @@ Every tick (0.2 s):
      a **stable id** (`cup-1`, `person-2`) from the detector's own track ids or the
      driver's ids when there are any, otherwise by kind and nearness in the map frame.
      Reflections are tracked apart. The stand-in detector reads what the simulator says
-     is in view and adds the noise, misses and anonymity you ask for.
+     is in view and adds the noise, misses and anonymity you ask for. A person's **face**
+     (`Detection.face`, a box in the frame, only for a face turned towards the camera)
+     is mapped into the view's square crop and checked against the aligned depth: a face
+     whose depth is half a metre nearer than the person is hidden and dropped
+     (`face_in_view`). The life memory crops the view there for its people memory
+     (`brain/memory/faces.py`), so the owner's enrolled face (`./hbp enrol --face`) is
+     known by the robot's camera.
    * **heard**: words from the microphones, already transcribed (the simulator, or
      onboard speech recognition) or through a `transcriber` you plug in. Raw sound also
      goes to `world.audio[name]` as `(meta, pcm16)` for a brain that hears.
@@ -398,8 +404,9 @@ seconds; `velocity` as body-frame vx, vy, wz; `results` only on the tick a skill
    there.
 4. **Give it perception.** Plug in a real detector (`[perception] detector =
    "package.module:Class"`: boxes or 3D detections, kinds in the reference world's
-   words, names only for people who consented to enrolment). Check its output against
-   the stand-in's on recorded frames.
+   words, names only for people who consented to enrolment, and a face box for each
+   person whose face it finds). Check its output against the stand-in's on recorded
+   frames.
 5. **Measure the gap.** Run the skill scripts on the real body (`sim2real run`) with no
    brain attached, then `sim2real compare`. Either close the large gaps in the
    simulated body or know them: skill times, grasp chances, speeds, battery draw are in

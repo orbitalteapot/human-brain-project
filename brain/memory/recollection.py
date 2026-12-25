@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING, Callable, Deque, Dict, List, Optional, Sequenc
 import numpy as np
 
 from .lifelog import STATEMENT_FORMS, LifeLog, content_words, words
+from .faces import FaceListener                                               # faces
 from .people import PeopleMemory, Recognition, ago, appearance
 from .voiceprint import VoiceListener                                         # voiceprint
 
@@ -487,6 +488,10 @@ class LifeMemory:
         # feature source serves, attached by the session) and its signature
         self.voices = VoiceListener()
         # <<< voiceprint
+        # >>> faces: a face it sees becomes a face cue, through the vision encoder the
+        # brain's feature source serves (attached by the session, as the voices are)
+        self.faces = FaceListener(clock=self.now)
+        # <<< faces
 
     # ------------------------------------------------------------- the clock
     def now(self) -> float:
@@ -599,12 +604,16 @@ class LifeMemory:
                 continue
             track = f"{self.run}:{item.id}"
             known = self.people.by_track(track)
+            face = self._face_of(obs, item, track, now)                       # faces
             if known is not None and now - self._calibrated.get((known.pid, "seen"), -1e9) < 5.0 \
                     and (not item.name or known.called(item.name)):
                 recognition = Recognition(known, 6.0)          # following them with its eyes
                 self.people._seen(known, now, self.place)
+                if face:                  # faces: a new view of a face it is following
+                    self.people._calibrate(known.pid, face, True)
+                    self.people._learn(known, face, "", confirmed=True, when=now)
             else:
-                recognition = self.people.perceive({"world": appearance(item)}, name=item.name,
+                recognition = self.people.perceive({"world": appearance(item), **face}, name=item.name,
                                                    track=track, when=now, place=self.place)
                 if recognition.person is not None:
                     self._calibrated[(recognition.person.pid, "seen")] = now
@@ -707,6 +716,18 @@ class LifeMemory:
             if body.pain > 0.3:
                 felt.append("in pain")
             self._feel(", ".join(felt) or "comfortable", now)
+
+    # >>> faces
+    def _face_of(self, obs, item, track: str, now: float) -> Dict[str, np.ndarray]:
+        """The face cue of a person in view whose face the world says it can see
+        (``Seen.face``), cropped from this observation's view: once every
+        ``faces.EVERY`` seconds per person at most; nothing without a face or a view."""
+        box = getattr(item, "face", None)
+        if not box or getattr(obs, "view", None) is None:
+            return {}
+        return self.faces.cues(obs.view, box, size=int(getattr(obs, "view_size", 0) or 0),
+                               key=track, now=now)
+    # <<< faces
 
     # >>> voiceprint
     def _voice_of(self, heard) -> Dict[str, np.ndarray]:

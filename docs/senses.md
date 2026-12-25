@@ -113,6 +113,14 @@ pair); its intrinsics (field of view, and distortion if the frames are not recti
 and the head pose when each frame was taken. If the frames are rectified, send
 `k1 = k2 = 0` in `Observation.camera`.
 
+**Faces.** Beside each person it sees, the observation says where their face is in the
+view when it is turned towards the camera (`Seen.face`, API 3, additive): the worlds from
+where the head is, a robot from its detector's face box checked against the depth (a face
+whose depth is much nearer than the person is hidden). The life crops the view there for
+its people memory ([region-parallel.md](region-parallel.md), "Faces"). At 224 pixels and
+about 90 degrees a face is some 25 pixels across at a metre: the face cue is only as good
+as that.
+
 ### 2. Depth
 
 **The model** (`DepthModel`, `depth.gdshader`). Depth is aligned with the colour frame:

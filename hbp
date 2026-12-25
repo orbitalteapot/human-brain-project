@@ -2618,29 +2618,50 @@ def withdraw(cfg: dict, home: Path, docker: Docker, words: List[str]) -> int:
 
 
 def cmd_enrol(args) -> int:
-    """Enrol a voice into the life's people memory, as the life, with the life stopped."""
+    """Enrol a voice, and a face from photos, into the life's people memory, as the life, with
+    the life stopped."""
     cfg, home, docker = prepared(args)
+    if not args.voice and not args.face:
+        raise SystemExit("./hbp enrol --voice ME.WAV (10-30 s of the person speaking), --face PHOTO "
+                         "(a photo of their face; repeatable), or both")
+    voice = Path(args.voice).expanduser().resolve() if args.voice else None
+    if voice is not None and not voice.is_file():
+        raise SystemExit(f"no recording at {voice} (a WAV of 10-30 s of the person speaking)")
+    faces = [Path(f).expanduser().resolve() for f in args.face or []]
+    for face in faces:
+        if not face.is_file():
+            raise SystemExit(f"no photo at {face} (a picture of the person's face)")
     was_running = running(cfg, home, docker, "life")
     if was_running:
         print("Stopping the life for the enrolment (it saves itself) ...")
         docker.run([*compose(cfg, home, role_profiles(cfg)), "stop", "life"])
-    voice = Path(args.voice).expanduser().resolve()
-    if not voice.is_file():
-        raise SystemExit(f"no recording at {voice} (a WAV of 10-30 s of the person speaking)")
-    # The voice print is made by the speaker model on the GPU PC's feature host, which reaches
-    # the enrolment (in the life's place on its network, port 47476) only through the door:
-    # before the first ./hbp up nothing else would have started it.
+    # The voice print is made by the speaker model on the GPU PC's feature host, and a face's
+    # views by its vision encoder, which reach the enrolment (in the life's place on its
+    # network, port 47476) only through the door: before the first ./hbp up nothing else would
+    # have started it.
     docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--no-deps", "door"], check=False)
     with tempfile.TemporaryDirectory(prefix="hbp-enrol-") as folder:
         os.chmod(folder, 0o755)
-        copy = Path(folder) / "voice.wav"
-        shutil.copyfile(voice, copy)
-        os.chmod(copy, 0o644)
+        given: List[str] = []
+        if voice is not None:
+            copy = Path(folder) / "voice.wav"
+            shutil.copyfile(voice, copy)
+            os.chmod(copy, 0o644)
+            given += ["--voice", "/in/voice.wav"]
+        for index, face in enumerate(faces):          # the photos, in the life's own place
+            copy = Path(folder) / f"face-{index}{face.suffix.lower() or '.jpg'}"
+            shutil.copyfile(face, copy)
+            os.chmod(copy, 0o644)
+            given += ["--face", f"/in/{copy.name}"]
+        if faces:                                     # its eyes' encoder: the life's own preset's
+            given += ["--preset", cfg["spark"].get("preset") or "spark-donor"]
+            if args.face_box:
+                given += ["--face-box", args.face_box]
         name = args.name or (cfg["owner"]["name"] if args.role == "owner" else "")
         if not name:
             raise SystemExit("whose voice? ./hbp enrol --name NAME ...")
         life = [*compose(cfg, home, role_profiles(cfg)), "run", "--rm", "--no-deps", "-T", "-v", f"{folder}:/in:ro",
-                "life", "as-life", "python", "scripts/enrol_owner.py", "--name", name, "--voice", "/in/voice.wav"]
+                "life", "as-life", "python", "scripts/enrol_owner.py", "--name", name, *given]
         if args.role == "owner":
             life += ["--avatar", cfg["owner"].get("avatar") or "Owner"]
             code = docker.run(life, check=False).returncode
@@ -4185,8 +4206,12 @@ the Spark, the world PC, the anchors' machine; not the gateway PC."""))
     cp.add_argument("rest", nargs=argparse.REMAINDER)
     cp.set_defaults(func=cmd_compose)
 
-    e = common(sub.add_parser("enrol", help="a voice into the life's people memory (yours by default)"))
-    e.add_argument("--voice", required=True, help="a WAV of 10-30 s of the person speaking")
+    e = common(sub.add_parser("enrol", help="a voice and a face into the life's people memory (yours by default)"))
+    e.add_argument("--voice", default="", help="a WAV of 10-30 s of the person speaking")
+    e.add_argument("--face", action="append", default=[],
+                   help="a photo of the person's face, cropped to it or with --face-box; repeatable")
+    e.add_argument("--face-box", default="", metavar="LEFT,TOP,RIGHT,BOTTOM",
+                   help="where the face is in each photo, 0..1 (default: the photo's middle square)")
     e.add_argument("--name", default="", help="whose (default: yours)")
     e.add_argument("--role", choices=("owner", "researcher", "guest"), default="owner")
     e.set_defaults(func=cmd_enrol)

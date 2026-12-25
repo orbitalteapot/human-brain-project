@@ -850,7 +850,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 return code
             registry = Registry.at(args.root)
             key, entry = registry.find(args.name)
-            wanted = [w for flag, w in (("--voice", "voice"), ("--record", "voice"), ("--look", "look"))
+            wanted = [w for flag, w in (("--voice", "voice"), ("--record", "voice"), ("--look", "look"),
+                                        ("--face", "face"), ("--face-camera", "face"))
                       if flag in passed]
             entry["enrolled"] = {"date": today_utc(), "with": sorted(set(wanted))}
             registry.save()

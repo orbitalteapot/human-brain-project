@@ -224,6 +224,19 @@ turn is the pacing's own (no model is asked for it). The same holds in the reali
 a person's own model (`minds.gd`) is asked only for their turns, and a hosted person's
 runner is told only of their turns.
 
+## How it knows who they are
+
+It knows each of them by what it can perceive: the name it hears (a visitor is known to
+everyone by theirs), how their body looks, their voice, and their **face** as its own eyes
+see it (`brain/memory/people.py`). When a person's face is turned towards it, the world
+says where that face is in its view (`Seen.face`); the life crops its view there and the
+GPU PC's borrowed vision encoder (DINOv2) gives the crop's features, which it keeps beside
+everything else it knows of them (`brain/memory/faces.py`; [region-parallel.md](region-parallel.md),
+"Faces"). From behind there is no face to see, and none is used. Both worlds draw each
+person's face the same way, with the skin and hair their name gives them; Marit and
+Ingrid's names give them the same, so by face alone it cannot tell those two apart (by
+voice, name and height it can).
+
 ## How it comes to like them, and how they feel
 
 It is not told whom to like. Each person's bond with it is learned from its own

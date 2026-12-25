@@ -76,6 +76,35 @@ FALL_CHANCE = 0.25
 UNOBSERVED_KEEP = 600
 
 
+#: A head's radius (metres), as the eyes draw it (``world/eyes.py``): the face's box.
+HEAD_RADIUS = 0.11
+
+
+def face_box(other, facing: float, eye: Tuple[float, float, float], yaw: float, pitch: float,
+             fov: float) -> List[float]:
+    """Where ``other``'s face is in the view from ``eye`` looking along ``yaw`` with gaze
+    ``pitch``: ``[left, top, right, bottom]`` as fractions of the square view, projected
+    exactly as ``world/eyes.py`` draws the head (columns by the bearing's tangent, rows
+    sheared by the pitch). Empty when there is no face to see: turned away (``facing``
+    90 degrees or more), lying or fallen (the head is drawn as the body then), or not in
+    front of the eye."""
+    if abs(facing) >= math.pi / 2.0 or other.posture in ("lying", "fallen"):
+        return []
+    ex, ey, ez = eye
+    relative = (math.atan2(other.y - ey, other.x - ex) - yaw + math.pi) % TAU - math.pi
+    perp = math.hypot(other.x - ex, other.y - ey) * math.cos(relative)
+    if perp < 0.1 or abs(relative) >= math.pi / 2.0:
+        return []
+    focal = 0.5 / math.tan(fov / 2.0)                 # in view widths
+    column = 0.5 - focal * math.tan(relative)
+    row = 0.5 + focal * math.tan(pitch) - focal * (other.eye_z + 0.02 - ez) / perp
+    radius = HEAD_RADIUS * focal / perp
+    box = [column - radius, row - radius, column + radius, row + radius]
+    if box[2] <= 0.0 or box[0] >= 1.0 or box[3] <= 0.0 or box[1] >= 1.0:
+        return []
+    return [_r(v) for v in box]
+
+
 def _r(value: float) -> float:
     return round(float(value), 4)
 
@@ -2021,8 +2050,10 @@ class World(WorldClient):
         return f"x{digest}"
 
     def perceive(self, observer: Agent, fov: float = FIELD_OF_VIEW, vfov: Optional[float] = None,
-                 mirrors: bool = True) -> List[Seen]:
-        """What ``observer`` sees now: line of sight, field of view, light; and mirrors."""
+                 mirrors: bool = True, faces: bool = False) -> List[Seen]:
+        """What ``observer`` sees now: line of sight, field of view, light; and mirrors.
+        ``faces`` (a being with a view): where each person's face is in that view, when it
+        can be seen (``Seen.face``, ``face_box``)."""
         if observer.asleep or not observer.present:
             return []
         vfov = fov if vfov is None else vfov
@@ -2136,6 +2167,7 @@ class World(WorldClient):
             seen_id = target_id
             name = ""
             marks: List[str] = []
+            face: List[float] = []
             if other is not None:
                 if reflection:
                     (ax, ay), (bx, by) = mirror.a, mirror.b
@@ -2150,6 +2182,8 @@ class World(WorldClient):
                 marks = self._marks_seen(other, facing, distance)
                 if other.id in observer.known and (self.reveal_reflections or not reflection):
                     name = other.name
+                if faces and not reflection and abs(pz - other.eye_z) < 1e-6:   # its head in sight
+                    face = face_box(other, facing, eye, yaw, pitch, fov)
             else:
                 state = dict(state)
                 if kind == "box" or getattr(obj, "label", ""):
@@ -2164,13 +2198,15 @@ class World(WorldClient):
                         state[key_name] = self._alias(mirror.id, state[key_name])
             seen[key] = Seen(seen_id, kind, name, _r(bearing), _r(elevation), _r(distance),
                              _r(size), tuple(color), state,
-                             reflection and self.reveal_reflections, marks)
+                             reflection and self.reveal_reflections, marks, face)
         return sorted(seen.values(), key=lambda s: (s.distance, s.id))
 
     def observe(self, name: str) -> Observation:
         agent = self.agent(name)
         fov = sensing.fov(agent)                     # API 3: its camera's field of view
-        seen = (self.perceive(agent) if fov is None else self.perceive(agent, fov=fov)) if agent.present else []
+        faces = bool(agent.view_size)                # where faces are in its view, if it has one
+        seen = (self.perceive(agent, faces=faces) if fov is None else
+                self.perceive(agent, fov=fov, faces=faces)) if agent.present else []
         needs = agent.needs or Needs(energy=1.0, rest=1.0, health=1.0, warmth=0.5, pain=0.0)
         touching = []
         if agent.holding:

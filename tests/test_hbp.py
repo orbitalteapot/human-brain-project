@@ -389,6 +389,25 @@ def test_enrol_says_what_comes_next_whether_the_life_ran_or_not(tmp_path, monkey
     assert any(c[-2:] == ["stop", "life"] for c in ran)
 
 
+def test_enrol_takes_a_photo_of_the_face_into_the_lifes_place(tmp_path, monkeypatch, capsys):
+    """./hbp enrol --face PHOTO: the photo goes in beside the voice (read-only, in the life's own
+    container), and its views are made by the life's own preset's vision encoder."""
+    _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--owner-name", "Kari", "--no-build", "--cpu",
+         "--owner-uid", "1000", "--preset", "spark-max")
+    face = tmp_path / "me.JPG"
+    face.write_bytes(b"\xff\xd8")
+    with pytest.raises(SystemExit, match="--face PHOTO"):
+        _run(tmp_path, monkeypatch, "enrol")
+    with pytest.raises(SystemExit, match="no photo"):
+        _run(tmp_path, monkeypatch, "enrol", "--face", str(tmp_path / "missing.jpg"))
+    _, ran = _run(tmp_path, monkeypatch, "enrol", "--face", str(face), "--face-box", "0.2,0.1,0.8,0.9")
+    enrol = next(c for c in ran if "scripts/enrol_owner.py" in c)
+    assert enrol[enrol.index("--face") + 1] == "/in/face-0.jpg" and "--voice" not in enrol
+    assert enrol[enrol.index("--preset") + 1] == "spark-max"
+    assert enrol[enrol.index("--face-box") + 1] == "0.2,0.1,0.8,0.9"
+    assert any(word.endswith(":/in:ro") for word in enrol)
+
+
 def test_in_the_containers_the_registry_says_the_owners_next_command_not_a_path(tmp_path, monkeypatch, capsys):
     """participants add, token and withdraw run in the record's container, where the join
     token's path and the visitors file are inside a volume: they say ./hbp's commands."""

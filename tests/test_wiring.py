@@ -620,6 +620,58 @@ def test_the_life_s_body_is_its_enrolled_devices_and_their_models_are_its_consul
         living.close()
 
 
+def test_the_life_knows_a_face_from_its_own_eyes_through_its_hosts_vision_encoder(tmp_path):
+    """Knowing a face from its camera, on the life's own path: the world's observation says
+    where a face turned towards it is (``Seen.face``), the life's tick gives it to its life
+    memory, which crops its view there and asks the brain's feature source (the hosts'
+    DINOv2; here a stand-in on this machine) for the crop's features, and the people memory
+    keeps them as a face cue. From behind, nothing is asked."""
+    import math
+
+    import torch
+
+    import live_in_world
+    from brain.memory import faces
+    from brain.regions import frozen
+    from brain.regions.sources import LocalFeatures
+    from test_embodiment import tiny
+
+    cfg = tiny("text,vision,scene", senses="pretrained", vision_encoder="stand-in:32",
+               hearing_encoder="stand-in:32", image_size=112, cerebellum_layers=1)
+    source = LocalFeatures(frozen.specs_for(cfg), "cpu")
+    args = live_in_world.build_parser().parse_args(
+        ["--world", "inprocess", "--checkpoint", str(tmp_path / "brain.pt"), "--state", str(tmp_path / "world.state"),
+         "--no-research", "--no-mind", "--fast", "--name", "Kit", "--corpora", str(tmp_path / "corpora"),
+         "--journal", str(tmp_path / "journal.txt"), "--workspace", str(tmp_path / "workspace")])
+    args.features = source
+    living = live_in_world.Living(args, cfg, torch.device("cpu"))
+    try:
+        assert living.model.feature_source is source
+        life = living.session.life
+        assert life.faces.source() is source, "the life memory looks through the brain's own hosts"
+        world, me = living.world, living.world.agent(living.identity.world_name)
+        marit = next(a for a in world.agents.values() if a.name == "Marit")
+        for other in world.agents.values():
+            other.present = other is me or other is marit
+        marit.x, marit.y = me.x + 1.0 * math.cos(me.heading), me.y + 1.0 * math.sin(me.heading)
+        marit.heading = me.heading + math.pi + 0.3
+        living.being.observation = world.observe(me.name)
+        assert [s.face for s in living.being.observation.seen if s.kind == "person"][0]
+        living.tick()
+        person = life.people.by_track(f"{life.run}:{marit.id}")
+        assert person is not None
+        cue = faces.cue_for(source.digests()[frozen.VISION])
+        assert len(life.people.banks[person.pid].get(cue, [])) == 1, "her face, from its own eyes"
+        looks = life.faces.looks
+        marit.heading = me.heading                                          # her back to it
+        living.being.observation = world.observe(me.name)
+        life.clock = lambda: 1e12                                           # long after: due again
+        living.tick()
+        assert life.faces.looks == looks, "from behind: no face, nothing asked"
+    finally:
+        living.close()
+
+
 def test_the_life_s_page_trains_its_policy_as_often_as_its_world_turns_do(monkeypatch):
     import run_life
 

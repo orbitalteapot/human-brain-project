@@ -2386,7 +2386,36 @@ func _mirror_plane(mr: Dictionary) -> Array:
 	return [mr["a"] + front * off, mr["b"] + front * off, front]
 
 
-func perceive(observer, fov: float = C.FIELD_OF_VIEW, vfov: float = -1.0, with_mirrors: bool = true) -> Array:
+const HEAD_RADIUS := 0.11        # a head, for its face's box in a view (world/world.py face_box)
+
+
+static func face_box(other, facing: float, eye: Vector3, yaw: float, pitch: float, fov: float) -> Array:
+	# Where other's face is in the square view from eye, looking along yaw with gaze pitch:
+	# [left, top, right, bottom] as fractions of the view's side (API 3, Seen.face). This world's
+	# camera turns with the gaze (a pinhole), so the head's centre is projected through it; [] when
+	# there is no face to see: turned away, lying or fallen, or not in front of the eye.
+	if absf(facing) >= PI / 2.0 or other.posture == "lying" or other.posture == "fallen":
+		return []
+	var d := Vector3(other.x - eye.x, other.y - eye.y, other.eye_z() + 0.02 - eye.z)
+	var forward := Vector3(cos(yaw) * cos(pitch), sin(yaw) * cos(pitch), sin(pitch))
+	var left := Vector3(-sin(yaw), cos(yaw), 0.0)
+	var up := forward.cross(left)
+	var depth := d.dot(forward)
+	if depth < 0.1:
+		return []
+	var focal := 0.5 / tan(fov / 2.0)
+	var col := 0.5 - focal * d.dot(left) / depth
+	var row := 0.5 - focal * d.dot(up) / depth
+	var radius := HEAD_RADIUS * focal / depth
+	var box := [col - radius, row - radius, col + radius, row + radius]
+	if box[2] <= 0.0 or box[0] >= 1.0 or box[3] <= 0.0 or box[1] >= 1.0:
+		return []
+	return [C.r4(box[0]), C.r4(box[1]), C.r4(box[2]), C.r4(box[3])]
+
+
+func perceive(observer, fov: float = C.FIELD_OF_VIEW, vfov: float = -1.0, with_mirrors: bool = true,
+		faces: bool = false) -> Array:
+	# faces (a being given a view): where each person's face is in that view, when it can be seen.
 	if observer.asleep or not observer.present:
 		return []
 	if vfov < 0.0:
@@ -2505,6 +2534,7 @@ func perceive(observer, fov: float = C.FIELD_OF_VIEW, vfov: float = -1.0, with_m
 		var seen_id: String = target["id"]
 		var name_ = ""
 		var marks = []
+		var face = []
 		var state
 		var other = target["agent"]
 		var distance: float = geometry.z
@@ -2526,6 +2556,8 @@ func perceive(observer, fov: float = C.FIELD_OF_VIEW, vfov: float = -1.0, with_m
 			marks = _marks_seen(other, facing, distance)
 			if observer.known.has(other.id) and (reveal_reflections or not reflection):
 				name_ = other.name
+			if faces and not reflection and absf(endp.z - other.eye_z()) < 1e-4:   # its head in sight
+				face = face_box(other, facing, Vector3(ex, ey, ez), yaw, pitch, fov)
 		else:
 			state = target["state"].duplicate()
 			var obj = target["obj"]
@@ -2544,6 +2576,8 @@ func perceive(observer, fov: float = C.FIELD_OF_VIEW, vfov: float = -1.0, with_m
 			"elevation": C.r4(geometry.y), "distance": C.r4(distance), "size": C.r4(float(target["size"])),
 			"color": [C.r4(col.r), C.r4(col.g), C.r4(col.b)], "state": state,
 			"reflection": reflection and reveal_reflections, "marks": marks}
+		if not face.is_empty():
+			seen[key]["face"] = face
 	var out: Array = seen.values()
 	out.sort_custom(func(p, q): return p["distance"] < q["distance"] or (p["distance"] == q["distance"] and p["id"] < q["id"]))
 	return out
@@ -2555,7 +2589,9 @@ func observe(name_: String) -> Dictionary:
 	if a == null:
 		return {}
 	var sensed = Sensors.real(a)                    # API 3: its camera's field of view
-	var seen = (perceive(a) if sensed == null else perceive(a, Sensors.square_fov(sensed.spec["camera"]))) if a.present else []
+	var faces: bool = a.view_size > 0               # where faces are in its view, if it has one
+	var seen = (perceive(a, C.FIELD_OF_VIEW, -1.0, true, faces) if sensed == null else
+		perceive(a, Sensors.square_fov(sensed.spec["camera"]), -1.0, true, faces)) if a.present else []
 	var n = a.needs
 	var touching = []
 	if a.holding != null:

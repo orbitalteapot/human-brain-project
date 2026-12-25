@@ -77,7 +77,8 @@ class StandInDetector(Detector):
                 distance=max(seen.distance * (1.0 + jitter()), 0.05), size=seen.size,
                 color=tuple(seen.color), name=seen.name,
                 native=None if self.anonymous else seen.id, state=dict(seen.state or {}),
-                reflection=bool(seen.reflection), marks=list(seen.marks or [])))
+                reflection=bool(seen.reflection), marks=list(seen.marks or []),
+                face=tuple(seen.face) if getattr(seen, "face", None) else None))
         return out
 
 
@@ -292,11 +293,13 @@ class Perception:
         out = []
         for ident, (detection, (bearing, elevation, distance), _) in zip(ids, placed):
             track = self.tracker.tracks[ident]
+            face = face_in_view(detection, frame, distance) if track.person else []
             out.append(Seen(id=ident, kind=detection.kind, name=detection.name or track.name,
                             bearing=round(bearing, 4), elevation=round(elevation, 4),
                             distance=round(distance, 4), size=round(float(detection.size), 4),
                             color=tuple(detection.color), state=self._state(detection.state),
-                            reflection=detection.reflection, marks=list(detection.marks)))
+                            reflection=detection.reflection, marks=list(detection.marks),
+                            face=face))
         return sorted(out, key=lambda s: (s.distance, s.id))
 
     def _state(self, state: Dict[str, object]) -> Dict[str, object]:
@@ -311,6 +314,33 @@ class Perception:
                 continue
             out[key] = value
         return out
+
+
+#: A face whose depth reading is nearer than the person by more than this (metres) is
+#: hidden behind something (a hand, a door frame): no face to look at.
+FACE_HIDDEN = 0.5
+
+
+def face_in_view(detection: Detection, frame: Optional[CameraFrame], distance: float) -> List[float]:
+    """A detected face (``Detection.face``, in the colour frame) in the contract's square
+    view (``square_view``'s centre crop): ``[left, top, right, bottom]`` in 0..1, or empty
+    when there is none — no face found (seen from behind), a reflection, wholly outside
+    the crop, or hidden: the aligned depth in the face's middle much nearer than the
+    person is (``FACE_HIDDEN``)."""
+    if detection.face is None or detection.reflection:
+        return []
+    left, top, right, bottom = (float(v) for v in detection.face)
+    if frame is not None and frame.width and frame.height:
+        side = min(frame.width, frame.height)
+        x0, y0 = (frame.width - side) / 2.0, (frame.height - side) / 2.0
+        left, right = ((v * frame.width - x0) / side for v in (left, right))
+        top, bottom = ((v * frame.height - y0) / side for v in (top, bottom))
+        depth = _box_depth(frame, tuple(detection.face)) if frame.depth is not None else None
+        if depth is not None and distance and depth < float(distance) - FACE_HIDDEN:
+            return []
+    if right <= 0.0 or left >= 1.0 or bottom <= 0.0 or top >= 1.0 or right <= left or bottom <= top:
+        return []
+    return [round(v, 4) for v in (left, top, right, bottom)]
 
 
 def square_view(frame: Optional[CameraFrame], size: int) -> Optional[bytes]:

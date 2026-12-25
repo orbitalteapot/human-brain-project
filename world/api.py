@@ -69,6 +69,17 @@ class Seen:
     state: Dict[str, object] = field(default_factory=dict)   # open, lit, held_by, ...
     reflection: bool = False       # seen in a mirror, not directly
     marks: List[str] = field(default_factory=list)           # visible marks on a body
+    # API 3, additive: where a person's face is in the view, ``[left, top, right, bottom]``
+    # as fractions of the view's side (0..1, the box may reach past an edge), when the
+    # face can be seen: the head in sight, turned towards the eye, not in a mirror, and the
+    # being given a view. Empty otherwise (seen from behind, a thing, no view): there is no
+    # face to look at then. The life crops the view there for its people memory
+    # (``brain/memory/faces.py``); nothing else reads it.
+    face: List[float] = field(default_factory=list)
+
+
+#: The fields ``Seen`` takes, for reading what a newer world may send.
+SEEN_FIELDS = frozenset(Seen.__dataclass_fields__)
 
 
 @dataclass
@@ -219,6 +230,9 @@ class Observation:
         data.pop("depth", None)
         if not data.get("limited"):
             data.pop("limited", None)             # only a robot bridge ever sets it
+        for seen in data.get("seen", []):
+            if not seen.get("face"):
+                seen.pop("face", None)            # no face in view: the old protocol, exactly
         for heard in data.get("heard", []):
             if not heard.get("source"):
                 heard.pop("source", None)         # unset: the old protocol, exactly
@@ -233,7 +247,10 @@ class Observation:
                   depth: Optional[bytes] = None) -> "Observation":
         data = dict(data)
         data.pop("depth", None)
-        data["seen"] = [Seen(**{**s, "color": tuple(s.get("color", (0.5, 0.5, 0.5)))}) for s in data.get("seen", [])]
+        data["seen"] = [s if isinstance(s, Seen) else
+                        Seen(**{**{k: v for k, v in s.items() if k in SEEN_FIELDS},
+                                "color": tuple(s.get("color", (0.5, 0.5, 0.5)))})
+                        for s in data.get("seen", [])]
         heard_fields = Heard.__dataclass_fields__                   # a newer world may say more
         data["heard"] = [h if isinstance(h, Heard) else Heard(**{k: v for k, v in h.items() if k in heard_fields})
                          for h in data.get("heard", [])]
