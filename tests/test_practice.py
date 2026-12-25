@@ -351,6 +351,32 @@ def test_a_practice_night_that_forgets_is_undone(night):
     assert len(trainer.correctness) == report["items"]      # what happened is still true
 
 
+def test_a_practice_night_with_no_time_left_to_learn_says_so_and_keeps_to_its_time(night, monkeypatch):
+    """Its time went on the session: learning (and sleep's measuring before and after,
+    which takes as long as the brain is big) would only run past it. It is not begun, the
+    session is undone with the rest, and the phase says what its time cut short."""
+    trainer, journal, corpus = night
+    from brain.agency import sleep as sleeping
+    from brain.agency import thinking
+
+    began = []
+    real = sleeping.sleep
+    monkeypatch.setattr(sleeping, "sleep", lambda *args, **kwargs: began.append(kwargs) or real(*args, **kwargs))
+    # A teacher's reasoning that took the rest of its time (it has none here: slowed instead).
+    monkeypatch.setattr(thinking, "reasoning_texts", lambda *args, **kwargs: time.sleep(1.5) or [])
+    weights = {k: v.clone() for k, v in trainer.model.state_dict().items()}
+    phase = P.practice_phase(trainer, journal, corpus, config=P.PracticeConfig(items=30), eval_windows=8,
+                             seed=0)
+    started = time.monotonic()
+    result = phase(2.0 / 60.0)
+    assert time.monotonic() - started < 2.0 + 1.5
+    report = result["report"]
+    assert report["items"] > 0 and not began and not result["kept"]
+    assert "no time was left to learn from it" in result["summary"]
+    assert result["cut_short"] == f"it practised {report['items']} items and had no time left to learn from them"
+    assert all(torch.equal(v, weights[k]) for k, v in trainer.model.state_dict().items())
+
+
 def test_the_phase_reports_for_the_night(night):
     trainer, journal, corpus = night
     phase = P.practice_phase(trainer, journal, corpus, config=P.PracticeConfig(items=6),
