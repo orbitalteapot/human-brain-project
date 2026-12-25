@@ -64,13 +64,16 @@ def combinations() -> dict:
     found = {}
     for size in range(1, len(hbp.ROLES) + 1):
         for roles in itertools.combinations(hbp.ROLES, size):
-            for variant, life_gpu, display, sandbox, gateway, core in itertools.product(
-                    ("cpu", "gpu"), ("", "cdi"), ("", ":0"), (True, False), ("", "gatewaypc"), (False, True)):
+            for variant, life_gpu, display, sandbox, gateway, core, robot in itertools.product(
+                    ("cpu", "gpu"), ("", "cdi"), ("", ":0"), (True, False), ("", "gatewaypc"), (False, True),
+                    (False, True)):
                 cfg = hbp.defaults()
                 cfg["roles"] = list(roles)
                 cfg["variant"] = variant
                 cfg["spark"].update(life_gpu=life_gpu, self_change_sandbox=sandbox, gateway=gateway)
                 cfg["world"]["display"] = display
+                if robot:                 # it lives in a robot body: the robot role beside it
+                    cfg["spark"]["lives_in"] = "robot"
                 if core:                  # a core shard here, or the life's way to its shards
                     cfg["spark"].update(core_shards=["spark2"], core_link="192.168.100.0/24",
                                         core_iface="eth1", core_address="192.168.100.11")
@@ -78,7 +81,7 @@ def combinations() -> dict:
                                       core_link="192.168.100.0/24", core_iface="eth1",
                                       core_address="192.168.100.12")
                 files = tuple(path.name for path in hbp.compose_files(cfg))
-                found.setdefault(files, (roles, variant, life_gpu, display, sandbox, gateway, core))
+                found.setdefault(files, (roles, variant, life_gpu, display, sandbox, gateway, core, robot))
     return found
 
 

@@ -388,6 +388,60 @@ seconds; `velocity` as body-frame vx, vy, wz; `results` only on the tick a skill
 
 ---
 
+## The robot role (`./hbp`)
+
+In containers, the bridge and its safety layer do not run in the life's process: they are
+a container of their own beside the life, the **robot role** (`deploy/compose.robot.yaml`,
+`world/robot/serve.py`), and the life is one client of them.
+
+```bash
+./hbp setup spark --world robot                       # the simulated humanoid (world/robot/sim.toml)
+./hbp setup spark --world robot --robot-config /path/to/robot.toml   # a real one: its driver configuration
+./hbp body robot                                      # the same, as a switch; ./hbp body house: back home
+./hbp up                                              # the robot role first, then the life in the robot
+./hbp check                                           # robot bridge, robot safety layer, robot e-stop
+```
+
+* **Where it runs**: on the Spark, beside the life. The robot must be reachable from the
+  Spark's own network (ROS 2 over the home network or a cable to the Spark): the role
+  uses the host's network for it, and nothing listens there. A bridge on another machine
+  (the robot wired to a different PC) is not built yet.
+* **The owner's, not the being's**: the container runs as your account, from the image's
+  code (no self-change reaches it), with your driver configuration and the safety file it
+  names copied into your settings (`~/.config/hbp/robot/`, owner-only, outside the
+  repository) and mounted read-only. `world/robot/serve.py`, the overlay and its health
+  check are on the self-change gate's protected list (*it keeps people safe*).
+* **Never without an e-stop**: the driver configuration must say where the hardware
+  emergency stop is read (`[estop] source`: `"sim"` for the simulated body's button,
+  `"topic"` for a ROS 2 robot's `estop` topic, or the input a maker's driver reads).
+  Without it `./hbp setup`, `./hbp body` and `./hbp up` refuse, and so does the role itself
+  (it exits, says why, and its status reads `refused`); a driver whose e-stop cannot be
+  read is not served either.
+* **In this order**: the configuration is checked; the body is connected and the safety
+  layer started (your limits sent to the driver, its watchdog on the heartbeat and the
+  e-stop); only then is the socket opened. The life starts once the role is healthy
+  (Compose's `depends_on`), and reaches it by one Unix socket (`robot-sock`, read-only in
+  the life) that answers the life's account alone (`SO_PEERCRED`) and one being at a time.
+  When the life goes quiet the heartbeat lapses and the safety layer stops the body.
+* **The life's side**: `--world robot:/run/hbp-robot/robot.sock` and `--body` the robot's
+  body file (`world/robot/remote.py`, `RemoteRobot`): the worlds' being protocol, the view
+  and depth beside each observation; the safety layer's rows come with each observation
+  and the life writes them into its research record (one writer). Self-change waits for
+  you, as with any `robot:` world.
+* **The move is a body change**: switching between the house and the robot stops the life
+  and runs `python -m brain.embodiment.change_body` on its checkpoint, as the life — its
+  body history, its autobiography and journal told, and the continuity checks of
+  `brain/eval/body_change.py` on its memory ([body-change.md](body-change.md)). If they
+  fail, it stays where it was.
+* **`./hbp check`** reads the role's status: the bridge (waiting for the life, or the life
+  in it), the safety layer (running), the e-stop (where it is read; released, pressed, or
+  latched and waiting for a person).
+
+Tests: `tests/test_robot_role.py` (no e-stop, no body; the safety layer before the socket;
+only the life's account, one being; a short life through the simulated robot, its safety
+rows carried; `./hbp setup`, `./hbp body`, `./hbp check`) and `tests/test_wiring.py`'s walk
+("spark, in the robot body": the compose rendering, the role's command line, the life's).
+
 ## Moving the being into a robot
 
 1. **Grow it up in the realistic house first.** The house must be a faithful copy of
@@ -412,7 +466,8 @@ seconds; `velocity` as body-frame vx, vy, wz; `results` only on the tick a skill
    simulated body or know them: skill times, grasp chances, speeds, battery draw are in
    its body file (correct the file, and the worlds and the simulated robot follow), the
    perception noise in the driver configuration.
-6. **Let it live there**, supervised:
+6. **Let it live there**, supervised: `./hbp setup spark --world robot --robot-config
+   /etc/hbp/robot.toml` then `./hbp up` (the robot role, above), or without containers:
 
         python live_in_world.py --world robot:/etc/hbp/robot.toml --checkpoint checkpoints/life.pt
 
@@ -461,6 +516,10 @@ Every item must be true, checked by a person, and written down:
   maker's action servers or ones we build (nav2, MoveIt, a grasp policy).
 * No real detector: the stand-in reads the simulator's truth. A real one plugs in at
   `Detector`.
-* The safety layer runs in the brain's process. The robot-side deadman and e-stop are
-  what protect people if that process dies; they are required of every real driver.
+* Without containers (`--world robot:<config>`) the safety layer runs in the brain's
+  process; with `./hbp` it runs in the robot role, beside it. Either way the robot-side
+  deadman and e-stop are what protect people if that process dies; they are required of
+  every real driver.
+* The robot role runs on the Spark: a robot wired to another machine has no bridge there
+  yet.
 * The simulated body has no balance or falls of its own, and no depth images.

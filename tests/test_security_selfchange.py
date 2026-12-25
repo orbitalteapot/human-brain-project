@@ -88,8 +88,12 @@ def test_the_owners_toolchain_and_test_collection_are_protected(repo, path):
     ("protocols/self-state.toml", "it is how it is measured"),
     ("scripts/measure_faces.py", "it is how it is measured"),
     ("selfcheck.py", "it is how it is measured"),
+    ("world/robot/serve.py", "it keeps people safe"),
+    ("world/robot/safety.py", "it keeps people safe"),
+    ("deploy/compose.robot.yaml", "it keeps people safe"),
+    ("deploy/container/robot_health.py", "it keeps people safe"),
 ])
-def test_its_new_measures_are_out_of_its_reach(repo, path, reason):
+def test_its_new_measures_and_the_robot_roles_safety_are_out_of_its_reach(repo, path, reason):
     from brain.guard.selfchange import protection_reason
 
     assert is_protected(path) and protection_reason(path) == reason

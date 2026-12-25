@@ -60,6 +60,15 @@ writer)
         --life-user "${HBP_LIFE_UID:-10001}" --admin-user "${HBP_OWNER_UID:?the owner's uid}" \
         --welfare-config "$welfare" "$@"
     ;;
+robot)
+    # The robot role (deploy/compose.robot.yaml, world/robot/serve.py): the body's bridge and its
+    # hard safety layer, the owner's, from this image's code, with the owner's driver configuration
+    # and safety file (read-only). Refused without a configured e-stop; the safety layer starts
+    # before its socket opens, and the socket answers the life's account alone.
+    umask 022
+    exec python -m world.robot.serve --config /etc/hbp/robot/robot.toml --socket /run/hbp-robot/robot.sock \
+        --status /run/hbp-robot/status.json --allow-uid "${HBP_ROBOT_LIFE_UID:-10001}" "$@"
+    ;;
 gate)
     # The gate container (brain/guard/sidecar.py): the self-change gate's contained runs where
     # the life's own sandbox does not hold. This image's code (root's, read-only), its own

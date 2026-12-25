@@ -40,10 +40,15 @@ Of the 49 capabilities below, before this pass: 32 were wired, **11 were reached
 configured wrong**, **5 were built but not reached when deployed** (one of them, the robot,
 by design), and **1 was documented but missing**.
 
-Now: **28 are wired and tested on the deployed path**, 18 wired and unit-tested, 2 built
+After that pass: 28 wired and tested on the deployed path, 18 wired and unit-tested, 2 built
 but not reached (knowing a face from its camera; the robot, by design), and 1 documented
-but missing (the ablation that would show its self-state changes what it does, now said
-plainly in the docs). Nothing is left configured wrong. What is left is under
+but missing (the ablation that would show its self-state changes what it does).
+
+Now, with those three built: **30 are wired and tested on the deployed path** (knowing a
+face from its camera, and the robot as the robot role, join them), **19 wired and
+unit-tested** (the self-state ablation joins them: in `selfcheck.py` and the daily battery,
+its deployed path the battery's, which no test follows into the containers), and none is
+built but not reached, documented but missing, or configured wrong. What is left is under
 [Open](#open).
 
 What was wrong, how it is fixed, and the test that follows the deployment to it:
@@ -136,7 +141,7 @@ Paths are `file:line`. `hbp` is the `./hbp` script; `compose` is `deploy/compose
 | Norway: the house's time, sun and seasons | `TZ: Europe/Oslo` on every container (`compose:54` and each service); `world/locale.json` read by both worlds | **Wired and tested on the deployed path** |
 | The household (Marit, Tobias, Ingrid, Nora) | `world/household.json`; your copy `~/.config/hbp/household.json` → `provision.py:268` → `world.sh --household` | **Wired, but only unit-tested** |
 | The people's own models (the person-runner) | `./hbp setup world --people` → `compose:392` people → `entry:136` `world.people_host --world ws://world:8800/ws` | **Wired and tested on the deployed path** |
-| The robot bridge | `liw:88` `--world robot:...`; no role starts it | **Built but not reached when deployed**, by design: the robot is for later ([robot.md](robot.md)) |
+| The robot bridge, as the robot role | `./hbp setup spark --world robot` / `./hbp body robot` (`hbp` `switch_body`: the owner's configuration and safety file into `~/.config/hbp/robot/`, refused without `[estop] source`; the body change through `brain.embodiment.change_body`, continuity checked by `brain/eval/body_change.py`) → `hbp` `life_env` (`WORLD=robot:/run/hbp-robot/robot.sock`, `--body` the robot's) → `deploy/compose.robot.yaml` (profile `robot`; the life `depends_on` it healthy; `robot-sock` read-only in the life) → `entry: robot` `world.robot.serve` (the configuration checked, the safety layer started, then the socket opened, the life's account alone) ← `liw` `world_factory` `RemoteRobot` (`world/robot/remote.py`); `./hbp check`: `check_robot` | **Wired and tested on the deployed path** (was built but not reached): `test_wiring[spark-in-the-robot-body]`; `tests/test_robot_role.py` (a short life through the simulated robot). On the Spark only: a robot wired to another machine has no bridge yet |
 | `./hbp check` | `hbp:3561` `cmd_check`: from the host, then `system_check.py` in your container, then its devices as the life (`hbp:3632`) | **Wired and tested on the deployed path** (was configured wrong: its device checks saw nothing) |
 | `./hbp add`, `./hbp status` | `hbp:1946`, `hbp:1606`: the devices from the life's registry and the status its own coordinator writes | **Wired, but only unit-tested** |
 | Backup and restore | `hbp:2737` `cmd_backup`, `hbp:2786` `cmd_restore` | **Wired, but only unit-tested** |
@@ -168,8 +173,9 @@ What is left, and what it would take:
   learns without its teacher. `./hbp check` now says so on the Spark. Setting it by itself
   would take `./hbp pair` or `./hbp add` reading the GPU PC's card and writing the
   Spark's preset (that part of `./hbp` is being changed by other work).
-* **The robot.** No role runs `--world robot:...`; a `robot` role would start the bridge
-  and its safety layer beside the life ([robot.md](robot.md)).
+* **A robot wired to another machine.** The robot role runs on the Spark, beside the life;
+  a robot reachable only from another PC would need the bridge there and a link to the life
+  (the door's relay and an authenticated socket), which is not built.
 * **The feature hosts are not checked while the life runs.** `system_check.py` cannot
   open the feature port the life holds, so `./hbp check` says to read the life's log
   ("Senses: ..."). A status file written by the life's feature pool would let it check.

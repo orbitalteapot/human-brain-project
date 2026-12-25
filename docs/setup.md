@@ -494,6 +494,12 @@ offers the matching preset and sets it when you say yes (`--yes` takes it withou
 asked nowhere, it only says so). A life already born keeps the brain it has; the preset is
 what a new life is made as and what `./hbp fetch` brings. `./hbp check` flags a mismatch.
 
+**Into a robot body**, when the time comes ([robot.md](robot.md), "The robot role"): `./hbp
+setup spark --world robot` (the simulated humanoid; `--robot-config FILE` for a real one, which
+must name its emergency stop) or `./hbp body robot`, then `./hbp up`: the robot's bridge and its
+safety layer start beside the life, and the move is recorded on its checkpoint as the change of
+body it is. `./hbp body house` brings it home.
+
 After adding memory or a machine, `./hbp grow --plan` shows the largest brain the machines
 now allow and `./hbp grow` asks for it: the next nights grow it in steps
 ([hardware.md](hardware.md#growing-the-main-brain)).

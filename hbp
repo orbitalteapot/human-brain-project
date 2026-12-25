@@ -122,7 +122,11 @@ def defaults() -> dict:
                   # Its core shards (./hbp add NAME --roles core): their names, and the core link
                   # the life reaches them on (deploy/compose.core-life.yaml): the direct cable's
                   # subnet, this Spark's interface on it and the life's own address there.
-                  "core_shards": [], "core_link": "", "core_iface": "", "core_address": ""},
+                  "core_shards": [], "core_link": "", "core_iface": "", "core_address": "",
+                  # Where the life lives: "house" (its world on the world PC) or "robot" (a robot
+                  # body, through the robot role beside it: deploy/compose.robot.yaml; ./hbp body),
+                  # and the robot's body file.
+                  "lives_in": "house", "robot_body": ""},
         "world": {"kind": "godot", "render": "", "asr": "", "library": "", "people": False, "display": "",
                   "args": ""},
         # The GPU PC's card ("32gb", "16gb", "12gb": brain/machines.py GPU_PCS, what each serves)
@@ -480,13 +484,16 @@ def life_env(cfg: dict) -> Dict[str, object]:
              "--being-token-file", "/srv/hbp/life/.config/hbp/world-being-token"]
     if spark.get("life_args"):
         words += shlex.split(spark["life_args"])
+    if lives_in_robot(cfg) and spark.get("robot_body"):
+        # Its body is the robot's, whatever the house's was (after the owner's own options).
+        words += ["--body", spark["robot_body"]]
     if core_on_spark(cfg):
         # Its nights across its core shards, on the core link only (brain/regionparallel/lifecore.py).
         for name in spark.get("core_shards") or []:
             words += ["--core-shard", name]
         words += ["--core-link", spark["core_link"], "--core-address", spark["core_address"]]
     return {
-        "WORLD": "ws://world:8800",
+        "WORLD": f"robot:{ROBOT_SOCKET}" if lives_in_robot(cfg) else "ws://world:8800",
         "CHECKPOINT": "checkpoints/life.pt",
         "CORPORA": "corpora",
         "LIFE_ARGS": " ".join(words),
@@ -739,7 +746,200 @@ def compose_files(cfg: dict) -> List[Path]:
         files.append(DEPLOY / "compose.core-life.yaml")
     if core_shard_here(cfg):
         files.append(DEPLOY / "compose.core-shard.yaml")
+    if lives_in_robot(cfg):
+        files.append(DEPLOY / "compose.robot.yaml")
     return files
+
+
+# ------------------------------------------------------------------ the robot role
+#: The robot role (deploy/compose.robot.yaml, world/robot/serve.py): its socket and status as
+#: the containers see them, and the owner's driver configuration and safety file, kept in the
+#: owner's settings (outside the repository: the being cannot reach them) and mounted read-only.
+ROBOT_SOCKET = "/run/hbp-robot/robot.sock"
+ROBOT_STATUS = "/run/hbp-robot/status.json"
+ROBOT_DIR = "robot"
+#: The simulated humanoid's configuration and limits, the robot role's default body.
+ROBOT_SIM = REPO / "world" / "robot" / "sim.toml"
+
+
+def lives_in_robot(cfg: dict) -> bool:
+    """This Spark's life lives in a robot body, through the robot role beside it."""
+    return "spark" in roles_of(cfg) and (cfg["spark"].get("lives_in") or "house") == "robot"
+
+
+def robot_config(home: Path) -> Path:
+    return home / ROBOT_DIR / "robot.toml"
+
+
+def _toml(path: Path) -> dict:
+    import tomllib
+
+    try:
+        return tomllib.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def robot_body_of(config: Path) -> str:
+    """The robot's body file, as its configuration names it ([body] name, else the simulated
+    body's [driver.options] body, else the simulated humanoid's default)."""
+    data = _toml(config)
+    named = (data.get("body") or {}).get("name") or ((data.get("driver") or {}).get("options") or {}).get("body")
+    if named:
+        return str(named)
+    return "optimus_like" if (data.get("driver") or {}).get("kind", "sim") == "sim" and data else ""
+
+
+def robot_problem(config: Path) -> str:
+    """Why the robot role would refuse to start ("" when it would not): no configuration, no
+    configured emergency stop (world/robot/serve.py estop_problem says the same, and refuses
+    too), or its safety file not beside it."""
+    if not config.is_file():
+        return f"no robot configuration at {config}: ./hbp setup spark --world robot [--robot-config FILE]"
+    data = _toml(config)
+    if not data:
+        return f"{config} cannot be read as TOML"
+    estop = data.get("estop")
+    if not isinstance(estop, dict) or not str(estop.get("source") or "").strip():
+        return (f"{config} names no emergency stop: the robot role refuses to start without one. Add "
+                f"[estop] source = \"sim\" (the simulated body), \"topic\" (a ROS 2 robot's estop topic) or the "
+                f"input your driver reads (docs/robot.md)")
+    safety = str((data.get("safety") or {}).get("config") or "safety.toml")
+    if "/" in safety or not (config.parent / safety).is_file():
+        return f"its safety file {safety} is not beside it in {config.parent} (./hbp setup spark --robot-config FILE copies it)"
+    return ""
+
+
+def install_robot_config(source: Path, home: Path) -> Path:
+    """The owner's driver configuration and the safety file it names, copied into the owner's
+    settings (owner-only), the safety file beside it under its own name."""
+    import re
+
+    source = source.expanduser().resolve()
+    if not source.is_file():
+        raise SystemExit(f"no robot configuration at {source} (start from world/robot/sim.toml or "
+                         f"world/robot/ros2.example.toml)")
+    text = source.read_text()
+    data = _toml(source)
+    if not data:
+        raise SystemExit(f"{source} cannot be read as TOML")
+    estop = data.get("estop")
+    if not isinstance(estop, dict) or not str(estop.get("source") or "").strip():
+        raise SystemExit(f"{source} names no emergency stop: the robot role refuses to start without one. Add "
+                         f"[estop] source = \"sim\" (the simulated body), \"topic\" (a ROS 2 robot's estop topic) "
+                         f"or the input your driver reads (docs/robot.md)")
+    named = str((data.get("safety") or {}).get("config") or "safety.toml")
+    safety = Path(named) if Path(named).is_absolute() else source.parent / named
+    if not safety.is_file():
+        raise SystemExit(f"its safety file {safety} is not there: the body never runs without one")
+    folder = home / ROBOT_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    os.chmod(folder, 0o700)
+    if named != safety.name:                       # beside it, by its own name, in the copy
+        section = re.search(r"(?ms)^\[safety\]\s*$(.*?)(?=^\[|\Z)", text)
+        if section is None:
+            raise SystemExit(f"{source}: no [safety] section to point at its safety file")
+        body = re.sub(r'(?m)^(\s*config\s*=\s*)"[^"]*"', lambda m: f'{m.group(1)}"{safety.name}"', section.group(1), count=1)
+        text = text[:section.start(1)] + body + text[section.end(1):]
+    write_private(folder / safety.name, safety.read_text())
+    return write_private(folder / "robot.toml", text)
+
+
+def body_change_command(cfg: dict, home: Path, docker: Docker, body: str) -> List[str]:
+    """The body change, as the life with it stopped (brain/embodiment/change_body.py): its
+    checkpoint moved to ``body``, what carried and what adapts recorded in its body history,
+    its autobiography and its journal told, and the continuity checks of
+    brain/eval/body_change.py run on its memory — when it has lived at all."""
+    script = ('test -f checkpoints/life.pt || { echo "No life yet: it starts in its new body."; exit 0; }; '
+              'exec python -m brain.embodiment.change_body --checkpoint checkpoints/life.pt --to "$0" '
+              '--memory checkpoints/memory --journal corpora/text/learned/journal.txt')
+    return as_life_command(cfg, home, docker, ["sh", "-c", script, body], interactive=False)
+
+
+def switch_body(cfg: dict, home: Path, docker: Docker, to: str) -> int:
+    """Move the life between the house and the robot (``to``: house or robot): the setting,
+    then the body change recorded on its checkpoint, with the life stopped."""
+    if "spark" not in roles_of(cfg):
+        raise SystemExit("The robot role runs beside the life, on the Spark: the robot must be reachable from "
+                         "the Spark's network (a bridge on another machine is not built yet; docs/robot.md)")
+    before = cfg["spark"].get("lives_in") or "house"
+    cfg["spark"]["lives_in"] = to
+    config = robot_config(home)
+    if to == "robot":
+        if not config.is_file():
+            install_robot_config(ROBOT_SIM, home)
+            print(f"The robot body: the simulated humanoid ({config}, from world/robot/sim.toml; "
+                  f"./hbp setup spark --robot-config FILE for a real one).")
+        problem = robot_problem(config)
+        if problem:
+            raise SystemExit(problem)
+        cfg["spark"]["robot_body"] = robot_body_of(config)
+    body = cfg["spark"]["robot_body"] if to == "robot" else (life_option(cfg, "--body") or "human_adult")
+    save(cfg, home)
+    render(cfg, home, docker_subnets(docker))
+    if before == to:
+        print(f"It lives in the {'robot body' if to == 'robot' else 'house'} already.")
+        return 0
+    if running(cfg, home, docker, "life"):
+        print("Stopping the life for its body change (it saves itself) ...")
+        docker.run([*compose(cfg, home, role_profiles(cfg)), "stop", "life"])
+    print(f"Its body change, recorded on its checkpoint: to {body} (python -m brain.embodiment.change_body) ...")
+    code = docker.run(body_change_command(cfg, home, docker, body), check=False).returncode
+    if code:
+        cfg["spark"]["lives_in"] = before
+        save(cfg, home)
+        render(cfg, home, docker_subnets(docker))
+        print(f"The body change did not pass its continuity checks ({code}): it stays in the "
+              f"{'robot body' if before == 'robot' else 'house'}.")
+        return code
+    print("Then: ./hbp up   # " + ("the robot role first (its safety layer), then the life in the robot"
+                                   if to == "robot" else "the life back in the house"))
+    return 0
+
+
+def cmd_body(args) -> int:
+    """./hbp body robot|house: where the life lives, the change of body recorded as one."""
+    cfg, home, docker = prepared(args)
+    if args.robot_config:
+        install_robot_config(Path(args.robot_config), home)
+        cfg["spark"]["robot_body"] = robot_body_of(robot_config(home))
+    return switch_body(cfg, home, docker, args.to)
+
+
+def robot_status(cfg: dict, home: Path, docker: Docker) -> Optional[dict]:
+    """The robot role's status file (world/robot/serve.py), read in its container."""
+    done = exec_in(cfg, home, docker, "robot", ["cat", ROBOT_STATUS])
+    try:
+        return json.loads(done.stdout) if done.returncode == 0 and done.stdout.strip() else None
+    except ValueError:
+        return None
+
+
+def check_robot(cfg: dict, home: Path, docker: Docker, report: "Report") -> None:
+    """./hbp check on a Spark whose life lives in the robot: its configuration and e-stop, and,
+    from the robot role's own status, the bridge, the safety layer and the e-stop now."""
+    config = robot_config(home)
+    problem = robot_problem(config)
+    if problem:
+        report.add("robot configuration", False, problem)
+        return
+    status = robot_status(cfg, home, docker) if not docker.dry else None
+    if status is None:
+        report.add("robot bridge", False, "no status from the robot role (./hbp logs robot): is it running?")
+        return
+    bridge = status.get("bridge")
+    report.add("robot bridge", bridge in ("accepting", "connected"),
+               {"accepting": "serving, waiting for the life", "connected": f"the life lives in it ({status.get('being')})",
+                "refused": f"refused: {status.get('refused')}"}.get(bridge, str(bridge))
+               + f"; {status.get('driver')} driver, body {status.get('body') or '?'}")
+    report.add("robot safety layer", status.get("safety") == "running",
+               "running (limits sent, watchdog on the heartbeat and the e-stop)" if status.get("safety") == "running"
+               else "NOT running: the body is not served")
+    estop = status.get("estop") or {}
+    state = "pressed" if estop.get("pressed") else "latched, waiting for a person to reset it" if estop.get("latched") \
+        else "released"
+    report.add("robot e-stop", bool(estop.get("configured")) and not estop.get("pressed") and not estop.get("latched"),
+               f"read from {estop.get('source') or 'nowhere'}: {state}")
 
 
 # ------------------------------------------------------------------ the core link
@@ -1147,6 +1347,8 @@ def role_profiles(cfg: dict) -> List[str]:
         out.append("spark")
         if sandbox_on(cfg):
             out.append("gate")
+        if lives_in_robot(cfg):
+            out.append("robot")
     if "gateway" in roles:
         out.append("gateway")
     elif gateway_mode(cfg) == "relay":
@@ -1407,8 +1609,14 @@ def cmd_setup(args) -> int:
         cfg["owner"]["name"] = args.owner_name or cfg["owner"]["name"] or ask(
             "Your name, as you will tell it to the life", yes=yes, required=True)
         cfg["owner"]["avatar"] = args.avatar or cfg["owner"].get("avatar") or "Owner"
-        if not single(cfg):
-            spark["world"] = args.world or spark["world"] or ask(
+        body_switch = args.world if args.world in ("robot", "house") else None      # the robot role
+        if args.robot_config:
+            install_robot_config(Path(args.robot_config), home)
+            spark["robot_body"] = robot_body_of(robot_config(home))
+        if not single(cfg) and (body_switch == "robot" or (not body_switch and lives_in_robot(cfg))):
+            spark["world"] = (None if body_switch else args.world) or spark["world"]   # no world PC needed
+        elif not single(cfg):
+            spark["world"] = (None if body_switch else args.world) or spark["world"] or ask(
                 "The world PC's address on the home network (name or address)", yes=yes, required=True)
         if args.anchors is not None:
             spark["anchors"] = args.anchors
@@ -1507,6 +1715,10 @@ def cmd_setup(args) -> int:
         provision(cfg, home, docker)
         say_after_up(cfg, home)
     say_gateway(cfg, home)
+    if "spark" in every and body_switch:                # the house or the robot: its body change, recorded
+        code = switch_body(cfg, home, docker, body_switch)
+        if code:
+            return code
     if before and set(every) <= set(before):            # set up again: a setting changed
         print("\nNext: ./hbp up   # applies it: what it touches starts again")
         return 0
@@ -1716,6 +1928,8 @@ def missing_images(cfg: dict, docker: Docker) -> List[str]:
 
 def cmd_up(args) -> int:
     cfg, home, docker = prepared(args)
+    if lives_in_robot(cfg) and robot_problem(robot_config(home)):    # the robot role: never without its e-stop
+        raise SystemExit(f"Not starting: {robot_problem(robot_config(home))}")
     missing = missing_images(cfg, docker)
     if missing:
         print(f"Building what is missing: {', '.join(missing)}")
@@ -3922,6 +4136,8 @@ def cmd_check(args) -> int:
         check_relay(cfg, home, docker, report)
     if not args.no_internet_check:
         check_offline(cfg, home, docker, report)
+    if lives_in_robot(cfg):
+        check_robot(cfg, home, docker, report)
     for service in [s for p in role_profiles(cfg) for s in SERVICES_BY_PROFILE.get(p, ())]:
         if service == "life":
             continue
@@ -3945,7 +4161,7 @@ def cmd_check(args) -> int:
                    "--gate-memory", cfg["spark"].get("gate_memory") or "16g", "--record-root", "/srv/hbp/research",
                    "--record-socket", "/run/hbp-record/record.sock", "--web-socket", "/run/hbp-web/web.sock",
                    "--checkpoint", "/srv/hbp/research/.disk", "--no-color"]
-        if live:
+        if live and not lives_in_robot(cfg):
             command += ["--world", "ws://world:8800"]
             if not growing:                      # its page is up only once it lives in real time
                 command += ["--life", "http://127.0.0.1:8080", "--page-token-file",
@@ -4036,6 +4252,7 @@ SERVICES_BY_PROFILE = {
     "gateway": ("web-net", "gateway", "searxng"), "web-relay": ("web-relay",),
     "world": ("world",), "people": ("people",), "library": ("library",), "gpu": ("asr",),
     "features": ("features",), "teacher": ("teacher",), "anchors": ("anchors",), "core": ("core-shard",),
+    "robot": ("robot",),
 }
 
 
@@ -4073,7 +4290,13 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--yes", action="store_true", help="ask nothing: defaults and the options given")
     s.add_argument("--owner-name", default="", help="your name, as you will tell it to the life")
     s.add_argument("--avatar", default="", help="your visitor name in the world, the one it listens to (Owner)")
-    s.add_argument("--world", default="", help="spark: the world PC's name or address (worldpc, 192.168.1.20)")
+    s.add_argument("--world", default="", help="spark: the world PC's name or address (worldpc, 192.168.1.20); "
+                                                "robot: it lives in a robot body (the robot role beside it, its body "
+                                                "change recorded); house: back in the house (./hbp body does the same)")
+    s.add_argument("--robot-config", default="", metavar="FILE",
+                   help="spark: the robot's driver configuration (and the safety file it names), copied into your "
+                        "settings for the robot role (default: the simulated humanoid, world/robot/sim.toml); it "
+                        "must name its e-stop ([estop] source)")
     s.add_argument("--anchors", default=None, help="spark: the anchors' machine (name or address[:port])")
     s.add_argument("--address", default="", help="spark: this Spark's name or address for the devices")
     s.add_argument("--preset", default="", help="spark: the brain's preset (spark-donor; spark-max for the "
@@ -4215,6 +4438,12 @@ the Spark, the world PC, the anchors' machine; not the gateway PC."""))
     e.add_argument("--name", default="", help="whose (default: yours)")
     e.add_argument("--role", choices=("owner", "researcher", "guest"), default="owner")
     e.set_defaults(func=cmd_enrol)
+    b = common(sub.add_parser("body", help="where the life lives: robot (a robot body through the robot role beside "
+                                           "it) or house; the change of body recorded on its checkpoint"))
+    b.add_argument("to", choices=("robot", "house"))
+    b.add_argument("--robot-config", default="", metavar="FILE",
+                   help="the robot's driver configuration (and its safety file), copied into your settings")
+    b.set_defaults(func=cmd_body)
     p = common(sub.add_parser("participants", help="the research registry (add, list, token, consent, withdraw, handover ...)"))
     p.add_argument("rest", nargs=argparse.REMAINDER)
     p.set_defaults(func=cmd_participants)

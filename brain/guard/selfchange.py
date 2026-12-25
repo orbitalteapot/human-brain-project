@@ -127,6 +127,9 @@ PROTECTED: Tuple[str, ...] = (
     # so that the reason given is the plain one).
     "world/robot/safety.py",
     "world/robot/safety.toml",
+    "world/robot/serve.py",       # the robot role: the bridge and its safety layer, refused without an e-stop
+    "deploy/compose.robot.yaml",
+    "deploy/container/robot_health.py",
     # What keeps it safe online (docs/computer.md): its computer's read-only web gateway, the
     # sanitiser that strips names before a look-up leaves the house, the blocklist, and the
     # units and settings that run them (inside world/ and deploy/ as well; named so that the
@@ -271,7 +274,8 @@ def touched(repo: Path, diff: str) -> Tuple[List[str], str]:
 
 
 def protection_reason(path: str) -> str:
-    if path.startswith("world/robot/safety"):
+    if path.startswith(("world/robot/safety", "world/robot/serve", "deploy/compose.robot",
+                        "deploy/container/robot_health")):
         return "it keeps people safe"
     if any(path == p.rstrip("/") or path.startswith(p) for p in ONLINE):
         return "it keeps it safe online"
