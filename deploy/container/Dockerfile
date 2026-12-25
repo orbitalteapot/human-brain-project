@@ -24,7 +24,10 @@
 # TORCH_INDEX: where torch comes from when the base has none. Empty: PyPI (CUDA build).
 # The CPU variant's default is PyTorch's CPU index (a much smaller image).
 ARG BASE=python:3.13-slim-trixie
-FROM ${BASE}
+# deps: the system, Python, torch, the requirements and the accounts, without the code. A new
+# commit changes only the stage below; the world's image is built on this one (./hbp tags it
+# hbp-deps:VARIANT), so its X, VirtualGL and Godot are not fetched again for a commit.
+FROM ${BASE} AS deps
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
@@ -114,7 +117,8 @@ RUN set -eu; \
 # The code: the owner's commit, with its history, read-only to every role (root's). The
 # life runs its own clone of it (a volume, made from this at its first start); everything
 # else runs this. git reads it for the life's clone and pulls only if it trusts it.
-# (Declared here, so that a new commit rebuilds only what follows.)
+# (A stage of its own, so that a new commit rebuilds only what follows.)
+FROM deps
 ARG HBP_SOURCE=unknown
 COPY code.bundle /tmp/code.bundle
 RUN set -eu; \

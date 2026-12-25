@@ -918,15 +918,20 @@ def build(cfg: dict, docker: Docker, roles: Sequence[str], dirty: bool = False, 
             index = cfg.get("torch_index") or ("" if var == "gpu" else CPU_TORCH_INDEX)
             if index == "pypi":
                 index = ""
-            run(["docker", "build", *extra, *secret, "-f", str(DEPLOY / "container" / "Dockerfile"),
-                 "--build-arg", f"BASE={cfg.get('base') or DEFAULT_BASE}",
-                 "--build-arg", f"VARIANT={var}", "--build-arg", f"TORCH_INDEX={index}",
-                 "--build-arg", f"HBP_SOURCE={source}", "-t", f"hbp:{var}", str(context)], f"hbp:{var}")
+            common = ["-f", str(DEPLOY / "container" / "Dockerfile"),
+                      "--build-arg", f"BASE={cfg.get('base') or DEFAULT_BASE}",
+                      "--build-arg", f"VARIANT={var}", "--build-arg", f"TORCH_INDEX={index}"]
+            run(["docker", "build", *extra, *secret, *common, "--build-arg", f"HBP_SOURCE={source}",
+                 "-t", f"hbp:{var}", str(context)], f"hbp:{var}")
+            if "world" in roles:             # the same without the code (cached): the world's base
+                run(["docker", "build", "--quiet", *secret, *common, "--target", "deps", "-t", f"hbp-deps:{var}",
+                     str(context)], f"hbp-deps:{var}")
         if "world" in roles:
             empty = Path(scratch) / "empty"
             empty.mkdir()
             run(["docker", "build", *extra, *secret, "-f", str(DEPLOY / "container" / "Dockerfile.world"),
-                 "--build-arg", f"HBP_IMAGE=hbp:{var}", "-t", f"hbp-world:{var}", str(empty)], f"hbp-world:{var}")
+                 "--build-arg", f"HBP_IMAGE=hbp:{var}", "--build-arg", f"HBP_DEPS_IMAGE=hbp-deps:{var}",
+                 "-t", f"hbp-world:{var}", str(empty)], f"hbp-world:{var}")
         if "anchors" in roles:
             run(["docker", "build", *extra, "-f", str(DEPLOY / "container" / "Dockerfile.anchors"),
                  "-t", "hbp-anchors:local", str(DEPLOY)], "hbp-anchors:local")

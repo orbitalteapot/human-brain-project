@@ -492,6 +492,27 @@ class FailingBuild(hbp.Docker):
         return subprocess.CompletedProcess(command, code, "", "")
 
 
+def test_the_worlds_image_is_built_on_the_code_free_stage(monkeypatch):
+    """A new commit changes only the code: the world's X, VirtualGL and Godot are on the hbp
+    image's deps stage (hbp-deps:VARIANT), so ./hbp update does not fetch them again."""
+    monkeypatch.setattr(hbp, "bundle", lambda repo, dest, dirty=False: "c0ffee")
+    docker = hbp.Docker(dry=True)
+    hbp.build(_cfg("all", variant="cpu"), docker, ["spark", "world", "gpu"])
+    builds = [c for c in docker.ran if c[:2] == ["docker", "build"]]
+    tags = [c[c.index("-t") + 1] for c in builds]
+    assert tags == ["hbp:cpu", "hbp-deps:cpu", "hbp-world:cpu"]
+    assert builds[1][builds[1].index("--target") + 1] == "deps"
+    assert "HBP_DEPS_IMAGE=hbp-deps:cpu" in builds[2] and "HBP_IMAGE=hbp:cpu" in builds[2]
+    docker = hbp.Docker(dry=True)
+    hbp.build(_cfg("spark", variant="gpu"), docker, ["spark"])          # no world here: no deps image
+    assert [c[c.index("-t") + 1] for c in docker.ran if c[:2] == ["docker", "build"]] == ["hbp:gpu"]
+    world = (REPO / "deploy" / "container" / "Dockerfile.world").read_text()
+    stages = [line.split()[1] for line in world.splitlines() if line.startswith("FROM ")]
+    assert stages == ["${HBP_IMAGE}", "${HBP_DEPS_IMAGE}", "system"]
+    assert world.index("apt-get") < world.index("FROM system") and "COPY --from=code /opt/hbp/code " in world
+    assert "AS deps" in (REPO / "deploy" / "container" / "Dockerfile").read_text()
+
+
 def test_a_build_that_fails_says_what_to_do(monkeypatch):
     monkeypatch.setattr(hbp, "bundle", lambda repo, dest, dirty=False: "c0ffee")
     cfg = _cfg("all", variant="cpu")
