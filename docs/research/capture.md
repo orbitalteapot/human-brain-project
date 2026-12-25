@@ -275,12 +275,18 @@ body, asleep, night, place, posture, holding): the brain is not running. In `tal
   night will not learn from — see below);
 * one row per phase as it ends (`relive`, `diary`, `consolidate`, `practice`, `connect`,
   `tune`, `improve`, `grow`): `summary`, `kept` **+** `minutes`, `budget`, `report` (the
-  phase's numbers);
+  phase's numbers), `cut_short` (what its time cut short, in words: an improve survey's
+  items per family, a day not wholly relived; absent when nothing was), `late: true` for a
+  phase the night left behind, whose row comes when it ends (docs/night.md, "Ending on
+  time");
 * `phase: "report"` after the morning's save: `summary` (the whole night), `kept` (did
   anything kept change the brain), `provenance` (of the checkpoint it saved) **+** `saved`,
-  `window`, `began`, `ended`, `phases`; an accelerated night (`run_life.py`) **+**
-  `accelerated: true`, `day`. A night that ended without its report (it failed) gets a
-  `report` row saying so.
+  `window`, `began`, `ended`, `phases` (each with its `cut_short`), `cut_short` (the phases
+  whose work was cut short), `abandoned` (the phase left behind still running when the
+  night had to end, or null: then nothing of that night was saved); an accelerated night
+  (`run_life.py`) **+** `accelerated: true`, `day`. A night that ended without its report
+  (it failed) gets a `report` row saying so, and one the body woke from with the night
+  still running (its window closed) a `report` row with `abandoned: "the night"`.
 
 **`selfchange`** — every decision the self-change gate records: `id`, `status`
 (`refused`, `failed`, `new` (waiting for the owner), `applied`, `undone`), `files`,

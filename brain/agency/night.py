@@ -25,8 +25,20 @@ closes.
 **The deadline is hard.** Each phase stops at its budget; the last ``margin`` minutes
 before the window closes are kept for measuring and saving, so a night that started
 late, or a phase that ran long, never runs past the end. A phase with less than a minute
-left is skipped and says so. A phase that fails is reported and the night goes on: a
-bad dream does not cost the morning.
+left is skipped and says so, and none starts once the night's time is up. A phase that
+fails is reported and the night goes on: a bad dream does not cost the morning.
+
+**The night ends on time even if a phase does not.** Each phase runs in a thread of its
+own while the night watches the clock. One still running half the margin before the
+window closes (and at least ``grace`` seconds of real time after that, for a night
+compressed into minutes) is left behind: the night says so (``NightReport.abandoned``,
+and the phase's ``cut_short``), starts nothing more, and ends. Nothing a phase left
+behind was working on may be saved, since it may still be changing it: the callers keep
+the brain as it was (``night.py``, the life's morning). A phase that cut its own work short
+to keep to its time (a survey that scored fewer items, a day not wholly relived) says so in
+its result's ``cut_short``, and the night's report keeps it beside the phase. With
+``abandon=False`` (an accelerated day's night, whose trainer the next day trains at once) a
+phase still running is waited for, and only the phases after it are given up.
 
 **Every night is remembered** — in its autobiography, with what each phase did, so the
 self knows it slept and what changed in it.
@@ -42,6 +54,7 @@ budget is cut from what is really left.
 from __future__ import annotations
 
 import datetime as dt
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
@@ -50,6 +63,12 @@ DEFAULT_PHASES: Tuple[Tuple[str, float], ...] = (
     ("consolidate", 0.20), ("practice", 0.25), ("connect", 0.25), ("tune", 0.15),
     ("improve", 0.15))      # improve: brain/agency/improve.py
 MARGIN_MINUTES = 15.0
+#: A phase still running when half the margin is left is left behind, once it has had at
+#: least this many seconds of real time past that point (a night compressed into minutes
+#: crosses half its margin in a fraction of a second).
+GRACE_SECONDS = 30.0
+#: How often the night looks at its clock while a phase runs (real seconds).
+WATCH_SECONDS = 0.1
 #: Short phases run first when a caller provides them, outside the default order: the
 #: diary is written about the day before the night changes anything (brain/memory/diary.py).
 EARLY_PHASES: Tuple[Tuple[str, float], ...] = (("diary", 0.02),)
@@ -137,24 +156,74 @@ class NightReport:
     ended: str = ""
     phases: List[Dict[str, object]] = field(default_factory=list)
     changed: bool = False                 # did anything kept change the brain
+    #: The phase left behind still running when the night had to end ("" if none): what it
+    #: was working on may still be changing, so nothing of tonight is saved.
+    abandoned: str = ""
+
+    @property
+    def cut_short(self) -> List[str]:
+        """The phases whose work was cut short by the time (their own deadline, or the
+        night's end)."""
+        return [str(p["phase"]) for p in self.phases if p.get("cut_short")]
 
     def describe(self) -> str:
         lines = [f"Night {self.window}: slept {self.began} to {self.ended}"]
         for phase in self.phases:
             lines.append(f"  {phase['phase']:11s} {phase.get('minutes', 0):5.1f} min  {phase.get('summary', '')}")
+            if phase.get("cut_short") and str(phase["cut_short"]) not in str(phase.get("summary", "")):
+                lines.append(f"  {'':11s} {'':5s}      cut short: {phase['cut_short']}")
+        if self.abandoned:
+            lines.append(f"  {self.abandoned} was still running when the night had to end: left "
+                         f"behind, and nothing of tonight is saved")
         return "\n".join(lines)
 
 
-Phase = Callable[[float], Dict[str, object]]   # minutes -> report with "summary", "kept"
+#: minutes -> report with "summary", "kept", and "cut_short" (what was cut, in words) when
+#: its time cut its work short.
+Phase = Callable[[float], Dict[str, object]]
+
+
+def _watched(name: str, run: Phase, budget: float, clock: Callable[[], dt.datetime],
+             stop: dt.datetime, grace: float, abandon: bool) -> Tuple[Optional[Dict[str, object]], bool]:
+    """Run one phase in a thread of its own while the clock is watched: ``(result, left
+    behind)``. Past ``stop`` and ``grace`` real seconds more, a phase still running is left
+    behind (``abandon``) or waited for. A phase's exception is raised here."""
+    outcome: Dict[str, object] = {}
+
+    def work() -> None:
+        try:
+            outcome["result"] = dict(run(budget) or {})
+        except BaseException as error:  # noqa: BLE001 — raised again in the night's thread
+            outcome["error"] = error
+
+    thread = threading.Thread(target=work, name=f"night-{name}", daemon=True)
+    thread.start()
+    past: Optional[float] = None
+    while True:
+        thread.join(WATCH_SECONDS)
+        if not thread.is_alive():
+            break
+        if abandon and clock() >= stop:
+            past = time.monotonic() if past is None else past
+            if time.monotonic() - past >= grace:
+                return None, True
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome.get("result") or {}, False
 
 
 def run_night(phases: Dict[str, Phase], window: Window, *,
               order: Sequence[Tuple[str, float]] = DEFAULT_PHASES,
               margin: float = MARGIN_MINUTES,
               clock: Callable[[], dt.datetime] = house_clock,
-              log: Callable[[str], None] = print) -> NightReport:
+              log: Callable[[str], None] = print,
+              grace: float = GRACE_SECONDS, abandon: bool = True) -> NightReport:
     """Run the night's phases inside the window. ``phases`` maps a name to a callable
-    taking its time budget in minutes; a name without one is skipped and says why."""
+    taking its time budget in minutes; a name without one is skipped and says why.
+
+    No phase starts once the night's time is up (the window's close less ``margin``), and
+    one still running when half the margin is left (plus ``grace`` real seconds) is left
+    behind (``abandon``; else waited for): see the module's docstring."""
     began = clock()
     report = NightReport(window=str(window), began=began.strftime("%H:%M"))
     order = [p for p in EARLY_PHASES if p[0] in phases and p[0] not in dict(order)] + list(order)
@@ -163,13 +232,20 @@ def run_night(phases: Dict[str, Phase], window: Window, *,
         report.phases.append({"phase": "night", "minutes": 0.0,
                               "summary": f"not inside {window}; it sleeps at night"})
         return report
-    deadline = later_by(window.closes(began), -margin)
+    closes = window.closes(began)
+    deadline = later_by(closes, -margin)
+    stop = later_by(closes, -margin / 2.0)        # past this, a phase still running is left behind
     remaining_shares = [share for _, share in order]
     for index, (name, share) in enumerate(order):
-        left = minutes_between(clock(), deadline)
+        if report.abandoned:
+            report.phases.append({"phase": name, "minutes": 0.0, "summary": (
+                f"skipped: {report.abandoned} was still running when the night had to end")})
+            continue
+        now = clock()
+        left = minutes_between(now, deadline)
         weight = share / max(sum(remaining_shares[index:]), 1e-9)
         budget = left * weight
-        if budget < 1.0:
+        if now >= deadline or budget < 1.0:
             report.phases.append({"phase": name, "minutes": 0.0,
                                   "summary": "skipped: less than a minute left before morning"})
             continue
@@ -177,18 +253,29 @@ def run_night(phases: Dict[str, Phase], window: Window, *,
         if run is None:
             report.phases.append({"phase": name, "minutes": 0.0, "summary": "not part of this brain yet"})
             continue
-        log(f"[night] {name}: {budget:.0f} min (until {later_by(clock(), budget).strftime('%H:%M')})")
+        log(f"[night] {name}: {budget:.0f} min (until {later_by(now, budget).strftime('%H:%M')})")
         started = time.monotonic()
         try:
-            result = dict(run(budget) or {})
+            result, left_behind = _watched(name, run, budget, clock, stop, grace, abandon)
         except Exception as error:  # noqa: BLE001 — a bad dream does not cost the morning
-            result = {"summary": f"failed: {type(error).__name__}: {error}", "kept": False}
+            result, left_behind = {"summary": f"failed: {type(error).__name__}: {error}", "kept": False}, False
+        if left_behind:
+            report.abandoned = name
+            report.changed = False             # what it left may still be changing: nothing is saved
+            result = {"summary": (f"left behind: still running at {clock().strftime('%H:%M')}, when the "
+                                  f"night had to end (its budget was {budget:.0f} min)"),
+                      "kept": False, "cut_short": "still running when the night had to end; left behind"}
+            log(f"[night] {name}: still running when the night had to end — left behind; nothing of "
+                f"tonight will be saved")
         result.setdefault("summary", "")
         result["phase"] = name
         result["minutes"] = round((time.monotonic() - started) / 60.0, 2)
-        report.changed |= bool(result.get("kept"))
+        if result.get("cut_short"):
+            result["cut_short"] = str(result["cut_short"])
+        report.changed = bool(report.changed or result.get("kept")) and not report.abandoned
         report.phases.append(result)
-        log(f"[night] {name}: {result['summary']}")
+        if not left_behind:
+            log(f"[night] {name}: {result['summary']}")
     report.ended = clock().strftime("%H:%M")
     return report
 
