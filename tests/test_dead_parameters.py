@@ -264,3 +264,36 @@ def test_the_legacy_narrative_cannot_see_the_future():
         after = stack(changed, is_causal=True)
     assert torch.allclose(before[:, :-1], after[:, :-1], atol=1e-6)
     assert not torch.allclose(before[:, -1], after[:, -1])
+
+
+# ------------------------------------------------------------------ dead knobs
+def test_every_config_field_is_read_by_the_code():
+    """A config field nothing reads is a knob applied nowhere (``prosody_weight`` was one
+    for its whole life: the objective it named was weighted by a constant). Every field
+    must be read, as an attribute or through ``getattr``, outside ``brain/config.py``.
+    ``workspace_self_tokens`` is the exception: it is read by the config itself, and a
+    test asserts it equals the self-system's token groups."""
+    import ast
+
+    from brain.config import Config
+
+    root = Path(__file__).resolve().parent.parent
+    used = set()
+    files = [p for p in root.glob("*.py")] + [
+        p for folder in ("brain", "world", "scripts") for p in (root / folder).rglob("*.py")]
+    for path in files:
+        if path == root / "brain" / "config.py":
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Attribute):
+                used.add(node.attr)
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                used.add(node.value)
+    fields = {f.name for f in dataclasses.fields(Config)} - {"workspace_self_tokens"}
+    assert not sorted(fields - used)
+
+
+def test_the_prosody_weight_weights_the_prosody_objective():
+    from brain.brain import Brain
+
+    assert Brain(tiny("text,hearing", prosody_weight=0.2)).self_system.weights.prosody == 0.2

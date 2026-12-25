@@ -143,7 +143,8 @@ class Brain(nn.Module):
             dropout=cfg.dropout,
             prosody=hears,
             gain=sees or hears,
-            weights=SelfWeights(introspection=getattr(cfg, "introspection_weight", 0.10)),
+            weights=SelfWeights(introspection=getattr(cfg, "introspection_weight", 0.10),
+                                prosody=getattr(cfg, "prosody_weight", 0.05)),
             streams=len(streams_of(cfg)),
         )
 
