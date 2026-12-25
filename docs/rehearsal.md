@@ -73,8 +73,8 @@ AppArmor could not be rehearsed (this kernel has none): `hbp-life` compiles with
 daemon of their own the same way (a stand-in for PyTorch; no GPU, no NVIDIA toolkit), with
 `tests/test_selfchange_container.py` (10 passed), and `tests/test_gate_container.py`,
 `tests/test_selfchange.py` and `tests/test_security_selfchange.py` inside a life container
-(58 passed) and `tests/test_gate_container.py` and `tests/test_security_selfchange.py` inside
-a gate container as its own account (44 passed), none skipped (the stand-in for PyTorch
+(59 passed) and `tests/test_gate_container.py` and `tests/test_security_selfchange.py` inside
+a gate container as its own account (45 passed), none skipped (the stand-in for PyTorch
 without `tests/conftest.py`, which sets PyTorch's threads). A file over the life's
 `/proc/meminfo` stood in for NVIDIA's tmpfs over `/proc/driver/nvidia`: the life's own probe
 said "... /proc/meminfo is mounted over it", the gate container's held, and the trial change
@@ -90,12 +90,13 @@ its `disable-device-node-modification` hook); with that spec as it was, the sand
 mount its own `/proc`; with `./hbp`'s copy the life had the device and the libraries under
 `runc`, its own sandbox held, and the change was kept, tested in its own container. The filter
 was checked on a spec shaped like `nvidia-ctk cdi generate --format=json` on an arm64 machine
-(`tests/cdi_nvidia_sample.json`, `tests/test_life_gpu.py`). Building it found three things:
+(`tests/cdi_nvidia_sample.json`, `tests/test_life_gpu.py`). Building it found four things:
 
 | Found | What happened | Now |
 |---|---|---|
 | The stage could not be the gate's to read | the life writes with umask 077, and the kernel drops the setgid bit when an account that is not in a folder's group changes its mode, so a folder the life made readable to the gate's group stopped giving that group to what was made in it | the life stages in a child of its own with umask 027: folders are made 2750 under the setgid stage, files 0640, nothing's mode changed afterwards |
 | Provisioning took the stage's setgid bit off | provisioning is root without `CAP_FSETID`, and the kernel drops the bit from a chmod by anyone outside the folder's group: the stage came out 0750 (a fresh volume had 2750 from the image, and the tests that skip provisioning did not see it) | the life, its owner, sets 2750 with the gate's group (`setpriv`); `./hbp check`'s "gate container" reads the stage's mode |
+| A refusal read as "no answer" | the gate container refuses another account before reading anything and closes; a request sent after that met a broken pipe, and the client said no one answered (once, in the Docker test of who may ask) | the client reads the answer whatever sending did (a test delays the request) |
 | A contained run's output had no end | `subprocess.run` kept all of it in memory, in the life (and would have in the gate container): a change whose tests print without end could fill it | each stream's last 1 MiB is kept (the gate container sends 256 KiB of each) |
 
 **Joining the world as the owner.** The documented visit gave the client no token, so it
