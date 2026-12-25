@@ -67,6 +67,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import errno
 import json
 import os
 import stat
@@ -991,8 +992,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         try:
             path = write_visitors_file(Registry.at(root), args.visitors_file)
         except OSError as error:
-            print(f"The visitors file was not written ({error}): python -m brain.research.participants "
-                  f"--root {root} visitors, then copy it to the world PC. {_WRITER_HINT}")
+            if _in_containers() and error.errno == errno.EROFS:
+                # ./hbp withdraw runs this in the owner's container, where the record is read-only:
+                # ./hbp writes the file next, as the record's account.
+                print("The visitors file is the record's account's to write: ./hbp writes it again without them.")
+            else:
+                print(f"The visitors file was not written ({error}): python -m brain.research.participants "
+                      f"--root {root} visitors, then copy it to the world PC. {_WRITER_HINT}")
         else:
             if _in_containers():
                 print(f"Their join token is gone, and so is their name from the visitors file: `./hbp "

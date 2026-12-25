@@ -478,6 +478,43 @@ def test_restore_on_a_new_machine_brings_the_settings_back_first(tmp_path, monke
         _run(tmp_path, monkeypatch, "restore", str(tmp_path / "nothing"))
 
 
+def test_a_withdrawal_writes_the_visitors_file_again_as_the_records_account(tmp_path, monkeypatch, capsys):
+    _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--owner-name", "Kari", "--no-build", "--cpu",
+         "--owner-uid", "1000")
+    capsys.readouterr()
+    _, ran = _run(tmp_path, monkeypatch, "participants", "withdraw", "R01", "--yes")
+    words = [" ".join(c) for c in ran]
+    at = next(i for i, w in enumerate(words) if " withdraw R01 " in w + " ")
+    assert " owner run python -m brain.research.participants" in words[at]          # the owner's container
+    after = [w for w in words[at + 1:] if "record-tool run" in w]
+    assert after and after[0].endswith(" visitors")                                # then the record's account
+    out = capsys.readouterr().out
+    assert "./hbp visitors" not in out and "Then: ./hbp up" in out
+    # The registry's own words, in the owner's container where the record is read-only.
+    sys.path.insert(0, str(REPO))
+    import errno as errno_
+    from brain.research import participants as P
+
+    common = ["--root", str(tmp_path / "research"), "--visitors-file", str(tmp_path / "visitors.json")]
+    assert P.main(common + ["add", "Anna", "--role", "researcher", "--consent-version", "2"]) == 0
+    capsys.readouterr()
+
+    real = P.write_visitors_file
+
+    def read_only(*a, **k):                  # the record pass writes it (in the writer); main's own write fails
+        if sys._getframe(1).f_code.co_name == "main":
+            raise OSError(errno_.EROFS, "Read-only file system", "/srv/hbp/research/visitors.json.tmp")
+        return real(*a, **k)
+
+    monkeypatch.setattr(P, "write_visitors_file", read_only)
+    monkeypatch.setenv("HBP_CONTAINER", "1")
+    monkeypatch.chdir(tmp_path)                                    # the life's stores' defaults: here
+    monkeypatch.delenv("HBP_EXPERIMENTS", raising=False)
+    P.main(common + ["withdraw", "R01", "--yes"])
+    out = capsys.readouterr().out
+    assert "./hbp writes it again without them" in out and "Errno 30" not in out
+
+
 class FailingBuild(hbp.Docker):
     """A docker whose builds fail, as a build that could not fetch torch does (``fail``: the
     image whose build fails; every build by default)."""

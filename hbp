@@ -1509,8 +1509,17 @@ def withdraw(cfg: dict, home: Path, docker: Docker, words: List[str]) -> int:
             stop.set()
             server.close()
     if code == 0 and "--dry-run" not in words:
-        print("Then: ./hbp visitors (the visitors file without them, to the world PC), ./hbp up, and "
-              "./hbp as-life python -m brain.research.fork deposit (docs/operations.md, section 6).")
+        # The visitors file without them: the record's account writes it (the owner's container
+        # reads the record only), then it goes to the world.
+        done = docker.run(record_command(cfg, home, [*participants_base(), "visitors"], interactive=False),
+                          check=False, capture=True)
+        if done.returncode == 0:
+            fetch_visitors(cfg, home, docker)
+        else:
+            print(f"NOTE: the visitors file was not written again ({((done.stdout or '') + (done.stderr or '')).strip()[-300:]}): "
+                  f"./hbp visitors", file=sys.stderr)
+        print("Then: ./hbp up, and ./hbp as-life python -m brain.research.fork deposit (docs/operations.md, "
+              "section 6).")
     return code
 
 
