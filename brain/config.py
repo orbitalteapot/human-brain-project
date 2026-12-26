@@ -347,6 +347,16 @@ class Config:
     # progress then measured (``LifespanTrainer.media_step``'s ``drive`` objective). It was
     # a literal 0.05 in the step; now a setting like the others.
     drive_forecast_weight: float = 0.05
+    # What the workspace's readout must carry of each sense (``LifespanTrainer._readout_senses``):
+    # the readout tells its moments apart by what each sense brought, contrastively. Without it
+    # the readout kept the slow scene and lost the senses (docs/lesions.md).
+    readout_senses_weight: float = 0.25
+    # The world model's prediction told apart from the other next moments (contrastive predictive
+    # coding): a world model that predicts the average moment pays for it.
+    world_contrast_weight: float = 0.25
+    # The anterior cingulate's confidence ordering its answers as their correctness does
+    # (``LifespanTrainer._confidence_ranking``): metacognitive sensitivity beside calibration.
+    confidence_ranking_weight: float = 0.10
 
     # Introspection (``brain/selfhood/introspection.py``, ``docs/introspection.md``).
     # On this fraction of training moments, row by row, one stream entering the

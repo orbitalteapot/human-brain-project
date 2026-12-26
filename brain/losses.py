@@ -163,6 +163,14 @@ def variance_covariance(
     return variance, off_diagonal / dim
 
 
+def decorrelatable_share(moments: int, dim: int) -> float:
+    """The share of ``dim`` dimensions that ``moments`` embeddings can decorrelate: at most
+    ``moments - 1`` of them (the centred embeddings span no more), so ``min(1, (moments - 1) /
+    dim)``. With fewer moments than dimensions VICReg's covariance term cannot reach zero and pulls
+    against its variance term; weighted by this it counts only as far as it can be met."""
+    return min(1.0, max(int(moments) - 1, 0) / float(max(int(dim), 1)))
+
+
 def effective_rank(embeddings: torch.Tensor) -> torch.Tensor:
     """Entropy-based rank of the representation — the collapse monitor's headline.
 

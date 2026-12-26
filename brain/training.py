@@ -45,8 +45,11 @@ from .hardware import optimizer_state_bytes
 from .data.tokenizer import ByteTokenizer, tokenizer_for
 from .ema import EmaTarget
 from .losses import (
+    NegativeQueue,
     PairedQueue,
     bits_per_byte,
+    contrastive_loss,
+    decorrelatable_share,
     effective_rank,
     masked_contrastive_loss,
     masked_reconstruction_loss,
@@ -258,6 +261,13 @@ class LifespanTrainer:
         self.grounding_queue = (
             PairedQueue(cfg.model_dim, cfg.negative_queue_size).to(device)
             if self.sees else None)
+        # Past moments' senses, the readout's negatives (``_readout_senses``), and past next
+        # moments, the world model's (``_world_contrast``): one bank each, filled on a generator
+        # of their own, so the trainer's random draws are what they were.
+        with torch.random.fork_rng(devices=[]):
+            self.readout_queues = {stream: NegativeQueue(cfg.model_dim, cfg.negative_queue_size).to(device)
+                                   for stream in ("slots", "audio", "text")}
+            self.world_queue = NegativeQueue(cfg.model_dim, cfg.negative_queue_size).to(device)
 
         groups = parameter_groups(self.model, cfg.weight_decay)
         groups[0]["params"] += [
@@ -1167,6 +1177,8 @@ class LifespanTrainer:
 
         totals: Dict[str, torch.Tensor] = {}
         states = []
+        unseens = []           # per window: rows shown another row's content (None: none)
+        crossed = None         # the readout's cue-conflict moment (``_crossed``)
         self_observations = []
         # Carried across windows and across steps, like the memory trace: how the being
         # was a moment ago is part of how it perceives the next moment.
@@ -1206,30 +1218,35 @@ class LifespanTrainer:
                 planted_in = (planting.planted_in(self.model.prefrontal_cortex)
                               if planting is not None else nullcontext())
                 window_drives.append(drives.detach())
+                window_inputs = dict(
+                    video=None if video is None else video[:, index].to(dtype),
+                    audio=None if audio is None else audio[:, index].to(dtype),
+                    text=text[:, index],
+                    sensors=sensors[:, index].to(dtype),
+                    telemetry=telemetry.to(dtype),
+                    drives=drives.to(dtype),
+                    age_fraction=age.to(dtype),
+                    language_gate=gate,
+                    memory=memory,
+                    episodic_store=store,
+                    narrative=narrative,
+                    # The self-state measured at the *previous* window. It has to be the
+                    # previous one: the current window's surprise is not knowable until
+                    # after it has been perceived, and feeding a state derived from this
+                    # step's own output would close a loop with no time in it.
+                    interoception=self_state,
+                    affect_gain=affect_gain,
+                    decode_visual=True,
+                    **({"features": sources.window(features, index)} if self.borrowed else {}),
+                    previous=previous,                                   # connectome
+                    **embodied.window(batch, index, self.device),        # embodiment
+                )
                 with planted_in:
-                    current = perceive(
-                        video=None if video is None else video[:, index].to(dtype),
-                        audio=None if audio is None else audio[:, index].to(dtype),
-                        text=text[:, index],
-                        sensors=sensors[:, index].to(dtype),
-                        telemetry=telemetry.to(dtype),
-                        drives=drives.to(dtype),
-                        age_fraction=age.to(dtype),
-                        language_gate=gate,
-                        memory=memory,
-                        episodic_store=store,
-                        narrative=narrative,
-                        # The self-state measured at the *previous* window. It has to be the
-                        # previous one: the current window's surprise is not knowable until
-                        # after it has been perceived, and feeding a state derived from this
-                        # step's own output would close a loop with no time in it.
-                        interoception=self_state,
-                        affect_gain=affect_gain,
-                        decode_visual=True,
-                        **({"features": sources.window(features, index)} if self.borrowed else {}),
-                        previous=previous,                                   # connectome
-                        **embodied.window(batch, index, self.device),        # embodiment
-                    )
+                    current = perceive(**window_inputs)
+                if index == length - 1 and not remote and "world" in window_inputs:
+                    # The readout's cue-conflict moment (``_crossed``): this window again with
+                    # each sense from another row, the world's scene its own.
+                    crossed = self._crossed(window_inputs, current, index)
                 perturbed = torch.zeros(batch_size, dtype=torch.bool)
                 stream = torch.zeros(batch_size, dtype=torch.long)
                 # Rows shown another row's content (``foreign``, only when it is among
@@ -1246,6 +1263,7 @@ class LifespanTrainer:
                     if bool(planting.foreign.any()):
                         unseen = planting.foreign.to(self.device)
                 states.append(current)
+                unseens.append(unseen)
                 memory = current["memory"]
                 previous = current.get("sources")                        # connectome
 
@@ -1403,6 +1421,7 @@ class LifespanTrainer:
             # target. Both the loss and the surprise that segments episodes come from
             # here, which is why the two are always consistent.
             surprise = torch.zeros(batch_size, length, device=self.device)
+            predictions, nexts = [], []
             for index in range(length - 1):
                 target = self._target_workspace(
                     window=index + 1,
@@ -1421,6 +1440,8 @@ class LifespanTrainer:
                     states[index].get("cerebellum_input", states[index]["memory"]))  # connectome
                 accumulate("world", F.smooth_l1_loss(predicted, target))
                 surprise[:, index] = self.model.cerebellum.surprise(predicted, target).detach()
+                predictions.append(predicted)
+                nexts.append(target)
 
             # Slot dynamics across *windows*, not frames. Within a window slot identity
             # is chained, so a one-step objective would be solved by the identity map;
@@ -1479,6 +1500,13 @@ class LifespanTrainer:
             term("hearing_reconstruction",
                  self.cfg.audio_reconstruction_weight * totals.get("audio_recon", 0.0) / count)
             term("world", self.cfg.world_loss_weight * totals.get("world", 0.0) / max(count - 1, 1))
+            if predictions:
+                term("world_contrast", self.cfg.world_contrast_weight
+                     * self._world_contrast(torch.cat(predictions), torch.cat(nexts)))
+            readout = self._readout_senses(states, unseens, audio_present, text_present,
+                                           words=grounding_gate > 0.0, crossed=crossed)
+            if readout is not None:
+                term("readout_senses", self.cfg.readout_senses_weight * readout)
             term("slots", self.cfg.slot_dynamics_weight * totals.get("slots", 0.0))
             term("audio_visual",
                  self.cfg.audiovisual_alignment_weight * totals.get("audio_visual", 0.0) / count)
@@ -1486,7 +1514,12 @@ class LifespanTrainer:
             term("mask_entropy", self.cfg.mask_entropy_weight * totals.get("mask_entropy", 0.0) / count)
             term("slot_usage", self.cfg.slot_usage_weight * totals.get("slot_usage", 0.0) / count)
             term("workspace_variance", self.cfg.variance_weight * variance)
-            term("workspace_covariance", self.cfg.covariance_weight * covariance)
+            # A step's moments can decorrelate at most as many of the workspace's dimensions as
+            # there are moments less one: with fewer, the covariance term cannot reach zero and
+            # pulls against the variance term (the objective audit: cosine -0.7 to -1.0 between
+            # the two). It counts for the share of the dimensions the step can decorrelate.
+            term("workspace_covariance", self.cfg.covariance_weight * covariance
+                 * decorrelatable_share(workspaces.shape[0] * workspaces.shape[1], self.cfg.model_dim))
             term("narrative", self.cfg.narrative_weight * totals.get("narrative", 0.0))
             term("identity", self.cfg.identity_weight * totals.get("identity", 0.0) / count)
 
@@ -1601,6 +1634,104 @@ class LifespanTrainer:
             "grad_norm": grad_norm,
             **(self.regions.metrics() if remote and self.regions is not None else {}),
         }
+
+    def _world_contrast(self, predicted: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        """The world model's prediction against the next moment it was for, among the other next
+        moments of the step and past ones (``world_queue``): contrastive predictive coding (van den
+        Oord, Li & Vinyals 2018), on unit vectors, so predicting the average moment wins nothing.
+        The target takes no gradient. (A variance term on the predictions, VICReg's, was tried
+        beside it and left out: spread that does not follow the moment only adds to the error.)"""
+        target = target.detach()
+        contrast = contrastive_loss(predicted, target, self.WORLD_TEMPERATURE, self.world_queue.negatives())
+        self.world_queue.enqueue(target)
+        return contrast
+
+    #: The world model's and the readout's contrastive temperature.
+    WORLD_TEMPERATURE = 0.1
+
+    #: The senses' token sets ``Brain.encode`` takes when they were computed elsewhere (``seen`` and
+    #: ``heard``), by the names a moment's outputs give them.
+    SEEN = (("latent", "video"), ("slots_last", "slots_last"), ("slots_mean", "slots_mean"),
+            ("slot_instability", "slot_instability"), ("identity_summary", "identity_summary"))
+    HEARD = (("latent", "audio"), ("frames", "audio_frames"), ("padding_mask", "audio_padding"),
+             ("prosody", "prosody"))
+
+    def _crossed(self, inputs: Dict[str, object], current: Dict[str, torch.Tensor], index: int):
+        """A cue-conflict moment for the readout (Geirhos et al. 2020, "Shortcut learning in deep
+        neural networks"): window ``index`` of a lived stretch perceived again by the brain after the
+        senses (the workspace and everything after it), each row with its own body, memory, felt
+        state and scene but its sight, its sound and its words each from another row (three
+        different shifts, so each sense has to be read from itself). In a world the scene names
+        what is in view and what was said, so a readout that kept the scene could tell its moments
+        apart without the senses; here only the senses can. ``(window, readout, {stream: rows})``:
+        the readout ``[B, D]`` and, per sense, which row it came from; None for fewer than three
+        rows or a sense computed elsewhere."""
+        rows = int(current["workspace"].shape[0])
+        if rows < 3 or self.borrowed:
+            return None
+        order = torch.arange(rows, device=current["workspace"].device)
+        source = {"slots": order.roll(1), "audio": order.roll(2), "text": order.roll(3 if rows > 3 else 1)}
+        def taken(names, rows_from):
+            return {key: None if current.get(name) is None else current[name][rows_from].detach()
+                    for key, name in names}
+
+        seen = taken(self.SEEN, source["slots"]) if "video" in current else None
+        heard = taken(self.HEARD, source["audio"]) if "audio" in current else None
+        moment = dict(inputs, video=None, audio=None, seen=seen, heard=heard, decode_visual=False,
+                      text=inputs["text"][source["text"]])
+        if (seen is None) != (self.model.visual_cortex is None) or \
+                (heard is None) != (self.model.auditory_cortex is None):
+            return None
+        out = self.model.encode(**moment)
+        return index, out["workspace"], source
+
+    def _readout_senses(self, states, unseen, audio_present, text_present, words: bool,
+                        crossed=None):
+        """What the workspace's readout must carry of each sense: the readout of each moment,
+        through the workspace's head for that sense (``readout_heads``), told apart from the step's
+        other moments and past ones (``readout_queues``) by what that sense brought this moment
+        (its latent, which takes no gradient here): InfoNCE (van den Oord et al. 2018; Chen et al.
+        2020's projection heads). The readout is what memory, the world model and choosing read;
+        without this nothing asked it to keep the senses, and the slow, predictable scene took its
+        place (docs/lesions.md). Each sense where it was present: sight every moment it sees,
+        hearing where there was sound, words where words were perceived; a row shown another
+        row's content (introspection's ``foreign``) leaves. The mean over the senses, or None."""
+        heads = getattr(self.model.prefrontal_cortex, "readout_heads", None)
+        if not heads or not states:
+            return None
+        rows = states[0]["workspace"].shape[0]
+        device = states[0]["workspace"].device
+        readout = torch.cat([state["workspace"] for state in states])            # window-major
+        clean = torch.cat([torch.ones(rows, dtype=torch.bool, device=device) if u is None
+                           else ~u.to(device) for u in unseen])
+
+        def present(mask):
+            return torch.cat([mask[:, t].to(device, torch.bool) for t in range(len(states))]) & clean
+
+        streams = []
+        if "slots" in heads and "video" in states[0]:
+            streams.append(("slots", "video", clean))
+        if "audio" in heads and "audio" in states[0] and audio_present is not None:
+            streams.append(("audio", "audio", present(audio_present)))
+        if "text" in heads and words:
+            streams.append(("text", "text", present(text_present)))
+        losses = []
+        for stream, key, mask in streams:
+            target = torch.cat([state[key] for state in states]).detach()
+            anchors = heads[stream](readout)
+            if crossed is not None:
+                # The cue-conflict moment: its readout against the sense of the row it was given.
+                window, conflicted, source = crossed
+                rows_of = slice(window * rows, (window + 1) * rows)
+                anchors = torch.cat([anchors, heads[stream](conflicted)])
+                target = torch.cat([target, target[rows_of][source[stream]]])
+                mask = torch.cat([mask, mask[rows_of][source[stream]]])
+            queue = self.readout_queues[stream]
+            losses.append(masked_contrastive_loss(anchors, target, mask,
+                                                  self.WORLD_TEMPERATURE, queue.negatives()))
+            if bool(mask.any()):
+                queue.enqueue(target[: len(states) * rows][mask[: len(states) * rows]])
+        return sum(losses) / len(losses) if losses else None
 
     def _policy_loss(self, states, observations=None):
         """Advantage-weighted policy gradient rewarded by learning progress.
