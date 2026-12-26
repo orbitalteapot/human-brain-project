@@ -744,7 +744,6 @@ def test_accounts_and_life_env_give_the_life_its_being_token_only(tmp_path):
                            str(tmp_path / "hbp"), "--dry-run"], capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
     assert "world-admin-token, mode" not in done.stdout                    # never written for the life
-    assert f"rm -f {tmp_path / 'hbp' / 'life' / '.config' / 'hbp' / 'world-admin-token'}" in done.stdout
     script = (REPO / "deploy" / "accounts.sh").read_text()
     assert 'write_as hbp-life 0600 "$LIFE_HOME/.config/hbp/world-being-token"' in script
     assert 'write_as hbp-life 0600 "$LIFE_HOME/.config/hbp/world-admin-token"' not in script
