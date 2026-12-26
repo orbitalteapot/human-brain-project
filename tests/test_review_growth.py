@@ -145,6 +145,37 @@ def test_a_measurement_lets_go_of_the_card_before_the_next_one_measures_its_room
         assert not each.units and each.resident_bytes == 0
 
 
+def test_whole_night_steps_on_two_cards_learn_what_the_plain_path_learns():
+    # Three media steps of the night's trainer (forward, backward through every objective with
+    # each stack's layers checkpointed, the CPU's AdamW, the slow copy): the head and some layers
+    # resident on the first card, some on the second, the rest streamed. Sent home at once, the
+    # gradients are the plain path's bit for bit; summed on the card first, within rounding.
+    import dataclasses
+
+    cfg = dataclasses.replace(donor_cfg(), sequence_length=3, teacher="")
+    trained = {}
+    for name, options in (("plain", None), ("home at once", {"accumulate": False}), ("summed", {})):
+        trainer, _ = speed._night_trainer(cfg, "cpu")
+        if options is not None:
+            sizes = sorted(offload.unit_bytes(u) for u in offload.units_of(trainer.model))
+            card = offload.Offload(["cpu", "cpu"], budget=[sum(sizes[:4]), sum(sizes[:3])], stream_dtype=None,
+                                   **options).attach(trainer.model)
+            assert {e.card for e in card.units.values()} == {0, 1} and card.streamed_bytes > 0
+        batch = speed.night_batch(cfg, trainer.model.language_production.vocab_size, 2, 3)
+        for _ in range(3):
+            torch.manual_seed(7)
+            trainer.media_step(batch)
+        trained[name] = trainer
+    plain = trained["plain"]
+    for name in ("home at once", "summed"):
+        for part in ("model", "target"):
+            for (key, a), b in zip(getattr(plain, part).named_parameters(), getattr(trained[name], part).parameters()):
+                if name == "home at once":
+                    assert torch.equal(a, b), (name, part, key)
+                else:
+                    assert torch.allclose(a, b, rtol=1e-4, atol=1e-4), (name, part, key)
+
+
 # ------------------------------------------------------------------ the budget
 def test_a_life_whose_brain_is_in_the_pcs_ram_is_not_budgeted_as_the_spark(monkeypatch, tmp_path):
     # Every life's container mounts its life.env at /etc/hbp/life.env (deploy/compose.yaml), the
