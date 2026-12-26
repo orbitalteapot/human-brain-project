@@ -24,7 +24,9 @@ Each scene keeps the dialogue said in it and who watched with it, and becomes a
 ``FilmMemory`` scene, so ``brain.film.ask.FilmQuestioner`` answers questions about it
 ("what happened after the lantern?", "who said the river has it?") with the film-QA
 path's routing and citations. Every closed scene is also an episode handed to whatever
-subscribed (``subscribe``: the lifelog, the episodic store). Pages read are kept the
+subscribed (``subscribe``) as it is made, and not kept here: nothing reads it back, and a
+life that runs for months would hold every one (the lifelog keeps what it watched and read
+from the observations themselves, ``brain/memory/recollection.py``). Pages read are kept the
 same way, a page a scene (a screenful of a page it looked up on its computer too).
 
 **Choosing** (``ActivityChooser``, called by ``life.Being.send``). Choosing to watch, read
@@ -152,7 +154,6 @@ class FilmDiary:
         self.order: List[str] = []                # most recently watched last
         self.current: Optional[Viewing] = None
         self._away = 0
-        self.episodes: List[Dict[str, object]] = []
 
     # ---------------------------------------------------------------- living --
     def observe(self, obs: Observation, surprise: Optional[float] = None) -> None:
@@ -240,7 +241,6 @@ class FilmDiary:
             episode = {"kind": "film", "item": viewing.item, "title": viewing.title, "start": record.start,
                        "end": record.end, "text": record.summary, "dialogue": record.dialogue, "with": company,
                        "day": viewing.clock[0], "clock": viewing.clock[1]}
-            self.episodes.append(episode)
             for callback in list(_SUBSCRIBERS):
                 callback(episode)
         return rebuilt
@@ -359,7 +359,6 @@ class ReadingDiary:
         self.books: Dict[str, object] = {}
         self.titles: Dict[str, str] = {}
         self.order: List[str] = []
-        self.episodes: List[Dict[str, object]] = []
         self._last: Tuple[str, int] = ("", 0)
 
     def observe(self, obs: Observation) -> None:
@@ -393,7 +392,6 @@ class ReadingDiary:
         episode = {"kind": page.source, "item": page.item, "title": page.title, "start": number, "end": number,
                    "text": record.summary, "dialogue": page.text, "with": list(page.shared_with),
                    "day": obs.day, "clock": obs.clock}
-        self.episodes.append(episode)
         for callback in list(_SUBSCRIBERS):
             callback(episode)
 

@@ -697,3 +697,42 @@ def test_a_life_keeps_what_it_watched_and_read_across_a_restart(tmp_path, librar
         assert books.books[book.id].scenes[0].dialogue == library.page(book.id, 1)
     finally:
         again.close()
+
+
+def test_a_long_run_of_films_and_pages_keeps_nothing_that_grows_with_it():
+    """A life runs for months, and every film scene and page it takes in is an episode.
+    Nothing reads them back from the diaries (the lifelog keeps what it watched and read
+    from the observations themselves), so a diary holds only what grows with the films and
+    books it knows, never with the episodes; every episode still reaches every subscriber,
+    as it is made."""
+    from collections import deque
+
+    from brain.embodiment.activities import CLOSE_TICKS, ActivityMind, subscribe, unsubscribe
+
+    mind, heard = ActivityMind(), []
+    subscribe(heard.append)
+    try:
+        for number in range(1, 1501):                        # 1,500 pages of three books
+            item = f"book-{number % 3}"
+            mind.observe(_page(item, f"Book {number % 3}", number, f"Page {number} of {item}."))
+        for viewing in range(40):                           # forty sittings, two films
+            item, start = f"film-{viewing % 2}", 20.0 * (viewing // 2)
+            for tick in range(5):
+                mind.observe(Observation(agent="Kit", tick=tick, clock=20.0, day=viewing, media=[
+                    Media(source="screen", title=f"Film {viewing % 2}", item=item, position=start + tick,
+                          duration=900.0, text=f"Line {viewing}.{tick}")]))
+            for tick in range(CLOSE_TICKS):                 # it looks away: the sitting closes
+                mind.observe(Observation(agent="Kit", tick=100 + tick, clock=20.0, day=viewing))
+    finally:
+        unsubscribe(heard.append)
+
+    pages = [e for e in heard if e["kind"] == "book"]
+    scenes = [e for e in heard if e["kind"] == "film"]
+    assert len(pages) == 1500 and len(scenes) == 40          # every episode handed on, once
+    assert pages[-1]["title"] == "Book 0" and pages[-1]["dialogue"] == "Page 1500 of book-0."
+    assert scenes[-1]["item"] == "film-1" and "Line 39.0" in scenes[-1]["dialogue"]
+    for diary, known in ((mind.books, 3), (mind.films, 2)):
+        held = {name: len(value) for name, value in vars(diary).items()
+                if isinstance(value, (list, dict, deque))}
+        assert all(size <= known for size in held.values()), held
+    assert len(mind.books.books["book-0"].scenes) == 500 and len(mind.films.films["film-1"].scenes) == 20

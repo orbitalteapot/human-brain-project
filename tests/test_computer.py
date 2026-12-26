@@ -659,7 +659,7 @@ def _desk(world, name="Kit"):
 def test_the_being_uses_its_computer_in_the_reference_world(servers, tmp_path):
     from brain.agency.computer import Computer
     from brain.agency.tools import ToolBox
-    from brain.embodiment.activities import ActivityMind
+    from brain.embodiment.activities import ActivityMind, subscribe, unsubscribe
     from brain.research.record import ResearchRecord, rows, verify
     from world import World
 
@@ -706,8 +706,13 @@ def test_the_being_uses_its_computer_in_the_reference_world(servers, tmp_path):
     reading = ActivityMind()
     extra, _ = reading.senses(obs)
     assert extra.startswith("page: Home [1] # Clouds")                 # it enters perception as reading does
-    reading.observe(obs)
-    assert reading.books.episodes[-1]["kind"] == "computer" and reading.books.episodes[-1]["title"] == "Clouds & Rain"
+    read = []
+    subscribe(read.append)
+    try:
+        reading.observe(obs)
+    finally:
+        unsubscribe(read.append)
+    assert read[-1]["kind"] == "computer" and read[-1]["title"] == "Clouds & Rain"
     snapshot = world.snapshot()["activities"]["computers"]["computer"]
     assert snapshot["on"] and snapshot["title"] == "Clouds & Rain" and "Clouds" in snapshot["text"]
     from brain.research.capture import Capture as Recording
