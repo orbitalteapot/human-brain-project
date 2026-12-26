@@ -9,7 +9,9 @@ machines up is [setup.md](setup.md); the training they serve is
 ## The owner's machines, and the largest brain they hold
 
 A DGX Spark (128 GB of memory shared by its CPU and GPU), a PC with a 32 GB card, a PC with
-a 16 GB card, and phones. **The Spark holds only what is trained**, so the brain gets all
+a 16 GB card, two PCs with a GeForce GTX 1080 each (8 GB, Pascal: helpers for inference only,
+[below](#cards-older-than-turing-the-gtx-1080s-as-helpers)), and phones. **The Spark holds
+only what is trained**, so the brain gets all
 of it: every borrowed model that is not trained there runs on a GPU PC (the senses' frozen
 encoders, the speaker model, the teacher, the speech recogniser), and the phones run the
 people's small models. The donor is the one exception, because its layers *become* the
@@ -21,6 +23,7 @@ gpu --card 32gb` and `./hbp setup world gpu --card 16gb` ([setup.md](setup.md)).
 | **DGX Spark**, 128 GB | the life with `spark-max`: an 8.06B-parameter brain (the Qwen3.5-4B base model's layers as its language, the self grown), its record's writer, its pages, the gate container | **by night**: the living brain 16.1, the night's trainer (weights, gradients, 8-bit moments, EMA target) 55.6, a relived day's activations (4 x 16 windows) 22.3, two episodic stores at half a million episodes each 6.4, allocator slack 5.0; **by day**: the living brain 16.1, a fork for the daily battery or a protocol and the checkpoint it loads 35.4, the session's store 3.2, the gate container's limit 16 | night 127, day 97 | 21 kept in every phase (the OS 6, the other containers 3, the life's runtime 4, page cache 8), and 1 more at the peak |
 | **GPU PC**, 32 GB card | `features`: DINOv2 ViT-L/14, Whisper large-v3-turbo's encoder, the speaker model; `teacher`: Qwen3.5-27B in 4-bit; the being's web gateway (`web-net`, `gateway`, `searxng`: the `gateway` role, moved off the Spark so it can be cut off the internet) | on the card: DINOv2-L 2.1, Whisper's encoder 1.8, speaker model 0.4, the teacher 21.9 (18.9 of weights, 3 for a 4,096-token row), two CUDA contexts 1.2; in the PC's own memory: the gateway ~1-2, a little CPU, no GPU | card 27.4 | card 4.6 (14%) |
 | **World PC**, 16 GB card | `world` (Godot: the house, the being's eyes), `asr`: Whisper large-v3 (the full model), `people`, `library` | the world 6 (medium quality), Whisper large-v3 4.6, a CUDA context 0.6 | 11.2 | 4.8 (30%) |
+| **GTX 1080 PCs**, 8 GB card each (Pascal, 6.1) | one helper role each, inference only, in fp32, from the Pascal helpers' image: the senses (`encoders`), or the speech recogniser (`asr`: Whisper turbo), or the household's models (`people`, under llama.cpp) | the senses: DINOv2-L 2.0, Whisper's encoder 2.7, speaker model 0.7, a CUDA context 0.6; or Whisper turbo whole with four uploads at once 5.1 and its context 0.6; or Qwen3-1.7B (Q4_K_M) for four people 3.4 and its context 0.6 | 6.0, 5.7 or 4.0 | 2.0, 2.3 or 4.0 (25-50%) |
 | **Phones** | the people's small models (llama.cpp), aux brains | a 1.7B model in 4-bit ~1.1 each | | |
 
 The same machines with `spark-donor` (the 2B base model's layers, as before): 4.08B
@@ -220,7 +223,115 @@ that night's budget allows it too; it is recorded as growth (its autobiography a
   GB card (`docs/realistic-world.md` estimates turbo's; large-v3's decoder is eight times
   deeper);
 * what the OS and the containers really take beside the life (`./hbp check`'s memory row
-  holds the Spark to the plan with them counted as estimated).
+  holds the Spark to the plan with them counted as estimated);
+* on the GTX 1080s: that the Pascal helpers' image builds there (its build checks its torch
+  has Pascal code), what the hosts really hold in fp32 (they print it when they load), and
+  how fast the card encodes (the feature host measures its own throughput at start).
+
+## Cards older than Turing: the GTX 1080s as helpers
+
+*What a card can run is told by its **compute capability**, not only its memory
+(`brain/machines.py`: `card_abilities`, `refusal`). A GeForce GTX 1080 is Pascal, 6.1: it
+serves the brain inference, one helper role a card, and trains nothing.*
+
+**Why a 1080 cannot run the main image.** The images take PyTorch from PyPI, now a CUDA 13.2
+build. Its code is for sm_75, 80, 86, 90, 100 and 120 (read from torch 2.16.0+cu132 itself,
+`torch._C._cuda_getArchFlags()`): Turing and newer. CUDA 13 has no code for Pascal at all, so
+no later build of it will run there either. And Pascal has no bf16, and a GeForce 10xx runs
+fp16 at 1/64 of its fp32 rate (the throughput table of NVIDIA's CUDA programming guide): the
+brain's training (bf16) does not belong there, and its inference runs in fp32.
+
+| Card (compute capability) | Image it runs | Inference in | Trains | Roles it may run |
+|---|---|---|---|---|
+| Maxwell, Pascal, Volta (5.0-7.2): a GTX 1080 is 6.1 | the Pascal helpers' (`hbp:pascal`) | fp32 (fp16 on 5.3, 6.0, 6.2 and 7.x, whose fp16 is fast) | no | the senses, the speech recogniser, the household's models |
+| Turing (7.5) | the main image (`hbp:gpu`) | fp16 | yes, but no bf16 of its own | those, and the teacher |
+| Ampere and newer (8.0+): the 5080 and 5090 are 12.0, the Spark's GB10 12.1 | the main image | fp16 | yes | every role, a core shard too |
+
+A role a card cannot run is refused with why, wherever it is asked for: "the teacher needs
+Turing or newer: this card is Pascal (6.1); it runs from the main image, whose PyTorch (CUDA
+13.2) has code for 7.5 and newer only", or "a core shard needs Ampere or newer: this card is
+Pascal (6.1); it trains the brain's layers in bf16". A region host on such a card refuses to
+train a sense the same way.
+
+**The Pascal helpers' image** (`deploy/container/Dockerfile`, `VARIANT=pascal`; `./hbp` builds
+it by itself for a card older than Turing) is the same image on another torch: **torch
+2.7.1 from PyPI**, the newest official torch on PyPI with Pascal code. Its Linux x86_64
+wheel is PyTorch's CUDA 12.6 build (PyPI's metadata: it requires
+`nvidia-cuda-runtime-cu12==12.6.77`), it has a wheel for the images' Python 3.13, and the
+wheel's own `torch/include/ATen/cuda/CUDAConfig.h`, read from files.pythonhosted.org by HTTP
+range requests (one small file, not the 821 MB wheel), says what it was compiled for:
+`compute_50/sm_50`, 60, 70, 75, 80, 86 and 90. A 6.1 card runs sm_60's code (CUDA runs code
+built for X.y on any X.z with z >= y), and PyTorch 2.7.1's memory-efficient attention runs on
+sm_50 to sm_120 (its `sdp_utils.cpp`), so DINOv2 and Whisper never hold an attention matrix
+there. On PyPI, 2.8.0 is a CUDA 12.8 build that starts at sm_70, and 2.11 and later are CUDA
+13. (PyTorch's own build tables say its cu126 wheels on download.pytorch.org kept sm_50 and
+sm_60 up to 2.14.1, and 2.15 has no cu126 at all; that index was not reachable from where
+this was written, so the image takes the build that was read.) transformers 5.27.1 needs
+torch 2.6 or newer, and every torch function `brain/` and `world/` call is in 2.7 (checked by
+name, not run: a 2.7.1 wheel was not installed here). The image
+has no bitsandbytes (no teacher, no optimizer there), and its build stops with the reason if
+its torch has no Pascal code, or if a later transformers turns torch 2.7.1 off (then pin
+transformers for it).
+
+**The NVIDIA driver on a 1080 PC**: 525.60.13 or newer for the image's CUDA 12.6, and 570 or
+newer for llama.cpp's CUDA 12 server image (the household's models: its Pascal code is PTX
+from CUDA 12.8, compiled for the card when it first starts); and no newer than the 580 branch,
+which NVIDIA has said is the last to support Pascal. So: the 580 branch, with the NVIDIA
+Container Toolkit as on the other PCs.
+
+### What fits on an 8 GB 1080
+
+Every size below is counted or measured, not guessed. The parameters are counted on
+PyTorch's meta device from each model's configuration (`brain/machines.py` `FROZEN` and
+`HOUSEHOLD`; `tests/test_pascal_helpers.py` counts them again): DINOv2-L 304,368,640,
+Whisper large-v3-turbo 808,878,080 (its encoder 636,968,960), large-v3 1,543,490,560,
+WavLM Base+ with its x-vector head 101,112,153, Qwen3-1.7B 1,720,574,976. The working memory
+of one request was measured in fp32 on this repository's CPU, at its real size, with one layer
+at full width (a layer's activations are let go before the next runs, so depth does not add
+to the peak), as the process's peak resident memory above what it held before:
+
+| Request (fp32) | Working memory, measured |
+|---|---|
+| DINOv2-L, 16 frames at 448 px (one pass of a shard) | 0.76 GB (DINOv2-B: 0.57) |
+| Whisper's encoder, a shard of 16 two-second windows | 0.14 GB |
+| WavLM Base+ (speaker model), one 20 s utterance | 0.34 GB |
+| Whisper turbo as the recogniser: a 30 s window to its longest transcript (444 tokens, the scores kept) | 0.47 GB (large-v3, its 28 more decoder layers' caches counted exactly: 1.03) |
+
+The plan for an 8 GB card older than Turing is `8gb-pascal`: the weights at 4 bytes a
+parameter, the measured working memory (the recogniser's for its four uploads at once,
+`world/asr_host.py` `MAX_UPLOADS`), a CUDA context of 0.6 GB a process (an estimate), and
+10% of the card kept free (7.2 GB usable):
+
+| On one 1080 | GB | Fits |
+|---|---|---|
+| the senses at `spark-max`'s size (`encoders`): DINOv2-L 2.0, Whisper's encoder 2.7, the speaker model 0.7, a context 0.6 | 6.0 | yes, 1.2 to spare (2.0 of the card free) |
+| the senses at `spark-donor`'s (DINOv2-B) | 5.0 | yes |
+| the speech recogniser (`asr`): Whisper turbo whole 3.2, four uploads 1.9, a context 0.6 | 5.7 | yes, 1.5 to spare |
+| the household's models (`people`): Qwen3-1.7B in Q4_K_M 1.05 (4.9 bits a weight, llama.cpp's own figure for Q4_K_M), a 4,096-token fp16 cache for each of the four people 1.9 (exact from its shape), compute buffers ~0.5, a context 0.6 | 4.0 | yes, 3.2 to spare |
+| Whisper large-v3 whole as the recogniser | 7.8 for one upload, 10.9 for four | no: the helpers serve turbo |
+| two of the helper roles | 9.7-11.7 | no: one helper role a card |
+| the teacher, a core shard, the life | | refused: Pascal (6.1) |
+
+`./hbp add --join` takes the senses on a 1080 by default and asks before a second helper
+role; two that do not fit one card are refused with these numbers.
+
+### What the 1080s take off the 32 GB and 16 GB PCs
+
+| Moved to a 1080 | Frees, on | The card before, after (of its usable) | What the room is for |
+|---|---|---|---|
+| the senses (`encoders`) | 4.9 GB on the 32 GB PC: DINOv2-L 2.1, Whisper's encoder 1.8, the speaker model 0.4, a CUDA context 0.6 | 27.4 GB, then 22.5 (of 28.8): 9.5 GB of the card free instead of 4.6 | a core shard beside the 27B teacher holds about twice the layers ([below](#adding-machines-raises-the-ceiling): ~5 GB free before) |
+| the speech recogniser (`asr`) | 5.2 GB on the 16 GB world PC: Whisper large-v3 4.6, a CUDA context 0.6 | 11.2 GB, then 6.0 (of 14.4): 10 GB free instead of 4.8 | the world rendering the being's eyes at high quality (12 GB: 2K textures, SDFGI), which does not fit beside large-v3 (17.2 GB) |
+| the household's models (`people`) | the phones | | the people's models on one card, for four people at once |
+
+The trade: a 1080's recogniser is Whisper turbo (large-v3 whole does not fit 8 GB in fp32),
+the faster model and the weaker transcriber; and a 1080 is slower than the 32 GB card.
+DINOv2-L at 448 px is 724 GFLOP a frame (above). NVIDIA publishes ~8.9 TFLOPS of fp32 for
+a GTX 1080 (not measured here; the feature host measures its own at start): at ~7 TFLOPS
+sustained a frame takes ~0.1 s, so a live being's 5 new frames a second take about half the
+card, and a relived night step's 92 frames ~10 s (against ~1.3 s on the 32 GB card at its
+assumed 50 TFLOPS), inside a night step of ~24 s, with the features computed ahead
+(`FeaturePool.stream`). If both serve the senses, the pool gives each shards by the rate it
+measured, and the 32 GB card keeps its memory: move them for the room, keep both for speed.
 
 ## Training on one machine, by its memory
 

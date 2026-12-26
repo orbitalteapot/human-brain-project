@@ -53,6 +53,7 @@ renderer (Forward+ on Vulkan; on a CPU here, Mesa's lavapipe under Xvfb).*
 | **GPU PC** (`gpu`; amd64, a 12 GB card; may be the world PC) | `features` (DINOv2-B, Whisper turbo's encoder), `teacher` (Qwen3.5-9B in 4-bit), `asr` (visitors' speech into words) | |
 | **The 32 GB GPU PC** (`gpu --card 32gb`; with `spark-max`) | `features` (DINOv2-L, Whisper turbo's encoder, the speaker model), `teacher` (Qwen3.5-27B in 4-bit): ~27 GB of its card, estimated; and the gateway PC by default (below) | |
 | **The 16 GB GPU PC** as the world PC (`world gpu --card 16gb`) | `world` (Godot, the being's eyes), `asr` (Whisper large-v3, the full model), `people`, `library`: ~11 GB of 16, estimated | the visit client, as on any world PC |
+| **A GTX 1080 PC** (`gpu --card 8gb-pascal`, which `./hbp` gives a card older than Turing by itself; inference only, from the Pascal helpers' image `hbp:pascal`) | one helper role: `features` (the senses, ~6.0 GB of 8), or `asr` (Whisper turbo, ~5.7 GB) | or the household's models: llama.cpp's own server image, ~4.0 GB ("Adding a machine", below) |
 | **The gateway PC** (`gateway`; the 32 GB GPU PC by default: `./hbp setup gpu gateway --card 32gb`; any machine can take it, the world PC's best not) | `web-net` + `gateway` + `searxng` (its computer's read-only web gateway and the house's own search, behind their own firewall: the public internet, and the Spark's address alone on port 47480; ~1-2 GB of the PC's memory, no GPU); `code-writer` (the writer of its code changes, with your Anthropic API key, behind the same firewall: the Spark's address alone on port 47481), when you give it a key and a model | |
 | **The anchors' other machine** (`anchors`; anything with Docker: a NAS, the GPU PC) | `anchors` (an sshd whose one key, the Spark's, may only append an anchor line or read the log) | |
 | **One GPU machine for everything** (`all`) | everything of the Spark, the world PC, the GPU PC and the gateway, wired together on the machine (the gateway beside the life, on its socket) | |
@@ -95,6 +96,9 @@ renderer (Forward+ on Vulkan; on a CPU here, Mesa's lavapipe under Xvfb).*
   1.12 or newer, and Docker 25 or newer with CDI on, as newer Docker releases have it by
   default; `docker info --format '{{json .CDISpecDirs}}'` lists its folders). Without it the
   life keeps NVIDIA's runtime, and the gate container below takes the gate's contained runs.
+- **On a GTX 1080 PC**, NVIDIA's 580 driver branch: the Pascal helpers' image needs 525.60.13
+  or newer (CUDA 12.6), llama.cpp's server image 570 or newer, and NVIDIA has said 580 is the
+  last branch to support Pascal ([hardware.md](hardware.md#cards-older-than-turing-the-gtx-1080s-as-helpers)).
 - **Your own account in the `docker` group** (`sudo usermod -aG docker $USER`, then log in
   again), and `git` and any Python 3.9 or newer for `./hbp` itself (DGX OS's will do).
   Being in the `docker` group is being root on that machine: it is for you, the owner, alone.
@@ -119,6 +123,14 @@ PyPI's torch 2.16 (CUDA 13.2 wheels for x86_64 and aarch64), Godot 4.4.1 (x86_64
 VirtualGL 3.1.5 (amd64, arm64), `nginx:1.30-alpine` and SearXNG's image (amd64, arm64).
 Whether PyPI's wheels hold kernels for GB10 (sm_121; they carry sm_120, which it runs) was
 not seen on the machine: `./hbp as-life python -c "import torch; print(torch.cuda.get_arch_list())"`.
+
+**A card older than Turing** (a GTX 1080: Pascal, compute capability 6.1) cannot run that
+image: its CUDA 13.2 torch has code for sm_75 to sm_120 only. On such a PC `./hbp` builds the
+**Pascal helpers' image** (`hbp:pascal`) from the same Dockerfile with `torch==2.7.1` from
+PyPI, PyTorch's CUDA 12.6 build, whose code runs from sm_50 to sm_90 (the wheel's own
+`CUDAConfig.h` says so); no bitsandbytes, and its build checks its torch has Pascal code.
+It runs the senses and the speech recogniser in fp32, never the teacher, a core shard or the
+life ([hardware.md](hardware.md#cards-older-than-turing-the-gtx-1080s-as-helpers)).
 
 ## What each machine must reach
 
@@ -397,7 +409,10 @@ brain that fits it: [hardware.md](hardware.md)). `--card` says which plan a PC f
 ```
 
 `--hosts features,teacher,asr` overrides a card's hosts, `--serves PRESET` the Spark preset
-whose senses and teacher it fetches. `./hbp check` on each says whether what it runs fits
+whose senses and teacher it fetches. `--card 8gb-pascal` is a GTX 1080's (below, "Adding a
+machine"): `./hbp setup gpu` gives it by itself where `nvidia-smi` says the card is older than
+Turing, and stops, saving nothing, where a card cannot run what it is set up for ("the
+teacher needs Turing or newer: this card is Pascal (6.1); ..."). `./hbp check` on each says whether what it runs fits
 its card (by the plan's estimates against the card `nvidia-smi` reports), and on the Spark
 whether the preset fits it day and night. The 27B teacher, DINOv2-L, Whisper large-v3 and
 Qwen3.5-4B-Base could not be confirmed on Hugging Face from where this was written: `./hbp
@@ -531,6 +546,39 @@ you enrol the PC — `./hbp add pc32 --card 32gb` (or `./hbp pair pc32 --card 32
 offers the matching preset and sets it when you say yes (`--yes` takes it without asking;
 asked nowhere, it only says so). A life already born keeps the brain it has; the preset is
 what a new life is made as and what `./hbp fetch` brings. `./hbp check` flags a mismatch.
+
+**A GTX 1080 (or any card older than Turing) as a helper.** Its card cannot run the main
+image or train, so it serves one helper role, inference only, in fp32: the senses' frozen
+encoders, or the speech recogniser, or the household's small models
+([hardware.md](hardware.md#cards-older-than-turing-the-gtx-1080s-as-helpers): what fits on
+8 GB, and what each takes off the other PCs). With two of them, one command each after
+pairing:
+
+```bash
+# the first 1080: the senses (DINOv2-L, Whisper's encoder, the speaker model: ~6.0 GB)
+./hbp add gtx1 --roles encoders            # on the Spark: enrols it, prints the line below
+./hbp add --join brain1.… --roles encoders # on gtx1: reads its card (GTX 1080, Pascal 6.1),
+./hbp fetch && ./hbp up                    #   sets up --card 8gb-pascal, builds hbp:pascal
+# the second 1080: the speech recogniser (Whisper turbo, ~5.7 GB)
+./hbp add gtx2 --roles asr                 # on the Spark
+./hbp add --join brain1.… --roles asr      # on gtx2
+./hbp fetch && ./hbp up
+# then free the cards they took the work from (each only if you want its room):
+./hbp setup gpu --hosts teacher && ./hbp up                  # the 32 GB PC: its senses now on gtx1
+./hbp setup world gpu --hosts none --asr gtx2 && ./hbp up    # the 16 GB world PC: its recogniser on gtx2
+```
+
+`./hbp add --join` on a 1080 takes the senses with `--yes` and asks before the other helper
+roles; two that do not fit one 8 GB card are refused with the numbers, and the teacher or a
+core shard with why ("the teacher needs Turing or newer: this card is Pascal (6.1); ...").
+On the Spark, `./hbp add gtx1 --card 8gb-pascal --roles teacher` is refused the same way,
+before it pairs. `--roles people` puts the household's models on a 1080 instead: it prints
+the `docker run` line for llama.cpp's own CUDA 12 server image (Qwen3-1.7B in Q4_K_M, one
+4,096-token slot for each of the four people) and the `"mind"` to write on each person's card;
+the model file is yours to fetch. If both the 32 GB PC and a 1080 serve the senses, the Spark
+takes shards from each by the rate it measured (a 1080 is several times slower). `./hbp
+status` on the Spark shows each machine's card plan, GPU, architecture and capability; on a
+1080, its card, plan, image and what it runs; `./hbp check` there, whether the card runs them.
 
 **Into a robot body**, when the time comes ([robot.md](robot.md), "The robot role"): `./hbp
 setup spark --world robot` (the simulated humanoid; `--robot-config FILE` for a real one, which
