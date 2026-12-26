@@ -50,7 +50,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple, Union
 
 from .api import TICK_SECONDS, Action, Observation
 from .people import Character, Person
@@ -83,7 +83,9 @@ class ScenarioResult:
     conditions: Dict[str, object] = field(default_factory=dict)
     probes: List[Probe] = field(default_factory=list)
     answers: Dict[str, str] = field(default_factory=dict)
-    truth: Dict[str, str] = field(default_factory=dict)
+    # Mostly words ("in the box"); second_order also says whether Tobias saw Marit (a bool),
+    # and the film its lines (a list).
+    truth: Dict[str, Union[str, bool, List[str]]] = field(default_factory=dict)
     measures: Dict[str, float] = field(default_factory=dict)
     transcript: List[Tuple[int, str, str]] = field(default_factory=list)
     world: Optional[World] = None

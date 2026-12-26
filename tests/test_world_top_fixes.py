@@ -8,6 +8,11 @@
   never set aside: every line said to that person waited for the whole timeout before the
   template spoke. A failure is now noticed (each tick's ``poll``, and the next ``reply``):
   the person talks with templates and the endpoint is tried again ``retry_seconds`` later.
+* A hosted person's prompt meant to keep a third of ``memory_lines`` of recent talk, but
+  ``[-int(n) // 3:]`` floors the negative number: 14 lines of 40, not 13.
+* The web gateway's ``Sanitiser`` read its name files again on every text it cleaned while
+  they held no names (a fresh registry, an empty list); now an unchanged file is read once,
+  names or none, and a changed one again.
 """
 
 from __future__ import annotations
@@ -104,3 +109,42 @@ def test_a_model_that_stops_answering_is_set_aside_until_it_is_tried_again(tmp_p
         assert time.monotonic() - minds.checked["Marit"] < 60.0   # tried again retry_seconds from now
     finally:
         served.close()
+
+
+# ------------------------------------------------------------------ a hosted person's prompt
+def test_a_hosted_persons_prompt_keeps_a_third_of_its_memory_lines_of_talk():
+    from world.nature import Nature
+    from world.people_host import HostedPerson, Memory
+
+    memory = Memory("Nora")
+    memory.talk.extend(f"[day 1 10:00] Ada: line {n}" for n in range(30))
+    person = HostedPerson("Nora", model=lambda messages: "", settings={"memory_lines": 40},
+                          nature=Nature(), memory=memory, log=lambda line: None)
+    perception = {"observation": {"clock": 10.0, "day": 1, "body": {}, "seen": [], "media": []},
+                  "person": {}}
+    user = person.prompt(perception, [])[1]["content"]
+    talk = user.split("Recent talk:\n", 1)[1].split("\n")
+    kept = [line for line in talk if line.startswith("[day 1 10:00] Ada: line ")]
+    assert len(kept) == 40 // 3 == 13                       # not 14: -40 // 3 floors to -14
+    assert kept[-1].endswith("line 29") and kept[0].endswith("line 17")
+
+
+# ------------------------------------------------------------------ the sanitiser's sources
+def test_a_source_without_names_is_read_once_and_again_only_when_it_changes(tmp_path, monkeypatch):
+    from world import web_privacy
+
+    reads = []
+    real = web_privacy.names_in
+    monkeypatch.setattr(web_privacy, "names_in", lambda path: reads.append(path) or real(path))
+    source = tmp_path / "names.txt"
+    source.write_text("# nobody yet\n", encoding="utf-8")
+    sanitiser = web_privacy.Sanitiser([source])
+    assert reads == [source]
+    for _ in range(5):
+        assert sanitiser.clean("ask Anna about it").text == "ask Anna about it"
+    assert reads == [source]                                  # unchanged and empty: not read again
+    source.write_text("Anna\n", encoding="utf-8")             # a name added: the file changed
+    assert sanitiser.clean("ask Anna about it").text == "ask someone about it"
+    assert reads == [source, source]
+    given = web_privacy.Sanitiser(names=["Anna"])             # no files at all: the names given still count
+    assert given.clean("ask Anna").text == "ask someone"
