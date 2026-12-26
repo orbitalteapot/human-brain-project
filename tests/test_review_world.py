@@ -362,3 +362,29 @@ def test_a_body_asked_for_at_a_join_is_read_only_from_a_body_file(tmp_path):
     with pytest.raises(ValueError):
         load_body(str(huge))
     assert load_body("optimus_like").name == "optimus_like"
+
+
+# ------------------------------------------------------------------ the remote
+def test_the_remote_takes_no_moment_or_volume_that_is_not_a_number(tmp_path):
+    """Any visitor holds the remote (``{"type": "screen", "op": "seek", "seconds": NaN}``):
+    the film's place and the volume became NaN, every visitor's tick then carried NaN, which
+    a browser cannot parse (every owner's page stopped), and the snapshots, which refuse NaN,
+    failed every tick after."""
+    import json
+
+    from synthetic_library import write_library
+
+    from world.library import Library
+
+    world = World(seed=0, start="12:00", people=False, library=Library(write_library(tmp_path / "lib")))
+    app = _app(world, speed=0.001, allow_guests=True)
+    with TestClient(app) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "join", "name": "x", "kind": "visitor"})
+        assert ws.receive_json()["type"] == "joined"
+        ws.send_json({"type": "screen", "op": "play"})
+        assert ws.receive_json()["ok"]
+        for asked in ({"op": "seek", "seconds": float("nan")}, {"op": "skip", "seconds": float("inf")},
+                      {"op": "volume", "volume": float("nan")}):
+            ws.send_json({"type": "screen", **asked})
+            assert not ws.receive_json()["ok"], asked
+        json.dumps(world.snapshot(), allow_nan=False)
