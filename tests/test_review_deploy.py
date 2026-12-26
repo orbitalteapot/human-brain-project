@@ -436,3 +436,74 @@ def test_the_nightly_backup_holds_every_volume_of_the_life_that_a_backup_keeps(t
 
     assert set(hbp.BACKUP_VOLUMES["spark"]) <= sources, sorted(set(hbp.BACKUP_VOLUMES["spark"]) - sources)
     assert set(MV.VOLUMES["brain"]) <= sources
+
+
+# ------------------------------------------------------------------ the advisor: llama.cpp's own flags
+#: The options each llama.cpp tool ./hbp runs takes, as llama.cpp's own source has them at the pinned
+#: release b13719 (git tag b13719: common/arg.cpp, tools/llama-bench/llama-bench.cpp,
+#: convert_hf_to_gguf.py, .devops/tools.sh, .devops/cpu.Dockerfile), read for this review.
+LLAMA_B13719 = {
+    # common/arg.cpp, LLAMA_EXAMPLE_SERVER: -a/--alias, --host, --port, -t/--threads, -c/--ctx-size,
+    # -np/--parallel, -rea/--reasoning [on|off|auto], --no-ui/--no-webui; the server image's entrypoint
+    # /app/llama-server, its healthcheck curl.
+    "server": {"--alias", "--host", "--port", "--threads", "--ctx-size", "--parallel", "--reasoning", "--no-webui"},
+    # convert_hf_to_gguf.py: --outtype {f32,f16,bf16,q8_0,tq1_0,tq2_0,auto}, --outfile, --no-nextn/--no-mtp
+    # (Qwen3_5MoeTextModel inherits Qwen3NextModel's supports_mtp_export = True).
+    "convert": {"--outtype", "--no-mtp", "--outfile"},
+    "quantize": set(),                         # llama-quantize IN OUT TYPE NTHREADS: positional only
+    # llama-completion (tools.sh --run-legacy): -m, -p, -n, -no-cnv, --temp, -t.
+    "run-legacy": {"-m", "-p", "-n", "-no-cnv", "--temp", "-t"},
+    # llama-bench: -m, -p/--n-prompt, -n/--n-gen, -t/--threads, -r/--repetitions, -o/--output.
+    "bench": {"-m", "-p", "-n", "-t", "-r", "-o"},
+}
+#: tools.sh's first argument at b13719 (the full image's entrypoint), each to its tool.
+LLAMA_TOOLS = {"--convert": "convert", "--quantize": "quantize", "--run-legacy": "run-legacy", "--bench": "bench"}
+
+
+def test_every_llama_cpp_flag_hbp_uses_is_one_the_pinned_release_has(tmp_path, monkeypatch):
+    """Review item: ``--no-mtp`` (the converter) and ``--reasoning off`` (the server) could not be checked
+    offline. They were checked against llama.cpp's own source at b13719, with every other option ./hbp
+    gives its tools there (``LLAMA_B13719``): all are real, ``--reasoning`` takes on, off or auto, and
+    ``--outtype`` takes bf16. This pins them: a flag that release does not have fails here, not on the
+    owner's PC after an hour of download."""
+    pytest.importorskip("yaml")
+    import test_wiring
+    from types import SimpleNamespace
+
+    from brain import machines
+
+    cfg = _set_up_the_pc(tmp_path, monkeypatch)
+    images = machines.ADVISOR_RUNTIME["images"]
+    assert machines.ADVISOR_RUNTIME["release"] == "b13719" and all("b13719@sha256:" in i for i in images.values())
+
+    def options(words):
+        return {w for w in words if w.startswith("-") and not w.lstrip("-").replace(".", "").isdigit()}
+
+    service = test_wiring.render(cfg, tmp_path / "hbp")["services"]["advisor"]
+    assert "/app/llama-server" in " ".join(service["entrypoint"])
+    assert options(service["command"]) <= LLAMA_B13719["server"], options(service["command"]) - LLAMA_B13719["server"]
+    assert service["command"][service["command"].index("--reasoning") + 1] in ("on", "off", "auto")
+    _, ran = _run(tmp_path, monkeypatch, "fetch")
+
+    class Bench(hbp.Docker):
+        def run(self, command, check=True, input=None, capture=False, cwd=None):
+            self.ran.append(list(command))
+            return SimpleNamespace(returncode=0, stderr="", stdout="{\"verified\": true}")
+
+    bench = Bench()
+    hbp.measure_advisor(cfg, bench, {"machine": "owner", "threads": 6})
+    used = 0
+    for command in ran + bench.ran:
+        image = next((i for i in images.values() if i in command), None)
+        if image is None or command[:2] == ["docker", "pull"]:
+            continue
+        tail = command[command.index(image) + 1:]
+        tool = LLAMA_TOOLS[tail[0]]
+        assert options(tail[1:]) <= LLAMA_B13719[tool], (tool, options(tail[1:]) - LLAMA_B13719[tool])
+        if tool == "convert":
+            assert tail[tail.index("--outtype") + 1] in ("f32", "f16", "bf16", "q8_0", "tq1_0", "tq2_0", "auto")
+        used += 1
+    assert used == 4                                    # convert, quantize, the sample, the bench
+    overlay = hbp.placement_module().cards_overlay(
+        {"roles": {"advisor": {"machine": "owner", "card": "1"}}}, {"owner"}, "pascal")
+    assert set(overlay["services"]["advisor"]["environment"]) <= {"LLAMA_ARG_N_GPU_LAYERS", "LLAMA_ARG_CPU_MOE"}
