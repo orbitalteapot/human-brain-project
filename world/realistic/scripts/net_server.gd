@@ -212,8 +212,7 @@ func start(the_world, options: Dictionary) -> bool:
 		"" if join.problem == "" else ", " + join.problem,
 		"may join as 'guest N'" if join.allow_guests else "are not let in (--allow-guests)"])
 	if not gate.start():
-		push_error("cannot open the door's loopback")
-		return false
+		return false                         # why is said (net_gate.gd)
 	asr_url = str(options.get("asr", "")).trim_suffix("/")
 	if asr_url != "" and not (asr_url.begins_with("http") and Minds.home_network(asr_url)):
 		print("No ASR: %s is not on the home network (the world never reaches the internet); visitors' voices are heard as sound only" % asr_url)

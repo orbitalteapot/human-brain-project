@@ -10,10 +10,13 @@
 #            where her hand is), how her neck is turned (and how her gaze says it should
 #            be), and how far she walked; once for a tick in _process, once in
 #            _physics_process
+#   peers NOT_HOME OWN ADDRESS...   (headless will do) minds.gd home_peer for each address,
+#            with HBP_NOT_HOME and HBP_HOME_NETS as given ("-" for none), and home_address
 extends SceneTree
 
 const WorldScript = preload("res://scripts/world.gd")
 const C = preload("res://scripts/consts.gd")
+const Minds = preload("res://scripts/minds.gd")
 
 
 ## The network server's place in the tree: after the world, stepping it when told to, in
@@ -53,6 +56,8 @@ func _main() -> void:
 	match argv[0]:
 		"drawn":
 			out = await _drawn()
+		"peers":
+			out = _peers(argv.slice(1))
 		_:
 			out = {"error": "no mode %s" % argv[0]}
 	print("CHECKS " + JSON.stringify(out))
@@ -117,3 +122,18 @@ func _drawn() -> Dictionary:
 		out[when] = at_draw.duplicate()
 		look = -look
 	return out
+
+
+## minds.gd's verdicts on peers: {"peer": {address: home_peer}, "home": {address:
+## home_address}}, with the ranges given (or "unreadable" when they cannot be read).
+func _peers(args: PackedStringArray) -> Dictionary:
+	var not_home = Minds.ranges_of("" if args[0] == "-" else args[0])
+	var own = Minds.ranges_of("" if args[1] == "-" else args[1])
+	if not_home == null or own == null:
+		return {"unreadable": true}
+	var peer := {}
+	var home := {}
+	for address in args.slice(2):
+		peer[address] = Minds.home_peer(address, not_home, own)
+		home[address] = Minds.home_address(address)
+	return {"peer": peer, "home": home}

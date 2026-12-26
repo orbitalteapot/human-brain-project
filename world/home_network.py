@@ -94,34 +94,57 @@ home_address = private_address
 #: Ranges that are never home for a server's clients, whatever ``HOME_RANGES`` says:
 #: Docker's own networks in containers (./hbp writes them).
 NOT_HOME_ENV = "HBP_NOT_HOME"
+#: The networks whose members are a server's own clients though ``HBP_NOT_HOME`` lists them
+#: (the world's: the people's network and, on one machine, the life's; compose sets it), all
+#: but each one's gateway, its first address: Docker's NAT and proxy give that address to
+#: whatever comes from elsewhere on the machine (the web relay, which reaches the internet).
+HOME_NETS_ENV = "HBP_HOME_NETS"
 #: The one address a server takes a client's own address from (``X-Forwarded-For``).
 TRUSTED_PROXY_ENV = "HBP_TRUSTED_PROXY"
 
 
-def not_home_ranges(text: Optional[str] = None) -> Tuple[ipaddress._BaseNetwork, ...]:
-    """The ranges in ``HBP_NOT_HOME`` (or ``text``): comma- or space-separated CIDRs. A
-    range that cannot be read is an error, never a silently wider home."""
-    value = os.environ.get(NOT_HOME_ENV, "") if text is None else text
+def _ranges(name: str, text: Optional[str]) -> Tuple[ipaddress._BaseNetwork, ...]:
+    """The ranges in the environment variable ``name`` (or ``text``): comma- or
+    space-separated CIDRs. A range that cannot be read is an error, never a silently wider
+    home."""
+    value = os.environ.get(name, "") if text is None else text
     out = []
     for word in value.replace(",", " ").split():
         try:
             out.append(ipaddress.ip_network(word, strict=False))
         except ValueError:
-            raise ValueError(f"{NOT_HOME_ENV}: {word!r} is not an address range") from None
+            raise ValueError(f"{name}: {word!r} is not an address range") from None
     return tuple(out)
 
 
-def home_peer(host: Optional[str], not_home: Optional[Tuple[ipaddress._BaseNetwork, ...]] = None) -> bool:
+def not_home_ranges(text: Optional[str] = None) -> Tuple[ipaddress._BaseNetwork, ...]:
+    """The ranges in ``HBP_NOT_HOME`` (or ``text``): comma- or space-separated CIDRs. A
+    range that cannot be read is an error, never a silently wider home."""
+    return _ranges(NOT_HOME_ENV, text)
+
+
+def own_ranges(text: Optional[str] = None) -> Tuple[ipaddress._BaseNetwork, ...]:
+    """The ranges in ``HBP_HOME_NETS`` (or ``text``), read as ``not_home_ranges`` reads
+    ``HBP_NOT_HOME``."""
+    return _ranges(HOME_NETS_ENV, text)
+
+
+def home_peer(host: Optional[str], not_home: Optional[Tuple[ipaddress._BaseNetwork, ...]] = None,
+              own: Optional[Tuple[ipaddress._BaseNetwork, ...]] = None) -> bool:
     """Whether a server's client at ``host`` is on the home network: a home address
-    (``private_address``) outside Docker's own networks (``HBP_NOT_HOME``)."""
+    (``private_address``) outside Docker's own networks (``HBP_NOT_HOME``), unless it is a
+    member of one of the server's own clients' networks (``HBP_HOME_NETS``: any of its
+    addresses but its gateway, the first). The realistic world's minds.gd home_peer is the
+    same."""
     if not private_address(host):
         return False
-    ranges = not_home_ranges() if not_home is None else not_home
-    if not ranges:
-        return True
     address = ipaddress.ip_address((host or "").strip("[]").split("%")[0])
     if getattr(address, "ipv4_mapped", None):
         address = address.ipv4_mapped
+    for network in own_ranges() if own is None else own:
+        if network.version == address.version and address in network and address != network.network_address + 1:
+            return True
+    ranges = not_home_ranges() if not_home is None else not_home
     return not any(address in network for network in ranges if network.version == address.version)
 
 

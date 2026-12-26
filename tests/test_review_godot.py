@@ -396,3 +396,91 @@ def test_handshakes_at_once_get_no_more_sessions_than_the_cap():
         out = world.output()
         world.close()
     assert "SCRIPT ERROR" not in out, out[-3000:]
+
+
+ROOT = Path(__file__).resolve().parents[1]
+#: Docker's ranges as ./hbp writes HBP_NOT_HOME, and the world's own clients' networks as
+#: compose gives the world (deploy/compose.yaml): the people's and the life's.
+DOCKER = "10.231.1.0/24,10.231.4.0/24,10.231.5.0/24,172.17.0.0/16"
+OWN = "10.231.5.0/24,10.231.1.0/24"
+PEERS = ["10.231.5.7", "10.231.5.1", "10.231.1.10", "10.231.1.1", "10.231.4.9", "172.17.0.3", "::ffff:10.231.5.8",
+         "::ffff:172.17.0.2", "192.168.1.20", "10.0.0.5", "127.0.0.1", "fe80::1%eth0", "8.8.8.8", "203.0.113.4"]
+
+
+@needs_godot
+def test_the_godot_door_leaves_dockers_networks_out_as_the_python_servers_do():
+    """minds.gd home_peer (the door's test) and world/home_network.py home_peer agree: in
+    Docker's ranges (HBP_NOT_HOME) a peer is not home, the web relay's network among them,
+    but a member of the world's own clients' networks (HBP_HOME_NETS: the people's, the
+    life's) is, all but each network's gateway (Docker's NAT for whatever comes from
+    elsewhere on the machine). The door took every private address, Docker's too."""
+    from world.home_network import home_peer, not_home_ranges, own_ranges
+
+    done = subprocess.run([GODOT, "--headless", "--path", str(PROJECT), "--script", str(CHECKS), "--", "peers",
+                           DOCKER, OWN, *PEERS], capture_output=True, text=True, timeout=120)
+    line = next((x for x in done.stdout.splitlines() if x.startswith("CHECKS ")), None)
+    assert line is not None, done.stdout[-3000:] + done.stderr[-3000:]
+    godot = json.loads(line[len("CHECKS "):])["peer"]
+    python = {p: home_peer(p, not_home_ranges(DOCKER), own_ranges(OWN)) for p in PEERS}
+    assert godot == python
+    assert python["10.231.5.7"] and python["10.231.1.10"] and python["::ffff:10.231.5.8"] and python["192.168.1.20"]
+    assert not any(python[p] for p in ("10.231.5.1", "10.231.1.1", "10.231.4.9", "172.17.0.3", "8.8.8.8"))
+
+
+@needs_godot
+def test_the_godot_world_refuses_a_peer_in_dockers_ranges_and_takes_its_own_clients(monkeypatch):
+    """End to end, on loopback standing in for Docker's networks: with HBP_NOT_HOME over
+    127.0.0.0/8 and the world's own clients' network 127.0.0.0/24, a peer from 127.0.0.2 (a
+    member: the people's runner) gets in; 127.0.0.1 (the network's gateway) and 127.0.1.5
+    (another of Docker's networks: the web relay) are closed at the door. A range that
+    cannot be read stops the world."""
+    monkeypatch.setenv("HBP_NOT_HOME", "127.0.0.0/8")
+    monkeypatch.setenv("HBP_HOME_NETS", "127.0.0.0/24")
+    world = GodotWorld(extra=["--no-people"])
+    try:
+        said = {}
+        for source in ("127.0.0.2", "127.0.0.1", "127.0.1.5"):
+            raw = socket.create_connection(("127.0.0.1", world.port), timeout=10, source_address=(source, 0))
+            key = base64.b64encode(os.urandom(16)).decode()
+            raw.sendall((f"GET /ws HTTP/1.1\r\nHost: 127.0.0.1:{world.port}\r\nUpgrade: websocket\r\n"
+                         f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+            try:
+                said[source] = raw.recv(4096).split(b"\r\n")[0]
+            except ConnectionResetError:
+                said[source] = b""
+            raw.close()
+        assert said["127.0.0.2"].endswith(b"101 Switching Protocols"), said
+        assert said["127.0.0.1"] == b"" and said["127.0.1.5"] == b"", said
+    finally:
+        out = world.output()
+        world.close()
+    assert "SCRIPT ERROR" not in out, out[-3000:]
+    monkeypatch.setenv("HBP_NOT_HOME", "127.0.0.0/8,not-a-range")
+    with pytest.raises(RuntimeError) as stopped:
+        GodotWorld(extra=["--no-people"])
+    assert "not an address range" in str(stopped.value)
+
+
+def test_the_reference_world_and_compose_leave_dockers_networks_out(monkeypatch):
+    """The reference world (which the world container runs as reference-world) refuses a
+    peer in Docker's ranges as the Godot world's door does, and compose gives the world
+    container HBP_NOT_HOME and its own clients' networks (the Python pages get the first)."""
+    import yaml
+    from fastapi.testclient import TestClient
+
+    from world.server import create_app
+    from world.world import World
+
+    monkeypatch.setenv("HBP_NOT_HOME", DOCKER)
+    monkeypatch.setenv("HBP_HOME_NETS", OWN)
+    app = create_app(World(seed=0, start="12:00", people=False), admin_token="a" * 40)
+    assert TestClient(app, client=("10.231.5.7", 4000)).get("/").status_code != 403
+    for relay in ("10.231.4.9", "10.231.5.1"):
+        assert TestClient(app, client=(relay, 4000)).get("/").status_code == 403, relay
+    monkeypatch.setenv("HBP_HOME_NETS", "bad")
+    with pytest.raises(ValueError):
+        create_app(World(seed=0, start="12:00", people=False), admin_token="a" * 40)
+    compose = yaml.safe_load((ROOT / "deploy" / "compose.yaml").read_text())
+    world_env = compose["services"]["world"]["environment"]
+    assert world_env["HBP_NOT_HOME"] == "${HBP_NOT_HOME:-}"
+    assert "${HBP_NET_WORLD" in world_env["HBP_HOME_NETS"] and "${HBP_NET_LIFE" in world_env["HBP_HOME_NETS"]

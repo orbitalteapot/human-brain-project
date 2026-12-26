@@ -129,7 +129,7 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from .api import TICK_SECONDS, VERBS, Action
-from .home_network import private_address, same_origin, trusted_host
+from .home_network import home_peer, not_home_ranges, own_ranges, same_origin, trusted_host
 from .join_tokens import (MAX_FAILURES, MAX_SESSIONS, TRUSTED_BUDGET, VISITOR_BUDGET, Budget, JoinRules,
                           VISITORS_FILE, refusal as join_refusal, refused_for_token, token_refusal)
 from .world import World
@@ -142,10 +142,11 @@ VISITOR_SAYS = 16
 
 
 def refusal(client: Optional[str], headers) -> Optional[str]:
-    """Why a request or a socket is refused, or None: a client off the home network, a
-    ``Host`` that is an internet name (DNS rebinding), or a browser page from another
-    origin. Starlette's in-process test client calls itself ``testclient``."""
-    if client != "testclient" and not private_address(client):
+    """Why a request or a socket is refused, or None: a client off the home network (in
+    containers Docker's own networks are not home, but for the world's own clients':
+    ``home_peer``), a ``Host`` that is an internet name (DNS rebinding), or a browser page
+    from another origin. Starlette's in-process test client calls itself ``testclient``."""
+    if client != "testclient" and not home_peer(client):
         return "the world is for the home network only"
     host = headers.get("host")
     if not trusted_host(host):
@@ -342,6 +343,8 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
     nobody but the owner); ``allow_guests``: unknown visitors join as "guest N";
     ``lockstep_patience``: how long lockstep waits for a being that does not act while the
     others have (0: forever)."""
+    not_home_ranges()
+    own_ranges()                       # a range that cannot be read stops the world: never a wider home
     world = world or World(clock="real")
     hub = Hub(world, pace, speed, lockstep_patience)
 

@@ -130,6 +130,138 @@ static func home_address(address: String) -> bool:
 		or (a == 169 and b == 254) or (a == 100 and b >= 64 and b <= 127)
 
 
+## An IP address as its bytes, as world/home_network.py's ipaddress reads it: 4 for IPv4, 16
+## for IPv6, an IPv4-mapped IPv6 address (::ffff:a.b.c.d) as its IPv4 address's 4; brackets
+## and a zone ("%eth0") dropped. Empty for anything that is not an address.
+static func address_bytes(text: String) -> PackedByteArray:
+	var t := text.strip_edges().trim_prefix("[").trim_suffix("]").get_slice("%", 0).to_lower()
+	var out := PackedByteArray()
+	if not t.is_valid_ip_address():
+		return out
+	if not t.contains(":"):
+		for part in t.split("."):
+			out.append(int(part))
+		return out
+	var groups: Array = []
+	var halves := t.split("::")
+	if halves.size() > 2:
+		return PackedByteArray()
+	var sides: Array = []
+	for half in halves:
+		var words: Array = []
+		for word in half.split(":", false):
+			if word.contains("."):                 # an IPv4 address at the end: two groups
+				var four := address_bytes(word)
+				if four.size() != 4:
+					return PackedByteArray()
+				words.append("%x" % (four[0] * 256 + four[1]))
+				words.append("%x" % (four[2] * 256 + four[3]))
+			else:
+				words.append(word)
+		sides.append(words)
+	groups.append_array(sides[0])
+	if sides.size() == 2:
+		for i in range(8 - sides[0].size() - sides[1].size()):
+			groups.append("0")
+		groups.append_array(sides[1])
+	if groups.size() != 8:
+		return PackedByteArray()
+	for g in groups:
+		var v: int = str(g).hex_to_int()
+		out.append((v >> 8) & 0xFF)
+		out.append(v & 0xFF)
+	var mapped := true
+	for i in 10:
+		mapped = mapped and out[i] == 0
+	if mapped and out[10] == 0xFF and out[11] == 0xFF:
+		return out.slice(12)
+	return out
+
+
+## An address range ("10.231.5.0/24", "fd00::/8"; a bare address is the one address) as
+## [its bytes, its prefix length]; [] when it is not one. Host bits may be set (Python's
+## ip_network(strict=False)).
+static func parse_range(text: String) -> Array:
+	var t := text.strip_edges()
+	var bytes := address_bytes(t.get_slice("/", 0))
+	if bytes.is_empty() or t.count("/") > 1:
+		return []
+	var bits := bytes.size() * 8
+	if t.contains("/"):
+		var length := t.get_slice("/", 1)
+		if not length.is_valid_int() or int(length) < 0 or int(length) > bits:
+			return []
+		bits = int(length)
+	return [bytes, bits]
+
+
+## Whether an address's bytes lie in a range (``parse_range``); an IPv4 address is never in
+## an IPv6 range, nor the other way round.
+static func in_range(address: PackedByteArray, range_: Array) -> bool:
+	var net: PackedByteArray = range_[0]
+	var bits: int = range_[1]
+	if address.size() != net.size():
+		return false
+	for i in address.size():
+		var take := clampi(bits - i * 8, 0, 8)
+		if take == 0:
+			break
+		var mask := (0xFF << (8 - take)) & 0xFF
+		if (address[i] & mask) != (net[i] & mask):
+			return false
+	return true
+
+
+## The ranges in an environment variable's value (comma- or space-separated, as
+## world/home_network.py's not_home_ranges reads HBP_NOT_HOME); null when one cannot be read:
+## an error, never a silently wider home.
+static func ranges_of(value: String) -> Variant:
+	var out: Array = []
+	for word in value.replace(",", " ").split(" ", false):
+		var r := parse_range(word)
+		if r.is_empty():
+			return null
+		out.append(r)
+	return out
+
+
+## A range's first address after its network address: a Docker network's gateway, the
+## address Docker's NAT and proxy give whatever comes from elsewhere on the machine.
+static func first_host(range_: Array) -> PackedByteArray:
+	var net: PackedByteArray = (range_[0] as PackedByteArray).duplicate()
+	var bits: int = range_[1]
+	for i in net.size():
+		var keep := clampi(bits - i * 8, 0, 8)
+		net[i] = net[i] & ((0xFF << (8 - keep)) & 0xFF)
+	var i := net.size() - 1
+	while i >= 0:                              # + 1, carried
+		net[i] = (net[i] + 1) & 0xFF
+		if net[i] != 0:
+			break
+		i -= 1
+	return net
+
+
+## Whether a server's client at ``address`` is on the home network (world/home_network.py
+## home_peer): a home address outside Docker's own networks (``not_home``: HBP_NOT_HOME's
+## ranges), unless it is a member of one of the networks whose members are this server's
+## own clients (``own``: HBP_HOME_NETS; the world's are the people's network and, on one
+## machine, the life's), which is any address of it but its gateway (``first_host``). Behind
+## Docker's NAT, a container elsewhere on the machine (the web relay, which reaches the
+## internet) comes from such a private address: a gateway, or its own network's.
+static func home_peer(address: String, not_home: Array = [], own: Array = []) -> bool:
+	if not home_address(address):
+		return false
+	var bytes := address_bytes(address)
+	for r in own:
+		if in_range(bytes, r) and bytes != first_host(r):
+			return true
+	for r in not_home:
+		if in_range(bytes, r):
+			return false
+	return true
+
+
 ## Isolated: the being's world never reaches the internet. An endpoint must be a home
 ## address, or a name that resolves only to home addresses.
 static func home_network(base: String) -> bool:
