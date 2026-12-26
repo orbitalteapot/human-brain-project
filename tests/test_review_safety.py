@@ -565,3 +565,36 @@ def test_the_gates_verdict_of_a_whole_suite_cannot_be_faked_by_the_change(tmp_pa
     good = gate.propose("triple too", _patch(repo, {"brain/helpers.py": "def double(x):\n    return 2 * x\n\n\n"
                                                     "def triple(x):\n    return 3 * x\n"}))
     assert good.status == "applied", (good.detail, good.tests[-600:])
+
+
+# ------------------------------------------------------------------ the episodic archive
+def test_a_reader_of_the_episodic_store_never_deletes_and_its_writer_loses_no_episode(tmp_path):
+    """Loading a store used to remove the archive's segments past the count its file vouches for
+    (a save that never finished): a reader (a withdrawal's pass, a measurement, a second front end)
+    loading while the life was between writing its segment and its file deleted that segment, and
+    a stray segment's episodes that its ring no longer held (let go twice over between saves)
+    were lost with it. Loading touches nothing; the next save, under its lock, keeps every episode
+    once."""
+    from brain.memory.episodic import EpisodeArchive, EpisodicStore
+
+    path = tmp_path / "world.episodes"
+    store = EpisodicStore(4, capacity=2)
+    for i in range(3):
+        store.write(torch.eye(4)[i % 4], text=f"m{i}", timestamp=float(i))
+    store.save(path)                                             # m0 archived; the ring holds m1, m2
+    for i in range(3, 6):
+        store.write(torch.eye(4)[i % 4], text=f"m{i}", timestamp=float(i))   # m1, m2, m3 let go
+    stray = EpisodeArchive(EpisodicStore.archive_of(path))
+    stray.append(store._let_go)                                  # ... and the life stops here
+    assert len(stray.segments()) == 2
+
+    reader = EpisodicStore.load(path)                            # a reader, meanwhile
+    assert len(stray.segments()) == 2, "a reader deletes nothing"
+    assert [r[3]["text"] for r in reader.archive.rows()] == ["m0"], "it reads what the file vouches for"
+
+    writer = EpisodicStore.load(path)                            # the life again: m1, m2 in its ring
+    writer.write(torch.eye(4)[0], text="m6", timestamp=6.0)     # m1 let go
+    writer.save(path)
+    again = EpisodicStore.load(path)
+    texts = [r[3]["text"] for r in again.archive.rows()] + [e.text for e in again.episodes if e is not None]
+    assert sorted(texts) == ["m0", "m1", "m2", "m3", "m6"], texts   # m3 kept; none twice

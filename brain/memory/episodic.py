@@ -24,12 +24,13 @@ too (``forget``), and that is the only way an episode leaves it.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 import numpy as np
 import torch
@@ -53,27 +54,40 @@ class Episode:
 Archived = Tuple[np.ndarray, np.ndarray, bool, Dict[str, object]]
 
 
+def _key(record: Dict[str, object]) -> str:
+    """Which episode a record is, wherever it is kept (the ring, a segment): when, from where, what."""
+    return json.dumps([record.get("timestamp"), record.get("source"), record.get("text")], default=str)
+
+
 class EpisodeArchive:
     """The episodes a store's ring let go of, kept for good beside the store's file:
     ``<store>.archive/NNNNNN.npz``, one segment for each save that had some to keep, each a
     single file (written to a temporary name and renamed, so a segment is whole or absent)
     holding their vectors and visual signatures (float16), which of them have one, and their
     records as JSON. The store's file says how many segments it counted when it was written
-    (``archived_segments``): a segment past that was written by a save that never finished, and
-    its episodes are still in that file's ring, so it is removed as the store loads (``trim``)
-    rather than kept twice."""
+    (``archived_segments``, ``vouched``): a segment past that was written by a save that never
+    finished. Some of its episodes may be in that file's ring still, and some nowhere else (let go
+    twice over between saves), so it is never deleted: reading (``rows``, ``search``, ``len``) is
+    of the segments the file vouches for, and the store's next save, the one writer, under its
+    lock, takes out of it only the episodes it holds itself (``trim``) and vouches for the rest."""
 
-    def __init__(self, folder: Union[str, Path]):
+    def __init__(self, folder: Union[str, Path], vouched: Optional[int] = None):
         self.folder = Path(folder)
+        self.vouched = vouched
 
     def segments(self) -> List[Path]:
-        """The segments, oldest first."""
+        """Every segment there is, oldest first (those of a save that never finished included)."""
         if not self.folder.is_dir():
             return []
         return sorted(p for p in self.folder.glob("*.npz") if p.stem.isdigit())
 
+    def own(self) -> List[Path]:
+        """The segments the store's file vouches for (``vouched``; all of them when it says none)."""
+        found = self.segments()
+        return found if self.vouched is None else found[:max(int(self.vouched), 0)]
+
     def __len__(self) -> int:
-        return sum(len(self._records(p)) for p in self.segments())
+        return sum(len(self._records(p)) for p in self.own())
 
     @staticmethod
     def _load(path: Path) -> Dict[str, np.ndarray]:
@@ -113,23 +127,31 @@ class EpisodeArchive:
             return len(found) + 1
         return len(found)
 
-    def trim(self, count: int) -> int:
-        """Remove the segments past the first ``count`` (written by a save whose store file never
-        followed: their episodes are in its ring still), and any temporary file. Returns how many
-        segments were removed."""
-        removed = 0
+    def trim(self, count: int, held: Set[str]) -> int:
+        """The writer's alone, under its lock (``EpisodicStore.save``): out of each segment past the
+        first ``count`` (written by a save whose store file never followed), the episodes ``held``
+        names (``_key``: those its ring and what it is about to archive hold) taken out, so none is
+        kept twice; every other episode in them stays, archived; and any temporary file removed.
+        Never a segment deleted. Returns how many episodes were taken out."""
+        taken = 0
         for path in self.segments()[max(int(count), 0):]:
-            path.unlink()
-            removed += 1
+            data = self._load(path)
+            records = json.loads(bytes(data["records"]).decode("utf-8"))
+            keep = [i for i, record in enumerate(records) if _key(record) not in held]
+            if len(keep) == len(records):
+                continue
+            taken += len(records) - len(keep)
+            self._write(path, [(data["vectors"][i], data["visual"][i], bool(data["has_visual"][i]), records[i])
+                               for i in keep], widths=(data["vectors"].shape[1], data["visual"].shape[1]))
         for stale in self.folder.glob("*.tmp") if self.folder.is_dir() else ():
             stale.unlink()
-        return removed
+        return taken
 
     def rows(self) -> List[Archived]:
         """Every archived episode, oldest segment first (for tests and exports: the search reads
         one segment at a time)."""
         out: List[Archived] = []
-        for path in self.segments():
+        for path in self.own():
             data = self._load(path)
             records = json.loads(bytes(data["records"]).decode("utf-8"))
             out += [(data["vectors"][i], data["visual"][i], bool(data["has_visual"][i]), records[i])
@@ -142,7 +164,7 @@ class EpisodeArchive:
         best: List[Tuple[float, Dict[str, object]]] = []
         q = query.detach().reshape(-1).float().cpu().numpy()
         q = q / max(float(np.linalg.norm(q)), 1e-12)
-        for path in self.segments():
+        for path in self.own():
             data = self._load(path)
             keys = data["vectors"].astype(np.float32)
             if keys.shape[1] != q.shape[0]:
@@ -218,6 +240,8 @@ class EpisodicStore:
         #: let go of since it was last saved, waiting to be written there.
         self.archive: Optional[EpisodeArchive] = None
         self._let_go: List[Archived] = []
+        # The store's file as this store last read or wrote it, and its count of segments.
+        self._on_disk: Optional[Tuple[Tuple[int, int, int, int], int]] = None
 
     @property
     def allocated(self) -> int:
@@ -485,13 +509,55 @@ class EpisodicStore:
         path = Path(path)
         return path.with_name(path.name + ".archive")
 
+    def _vouched(self, path: Path, archive: EpisodeArchive) -> int:
+        """How many segments the store's file on disk at ``path`` vouches for: as this store last
+        read or wrote it, when it is that file still; else as the file says (read as data only);
+        every segment there is when there is no file, or it does not say."""
+        try:
+            info = path.stat()
+        except OSError:
+            return len(archive.segments())
+        mark = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+        if self._on_disk is not None and self._on_disk[0] == mark:
+            return int(self._on_disk[1])
+        try:
+            count = torch.load(path, map_location="cpu", weights_only=True, mmap=True).get("archived_segments")
+        except Exception:  # noqa: BLE001 — a file it cannot read vouches for every segment there is
+            count = None
+        return len(archive.segments()) if count is None else int(count)
+
+    def _mark(self, path: Path, segments: int) -> None:
+        """Note the store's file at ``path`` as this store last read or wrote it, and its count."""
+        try:
+            info = path.stat()
+        except OSError:
+            self._on_disk = None
+            return
+        self._on_disk = ((info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns), int(segments))
+
     def save(self, path: Union[str, Path]) -> None:
         """Write atomically — a crash mid-save must not destroy a lifetime of memory. The
         episodes it let go of since the last save are written to its archive first, as one
-        segment; the store's file, written after, counts the segments it vouches for."""
+        segment; the store's file, written after, counts the segments it vouches for. One save
+        at a time (a lock beside the file): the segments a save that never finished left are
+        trimmed of what this store holds (``EpisodeArchive.trim``) and vouched for from now on."""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         archive = EpisodeArchive(self.archive_of(path))
+        lock = os.open(path.with_name(path.name + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            held = {_key(asdict(e)) for e in self.episodes if e is not None} | {_key(r[3]) for r in self._let_go}
+            archive.trim(self._vouched(path, archive), held)
+            segments = self._write_file(path, archive)
+        finally:
+            os.close(lock)
+        self._let_go = []
+        self.archive = EpisodeArchive(archive.folder, vouched=segments) if segments else self.archive
+
+    def _write_file(self, path: Path, archive: EpisodeArchive) -> int:
+        """``save``'s writing, its lock held: what it let go of as a segment, then the store's file.
+        Returns how many segments that file vouches for."""
         segments = archive.append(self._let_go)
         # A slice of a tensor on the CPU is a view of the whole ring, and torch.save writes
         # a view's whole storage: without the copy, ten episodes cost the file the full
@@ -512,8 +578,8 @@ class EpisodicStore:
         temporary = path.with_suffix(path.suffix + ".tmp")
         torch.save(payload, temporary)
         temporary.replace(path)
-        self._let_go = []
-        self.archive = archive if segments else self.archive
+        self._mark(path, segments)
+        return segments
 
     @classmethod
     def load(
@@ -538,12 +604,13 @@ class EpisodicStore:
         for record in payload["episodes"]:
             store.episodes[record["index"]] = Episode(**record)
         store.count, store.pointer = payload["count"], payload["pointer"]
-        archive = EpisodeArchive(cls.archive_of(path))
+        vouched = payload.get("archived_segments")
+        archive = EpisodeArchive(cls.archive_of(path), vouched=None if vouched is None else int(vouched))
         if archive.folder.is_dir():
-            # A segment past the file's count is from a save that never wrote the file: its
-            # episodes are in this ring still.
-            archive.trim(payload.get("archived_segments", len(archive.segments())))
+            # Read only: a segment past the file's count (a save that never wrote the file) is
+            # not read, nor touched; the next save, under its lock, takes it up (``save``).
             store.archive = archive
+        store._mark(Path(path), len(archive.segments()) if vouched is None else int(vouched))
         if capacity is not None and int(capacity) > store.capacity:
             store.grow_capacity(int(capacity))
         return store
