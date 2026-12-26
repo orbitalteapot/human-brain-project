@@ -133,6 +133,18 @@ class LocalFeatures:
     def available(self, modality: str) -> bool:
         return modality in self.specs
 
+    def respecify(self, specs: Dict[str, dict], cfg=None) -> List[str]:
+        """Encode with ``specs`` from now on (its scene grid grew, or the growth was taken
+        back: ``brain/growth/ops.py``, ``sharpen``). Returns the encoders that changed."""
+        changed = [n for n in set(specs) | set(self.specs)
+                   if frozen.key(specs.get(n) or {}) != frozen.key(self.specs.get(n) or {})]
+        self.specs = dict(specs)
+        for name in changed:
+            self.encoders.pop(name, None)
+        if frozen.VISION in changed:
+            self.memo = FrameMemo(self.memo.capacity)
+        return changed
+
     def encode(self, modality: str, raw: torch.Tensor, long: bool = False,
                wait: bool = False) -> Optional[Dict[str, torch.Tensor]]:
         encoder = self.encoder(modality)
@@ -203,6 +215,13 @@ class HostFeatures:
 
     def available(self, modality: str) -> bool:
         return self.pool.serving(modality)
+
+    def respecify(self, specs: Dict[str, dict], cfg=None) -> List[str]:
+        """The hosts serve ``specs`` from now on (``FeaturePool.respecify``)."""
+        changed = self.pool.respecify(specs, cfg)
+        if frozen.VISION in changed:
+            self.memo = FrameMemo(self.memo.capacity)
+        return changed
 
     # ------------------------------------------------------------- training
     def _waiting(self, what: str):

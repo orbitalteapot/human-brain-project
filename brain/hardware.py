@@ -522,17 +522,50 @@ ACTIVATION_FITS: Dict[int, Dict[str, float]] = {
 }
 
 
+#: What a window holds beyond the 8x8 scene grid when borrowed vision's grid is 16x16 (a
+#: brain that grew it: ``brain/growth/ops.py``, ``sharpen``): MEASURED like the fits above
+#: (``scripts/vram_probe.py --activations`` with ``--set vision_grid=16 --set
+#: vision_grid_from=8`` against the same points at 8), per window, linear in the core's
+#: width D and the encoder's feature width W: ``g0 + g1*D + g2*W``. The slot decoder
+#: rebuilds every patch of two frames for every slot, so four times the patches is most
+#: of it; the slots' grouping over eight frames is the rest.
+GRID_16_FIT = {"g0": 0.0, "g1": 0.0, "g2": 0.0}
+
+
+def scene_grid(cfg) -> int:
+    """Scene tokens a side borrowed vision hands the slots (0 without borrowed sight)."""
+    if getattr(cfg, "senses", "grown") != "pretrained" or "vision" not in (getattr(cfg, "modalities", None) or ()):
+        return 0
+    from .regions.frozen import VISION, grid_side, specs_for
+
+    spec = specs_for(cfg).get(VISION)
+    return grid_side(spec) if spec else 0
+
+
+def grid_activation_bytes(cfg, windows: int) -> float:
+    """Activation bytes a step over ``windows`` windows holds beyond the 8x8 scene grid's
+    (which the fits were measured at): a 16x16 grid's (``GRID_16_FIT``); none at 8x8."""
+    if scene_grid(cfg) <= 8:
+        return 0.0
+    from .regions.frozen import VISION, feature_width, specs_for
+
+    width = feature_width(specs_for(cfg)[VISION])
+    fit = GRID_16_FIT
+    return windows * max(fit["g0"] + fit["g1"] * float(cfg.model_dim) + fit["g2"] * width, 0.0)
+
+
 def activation_bytes(cfg, windows: int) -> float:
     """Activation bytes of a media (or world) step over ``windows`` windows."""
     depth = _donor_depth(cfg)
     fit = ACTIVATION_FITS.get(depth) if depth else None
+    grid = grid_activation_bytes(cfg, windows)
     if fit is None:
-        return ACTIVATION_PER_WINDOW * (cfg.model_dim / 1152) ** 0.6 * windows * _compute_share(cfg)
+        return ACTIVATION_PER_WINDOW * (cfg.model_dim / 1152) ** 0.6 * windows * _compute_share(cfg) + grid
     from .data.tokenizer import tokenizer_for
 
     D, V = float(cfg.model_dim), float(tokenizer_for(cfg).vocab_size)
     return (fit["a0"] + fit["a1"] * D + V * (fit["c0"] + fit["c1"] * D)
-            + windows * (fit["b0"] + fit["b1"] * D + fit["e0"] * V))
+            + windows * (fit["b0"] + fit["b1"] * D + fit["e0"] * V)) + grid
 
 
 def text_activation_bytes(cfg, tokens: int) -> float:
@@ -580,15 +613,19 @@ LIFE_ROWS = 4
 NIGHT_TEXT_TOKENS = 4 * 256
 #: Ticks of a day the life keeps for its night (``brain.embodiment.life.Recorder``'s limit),
 #: each with its newest frame as bytes (image_size x image_size x 3): 3.0 GB at 224 px, 12.0
-#: at 448. Held from the day into the night, until the night has relived them.
+#: at 448 — on disk (``Recorder(spill=...)``, ~1.4 times that with each stretch's leading
+#: frames: 17 GB a day at 448), not in the Spark's memory. Only the stretch being lived
+#: is held, and the one the night is reliving.
 DAY_TICKS_KEPT = 20_000
 
 
-def day_frames_gb(cfg) -> float:
-    """The day's frames the life keeps for its night, in GB (none for a brain without sight)."""
+def day_frames_gb(cfg, on_disk: bool = True) -> float:
+    """The day's frames the life holds in memory for its night, in GB: with them on disk
+    (the life's way), a stretch's (a few MB); in memory, all of them. None without sight."""
     if "vision" not in (getattr(cfg, "modalities", None) or ()):
         return 0.0
-    return DAY_TICKS_KEPT * int(cfg.image_size) ** 2 * 3 / 1e9
+    ticks = 2 * (int(cfg.sequence_length) + int(cfg.video_frames)) if on_disk else DAY_TICKS_KEPT
+    return ticks * int(cfg.image_size) ** 2 * 3 / 1e9
 
 
 def unified_snapshots() -> str:

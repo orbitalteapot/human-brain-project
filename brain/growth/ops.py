@@ -24,6 +24,18 @@ its parameters.
 episode stays and is found as before; memory is still taken as the store fills, but the
 budget counts the whole capacity.
 
+**Sharper** (``sharpen``): borrowed vision's scene grid twice as fine (8x8 to 16x16
+tokens a frame: at 448 px DINOv2's 32x32 patches pooled 2x2 rather than 4x4). Each fine
+token begins as its parent — the children's features pooled back to the coarse grid, the
+parent's position — and a gate a channel wide, zero at birth, opens them to their own
+(``brain/regions/borrowed.py``: ``grow_grid``): the slots, and everything the core takes
+from them, are what they were (to float rounding; the hosts' features differ from the
+coarse grid's by their own fp16 rounding). The feature hosts are asked for the finer grid
+from then on. It costs one gate's parameters and, every step, the slots' grouping and the
+decoder over four times the tokens (``brain.hardware.grid_activation_bytes``) and four
+times vision's features in flight. Never chosen by the night's tuner: the owner asks for
+it (``./hbp grow --sight``), and a night applies it when the budget measured then allows.
+
 **Every kind refuses past the budget** (``budget.py``), measured inside the operation
 on the trainer's own device — a budget a caller passes can only make it stricter — and
 records itself on the trainer, so that the night (``brain/agency/night.py``) can check
@@ -65,7 +77,9 @@ import torch.nn as nn
 from .budget import Budget, measure
 
 #: The kinds, by the names the night's plans use.
-KINDS = ("deepen", "widen", "memory")
+KINDS = ("deepen", "widen", "memory", "sharpen")
+#: The finest scene grid borrowed vision grows to (DINOv2's 32x32 patches at 448 px, 2x2).
+MAX_GRID = 16
 #: The most a workspace layer's feed-forward may be widened to, as a multiple of the
 #: block's default width (the deepening counterpart is the tuner's ``max_layers``).
 MAX_WIDTH_RATIO = 4.0
@@ -638,6 +652,139 @@ def memory_full(trainer, stores: Sequence = ()) -> bool:
     return any(len(s) >= MEMORY_FULL * s.capacity for s in held)
 
 
+# ------------------------------------------------------------------ sharper
+def _vision_spec(cfg):
+    from ..regions import frozen
+
+    return frozen.specs_for(cfg).get(frozen.VISION)
+
+
+def sight_cost(cfg, windows: int) -> Dict[str, float]:
+    """What a scene grid twice as fine costs a trainer stepping ``windows`` windows: its
+    gate's ``parameters``, the step's ``activation`` bytes beyond the coarse grid's
+    (``brain.hardware.grid_activation_bytes``) and the ``resident`` bytes of vision's
+    features in flight (the trainer's prefetch: ``feature_depth`` + 1 batches)."""
+    from ..hardware import grid_activation_bytes
+    from ..regions import frozen
+
+    grid = int(getattr(cfg, "vision_grid", 8))
+    finer = dataclasses.replace(cfg, vision_grid=2 * grid, vision_grid_from=grid, vision_pool=0)
+    before, after = _vision_spec(cfg), _vision_spec(finer)
+    if before is None or after is None:
+        return {"parameters": 0, "activation": 0.0, "resident": 0.0}
+    flight = (frozen.feature_bytes(after, cfg) - frozen.feature_bytes(before, cfg)) * windows * 5
+    return {"parameters": int(cfg.model_dim),
+            "activation": grid_activation_bytes(finer, windows) - grid_activation_bytes(cfg, windows),
+            "resident": float(flight)}
+
+
+def can_sharpen(cfg) -> Optional[str]:
+    """Why its sight cannot grow finer, or None."""
+    from ..regions import frozen
+
+    if getattr(cfg, "senses", "grown") != "pretrained" or "vision" not in cfg.modalities:
+        return "its sight is not borrowed (a grown eye's patches are its own size)"
+    if int(getattr(cfg, "vision_grid_from", 0) or 0):
+        return f"its scene grid grew once already ({cfg.vision_grid}x{cfg.vision_grid})"
+    if int(getattr(cfg, "vision_pool", 0) or 0):
+        return "its config fixes the vision pool (vision_pool): the grid does not follow the image"
+    grid = int(cfg.vision_grid)
+    if 2 * grid > MAX_GRID:
+        return f"its scene grid is {grid}x{grid}; {MAX_GRID}x{MAX_GRID} is the finest it grows to"
+    spec = _vision_spec(dataclasses.replace(cfg, vision_grid=2 * grid, vision_grid_from=grid))
+    if spec is None or frozen.grid_side(spec) != 2 * grid:
+        return (f"at {cfg.image_size} px its encoder's patches do not make a {2 * grid}x{2 * grid} "
+                f"grid")
+    return None
+
+
+def _sources(trainer) -> List[object]:
+    found = []
+    for source in (getattr(trainer, "sense_features", None),
+                   getattr(trainer.model, "feature_source", None)):
+        if source is not None and hasattr(source, "respecify") and all(source is not s for s in found):
+            found.append(source)
+    return found
+
+
+def _cortices(trainer) -> List[nn.Module]:
+    out = [trainer.model.visual_cortex]
+    target = getattr(trainer, "target", None)
+    if target is not None and "visual_cortex" in target:
+        out.append(target["visual_cortex"])
+    return out
+
+
+def sharpen(trainer, budget: Optional[Budget] = None) -> Growth:
+    """Borrowed vision's scene grid twice as fine (``brain/regions/borrowed.py``:
+    ``grow_grid``) — model, slow target, optimizer, the config and the feature hosts."""
+    from ..optim import attach_parameters, detach_parameters
+    from ..regions import frozen
+    from .budget import NIGHT_BATCH
+
+    cfg = trainer.cfg
+    cortex = getattr(trainer.model, "visual_cortex", None)
+    why = can_sharpen(cfg) or (None if getattr(cortex, "borrowed", False) and hasattr(cortex, "grow_grid")
+                               else "its visual cortex cannot grow a grid")
+    if why:
+        raise Refused(why)
+    grid = int(cfg.vision_grid)
+    cost = sight_cost(cfg, NIGHT_BATCH * int(cfg.sequence_length))
+    # The gate's parameters, the activations and the features in flight are all on the
+    # machine vision trains on (the Spark, never a core shard): counted as staying there.
+    check(trainer, cost["parameters"], 0.0, cost["activation"] + cost["resident"], budget=budget,
+          what=f"a {2 * grid}x{2 * grid} scene grid")
+    before_spec = _vision_spec(cfg)
+    cfg.vision_grid, cfg.vision_grid_from = 2 * grid, grid
+    after_spec = _vision_spec(cfg)
+    gates = []
+    for index, module in enumerate(_cortices(trainer)):
+        module.set_grid(2 * grid, grid)
+        gate = module.grow_grid(grid)
+        module.spec = dict(after_spec)
+        if index:
+            gate.requires_grad_(False)                  # the slow copy's, moved by the EMA
+        gates.append(gate)
+    attach_parameters(trainer, gates[:1])
+    held = getattr(trainer, "_sense_digests", None)
+    if isinstance(held, dict):
+        held.pop(frozen.VISION, None)        # the coarse grid's fingerprint is another function's
+    for source in _sources(trainer):
+        source.respecify(frozen.specs_for(cfg), cfg)
+
+    def undo() -> None:
+        cfg.vision_grid, cfg.vision_grid_from = grid, 0
+        for module in _cortices(trainer):
+            module.set_grid(grid, 0)
+            module.spec = dict(before_spec)
+        detach_parameters(trainer, gates[:1])
+        if isinstance(held, dict):
+            held.pop(frozen.VISION, None)
+        for source in _sources(trainer):
+            source.respecify(frozen.specs_for(cfg), cfg)
+
+    @contextlib.contextmanager
+    def lesion():
+        kept = [gate.detach().clone() for gate in gates]
+        with torch.no_grad():
+            for gate in gates:
+                gate.zero_()
+        try:
+            yield
+        finally:
+            with torch.no_grad():
+                for gate, value in zip(gates, kept):
+                    gate.copy_(value)
+
+    growth = Growth("sharpen", f"its sight grew finer: its scene grid from {grid}x{grid} to "
+                    f"{2 * grid}x{2 * grid} tokens a frame",
+                    parameters=cost["parameters"], params=gates[:1],
+                    before={"vision_grid": grid, "pool": before_spec.get("pool")},
+                    after={"vision_grid": 2 * grid, "pool": after_spec.get("pool")},
+                    undo=undo, lesion=lesion)
+    return _remember(trainer, growth)
+
+
 # ------------------------------------------------------------------ any
 def grow(trainer, kind: str, budget: Optional[Budget] = None, stores: Sequence = (),
          seed: int = 0, fold: bool = True) -> Growth:
@@ -649,6 +796,8 @@ def grow(trainer, kind: str, budget: Optional[Budget] = None, stores: Sequence =
         return widen(trainer, budget=budget, seed=seed, fold=fold)
     if kind == "memory":
         return grow_memory(trainer, stores, budget=budget)
+    if kind == "sharpen":
+        return sharpen(trainer, budget)
     raise Refused(f"no such growth: {kind!r}")
 
 
@@ -687,11 +836,30 @@ def recut(trainer, log: Callable[[str], None] = print) -> Optional[List[int]]:
 
 
 # ------------------------------------------------------------------ the living brain
+def follow_sight(model: nn.Module, cfg) -> List[str]:
+    """The living brain's visual cortex at ``cfg``'s scene grid (a night's ``sharpen``, or
+    its undoing): its grid and gate as the night's, so the grown weights load into it."""
+    cortex = getattr(model, "visual_cortex", None)
+    if cfg is None or cortex is None or not hasattr(cortex, "grow_grid"):
+        return []
+    grown_from = int(getattr(cfg, "vision_grid_from", 0) or 0)
+    if grown_from and not cortex.coarse_side:
+        cortex.set_grid(int(cfg.vision_grid), grown_from)
+        cortex.grow_grid(grown_from)
+        cortex.spec = dict(_vision_spec(cfg) or cortex.spec)
+        return [f"scene grid {cfg.vision_grid}x{cfg.vision_grid}"]
+    if not grown_from and cortex.coarse_side:
+        cortex.set_grid(int(cfg.vision_grid), 0)
+        cortex.spec = dict(_vision_spec(cfg) or cortex.spec)
+        return [f"scene grid {cfg.vision_grid}x{cfg.vision_grid}"]
+    return []
+
+
 def follow_shape(model: nn.Module, layers: int, hidden: int, cfg=None, stores: Sequence = ()) -> List[str]:
     """``follow`` from a shape (``layers`` workspace layers of ``hidden`` feed-forward
     units), for a night whose workspace was cut across machines: its trainer never holds
     the whole stack, its checkpoint and config do."""
-    changed = []
+    changed = follow_sight(model, cfg)
     mine = workspace(model)
     if len(mine.layers) < layers:
         for _ in range(layers - len(mine.layers)):
@@ -714,8 +882,9 @@ def follow_shape(model: nn.Module, layers: int, hidden: int, cfg=None, stores: S
 def follow(model: nn.Module, grown: nn.Module, cfg=None, stores: Sequence = ()) -> List[str]:
     """Make ``model`` (the living brain) the shape of ``grown`` (the night's), so the
     grown weights load into it: layers appended as copies of its last, feed-forwards
-    widened, stores' capacity raised to ``cfg``'s. Returns what changed."""
-    changed = []
+    widened, stores' capacity raised to ``cfg``'s, its scene grid ``cfg``'s. Returns what
+    changed."""
+    changed = follow_sight(model, cfg)
     mine, theirs = workspace(model), workspace(grown)
     if len(mine.layers) < len(theirs.layers):
         for _ in range(len(theirs.layers) - len(mine.layers)):

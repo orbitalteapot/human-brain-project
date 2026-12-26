@@ -194,3 +194,33 @@ def test_a_frame_goes_to_the_encoder_once_however_many_windows_hold_it():
     rows = memo.encode(torch.stack([frames[0:8], frames[1:9]]), ask)  # two rows, all seen
     assert rows["patches"].shape[:2] == (2, 8) and asked[-1] == 1     # nothing asked again
     assert memo.encode(frames[11:12].unsqueeze(0) * 0 + 0.5, lambda part: None) is None   # no host now
+
+
+def test_the_days_frames_can_wait_for_the_night_on_disk(tmp_path):
+    """At 448 px a day's frames are 12 GB: the life keeps each closed stretch's frames in a
+    file (its leading frames with it) and the night rebuilds the very windows it would have
+    rebuilt from memory; a stretch let go takes its file with it, and so does the night."""
+    cfg = _cfg()
+
+    class Tick:
+        def __init__(self):
+            self.change, self.change_mask, self.value = [[0.0]], [0.0], 0.0
+
+    kept, spilled = Recorder(cfg, 0, "kit", limit=6), Recorder(cfg, 0, "kit", limit=6, spill=tmp_path)
+    for i in range(1, 14):
+        frame = torch.full((3, 8, 8), (i % 10) / 10.0)
+        for recorder in (kept, spilled):
+            recorder.add(Tick(), {"needs": torch.zeros(6)}, torch.zeros(4, dtype=torch.long), frame=frame)
+    assert [i for i, _, _ in kept.stretches] == [i for i, _, _ in spilled.stretches]
+    files = sorted(spilled.spill.glob("*.npy"))
+    assert len(files) == len(spilled.stretches) == 2, "one file a kept stretch; the dropped one's gone"
+    assert all(t.frame is None for _, ticks, _ in spilled.stretches for t in ticks)
+    for (index, mine, _), (_, theirs, _) in zip(kept.stretches, spilled.stretches):
+        kept._windows(index, mine)
+        spilled._windows(index, theirs)
+        for a, b in zip(mine, theirs):
+            assert torch.equal(a.video, b.video)
+    spilled.clear()
+    assert not list(spilled.spill.glob("*.npy"))
+    spilled.close()
+    assert not spilled.spill.exists()

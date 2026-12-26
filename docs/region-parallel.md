@@ -56,13 +56,29 @@ encoding the current one) and returns fp16 features. Per window:
 
 | encoder | features | bytes per window |
 |---|---|---|
-| DINOv2 ViT-B/14 at 224 px | 8 frames × (16×16 patches pooled 2×2 = 64, + CLS) × 768 | 798,720 |
+| DINOv2 ViT-B/14 at 448 px | 8 frames × (32×32 patches pooled 4×4 = 64, + CLS) × 768 | 798,720 |
 | Whisper large-v3-turbo encoder | 2 s → 100 positions (the 1,500-position table cut to the window, not 30 s of padding) pooled 4× = 25 × 1280 | 64,000 |
 
 At the `spark` batch (160 windows a step) that is **~138 MB of features into the
 coordinator per step** (128 MB of it vision), from however many hosts — ~1.2 s on 1 GbE,
-hidden by prefetch whenever the step takes longer. If the link is the limit, pool vision
-4×4 instead of 2×2 (16 tokens a frame, a quarter of the bytes) or keep fewer frames.
+hidden by prefetch whenever the step takes longer. The bytes do not depend on the size
+DINOv2 reads frames at: **the pool follows the image size to the brain's scene grid**
+(`Config.vision_grid`, 8: `frozen.vision_pool_for` = image_size / 14 / grid), so the
+presets' 448 px (32×32 patches) pooled 4×4 hands the brain the same 64 tokens a frame as
+224 px pooled 2×2. A brain that grew a 16×16 grid (`brain/growth/ops.py`, `sharpen`) gets
+257 tokens a frame, four times the bytes. If the link is the limit, keep fewer frames.
+
+**One function per encoder, size included.** A vision encoder's fingerprint is its
+weights' with the size it reads frames at and its pool (`frozen.geometry_digest`), and a
+host says how it reads them (`geometry` in its `serving` answer): a host reading 224 px
+beside one reading 448, or pooling otherwise than asked, is refused, as a host with other
+weights is. DINOv2's checkpoints have a 37×37 position table; the installed
+`transformers` (5.27.1) interpolates it to any frame's grid on every forward, with no flag,
+and `VisionEncoder` checks the tokens it gets back are the frame's grid. The host runs a
+shard's frames through DINOv2 in passes sized to the image (64 frames at 224 px, 16 at
+448: `FRAMES_PER_PASS`), so its working memory does not grow with the size; and it pools
+in steps of 2, each rounded to fp16, so a 4×4 pool is exactly the 2×2 pool of the 2×2
+pool's features (what lets a grown grid begin exactly where the coarse one was).
 
 Measured on localhost (CPU, small stand-in encoders at the real geometry: 8 frames of
 112 px resized to 224 px for 14-px patches, 2 s of 16 kHz audio; 2 rows × 3 windows a
@@ -184,10 +200,12 @@ host features and no encoder (or the encoders here with `--encode-on-coordinator
 The 16/24/32 GB presets are borrowed too, the core scaled to fit: 0.64B / 0.98B / 1.43B
 trainable (workspace 12 / 13 / 14 layers), ≤ 13 / 20 / 28 GB by the same estimate.
 
-**Corpus.** DINOv2 reads 224 px: `scripts/transcode_life.py --resolution 224` keeps a
-256-pixel short side. At a fixed CRF H.264 spends roughly pixels^0.75, so the 175,000-hour
-life is ~35 TB at 256p against ~14 TB at 128p (~200 MB an hour, audio included) — on
-every host that serves vision, since each reads its own copy.
+**Corpus.** DINOv2 reads 448 px at the presets: `scripts/transcode_life.py --resolution
+448` keeps a 512-pixel short side (`--resolution 224`, 256p, for a brain set to 224 px). At
+a fixed CRF H.264 spends roughly pixels^0.75, so the 175,000-hour life is ~94 TB at 512p
+(~540 MB an hour, audio included), ~35 TB at 256p and ~14 TB at 128p — on every host that
+serves vision, since each reads its own copy; and each host decodes four times the pixels
+it did at 224.
 
 ### Gradient paths that changed (borrowed senses only)
 
@@ -326,12 +344,16 @@ life already borrows** (DINOv2, frozen, on the GPU PC): no new model, no new dow
   nearer than the person is hidden: `world/robot/perception.py` `face_in_view`). The
   reference world now draws the household's faces as Godot does (skin and hair by the
   name, by Godot's own hash: `world/being.py` `named`), so a face is the same in both.
-* **The crop and its features.** The life memory (`LifeMemory.observe`) crops its view
-  there (grown 15% a side, square; a face under 8 pixels across is not made out) and asks
-  the brain's feature source for the crop's `vision` features — the same raw-input path a
-  frame takes, so the hosts' DINOv2 sees it (this machine only with
-  `--encode-on-coordinator`). The class token, unit length, keyed
-  `face:<fingerprint>` (the encoder's weights', as voice prints are), joins the person's
+* **The crop and its features.** The life memory (`LifeMemory.observe`) crops the eye's
+  own frame there — the view at its full resolution (448 px at the presets that borrow
+  vision), or, on a robot whose camera is sharper than the view, the camera's own square
+  (`Observation.full_view`, set by the bridge in its process, never sent) — grown 15% a
+  side, square (a face under 8 pixels across is not made out), resizes the crop to the
+  encoder's input size as the encoder itself resizes (`frozen.fit`), and asks the brain's
+  feature source for its `vision` features — the same raw-input path a frame takes, so
+  the hosts' DINOv2 sees it (this machine only with `--encode-on-coordinator`). The class
+  token, unit length, keyed `face:<fingerprint>` (the encoder's: its weights, the size it
+  reads at and its pool, as voice prints are keyed by theirs), joins the person's
   other cues; a person is looked at once every 2 s at most, and following someone by
   their body's id adds their new views as confirmed. With no host serving vision it says
   so once (`[memory] Faces: ...`) and knows people without their face.
@@ -341,7 +363,8 @@ life already borrows** (DINOv2, frozen, on the GPU PC): no new model, no new dow
 * **What it is worth** is the people memory's to judge, by its calibrated threshold, as
   for every cue: faces that look alike to the encoder soon count for little.
 
-**Measured here** (`python scripts/measure_faces.py --encoder pixels --encoder stand-in`,
+**Measured here, at 224 pixels, before the eyes were made sharper** (`python
+scripts/measure_faces.py --encoder pixels --encoder stand-in --view 224 --image-size 224`,
 seed 0: the household, the owner's avatar and three visitors, through the being's eyes at
 224 pixels, 1-2.5 m, turned up to 57 degrees, left, centre and right, two rooms' light;
 each household member met once by name with two views, then every other view by face
@@ -353,8 +376,9 @@ machine):
 | the crop's mean colours, 4x4 (the floor any encoder should beat) | 57% | 0% | 43% | 42% | 0.39 |
 | tiny random stand-in (plumbing only) | 0% | 0% | 100% | 0% | 0.43 |
 
-What that shows: at the life's 224-pixel view and 90-degree eye a face is small (about
-25 pixels across at 1 m, 10 at 2.5 m), and the room's light and what is behind the head
+What that shows: at a 224-pixel view and 90-degree eye a face is small (about 25 pixels
+across at 1 m, 10 at 2.5 m; at the presets' 448 now 49 and 20, and 12 at 4 m where 224
+gave 6, too small to look at), and the room's light and what is behind the head
 weigh as much as the face; and **Marit and Ingrid have the same face** in both worlds
 (the same skin and hair by their names: no encoder can tell them apart; the measure says
 so and does not count it against the encoder). A random encoder names no one: the memory
@@ -367,7 +391,8 @@ draws differently, it names the right person at least 90% of the time, the wrong
 most 2%, and accepts at most 2% of strangers; below that it "clearly fails", and only then
 a dedicated face model from its makers' official repository, with a licence that allows
 this use. Run it on the GPU PC, where DINOv2 is cached: `python scripts/measure_faces.py`
-(DINOv2-B; `--encoder facebook/dinov2-large` for `spark-max`'s).
+(DINOv2-B through a 448-pixel eye, the presets' now; `--encoder facebook/dinov2-large` for
+`spark-max`'s; `--view 224 --image-size 224` for the eye it had before).
 
 ## Where the brain is heavy (measured)
 

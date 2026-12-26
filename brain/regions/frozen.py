@@ -223,9 +223,16 @@ class VisionEncoder(_Frozen):
                 f"interpolate its {self.table_side}x{self.table_side} position table")
         cls = hidden[:, 0]
         patches = hidden[:, 1 + self.registers:].reshape(pixels.shape[0], side, side, -1)
-        if self.pool > 1:
-            patches = F.avg_pool2d(patches.permute(0, 3, 1, 2).float(), self.pool)
-            patches = patches.permute(0, 2, 3, 1)
+        pool = self.pool
+        while pool > 1:
+            # In steps of 2, each rounded to fp16 as it would be sent: a 4x4 pool is then
+            # exactly the 2x2 pool of the 2x2 pool's features, so a brain whose scene grid
+            # grew finer (``borrowed.py``: ``grow_grid``) pools the hosts' finer features to
+            # the very features its coarser grid had.
+            step = 2 if pool % 2 == 0 else pool
+            patches = F.avg_pool2d(patches.permute(0, 3, 1, 2).float(), step)
+            patches = patches.permute(0, 2, 3, 1).to(torch.float16)
+            pool //= step
         return (patches.reshape(pixels.shape[0], -1, patches.shape[-1]).to(torch.float16),
                 cls.to(torch.float16))
 

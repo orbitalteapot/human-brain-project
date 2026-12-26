@@ -427,12 +427,27 @@ class Recorder:
     ``limit`` ticks are kept, and when more were lived a stretch is dropped at random
     — the night relives a sample of the whole day, not only its last hour. Each stretch
     keeps its place in the day, so memory is carried between stretches that were lived
-    one after the other and starts fresh across a gap."""
+    one after the other and starts fresh across a gap.
 
-    def __init__(self, cfg, pad_id: int, name: str, limit: Optional[int] = None, seed: int = 0):
+    ``spill``: a folder the frames of each closed stretch go to (one file a stretch, its
+    leading frames with it), read back when the night relives it; the frames of the
+    stretch being lived stay in memory. At 448 px a full day's frames are 12 GB — on the
+    Spark, whose memory is its GPU's, the night's trainer needs that room, and a disk
+    has it (``day_frames_folder``). None keeps them in memory (tests, short runs)."""
+
+    def __init__(self, cfg, pad_id: int, name: str, limit: Optional[int] = None, seed: int = 0,
+                 spill: Optional[Union[str, "os.PathLike"]] = None):
         self.cfg, self.pad_id, self.name = cfg, pad_id, name
         from ..hardware import DAY_TICKS_KEPT       # what the life's memory plan counts
 
+        self.spill = None
+        if spill is not None:
+            import tempfile
+            from pathlib import Path
+
+            Path(spill).mkdir(parents=True, exist_ok=True)
+            self.spill = Path(tempfile.mkdtemp(prefix=f"{name or 'day'}-", dir=str(spill)))
+        self._spilled: Dict[int, object] = {}       # stretch index -> its frames' file
         self.length = int(cfg.sequence_length)
         self.limit = max(int(DAY_TICKS_KEPT if limit is None else limit), self.length)
         self.stretches: List[Tuple[int, List[TickRecord], float]] = []
@@ -458,11 +473,13 @@ class Recorder:
         tick.change_mask = torch.as_tensor(tick.change_mask, dtype=torch.float32)
         if len(self.open) == self.length:          # this tick is the bootstrap of the last
             self.stretches.append((self.lived, self.open, tick.value))
+            self._spill(self.lived, self.open)
             self.lived += 1
             self.open = []
             if len(self.stretches) * self.length > self.limit:
                 dropped = self.stretches.pop(self.rng.randrange(len(self.stretches)))
                 self._leads.pop(dropped[0], None)
+                self._unspill(dropped[0])
         if frame is not None:                      # >>> sight
             if not self.open:
                 self._leads[self.lived] = list(self._before)
@@ -474,10 +491,39 @@ class Recorder:
             self._before = (self._before + [frame])[-keep:] if keep else []
         self.open.append(tick)
 
+    def _spill(self, index: int, ticks: List[TickRecord]) -> None:
+        """A closed stretch's frames (its leading frames first) to a file of its own."""
+        if self.spill is None or not ticks or getattr(ticks[0], "frame", None) is None:
+            return
+        import numpy as np
+
+        frames = list(self._leads.get(index, [])) + [t.frame for t in ticks]
+        path = self.spill / f"{index}.npy"
+        np.save(path, torch.stack(frames).numpy())
+        self._spilled[index] = (path, len(frames) - len(ticks))
+        self._leads.pop(index, None)
+        for tick in ticks:
+            tick.frame = None
+            tick.spilled = True
+
+    def _unspill(self, index: int) -> None:
+        found = self._spilled.pop(index, None)
+        if found is not None:
+            try:
+                found[0].unlink()
+            except OSError:
+                pass
+
     def _windows(self, index: int, ticks: List[TickRecord]) -> None:
         """Rebuild each tick's window of frames (float, [T, 3, H, W]) from the bytes kept."""
         count = max(int(self.cfg.video_frames), 1)
-        frames = list(self._leads.get(index, [])) + [t.frame for t in ticks]
+        if index in self._spilled:
+            import numpy as np
+
+            path, _ = self._spilled[index]
+            frames = list(torch.from_numpy(np.load(path)))
+        else:
+            frames = list(self._leads.get(index, [])) + [t.frame for t in ticks]
         lead = len(frames) - len(ticks)
         for n, tick in enumerate(ticks):
             window = frames[max(0, lead + n - count + 1): lead + n + 1]
@@ -512,7 +558,8 @@ class Recorder:
         for k in range(per):
             group = [part[k] for part in parts]
             framed = [(index, ticks) for index, ticks, _ in group
-                      if ticks and getattr(ticks[0], "frame", None) is not None]
+                      if ticks and (getattr(ticks[0], "frame", None) is not None
+                                    or index in self._spilled)]
             for index, ticks in framed:                         # >>> sight
                 self._windows(index, ticks)
             yield collate([ticks for _, ticks, _ in group],
@@ -524,10 +571,36 @@ class Recorder:
                     tick.video = None
 
     def clear(self) -> None:
+        for index in list(self._spilled):
+            self._unspill(index)
         self.stretches, self.open = [], []
         self._before, self._leads = [], {}
         self.lived = 0
         self.days += 1
+
+    def close(self) -> None:
+        """Let the day's files go (the life is ending)."""
+        self.clear()
+        if self.spill is not None:
+            import shutil
+
+            shutil.rmtree(self.spill, ignore_errors=True)
+
+
+#: Where a life keeps its day's frames for the night (``Recorder(spill=...)``).
+DAY_FRAMES_DIR_ENV = "HBP_DAY_FRAMES_DIR"
+
+
+def day_frames_folder():
+    """``$HBP_DAY_FRAMES_DIR`` (empty: keep them in memory), else ``~/.cache/hbp/day-frames``
+    — the life's home, on disk in its container (never ``/tmp``, a tmpfs there)."""
+    import os
+    from pathlib import Path
+
+    chosen = os.environ.get(DAY_FRAMES_DIR_ENV)
+    if chosen is not None:
+        return Path(chosen).expanduser() if chosen.strip() else None
+    return Path.home() / ".cache" / "hbp" / "day-frames"
 
 
 Guidance = Union[float, Callable[[float], float]]

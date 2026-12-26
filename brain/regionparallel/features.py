@@ -290,6 +290,43 @@ class FeaturePool:
         """``encode(window_ids) -> features``: what a sense asks for, synchronously."""
         return self.collect(self.submit_ids(ids), timeout)
 
+    def respecify(self, specs: Dict[str, dict], cfg=None) -> List[str]:
+        """Serve ``specs`` from now on — a brain's scene grid grew, or the growth was taken
+        back (``brain/growth/ops.py``, ``sharpen``): each changed encoder is asked of every
+        host again, and its fingerprint taken afresh from the first host that serves it
+        (the weights are the same; the function is not). Shards already sent finish as they
+        were asked. Returns the encoders that changed."""
+        from dataclasses import asdict
+
+        from .encoders import key
+
+        with self._lock:
+            changed = [n for n in set(specs) | set(self.specs)
+                       if key(specs.get(n) or {}) != key(self.specs.get(n) or {})]
+            if not changed:
+                return []
+            self.specs = dict(specs)
+            if cfg is not None:
+                self.cfg = cfg
+            for name in changed:
+                self.reference.pop(name, None)
+                for refused in [k for k in self.refused if k.endswith(f"/{name}")]:
+                    del self.refused[refused]
+            workers = [w for w in self.workers.values() if not w.gone]
+            for worker in workers:
+                for name in changed:
+                    worker.encoders.pop(name, None)
+                worker.ready = bool(worker.encoders)
+        for worker in workers:
+            serve = {e: s for e, s in self.specs.items() if can_hold(worker.session.capabilities, s)[0]}
+            try:
+                worker.session.send("serve", encoders=serve, cfg=asdict(self.cfg))
+            except (OSError, ValueError):
+                self._lost(worker, "could not be told what to serve")
+        self.log(f"Senses: the hosts are asked for {', '.join(sorted(changed))} as it is now.")
+        self._wake.set()
+        return changed
+
     def serving(self, encoder: str) -> bool:
         """Whether a connected host serves ``encoder`` now (or this machine may)."""
         with self._lock:

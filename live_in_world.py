@@ -441,7 +441,7 @@ class Living:
     def __init__(self, args, cfg, device, research=None):
         from brain import Brain
         from brain.checkpoint import load_compatible
-        from brain.embodiment.life import Being, Recorder
+        from brain.embodiment.life import Being, Recorder, day_frames_folder
         from brain.embodiment.senses import Perceiver
         from brain.interface import InteractionSession
         from brain.memory import EpisodicStore, MindState
@@ -568,7 +568,10 @@ class Living:
         self.body.inhabit(args.world, self.identity.name or "someone with no name yet", form=self.form)
         self.house, self.house_move = note_move(args, self.world)   # the designed house, or its home
         print(self.identity.describe())
-        self.recorder = Recorder(cfg, self.session.tokenizer.pad_id, called)
+        # The day's frames for its night go to disk as each stretch closes (12 GB a day at
+        # 448 px, which the Spark's night needs for its trainer): brain/embodiment/life.py.
+        self.recorder = Recorder(cfg, self.session.tokenizer.pad_id, called,
+                                 spill=day_frames_folder() if "vision" in cfg.modalities else None)
         self.night = self._night()
         self.events: list = []
         self.running = True
@@ -1556,6 +1559,9 @@ class Living:
         try:
             self.world.leave(self.being.name)
         finally:
+            recorder = getattr(self, "recorder", None)
+            if recorder is not None and hasattr(recorder, "close"):
+                recorder.close()                     # the day's frames on disk
             nerves = getattr(self, "nerves", None)
             if nerves is not None:
                 nerves.stop()

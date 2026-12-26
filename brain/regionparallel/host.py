@@ -409,6 +409,11 @@ class RegionHost:
                                       "side": encoder.side}
             except Exception as error:      # a missing model, no memory: say so
                 failed[name] = f"{type(error).__name__}: {error}"[:300]
+        # An encoder no longer asked for (a grown scene grid's coarser one) is let go: two
+        # copies of DINOv2 would hold the card twice.
+        wanted = {key(spec) for spec in (header.get("encoders") or {}).values()}
+        for stale in [k for k in self._built if k not in wanted]:
+            del self._built[stale]
         if self._feature_reader is None:
             # >>> speaker: an encoder of raw input only (the speaker model) reads no
             # corpus, so a host without one still serves it
