@@ -9,6 +9,8 @@
 #   roof [HOME]           the roof's pieces (and the snow on it) as built: where each is, how it
 #                         is turned, its size and the plan box it fills; the designed house
 #                         without HOME, an imported home's folder with it
+#   mask                  the reflection cameras' layer mask (eyes.gd, both its functions), and
+#                         the layer a viewer's mirror surface is drawn on
 extends SceneTree
 
 const WorldScript = preload("res://scripts/world.gd")
@@ -51,6 +53,8 @@ func _main() -> void:
 			out = await _rename()
 		"roof":
 			out = await _roof(argv[1] if argv.size() > 1 else "")
+		"mask":
+			out = await _mask()
 		_:
 			out = {"error": "no mode %s" % argv[0]}
 	print("CHECKS " + JSON.stringify(out))
@@ -122,3 +126,27 @@ func _roof(home: String) -> Dictionary:
 			"size": [n.mesh.size.x, n.mesh.size.y, n.mesh.size.z] if n.mesh is BoxMesh else null,
 			"visible": n.visible, "box": [lo.x, lo.y, lo.z, hi.x, hi.y, hi.z]})
 	return {"pieces": pieces, "wall_height": world.layout.wall_height}
+
+
+## The reflection cameras' mask as eyes.gd gives it (its outer function and MirrorView's),
+## and as the layers in consts.gd make it; and the layers of the mirror surfaces a MirrorView
+## draws for view slots 0 and 3.
+func _mask() -> Dictionary:
+	var Eyes = load("res://scripts/eyes.gd")
+	var C = load("res://scripts/consts.gd")
+	var made = 0xFFFFF & ~C.bit(C.V_MIRROR_WALL) & ~C.bit(Eyes.V_DEPTH)
+	for k in C.MAX_VIEW_SLOTS:
+		made &= ~C.bit(C.V_MIRROR_BASE + k)
+	var world = await _world({"people": false})
+	var surfaces := {}
+	for slot in [0, 3]:
+		var cam := Camera3D.new()
+		root.add_child(cam)
+		var mv = Eyes.MirrorView.new()
+		root.add_child(mv)
+		var mirror: Dictionary = world.builder.mirrors.values()[0]
+		mv.setup(mirror, cam, slot, Vector2i(64, 64), null, true)
+		surfaces[str(slot)] = [mv.surface.layers, C.bit(C.V_MIRROR_BASE + slot)]
+		surfaces["cull_%d" % slot] = mv.cam.cull_mask
+	return {"outer": Eyes.reflection_mask(), "inner": Eyes.MirrorView.Eyes_reflection_mask(), "made": made,
+		"surfaces": surfaces}

@@ -10,6 +10,9 @@ a Godot 4.3+ binary, ``GODOT_BIN``) in the mode for its fix, and reads the one l
 * The roof (and the snow on it) is built over the house's own footprint, the rectangle of its
   walls or the roof's own "footprint", its ridge along the longer side; the designed house's
   is exactly where it always was.
+* The reflection cameras' layer mask is worked out once, from consts.gd's layers, for both of
+  eyes.gd's functions and every MirrorView: the same value as before, and no layer numbers
+  written out by hand to drift from the constants.
 """
 
 from __future__ import annotations
@@ -203,3 +206,25 @@ def test_a_roof_s_own_footprint_turns_its_ridge_along_the_longer_side(tmp_path):
     folder, _, _ = _home_with_roof(tmp_path, {"ridge_height": 3.9, "overhang": 0.25, "footprint": footprint})
     out = godot_checks("roof", str(folder))
     _check_roof(out, footprint, 3.9, 0.25)
+
+
+# ------------------------------------------------------------- the mirrors' layers --
+# Layer 2 the wall behind a mirror, 20 the depth quad, 12..19 the viewers' mirror surfaces:
+# the mask as it has always been.
+REFLECTION_MASK = 0xFFFFF & ~(1 << 1) & ~(1 << 19) & ~(0xFF << 11)
+
+
+def test_the_reflection_mask_is_one_value_made_from_the_layer_constants():
+    out = godot_checks("mask")
+    assert out["outer"] == out["inner"] == out["made"] == REFLECTION_MASK, out
+    for slot in ("0", "3"):
+        drawn, wanted = out["surfaces"][slot]
+        assert drawn == wanted == 1 << (11 + int(slot)), out["surfaces"]
+        assert out["surfaces"][f"cull_{slot}"] == REFLECTION_MASK
+
+
+def test_no_mirror_layer_is_written_out_by_hand():
+    source = (ROOT / "world" / "realistic" / "scripts" / "eyes.gd").read_text(encoding="utf-8")
+    inner = source[source.index("class MirrorView"):]
+    assert "1 << (" not in inner and "(1 << 1)" not in inner and "(1 << 19)" not in inner, \
+        "MirrorView writes layer numbers out instead of using consts.gd's"

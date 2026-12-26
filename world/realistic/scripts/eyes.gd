@@ -53,12 +53,10 @@ static func eye_mask(slot_: int) -> int:
 
 
 ## The visual layers a mirror's reflection camera sees: everything but the wall behind the
-## mirror, the mirror surfaces themselves and the depth quad.
+## mirror, the mirror surfaces themselves and the depth quad. Worked out in one place,
+## MirrorView's (an inner class reaches this script's constants, not its functions).
 static func reflection_mask() -> int:
-	var mask = 0xFFFFF & ~C.bit(C.V_MIRROR_WALL) & ~C.bit(V_DEPTH)
-	for k in C.MAX_VIEW_SLOTS:
-		mask &= ~C.bit(C.V_MIRROR_BASE + k)
-	return mask
+	return MirrorView.Eyes_reflection_mask()
 
 
 ## Makes the eyes for view slot ``slot_``: a square SubViewport of ``size_`` pixels rendered
@@ -488,20 +486,20 @@ class MirrorView:
 		mat.shader = load("res://shaders/mirror.gdshader")
 		mat.set_shader_parameter("reflection", viewport.get_texture())
 		surface.material_override = mat
-		# V_MIRROR_BASE + slot_: the mirror surface only this viewer's eyes see.
-		surface.layers = 1 << (12 + slot_ - 1)
+		surface.layers = C.bit(C.V_MIRROR_BASE + slot_)      # only this viewer's eyes see it
 		surface.position = Vector3(0, 0, 0.001)
 		surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		(mirror["node"] as Node3D).add_child(surface)
 		surface.visible = not (mirror["cover"] as Node3D).visible
 		mirror["surfaces"][slot_] = surface
 
-	## The outer script's ``reflection_mask``, written out with its layer numbers (the
-	## mirror wall is layer 2, the depth quad 20, the mirror surfaces 12 to 19).
+	## The visual layers a reflection camera sees (the outer script's ``reflection_mask``
+	## too): every layer but the wall behind a mirror, the depth quad's, and every viewer's
+	## mirror surface, from the same constants as the eyes' own mask.
 	static func Eyes_reflection_mask() -> int:
-		var mask = 0xFFFFF & ~(1 << 1) & ~(1 << 19)       # not the mirror wall, not a depth quad
-		for k in 8:
-			mask &= ~(1 << (12 + k - 1))
+		var mask = 0xFFFFF & ~C.bit(C.V_MIRROR_WALL) & ~C.bit(V_DEPTH)
+		for k in C.MAX_VIEW_SLOTS:
+			mask &= ~C.bit(C.V_MIRROR_BASE + k)
 		return mask
 
 	## Whether the viewer could see the mirror now: in front of its glass, within 40 m, and
