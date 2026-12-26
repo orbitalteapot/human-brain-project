@@ -35,6 +35,8 @@ and scripts/): each test fails without its fix.
   protected one nor one outside its repository (``Mind._change_own_code``);
 * a transcription stopped mid-video leaves no sidecar to be skipped as done (``transcribe.py``);
 * training saves its last checkpoint while it still holds the run lock (``train.py``);
+* a measurement run stopped while writing its resume state resumes
+  (``scripts/measure_awareness_at_scale.py``);
 * a life whose save fails as it stops still leaves the world and closes its memory and its
   record (``live_in_world.save_and_close``, for ``live_in_world.py`` and ``run_life.py``), and
   every store is saved when one fails, the failures raised (``memory.state.save_each``).
@@ -855,6 +857,40 @@ def test_training_saves_its_last_checkpoint_while_it_still_holds_the_run_lock(tm
                                       "--max-steps", "1", "--workers", "0", "--batch-size", "1"])
     train.main()
     assert held == [True] and training_on(checkpoint) is None and checkpoint.exists()
+
+
+def test_a_measurement_run_stopped_while_writing_its_state_resumes(tmp_path, monkeypatch):
+    """scripts/measure_awareness_at_scale.py wrote its resume state in place: a crash while
+    writing it left half a file, which the next start could not read, so an hours-long run
+    could not resume."""
+    import importlib.util
+    import json
+
+    import torch
+
+    spec = importlib.util.spec_from_file_location(
+        "measure_awareness_at_scale", Path(__file__).resolve().parents[1] / "scripts" / "measure_awareness_at_scale.py")
+    scale = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(scale)
+    torch.set_num_threads(1)
+    data = scale.write_data(tmp_path / "data", film_seconds=7)
+    cfg = scale.config("tiny", learning_rate=1e-3, warmup=2)
+    scale.train(cfg, data, steps=4, seed=0, out=tmp_path, checkpoint_every=2, until=2, log=lambda *a: None)
+    write = Path.write_text
+
+    def cut(self, data, *args, **kwargs):
+        if self.name.startswith("seed-0.state.json"):
+            write(self, data[: len(data) // 2], *args, **kwargs)
+            raise OSError(28, "No space left on device")
+        return write(self, data, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", cut)
+    with pytest.raises(OSError):
+        scale.train(cfg, data, steps=4, seed=0, out=tmp_path, checkpoint_every=2, log=lambda *a: None)
+    monkeypatch.undo()
+    assert json.loads((tmp_path / "seed-0.state.json").read_text())["steps"] == 2
+    trainer = scale.train(cfg, data, steps=4, seed=0, out=tmp_path, checkpoint_every=2, log=lambda *a: None)
+    assert trainer.steps == 4
 
 
 # ------------------------------------------------------------------ stopping
