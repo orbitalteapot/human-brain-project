@@ -1,9 +1,12 @@
-"""The realistic world's network server, reviewed against what it says it does.
+"""The realistic world reviewed against what it says it does (world/realistic/scripts).
 
-Each test here proves one defect found by reading world/realistic/scripts/net_server.gd
-against its own explanations and the reference world (world/server.py): who is taken over
-by a join, who is released when a person-runner goes, and what becomes of a connection the
-world has closed.
+Each test here proves one defect found by reading the scripts against their own
+explanations and the reference world (world/server.py, world/world.py): who a join takes
+over, who is released when a person-runner goes, what becomes of a connection the world
+closed and how many get in at once (net_server.gd, net_gate.gd), the owner's words in the
+order said, a message's fields of the wrong kind, what a lockstep tick's view draws
+(world.gd, humanoid.gd: tests/godot_review_checks.gd), the words said, and where the
+library may be (library.gd).
 """
 
 from __future__ import annotations
