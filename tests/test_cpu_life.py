@@ -462,3 +462,43 @@ def test_fit_apply_writes_the_placement_plan(tmp_path, monkeypatch, capsys):
     assert plan["brain"]["mode"] == "offload" and plan["preset"] == "small-donor"
     assert "writes where each part runs" in capsys.readouterr().out
     assert not hbp.fit_apply(hbp.load(home), home, result, "small-donor", args)     # nothing new to write
+
+
+# ------------------------------------------------------------------ its infancy on a rented GPU
+def test_a_newborns_infancy_goes_to_a_rented_gpu_and_only_its_infancy_runs_there(tmp_path, monkeypatch):
+    from brain import trip
+
+    command = trip.infancy_command(6, "--preset small-donor --modalities text,scene --accelerated-days 2")
+    assert command[1:5] == ["run_life.py", "--world", "inprocess", "--checkpoint"]
+    words = " ".join(command)
+    assert words.endswith("--accelerated-days 6 --grow-when now --only-grow")       # its own days win
+    said = []
+    record = SimpleNamespace(event=lambda kind, data: said.append((kind, data)))
+    assert trip.infancy("me@gpu", command, record=record, run=lambda words: 0, log=lambda _: None) == 0
+    assert [d.get("phase") for _, d in said] == ["infancy", "infancy"] and said[-1][1]["exit"] == 0
+    # ./hbp trip out --infancy asks the rented machine for an infancy, not a training stretch.
+    args = SimpleNamespace(host="me@gpu", infancy=True, days=6)
+    assert hbp.arrive_words(args, None) == ["--pack", "pack", "--host", "me@gpu", "--infancy", "--days", "6"]
+    assert "--infancy" not in hbp.arrive_words(SimpleNamespace(host="me@gpu", infancy=False, days=2), None)
+    home = tmp_path / "hbp-trip" / "settings"
+    pack = tmp_path / "hbp-trip" / "pack"
+    (pack / "settings").mkdir(parents=True)
+    cfg = hbp.defaults()
+    cfg["roles"] = ["spark"]
+    cfg["owner"].update(name="Kari")
+    (pack / "settings" / "hbp.json").write_text(json.dumps(hbp.trip_settings(cfg)))
+    monkeypatch.setenv("HBP_HOME", str(home))
+    monkeypatch.setattr(hbp, "owner_ids", lambda: (1000, 1000))
+    ran = []
+    real = hbp.Docker.__init__
+
+    def recording(self, dry=False, verbose=False):
+        real(self, dry=True, verbose=False)
+        ran.append(self)
+
+    monkeypatch.setattr(hbp.Docker, "__init__", recording)
+    monkeypatch.setattr(hbp, "build", lambda cfg, docker, roles, **kw: docker.ran.append(["build", *roles]))
+    assert hbp.main(["trip", "arrive", "--pack", "pack", "--host", "me@gpu", "--infancy", "--days", "6"]) == 0
+    words = [" ".join(c) for d in ran for c in d.ran]
+    assert any("brain.trip infancy --host me@gpu --days 6" in w for w in words)
+    assert not any("brain.trip stretch" in w for w in words)

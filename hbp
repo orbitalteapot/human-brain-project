@@ -5745,6 +5745,15 @@ def cmd_trip(args) -> int:
     return step(args)
 
 
+def arrive_words(args, until: Optional[dt.datetime]) -> List[str]:
+    """``./hbp trip arrive``'s options there, from ``./hbp trip out``'s here: the pack, the rented
+    machine, when the stretch ends, and for a newborn its infancy and its days (``--infancy``)."""
+    words = ["--pack", "pack", "--host", args.host, *(["--until", until.isoformat()] if until else [])]
+    if getattr(args, "infancy", False):
+        words += ["--infancy", "--days", str(int(args.days))]
+    return words
+
+
 def trip_out(args) -> int:
     """./hbp trip out --host USER@HOST: at a quiet moment (never in the house's night), the life
     paused (the record says why), packed whole but for what stays home and the biometric data of
@@ -5774,6 +5783,11 @@ def trip_out(args) -> int:
     if behind or missing_images(cfg, docker):
         raise SystemExit(f"Not leaving: the images must hold the code a trip runs ({behind or 'they are missing'}). "
                          f"./hbp update first.")
+    if getattr(args, "infancy", False) and docker.run(as_life_command(
+            cfg, home, docker, ["test", "!", "-e", "checkpoints/life.pt"], interactive=False),
+            check=False, capture=True).returncode != 0:
+        raise SystemExit("Not leaving for an infancy: it has a brain already (checkpoints/life.pt): its infancy is "
+                         "behind it. ./hbp trip out without --infancy takes it on a training stretch.")
     if docker.run(as_life_command(cfg, home, docker, ["sh", "-c", "grep -q -- --stretch night.py && test -f "
                                                       "brain/trip.py"], interactive=False),
                   check=False, capture=True).returncode != 0:
@@ -5860,8 +5874,7 @@ def trip_out(args) -> int:
         # knows the life is away, and ./hbp trip home brings back whatever is there.
         if not remote.dry:
             save_trip_state(home, {**away_state, "arrived": False})
-        remote_step(remote, path, "arrive", ["--pack", "pack", "--host", args.host,
-                                             *(["--until", until.isoformat()] if until else [])],
+        remote_step(remote, path, "arrive", arrive_words(args, until),
                     f"starting the life on {args.host} (building, fetching, landing)")
     except TripUnreachable as lost:
         raise SystemExit(f"{lost} The life is away (./hbp trip status); nothing there is stopped by this. Once "
@@ -6079,11 +6092,16 @@ def trip_arrive(args) -> int:
                                                                           "gpus": gpus, "until": args.until or None})],
                              interactive=False), check=False)
     docker.run(["docker", "rm", "-f", stretch_name(cfg)], check=False, capture=True)
+    if getattr(args, "infancy", False):
+        # A newborn: its accelerated days here, at this machine's size and speed, then it waits to go home.
+        work = ["python", "-m", "brain.trip", "infancy", "--host", args.host, "--days", str(int(args.days))]
+    else:
+        work = ["python", "-m", "brain.trip", "stretch", "--host", args.host, "--window", night_window(cfg)[2],
+                *(["--until", args.until] if args.until else [])]
     docker.run([*compose(cfg, home, role_profiles(cfg)), "run", "-d", "--no-deps", "--name", stretch_name(cfg),
-                "life", "as-life", "python", "-m", "brain.trip", "stretch", "--host", args.host,
-                "--window", night_window(cfg)[2], *(["--until", args.until] if args.until else [])])
-    print(f"Arrived: the life trains here ({', '.join(gpus) or 'no GPU found'}); its record goes on here. "
-          f"docker logs -f {stretch_name(cfg)}")
+                "life", "as-life", *work])
+    print(f"Arrived: the life {'grows up' if getattr(args, 'infancy', False) else 'trains'} here "
+          f"({', '.join(gpus) or 'no GPU found'}); its record goes on here. docker logs -f {stretch_name(cfg)}")
     return 0
 
 
@@ -7640,6 +7658,10 @@ anew). --without NAME, this, or all."""))
     tr.add_argument("--force", action="store_true", help="home: take it as it came back though a check failed")
     tr.add_argument("--now", action="store_true", help="home: even inside its night (that night there is cut short)")
     tr.add_argument("--remote", action="store_true", help="status: the training stretch's last lines there")
+    tr.add_argument("--infancy", action="store_true",
+                    help="out: a newborn (no brain yet) lives its accelerated infancy there, at the rented card's "
+                         "size and speed, and comes home to start its life (docs/trips.md)")
+    tr.add_argument("--days", type=int, default=2, help="out --infancy: its accelerated days there (default 2)")
     tr.add_argument("--pack", default="", help=argparse.SUPPRESS)
     tr.add_argument("--out", default="", help=argparse.SUPPRESS)
     tr.add_argument("--detach", action="store_true", help=argparse.SUPPRESS)

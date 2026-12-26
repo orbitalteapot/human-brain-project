@@ -200,6 +200,32 @@ ask the writer for them.
 chose to keep it whole and train less. It lives on the Spark at its new size, and its nights
 train what fits.
 
+## A newborn's infancy on a rented GPU
+
+Its infancy (`run_life.py`'s accelerated days: four copies of the reference house at once, a
+caregiver's hand fading from birth, each day lived and learned from as fast as the machine goes)
+is where it learns the most from the least wall time, and where a slow machine hurts most: on a
+CPU, or a CPU and an old card ([first-deployment.md](first-deployment.md)), an accelerated day
+takes days. So a **newborn** (no brain yet: `./hbp setup` and `./hbp fetch` done, never `./hbp up`)
+can live its infancy on a rented GPU and come home to start its life:
+
+```bash
+./hbp trip out --host me@gpu.rented.example --infancy --days 6   # a newborn: its infancy there
+./hbp trip status --remote                                        # "[grow] day 3 done ..."
+./hbp trip home                                                    # back, grown up: ./hbp up starts its life here
+```
+
+The trip is the same as any other (packed, sent through the gateway PC, the same image built
+there, the record's chain going on there, checked on the way home, the copy there deleted); only
+the work there differs: in place of the training stretch, `python -m brain.trip infancy` runs
+`run_life.py --only-grow --grow-when now --accelerated-days DAYS` once, with the life's own options
+(its preset and senses), at the rented card's size and speed (bf16, the 8-bit optimizer), and then
+waits to be brought home. `./hbp trip out --infancy` refuses a life that has a brain already: its
+infancy is behind it. Nothing personal exists yet for a newborn, so nothing is held back (the
+owner's enrolment, if done, goes with it as always). At home its schedule says its accelerated
+days are lived, so `./hbp up` starts it living in real time; its first nights at home train in RAM
+in fp32 with plain AdamW (a checkpoint written with another optimizer opens: `load_payload`).
+
 ## While it is away
 
 - `./hbp up` and `./hbp update` refuse on the Spark: what is here is the life as it left, and its

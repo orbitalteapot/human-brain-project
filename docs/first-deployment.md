@@ -237,6 +237,24 @@ model answers for them. On the PC's CPU, one llama.cpp server for the four of th
 cores; ~3.4 GB of RAM), its address (`http://<the PC's address>:8081/v1`) on each person's card
 in `~/.config/hbp/household.json`, then `./hbp up`.
 
+## Its infancy: on a rented GPU (recommended on this hardware)
+
+Before it lives in real time it grows up: accelerated days in the reference house (four copies
+at once, a caregiver's hand fading). On the PC that is slow (`./hbp fit` shows how many hours of
+world time it lives an hour on each path; with `spark-donor` in 128 GB its infancy cannot train
+the whole brain at all, and waits), on a rented GPU fast. So, **before step 6**, with setup and
+fetch done and the life never started:
+
+```bash
+./hbp trip out --host <you>@<the rented machine> --infancy --days 6   # ./hbp fit --with cloud:... says how long
+./hbp trip status --remote
+./hbp trip home                                                        # then step 6: ./hbp up
+```
+
+[trips.md](trips.md#a-newborns-infancy-on-a-rented-gpu) says what goes and how it comes back. On
+the PC alone it grows up there instead (step 6 does that by itself), its layers on both cards
+(the world draws nothing then).
+
 ## 9. Training trips to a rented GPU
 
 Home trains a little each night; a trip trains a lot: the whole life goes to a rented machine
