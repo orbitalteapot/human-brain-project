@@ -322,6 +322,34 @@ def test_a_world_without_voices_is_as_it_was():
     assert world.audio == {} and world.voices is None
 
 
+# ------------------------------------------------------------------ knowing its own voice (brain/eval)
+def test_own_voice_recognition_says_what_carries_it_against_a_shuffled_efference_copy():
+    """By ear alone (the words' text left out), with the efference copy shuffled as the control:
+    its voice unlike the other's is told apart by the sound, the copy shuffled or not; the double
+    (the other in its own voice, at one level) leaves only the copy, which an untrained brain
+    has not learnt to use. Nothing in what it perceived marks a voice as its own."""
+    from brain.brain import Brain
+    from brain.eval.awareness import awareness_lines
+    from brain.eval.own_voice import live, recognition
+    from brain.eval.selfhood import ABOVE
+    from test_embodiment import tiny
+
+    cfg = tiny("text,hearing,scene")
+    torch.manual_seed(0)
+    model = Brain(cfg)
+    apart = live(cfg)
+    assert all(not m.observation.heard and all(t.type != "voice" for t in m.tokens) for m in apart.moments)
+    assert apart.labels.count(1) >= 8 and apart.labels.count(0) >= 8
+    plain = recognition(model, cfg, apart)
+    sound = plain["pathways"]["auditory"]
+    assert sound["efference_shuffled"]["verdict"] == ABOVE and sound["carried_by"].startswith("the sound")
+    assert plain["chance"] == 0.5 and set(plain["control"]) == {"auditory", "self"}
+    double = recognition(model, cfg, live(cfg, double=True))
+    assert double["double"] and double["pathways"]["auditory"]["efference_shuffled"]["verdict"] != ABOVE
+    report = awareness_lines({"own_voice": plain, "own_voice_double": double})
+    assert any("own voice (double)" in line and "carried by" in line for line in report)
+
+
 # ------------------------------------------------------------------ fetched, checked, served
 def test_fetch_takes_only_files_that_match_their_checksums_and_status_checks_them_again(tmp_path, monkeypatch):
     import world.voices as voices
