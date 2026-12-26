@@ -576,3 +576,29 @@ def test_the_mirror_mark_probe_states_the_chance_a_mirror_blind_policy_has(monke
     # by hand: touching at 0.5, the mirror alone 0.5 * 0.25, both or neither 0.5 * (0.375 + 0.125)
     assert score.chance == 0.375 and score.value < 0.5
     assert probes.mirror_blind_chance(0.0) == probes.mirror_blind_chance(1.0) == 0.5
+
+
+# ------------------------------------------------------------------ protocols on forks
+def test_a_fork_whose_life_fails_to_close_still_stops_its_world_and_closes_its_record(tmp_path):
+    """``ForkTarget.close`` closed the forked life, then stopped its Godot world, then
+    closed the record: a life that raised as it closed left the world's process running
+    and the record's lock held. Every part is closed now, and the first error raised."""
+    from types import SimpleNamespace
+
+    from brain.research.targets import ForkTarget
+
+    stopped = []
+
+    class Life:
+        def close(self):
+            raise RuntimeError("the forked life could not close")
+
+    target = object.__new__(ForkTarget)
+    target.life, target.godot = Life(), SimpleNamespace(stop=lambda: stopped.append("godot"))
+    target.record = rec.ResearchRecord(tmp_path / "research", clock=Clock(), provenance_of={})
+    target.experiment = SimpleNamespace(research=tmp_path / "research", keep=True, kept=True, info={},
+                                        running=lambda: [], free=lambda: 0)
+    target.run, target._finished, target.log = None, False, lambda line: None
+    with pytest.raises(RuntimeError, match="could not close"):
+        target.close()
+    assert stopped == ["godot"] and target.record.closed and target._verdict.ok
