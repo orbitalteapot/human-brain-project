@@ -33,8 +33,10 @@ CPU, ZeRO-Offload style). What moves is the arithmetic of the layers that hold m
   not at once: what two cards buy is room (fewer layers streamed), and a second card for the
   night's and the infancy's layers while the world's card is idle (``retarget``);
 * **partial nights, growth, checkpoints** are untouched: a frozen layer's weights take no
-  gradient; a layer grown later runs on the CPU, correctly, until ``attach`` is called
-  again; nothing about the offload is saved.
+  gradient; a layer grown on a trainer attached with ``attach_trainer`` goes to the card at
+  once (``refresh``, called by growth), and one taken back leaves it; one grown on a model
+  attached otherwise runs on the CPU, correctly, until ``attach`` is called again; nothing about
+  the offload is saved.
 
 On a CPU "device" (the tests, and this repository's machine, which has no GPU) the same
 code runs with the CPU as both host and card: fetching is a copy, and the results are the
@@ -75,6 +77,11 @@ def units_of(model: nn.Module) -> List[nn.Module]:
             seen.add(id(module))
             out.append(module)
     return out
+
+
+def trainer_models(trainer) -> List[nn.Module]:
+    """What of a trainer the offload computes: its brain."""
+    return [trainer.model]
 
 
 def unit_bytes(unit: nn.Module, dtype: torch.dtype = torch.float32) -> int:
@@ -159,13 +166,15 @@ class _Unit:
     """One unit's state: its own forward, whether it is resident, the card it computes on (its
     ``device`` and its place in the offload's list, ``card``), its host copies for
     streaming (``shadow``: by tensor name, with the master's ``_stamp`` they were made at), its
-    copies kept on the card (``on_card``), a prefetched set, and whether it is running."""
+    copies kept on the card (``on_card``), a prefetched set, whether it is running, and the bytes
+    it was counted at (``size``: resident on its card, or streamed)."""
 
     module: nn.Module
     forward: object
     resident: bool
     device: torch.device = torch.device("cpu")
     card: int = 0
+    size: int = 0
     shadow: Dict[str, tuple] = field(default_factory=dict)
     on_card: Dict[str, tuple] = field(default_factory=dict)
     ready: Optional[dict] = None
@@ -198,6 +207,8 @@ class Offload:
         self.resident_on = [0.0] * len(self.devices)
         self.units: Dict[int, _Unit] = {}
         self.order: List[int] = []
+        #: The models attached, in the order they were (``refresh`` follows them as they grow).
+        self.models: List[nn.Module] = []
         self.resident_bytes = 0
         self.streamed_bytes = 0
         #: Which unit was called after which (learned as the brain runs): what to prefetch.
@@ -252,6 +263,8 @@ class Offload:
         the host), then streamed to the last card. Call again after the brain grew (a new layer
         runs on the CPU until then). Returns itself."""
         with self._lock:
+            if not any(m is model for m in self.models):
+                self.models.append(model)
             found = [u for u in units_of(model) if id(u) not in self.units]
             if not found:
                 return self
@@ -272,9 +285,58 @@ class Offload:
                 else:
                     self.streamed_bytes += size
                 self._wrap(unit, resident, card)
+                self.units[id(unit)].size = size
             self.order.extend(id(u) for u in found)
             self._watch_steps()
             return self
+
+    def attach_trainer(self, trainer) -> "Offload":
+        """A night's (or an infancy's) trainer attached (``trainer_models``), and ``trainer.offload``
+        set, so that growth on it (``brain/growth/ops.py``) brings what it adds to the card at
+        once (``refresh``). Returns itself."""
+        for model in trainer_models(trainer):
+            self.attach(model)
+        trainer.offload = self
+        return self
+
+    def refresh(self) -> "Offload":
+        """The units of the models attached, as they are now: a layer growth added is attached
+        (resident where its card has room, else streamed), one it took away let go (its room
+        given back), and one whose size changed (a feed-forward widened) counted at its new
+        size. Returns itself."""
+        with self._lock:
+            present = {id(u) for model in self.models for u in units_of(model)}
+            for key in [k for k in self.units if k not in present]:
+                self._release(self.units.pop(key))
+                self.order.remove(key)
+            for entry in self.units.values():
+                size = unit_bytes(entry.module, self.compute_dtype)
+                if size != entry.size:
+                    self._count(entry, size - entry.size)
+                    entry.size = size
+            for model in list(self.models):
+                self.attach(model)
+        return self
+
+    def _count(self, entry: _Unit, change: int) -> None:
+        """``change`` bytes more (or fewer) for ``entry``, where it is counted: resident on its card,
+        or streamed."""
+        if entry.resident:
+            self.resident_on[entry.card] += change
+            self.resident_bytes += change
+        else:
+            self.streamed_bytes += change
+
+    def _release(self, entry: _Unit) -> None:
+        """One unit let go: its own forward back, its copies on the card and the host dropped, its
+        bytes no longer counted."""
+        entry.module.__dict__.pop("forward", None)
+        entry.on_card.clear()
+        entry.shadow.clear()
+        entry.ready = None
+        if self._pending is entry:
+            self._pending = None
+        self._count(entry, -entry.size)
 
     def _watch_steps(self) -> None:
         """See every optimizer step from now on (``torch.optim``'s global step hook, held by a
@@ -329,6 +391,7 @@ class Offload:
                 entry.ready = None
             self.units.clear()
             self.order.clear()
+            self.models.clear()
             self._after.clear()
             self._last, self._pending = None, None
             self.resident_bytes = self.streamed_bytes = 0
@@ -348,7 +411,10 @@ class Offload:
         itself as its class does, on the CPU, until ``attach`` takes it; a wrapper that knew only
         the unit it was made for would have the copy compute that unit, and send it the
         copy's gradients."""
-        entry = _Unit(module=unit, forward=unit.forward, resident=resident, device=self.devices[card], card=card)
+        own = unit.forward
+        if getattr(getattr(own, "__func__", None), "offload_wrapper", False):
+            own = types.MethodType(type(unit).forward, unit)    # a copy carries a wrapper: its class's
+        entry = _Unit(module=unit, forward=own, resident=resident, device=self.devices[card], card=card)
         self.units[id(unit)] = entry
         offload = self
 
@@ -359,6 +425,7 @@ class Offload:
                 return type(module).forward(module, *args, **kwargs)
             return offload.run(mine, args, kwargs)
 
+        forward.offload_wrapper = True
         unit.forward = types.MethodType(forward, unit)
 
     # ---------------------------------------------------------------- running

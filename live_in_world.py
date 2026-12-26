@@ -1583,8 +1583,14 @@ class Living:
         from brain import compute
 
         night = model is not self.model
-        offload.retarget(compute.cards_of(self.compute, every_card=night),
-                         [model, self.model] if night else [model])
+        offload.retarget(compute.cards_of(self.compute, every_card=night), [])
+        trainer = getattr(self, "trainer", None)
+        if night and trainer is not None and trainer.model is model:
+            offload.attach_trainer(trainer)      # what it grows tonight goes to the card at once
+        else:
+            offload.attach(model)
+        if night:
+            offload.attach(self.model)
         print(f"[compute] {'by night' if night else 'by day'}: {offload.describe()}")
 
     def _timed(self, began: float, world_before: float) -> None:

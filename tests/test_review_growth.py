@@ -244,3 +244,21 @@ def test_how_full_its_memory_is_is_read_without_loading_the_store(monkeypatch, t
 
     monkeypatch.setattr(torch, "load", mapped)
     assert EpisodicStore.counts(episodes) == (6, 10) and asked == [True]
+
+
+def test_a_layer_grown_at_night_computes_on_the_card_at_once_and_leaves_it_when_taken_back():
+    from brain.curriculum import Curriculum
+    from brain.training import LifespanTrainer
+
+    plain, moved, cfg = brain_pair()
+    trainer = LifespanTrainer(moved, cfg, torch.device("cpu"), total_steps=10, curriculum=Curriculum(cfg))
+    card = offload.Offload("cpu", stream_dtype=None).attach_trainer(trainer)
+    assert trainer.offload is card
+    before = len(card.units)
+    growth = ops.deepen(trainer)
+    assert id(growth.block) in card.units and len(card.units) == before + 1
+    x = torch.randn(1, 5, 64)
+    assert torch.equal(growth.block(x)[0], x)                       # on the card, as the identity it was born
+    growth.take_back()
+    assert id(growth.block) not in card.units and len(card.units) == before
+    assert "forward" not in vars(growth.block)
