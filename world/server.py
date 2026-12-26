@@ -119,6 +119,8 @@ import asyncio
 import json
 import math
 import secrets
+import sys
+import traceback
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -234,10 +236,17 @@ class Hub:
                 visitor["verb"] = None
                 world.set_action(name, Action(forward=visitor["forward"], strafe=visitor["strafe"],
                                               turn=visitor["turn"], say=say, verb=verb, target=target))
-            world.step()
+            try:
+                world.step()
+                if self.runner is not None:
+                    self.runner.update(world)
+            except Exception:                           # noqa: BLE001 — said, and the world goes on
+                # A defect in one tick must not stop the clock for everyone (the realtime task
+                # would die with it, and lockstep would take the acting being's connection):
+                # it is printed in full, and those waiting still get their observations.
+                print(f"world: tick {world.tick} failed; the world goes on:\n{traceback.format_exc()}",
+                      file=sys.stderr, flush=True)
             self.ticks += 1
-            if self.runner is not None:
-                self.runner.update(world)
             for name, being in list(self.beings.items()):
                 if being["waiting"]:
                     being["waiting"] = False
@@ -642,8 +651,9 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                         hub.visitors[name]["say"].append(text)
                 elif kind_of == "verb" and name in hub.visitors:
                     verb = message.get("verb", "none")
-                    if verb in VERBS:
-                        hub.visitors[name]["verb"] = (verb, message.get("target"))
+                    target = message.get("target")
+                    if verb in VERBS:                  # a target is an id (text), never other JSON
+                        hub.visitors[name]["verb"] = (verb, target[:80] if isinstance(target, str) else None)
                 elif kind_of in ("screen", "radio") and name in hub.visitors:
                     # The owner's remote for the television and the radio (API 2).
                     reply: Dict[str, Any] = {"type": "control", "ok": False, "error": "no activities here"}
