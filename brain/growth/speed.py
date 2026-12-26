@@ -97,6 +97,9 @@ class Speed:
     night_window: float
     how: str
     note: str = ""
+    #: What ``tune`` found here: the night's rows and the infancy's beings that learn the most a
+    #: second (``tune_night``, ``tune_infancy``); None where not tuned.
+    tuning: Optional[Dict[str, object]] = None
 
     @property
     def real_time(self) -> bool:
@@ -263,41 +266,135 @@ def time_speech(model, cfg, tokens: int = 24) -> float:
     return time.perf_counter() - began
 
 
-def time_night(cfg, device="cpu", windows: int = 2, steps: int = 2, offload=None) -> float:
-    """Seconds one night window (2 s of its day) takes to train: a media step of ``NIGHT_ROWS``
-    rows of ``windows`` windows, forward, backward and the optimizer's update, the best of
-    ``steps`` after one untimed, divided by its windows. ``offload``: a function given the
-    trainer's model, installing the offload path on it."""
+def _night_trainer(cfg, device, offload=None):
+    """A mature trainer of ``cfg``'s brain with random weights (every curriculum gate open: the
+    heaviest step), its borrowed senses' features taken from the batch; ``offload`` installs the
+    offload path on its model."""
     import torch
 
     from ..brain import Brain
-    from ..regions.sources import synthetic_features
     from ..curriculum import Curriculum
     from ..training import LifespanTrainer
 
-    cfg = dataclasses.replace(cfg, sequence_length=int(windows), teacher="")
     torch.manual_seed(0)
     curriculum = Curriculum(cfg)
-    curriculum.experience_seconds = cfg.target_experience_seconds    # every gate open: the heaviest step
+    curriculum.experience_seconds = cfg.target_experience_seconds
     trainer = LifespanTrainer(Brain(cfg), cfg, torch.device(device), total_steps=10, curriculum=curriculum)
     if offload is not None:
         offload(trainer.model)
-    vocab = trainer.model.language_production.vocab_size
-    generator = torch.Generator().manual_seed(0)
-    batch = {"text": torch.randint(1, vocab, (NIGHT_ROWS, windows, cfg.text_tokens), generator=generator),
-             "sensors": torch.zeros(NIGHT_ROWS, windows, cfg.sensor_dim),
-             "audio_present": torch.full((NIGHT_ROWS, windows), "hearing" in cfg.modalities, dtype=torch.bool),
-             "text_present": torch.ones(NIGHT_ROWS, windows, dtype=torch.bool),
-             "experience_seconds": torch.tensor(float(NIGHT_ROWS * windows * cfg.window_seconds))}
-    if "vision" in cfg.modalities:
-        batch["video"] = torch.zeros(NIGHT_ROWS, windows, 0)
-    if "hearing" in cfg.modalities:
-        batch["audio"] = torch.randn(NIGHT_ROWS, windows, cfg.audio_samples, generator=generator) * 0.1
     if getattr(cfg, "senses", "grown") == "pretrained":
-        batch["features"] = synthetic_features(cfg, NIGHT_ROWS, windows, generator)
         trainer.sense_features = _Given()
+    return trainer
+
+
+def night_batch(cfg, vocab: int, rows: int, windows: int):
+    """A media batch of ``rows`` rows of ``windows`` windows, shaped as the night relives the day,
+    with made-up content (the features of borrowed senses at their real shapes)."""
+    import torch
+
+    from ..regions.sources import synthetic_features
+
+    generator = torch.Generator().manual_seed(0)
+    batch = {"text": torch.randint(1, vocab, (rows, windows, cfg.text_tokens), generator=generator),
+             "sensors": torch.zeros(rows, windows, cfg.sensor_dim),
+             "audio_present": torch.full((rows, windows), "hearing" in cfg.modalities, dtype=torch.bool),
+             "text_present": torch.ones(rows, windows, dtype=torch.bool),
+             "experience_seconds": torch.tensor(float(rows * windows * cfg.window_seconds))}
+    if "vision" in cfg.modalities:
+        batch["video"] = torch.zeros(rows, windows, 0)
+    if "hearing" in cfg.modalities:
+        batch["audio"] = torch.randn(rows, windows, cfg.audio_samples, generator=generator) * 0.1
+    if getattr(cfg, "senses", "grown") == "pretrained":
+        batch["features"] = synthetic_features(cfg, rows, windows, generator)
+    return batch
+
+
+def time_night(cfg, device="cpu", windows: int = 2, steps: int = 2, offload=None, rows: int = NIGHT_ROWS) -> float:
+    """Seconds one night window (2 s of its day) takes to train: a media step of ``rows`` rows
+    of ``windows`` windows, forward, backward and the optimizer's update, the best of ``steps``
+    after one untimed, divided by its windows. ``offload``: a function given the trainer's model,
+    installing the offload path on it."""
+    cfg = dataclasses.replace(cfg, sequence_length=int(windows), teacher="")
+    trainer = _night_trainer(cfg, device, offload)
+    batch = night_batch(cfg, trainer.model.language_production.vocab_size, rows, windows)
     best = _best(lambda: trainer.media_step(batch), steps)
-    return best / (NIGHT_ROWS * windows)
+    return best / (rows * windows)
+
+
+#: The rows a night step and the beings an infancy step are tried at (``tune``).
+TUNE_CHOICES = (1, 2, 4, 8)
+
+
+def _too_big(error: BaseException) -> bool:
+    """Whether ``error`` is memory running out (a card's or the machine's): the size tried is too big."""
+    text = str(error).lower()
+    return "out of memory" in text or "can't allocate memory" in text or "not enough memory" in text
+
+
+def tune_night(cfg, device="cpu", windows: int = 2, offload=None, choices=TUNE_CHOICES,
+               log: Callable[[str], None] = print) -> Dict[str, object]:
+    """The night step's rows that train the most windows a second here, within memory: one
+    trainer, a media step at each of ``choices`` rows (``windows`` windows a row) timed after one
+    untimed; a size that runs out of memory ends the trial. ``{"rows", "windows_per_hour", "tried":
+    {rows: windows a second}}``."""
+    cfg = dataclasses.replace(cfg, sequence_length=int(windows), teacher="")
+    trainer = _night_trainer(cfg, device, offload)
+    vocab = trainer.model.language_production.vocab_size
+    tried: Dict[int, float] = {}
+    for rows in choices:
+        batch = night_batch(cfg, vocab, rows, windows)
+        try:
+            seconds = _best(lambda batch=batch: trainer.media_step(batch), 1)
+        except (RuntimeError, MemoryError) as error:
+            if not _too_big(error):
+                raise
+            log(f"  night: {rows} rows do not fit here")
+            break
+        tried[rows] = rows * windows / seconds
+        log(f"  night: {rows} rows, {tried[rows] * 3600:,.0f} windows an hour")
+    best = max(tried, key=tried.get) if tried else 1
+    return {"rows": best, "windows_per_hour": round(tried.get(best, 0.0) * 3600), "tried": tried}
+
+
+def tune_infancy(cfg, device="cpu", ticks: int = 2, offload=None, choices=TUNE_CHOICES,
+                 log: Callable[[str], None] = print) -> Dict[str, object]:
+    """Its accelerated infancy's beings that live (and learn from) the most world time a second
+    here, within memory: one trainer, a step of ``Life`` (``brain/embodiment/life.py``) with each
+    of ``choices`` copies of the reference house, each living ``ticks`` ticks then learning from
+    them, timed after one untimed. With borrowed senses they are left out here (``text,scene``:
+    their cortex is a small share, the encoders run on a feature host). ``{"beings",
+    "world_hours_per_hour", "tried": {beings: world seconds a second}}``."""
+    import torch
+
+    from ..brain import Brain
+    from ..curriculum import Curriculum
+    from ..embodiment.growing import reference_worlds
+    from ..embodiment.life import Life
+    from ..training import LifespanTrainer
+
+    if getattr(cfg, "senses", "grown") == "pretrained":
+        cfg = dataclasses.replace(cfg, modalities=("text", "scene"))
+    cfg = dataclasses.replace(cfg, sequence_length=int(ticks), teacher="")
+    torch.manual_seed(0)
+    # Random weights, the donor's not read (begin_life would graft them): the time is the same.
+    trainer = LifespanTrainer(Brain(cfg), cfg, torch.device(device), total_steps=100, curriculum=Curriculum(cfg))
+    if offload is not None:
+        offload(trainer.model)
+    tried: Dict[int, float] = {}
+    for beings in choices:
+        worlds = reference_worlds(cfg, beings, 0)
+        life = Life(trainer, worlds, names=[f"being-{i}" for i in range(beings)], guidance=0.8)
+        try:
+            seconds = _best(life.step, 1)
+        except (RuntimeError, MemoryError) as error:
+            if not _too_big(error):
+                raise
+            log(f"  infancy: {beings} beings do not fit here")
+            break
+        tried[beings] = beings * ticks * TICK_SECONDS / seconds
+        log(f"  infancy: {beings} beings, {tried[beings]:.2f} s of world time lived a second")
+    best = max(tried, key=tried.get) if tried else 1
+    return {"beings": best, "world_hours_per_hour": round(tried.get(best, 0.0), 3), "tried": tried}
 
 
 class _Given:
@@ -479,11 +576,14 @@ def finite(value: float) -> float:
 
 
 # ------------------------------------------------------------------ measuring here
-def measure(cfg, path: str, device: str = "", repeats: int = 2, log: Callable[[str], None] = print) -> Speed:
+def measure(cfg, path: str, device: str = "", repeats: int = 2, log: Callable[[str], None] = print,
+            tune: bool = False) -> Speed:
     """``cfg``'s brain timed on this machine on ``path`` (``cpu``, or ``offload`` to ``device``,
-    ``cuda:0`` by default): built at its real size with random weights (nothing of a life is read
-    or written), adapted to the path (``brain.compute.adapt``); a moment (``time_moment``), then a
-    night window (``time_night``: one row of two windows, the update included)."""
+    ``cuda:0`` by default; several cards joined by commas): built at its real size with random
+    weights (nothing of a life is read or written), adapted to the path (``brain.compute.adapt``);
+    a moment (``time_moment``, on the first card), then a night window (``time_night``: one row of
+    two windows, the update included, on every card); with ``tune``, the night's rows and the
+    infancy's beings that learn the most a second here (``tune_night``, ``tune_infancy``)."""
     import torch
 
     from .. import compute
@@ -492,7 +592,8 @@ def measure(cfg, path: str, device: str = "", repeats: int = 2, log: Callable[[s
     from ..offload import Offload
 
     cfg = compute.adapt(cfg, "cpu" if path == "cpu" else "offload")
-    target = device or "cuda:0"
+    targets = [d for d in (device or "cuda:0").split(",") if d]
+    target = targets[0]
     with sized(cfg) as (counted, notes):
         for note in notes:
             log(f"  ({note})")
@@ -508,8 +609,14 @@ def measure(cfg, path: str, device: str = "", repeats: int = 2, log: Callable[[s
             offload.detach()
         del model
         log("  a night step...")
-        night = time_night(counted, windows=2, steps=1,
-                           offload=(lambda m: Offload(target).attach(m)) if path == "offload" else None)
-    where = f"offload:{target}" if path == "offload" else "cpu"
+        install = (lambda m: Offload(targets).attach(m)) if path == "offload" else None
+        night = time_night(counted, windows=2, steps=1, offload=install)
+        tuning = None
+        if tune:
+            log("  the night's rows and the infancy's beings...")
+            tuning = {"night": tune_night(counted, offload=install, log=log),
+                      "infancy": tune_infancy(counted, offload=install, log=log)}
+    where = f"offload:{','.join(targets)}" if path == "offload" else "cpu"
     return Speed(where, day["moment"], night, "measured",
-                 f"here, the brain at its real size with random weights, {torch.get_num_threads()} threads")
+                 f"here, the brain at its real size with random weights, {torch.get_num_threads()} threads",
+                 tuning=tuning)

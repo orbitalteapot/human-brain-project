@@ -270,11 +270,42 @@ def test_a_life_whose_world_waits_for_it_keeps_to_the_clock(monkeypatch):
 
 def test_a_moment_and_a_night_window_are_measured_on_each_path():
     cfg = donor_cfg()
-    for path, device in (("cpu", ""), ("offload", "cpu")):
+    for path, device in (("cpu", ""), ("offload", "cpu"), ("offload", "cpu,cpu")):
         measured = speed.measure(cfg, path, device, repeats=1, log=lambda _: None)
         assert measured.how == "measured" and measured.moment > 0 and measured.night_window > 0
-        assert measured.path == ("cpu" if path == "cpu" else "offload:cpu")
+        assert measured.path == ("cpu" if path == "cpu" else f"offload:{device}")
         assert measured.as_dict()["night_windows"] == measured.night_windows() > 0
+
+
+def test_the_nights_rows_and_the_infancys_beings_are_chosen_by_throughput(monkeypatch):
+    cfg = donor_cfg()
+    night = speed.tune_night(cfg, choices=(1, 2), log=lambda _: None)
+    assert set(night["tried"]) == {1, 2} and night["rows"] in (1, 2) and night["windows_per_hour"] > 0
+    assert night["tried"][night["rows"]] == max(night["tried"].values())
+    infancy = speed.tune_infancy(cfg, choices=(1, 2), log=lambda _: None)
+    assert set(infancy["tried"]) == {1, 2} and infancy["world_hours_per_hour"] > 0
+    # A size that runs out of memory ends the trial: the largest that ran is the most it tries.
+    real = speed._best
+    calls = []
+
+    def short(run, repeats):
+        calls.append(1)
+        if len(calls) > 1:
+            raise RuntimeError("CUDA out of memory. Tried to allocate 2.00 GiB")
+        return real(run, repeats)
+
+    monkeypatch.setattr(speed, "_best", short)
+    assert speed.tune_night(cfg, choices=(1, 2, 4), log=lambda _: None)["tried"].keys() == {1}
+    # What --measure found goes into the plan and to the life.
+    result = {"machines": [fit.parse_spec(OWNER).as_dict()], "placement": fit.place([fit.parse_spec(OWNER)]).as_dict(),
+              "tuning": {"night": {"rows": 2}, "infancy": {"beings": 8}}}
+    plan = hbp.placement_from_fit(result, "small-donor")
+    assert plan["tuning"] == {"night_rows": 2, "infancy_beings": 8}
+    cfg = _cfg("all", spark={"address": "owner"})
+    cfg["placement"] = plan
+    monkeypatch.setattr(hbp.socket, "gethostname", lambda: "owner")
+    assert "--night-rows 2 --beings 8" in " ".join(hbp.life_env(cfg)["LIFE_ARGS"].split())
+    assert "8 beings in its infancy" in "\n".join(hbp.plan_lines(plan))
 
 
 # ------------------------------------------------------------------ fit: the owner's machines
@@ -407,6 +438,7 @@ def test_fit_measure_times_each_path_in_its_image(monkeypatch):
     assert command[:3] == ["docker", "run", "--rm"] and "--gpus" in command and "device=0" in command
     assert command[command.index("hbp:pascal") + 1:][:6] == ["run", "python", "-m", "brain.growth", "speed",
                                                              "--preset"]
+    assert "--tune" in command
     measured = [{"label": "cpu", "card": None, **speed.Speed("cpu", 2.5, 15.0, "measured").as_dict()},
                 {"label": "offload on card 0", "card": 0, **speed.Speed("offload:cuda:0", 0.4, 3.0, "measured").as_dict()},
                 {"label": "offload on card 1", "card": 1, "error": "RuntimeError: no kernel image"}]

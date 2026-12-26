@@ -681,6 +681,11 @@ def life_env(cfg: dict) -> Dict[str, object]:
             words += ["--device", "cpu", "--compute", "offload:" + ",".join(inside or ["cuda:0"])]
     if (cfg.get("placement") or {}).get("pace") == "lockstep":
         words += ["--lockstep"]
+    tuning = (cfg.get("placement") or {}).get("tuning") or {}
+    if tuning and placed_here(cfg).get("brain"):
+        # The night's rows and the infancy's beings ./hbp fit --measure found learn the most a second.
+        words += ["--night-rows", str(int(tuning.get("night_rows") or 4)),
+                  "--beings", str(int(tuning.get("infancy_beings") or 4))]
     if spark.get("life_args"):
         words += shlex.split(spark["life_args"])
     if code_relay_on(cfg):
@@ -1703,9 +1708,15 @@ def placement_from_fit(result: dict, chosen: str, mode: str = "") -> dict:
     for part in placement.get("unplaced") or {}:
         roles[part] = None
     host = brain["mode"] in ("offload", "cpu")
-    return {"brain": brain, "roles": roles, "shards": list(placement.get("shards") or []),
+    plan = {"brain": brain, "roles": roles, "shards": list(placement.get("shards") or []),
             "preset": chosen, "pace": "lockstep" if host else "realtime",
             "written": dt.datetime.now().isoformat(timespec="seconds")}
+    tuned = result.get("tuning") or {}
+    if tuned:
+        # What ./hbp fit --measure found learns the most a second on the path chosen.
+        plan["tuning"] = {"night_rows": int((tuned.get("night") or {}).get("rows") or 4),
+                          "infancy_beings": int((tuned.get("infancy") or {}).get("beings") or 4)}
+    return plan
 
 
 def gpu_card(cfg: dict) -> str:
@@ -3177,7 +3188,7 @@ def measure_command(cfg: Optional[dict], docker: Optional["Docker"], way: dict, 
     """The command that times ``preset`` on one path (``python -m brain.growth speed``), and its
     environment: in a one-off container of the path's image where Docker has it (no network, the
     models read-only, only that card), else with this machine's own Python (only that card seen)."""
-    words = ["python", "-m", "brain.growth", "speed", "--preset", preset, "--path", way["path"]]
+    words = ["python", "-m", "brain.growth", "speed", "--preset", preset, "--path", way["path"], "--tune"]
     if cfg is not None:
         words += ["--modalities", cfg["spark"].get("modalities") or LIFE_MODALITIES]
     image = None
@@ -3234,6 +3245,12 @@ def measured_lines(measured: Sequence[dict]) -> List[str]:
         world = "real time" if m["real_time"] else f"the world {m['slowdown']:.0f}x slower than real time (lockstep)"
         out.append(f"  {m['label']}: {m['moment']:.2f} s a moment ({world}); {m['night_window']:.1f} s a night window, "
                    f"{m['night_windows']:,} windows a night" + ("   <- fastest" if m is fastest else ""))
+        tuning = m.get("tuning") or {}
+        if tuning:
+            night, infancy = tuning.get("night") or {}, tuning.get("infancy") or {}
+            out.append(f"    learns the most a second here at {night.get('rows')} rows a night step "
+                       f"({night.get('windows_per_hour', 0):,} windows an hour) and {infancy.get('beings')} beings in its "
+                       f"infancy ({infancy.get('world_hours_per_hour', 0):.2f} hours of world time lived an hour)")
     if fastest is not None:
         out.append(f"./hbp fit --apply --measure takes the fastest ({fastest['label']}); --path cpu or offload "
                    f"chooses another.")
@@ -3275,6 +3292,8 @@ def cmd_fit(args) -> int:
         brain = chosen or (cfg or defaults())["spark"].get("preset") or "spark-donor"
         result["measured"] = fit_measure(cfg, docker, brain)
         fastest = min((m for m in result["measured"] if "moment" in m), key=lambda m: m["moment"], default=None)
+        if fastest is not None and fastest.get("tuning"):
+            result["tuning"] = fastest["tuning"]           # the night's rows and the infancy's beings there
         if fastest is not None and not args.path:
             args.path = "cpu" if fastest["card"] is None else "offload"
             if fastest["card"] is not None:              # the card that measured fastest computes it
@@ -3324,13 +3343,16 @@ def plan_lines(plan: dict) -> List[str]:
                        + ("" if where is None else ", its CPU" if where == "cpu" else f", card {where}"))
     if plan.get("pace"):
         out.append(f"  the world's pace: {plan['pace']}")
+    if plan.get("tuning"):
+        out.append(f"  measured to learn the most a second: {plan['tuning']['night_rows']} rows a night step, "
+                   f"{plan['tuning']['infancy_beings']} beings in its infancy")
     return out
 
 
 def _plan_core(plan: dict) -> dict:
     """What a plan places (its brain, parts, shards, pace), without when it was written: what
     decides whether it changed."""
-    return {k: v for k, v in (plan or {}).items() if k in ("brain", "roles", "shards", "pace")}
+    return {k: v for k, v in (plan or {}).items() if k in ("brain", "roles", "shards", "pace", "tuning")}
 
 
 def fit_apply(cfg: Optional[dict], home: Path, result: dict, chosen: str, args) -> bool:

@@ -169,7 +169,8 @@ def cmd_speed(args) -> int:
     else:
         cfg = fit.new_life(args.preset or "spark-donor", args.modalities)
     try:
-        measured = speed.measure(cfg, path, device, log=lambda line: print(line, file=sys.stderr, flush=True))
+        measured = speed.measure(cfg, path, device, log=lambda line: print(line, file=sys.stderr, flush=True),
+                                 tune=args.tune)
     except Exception as error:           # noqa: BLE001 - said, and that path is left out
         print(json.dumps({"path": args.path, "error": f"{type(error).__name__}: {error}"}))
         return 1
@@ -239,6 +240,8 @@ def parser() -> argparse.ArgumentParser:
     speed.add_argument("--checkpoint", type=Path, default=None, help="the brain: a living one's config sidecar")
     speed.add_argument("--path", default="cpu", help="cpu, or offload:cuda:N")
     speed.add_argument("--modalities", default="", help="its senses (the life's)")
+    speed.add_argument("--tune", action="store_true",
+                       help="also the night's rows and the infancy's beings that learn the most a second here")
     speed.set_defaults(func=cmd_speed)
     fits = sub.add_parser("fit", help="for ./hbp fit: the brain sizes a set of machines holds (JSON in, JSON "
                                       "out), and the living brain's nights there")

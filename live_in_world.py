@@ -908,8 +908,9 @@ class Living:
         # whole, across the core shards, only some workspace layers, or nothing
         from brain.regionparallel.lifecore import make_trainer, night_for, night_plan, waiting
 
-        self.core = night_for(args, cfg, self.device, life_copy=True, batch=4, checkpoint=args.checkpoint)
-        self.plan = night_plan(self.core, args, cfg, self.device, life_copy=True, batch=4,
+        rows = max(int(getattr(args, "night_rows", 4) or 4), 1)     # tuned by ./hbp fit --measure
+        self.core = night_for(args, cfg, self.device, life_copy=True, batch=rows, checkpoint=args.checkpoint)
+        self.plan = night_plan(self.core, args, cfg, self.device, life_copy=True, batch=rows,
                                checkpoint=args.checkpoint)
         if self.core is not None and self.research is not None:
             self.research.night("core", **self.core.record())
@@ -926,7 +927,7 @@ class Living:
                 # (By day it learns its policy, never its workspace: the shards' layers are
                 # the checkpoint's.)
                 trainer.model.load_state_dict(self.model.state_dict(), strict=False)
-            phases = {"relive": relive_phase(trainer, self.recorder)}
+            phases = {"relive": relive_phase(trainer, self.recorder, rows=rows)}
         # <<< core
         self.trainer = trainer
         if trainer is not None:
@@ -959,7 +960,7 @@ class Living:
             # beside the copy the night trains.
             from brain.growth import measure
 
-            trainer.growth_measure = dict(batch=4, life_copy=True,
+            trainer.growth_measure = dict(batch=rows, life_copy=True,
                                           cap_gb=getattr(args, "memory_budget_gb", None))
 
             def budget():
@@ -1935,7 +1936,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--fast", action="store_true", help="do not wait for real time")
     parser.add_argument("--accelerated", type=int, default=0, metavar="STEPS",
                         help="live and learn headless for STEPS steps instead")
-    parser.add_argument("--beings", type=int, default=4)
+    parser.add_argument("--beings", type=int, default=4,
+                        help="copies of the reference house its accelerated infancy lives in at once (./hbp fit "
+                             "--measure chooses it where it learns the most a second)")
+    parser.add_argument("--night-rows", type=int, default=4,
+                        help="rows of its day its night relives a step (./hbp fit --measure chooses it where it "
+                             "learns the most a second, within memory)")
     parser.add_argument("--guidance", type=float, default=0.8,
                         help="how often a caregiver guides it at birth (fades with age)")
     parser.add_argument("--guidance-years", type=float, default=3.0)
