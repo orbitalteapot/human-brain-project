@@ -619,3 +619,22 @@ def test_the_batteries_probe_the_fork_as_it_lives(made, monkeypatch):
     carried = session.continuity.inputs(session.state, 1, torch.device("cpu"), cfg.torch_dtype)
     context = made_with[-1]["context"]
     assert torch.equal(context["telemetry"], carried["telemetry"]) and "target" in made_with[-1]
+
+
+def test_the_matrix_says_which_choices_a_lesion_changes_and_how_far_they_lean(made):
+    """A part can move how far a choice leans and never which one wins. Beside the probes, each
+    lesion's share of the moments whose winner it changes (the basal ganglia's action, the motor
+    cortex's target, verb and speaking, Broca's next word) and its lean (total variation)."""
+    brain, narrative, cfg, bench = made
+    harness = L.Harness(brain, narrative)
+    result = L.run_matrix(harness, bench, probes=P.chosen(["act", "speak"]),
+                          parts=["basal_ganglia", "motor_cortex", "connectome"], draws=20, permutations=20)
+    choices = result["choices"]
+    assert set(choices) == {"basal_ganglia", "motor_cortex", "connectome"}
+    assert set(choices["motor_cortex"]) == {"action", "target", "verb", "speak", "words", "choice"}
+    assert choices["basal_ganglia"]["action"]["lean"] > 0 and choices["motor_cortex"]["action"]["lean"] == 0
+    assert choices["motor_cortex"]["target"]["lean"] > 0
+    assert all(entry["flips"] == 0 and entry.get("lean", 0) == 0 for entry in choices["connectome"].values()), \
+        "no pathway formed: silencing them changes nothing"
+    for entry in choices["basal_ganglia"].values():
+        assert 0.0 <= entry["flips"] <= 1.0

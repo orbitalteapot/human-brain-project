@@ -53,6 +53,11 @@ brain did above chance: 1 is back to chance. ``analyse`` reads it (``docs/lesion
 * a part with **no deficit** on any probe is reported as such: dead, redundant, or doing
   something no probe sees;
 * a probe the intact brain does at chance cannot show a deficit, and says so.
+
+Beside the probes, ``choices``: for each lesion, the share of the probes' moments whose winning
+choice it changes (the basal ganglia's action, the motor cortex's target, verb and whether it
+speaks, each next word Broca would write) and how far the choices lean without changing (total
+variation): a part can move how far a choice leans and never which one wins.
 """
 
 from __future__ import annotations
@@ -731,12 +736,15 @@ def run_matrix(harness: Harness, bench, probes: Optional[Sequence] = None,
     began = time.perf_counter()
     intact: Dict[str, Dict[str, Any]] = {}
     bench.forget()                     # every intact output computed again, so it is recorded
+    deciding = getattr(bench, "body", False)
     with harness.recording():
         bench.condition = "intact"
         for probe, _ in runnable:
             intact[probe.name] = bench.score(probe)
+        decided = _decided(bench) if deciding else None
     log(f"intact: {len(runnable)} probes in {time.perf_counter() - began:.1f}s")
     cells: Dict[str, Dict[str, Any]] = {}
+    changed: Dict[str, Dict[str, Dict[str, float]]] = OrderedDict()
     for key in keys:
         started = time.perf_counter()
         row = {}
@@ -746,13 +754,30 @@ def run_matrix(harness: Harness, bench, probes: Optional[Sequence] = None,
                 if intact[probe.name].get("missing"):
                     continue
                 row[probe.name] = bench.score(probe)
+            if decided is not None:
+                from .lesion_probes import choices
+
+                changed[key] = choices(decided, _decided(bench))
         bench.condition = "intact"
         cells[key] = row
         log(f"{key}: {time.perf_counter() - started:.1f}s")
     out = _assemble(harness, intact, cells, runnable, waiting, keys, draws, permutations, seed)
+    if changed:
+        out["choices"] = changed
     out["seconds"] = round(time.perf_counter() - began, 1)
     out["unrecorded"] = dict(harness.unrecorded)
     return out
+
+
+def _decided(bench) -> Dict[str, Any]:
+    """The bench's decisions under the brain as it is now (``lesion_probes.decisions``), the brain
+    left as it was."""
+    from .lesion_probes import decisions
+
+    with preserved(bench.brain, bench.narrative), torch.random.fork_rng(devices=[]), torch.no_grad():
+        torch.manual_seed(bench.seed)
+        bench.brain.eval()
+        return decisions(bench)
 
 
 def _assemble(harness, intact, cells, runnable, waiting, keys, draws, permutations, seed) -> Dict[str, Any]:
