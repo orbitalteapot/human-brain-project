@@ -680,3 +680,19 @@ def test_the_sessions_the_beings_token_begins_are_bounded_in_both_worlds(tmp_pat
     writer = SnapshotWriter(full, mode="session", max_bytes=1024)
     with pytest.raises(RuntimeError, match="--snapshots-max-gb"):
         writer.begin_session("x", by_being=True)
+
+
+@needs_godot
+def test_a_visitors_words_waiting_to_be_said_are_bounded(people_world):
+    """A visitor's lines wait to be said one a tick; a lockstep world with no being does not
+    tick at all. Past 16 waiting, a line is refused (as the reference world's VISITOR_SAYS),
+    where every line was kept, without bound."""
+    world = people_world
+    with _ws(world.url) as owner:
+        assert _answer(owner, {"type": "join", "name": "Talker", "kind": "visitor", "token": world.token},
+                       ("joined",))["type"] == "joined"
+        for k in range(16):
+            owner.send(json.dumps({"type": "say", "text": f"line {k}"}))
+        refused = _answer(owner, {"type": "say", "text": "one more"}, ("pong",), timeout=10)
+        assert refused == {"type": "error", "error": "too many words at once: this line was not said"}
+        owner.send(json.dumps({"type": "leave"}))

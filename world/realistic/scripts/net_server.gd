@@ -95,6 +95,11 @@ const MAX_SESSIONS := 32
 # WebSocketPeer waits for the peer to answer a close for ever, and a peer that never does
 # would keep its place among the sessions (and be read) as long as it liked.
 const CLOSE_GRACE_MSEC := 5000
+# A visitor's lines waiting to be said (one a tick, typed or recognised); a typed line past
+# them is refused, a recognised one dropped: a visitor who types faster than the world ticks,
+# or a world that does not tick (lockstep with no being), cannot grow the server without
+# bound (world/server.py's VISITOR_SAYS).
+const VISITOR_SAYS := 16
 
 var world
 var server = TCPServer.new()
@@ -784,7 +789,9 @@ func _handle(s, m: Dictionary) -> void:
 				_host_message(s, t, m)
 				return
 			var text = str(m.get("text", "")).strip_edges().left(300)
-			if s.kind == "visitor" and text != "":
+			if s.kind == "visitor" and text != "" and s.say.size() >= VISITOR_SAYS:
+				_send_text(s, {"type": "error", "error": "too many words at once: this line was not said"})
+			elif s.kind == "visitor" and text != "":
 				s.say.append({"text": text, "source": "typed"})
 		"verb":
 			var vb = str(m.get("verb", "none"))
@@ -1188,8 +1195,10 @@ func _transcribe_next(speaker: String) -> void:
 					line["confidence"] = snappedf(clampf(float(sure), 0.0, 1.0), 0.001)
 			if line["text"] != "":
 				for s in sessions:
-					if s.name == speaker:
+					if s.name == speaker and s.say.size() < VISITOR_SAYS:
 						s.say.append(line)
+					elif s.name == speaker:
+						print("ASR: %s has %d lines waiting to be said: one recognised was dropped" % [speaker, s.say.size()])
 		else:
 			print("ASR: %s did not answer (result %d, HTTP %d): %s was heard as sound only" % [asr_url, result, code, speaker])
 		http.queue_free()
