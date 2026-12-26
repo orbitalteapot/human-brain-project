@@ -1045,8 +1045,9 @@ def chain_continues(record: Path, head: Dict[str, Any],
 
 
 def checkpoint_loads(path: Path) -> Tuple[bool, str]:
-    """Whether the checkpoint at ``path`` loads (torch; mapped from the file, not read whole)
-    and holds a model."""
+    """Whether the checkpoint at ``path`` loads (torch; mapped from the file, not read whole; as
+    data only, ``load_payload``: a file that came back from a rented machine runs nothing) and
+    holds a model."""
     path = Path(path)
     if not path.exists():
         return False, f"no checkpoint at {path}"
@@ -1088,6 +1089,15 @@ def memories_load(life: Path) -> List[str]:
             except (OSError, ValueError) as error:
                 problems.append(f"{rel}: not readable JSON ({error})")
     return problems
+
+
+def loads(life: Path, checkpoint: str = f"{CLONE}/{CHECKPOINT}") -> Dict[str, Any]:
+    """Whether what came back loads (``checkpoint_loads``, ``memories_load``): every file read as
+    data only. ``./hbp trip home`` runs this step on its own, as the life's account (never root's),
+    with no network and the copy mounted read-only. ``{"ok", "problems", "checkpoint"}``."""
+    ok, said = checkpoint_loads(Path(life) / checkpoint)
+    problems = ([] if ok else [said]) + memories_load(Path(life))
+    return {"ok": not problems, "problems": problems, "checkpoint": said}
 
 
 def verify_return(life: Path, record: Path, before: Dict[str, Any], checkpoint: str = f"{CLONE}/{CHECKPOINT}",
@@ -1247,7 +1257,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m brain.trip", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="step", required=True)
-    for name in ("plan", "pack", "land", "verify", "put-back", "swap"):
+    for name in ("plan", "pack", "land", "verify", "loads", "put-back", "swap"):
         step = sub.add_parser(name)
         step.add_argument("--life", type=Path, required=name != "land")
         step.add_argument("--record", type=Path, default=None)
@@ -1266,8 +1276,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             step.add_argument("--pack", type=Path, required=True)
         if name == "land":
             step.add_argument("--volumes", default="life,record")
-        if name == "verify":
+        if name in ("verify", "loads"):
             step.add_argument("--checkpoint", default=f"{CLONE}/{CHECKPOINT}")
+        if name == "verify":
+            step.add_argument("--no-load", action="store_true",
+                              help="leave the checkpoint and the memories to the loads step (as the life's account)")
         if name == "put-back":
             step.add_argument("--held", type=Path, required=True)
         if name == "swap":
@@ -1305,7 +1318,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(json.dumps({v: land(args.pack, v, roots[v]) for v in args.volumes.split(",") if v}))
         elif args.step == "verify":
             before = json.loads((args.pack / TRIP_FILE).read_text(encoding="utf-8"))
-            verdict = verify_return(args.life, args.record, before, checkpoint=args.checkpoint)
+            verdict = verify_return(args.life, args.record, before, checkpoint=args.checkpoint,
+                                    load=not args.no_load)
+            print(json.dumps(verdict))
+            return 0 if verdict["ok"] else 1
+        elif args.step == "loads":
+            verdict = loads(args.life, checkpoint=args.checkpoint)
             print(json.dumps(verdict))
             return 0 if verdict["ok"] else 1
         elif args.step == "put-back":

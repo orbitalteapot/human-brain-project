@@ -677,3 +677,93 @@ def test_a_brain_its_episodes_and_its_people_are_on_disk_before_they_take_their_
         at = events.index(event)
         assert ("fsync", event[1]) in events[:at], f"{Path(event[2]).name}: renamed before its bytes were synced"
         assert ("fsync", os.path.dirname(event[2])) in events[at + 1:], f"{Path(event[2]).name}: its rename not synced"
+
+
+# ------------------------------------------------------------------ what a checkpoint may run
+class _Bomb:
+    """What a pickle may hold to run anything as it is read: here, it opens a file for writing."""
+
+    def __init__(self, marker: Path):
+        self.marker = str(marker)
+
+    def __reduce__(self):
+        return open, (self.marker, "w")
+
+
+def test_nothing_a_checkpoint_or_a_store_holds_is_run_as_it_loads(tmp_path):
+    """A checkpoint, an entity store, an episodic store and a mind state that come back from a
+    rented machine were unpickled whole (``weights_only=False``), the checkpoint as root in the
+    trip's check: whatever the file held ran. Each is now read as data only: one that holds more
+    is refused, and nothing in it runs; the life falls back to the save before."""
+    import pickle
+
+    from brain import checkpoint, trip
+    from brain.memory.entities import EntityStore
+    from brain.memory.episodic import EpisodicStore
+    from brain.memory.state import MindState
+
+    marker = tmp_path / "it-ran"
+    path = tmp_path / "life.pt"
+    torch.save({"model": {"w": torch.ones(2)}, "steps": 1}, path.with_suffix(".pt.1"))   # the save before
+    torch.save({"model": {"w": torch.ones(2)}, "steps": 2, "planted": _Bomb(marker)}, path)
+    ok, said = trip.checkpoint_loads(path)                                     # the trip's check
+    assert not ok and "not read" in said and not marker.exists(), said
+    with pytest.raises(pickle.UnpicklingError, match="holds more than data"):
+        checkpoint.load_payload(path)
+    payload, source = checkpoint.load_newest_valid(path)
+    assert payload["steps"] == 1 and source.name == "life.pt.1" and not marker.exists()
+    for loader in (EntityStore.load, EpisodicStore.load, MindState.load):
+        store = tmp_path / f"world.{loader.__qualname__.split('.')[0]}"
+        torch.save({"dim": 4, "planted": _Bomb(marker)}, store)
+        with pytest.raises(pickle.UnpicklingError):
+            loader(store)
+        assert not marker.exists(), loader.__qualname__
+
+
+def test_every_checkpoint_and_store_the_project_writes_is_data_only_and_still_loads(tmp_path):
+    """Read as data only, every file the life keeps with ``torch.save`` must still load: its
+    brain (weights, optimizer, scheduler, its self), its history, its mind state and its Mind's
+    policy, its entity and episodic stores (and the archive), its people memory (NumPy, no
+    pickle), and a fork's copy. None of them names anything beyond data."""
+    import numpy as np
+    from torch.serialization import get_unsafe_globals_in_checkpoint
+
+    from brain import checkpoint
+    from brain.memory.entities import EntityStore
+    from brain.memory.episodic import EpisodicStore
+    from brain.memory.people import PeopleMemory
+    from brain.memory.state import MindState
+    from brain.research.fork import Experiment
+    from test_research_protocols import _make_life
+
+    life = _make_life(tmp_path / "life")
+    folder = life.checkpoint.parent
+    entities = EntityStore(8)
+    entities.name_current(torch.eye(8)[0], "Anna")
+    entities.save(folder / "world.entities")
+    episodic = EpisodicStore(8, capacity=2, identity_dim=4)
+    for i in range(4):
+        episodic.write(torch.eye(8)[i], text=f"m{i}", visual=torch.ones(4), timestamp=float(i))
+    episodic.save(folder / "world.episodes")
+    people = PeopleMemory(folder / "memory" / "people")
+    people.enrol("Anna", faces=[("face:fp1", np.ones(8, np.float32))])
+    people.save()
+    fork = Experiment.create(life, tmp_path / "experiments", label="data", log=lambda *_: None).fork
+    written = [p for root in (folder, fork) for p in root.rglob("*") if p.is_file() and _torch_file(p)]
+    names = {p.name for p in written}
+    assert {"life.pt", "world.state", "life.pt.mind.pt", "world.entities", "world.episodes"} <= names, names
+    for path in written:
+        assert get_unsafe_globals_in_checkpoint(str(path)) == [], path
+        assert isinstance(torch.load(path, weights_only=True), dict), path
+    assert "optimizer" in checkpoint.load_payload(folder / "life.pt")
+    assert checkpoint.load_payload(fork / "checkpoints" / "life.pt")["model"]
+    assert EntityStore.load(folder / "world.entities").by_name("Anna") is not None
+    assert len(EpisodicStore.load(folder / "world.episodes").archive.rows()) == 2
+    assert MindState.load(folder / "world.state") is not None
+    assert PeopleMemory.load(folder / "memory" / "people").people
+
+
+def _torch_file(path: Path) -> bool:
+    import zipfile
+
+    return zipfile.is_zipfile(path) and any(n.endswith("data.pkl") for n in zipfile.ZipFile(path).namelist())

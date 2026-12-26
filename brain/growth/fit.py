@@ -1253,7 +1253,7 @@ def living(checkpoint, core: Machine, shards, roles, optimizer: str, life_copy: 
         try:
             import torch
 
-            stored = torch.load(episodes, map_location="cpu", weights_only=False)
+            stored = torch.load(episodes, map_location="cpu", weights_only=True)
             filling = int(stored.get("count", 0)) >= 0.5 * int(stored.get("capacity", 1))
         except Exception:  # noqa: BLE001 — unknown: planned as if its memory were filling, as ./hbp grow does
             filling = True

@@ -1777,7 +1777,7 @@ class Mind:
         if not path.exists():
             self.decisions.attach(decisions_path(path))     # its home, from the first choice
             return {"restored": "nothing", "decisions": len(self.decisions)}
-        payload = torch.load(path, map_location="cpu", weights_only=False)
+        payload = torch.load(path, map_location="cpu", weights_only=True)
         if payload.get("actions") != list(ACTIONS):
             # >>> think: a policy over an earlier action set is carried forward by name
             # (brain/checkpoint.py); its optimizer moments are for the old shapes.

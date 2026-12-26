@@ -240,7 +240,7 @@ class EntityStore:
         cls, path: Union[str, Path], device: Union[str, torch.device] = "cpu"
     ) -> "EntityStore":
         """A store as ``save`` wrote it, its bank on ``device``."""
-        payload = torch.load(path, map_location="cpu", weights_only=False)
+        payload = torch.load(path, map_location="cpu", weights_only=True)
         store = cls(
             payload["dim"], payload["capacity"], payload["exemplars"],
             payload["threshold"], device=device,

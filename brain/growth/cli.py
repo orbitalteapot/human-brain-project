@@ -115,7 +115,7 @@ def cmd_grow(args) -> int:
         try:
             import torch
 
-            stored = torch.load(episodes, map_location="cpu", weights_only=False)
+            stored = torch.load(episodes, map_location="cpu", weights_only=True)
             filling = int(stored.get("count", 0)) >= 0.5 * int(stored.get("capacity", 1))
         except Exception:  # noqa: BLE001 — unknown: plan as if it were filling
             filling = True
