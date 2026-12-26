@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="700" viewBox="0 0 960 700" role="img" aria-labelledby="t d"><title id="t">How it works</title><desc id="d">Diagram. The house in Oslo (the world: the household, and you visiting) gives it what it sees and hears; borrowed, frozen senses (DINOv2 for sight, Whisper's encoder for hearing) turn that into features; its brain, grown and trained (workspace, memory, prediction, drives, language inherited from Qwen3.5-2B, and the measured self: interoception, feelings, confidence, agency, its body), passes its state to the Mind, which decides each turn: attend, recall, think, ask, consult, use a tool, read or report; its motor cortex moves its body. What it does goes back into the world. A frozen teacher, Qwen3.5-9B, gives it language from day one. Everything it lives goes into its life memory; every night 01:00 to 05:00 it learns from the day, and a change to its own code passes through the gate: tested on a copy, kept only if every test passes, reversible.</desc><style>text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;}</style>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="700" viewBox="0 0 960 700" role="img" aria-labelledby="t d"><title id="t">How it works</title><desc id="d">Diagram. The house in Oslo (the world: the household, and you visiting) gives it what it sees and hears; borrowed, frozen senses on a GPU PC (DINOv2 for sight, at 448 px, an 8 by 8 grid of patches; Whisper's encoder for hearing) turn that into features; its brain, grown and trained (workspace, memory, prediction, drives, language inherited from a Qwen3.5 base model's layers, 2B or 4B, and the measured self: interoception, feelings, confidence, agency, its body), passes its state to the Mind, which decides each turn: attend, recall, think, ask, consult, use a tool, read or report; its motor cortex moves its body. What it does goes back into the world. A frozen teacher, Qwen3.5-9B or 27B, gives it language from day one. Everything it lives goes into its life memory; every night 01:00 to 05:00 it learns from the day, and a change to its own code passes through the gate: tested on a copy, kept only if every test passes, reversible.</desc><style>text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;}</style>
 <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7d8590"/></marker><pattern id="asleep" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#0d1117"/><line x1="0" y1="0" x2="0" y2="6" stroke="#7d8590" stroke-width="2"/></pattern></defs>
 <rect x="0.5" y="0.5" width="959" height="699" rx="14" fill="#151b23" stroke="#3d444d" stroke-width="1"/>
 <text x="32" y="46" font-size="24" font-weight="700" fill="#f0f6fc" text-anchor="start">How it works</text>
@@ -18,23 +18,25 @@
 <rect x="228" y="150" width="170" height="270" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
 <rect x="229" y="160" width="4" height="250" rx="2" fill="#00a888"/>
 <text x="242" y="174" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">Senses, borrowed</text>
-<text x="242" y="193" font-size="13" fill="#9198a1" text-anchor="start">sight: DINOv2</text>
-<text x="242" y="210" font-size="13" fill="#9198a1" text-anchor="start">hearing: Whisper's</text>
-<text x="242" y="227" font-size="13" fill="#9198a1" text-anchor="start">encoder</text>
-<text x="242" y="244" font-size="13" fill="#9198a1" text-anchor="start"></text>
-<text x="242" y="261" font-size="13" fill="#9198a1" text-anchor="start">frozen: never</text>
-<text x="242" y="278" font-size="13" fill="#9198a1" text-anchor="start">trained, on the</text>
-<text x="242" y="295" font-size="13" fill="#9198a1" text-anchor="start">GPU PC</text>
-<text x="242" y="312" font-size="13" fill="#9198a1" text-anchor="start"></text>
-<text x="242" y="329" font-size="13" fill="#9198a1" text-anchor="start">+ its body: needs,</text>
-<text x="242" y="346" font-size="13" fill="#9198a1" text-anchor="start">touch, where it is</text>
+<text x="242" y="193" font-size="13" fill="#9198a1" text-anchor="start">sight: DINOv2, its</text>
+<text x="242" y="210" font-size="13" fill="#9198a1" text-anchor="start">eyes at 448 px: an</text>
+<text x="242" y="227" font-size="13" fill="#9198a1" text-anchor="start">8 × 8 grid</text>
+<text x="242" y="244" font-size="13" fill="#9198a1" text-anchor="start">hearing: Whisper's</text>
+<text x="242" y="261" font-size="13" fill="#9198a1" text-anchor="start">encoder</text>
+<text x="242" y="278" font-size="13" fill="#9198a1" text-anchor="start"></text>
+<text x="242" y="295" font-size="13" fill="#9198a1" text-anchor="start">frozen: never</text>
+<text x="242" y="312" font-size="13" fill="#9198a1" text-anchor="start">trained, on the</text>
+<text x="242" y="329" font-size="13" fill="#9198a1" text-anchor="start">GPU PC</text>
+<text x="242" y="346" font-size="13" fill="#9198a1" text-anchor="start"></text>
+<text x="242" y="363" font-size="13" fill="#9198a1" text-anchor="start">+ its body: needs,</text>
+<text x="242" y="380" font-size="13" fill="#9198a1" text-anchor="start">touch, where it is</text>
 <rect x="426" y="150" width="262" height="270" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
 <rect x="427" y="160" width="4" height="250" rx="2" fill="#338ced"/>
 <text x="440" y="174" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">Its brain, grown</text>
 <text x="440" y="193" font-size="13" fill="#9198a1" text-anchor="start">workspace · memory · prediction</text>
 <text x="440" y="210" font-size="13" fill="#9198a1" text-anchor="start">drives · association</text>
-<text x="440" y="227" font-size="13" fill="#9198a1" text-anchor="start">language: it may start from</text>
-<text x="440" y="244" font-size="13" fill="#9198a1" text-anchor="start">Qwen3.5-2B's layers</text>
+<text x="440" y="227" font-size="13" fill="#9198a1" text-anchor="start">language: it may start from a</text>
+<text x="440" y="244" font-size="13" fill="#9198a1" text-anchor="start">Qwen3.5 base model (2B or 4B)</text>
 <rect x="440" y="274" width="234" height="132" rx="8" fill="#338ced" stroke="#338ced" stroke-width="1.2" fill-opacity="0.2"/>
 <text x="452" y="298" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">The self, measured</text>
 <text x="452" y="318" font-size="13" fill="#f0f6fc" text-anchor="start">interoception · feelings:</text>
@@ -66,8 +68,9 @@
 <rect x="228" y="446" width="170" height="92" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
 <rect x="229" y="456" width="4" height="72" rx="2" fill="#00a888"/>
 <text x="242" y="470" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">Teacher</text>
-<text x="242" y="489" font-size="13" fill="#9198a1" text-anchor="start">Qwen3.5-9B, frozen:</text>
-<text x="242" y="506" font-size="13" fill="#9198a1" text-anchor="start">language from day one</text>
+<text x="242" y="489" font-size="13" fill="#9198a1" text-anchor="start">Qwen3.5-9B or 27B,</text>
+<text x="242" y="506" font-size="13" fill="#9198a1" text-anchor="start">frozen: language</text>
+<text x="242" y="523" font-size="13" fill="#9198a1" text-anchor="start">from day one</text>
 <path d="M398,476 L446,476 L446,422" fill="none" stroke="#7d8590" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arrow)" stroke-linejoin="round" stroke-linecap="round"/>
 <rect x="516" y="446" width="172" height="92" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
 <rect x="517" y="456" width="4" height="72" rx="2" fill="#338ced"/>

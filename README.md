@@ -102,23 +102,35 @@ never claim to be human; asked what they are, they say "That's a question for th
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/day-dark.svg">
-  <img alt="A day in its life, from 05:00 to 05:00: it wakes at 05:00 and lives in the house; Marit brings bread at 07:30 and lights the fire at 16:45; Tobias comes after school at 15:30; Ingrid visits at 11:00 and has coffee from 16:30; Nora works in town from 08:30 to 17:30 and sleeps on the sofa bed from 01:00. The lamps are lit when the rooms are dark. Its night, 01:00 to 05:00: diary, relive, consolidate, practice, connect, tune, improve, then every change is checked, kept or undone." src="docs/img/day-light.svg" width="100%">
+  <img alt="A day in its life, from 05:00 to 05:00 on 21 January: it wakes at 05:00 and lives in the house; Marit brings bread at 07:30 and lights the fire at 16:45; Tobias comes after school at 15:30; Ingrid visits at 11:00 and has coffee from 16:30; Nora works in town from 08:30 to 17:30 and sleeps on the sofa bed from 01:00. The lamps are lit when the rooms are dark, from about four. At 01:00 it goes to bed and its night runs until 05:00." src="docs/img/day-light.svg" width="100%">
 </picture>
 
 Its day is whatever it does: wander, eat when it is hungry, play ball with Tobias, watch
 a film with Nora, read in the study, sit at its computer, talk to whoever visits. The
-clock only sends it to bed. At **01:00** it walks to its bed in the dark house and the
-night runs on its brain while its body sleeps: the day is written into its diary from
-its life memory and relived, then it consolidates what it was told, practises checkable
-questions, forms new connections between its regions where the day says they would
-help, tunes itself, and improves where it measures weakest. Every change is measured
-that night and **kept or undone before 05:00** ([docs/night.md](docs/night.md)).
+clock only sends it to bed.
+
+### Its night
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/night-dark.svg">
+  <img alt="Its night, 01:00 to 05:00, as a bar of phases with the time each gets if it takes all of its share: diary 01:00 to 01:04, relive to 02:00, consolidate to 02:33, practice to 03:14, connect to 03:56, tune to 04:21, improve to 04:45, then 15 minutes kept to measure and save. A table says what each phase does and what is kept: the diary only as the day's rows hold it; consolidate and practice only if held-out text got no more than 2% worse; a new pathway or a grown layer only if held-out moments are better with it; improve's means only if the target rose more than a control did; nothing at all if a phase was left running or a shard was lost. One night a night: a night that already ran or was interrupted is not slept again. Across machines: with core shards the workspace trains pipelined over the Spark and the shards, or the night trains on the Spark alone, or waits." src="docs/img/night-light.svg" width="100%">
+</picture>
+
+At **01:00** it walks to its bed in the dark house, and the night runs on its brain while
+its body sleeps. The day is written into its diary from its life memory and relived; then
+it consolidates what it was told, practises checkable questions, forms new connections
+between its regions where the day says they would help, tunes or grows its core, and
+improves where it measures weakest. Each phase gets its share of the time *left*, so a
+phase that runs long costs the others, never the morning. Every change is measured that
+night and **kept or undone before 05:00**. A restart inside the window never sleeps the
+same night twice, and with core shards the night trains across machines or waits
+([docs/night.md](docs/night.md)).
 
 ## How it works
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/how-it-works-dark.svg">
-  <img alt="How it works: its world (the house, the household, visitors) gives it sight and sound; borrowed frozen senses (DINOv2, Whisper's encoder) turn them into features; its grown brain, with the measured self inside it, passes its state to the Mind, which decides each turn (attend, recall, think, ask, consult, use a tool, read, report); its motor cortex moves its body back in the world. A frozen teacher gives it language from day one. Everything it lives goes to its life memory; every night it learns from the day, and a change to its code goes through the gate." src="docs/img/how-it-works-light.svg" width="100%">
+  <img alt="How it works: its world (the house, the household, visitors) gives it sight and sound; borrowed frozen senses on a GPU PC (DINOv2, seeing at 448 px as an 8 by 8 grid, and Whisper's encoder) turn them into features; its grown brain, with the measured self inside it, passes its state to the Mind, which decides each turn (attend, recall, think, ask, consult, use a tool, read, report); its motor cortex moves its body back in the world. A frozen teacher (Qwen3.5-9B or 27B) gives it language from day one. Everything it lives goes to its life memory; every night it learns from the day, and a change to its code goes through the gate." src="docs/img/how-it-works-light.svg" width="100%">
 </picture>
 
 - **The self is master; models are instruments.** An ordinary agent puts a large model at
@@ -133,20 +145,69 @@ that night and **kept or undone before 05:00** ([docs/night.md](docs/night.md)).
   expected, −0.84 on a plateau. Whether anything is *felt* is not something this, or
   anything, can establish.
 - **It inherits language, and it thinks.** Its reading, speech and workspace may begin as
-  the layers of a pretrained base model (Qwen3.5-2B), while the self, memory, drives and
-  feelings are grown. `think` is one of its actions: an inner monologue it reads back
-  before it answers ([docs/language.md](docs/language.md)).
+  the layers of a pretrained base model (Qwen3.5's 2B with `spark-donor`, its 4B with
+  `spark-max`), while the self, memory, drives and feelings are grown. `think` is one of
+  its actions: an inner monologue it reads back before it answers
+  ([docs/language.md](docs/language.md)).
 - **Friendship above obedience.** Every request is a choice: it helps, says "later, I'm
   tired", or declines with its reason, and nothing rewards agreeing
   ([docs/friendship.md](docs/friendship.md)).
-- **It changes itself, through a gate.** It may tune or grow its core, write helper
-  tools, and change its own code. A change is tested on a copy, kept only if every test
-  passes, and reversible; the gate, the measures and the record are out of its reach
-  ([docs/self-change.md](docs/self-change.md)).
+- **It changes itself, through a gate** ([below](#how-it-changes-itself)).
 
 The whole account, every number with its control: **[docs/architecture.md](docs/architecture.md)**.
-Every region, its layers and matrices, and how they connect, with the shape on every
-connection, read from the code: **[docs/brain-map.md](docs/brain-map.md)**.
+
+### One moment, through its brain
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/brain-dark.svg">
+  <img alt="One moment through its brain, every 2 seconds: its eyes (8 frames at 448 px), its ears, its world (things, voices, its body, its last action), its measured state and the words it reads or hears. Frozen on a GPU PC, DINOv2 makes each frame an 8 by 8 grid of patches and Whisper's encoder makes 25 positions of the sound. Its senses' cortex makes tokens: 12 object slots, 16 of sound, 18 of the scene with each person's bond, 2 of its state, 32 words. The workspace, 16 layers inherited from the donor, reads those 98 tokens with 12 of memory, 5 of the self and a last one whose readout is the moment's state. The readout goes to prediction, memory and the self; drives read memory. From memory it chooses one of 8 actions, speaks, and moves its body. Memory's recall and the self's state come back the next moment." src="docs/img/brain-light.svg" width="100%">
+</picture>
+
+Every two seconds of its life pass through it once. Its frozen senses on a GPU PC see and
+hear (DINOv2 sees each 448-pixel frame as an 8 × 8 grid; Whisper's encoder hears the
+sound), and its own cortex turns that into tokens: objects, sound, the scene with each
+person's bond, its state, the words. The workspace reads them in an order that puts what
+it perceives first, so the self's tokens, near the end, see all of it. Its readout goes to
+memory, prediction and the self; from memory it chooses one of eight actions, speaks and
+moves, and what it recalled and how it felt come back the next moment. Every region with
+its layers and matrices, and the shape on every connection, read from the code:
+**[docs/brain-map.md](docs/brain-map.md)**.
+
+### How it remembers, and knows who is there
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/memory-dark.svg">
+  <img alt="How it remembers: what it lives (someone speaking, someone seen, a name heard or told, what it does) goes to three memories. The people memory knows who is there from the second meeting on, by a look-up, not training: a voice print from a speaker model and a face from a full-resolution crop through DINOv2, both on the GPU PC, the body's look and the name, against a threshold calibrated on the people it has met; when it is not sure, it is someone it does not know yet. Its life memory keeps every turn word for word, with who, when and where. Episodes are written when an event ends, up to 1,000,000. Each moment 12 memory tokens enter its workspace: 8 recalled episodes, 3 from its life memory, 1 from the narrative. At night the diary is written and checked, the day relived, what it was told consolidated. A visitor who withdraws is forgotten from every store and the record." src="docs/img/memory-light.svg" width="100%">
+</picture>
+
+Knowing someone is a look-up, not training: from the second meeting it knows a person by
+their voice print, their face (seen through its own eyes at full resolution), their look
+and the name they gave, each against a threshold calibrated on the people it has met, and
+when it is not sure it treats them as someone new rather than guess. Its life memory keeps
+every turn word for word with who said it, so a quote is exact and "what did Tobias say
+about the ball?" has an answer. Each moment, what it recalls comes back into its workspace;
+each night, the day is written, relived and consolidated. A visitor who withdraws is
+removed from every one of these stores; only what its weights already learned stays ([faces and voices](docs/region-parallel.md#faces-the-borrowed-vision-encoder-on-a-face-crop),
+[consent](docs/research/consent.md)).
+
+### How it changes itself
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/self-change-dark.svg">
+  <img alt="How it changes itself. Each night the improve phase aims at its weakest measured skill, chooses a means (practise it, write a helper, change its code, tune its core) and keeps it only if the target rose more than a control did. A change to its code: on the Spark, the night chooses up to 3 files; the code relay, by night only and within the owner's budget, strips names, emails and phone numbers; over TLS the code writer on the gateway PC, holding the owner's API key, asks the Anthropic Messages API with the model the owner chose; the files come back to the gate, which refuses protected paths and runs the whole test suite on a contained copy. Kept changes are committed as Self-change, never pushed, and measured the next night, undone if worse. Out of its reach: the gate and sandbox, how it is measured, its world and rewards, the code relay and writer, the keys to other machines, the record." src="docs/img/self-change-light.svg" width="100%">
+</picture>
+
+It may tune or grow its core, write helper tools, and change its own code, and each
+night's last phase does so on purpose, for the weakness it measured. A change to its code
+is written at night by the model you chose, through the Anthropic Messages API: the code
+relay on the Spark lets a request out only by night and within your budget (by default at
+most 5 requests, 250,000 input and 60,000 output tokens a night), with names, email
+addresses and phone numbers stripped, and the code writer beside the gateway holds your
+key. The gate judges what comes back as it judges any change: the whole test suite on a
+contained copy, kept only if every test passes, committed as `Self-change`, never pushed,
+measured the next night and undone if it made things worse. The gate, the measures, its
+world, the relay and the record are out of its reach
+([docs/self-change.md](docs/self-change.md)).
 
 ## Growing up
 
@@ -291,7 +352,7 @@ did not count. <b>Demo data</b>: milestones planted on known days in a made-up l
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/where-it-runs-dark.svg">
-  <img alt="Where it runs: on the DGX Spark (128 GB), the containers life (the brain, 8 billion parameters with spark-max), writer, page, record-jobs and web-relay (its computer's way to the gateway, names stripped there), behind the door (nginx); on the world PC (a 16 GB GPU), world (Godot), asr (Whisper large-v3), people and library; on the 32 GB GPU PC, features (DINOv2-L, Whisper's encoder), teacher (Qwen3.5-27B in 4-bit), and the gateway with SearXNG, answering the Spark alone over TLS with a pre-shared key; an anchors' machine with an append-only log; phones running the people's small models as apps; you with a browser and the visit client. Only the gateway reaches the internet." src="docs/img/where-it-runs-light.svg" width="100%">
+  <img alt="Where it runs: on the DGX Spark (128 GB), the containers life (the brain, 8.06 billion parameters with spark-max), writer, page, record-jobs, web-relay (its computer's look-ups, names stripped there) and code-relay (the night's way to its code writer, by night and within a budget), behind the door (nginx); on the world PC (a 16 GB GPU), world (Godot), asr (Whisper large-v3), people and library; on the 32 GB GPU PC, features (DINOv2-L, Whisper's encoder), teacher (Qwen3.5-27B in 4-bit), the gateway with SearXNG and the code writer, answering the Spark alone over TLS with a pre-shared key; an anchors' machine with an append-only log; a core shard, a second Spark on a direct cable, if you add one; phones running the people's small models as apps; you with a browser and the visit client. Only the gateway PC's web-net reaches the internet." src="docs/img/where-it-runs-light.svg" width="100%">
 </picture>
 
 One life across your machines, all on the home network: the brain on a **DGX Spark**,
@@ -304,9 +365,10 @@ whose day and night fit the Spark's 128 GB with its headroom
 ([docs/hardware.md](docs/hardware.md): computed and measured parts, and what nothing here
 could measure). Nothing reaches the internet but the being's own computer on the
 study desk, and only through its read-only web gateway, which runs on the 32 GB GPU PC: the
-Spark strips the house's names from each look-up and asks it over TLS with a pre-shared key,
-so the Spark and the other machines can be cut off the internet once set up (`./hbp
-offline`). Its infancy runs on the Spark in
+Spark strips the house's names from each look-up and asks it over TLS with a pre-shared key.
+The writer of its code changes runs beside the gateway, with your API key, and is asked
+only at night. So the Spark and the other machines can be cut off the internet once set up
+(`./hbp offline`). Its infancy runs on the Spark in
 the fast reference house; `tests/test_life_in_godot.py` runs a life end to end in the
 Godot world. Machine by machine, with the first-day checklist:
 **[docs/setup.md](docs/setup.md)**; the owner's daily running:
@@ -407,15 +469,18 @@ several machines, and the commands at its terminal are in
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/safety-dark.svg">
-  <img alt="Safety and privacy: the being's container has no route to the internet; its computer's gateway searches and reads pages read-only, names stripped, every look-up recorded; the record's writer is the only writer, with no network, every row chained by hash and anchored daily elsewhere; visitors consent first and, if they withdraw, are forgotten, with only a salted fingerprint of their name kept to turn them away; a change to its own code passes the gate, which it cannot change." src="docs/img/safety-light.svg" width="100%">
+  <img alt="Safety and privacy: the being's container has no route to the internet. Two things leave the house, both from the gateway PC: its computer's look-ups, read-only, names stripped, every look-up recorded; and at night only, the code writer's requests for a change to its code, within your budget, names, emails and phone numbers stripped first, every exchange recorded, the files that come back judged by the gate. The record's writer is the only writer, with no network, every row chained by hash and anchored daily elsewhere; visitors consent first and, if they withdraw, are forgotten, with only a salted fingerprint of their name kept to turn them away; it cannot change the gate, the measures or the keys." src="docs/img/safety-light.svg" width="100%">
 </picture>
 
-- **No internet, but one read-only door.** The life, its world, the people's models and the
-  code it writes stay on the home network. Its computer may search and read pages through
-  a gateway on the 32 GB GPU PC; names, email addresses and phone numbers are stripped on
-  the Spark first, private addresses refused, and every look-up recorded
-  ([docs/computer.md](docs/computer.md)). After set-up the other machines can be cut off
-  the internet (`./hbp offline`).
+- **No internet, but two narrow doors.** The life, its world and the people's models stay
+  on the home network. Its computer may search and read pages through a gateway on the
+  32 GB GPU PC; names, email addresses and phone numbers are stripped on the Spark first,
+  private addresses refused, and every look-up recorded ([docs/computer.md](docs/computer.md)).
+  At night, the writer of its code changes on the same PC sends the Anthropic API the code a
+  change is for, its test output and the weakness, sanitised the same way and within your
+  budget, every exchange recorded; the API provider keeps what it is sent under its own
+  terms ([docs/self-change.md](docs/self-change.md#who-writes-its-code-changes)). After
+  set-up the other machines can be cut off the internet (`./hbp offline`).
 - **A record it cannot rewrite.** Rows go to one writer process with no network; each is
   chained by hash to the one before, and the chain is anchored daily on another machine
   ([docs/research/capture.md](docs/research/capture.md)).
@@ -426,8 +491,9 @@ several machines, and the commands at its terminal are in
   without consenting again ([docs/research/consent.md](docs/research/consent.md),
   [governance](docs/research/governance.md)).
 - **What it cannot change.** The gate and the sandbox, how it is measured (evaluation
-  code, existing tests, the interoceptive monitor), its research tools, the keys to your
-  other machines, checkpoint saving and data. A self that could edit those could make any
+  code, existing tests, the interoceptive monitor), its research tools, its world, who
+  writes its code changes and when (the code relay and writer), the keys to your other
+  machines, checkpoint saving and data. A self that could edit those could make any
   claim about itself true. Its helpers always run contained: your files hidden, no
   network, nothing writable outside their own folder ([docs/self-change.md](docs/self-change.md)).
 - **Its welfare, and a robot later.** Welfare rules run in the record's writer and can end
@@ -461,6 +527,7 @@ where that can be watched, and a suite that catches it when it doesn't.
 | **Safety, and where it came from** | [security-review.md](docs/security-review.md) · [history.md](docs/history.md) (the original developmental brain) · [developmental-brain.md](docs/developmental-brain.md) |
 
 <sub>The illustrations are drawn by [`docs/img/make_illustrations.py`](docs/img/make_illustrations.py)
-(plain SVG, light and dark); the pictures of the house by `scripts/house_pictures.py` and
-`scripts/screenshots.py`; the reports' pictures from made-up data by
-`python -m brain.research.report`.</sub>
+(plain SVG, light and dark; the night's phases and the brain's streams read from the code), the
+brain map by [`scripts/brain_map.py`](scripts/brain_map.py); the pictures of the house by
+`scripts/house_pictures.py` and `scripts/screenshots.py`; the reports' pictures from made-up
+data by `python -m brain.research.report`.</sub>

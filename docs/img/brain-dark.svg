@@ -1,0 +1,166 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="1014" viewBox="0 0 960 1014" role="img" aria-labelledby="t d"><title id="t">One moment, through its brain</title><desc id="d">Diagram of one moment, 2 seconds of its life, read from the code's brain map. What reaches it: its eyes (8 frames at 448 px), its ears, its world (things, voices, its body, its last action), its measured state (24 channels, drives, telemetry) and words read or heard. Frozen on a GPU PC: DINOv2 turns each frame into an 8 by 8 grid of patches; Whisper's encoder turns the sound into 25 positions. Its senses' cortex: the visual cortex groups the patches into 12 object slots, the auditory cortex makes 16 sound tokens, the scene cortex 18 tokens with each person's bond, the relay and brainstem its state as 2 tokens, reading 32 word tokens; the thalamus sets a gain on slots and frames from the last moment. The workspace reads the 98 tokens in that order, percepts first, then words, memory and self, through 16 layers inherited from the donor; its readout goes to memory, prediction (surprise) and the self (24 channels: interoception, feelings, confidence, agency); drives read memory. From memory, choosing picks one of 8 actions, speaking writes its words and the motor cortex moves its body. Carried to the next moment: memory and its recall, the self's state, the gain on its senses, and a copy of the action it sent.</desc><style>text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;}</style>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7d8590"/></marker><marker id="arrow338ced" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#338ced"/></marker><pattern id="asleep" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#0d1117"/><line x1="0" y1="0" x2="0" y2="6" stroke="#7d8590" stroke-width="2"/></pattern></defs>
+<rect x="0.5" y="0.5" width="959" height="1013" rx="14" fill="#151b23" stroke="#3d444d" stroke-width="1"/>
+<text x="32" y="46" font-size="24" font-weight="700" fill="#f0f6fc" text-anchor="start">One moment, through its brain</text>
+<text x="32" y="72" font-size="14" fill="#9198a1" text-anchor="start">Every 2 s of its life, from what reaches it to what it does. Read from the code: docs/brain-map.md has every layer and shape.</text>
+<rect x="24" y="104" width="172" height="94" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="25" y="114" width="4" height="74" rx="2" fill="#d28e05"/>
+<text x="38" y="128" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">Its eyes</text>
+<text x="38" y="147" font-size="13" fill="#9198a1" text-anchor="start">8 frames a moment,</text>
+<text x="38" y="164" font-size="13" fill="#9198a1" text-anchor="start">448 px</text>
+<rect x="208" y="104" width="172" height="94" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="209" y="114" width="4" height="74" rx="2" fill="#d28e05"/>
+<text x="222" y="128" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">Its ears</text>
+<text x="222" y="147" font-size="13" fill="#9198a1" text-anchor="start">2 s of sound</text>
+<rect x="392" y="104" width="172" height="94" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="393" y="114" width="4" height="74" rx="2" fill="#d28e05"/>
+<text x="406" y="128" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">Its world</text>
+<text x="406" y="147" font-size="13" fill="#9198a1" text-anchor="start">things, voices, its</text>
+<text x="406" y="164" font-size="13" fill="#9198a1" text-anchor="start">body, its last action</text>
+<rect x="576" y="104" width="172" height="94" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="577" y="114" width="4" height="74" rx="2" fill="#d28e05"/>
+<text x="590" y="128" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">Its state</text>
+<text x="590" y="147" font-size="13" fill="#9198a1" text-anchor="start">24 measured</text>
+<text x="590" y="164" font-size="13" fill="#9198a1" text-anchor="start">channels, drives,</text>
+<text x="590" y="181" font-size="13" fill="#9198a1" text-anchor="start">telemetry</text>
+<rect x="760" y="104" width="172" height="94" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="761" y="114" width="4" height="74" rx="2" fill="#d28e05"/>
+<text x="774" y="128" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">Words</text>
+<text x="774" y="147" font-size="13" fill="#9198a1" text-anchor="start">read, or heard said</text>
+<rect x="14" y="212" width="376" height="117" rx="12" fill="#00a888" fill-opacity="0.12"/>
+<text x="122" y="229" font-size="12" fill="#9198a1" text-anchor="start">frozen, on a GPU PC</text>
+<rect x="24" y="238" width="172" height="79" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="25" y="248" width="4" height="59" rx="2" fill="#00a888"/>
+<text x="38" y="262" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">DINOv2</text>
+<text x="38" y="281" font-size="13" fill="#9198a1" text-anchor="start">each frame: an 8 × 8</text>
+<text x="38" y="298" font-size="13" fill="#9198a1" text-anchor="start">grid of patches</text>
+<rect x="208" y="238" width="172" height="79" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="209" y="248" width="4" height="59" rx="2" fill="#00a888"/>
+<text x="222" y="262" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">Whisper's</text>
+<text x="222" y="281" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">encoder</text>
+<text x="222" y="300" font-size="13" fill="#9198a1" text-anchor="start">25 positions</text>
+<line x1="110" y1="198" x2="110" y2="236" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="294" y1="198" x2="294" y2="236" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)"/>
+<rect x="24" y="357" width="172" height="111" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="25" y="367" width="4" height="91" rx="2" fill="#00a888"/>
+<text x="38" y="381" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">Visual cortex</text>
+<text x="38" y="400" font-size="13" fill="#9198a1" text-anchor="start">12 object slots,</text>
+<text x="38" y="417" font-size="13" fill="#9198a1" text-anchor="start">followed frame to</text>
+<text x="38" y="434" font-size="13" fill="#9198a1" text-anchor="start">frame</text>
+<rect x="208" y="357" width="172" height="111" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="209" y="367" width="4" height="91" rx="2" fill="#00a888"/>
+<text x="222" y="381" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">Auditory cortex</text>
+<text x="222" y="400" font-size="13" fill="#9198a1" text-anchor="start">16 sound tokens</text>
+<rect x="392" y="357" width="172" height="111" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="393" y="367" width="4" height="91" rx="2" fill="#00a888"/>
+<text x="406" y="381" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">Scene cortex</text>
+<text x="406" y="400" font-size="13" fill="#9198a1" text-anchor="start">18 tokens: 16 things,</text>
+<text x="406" y="417" font-size="13" fill="#9198a1" text-anchor="start">its body, its action;</text>
+<text x="406" y="434" font-size="13" fill="#9198a1" text-anchor="start">each person's bond</text>
+<text x="406" y="451" font-size="13" fill="#9198a1" text-anchor="start">added</text>
+<rect x="576" y="357" width="172" height="111" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="577" y="367" width="4" height="91" rx="2" fill="#00a888"/>
+<text x="590" y="381" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">Relay · brainstem</text>
+<text x="590" y="400" font-size="13" fill="#9198a1" text-anchor="start">its state, as 2 tokens</text>
+<rect x="760" y="357" width="172" height="111" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="761" y="367" width="4" height="91" rx="2" fill="#9887ef"/>
+<text x="774" y="381" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">Reading</text>
+<text x="774" y="400" font-size="13" fill="#9198a1" text-anchor="start">the donor's first 4</text>
+<text x="774" y="417" font-size="13" fill="#9198a1" text-anchor="start">layers: 32 word</text>
+<text x="774" y="434" font-size="13" fill="#9198a1" text-anchor="start">tokens</text>
+<line x1="110" y1="317" x2="110" y2="355" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="294" y1="317" x2="294" y2="355" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="478" y1="198" x2="478" y2="355" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="662" y1="198" x2="662" y2="355" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="846" y1="198" x2="846" y2="355" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)"/>
+<rect x="25" y="524" width="96.5263" height="34" rx="5" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.44"/>
+<text x="73.2632" y="546" font-size="13" fill="#f0f6fc" text-anchor="middle">12 object slots</text>
+<rect x="123.526" y="524" width="129.368" height="34" rx="5" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.44"/>
+<text x="188.211" y="546" font-size="13" fill="#f0f6fc" text-anchor="middle">16 sound</text>
+<rect x="254.895" y="524" width="145.789" height="34" rx="5" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.44"/>
+<text x="327.789" y="546" font-size="13" fill="#f0f6fc" text-anchor="middle">18 scene</text>
+<rect x="402.684" y="524" width="82" height="34" rx="5" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.44"/>
+<text x="443.684" y="546" font-size="13" fill="#f0f6fc" text-anchor="middle">2 state</text>
+<rect x="486.684" y="524" width="260.737" height="34" rx="5" fill="#9887ef" stroke="#9887ef" stroke-width="1" fill-opacity="0.44"/>
+<text x="617.053" y="546" font-size="13" fill="#f0f6fc" text-anchor="middle">32 words</text>
+<rect x="749.421" y="524" width="96.5263" height="34" rx="5" fill="#338ced" stroke="#338ced" stroke-width="1" fill-opacity="0.44"/>
+<text x="797.684" y="546" font-size="13" fill="#f0f6fc" text-anchor="middle">12 memory</text>
+<rect x="847.947" y="524" width="39.0526" height="34" rx="5" fill="#d28e05" stroke="#d28e05" stroke-width="1" fill-opacity="0.44"/>
+<text x="867.474" y="546" font-size="13" fill="#f0f6fc" text-anchor="middle">5 self</text>
+<rect x="889" y="524" width="46" height="34" rx="5" fill="#9887ef" stroke="#9887ef" stroke-width="1" fill-opacity="0.44"/>
+<text x="912" y="546" font-size="13" fill="#f0f6fc" text-anchor="middle">CLS</text>
+<line x1="110" y1="468" x2="73.2632" y2="522" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="294" y1="468" x2="188.211" y2="522" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="478" y1="468" x2="327.789" y2="522" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="662" y1="468" x2="443.684" y2="522" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="846" y1="468" x2="617.053" y2="522" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)"/>
+<text x="24" y="578" font-size="13" font-weight="650" fill="#f0f6fc" text-anchor="start">Its workspace reads these 98 tokens each moment, in this order</text>
+<rect x="24" y="598" width="560" height="94" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="25" y="608" width="4" height="74" rx="2" fill="#9887ef"/>
+<text x="38" y="622" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">Workspace (prefrontal cortex): 16 layers from the donor</text>
+<text x="38" y="641" font-size="13" fill="#9198a1" text-anchor="start">12 Gated DeltaNet and 4 attention layers. Each token sees only those before it, so</text>
+<text x="38" y="658" font-size="13" fill="#9198a1" text-anchor="start">what it perceives comes first and the self sees all of it. The last token's readout is</text>
+<text x="38" y="675" font-size="13" fill="#9198a1" text-anchor="start">the moment's state.</text>
+<rect x="24" y="736" width="214" height="111" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="25" y="746" width="4" height="91" rx="2" fill="#d28e05"/>
+<text x="38" y="760" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">Prediction (cerebellum)</text>
+<text x="38" y="779" font-size="13" fill="#9198a1" text-anchor="start">predicts the next moment; its</text>
+<text x="38" y="796" font-size="13" fill="#9198a1" text-anchor="start">error is surprise: curiosity,</text>
+<text x="38" y="813" font-size="13" fill="#9198a1" text-anchor="start">event boundaries, the self</text>
+<rect x="250" y="736" width="186" height="111" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="251" y="746" width="4" height="91" rx="2" fill="#d28e05"/>
+<text x="264" y="760" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">Drives</text>
+<text x="264" y="779" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">(hypothalamus)</text>
+<text x="264" y="798" font-size="13" fill="#9198a1" text-anchor="start">curiosity, boredom,</text>
+<text x="264" y="815" font-size="13" fill="#9198a1" text-anchor="start">sleep pressure</text>
+<rect x="448" y="736" width="238" height="111" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="449" y="746" width="4" height="91" rx="2" fill="#338ced"/>
+<text x="462" y="760" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">Memory (hippocampus)</text>
+<text x="462" y="779" font-size="13" fill="#9198a1" text-anchor="start">a memory trace; recalls 8 of its</text>
+<text x="462" y="796" font-size="13" fill="#9198a1" text-anchor="start">episodes, and its life memory;</text>
+<text x="462" y="813" font-size="13" fill="#9198a1" text-anchor="start">writes an episode when an event</text>
+<text x="462" y="830" font-size="13" fill="#9198a1" text-anchor="start">ends</text>
+<rect x="698" y="736" width="238" height="111" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="699" y="746" width="4" height="91" rx="2" fill="#d28e05"/>
+<text x="712" y="760" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">The self</text>
+<text x="712" y="779" font-size="13" fill="#9198a1" text-anchor="start">interoception, feelings,</text>
+<text x="712" y="796" font-size="13" fill="#9198a1" text-anchor="start">confidence in its answer,</text>
+<text x="712" y="813" font-size="13" fill="#9198a1" text-anchor="start">agency: 24 channels</text>
+<line x1="131" y1="712" x2="817" y2="712" stroke="#7d8590" stroke-width="1.5"/>
+<line x1="304" y1="692" x2="304" y2="712" stroke="#7d8590" stroke-width="1.5"/>
+<line x1="131" y1="712" x2="131" y2="734" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="567" y1="712" x2="567" y2="734" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="817" y1="712" x2="817" y2="734" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)"/>
+<text x="312" y="706" font-size="12" fill="#9198a1" text-anchor="start">its readout</text>
+<line x1="448" y1="776" x2="438" y2="776" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M662,736 L662,722 L797.684,722 L797.684,560" fill="none" stroke="#338ced" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#arrow338ced)" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M908,736 L908,710 L867.474,710 L867.474,560" fill="none" stroke="#338ced" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#arrow338ced)" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="600" y="612" font-size="12" fill="#9198a1" text-anchor="start">Blue, dashed: carried to the</text>
+<text x="600" y="628" font-size="12" fill="#9198a1" text-anchor="start">next moment. Memory's recall</text>
+<text x="600" y="644" font-size="12" fill="#9198a1" text-anchor="start">returns as memory tokens; the</text>
+<text x="600" y="660" font-size="12" fill="#9198a1" text-anchor="start">self's state as self tokens, the</text>
+<text x="600" y="676" font-size="12" fill="#9198a1" text-anchor="start">relay, and the gain on its</text>
+<text x="600" y="692" font-size="12" fill="#9198a1" text-anchor="start">senses.</text>
+<line x1="567" y1="847" x2="567" y2="867" stroke="#7d8590" stroke-width="1.5"/>
+<line x1="174" y1="867" x2="786" y2="867" stroke="#7d8590" stroke-width="1.5"/>
+<rect x="24" y="891" width="300" height="77" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="25" y="901" width="4" height="57" rx="2" fill="#e76624"/>
+<text x="38" y="915" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">Choosing (basal ganglia)</text>
+<text x="38" y="934" font-size="13" fill="#9198a1" text-anchor="start">one of 8: attend, ask, consult, use a tool,</text>
+<text x="38" y="951" font-size="13" fill="#9198a1" text-anchor="start">read, replay, report, think</text>
+<rect x="340" y="891" width="280" height="77" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="341" y="901" width="4" height="57" rx="2" fill="#9887ef"/>
+<text x="354" y="915" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">Speaking (Broca's area)</text>
+<text x="354" y="934" font-size="13" fill="#9198a1" text-anchor="start">the donor's 24 layers: its words, from</text>
+<text x="354" y="951" font-size="13" fill="#9198a1" text-anchor="start">memory and all 98 tokens</text>
+<rect x="636" y="891" width="300" height="77" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="637" y="901" width="4" height="57" rx="2" fill="#e76624"/>
+<text x="650" y="915" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">Motor cortex</text>
+<text x="650" y="934" font-size="13" fill="#9198a1" text-anchor="start">where to look and go (5 axes), one of 23</text>
+<text x="650" y="951" font-size="13" fill="#9198a1" text-anchor="start">verbs, whether to speak</text>
+<line x1="174" y1="867" x2="174" y2="889" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="480" y1="867" x2="480" y2="889" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="786" y1="867" x2="786" y2="889" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)"/>
+<text x="575" y="861" font-size="12" fill="#9198a1" text-anchor="start">from memory</text>
+<text x="480" y="994" font-size="13" fill="#9198a1" text-anchor="middle">It acts and speaks in its world; a copy of what it sent goes to prediction and to the next moment's scene.</text>
+</svg>

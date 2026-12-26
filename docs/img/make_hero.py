@@ -24,6 +24,8 @@ NAVY = (14, 23, 38)
 
 
 def font(name: str, size: int) -> ImageFont.FreeTypeFont:
+    """The system's Inter face ``name`` at ``size`` px; DejaVu Sans (bold for a bold name)
+    where Inter is not installed, and Pillow's own small font where neither is."""
     for path in (f"/usr/share/fonts/opentype/inter/{name}.otf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
                  if "Bold" in name else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"):
         if Path(path).exists():
@@ -43,6 +45,8 @@ def rounded(image: Image.Image, radius: int, border: int = 3) -> Image.Image:
 
 
 def shadow(canvas: Image.Image, box, radius: int) -> None:
+    """A soft drop shadow under ``box`` (x0, y0, x1, y1) on ``canvas``, offset down and right,
+    for a small picture to sit on."""
     layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
     x0, y0, x1, y1 = box
     ImageDraw.Draw(layer).rounded_rectangle((x0 + 4, y0 + 8, x1 + 4, y1 + 8), radius=radius, fill=(0, 0, 0, 120))
@@ -50,6 +54,9 @@ def shadow(canvas: Image.Image, box, radius: int) -> None:
 
 
 def main(winter: Path, eye: Path, household: Path, out: Path = HERE / "hero.png") -> None:
+    """Compose the banner: the house in the snow on the right fading into navy on the left,
+    the title and its line, the being's own eyes and the household as two small framed
+    pictures, the renderer's note; saved as a 256-colour PNG to stay small."""
     canvas = Image.new("RGBA", (W, H), NAVY + (255,))
     # the house in the snow, on the right
     house = Image.open(winter).convert("RGB")

@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="440" viewBox="0 0 960 440" role="img" aria-labelledby="t d"><title id="t">Safety and privacy</title><desc id="d">Diagram. The being's container has no route to the internet: its one way out is its computer's read-only web gateway, which searches and reads pages with names stripped and records every look-up. The research record is written only by its writer, which has no network; every row is chained by hash to the one before and the chain is anchored daily on another machine. Visitors consent first (consent text v2 says what is kept); a visitor who withdraws is forgotten: their words and name become [forgotten], and only a salted fingerprint of their name is kept, to turn them away by name. A change the being makes to its own code passes the gate; it cannot change the gate, how it is measured, the record or the keys.</desc><style>text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;}</style>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="560" viewBox="0 0 960 560" role="img" aria-labelledby="t d"><title id="t">Safety and privacy</title><desc id="d">Diagram. The being's container has no route to the internet. Two things leave the house, both from the gateway PC: its computer's look-ups, through a read-only web gateway that searches and reads pages with names stripped and records every look-up; and, at night only, the code writer's requests, which carry the code a change is for, its test output and the weakness, sanitised, within the owner's budget, every exchange recorded. The research record is written only by its writer, which has no network; every row is chained by hash to the one before and the chain is anchored daily on another machine. Visitors consent first (consent text v2 says what is kept); a visitor who withdraws is forgotten: their words and name become [forgotten], and only a salted fingerprint of their name is kept, to turn them away by name. A change the being makes to its own code passes the gate; it cannot change the gate, how it is measured, the record or the keys.</desc><style>text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;}</style>
 <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7d8590"/></marker><pattern id="asleep" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#0d1117"/><line x1="0" y1="0" x2="0" y2="6" stroke="#7d8590" stroke-width="2"/></pattern></defs>
-<rect x="0.5" y="0.5" width="959" height="439" rx="14" fill="#151b23" stroke="#3d444d" stroke-width="1"/>
+<rect x="0.5" y="0.5" width="959" height="559" rx="14" fill="#151b23" stroke="#3d444d" stroke-width="1"/>
 <text x="32" y="46" font-size="24" font-weight="700" fill="#f0f6fc" text-anchor="start">Safety and privacy</text>
-<text x="32" y="72" font-size="14" fill="#9198a1" text-anchor="start">What it can reach, who writes its record, what visitors agree to, and what it cannot change.</text>
+<text x="32" y="72" font-size="14" fill="#9198a1" text-anchor="start">What leaves the house, who writes its record, what visitors agree to, and what it cannot change.</text>
 <rect x="24" y="106" width="210" height="128" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
 <rect x="25" y="116" width="4" height="108" rx="2" fill="#338ced"/>
 <text x="38" y="130" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">The being</text>
@@ -17,14 +17,33 @@
 <text x="284" y="166" font-size="13" fill="#9198a1" text-anchor="start">read-only; names</text>
 <text x="284" y="183" font-size="13" fill="#9198a1" text-anchor="start">stripped; every look-up</text>
 <text x="284" y="200" font-size="13" fill="#9198a1" text-anchor="start">in its record</text>
-<rect x="516" y="106" width="180" height="128" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1" stroke-dasharray="5 4"/>
-<rect x="517" y="116" width="4" height="108" rx="2" fill="#eb6263"/>
+<rect x="516" y="106" width="162" height="290" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1" stroke-dasharray="5 4"/>
+<rect x="517" y="116" width="4" height="270" rx="2" fill="#eb6263"/>
 <text x="530" y="130" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">The internet</text>
-<text x="530" y="149" font-size="13" fill="#9198a1" text-anchor="start">behind a firewall</text>
-<text x="530" y="166" font-size="13" fill="#9198a1" text-anchor="start">that refuses the</text>
-<text x="530" y="183" font-size="13" fill="#9198a1" text-anchor="start">house</text>
+<text x="530" y="149" font-size="13" fill="#9198a1" text-anchor="start">only from the</text>
+<text x="530" y="166" font-size="13" fill="#9198a1" text-anchor="start">gateway PC's</text>
+<text x="530" y="183" font-size="13" fill="#9198a1" text-anchor="start">web-net, behind</text>
+<text x="530" y="200" font-size="13" fill="#9198a1" text-anchor="start">a firewall that</text>
+<text x="530" y="217" font-size="13" fill="#9198a1" text-anchor="start">refuses the</text>
+<text x="530" y="234" font-size="13" fill="#9198a1" text-anchor="start">house</text>
 <line x1="234" y1="170" x2="268" y2="170" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)"/>
 <line x1="480" y1="170" x2="514" y2="170" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)"/>
+<rect x="24" y="268" width="210" height="128" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<text x="38" y="292" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">Its night's improve</text>
+<text x="38" y="311" font-size="13" fill="#9198a1" text-anchor="start">a change to its code:</text>
+<text x="38" y="328" font-size="13" fill="#9198a1" text-anchor="start">the files it chose,</text>
+<text x="38" y="345" font-size="13" fill="#9198a1" text-anchor="start">its test results,</text>
+<text x="38" y="362" font-size="13" fill="#9198a1" text-anchor="start">the weakness</text>
+<rect x="25" y="278" width="4" height="108" rx="2" fill="#7d93b8"/>
+<rect x="270" y="268" width="210" height="128" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="271" y="278" width="4" height="108" rx="2" fill="#9887ef"/>
+<text x="284" y="292" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">The code writer</text>
+<text x="284" y="311" font-size="13" fill="#9198a1" text-anchor="start">by night only, your budget;</text>
+<text x="284" y="328" font-size="13" fill="#9198a1" text-anchor="start">names, emails, phones</text>
+<text x="284" y="345" font-size="13" fill="#9198a1" text-anchor="start">out first; every exchange</text>
+<text x="284" y="362" font-size="13" fill="#9198a1" text-anchor="start">in its record</text>
+<line x1="234" y1="332" x2="268" y2="332" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="480" y1="332" x2="514" y2="332" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)"/>
 <rect x="722" y="106" width="214" height="128" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
 <rect x="723" y="116" width="4" height="108" rx="2" fill="#e24d8b"/>
 <text x="736" y="130" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">The record's writer</text>
@@ -32,27 +51,29 @@
 <text x="736" y="166" font-size="13" fill="#9198a1" text-anchor="start">network; every row</text>
 <text x="736" y="183" font-size="13" fill="#9198a1" text-anchor="start">chained by hash,</text>
 <text x="736" y="200" font-size="13" fill="#9198a1" text-anchor="start">anchored daily elsewhere</text>
-<path d="M129,234 L129,256 L829,256 L829,236" fill="none" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)" stroke-linejoin="round" stroke-linecap="round"/>
-<rect x="320" y="246" width="320" height="20" rx="6" fill="#151b23"/>
-<text x="480" y="261" font-size="12" fill="#9198a1" text-anchor="middle">a socket: it adds rows; the writer stamps and chains them</text>
-<rect x="24" y="284" width="300" height="128" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="25" y="294" width="4" height="108" rx="2" fill="#e24d8b"/>
-<text x="38" y="308" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">Visitors consent first</text>
-<text x="38" y="327" font-size="13" fill="#9198a1" text-anchor="start">the consent text (v2) says what is kept:</text>
-<text x="38" y="344" font-size="13" fill="#9198a1" text-anchor="start">words, and only with consent their voice</text>
-<text x="38" y="361" font-size="13" fill="#9198a1" text-anchor="start">and face; tick what you agree to</text>
-<rect x="340" y="284" width="300" height="128" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="341" y="294" width="4" height="108" rx="2" fill="#e24d8b"/>
-<text x="354" y="308" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">Withdraw, and be forgotten</text>
-<text x="354" y="327" font-size="13" fill="#9198a1" text-anchor="start">your words and name become [forgotten];</text>
-<text x="354" y="344" font-size="13" fill="#9198a1" text-anchor="start">a salted fingerprint of your name is kept,</text>
-<text x="354" y="361" font-size="13" fill="#9198a1" text-anchor="start">only to turn you away by name</text>
-<rect x="656" y="284" width="280" height="128" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="657" y="294" width="4" height="108" rx="2" fill="#9887ef"/>
-<text x="670" y="308" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">The gate</text>
-<text x="670" y="327" font-size="13" fill="#9198a1" text-anchor="start">a change to its own code is tested on</text>
-<text x="670" y="344" font-size="13" fill="#9198a1" text-anchor="start">a copy and kept only if all passes;</text>
-<text x="670" y="361" font-size="13" fill="#9198a1" text-anchor="start">it cannot change the gate, how it is</text>
-<text x="670" y="378" font-size="13" fill="#9198a1" text-anchor="start">measured, the record or the keys</text>
-<line x1="324" y1="348" x2="338" y2="348" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M234,126 L252,126 L252,92 L829,92 L829,104" fill="none" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="560" y="82" width="260" height="20" rx="6" fill="#151b23"/>
+<text x="690" y="96" font-size="12" fill="#9198a1" text-anchor="middle">a socket: it adds rows; the writer chains them</text>
+<rect x="722" y="268" width="214" height="128" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="723" y="278" width="4" height="108" rx="2" fill="#9887ef"/>
+<text x="736" y="292" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">The gate</text>
+<text x="736" y="311" font-size="13" fill="#9198a1" text-anchor="start">a change to its own code</text>
+<text x="736" y="328" font-size="13" fill="#9198a1" text-anchor="start">is tested on a copy and</text>
+<text x="736" y="345" font-size="13" fill="#9198a1" text-anchor="start">kept only if all passes;</text>
+<text x="736" y="362" font-size="13" fill="#9198a1" text-anchor="start">it cannot change the gate,</text>
+<text x="736" y="379" font-size="13" fill="#9198a1" text-anchor="start">the measures or the keys</text>
+<line x1="678" y1="332" x2="720" y2="332" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)"/>
+<text x="699" y="324" font-size="12" fill="#9198a1" text-anchor="middle">files</text>
+<rect x="24" y="444" width="440" height="92" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="25" y="454" width="4" height="72" rx="2" fill="#e24d8b"/>
+<text x="38" y="468" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">Visitors consent first</text>
+<text x="38" y="487" font-size="13" fill="#9198a1" text-anchor="start">the consent text (v2) says what is kept: words, and only</text>
+<text x="38" y="504" font-size="13" fill="#9198a1" text-anchor="start">with consent their voice and face; tick what you agree to</text>
+<rect x="496" y="444" width="440" height="92" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="497" y="454" width="4" height="72" rx="2" fill="#e24d8b"/>
+<text x="510" y="468" font-size="15" font-weight="650" fill="#f0f6fc" text-anchor="start">Withdraw, and be forgotten</text>
+<text x="510" y="487" font-size="13" fill="#9198a1" text-anchor="start">your words and name become [forgotten]; a salted</text>
+<text x="510" y="504" font-size="13" fill="#9198a1" text-anchor="start">fingerprint of your name is kept, only to turn you</text>
+<text x="510" y="521" font-size="13" fill="#9198a1" text-anchor="start">away by name</text>
+<line x1="464" y1="490" x2="494" y2="490" stroke="#7d8590" stroke-width="1.5" marker-end="url(#arrow)"/>
 </svg>

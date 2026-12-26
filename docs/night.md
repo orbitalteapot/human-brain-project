@@ -6,6 +6,11 @@ brain, and the brain is done by morning. **Nothing waits for a week of training.
 change made in a night is measured that same night and kept or undone before the
 window closes.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="img/night-dark.svg">
+  <img alt="A life's night, 01:00 to 05:00, as a bar of phases with the time each gets if it takes all of its share: diary 01:00 to 01:04, relive to 02:00, consolidate to 02:33, practice to 03:14, connect to 03:56, tune to 04:21, improve to 04:45, then 15 minutes to measure and save; a table of what each does and what is kept; one night a night; and the night across machines with core shards." src="img/night-light.svg" width="100%">
+</picture>
+
 | Phase | Share of the night | What it does | Kept only if |
 |---|---|---|---|
 | **consolidate** | 20% | What it was told reaches the weights, mixed with replay of what it already knew | Held-out text got no worse than 2% |
@@ -13,6 +18,11 @@ window closes.
 | **connect** | 25% | **New connections form between regions** where the evidence says they would help; mature ones that never came to matter are pruned | As above, for the round that trained them |
 | **tune** | 15% | It trains its core the way it has learned works for it, or grows it — a layer deeper, its feed-forward wider (both trained on the night's text read as moments, as connect trains its pathways), or its memory larger — inside the memory budget measured that night; a step of the owner's growth plan (`./hbp grow`) comes first | As above; a grown layer or units only if held-out moments are better with them than without them; growth past the budget is undone whoever grew it |
 | **improve** | 15% | It aims at its weakest measured domain and chooses how to get better: practise it, write a helper tool, change its own code, or tune its core (`brain/agency/improve.py`, [self-change.md](self-change.md#improving-itself-every-night)) | The target rose more than a control domain did (or, with no control, beyond chance); a code change is measured the next night and undone if it made things worse |
+
+That is a brain that only talks (`night.py`). **A life's night** (`run_life.py`,
+`live_in_world.py`; the picture above) writes the day's **diary** first (2%), then
+**relives** the day (25%), and gives the five phases above three quarters of their shares
+(`brain/embodiment/night.py`, `EMBODIED_PHASES`).
 
 Each phase gets its share of the time *left*, so a phase that runs long leaves the
 others less, not the morning. The last 15 minutes are kept for measuring and saving. A

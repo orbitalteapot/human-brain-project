@@ -99,7 +99,7 @@ def wrap(text: str, width: float, size: float, bold: bool = False) -> List[str]:
                 lines.append(line)
                 line = word
         lines.append(line)
-    return [l for l in lines if l.strip()] or [""]
+    return [line for line in lines if line.strip()] or [""]
 
 
 def fit(text: str, width: float, size: float, bold: bool = False) -> str:
@@ -134,19 +134,24 @@ def dims(shape: Sequence[int]) -> str:
 
 # ------------------------------------------------------------------------------ the canvas
 class Box:
+    """A box's name and place on the canvas, so lines can be drawn to its sides."""
+
     def __init__(self, name: str, x: float, y: float, w: float, h: float):
         self.name, self.x, self.y, self.w, self.h = name, x, y, w, h
 
     @property
     def cx(self) -> float:
+        """The x of its centre."""
         return self.x + self.w / 2
 
     @property
     def bottom(self) -> float:
+        """The y of its bottom edge."""
         return self.y + self.h
 
     @property
     def right(self) -> float:
+        """The x of its right edge."""
         return self.x + self.w
 
     def at(self, side: str, along: float = 0.5) -> Tuple[float, float]:
@@ -176,6 +181,7 @@ class Svg:
         self.min_text = 99.0
 
     def hue(self, name: Optional[str]) -> str:
+        """A palette hue in this picture's theme; the line grey when ``name`` is empty."""
         if not name:
             return self.t["line"]
         return HUES[name][0 if self.theme == "light" else 1]
@@ -186,6 +192,7 @@ class Svg:
     # primitives
     def rect(self, x, y, w, h, r=8, fill="none", stroke=None, sw=1.0, dash=None, opacity=None,
              layer="boxes", extra=""):
+        """A rounded rectangle on ``layer``; ``opacity`` is the fill's alone."""
         a = f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" rx="{r:g}" fill="{fill}"'
         if stroke:
             a += f' stroke="{stroke}" stroke-width="{sw:g}"'
@@ -197,6 +204,8 @@ class Svg:
 
     def text(self, x, y, s, size=12.5, weight=400, fill=None, anchor="start", layer="boxes",
              halo=False, italic=False):
+        """One line of text, its baseline at ``y``; ``halo`` outlines it in the card's colour
+        so it reads over a line it crosses. The smallest size used is kept (``min_text``)."""
         self.min_text = min(self.min_text, size)
         style = f' font-weight="{weight}"' if weight != 400 else ""
         if italic:
@@ -209,6 +218,7 @@ class Svg:
             f' text-anchor="{anchor}">{escape(str(s))}</text>')
 
     def marker(self, colour: str) -> str:
+        """The id of an arrowhead in ``colour``, made once per colour."""
         key = "m" + colour.strip("#")
         if key not in self.markers:
             self.markers[key] = (f'<marker id="{key}" viewBox="0 0 10 10" refX="9" refY="5" '
@@ -218,6 +228,8 @@ class Svg:
 
     def path(self, points: Sequence[Tuple[float, float]], style: str = "data", arrow=True,
              sw=1.6, pairs: Iterable[str] = (), start_arrow=False):
+        """A line through ``points`` in a ``LINE_STYLE`` (this moment, the next, top-down,
+        an instrument); ``pairs`` names the traced connections it stands for (``data-pairs``)."""
         hue, dash = LINE_STYLE[style]
         colour = self.hue(hue) if hue else self["line"]
         d = "M" + " L".join(f"{x:.1f},{y:.1f}" for x, y in points)
@@ -233,6 +245,7 @@ class Svg:
         self.layers["lines"].append(f"<g{group}><path {attrs}/></g>")
 
     def label(self, x, y, lines: Sequence[str], size=11.5, anchor="start", fill=None, bold_first=False):
+        """Lines of haloed text on the label layer, above every line and box: an arrow's shape."""
         for i, line in enumerate(lines):
             self.text(x, y + i * (size + 2.5), line, size=size, anchor=anchor, layer="labels",
                       halo=True, fill=fill or self["ink"], weight=600 if (bold_first and i == 0) else 400)
@@ -272,6 +285,7 @@ class Svg:
         return boxes, max(b.bottom for b in boxes.values())
 
     def tallest(self, specs: Sequence[Dict[str, Any]]) -> float:
+        """How tall the tallest of these boxes would be (nothing is drawn)."""
         return max(self.box(sp["name"], sp["x"], 0, sp["w"], sp["title"],
                             **{k: v for k, v in sp.items() if k not in ("name", "x", "w", "title")},
                             measure=True).h for sp in specs)
@@ -334,6 +348,8 @@ class Svg:
         return b
 
     def render(self) -> str:
+        """The whole file: the head (title and description for screen readers), the hatch and
+        arrowheads, the card, then the layers bottom to top: bands, lines, boxes, labels."""
         hatch = (f'<pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" '
                  f'patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="7" '
                  f'stroke="{self.hue("orange")}" stroke-width="1.4" stroke-opacity="0.35"/></pattern>')
@@ -367,6 +383,8 @@ class Map:
             (o["region"], o["via"]): o["outputs"] for o in data.get("outputs", [])}
 
     def edges(self, a: str, b: str, arg: Optional[str] = None, delayed: Optional[bool] = None):
+        """The traced connections from ``a`` to ``b``: those carrying ``arg`` (an argument's name
+        or its last part) and of this moment or the last (``delayed``), when given."""
         found = [e for e in self.pairs.get((a, b), []) if (arg is None or e["arg"] == arg
                                                           or e["arg"].endswith("." + arg))
                  and (delayed is None or e["delayed"] == delayed)]
@@ -374,6 +392,8 @@ class Map:
 
     def shape(self, a: str, b: str, arg: Optional[str] = None, delayed: Optional[bool] = None,
               moment: Optional[int] = None) -> List[int]:
+        """The shape the largest float connection from ``a`` to ``b`` carries for one moment of
+        one being (at ``moment``, when it differs between moments); a KeyError if none was traced."""
         found = self.edges(a, b, arg, delayed)
         if not found:
             raise KeyError(f"no traced connection {a} -> {b} ({arg})")
@@ -383,6 +403,7 @@ class Map:
         return edge["shape"]
 
     def has(self, a: str, b: str) -> bool:
+        """Whether any connection from ``a`` to ``b`` was traced."""
         return bool(self.pairs.get((a, b)))
 
     def region_lines(self, name: str, parts: int = 2) -> List[Tuple[str, str]]:
@@ -398,6 +419,7 @@ class Map:
         return lines
 
     def status_line(self, name: str) -> Tuple[str, str]:
+        """A region's bold last line: its parameters, and how many are inherited and grown."""
         region = self.regions[name]
         total = region["parameters"]
         if region["status"] == "mixed":
@@ -407,12 +429,14 @@ class Map:
         return f"{count(total)} · {word.get(region['status'], region['status'])}", "bold"
 
     def kind(self, name: str) -> str:
+        """What colours a region's box: grown, inherited (where most of a mixed one came from) or frozen."""
         status = self.regions[name]["status"]
         if status == "mixed":
             return "inherited" if self.regions[name]["inherited"] >= self.regions[name]["grown"] else "grown"
         return {"empty": "grown"}.get(status, status)
 
     def share(self, name: str) -> Optional[Tuple[float, float]]:
+        """A mixed region's grown and inherited parameters, for its status bar; None otherwise."""
         region = self.regions[name]
         if region["status"] != "mixed":
             return None
@@ -438,6 +462,7 @@ def _numel(shape) -> int:
 
 
 def pair(a: str, b: str) -> str:
+    """The name of a traced pair of nodes, as a line's ``data-pairs`` lists it."""
     return f"{a}->{b}"
 
 
@@ -481,6 +506,8 @@ def frozen_title(item: Dict[str, Any], default: str) -> str:
 
 
 def draw_perception(data: Dict[str, Any], theme: str) -> Svg:
+    """Picture 1: the world and the frozen senses, the senses' cortex, the thalamus and its
+    gain, and every stream entering the workspace's token sequence, each arrow with its shape."""
     m = Map(data)
     c = m.config
     D = c["model_dim"]
@@ -760,6 +787,7 @@ def draw_perception(data: Dict[str, Any], theme: str) -> Svg:
 
 
 def legend(svg: Svg, x: float, y: float):
+    """The key shared by every picture: what each box colour and each line style means."""
     items = [("aqua", "grown (trained here)"), ("violet", "inherited (donor's layers, trained)"),
              ("orange", "frozen, borrowed, off the Spark"), (None, "outside the brain"),
              ("bar", "a region's share: inherited | grown")]
@@ -795,6 +823,9 @@ def note(svg: Svg, x: float, y: float, lines: Sequence[str], pairs: Sequence[str
 
 
 def draw_mind(data: Dict[str, Any], theme: str) -> Svg:
+    """Picture 2: from the workspace on: memory and the narrative, prediction, the self, drives,
+    choosing, speaking and the motor cortex, what each moment carries to the next, the
+    instruments off the Spark, and the grid of pathways the night may form."""
     m = Map(data)
     c = m.config
     D, M = c["model_dim"], c["memory_dim"]
@@ -1197,6 +1228,8 @@ def _flow(svg: Svg, x: float, y: float, w: float, title: str, subtitle: str,
 
 
 def draw_block(data: Dict[str, Any], theme: str) -> Svg:
+    """Picture 3: inside one workspace block, both kinds the donor has, every matrix with its
+    shape in the order a token meets it; and the grown block of the senses' and narrative's stacks."""
     m = Map(data)
     c = m.config
     D = c["model_dim"]
@@ -1348,6 +1381,8 @@ BAND_NAMES = {"senses": "Senses", "relay": "Relay", "workspace": "Workspace",
 
 
 def draw_parameters(data: Dict[str, Any], theme: str, compare: Optional[Dict[str, Any]] = None) -> Svg:
+    """Picture 4: every region's parameters, inherited and grown, with bars, for this preset and
+    ``compare`` beside it; the brain's totals and the frozen models off the Spark."""
     presets = [data] + ([compare] if compare else [])
     svg = Svg(W, 1200, theme, "The brain's map, 4 of 4: where the parameters are",
               "Every region's parameters, counted once each on the meta device: inherited from the donor, grown "
@@ -1363,7 +1398,7 @@ def draw_parameters(data: Dict[str, Any], theme: str, compare: Optional[Dict[str
     cols = []
     start = 470 if compare else 560
     width = (W - 24 - start) / len(presets)
-    for i, p in enumerate(presets):
+    for i in range(len(presets)):
         cols.append(start + i * width)
     y = 136
     head_y = y
@@ -1456,6 +1491,7 @@ PICTURES = ("perception", "mind", "block", "parameters")
 
 
 def render_all(data: Dict[str, Any], out: Path, compare: Optional[Dict[str, Any]] = None) -> List[Path]:
+    """Write the four pictures in both themes into ``out``; returns their paths."""
     out = Path(out)
     written = []
     for theme in ("light", "dark"):

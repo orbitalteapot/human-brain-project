@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="807" viewBox="0 0 960 807" role="img" aria-labelledby="t d"><title id="t">Its night, 01:00 to 05:00</title><desc id="d">The night's phases on a bar from 01:00 to 05:00, each with the time it gets if every phase takes all of its share: diary 01:00 to 01:04; relive 01:04 to 02:00; consolidate 02:00 to 02:33; practice 02:33 to 03:14; connect 03:14 to 03:55; tune 03:55 to 04:20; improve 04:20 to 04:45; save 04:45 to 05:00. A table says what each does and what keeps its change: the diary is checked against the day; relive learns as by day; consolidate and practice are kept only if held-out text got no more than 2% worse; connect keeps a pathway only if held-out moments are better with it; tune keeps growth only if it helps and fits the budget; improve keeps a means only if the target rose more than a control; a phase left running, or a shard lost, ends the night with nothing saved. One night a night: at bedtime it reads its ledger, and a night that already ran or was interrupted is not slept again; it rests until 05:00. Across machines: with core shards the workspace trains pipelined over the Spark and the shards; at the start the night decides to train across them, on the Spark alone, or to wait.</desc><style>text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;}</style>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#818b98"/></marker><pattern id="asleep" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#ffffff"/><line x1="0" y1="0" x2="0" y2="6" stroke="#818b98" stroke-width="2"/></pattern></defs>
+<rect x="0.5" y="0.5" width="959" height="806" rx="14" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
+<text x="32" y="46" font-size="24" font-weight="700" fill="#1f2328" text-anchor="start">Its night, 01:00–05:00</text>
+<text x="32" y="72" font-size="14" fill="#59636e" text-anchor="start">Its body sleeps; the night runs on its brain. Every change is measured that night, and kept or undone before 05:00.</text>
+<rect x="33" y="124" width="14.4706" height="44" rx="6" fill="#2a3654" fill-opacity="0.92"/>
+<rect x="49.4706" y="124" width="203.882" height="44" rx="6" fill="#2a3654" fill-opacity="0.78"/>
+<text x="151.412" y="143" font-size="13" font-weight="650" fill="#f0f3f8" text-anchor="middle">relive</text>
+<text x="151.412" y="160" font-size="12" fill="#f0f3f8" text-anchor="middle">55 min</text>
+<rect x="255.353" y="124" width="121.529" height="44" rx="6" fill="#2a3654" fill-opacity="0.92"/>
+<text x="316.118" y="143" font-size="13" font-weight="650" fill="#f0f3f8" text-anchor="middle">consolidate</text>
+<text x="316.118" y="160" font-size="12" fill="#f0f3f8" text-anchor="middle">33 min</text>
+<rect x="378.882" y="124" width="152.412" height="44" rx="6" fill="#2a3654" fill-opacity="0.78"/>
+<text x="455.088" y="143" font-size="13" font-weight="650" fill="#f0f3f8" text-anchor="middle">practice</text>
+<text x="455.088" y="160" font-size="12" fill="#f0f3f8" text-anchor="middle">41 min</text>
+<rect x="533.294" y="124" width="152.412" height="44" rx="6" fill="#2a3654" fill-opacity="0.92"/>
+<text x="609.5" y="143" font-size="13" font-weight="650" fill="#f0f3f8" text-anchor="middle">connect</text>
+<text x="609.5" y="160" font-size="12" fill="#f0f3f8" text-anchor="middle">41 min</text>
+<rect x="687.706" y="124" width="90.6471" height="44" rx="6" fill="#2a3654" fill-opacity="0.78"/>
+<text x="733.029" y="143" font-size="13" font-weight="650" fill="#f0f3f8" text-anchor="middle">tune</text>
+<text x="733.029" y="160" font-size="12" fill="#f0f3f8" text-anchor="middle">25 min</text>
+<rect x="780.353" y="124" width="90.6471" height="44" rx="6" fill="#2a3654" fill-opacity="0.92"/>
+<text x="825.676" y="143" font-size="13" font-weight="650" fill="#f0f3f8" text-anchor="middle">improve</text>
+<text x="825.676" y="160" font-size="12" fill="#f0f3f8" text-anchor="middle">25 min</text>
+<rect x="873" y="124" width="54" height="44" rx="6" fill="#ffffff" stroke="#2a3654" stroke-width="1.5" stroke-dasharray="4 3"/>
+<text x="900" y="143" font-size="13" font-weight="650" fill="#1f2328" text-anchor="middle">save</text>
+<text x="900" y="160" font-size="12" fill="#1f2328" text-anchor="middle">15 min</text>
+<line x1="40.2353" y1="122" x2="40.2353" y2="114" stroke="#818b98" stroke-width="1.2"/>
+<text x="36.2353" y="110" font-size="12" fill="#59636e" text-anchor="start">diary, 4 min, first</text>
+<text x="928" y="110" font-size="12" fill="#59636e" text-anchor="end">the last 15 minutes are kept to measure and save</text>
+<line x1="32" y1="170" x2="32" y2="176" stroke="#818b98" stroke-width="1"/>
+<text x="32" y="190" font-size="13" fill="#59636e" text-anchor="start">01:00</text>
+<line x1="256" y1="170" x2="256" y2="176" stroke="#818b98" stroke-width="1"/>
+<text x="256" y="190" font-size="13" fill="#59636e" text-anchor="middle">02:00</text>
+<line x1="480" y1="170" x2="480" y2="176" stroke="#818b98" stroke-width="1"/>
+<text x="480" y="190" font-size="13" fill="#59636e" text-anchor="middle">03:00</text>
+<line x1="704" y1="170" x2="704" y2="176" stroke="#818b98" stroke-width="1"/>
+<text x="704" y="190" font-size="13" fill="#59636e" text-anchor="middle">04:00</text>
+<line x1="928" y1="170" x2="928" y2="176" stroke="#818b98" stroke-width="1"/>
+<text x="928" y="190" font-size="13" fill="#59636e" text-anchor="end">05:00</text>
+<text x="32" y="214" font-size="13" fill="#59636e" text-anchor="start">The times if every phase takes all of its share: each gets its share of the time left, so one that ends early leaves the next more, and one that</text>
+<text x="32" y="231" font-size="13" fill="#59636e" text-anchor="start">runs long leaves them less, never the morning. The accelerated infancy's nights are this, compressed into minutes.</text>
+<text x="32" y="268" font-size="13" font-weight="650" fill="#59636e" text-anchor="start">Phase</text>
+<text x="176" y="268" font-size="13" font-weight="650" fill="#59636e" text-anchor="start">What it does</text>
+<text x="600" y="268" font-size="13" font-weight="650" fill="#59636e" text-anchor="start">What is kept</text>
+<line x1="32" y1="277" x2="928" y2="277" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="32" y="285" width="4" height="32" rx="2" fill="#2a3654"/>
+<text x="44" y="298" font-size="14" font-weight="650" fill="#1f2328" text-anchor="start">1  diary</text>
+<text x="176" y="298" font-size="13" fill="#1f2328" text-anchor="start">the day, written from its life memory; each sentence checked</text>
+<text x="176" y="315" font-size="13" fill="#1f2328" text-anchor="start">against what happened</text>
+<text x="600" y="298" font-size="13" fill="#59636e" text-anchor="start">each sentence only if the day's rows hold it</text>
+<rect x="32" y="331" width="4" height="32" rx="2" fill="#2a3654"/>
+<text x="44" y="344" font-size="14" font-weight="650" fill="#1f2328" text-anchor="start">2  relive</text>
+<text x="176" y="344" font-size="13" fill="#1f2328" text-anchor="start">the day it lived, replayed through the world step: its moments,</text>
+<text x="176" y="361" font-size="13" fill="#1f2328" text-anchor="start">its actions scored by what followed</text>
+<text x="600" y="344" font-size="13" fill="#59636e" text-anchor="start">all of it: it learns as it does by day, with no guard of</text>
+<text x="600" y="361" font-size="13" fill="#59636e" text-anchor="start">its own</text>
+<rect x="32" y="377" width="4" height="32" rx="2" fill="#2a3654"/>
+<text x="44" y="390" font-size="14" font-weight="650" fill="#1f2328" text-anchor="start">3  consolidate</text>
+<text x="176" y="390" font-size="13" fill="#1f2328" text-anchor="start">what it was told reaches its weights, mixed with replay of what</text>
+<text x="176" y="407" font-size="13" fill="#1f2328" text-anchor="start">it already knew</text>
+<text x="600" y="390" font-size="13" fill="#59636e" text-anchor="start">only if held-out text got no more than 2% worse;</text>
+<text x="600" y="407" font-size="13" fill="#59636e" text-anchor="start">else every weight is restored</text>
+<rect x="32" y="423" width="4" height="32" rx="2" fill="#2a3654"/>
+<text x="44" y="436" font-size="14" font-weight="650" fill="#1f2328" text-anchor="start">4  practice</text>
+<text x="176" y="436" font-size="13" fill="#1f2328" text-anchor="start">checkable questions (who said it, how it knows, what others</text>
+<text x="176" y="453" font-size="13" fill="#1f2328" text-anchor="start">believe); then it learns the answers, and when to be sure</text>
+<text x="600" y="436" font-size="13" fill="#59636e" text-anchor="start">the same; its confidence training only if its</text>
+<text x="600" y="453" font-size="13" fill="#59636e" text-anchor="start">held-back error did not rise</text>
+<rect x="32" y="469" width="4" height="32" rx="2" fill="#2a3654"/>
+<text x="44" y="482" font-size="14" font-weight="650" fill="#1f2328" text-anchor="start">5  connect</text>
+<text x="176" y="482" font-size="13" fill="#1f2328" text-anchor="start">new pathways between regions where the day's evidence is</text>
+<text x="176" y="499" font-size="13" fill="#1f2328" text-anchor="start">over 3× chance; old ones that never came to matter are pruned</text>
+<text x="600" y="482" font-size="13" fill="#59636e" text-anchor="start">each pathway only if held-out moments are better</text>
+<text x="600" y="499" font-size="13" fill="#59636e" text-anchor="start">with it than without it</text>
+<rect x="32" y="515" width="4" height="32" rx="2" fill="#2a3654"/>
+<text x="44" y="528" font-size="14" font-weight="650" fill="#1f2328" text-anchor="start">6  tune</text>
+<text x="176" y="528" font-size="13" fill="#1f2328" text-anchor="start">trains its core the way that works for it, or grows it: deeper,</text>
+<text x="176" y="545" font-size="13" fill="#1f2328" text-anchor="start">wider, more memory, inside tonight's measured budget</text>
+<text x="600" y="528" font-size="13" fill="#59636e" text-anchor="start">growth only if held-out moments are better with it,</text>
+<text x="600" y="545" font-size="13" fill="#59636e" text-anchor="start">and only inside the budget</text>
+<rect x="32" y="561" width="4" height="32" rx="2" fill="#2a3654"/>
+<text x="44" y="574" font-size="14" font-weight="650" fill="#1f2328" text-anchor="start">7  improve</text>
+<text x="176" y="574" font-size="13" fill="#1f2328" text-anchor="start">its weakest measured skill: practise it, write a helper, change its</text>
+<text x="176" y="591" font-size="13" fill="#1f2328" text-anchor="start">code (through the gate), or tune</text>
+<text x="600" y="574" font-size="13" fill="#59636e" text-anchor="start">a means only if the target rose more than a control</text>
+<text x="600" y="591" font-size="13" fill="#59636e" text-anchor="start">did; code is measured again the next night</text>
+<rect x="32" y="607" width="4" height="32" rx="2" fill="#2a3654"/>
+<text x="44" y="620" font-size="14" font-weight="650" fill="#1f2328" text-anchor="start">8  save, 04:45</text>
+<text x="176" y="620" font-size="13" fill="#1f2328" text-anchor="start">the night's brain is saved; in the morning the living brain takes</text>
+<text x="176" y="637" font-size="13" fill="#1f2328" text-anchor="start">its weights and any grown shape</text>
+<text x="600" y="620" font-size="13" fill="#59636e" text-anchor="start">all of it; nothing, if a phase was left running or a</text>
+<text x="600" y="637" font-size="13" fill="#59636e" text-anchor="start">shard was lost</text>
+<rect x="24" y="672" width="444" height="111" rx="10" fill="#ffffff" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="25" y="682" width="4" height="91" rx="2" fill="#2a3654"/>
+<text x="38" y="696" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">One night a night</text>
+<text x="38" y="715" font-size="13" fill="#59636e" text-anchor="start">As it goes to bed it reads tonight's entry in its ledger (beside the</text>
+<text x="38" y="732" font-size="13" fill="#59636e" text-anchor="start">checkpoint). None: it sleeps its night. Ended, or interrupted by a</text>
+<text x="38" y="749" font-size="13" fill="#59636e" text-anchor="start">restart (./hbp update, a crash): it rests in bed until 05:00 and</text>
+<text x="38" y="766" font-size="13" fill="#59636e" text-anchor="start">nothing trains. Begun with no phase started: it begins again.</text>
+<rect x="492" y="672" width="444" height="111" rx="10" fill="#ffffff" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="493" y="682" width="4" height="91" rx="2" fill="#257de0"/>
+<text x="506" y="696" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">Across machines, with core shards</text>
+<text x="506" y="715" font-size="13" fill="#59636e" text-anchor="start">The workspace's layers train pipelined over the Spark and the</text>
+<text x="506" y="732" font-size="13" fill="#59636e" text-anchor="start">shards; the living brain stays whole on the Spark. At the start the</text>
+<text x="506" y="749" font-size="13" fill="#59636e" text-anchor="start">night decides: across the shards that came, on the Spark alone,</text>
+<text x="506" y="766" font-size="13" fill="#59636e" text-anchor="start">or it waits (nothing trains; the diary is still written).</text>
+</svg>

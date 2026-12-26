@@ -77,7 +77,7 @@ flowchart LR
     SELF --> P{Policy<br/>basal ganglia}
     T[Teacher LLM<br/>frozen] -. distils language .-> W
     P -->|consult| C[Borrowed models]
-    P -->|use_tool| TL[Tools<br/>sandboxed, human-approved]
+    P -->|use_tool| TL[Tools<br/>its own or declared, run contained]
     P -->|ask · recall · report| U[You]
     C -->|told| J[(Journal +<br/>episodic memory)]
     J -->|sleep| W
