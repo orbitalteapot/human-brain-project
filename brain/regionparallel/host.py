@@ -135,12 +135,20 @@ class RegionHost:
         from ..distributed.capabilities import probe
 
         caps = probe(self.workdir, gpu=self.gpu_probe)
-        caps["throughput"] = {
-            "tflops": measure_throughput(self.device, torch.bfloat16
-                                         if self.device.type == "cuda" else torch.float32),
-            "device": str(self.device),
-        }
+        caps["throughput"] = {"tflops": measure_throughput(self.device, self._throughput_dtype()),
+                              "device": str(self.device)}
         return caps
+
+    def _throughput_dtype(self) -> torch.dtype:
+        """What its throughput is measured in: bf16 on a GPU that trains (Turing, 7.5, and newer),
+        what it encodes in on one that serves inference only (fp32 on a GeForce GTX 10xx, whose bf16
+        and fp16 are slow or missing: ``brain.machines``), fp32 on the CPU."""
+        from ..machines import host_dtype, runs
+
+        if self.device.type != "cuda":
+            return torch.float32
+        return torch.bfloat16 if runs("gpu", torch.cuda.get_device_capability(self.device)) \
+            else host_dtype(self.device)
 
     def _held(self) -> Optional[dict]:
         if self.runner is None:
@@ -336,6 +344,12 @@ class RegionHost:
         state it sent, and the corpus readers it needs."""
         cfg = _config(header.get("cfg") or {})
         region = senses.canonical(str(header.get("region")))
+        if self.device.type == "cuda":         # a card older than Turing serves inference only
+            from ..machines import refusal
+
+            why = refusal("train", torch.cuda.get_device_capability(self.device))
+            if why:
+                raise RegionError(f"this host does not train {region}: {why}")
         if region == senses.HEARING and self.speech is None:
             self.log("region host: hearing assigned without --speech; speech steps will "
                      "be refused")

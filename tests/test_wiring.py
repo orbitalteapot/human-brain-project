@@ -267,6 +267,9 @@ MACHINES = {
         "gpu", "gateway", gpu={"card": "32gb", **JOINS},
         gateway={"from": ["192.168.1.10"], "code_writer": {"enabled": True, "model": "test-model"}}),
     "GPU PC (12 GB)": _cfg("gpu", gpu={"card": "12gb", **JOINS}),
+    # The GTX 1080s: helpers older than Turing, from the Pascal helpers' image (brain/machines.py).
+    "GTX 1080 helper, the senses": _cfg("gpu", gpu={"card": "8gb-pascal", **JOINS}),
+    "GTX 1080 helper, the speech recogniser": _cfg("gpu", gpu={"card": "8gb-pascal", "hosts": "asr"}),
     "anchors": _cfg("anchors", anchors={"key": "ssh-ed25519 AAAA test"}),
     # The core across machines (brain/regionparallel/lifecore.py): the life's way to its core
     # shards, and a shard on a GPU PC beside its hosts, or on a second Spark alone.

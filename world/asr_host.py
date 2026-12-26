@@ -56,7 +56,8 @@ of the silence rule scores exp(-1) x 0.4 = 0.15.
 The model is Whisper large-v3-turbo (``WhisperForConditionalGeneration`` and its
 processor), read from this machine's Hugging Face cache with the hub offline
 (``brain.hub.cached``): ``python scripts/fetch_models.py --role gpu-pc`` fetched it once,
-with the GPU PC's other models. fp16 on a GPU, fp32 on a CPU. ``--stand-in`` serves a small
+with the GPU PC's other models. fp16 on a GPU, fp32 on a CPU and on a GPU whose fp16 is slow
+(a GeForce GTX 10xx, Pascal 6.1: ``brain.machines.host_dtype``). ``--stand-in`` serves a small
 randomly initialised Whisper built from a config instead (placeholder words, nothing
 downloaded): the wiring without the model, for tests and timing. Its words are noise by
 construction, so it drops nothing unless a threshold is given.
@@ -393,16 +394,16 @@ class WhisperRecognizer:
 
     @classmethod
     def load(cls, name: str = MODEL, device: str = "cpu") -> "WhisperRecognizer":
-        """The model and its processor from this machine's cache, and only from there."""
-        import torch
+        """The model and its processor from this machine's cache, and only from there, in
+        ``host_dtype``'s precision for ``device``."""
         from transformers import WhisperForConditionalGeneration, WhisperProcessor
 
         from brain.hub import cached
+        from brain.machines import host_dtype
 
         processor = cached(WhisperProcessor.from_pretrained, name)
         model = cached(WhisperForConditionalGeneration.from_pretrained, name)
-        dtype = torch.float16 if torch.device(device).type == "cuda" else torch.float32
-        model = model.to(device=device, dtype=dtype)
+        model = model.to(device=device, dtype=host_dtype(device))
         return cls(model, processor.feature_extractor, processor.tokenizer, device, name)
 
     @classmethod

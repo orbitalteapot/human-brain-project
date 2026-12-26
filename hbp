@@ -145,8 +145,9 @@ def defaults() -> dict:
                   "lives_in": "house", "robot_body": ""},
         "world": {"kind": "godot", "render": "", "asr": "", "library": "", "people": False, "display": "",
                   "args": ""},
-        # The GPU PC's card ("32gb", "16gb", "12gb": brain/machines.py GPU_PCS, what each serves)
-        # and the GPU hosts it runs ("" = its card's: features, teacher, asr).
+        # The GPU PC's card ("32gb", "16gb", "12gb", "8gb-pascal": brain/machines.py GPU_PCS, what
+        # each serves; setup gives a card older than Turing 8gb-pascal by itself) and the GPU hosts
+        # it runs ("" = its card's: features, teacher, asr).
         "gpu": {"features_join": "", "teacher_join": "", "teacher_args": "", "asr_args": "", "device": "",
                 "media": "", "card": "", "hosts": "", "preset": "",
                 # A core shard here (deploy/compose.core-shard.yaml): its join code, the Spark's
@@ -246,6 +247,19 @@ def single(cfg: dict) -> bool:
 def variant(cfg: dict) -> str:
     """The images this machine runs: ``gpu`` or ``cpu`` (``cpu`` when setup chose neither)."""
     return cfg.get("variant") or "cpu"
+
+
+def image_tag(cfg: dict) -> str:
+    """The tag of this machine's images (``hbp:TAG``): its variant, ``gpu`` or ``cpu``, but for a
+    GPU PC whose card plan runs another image (brain/machines.py IMAGES): ``pascal``, the helpers'
+    image for a card older than Turing, which the main image's PyTorch has no code for."""
+    var = variant(cfg)
+    card = cfg["gpu"].get("card") or ""
+    if var == "gpu" and card and "gpu" in roles_of(cfg):
+        image = machines().GPU_PCS.get(card, {}).get("image", "gpu")
+        if image != "gpu":
+            return image
+    return var
 
 
 def gateway_mode(cfg: dict) -> str:
@@ -469,14 +483,15 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
     record_gw, _ = net_hosts(nets["record"])
     relay = {"HBP_NET_RELAY": nets["relay"], "HBP_RELAY_GW": net_hosts(nets["relay"])[0]} if nets.get("relay") else {}
     var = variant(cfg)
+    tag = image_tag(cfg)
     world = cfg["world"]
     gpu = cfg["gpu"]
     render = world.get("render") or ("gpu" if var == "gpu" else "cpu")
     return {
         "HBP_PROJECT": cfg["project"],
         "HBP_CONFIG": str(home),
-        "HBP_IMAGE": f"hbp:{var}",
-        "HBP_WORLD_IMAGE": f"hbp-world:{var}",
+        "HBP_IMAGE": f"hbp:{tag}",
+        "HBP_WORLD_IMAGE": f"hbp-world:{tag}",
         "HBP_ANCHORS_IMAGE": "hbp-anchors:local",
         "HBP_OWNER_UID": cfg["owner"]["uid"],
         "HBP_OWNER_GID": cfg["owner"]["gid"],
@@ -1295,7 +1310,7 @@ def apparmor_loaded(cfg: dict, docker: Docker) -> Optional[bool]:
         return any(line.rsplit(" (", 1)[0] == APPARMOR_NAME for line in listed)   # "NAME (enforce)"
     except OSError:
         pass
-    image = f"hbp:{variant(cfg)}"
+    image = f"hbp:{image_tag(cfg)}"
     if docker.dry or docker.run(["docker", "image", "inspect", image], check=False, capture=True).returncode:
         return None
     done = docker.run(["docker", "run", "--rm", "--network", "none", "--user", f"{LIFE_UID}:{LIFE_UID}",
@@ -1635,7 +1650,12 @@ def build_failed(cfg: dict, image: str, code: int) -> str:
     index = cfg.get("torch_index") or ("" if var == "gpu" else CPU_TORCH_INDEX)
     lines = [f"The image {image} did not build (exit {code}; docker's lines above say at which step). Your "
              f"settings are kept: once the cause is fixed, the same command again asks nothing it has."]
-    if index == CPU_TORCH_INDEX:
+    if image_tag(cfg) != var:
+        helper = machines().IMAGES[image_tag(cfg)]
+        lines.append(f"- It stopped fetching torch, or said this torch has no code for the card, or that transformers "
+                     f"turns it off? The {image_tag(cfg)} helpers' image takes {helper['torch']} (CUDA {helper['cuda']}) "
+                     f"from {helper['index'] or 'PyPI'} (brain/machines.py IMAGES, deploy/container/Dockerfile).")
+    elif index == CPU_TORCH_INDEX:
         lines.append(f"- It stopped fetching torch? The CPU images take it from PyTorch's own index ({index}). "
                      "Where that cannot be reached, --torch-index pypi takes PyPI's (a CUDA build: the image is "
                      "about 4 GB larger, and works on the CPU).")
@@ -1651,8 +1671,9 @@ def build(cfg: dict, docker: Docker, roles: Sequence[str], dirty: bool = False, 
           no_cache: bool = False) -> None:
     """This machine's images, all or none: each is built under a NEXT tag and takes its own
     name only when every one has built, so a build that stops half-way (the network, the disk)
-    leaves the images that run, and the next ./hbp up, as they were."""
-    var = variant(cfg)
+    leaves the images that run, and the next ./hbp up, as they were. A GPU PC whose card the main
+    image cannot run gets the helpers' image (``image_tag``): the same Dockerfile, its own torch."""
+    var = image_tag(cfg)
     built: List[str] = []
 
     def run(command: List[str], image: str) -> None:
@@ -1675,11 +1696,16 @@ def build(cfg: dict, docker: Docker, roles: Sequence[str], dirty: bool = False, 
                 requirements = (REPO / "requirements.txt").read_text()
             (context / "requirements.txt").write_text(requirements)
             index = cfg.get("torch_index") or ("" if var == "gpu" else CPU_TORCH_INDEX)
+            torch_spec = []
+            if var not in ("gpu", "cpu"):         # the helpers' image: its own torch (brain/machines.py IMAGES)
+                helper = machines().IMAGES[var]
+                index = cfg.get("torch_index") or helper["index"]
+                torch_spec = ["--build-arg", f"TORCH_SPEC={helper['torch']}"]
             if index == "pypi":
                 index = ""
             common = ["-f", str(DEPLOY / "container" / "Dockerfile"),
                       "--build-arg", f"BASE={cfg.get('base') or DEFAULT_BASE}",
-                      "--build-arg", f"VARIANT={var}", "--build-arg", f"TORCH_INDEX={index}"]
+                      "--build-arg", f"VARIANT={var}", "--build-arg", f"TORCH_INDEX={index}", *torch_spec]
             run(["docker", "build", *extra, *secret, *common, "--build-arg", f"HBP_SOURCE={source}",
                  str(context)], f"hbp:{var}")
             if "world" in roles:             # the same without the code (cached): the world's base
@@ -1704,9 +1730,9 @@ NEXT = "-next"
 
 
 def images_for(cfg: dict) -> List[str]:
-    """The images this machine's roles run, as ./hbp build names them: hbp:VARIANT for every
-    role but the anchors', the world's own, the anchors' own."""
-    var = variant(cfg)
+    """The images this machine's roles run, as ./hbp build names them: hbp:TAG (``image_tag``)
+    for every role but the anchors', the world's own, the anchors' own."""
+    var = image_tag(cfg)
     roles = roles_of(cfg)
     out = []
     if any(r in roles for r in ("spark", "world", "gpu", "gateway")):
@@ -1808,6 +1834,7 @@ def cmd_setup(args) -> int:
             gpu["hosts"] = args.hosts
         if args.serves:
             gpu["preset"] = args.serves
+        settle_card(cfg, args.card, bool(args.core_join))      # by its card's architecture: its plan, or why not
     if "spark" in every:
         cfg["owner"]["name"] = args.owner_name or cfg["owner"]["name"] or ask(
             "Your name, as you will tell it to the life", yes=yes, required=True)
@@ -1895,7 +1922,7 @@ def cmd_setup(args) -> int:
     ensure_nets(cfg, docker)
     save(cfg, home)
     render(cfg, home, docker_subnets(docker))
-    print(f"Settings: {home / 'hbp.json'} (roles: {', '.join(roles)}; {variant(cfg)} images)")
+    print(f"Settings: {home / 'hbp.json'} (roles: {', '.join(roles)}; {image_tag(cfg)} images)")
     say_sandbox(cfg)
     problem = ensure_apparmor(cfg, docker, interactive=tty() and not yes)
     if problem:
@@ -1932,6 +1959,46 @@ def cmd_setup(args) -> int:
           + "\n  ./hbp up           # then: ./hbp status, ./hbp check (docs/setup.md)"
           + ("\n  ./hbp offline      # then: how to cut this machine off the internet" if offline_wanted(cfg) else ""))
     return 0
+
+
+def settle_card(cfg: dict, given: str = "", core: bool = False) -> None:
+    """./hbp setup with the gpu role: the card plan this machine follows, judged by its card's compute
+    capability as nvidia-smi says it (brain/machines.py). A card the main image cannot run (older than
+    Turing: a GTX 1080) is given the helpers' plan, 8gb-pascal, when no --card said otherwise, and is
+    told so. Setup stops, saving nothing, with each reason, where the card cannot run the plan's image,
+    a GPU host it would run, a core shard (one set up before, or now: ``core``), or the life ("the
+    teacher needs Turing or newer: this card is Pascal (6.1); ..."). Without nvidia-smi the plan is
+    judged by the card it is for (8gb-pascal: 6.1)."""
+    plan = machines()
+    gpu = cfg["gpu"]
+    largest = largest_gpu({"gpus": [g for g in _nvidia_gpus() if not g.get("unified")]})
+    found = plan.parse_capability(largest.get("capability"))
+    memory = float(largest.get("memory_gib") or 0.0) * 2**30 / 1e9
+    if found is not None and not given and not gpu.get("card") and plan.image_for(found) not in ("gpu", ""):
+        gpu["card"] = plan.card_for(memory, found)
+        print(f"Its card is {largest.get('name', 'a GPU')}, {plan.describe_card(found)}: the {gpu['card']} plan "
+              f"(inference only, from the helpers' image; --card names another).")
+    card = gpu_card(cfg)
+    capability = found or plan.plan_capability(card)
+    if capability is None:
+        return
+    problems = []
+    image = plan.GPU_PCS[card].get("image", "gpu")
+    if not plan.runs(image, capability):
+        other = plan.card_for(memory or plan.GPU_PCS[card]["memory_gb"], capability)
+        problems.append(f"the {card} plan runs the {image} image, whose PyTorch has no code for this card "
+                        f"({plan.describe_card(capability)})" + (f": --card {other}" if other else ""))
+    for host in gpu_hosts(cfg):
+        problems.append(plan.refusal(host, capability))
+    if core or gpu.get("core_join"):
+        problems.append(plan.refusal("core", capability))
+    if "spark" in roles_of(cfg):
+        problems.append(plan.refusal("life", capability))
+    problems = [why for why in problems if why]
+    if problems:
+        raise SystemExit("This machine's card cannot run what it is set up for (nothing was saved):\n- "
+                         + "\n- ".join(problems))
+
 
 def owner_problem(cfg: dict) -> str:
     """Why the owner's tools cannot be the owner's: "" when they can. Root's (./hbp run as root,
@@ -2201,7 +2268,7 @@ def images_behind(cfg: dict, docker: Docker) -> str:
     if docker.dry or not any(i.startswith("hbp:") for i in images_for(cfg)):
         return ""
     label = docker.output(["docker", "image", "inspect", "--format", '{{index .Config.Labels "org.hbp.source"}}',
-                           f"hbp:{variant(cfg)}"], check=False).strip()
+                           f"hbp:{image_tag(cfg)}"], check=False).strip()
     if not label or label.startswith("<") or "(working tree)" in label:     # older images, --dirty builds
         return ""
     head = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
@@ -2310,6 +2377,8 @@ def cmd_status(args) -> int:
         mine = machines["this"]
         print(f"\nThis machine gives the brain: {', '.join(mine.get('roles') or [])} "
               f"(added {mine.get('added', '?')}; the Spark at {mine.get('spark', '?')})")
+    for line in card_status_lines(cfg, machines.get("this") or {}):     # its card, and what it runs on it
+        print(line)
     for line in core_status_lines(cfg, home, docker):     # each core shard's stage and memory
         print(line)
     for line in code_writer_lines(cfg, home, docker):     # the code writer: tonight's use and the budget
@@ -2324,6 +2393,20 @@ def cmd_status(args) -> int:
     if unwell:
         print("\nNot well:\n" + "\n".join(unwell) + "\n(more: ./hbp logs SERVICE --tail 100)")
     return 1 if unwell else 0
+
+
+def card_status_lines(cfg: dict, mine: dict) -> List[str]:
+    """./hbp status on a GPU PC: its card (name, memory, architecture and compute capability, as
+    nvidia-smi says them now, else as ./hbp add found them), the plan it follows, the image it runs
+    and the GPU hosts it runs; nothing on a machine without the gpu role."""
+    if "gpu" not in roles_of(cfg):
+        return []
+    gpus = _nvidia_gpus() or list((mine.get("resources") or {}).get("gpus") or [])
+    found = card_words({"gpus": gpus})
+    card = gpu_card(cfg)
+    hosts = gpu_hosts(cfg) + (["a core shard"] if core_shard_here(cfg) else [])
+    return ["", f"Its card: {found or 'not read (no nvidia-smi here)'}",
+            f"  plan {card}, image hbp:{image_tag(cfg)}, running: {', '.join(hosts) or 'no GPU host'}"]
 
 
 def code_writer_lines(cfg: dict, home: Path, docker: Docker) -> List[str]:
@@ -2597,15 +2680,30 @@ def cmd_pair(args) -> int:
 MACHINE_ROLES = {
     "encoders": "the senses' frozen encoders (DINOv2-B, Whisper's encoder): a feature host",
     "teacher": "the language teacher (Qwen3.5-9B, ~20 GB in bf16): a teacher host",
+    "asr": "the speech recogniser (Whisper): visitors' speech into words, for the world PC",
+    "people": "the household's small models: llama.cpp's server on this card, each person's 'mind'",
     "aux": "an aux brain: a small model under llama.cpp or Ollama that the self may consult",
     "gateway": "its computer's read-only internet gateway (one machine in the house, with the internet)",
     "core": "a core shard: part of the main brain's workspace, over a fast direct link",
 }
 #: Roles a machine is never given without the owner naming them: only one machine is the
-#: house's way to the internet, and a core shard needs a direct cable (docs/region-parallel.md).
-ASK_FIRST = ("gateway", "core")
+#: house's way to the internet, and a core shard needs a direct cable (docs/region-parallel.md);
+#: a helper card (older than Turing) holds one helper role, the senses unless another is named.
+ASK_FIRST = ("gateway", "core", "asr", "people")
 #: The GPU memory each role needs, in GiB (estimates; the hosts measure themselves when they start).
 TEACHER_GIB, ENCODERS_GIB, CORE_GIB, AUX_RAM_GIB = 20.0, 6.0, 24.0, 8.0
+#: The speech recogniser and the household's models, each alone: the 8 GB helper plan's ~5.7
+#: and ~4.0 GB with room (brain/machines.py, 8gb-pascal).
+HELPER_GIB = 6.0
+#: The GPU PC plans --card names (brain/machines.py GPU_PCS).
+CARDS = ("32gb", "16gb", "12gb", "8gb-pascal")
+#: ./hbp add's roles that are GPU hosts ./hbp setup gpu runs, by the host's name there.
+HOST_OF_ROLE = {"encoders": "features", "teacher": "teacher", "asr": "asr"}
+#: The household's models on a helper card: llama.cpp's own CUDA 12 server image (its CUDA 13
+#: one has no code for cards older than Turing), the model docs/setup.md names, a 4,096-token
+#: slot for each of the household's four people (brain/machines.py HOUSEHOLD).
+PEOPLE_IMAGE = "ghcr.io/ggml-org/llama.cpp:server-cuda"
+PEOPLE_MODEL = "qwen3-1.7b-q4_k_m.gguf"
 
 
 def machines_path(home: Path) -> Path:
@@ -2628,27 +2726,36 @@ def save_machines(home: Path, machines: dict) -> Path:
 
 
 def _nvidia_gpus() -> List[dict]:
-    """This machine's NVIDIA GPUs as nvidia-smi lists them: each one's name, memory in GiB, and
-    whether it has none of its own (nvidia-smi says [N/A] for a unified pool, as on the Spark:
+    """This machine's NVIDIA GPUs as nvidia-smi lists them: each one's name, memory in GiB, compute
+    capability ("6.1"; "" where this driver's nvidia-smi cannot say, older than 510), and whether it
+    has none of its own (nvidia-smi says [N/A] for a unified pool, as on the Spark:
     ``machine_resources`` gives it the machine's memory). Empty without nvidia-smi, or when it fails."""
     smi = shutil.which("nvidia-smi")
     if not smi:
         return []
-    try:
-        done = subprocess.run([smi, "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
-                              capture_output=True, text=True, timeout=20)
-    except (OSError, subprocess.SubprocessError):
-        return []
+    done = None
+    for fields in ("name,memory.total,compute_cap", "name,memory.total"):     # an older driver: no compute_cap
+        try:
+            done = subprocess.run([smi, f"--query-gpu={fields}", "--format=csv,noheader,nounits"],
+                                  capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.SubprocessError):
+            return []
+        if done.returncode == 0:
+            break
+    with_capability = fields.endswith("compute_cap")
     gpus = []
     for line in done.stdout.splitlines() if done.returncode == 0 else []:
-        name, _, memory = line.rpartition(",")
-        name, memory = name.strip(), memory.strip()
+        words = [w.strip() for w in line.rsplit(",", 2 if with_capability else 1)]
+        if len(words) < (3 if with_capability else 2):
+            continue
+        name, memory = words[0], words[1]
+        capability = words[2] if with_capability and machines().parse_capability(words[2]) else ""
         try:
             gib = float(memory) / 1024
             unified = False
         except ValueError:                  # "[N/A]": no memory of its own (a unified pool)
             gib, unified = 0.0, True
-        gpus.append({"name": name or memory, "memory_gib": gib, "unified": unified})
+        gpus.append({"name": name or memory, "memory_gib": gib, "unified": unified, "capability": capability})
     return gpus
 
 
@@ -2673,34 +2780,92 @@ def machine_resources() -> dict:
             "gpus": gpus, "docker": shutil.which("docker") is not None}
 
 
-def suggest_roles(resources: dict) -> List[Tuple[str, str]]:
-    """The roles this machine can run, each with why — the owner confirms."""
+def largest_gpu(resources: dict) -> dict:
+    """The GPU with the most memory of those ``machine_resources`` found ({} without one)."""
+    return max(resources.get("gpus") or [], key=lambda g: float(g.get("memory_gib") or 0.0), default={})
+
+
+def card_capability(resources: dict) -> Optional[Tuple[int, int]]:
+    """The compute capability of this machine's largest GPU as nvidia-smi said it; None when it
+    did not say (an older driver, a test's machine): then no role is refused for it."""
+    return machines().parse_capability(largest_gpu(resources).get("capability"))
+
+
+def helper_card(resources: dict) -> bool:
+    """Whether this machine's largest GPU is one the main image cannot run but the helpers' image
+    can (older than Turing: a GTX 1080): inference only, one helper role (brain/machines.py)."""
+    capability = card_capability(resources)
+    return capability is not None and machines().image_for(capability) not in ("gpu", "")
+
+
+def cannot_run(resources: dict, role: str) -> str:
+    """Why this machine cannot run ``role`` (one of ``MACHINE_ROLES``): its largest card's
+    architecture first (brain/machines.py ``refusal``: "the teacher needs Turing or newer: this card
+    is Pascal (6.1); ..."), then its memory. "" when it can."""
     gpus = resources.get("gpus") or []
-    gpu = max((g.get("memory_gib") or 0.0 for g in gpus), default=0.0)
+    gpu = float(largest_gpu(resources).get("memory_gib") or 0.0)
+    ram = float(resources.get("memory_gib") or 0.0)
+    if role in ("teacher", "encoders", "asr", "people", "core"):
+        if not gpus:
+            return "it has no NVIDIA GPU"
+        why = machines().refusal(role, card_capability(resources))
+        if why:
+            return why
+        need = {"teacher": TEACHER_GIB, "encoders": ENCODERS_GIB, "core": CORE_GIB}.get(role, HELPER_GIB)
+        return f"its {gpu:.0f} GB GPU is under the ~{need:.0f} GB it needs" if gpu < need else ""
+    if role == "aux":
+        if gpus:
+            return "it has an NVIDIA GPU: give that a GPU role (people: the household's models on it)"
+        return f"its {ram:.0f} GB of memory is under the {AUX_RAM_GIB:.0f} GB it needs" if ram < AUX_RAM_GIB else ""
+    return ""
+
+
+def suggest_roles(resources: dict) -> List[Tuple[str, str]]:
+    """The roles this machine can run, each with why — the owner confirms. A card older than
+    Turing (``helper_card``) is offered the helper roles it can hold, one at a time, in fp32."""
+    gpus = resources.get("gpus") or []
+    gpu = float(largest_gpu(resources).get("memory_gib") or 0.0)
     unified = any(g.get("unified") for g in gpus)
     ram = float(resources.get("memory_gib") or 0.0)
+    helper = helper_card(resources)
+    why = {
+        "teacher": f"its {gpu:.0f} GB GPU holds the 9B teacher (~20 GB in bf16)",
+        "encoders": f"its {gpu:.0f} GB GPU serves the frozen encoders (~2 GB in fp16)",
+        "core": (f"its {gpu:.0f} GB {'unified pool' if unified else 'GPU'} could hold part of "
+                 f"the core's workspace at night — only over a direct cable of 10 Gb/s or more"
+                 + ("" if unified else "; beside the teacher it holds what the card has free")),
+        "aux": (f"{ram:.0f} GB and {resources.get('cores', 0)} cores: a 1-8B model in Q4 "
+                f"(1-5 GB) under llama.cpp or Ollama"),
+        "gateway": "if this is the machine you want online: its computer's one way to the internet (only one "
+                   "machine runs it)",
+    }
+    if helper:              # one of these a card, by the helpers' plan in fp32 (brain/machines.py, 8gb-pascal)
+        plan = machines()
+        card = f"its {gpu:.0f} GB {plan.describe_card(card_capability(resources))} GPU"
+        need = {host: plan.card_fits(plan.HELPER_CARD, [host])[1] for host in ("features", "asr", "people")}
+        why.update(encoders=f"{card} serves the frozen encoders, inference only in fp32 (~{need['features']:.1f} GB "
+                            f"with spark-max's senses)",
+                   asr=f"{card} runs the speech recogniser (Whisper turbo in fp32, ~{need['asr']:.1f} GB), and the "
+                       f"world PC's card has that memory back",
+                   people=f"{card} serves the household's small models under llama.cpp (~{need['people']:.1f} GB), "
+                          f"in place of the phones")
     out: List[Tuple[str, str]] = []
-    if gpu >= TEACHER_GIB:
-        out.append(("teacher", f"its {gpu:.0f} GB GPU holds the 9B teacher (~20 GB in bf16)"))
-    if gpu >= ENCODERS_GIB:
-        out.append(("encoders", f"its {gpu:.0f} GB GPU serves the frozen encoders (~2 GB in fp16)"))
-    if gpu >= CORE_GIB:
-        out.append(("core", f"its {gpu:.0f} GB {'unified pool' if unified else 'GPU'} could hold part of "
-                            f"the core's workspace at night — only over a direct cable of 10 Gb/s or more"
-                            + ("" if unified else "; beside the teacher it holds what the card has free")))
-    if not gpus and ram >= AUX_RAM_GIB:
-        out.append(("aux", f"{ram:.0f} GB and {resources.get('cores', 0)} cores: a 1-8B model in Q4 "
-                           f"(1-5 GB) under llama.cpp or Ollama"))
-    out.append(("gateway", "if this is the machine you want online: its computer's one way to the "
-                           "internet (only one machine runs it)"))
+    for role in ("teacher", "encoders", "asr", "people", "core", "aux", "gateway"):
+        if cannot_run(resources, role) or (role in ("asr", "people") and not helper):
+            continue
+        out.append((role, why[role]))
     return out
 
 
 def describe_resources(resources: dict) -> str:
-    """What ``machine_resources`` found, in one line for the owner: cores, memory, each GPU."""
+    """What ``machine_resources`` found, in one line for the owner: cores, memory, each GPU (with
+    its architecture where nvidia-smi said its compute capability)."""
     gpus = resources.get("gpus") or []
     parts = [f"{resources.get('cores', 0)} cores", f"{resources.get('memory_gib', 0):.0f} GB memory"]
-    parts += [f"{g['name']} ({g['memory_gib']:.0f} GB{', unified' if g.get('unified') else ''})" for g in gpus]
+    for g in gpus:
+        capability = machines().parse_capability(g.get("capability"))
+        parts.append(f"{g['name']} ({g['memory_gib']:.0f} GB{', unified' if g.get('unified') else ''}"
+                     f"{', ' + machines().describe_card(capability) if capability else ''})")
     if not gpus:
         parts.append("no NVIDIA GPU")
     return ", ".join(parts)
@@ -2739,18 +2904,20 @@ def confirm(question: str, default: bool, yes: bool) -> bool:
 
 
 def choose_roles(resources: dict, given: Sequence[str], yes: bool) -> List[str]:
-    """The owner's choice: the roles given, or each suggestion confirmed (the gateway and a
-    core shard only when named or answered yes)."""
+    """The owner's choice: the roles given (each refused, with why, where this machine cannot run
+    it), or each suggestion confirmed (the gateway, a core shard and a helper card's second helper
+    role only when named or answered yes)."""
     suggested = suggest_roles(resources)
-    able = {role for role, _ in suggested}
     if given:
         unknown = [r for r in given if r not in MACHINE_ROLES]
         if unknown:
             raise SystemExit(f"no such role: {', '.join(unknown)} (one of {', '.join(MACHINE_ROLES)})")
-        missing = [r for r in given if r not in able]
+        why = {r: cannot_run(resources, r) for r in given}
+        missing = [r for r in given if why[r]]
         if missing:
-            raise SystemExit(f"this machine cannot run {', '.join(missing)} ({describe_resources(resources)}); "
-                             f"it can: {', '.join(sorted(able))}")
+            able = [r for r in MACHINE_ROLES if not cannot_run(resources, r)]
+            raise SystemExit(f"this machine cannot run {', '.join(missing)} ({describe_resources(resources)}): "
+                             + "; ".join(f"{r}: {why[r]}" for r in missing) + f". It can: {', '.join(able)}")
         return list(dict.fromkeys(given))
     chosen = []
     for role, why in suggested:
@@ -2759,13 +2926,57 @@ def choose_roles(resources: dict, given: Sequence[str], yes: bool) -> List[str]:
     return chosen
 
 
+def people_words(resources: dict) -> str:
+    """What ./hbp add says to run for the household's models on this machine's card: llama.cpp's own
+    CUDA 12 server image (``PEOPLE_IMAGE``: its code for older cards is compiled for the card on its
+    first start), one 4,096-token slot for each of the household's people, and where each person's
+    'mind' then points. Said, never run: the model file is the owner's to fetch."""
+    plan = machines()
+    people, context = plan.HOUSEHOLD["people"], plan.HOUSEHOLD["context"]
+    return (f"\nThe household's models: llama.cpp's server on this card (~{plan.household_gb():.1f} GB and its "
+            f"CUDA context: {plan.HOUSEHOLD['model']} in Q4_K_M, {people} people x {context:,} tokens). Put the "
+            f"model file ({PEOPLE_MODEL}, ~1.1 GB) in ~/models, then:\n\n"
+            f"  docker run -d --name hbp-people-models --restart unless-stopped --gpus all -p 8080:8080 \\\n"
+            f"      -v ~/models:/models:ro {PEOPLE_IMAGE} -m /models/{PEOPLE_MODEL} -ngl 99 "
+            f"-c {people * context} -np {people}\n\n"
+            f"and on each person's card in ~/.config/hbp/household.json on the world PC: \"mind\": {{\"url\": "
+            f"\"http://THIS_MACHINE:8080/v1\", \"model\": \"qwen3-1.7b\"}} (docs/setup.md, the world PC). "
+            f"{card_words(resources) or 'Its card'}; its NVIDIA driver must run CUDA 12.8's code: 570 or newer.")
+
+
 def card_of(resources: dict) -> str:
-    """The GPU PC plan this machine's largest card is (brain/machines.py: 32gb, 16gb, 12gb)."""
+    """The GPU PC plan this machine's largest card is (brain/machines.py: 32gb, 16gb, 12gb, by its
+    memory; 8gb-pascal for a card older than Turing, by its compute capability; "" for none)."""
     gpus = [g for g in resources.get("gpus") or [] if not g.get("unified")]
     if not gpus:
         return ""
+    largest = max(gpus, key=lambda g: float(g.get("memory_gib") or 0.0))
     # GiB as GB, the unit brain/machines.py's plans are in.
-    return machines().card_for(max(float(g.get("memory_gib") or 0.0) for g in gpus) * 2**30 / 1e9)
+    return machines().card_for(float(largest.get("memory_gib") or 0.0) * 2**30 / 1e9,
+                               machines().parse_capability(largest.get("capability")))
+
+
+def card_words(resources: dict) -> str:
+    """This machine's largest card in words for ./hbp status and add: its name, memory, architecture
+    and capability, the plan it follows and what that plan runs ("" without a card of its own)."""
+    gpu = largest_gpu(resources)
+    if not gpu or gpu.get("unified"):
+        return ""
+    plan = machines()
+    capability = plan.parse_capability(gpu.get("capability"))
+    card = card_of(resources)
+    words = f"{gpu.get('name', 'GPU')}, {float(gpu.get('memory_gib') or 0.0):.0f} GB"
+    if capability is None:
+        return words + (f": the {card} plan" if card else "")
+    words += f", {plan.describe_card(capability)}"
+    if not card:
+        return words + ": no image here runs on it"
+    image = plan.GPU_PCS[card].get("image", "gpu")
+    if image != "gpu":
+        return (words + f": the {card} plan, inference only in {plan.GPU_PCS[card].get('precision', 'fp16')}, "
+                f"from the helpers' image hbp:{image} (PyTorch {plan.IMAGES[image]['torch'].split('==')[-1]}, "
+                f"CUDA {plan.IMAGES[image]['cuda']})")
+    return words + f": the {card} plan" + ("" if plan.has_bf16(capability) else ", no core shard (no bf16)")
 
 
 def say_card(card: str) -> None:
@@ -2832,6 +3043,11 @@ def cmd_add(args) -> int:
     for role in roles:
         if role not in MACHINE_ROLES:
             raise SystemExit(f"no such role: {role} (one of {', '.join(MACHINE_ROLES)})")
+    # A card named here that cannot run a role named here: said now, before it is paired.
+    refused = [machines().refusal(role, machines().plan_capability(args.card)) for role in roles] if args.card else []
+    if any(refused):
+        raise SystemExit(f"{args.name}'s {args.card} card cannot run what was named: "
+                         + "; ".join(why for why in refused if why))
     # Another machine: never the life's own address inside Docker, even on a one-machine Spark.
     address = device_address(cfg, args.name, args.address, docker, here=())
     done = docker.run(as_life_command(cfg, home, docker, [
@@ -2841,13 +3057,13 @@ def cmd_add(args) -> int:
         print((done.stderr or done.stdout or "").strip(), file=sys.stderr)
         return done.returncode or 1
     code = _join_code(done.stdout or "") or "<the join code>"
-    machines = load_machines(home)
-    machines[args.name] = {"roles": roles, "paired": dt.datetime.now().isoformat(timespec="seconds"),
-                           "address": "", "resources": {}, **({"card": args.card} if args.card else {})}
+    listed = load_machines(home)
+    listed[args.name] = {"roles": roles, "paired": dt.datetime.now().isoformat(timespec="seconds"),
+                         "address": "", "resources": {}, **({"card": args.card} if args.card else {})}
     shard_address = enrol_core_shard(cfg, home, args.name, args) if "core" in roles else ""
     if shard_address:
-        machines[args.name]["core_address"] = shard_address
-    save_machines(home, machines)
+        listed[args.name]["core_address"] = shard_address
+    save_machines(home, listed)
     if args.card:
         propose_preset(cfg, home, args.card, args.yes)
     password = (f"The code is a password for {args.name} until `python -m brain.distributed revoke "
@@ -2884,10 +3100,10 @@ def add_here(args) -> int:
         print("Nothing chosen; nothing changed.")
         return 0
     home = hbp_home()
-    machines = load_machines(home)
-    machines["this"] = {"roles": chosen, "device": device, "spark": spark, "resources": resources,
-                        "added": dt.datetime.now().isoformat(timespec="seconds")}
-    save_machines(home, machines)
+    listed = load_machines(home)
+    listed["this"] = {"roles": chosen, "device": device, "spark": spark, "resources": resources,
+                      "added": dt.datetime.now().isoformat(timespec="seconds")}
+    save_machines(home, listed)
     host = spark.rsplit(":", 1)[0]
     flags = [*(["--dry-run"] if getattr(args, "dry_run", False) else []),
              *(["--yes"] if args.yes else []), *(["--no-build"] if args.no_build else [])]
@@ -2895,23 +3111,47 @@ def add_here(args) -> int:
         if getattr(args, flag, None):
             flags += [f"--{flag.replace('_', '-')}", getattr(args, flag)]
     code = 0
-    gpu = [r for r in chosen if r in ("encoders", "teacher")]
+    gpu = [r for r in chosen if r in HOST_OF_ROLE]
     if (gpu or "gateway" in chosen) and shutil.which("docker") is None and not getattr(args, "dry_run", False):
         raise SystemExit("Docker is not installed here, and the hosts run in containers (docs/setup.md: "
                          "Docker with Compose v2 and the NVIDIA Container Toolkit)")
     card = card_of(resources)
+    plan = machines()
+    hosts = [HOST_OF_ROLE[r] for r in gpu]
+    if card and plan.GPU_PCS[card].get("image", "gpu") != "gpu":
+        # A helper card (older than Turing): what it was given must fit it, by its plan in fp32.
+        memory = float(largest_gpu(resources).get("memory_gib") or 0.0) * 2**30 / 1e9
+        fits, need, usable = plan.card_fits(card, hosts + (["people"] if "people" in chosen else []), False,
+                                            memory_gb=memory or None)
+        if not fits:
+            named = [r for r in chosen if r in (*HOST_OF_ROLE, "people")]
+            raise SystemExit(f"{' and '.join(named)} {'do' if len(named) > 1 else 'does'} not fit this card"
+                             f"{' together' if len(named) > 1 else ''}: ~{need:.1f} GB of the {usable:.1f} GB "
+                             f"usable ({card_words(resources)}). One helper role a card (docs/hardware.md).")
     if gpu or "core" in chosen:
         setup = ["setup", "gpu", *flags, *(["--card", card] if card else [])]
         if "encoders" in gpu:
             setup += ["--features-join", args.join]
         if "teacher" in gpu:
             setup += ["--teacher-join", args.join]
+        default = plan.GPU_PCS[card or "12gb"]["hosts"]
+        if hosts and not set(hosts) <= set(default):        # the speech recogniser, or a host not its card's
+            setup += ["--hosts", ",".join(hosts)]
         if "core" in chosen:
             setup += core_setup_words(args, gpu)
         print(f"\nSetting up {' and '.join(gpu + (['a core shard'] if 'core' in chosen else []))} (./hbp setup gpu):")
         code |= main(setup)
         if card and "teacher" in gpu:
             say_card(card)
+        if card and plan.GPU_PCS[card].get("image", "gpu") != "gpu":
+            helper = plan.IMAGES[plan.GPU_PCS[card]["image"]]
+            print(f"\nIts card: {card_words(resources)}. Its NVIDIA driver: {helper['driver']}.")
+    if "asr" in gpu:
+        print("\nThe speech recogniser answers the home network on port 8300: on the world PC, ./hbp setup world "
+              "--asr THIS_MACHINE (and, if the world PC ran one itself, ./hbp setup world gpu --hosts none there), "
+              "then ./hbp up there.")
+    if "people" in chosen:
+        print(people_words(resources))
     if "gateway" in chosen:
         # Its own key, not this machine's join code: the Spark's web relay and the gateway
         # speak TLS with a pre-shared key of their own (./hbp pair gateway).
@@ -3070,14 +3310,19 @@ def check_core(cfg: dict, home: Path, docker: Docker, report: "Report") -> None:
             report.add(name, ok, detail)
 
 
-def gives(row: dict, roles: Sequence[str]) -> str:
-    """What a device gives the brain, in words: its roles and what it measured of itself."""
+def gives(row: dict, roles: Sequence[str], card: str = "") -> str:
+    """What a device gives the brain, in words: its roles, the card plan it was enrolled with
+    (``card``), and what it measured of itself: each GPU with its architecture and compute
+    capability where it said them."""
     caps = row.get("capabilities") or {}
-    parts = []
+    parts = [f"card {card}" + (" (inference only)" if machines().GPU_PCS.get(card, {}).get("image", "gpu") != "gpu"
+                               else "")] if card else []
     gpus = caps.get("gpus") or []
     for gpu in gpus:
         memory = gpu.get("memory_bytes") or gpu.get("memory") or 0
-        parts.append(f"{gpu.get('name', 'GPU')}" + (f" {float(memory) / 2**30:.0f} GB" if memory else ""))
+        capability = machines().parse_capability(gpu.get("compute_capability"))
+        parts.append(f"{gpu.get('name', 'GPU')}" + (f" {float(memory) / 2**30:.0f} GB" if memory else "")
+                     + (f" {machines().describe_card(capability)}" if capability else ""))
     if caps.get("cpu_cores"):
         parts.append(f"{caps['cpu_cores']} cores")
     ram = (caps.get("memory") or {}).get("total") if isinstance(caps.get("memory"), dict) else None
@@ -3115,8 +3360,10 @@ def machines_lines(rows: Sequence[dict], machines: dict) -> List[str]:
         state = ("revoked" if row.get("revoked") else "connected" if row.get("connected")
                  # a core shard never connects to the coordinator: it waits at the core door
                  else "on the core link" if roles == ["core"]
+                 # nor do the world's helpers: the speech recogniser, the household's models
+                 else "for the world PC" if roles and set(roles) <= {"asr", "people"}
                  else "not connected" if name in named else "paired, not seen yet")
-        lines.append(f"  {name:17s} {state:22s} {gives(row, roles)}")
+        lines.append(f"  {name:17s} {state:22s} {gives(row, roles, (machines.get(name) or {}).get('card', ''))}")
     if len(lines) == 2:
         lines.append("  (no other machine yet)")
     return lines
@@ -5503,13 +5750,25 @@ def card_memory_gb() -> Optional[float]:
 
 def check_card(cfg: dict, report: "Report") -> None:
     """Whether the GPU hosts this machine runs fit its card, by brain/machines.py's plan
-    (estimates: the hosts print what they really hold when they load)."""
+    (estimates: the hosts print what they really hold when they load); and, where nvidia-smi says
+    the card's compute capability, whether the image and the hosts run on that architecture."""
     plan = machines()
     card = gpu_card(cfg)
     world = "world" in roles_of(cfg)
     hosts = gpu_hosts(cfg)
     if not hosts and not world:          # a core shard alone: its night measures its card itself
         return
+    largest = largest_gpu({"gpus": [g for g in _nvidia_gpus() if not g.get("unified")]})
+    capability = plan.parse_capability(largest.get("capability"))
+    if capability is not None:
+        image = plan.GPU_PCS[card].get("image", "gpu")
+        why = [w for w in [plan.refusal(h, capability) for h in hosts] if w]
+        if not plan.runs(image, capability):
+            why.insert(0, f"hbp:{image_tag(cfg)} has no code for it")
+        runs = f": runs hbp:{image_tag(cfg)} and {', '.join(hosts) or 'the world'}"
+        report.add(f"GPU architecture ({card})", not why,
+                   f"{largest.get('name', 'GPU')}: {plan.describe_card(capability)}"
+                   + (f"; {'; '.join(why)}" if why else runs))
     have = card_memory_gb()
     fits, need, usable = plan.card_fits(card, hosts, world, memory_gb=have)
     what = ", ".join(hosts) + (" and the world" if world else "")
@@ -5603,10 +5862,12 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--library", default=None, help="world: your library folder (films, books, music)")
     s.add_argument("--people", action=argparse.BooleanOptionalAction, default=None, help="world: the person-runner")
     s.add_argument("--world-args", default=None, help="world: more options for the world server")
-    s.add_argument("--card", choices=("32gb", "16gb", "12gb"), default="",
+    s.add_argument("--card", choices=CARDS, default="",
                    help="gpu: this PC's card, and so what it serves (brain/machines.py): 32gb the teacher (Qwen3.5-27B, "
                         "4-bit) and the frozen senses; 16gb the speech recogniser (with the world role: ./hbp setup world "
-                        "gpu --card 16gb); 12gb every GPU host, as one GPU PC (the default)")
+                        "gpu --card 16gb); 12gb every GPU host, as one GPU PC (the default); 8gb-pascal one helper role "
+                        "on a card older than Turing (a GTX 1080: the senses, or --hosts asr), inference only, from "
+                        "the Pascal helpers' image (given by itself where nvidia-smi says the card is one)")
     s.add_argument("--hosts", default=None, help="gpu: the GPU hosts here, instead of the card's (features,teacher,asr)")
     s.add_argument("--serves", default="", help="gpu: the Spark's preset it serves (the senses' encoders and the teacher "
                                                 "follow it; default: its card's)")
@@ -5777,8 +6038,9 @@ the Spark, the world PC, the anchors' machine; not the gateway PC."""))
     ad.add_argument("--yes", action="store_true", help="take the suggested roles (never the gateway or a core shard "
                                                        "unless --roles names them)")
     ad.add_argument("--no-build", action="store_true", help="only write the settings")
-    ad.add_argument("--card", choices=("32gb", "16gb", "12gb"), default="",
-                    help="on the Spark: a GPU PC's card (the Spark's preset is offered to follow it)")
+    ad.add_argument("--card", choices=CARDS, default="",
+                    help="on the Spark: a GPU PC's card (the Spark's preset is offered to follow it; roles its card "
+                         "cannot run are refused, with why)")
     ad.add_argument("--core-link", default="", help="a core shard: the direct cable's own subnet, CIDR (a /29 or larger)")
     ad.add_argument("--core-iface", default="", help="a core shard: the cable's interface on this machine")
     ad.add_argument("--core-address", default="", help="on the Spark: the life's address on the core link; on the "
@@ -5805,7 +6067,7 @@ the Spark, the world PC, the anchors' machine; not the gateway PC."""))
     pr.add_argument("name", help="the device's name; gateway: the gateway PC")
     pr.add_argument("--address", default="", help="this Spark's address as the device (or the gateway PC) sees it")
     pr.add_argument("--new", action="store_true", help="gateway: a new key (the old one stops at the next ./hbp up)")
-    pr.add_argument("--card", choices=("32gb", "16gb", "12gb"), default="",
+    pr.add_argument("--card", choices=CARDS, default="",
                     help="a GPU PC's card: the Spark's preset is offered to follow it")
     pr.add_argument("--yes", action="store_true", help="take the preset its card serves without asking")
     pr.set_defaults(func=cmd_pair)
