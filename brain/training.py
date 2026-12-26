@@ -802,6 +802,10 @@ class LifespanTrainer:
             return
         for row in range(memory.shape[0]):
             key = streams[row] if isinstance(streams, (list, tuple)) else str(streams)
+            # Taken out and put back, so the dict's order is the order films were last
+            # watched in, and the eviction below drops the ones the loader moved on from
+            # (an update in place would keep a film where it was first seen).
+            self.streams.pop(key, None)
             self.streams[key] = (
                 int(chunks[row]) + 1,
                 memory[row].detach().cpu(),

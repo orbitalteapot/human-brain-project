@@ -108,3 +108,30 @@ def test_sound_at_another_rate_is_heard_at_its_own_speed(tiny, tmp_path):
     assert abs(peak - 440) < 5
     session.listen(second[:16_000], tiny.sample_rate)        # at its own rate: as it is
     assert np.concatenate(list(session.audio)).size == 2 * tiny.sample_rate
+
+
+# ----------------------------------------------------------- films it is still watching
+def test_the_film_it_is_still_watching_keeps_its_trace(tiny):
+    """The trainer keeps at most ``stream_limit`` films' traces and drops "films the
+    loader has moved on from". It dropped the films *started* longest ago instead (a dict
+    keeps a key where it was first inserted, however often it is updated), so a long film
+    still being watched lost its trace mid-film once enough short clips had begun after it.
+    """
+    trainer = LifespanTrainer(Brain(tiny), tiny, torch.device("cpu"), total_steps=10,
+                              curriculum=Curriculum(tiny))
+    trainer.stream_limit = 2
+    memory = torch.zeros(1, tiny.memory_dim)
+    narrative = trainer.narrative.initial_state(1, torch.device("cpu"))
+
+    def watched(stream: str, chunk: int) -> None:
+        trainer._remember_streams({"stream": [stream], "chunk": torch.tensor([chunk])},
+                                  memory + chunk, narrative, length=2)
+
+    watched("long film", 0)
+    watched("clip 1", 0)
+    watched("long film", 1)          # still watching it
+    watched("clip 2", 0)             # a third film: one must go
+    assert "long film" in trainer.streams and "clip 1" not in trainer.streams
+    _, _, resumed = trainer._resume_streams(
+        {"stream": ["long film"], "chunk": torch.tensor([2])}, 1, torch.float32)
+    assert resumed == 1
