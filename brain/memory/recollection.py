@@ -110,6 +110,9 @@ FEEL_EVERY = 300.0               # seconds between rows of how it feels, at most
 #: Seconds within which a line the world brought and the turn that answers it, or its own
 #: words said by a turn and heard back from the world, are one line, kept once.
 SAME_LINE = 30.0
+#: What a turn puts before words the speech host was unsure of (``live_in_world.py``, so it
+#: can ask again). Kept once, as the words heard, their row marked ``unclear``.
+UNCLEAR = "(unclear) "
 GONE_AFTER = 60.0                # seconds out of sight before someone has left
 REPEAT_EVENT = 60.0              # the same event again within this is not a new row
 #: Things it is doing (a film, a book, a page on its computer: each page its own) whose last
@@ -552,6 +555,9 @@ class LifeMemory:
         moment ago (``observe``) that no turn has taken yet is this one, kept already
         (``SAME_LINE``); anything else is kept, the same words said again included."""
         text = str(text or "").strip()
+        unclear = text.startswith(UNCLEAR)
+        if unclear:
+            text = text[len(UNCLEAR):].strip()
         if not text or self.paused:
             return None
         now = self.now()
@@ -572,28 +578,35 @@ class LifeMemory:
         if speaker in ("you", "") and not listened and self.keyboard_is_owner and owner is not None:
             name, channel = owner.name, channel or "keyboard"
         recognition = self.people.perceive(cues, name=name, when=now, place=self.place)
-        return self._heard_from(recognition, text, now, channel=channel or ("voice" if listened else ""))
+        return self._heard_from(recognition, text, now, channel=channel or ("voice" if listened else ""),
+                                unclear=unclear)
 
     def _heard_from(self, recognition: Recognition, text: str, now: float, channel: str = "",
-                    extra: Optional[Dict[str, object]] = None, world: bool = False) -> Recognition:
+                    extra: Optional[Dict[str, object]] = None, world: bool = False,
+                    unclear: bool = False) -> Recognition:
         """Keep an utterance from a recognised (or unknown) speaker: a ``heard`` row with who said
         it, the channel and who else was present; their record learns what they said; they become
         the current speaker; and what it remembers about the words is recalled. ``world``: the
-        world brought it (``observe``), and the turn that answers it will bring it again. Returns
-        the recognition, its person refreshed from the people store."""
+        world brought it (``observe``), and the turn that answers it will bring it again.
+        ``unclear``: the speech host was unsure of the words; the row says so, and nothing is
+        learned from them about the speaker (a name or a fact misheard). Returns the
+        recognition, its person refreshed from the people store."""
         person = recognition.person
         pid = person.pid if person is not None else ""
         if pid:
             self.present[pid] = now
         row = self.write({"t": now, "k": "heard", "who": pid,
                           "name": person.label if person is not None else "someone",
-                          "text": text, "ch": channel,
+                          "text": text, "ch": channel, "unclear": True if unclear else None,
                           "with": sorted(p for p in self.present if p != pid), **(extra or {})})
         if row is not None:
             self._pending.append(row)
             self.last_heard_row = row
         if person is not None:
-            self.people.heard(person.pid, text, when=now, row=row)
+            if unclear:
+                person.utterances += 1
+            else:
+                self.people.heard(person.pid, text, when=now, row=row)
             person = self.people.people.get(person.pid) or recognition.person
             recognition.person = person
         self.speaker = recognition
@@ -729,7 +742,10 @@ class LifeMemory:
                 recognition = self.people.perceive(voice, name=heard.speaker, when=now, place=self.place)
             else:
                 recognition = Recognition(None)
-            self._heard_from(recognition, heard.text, now, channel="world", world=True)
+            from ..embodiment.senses import unsure
+
+            self._heard_from(recognition, heard.text, now, channel="world", world=True,
+                             unclear=unsure(heard))
 
         for event in getattr(obs, "events", []) or []:
             event = str(event)
@@ -1063,7 +1079,8 @@ class LifeMemory:
         kind = row.get("k")
         text = str(row.get("text", ""))
         if kind == "heard":
-            return f"[{when}{where}] {row.get('name', 'someone')} said: \"{text}\""
+            unclear = " (it was not sure it heard right)" if row.get("unclear") else ""
+            return f"[{when}{where}] {row.get('name', 'someone')} said: \"{text}\"{unclear}"
         if kind == "said":
             return f"[{when}{where}] I said: \"{text}\""
         if kind == "told":

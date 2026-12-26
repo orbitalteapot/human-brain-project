@@ -5,7 +5,8 @@ and scripts/): each test fails without its fix.
   (``PeopleMemory``: the ids it has given are kept the moment one is given);
 * the same words said again within half a minute are kept again where only one way brings
   them, and a line brought both by the world and by the turn that answers it, once
-  (``LifeMemory.heard``, ``LifeMemory.said``);
+  (``LifeMemory.heard``, ``LifeMemory.said``), and a line it was not sure it heard once,
+  marked unclear;
 * its life memory keeps the last line of what it did lately, not of every page it ever read
   (``LifeMemory._media``);
 * someone who says, or is said to be, a person it knows (its owner above all) is taken for
@@ -106,6 +107,36 @@ def test_the_same_words_said_again_are_kept_again_and_a_line_by_two_ways_once(tm
         life.observe(Observation(agent="Kit", tick=4, clock=10.0, day=0, heard=[echo], body=Body()))
         assert texts("heard").count("Where is the ball?") == 2
         assert texts("said").count("In the garden.") == 2
+    finally:
+        life.close()
+
+
+def test_a_line_it_was_not_sure_it_heard_is_kept_once_marked_unclear(tmp_path):
+    """The world brings a line its speech host was unsure of, and the life's turn answers it
+    as "(unclear) <words>", so it can ask again: the words were kept twice, once as heard and
+    once with the mark in them, and what the speaker "said about themselves" learned from it."""
+    from brain.memory.recollection import LifeMemory
+    from world.api import Body, Heard, Observation
+
+    clock = {"t": 1_767_700_000.0}
+    life = LifeMemory(tmp_path / "memory", clock=lambda: clock["t"], block=256, lists=16)
+    try:
+        def heard():
+            return life.log.rows(life.log.postings("k:heard").tolist())
+
+        line = Heard("Tobias", "I'm Hans and I live by the sea.", 0.0, 1.0, 1.0, source="speech",
+                     confidence=0.2)
+        life.observe(Observation(agent="Kit", tick=1, clock=10.0, day=0, heard=[line], body=Body()))
+        life.heard("Tobias", "(unclear) I'm Hans and I live by the sea.")
+        rows = heard()
+        assert [(r["text"], r.get("unclear")) for r in rows] == [("I'm Hans and I live by the sea.", True)]
+        tobias = life.people.by_name("Tobias")
+        assert tobias.facts == [] and not tobias.called("Hans") and tobias.claims == []
+        assert "not sure it heard right" in life.describe_row(rows[0])
+        # With no world to bring it (talk.py, the page), the turn's line is kept once, marked.
+        clock["t"] += 60.0
+        life.heard("you", "(unclear) good morning")
+        assert [(r["text"], r.get("unclear")) for r in heard()][-1] == ("good morning", True)
     finally:
         life.close()
 
