@@ -309,6 +309,93 @@ def test_a_world_without_voices_is_as_it_was():
     assert world.audio == {} and world.voices is None
 
 
+# ------------------------------------------------------------------ fetched, checked, served
+def test_fetch_takes_only_files_that_match_their_checksums_and_status_checks_them_again(tmp_path, monkeypatch):
+    import world.voices as voices
+
+    payloads = {"good.bin": b"a voice", "bad.bin": b"not what was pinned"}
+    monkeypatch.setattr(voices.urllib.request, "urlopen",
+                        lambda url, timeout=None: __import__("io").BytesIO(payloads[url.rsplit("/", 1)[-1]]))
+    monkeypatch.setattr(voices.time, "sleep", lambda seconds: None)
+    digest = __import__("hashlib").sha256(b"a voice").hexdigest()
+    said = []
+    assert voices._download("https://x/good.bin", tmp_path / "v" / "good.bin", 7, digest, said.append) == ""
+    assert (tmp_path / "v" / "good.bin").read_bytes() == b"a voice"
+    problem = voices._download("https://x/bad.bin", tmp_path / "v" / "bad.bin", 7, digest, said.append, tries=2)
+    assert problem and not (tmp_path / "v" / "bad.bin").exists()
+    assert sorted(p.name for p in (tmp_path / "v").iterdir()) == ["good.bin"]      # no folder of its own left
+    found = voices.status(tmp_path / "v", "x86_64")
+    assert found["ok"] is False and found["runtime"] is None and found["voices"] == []
+    assert any("is missing" in problem for problem in found["problems"])
+    assert voices.status(tmp_path, "sparc")["problems"] == ["no synthesiser for sparc"]
+    # The wheels and voices are pinned: every one has its size and SHA-256, from its makers' own places.
+    for wheels in voices.WHEELS.values():
+        assert {name.split("-")[0] for name, *_ in wheels} == {"piper_tts", "onnxruntime", "pathvalidate"}
+        assert all(url.startswith("https://files.pythonhosted.org/") and len(digest) == 64 and size > 0
+                   for _, url, size, digest in wheels)
+    assert all(v.url(f).startswith(f"https://huggingface.co/rhasspy/piper-voices/resolve/{voices.REVISION}/")
+               for v in VOICES.values() for f, *_ in v.files)
+
+
+def test_the_voices_service_is_its_own_read_only_account_on_the_worlds_network(tmp_path):
+    import yaml
+
+    from test_hbp import _cfg, hbp
+
+    compose = yaml.safe_load((hbp.REPO / "deploy" / "compose.yaml").read_text())
+    service = compose["services"]["voices"]
+    assert service["user"] == "10015:10015" and service["command"] == ["voices"] and service["profiles"] == ["world"]
+    assert set(service["networks"]) == {"world"} and service["networks"]["world"]["aliases"] == ["voices"]
+    assert service["volumes"] == ["models:/srv/hbp/models:ro"] and "ports" not in service
+    assert compose["x-service"]["read_only"] is True and compose["x-service"]["cap_drop"] == ["ALL"]
+    one_machine = yaml.safe_load((hbp.REPO / "deploy" / "compose.all.yaml").read_text())
+    assert one_machine["services"]["voices"]["networks"] == {"life": {"aliases": ["voices"]}}
+    assert "HBP_VOICES_URL" in compose["services"]["life"]["environment"]
+    entry = (hbp.REPO / "deploy" / "container" / "entry.sh").read_text()
+    assert "python -m world.voices status --root" in entry and "python -m world.voices serve --root" in entry
+    assert "hbp-voices:10015" in (hbp.REPO / "deploy" / "container" / "Dockerfile").read_text()
+    # The Godot world speaks through it; on one machine the life's own house in its infancy too.
+    cfg = _cfg("all")
+    assert "--voices http://voices:8320" in hbp.world_args(cfg)
+    assert hbp.compose_env(cfg, tmp_path)["HBP_VOICES_URL"] == "http://voices:8320"
+    assert hbp.compose_env(_cfg("spark"), tmp_path)["HBP_VOICES_URL"] == ""
+    reference = _cfg("world")
+    reference["world"]["kind"] = "reference"
+    assert "--voices" not in hbp.world_args(reference)
+    assert "voices" in hbp.SERVICES_BY_PROFILE["world"]
+
+
+def test_fetch_and_check_fetch_and_check_the_voices(tmp_path, monkeypatch):
+    from test_hbp import _rows, _run, hbp
+
+    _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--owner-name", "Kari", "--no-build", "--cpu",
+         "--owner-uid", "1000")
+    code, ran = _run(tmp_path, monkeypatch, "fetch")
+    said = [" ".join(words) for words in ran]
+    assert code == 0 and any(line.endswith("fetch run python -m world.voices fetch --root /srv/hbp/models/voices")
+                             for line in said)
+    cfg, home = hbp.load(tmp_path / "hbp"), tmp_path / "hbp"
+    answers = {"ok": False, "problems": ["en_US-kristin-medium.onnx is missing"], "runtime": None, "voices": []}
+    asked = []
+
+    def run(self, command, check=True, **kwargs):
+        asked.append(list(command))
+        return __import__("subprocess").CompletedProcess(command, 0, json.dumps(answers), "")
+
+    monkeypatch.setattr(hbp.Docker, "run", run)
+    report = hbp.Report()
+    hbp.check_voices(cfg, home, hbp.Docker(dry=True), report)
+    state, detail = _rows(report)["voices"]
+    assert state == "FAIL" and "is missing" in detail and "./hbp fetch" in detail
+    assert asked[-1][:4] == ["docker", "run", "--rm", "--network"] and asked[-1][4] == "none"
+    assert asked[-1][-5:] == ["-m", "world.voices", "status", "--root", "/srv/hbp/models/voices"]
+    assert "hbp_models:/srv/hbp/models:ro" in asked[-1]                      # read-only, no network
+    answers.update(ok=True, problems=[], runtime="1.9.2", voices=list(VOICES))
+    report = hbp.Report()
+    hbp.check_voices(cfg, home, hbp.Docker(dry=True), report)
+    assert _rows(report)["voices"] == ("ok", f"Piper 1.9.2 and {len(VOICES)} voices, every file checked")
+
+
 # ------------------------------------------------------------------ the Godot world
 from test_realistic_world import GODOT, GodotWorld  # noqa: E402
 
@@ -409,6 +496,24 @@ def test_the_godot_world_refuses_a_voices_service_off_the_home_network():
         world.say_as("Marit", "Hello")
         world.act("Kit", Action())
         assert "No voices: http://8.8.8.8:8320 is not on the home network" in server.output()
+        assert world.hello()["voices"]["state"] == "refused"
+    finally:
+        server.close()
+
+
+@needs_godot
+def test_the_godot_world_waits_for_a_voices_service_that_is_not_up_yet():
+    """Compose starts the world and its voices together: a name that does not resolve yet is
+    looked up again later (every 30 s), not refused for good; meanwhile words only."""
+    server = GodotWorld(extra=["--voices", "http://voices-not-up.invalid:8320"])
+    try:
+        world = server.client(audio=True)
+        world.join("Kit")
+        world.say_as("Marit", "Hello")
+        world.act("Kit", Action())
+        assert world.hello()["voices"]["state"] == "waiting"
+        assert "voices: http://voices-not-up.invalid:8320 is not up yet" in server.output()
+        assert "No voices" not in server.output()
     finally:
         server.close()
 

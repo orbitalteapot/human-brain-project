@@ -11,7 +11,9 @@
 # pitch and pace); anyone else who speaks as a person with the service's default. Lines are
 # cached here by their text and voice (and in the service), so a line said again is heard
 # at once. At most MAX_BUSY lines are made at once and MAX_WAITING wait; a line past them is
-# heard as words only, and said so.
+# heard as words only, and said so. A service that is not up yet (its name does not resolve),
+# or that stopped answering (restarted elsewhere), is looked up again at most every
+# RECHECK_MSEC; an address off the home network is refused for good.
 extends Node
 
 const Address = preload("res://scripts/address.gd")
@@ -22,11 +24,14 @@ const MAX_WAITING := 32
 const CACHE_BYTES := 64 * 1024 * 1024
 const MAX_SOUND := 4 * 1024 * 1024      # a line's sound (world/voices.py MAX_SOUND)
 const TIMEOUT := 60.0
+const RECHECK_MSEC := 30000
 
 var world
 var url := ""
 var target: Dictionary = {}
-var state := "off"                       # off | on | refused
+var state := "off"                       # off | on | waiting (not up yet) | refused
+var _checked_at := -1                    # when its address was last looked up (msec)
+var _stale := false                      # a request could not reach it: look it up again
 var _waiting: Array = []                 # lines to be made: {key, text, voice, speaker, loudness}
 var _busy := 0
 var _cache: Dictionary = {}              # key -> [pcm, rate]
@@ -38,30 +43,48 @@ var dropped := 0                         # lines heard as words only: too many w
 
 
 ## Uses the voices service at ``url_`` if it may be used: an http address on the home network,
-## its name resolved once here and every address it has checked (address.gd for_home), as the
-## ASR host is. Otherwise the people are heard as words only (``state`` "refused").
+## its name resolved here and every address it has checked (address.gd for_home), as the ASR
+## host is, and requests sent to that address. Otherwise the people are heard as words only
+## (``state`` "refused"; "waiting" while its name does not resolve yet).
 func setup(world_, url_: String) -> void:
 	world = world_
 	url = url_.strip_edges().trim_suffix("/")
 	state = "off"
 	if url == "":
 		return
+	_look_up()
+
+
+## Looks the service's address up (address.gd for_home): "on" with the address checked, "waiting"
+## when its name does not resolve (yet), "refused" for good when it is off the home network or
+## not an http address.
+func _look_up() -> void:
+	_checked_at = Time.get_ticks_msec()
+	_stale = false
+	var was := state
 	var checked: Dictionary = Address.for_home(url) if url.begins_with("http") else {"error": "not an http address"}
-	if str(checked["error"]) != "":
+	var error := str(checked["error"])
+	if error == "":
+		target = checked
+		state = "on"
+		if was != "on":
+			print("voices: the household speak through %s/speak" % url)
+	elif error.begins_with("cannot resolve"):
+		state = "waiting"
+		_once("waiting", "voices: %s is not up yet (%s): the people are heard as words only until it is" % [url, error])
+	else:
 		print("No voices: %s is not on the home network (the world never reaches the internet; %s); the people are heard as words only" % [
-			url, checked["error"]])
+			url, error])
 		url = ""
 		state = "refused"
-		return
-	target = checked
-	state = "on"
-	print("voices: the household speak through %s/speak" % url)
 
 
 ## A person's line, to be heard as sound too (world.gd _say calls this for a person): their
 ## card's voice, the line's loudness at their mouth; from the cache at once when it was made
 ## before, else asked of the service.
 func speak(a, text: String, loudness: float) -> void:
+	if (state == "waiting" or _stale) and Time.get_ticks_msec() - _checked_at >= RECHECK_MSEC:
+		_look_up()
 	if state != "on" or text == "":
 		return
 	var voice: Dictionary = {}
@@ -107,6 +130,7 @@ func _next() -> void:
 				_keep(str(item["key"]), body, rate)
 				world.deliver_voice(str(item["speaker"]), body, rate, float(item["loudness"]))
 			else:
+				_stale = _stale or result != HTTPRequest.RESULT_SUCCESS     # unreachable: look it up again
 				_once("failed %d" % code, "voices: %s did not answer a line (result %d, HTTP %d): it was heard as words only" % [
 					url, result, code])
 			_next())

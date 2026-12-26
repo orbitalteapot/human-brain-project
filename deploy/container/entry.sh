@@ -194,6 +194,16 @@ asr)
 library)
     exec python -m world.library serve --root /srv/hbp/library --host 0.0.0.0 --port 8810 "$@"
     ;;
+voices)
+    # The household's voices (world/voices.py): Piper and its voices from the models volume, read-only,
+    # every file checked before it serves; until ./hbp fetch has made them it waits rather than failing.
+    root=/srv/hbp/models/voices
+    until python -m world.voices status --root "$root" >/dev/null 2>&1; do
+        say "[voices] not fetched yet, or a file does not match its SHA-256: ./hbp fetch makes them (waiting)"
+        sleep 300
+    done
+    exec python -m world.voices serve --root "$root" --port 8320 --threads "${HBP_VOICES_THREADS:-2}" "$@"
+    ;;
 people)
     # The person-runner hosts the people with the world's admin token (its own copy, read into
     # its environment, never onto its command line) and the owner's household file.
@@ -223,7 +233,7 @@ help|*)
     cat <<EOF
 This image is run by ./hbp (deploy/compose.yaml); its roles: life, as-life, selfchange, gate, writer, page,
 web-net, gateway, web-relay, web-names, code-writer, code-relay, clock, provision, features,
-teacher, asr, library, people, reference-world, world, core-shard, run COMMAND. See docs/setup.md.
+teacher, asr, library, voices, people, reference-world, world, core-shard, run COMMAND. See docs/setup.md.
 EOF
     [ "$role" = help ] || exit 2
     ;;
