@@ -161,13 +161,33 @@ def planned_memory(name: str, total: float, *, gpu: bool, unified: bool,
 
 
 def on_the_spark(memory: Dict[str, object], sign: Optional[Path] = None) -> bool:
-    """A unified GPU pool (the Spark's GB10), or this process among the Spark's containers.
-    A planned machine (``planned_memory``) is judged by what it is said to be alone: the
-    process planning it may well run among the Spark's containers."""
+    """A unified GPU pool (the Spark's GB10), or this process among the Spark's containers
+    (``sign``: the life's settings mounted there), unless those settings put the brain in this
+    machine's RAM (``_brain_in_ram``: the owner's PC runs the same containers). A planned
+    machine (``planned_memory``) is judged by what it is said to be alone: the process planning
+    it may well run among the Spark's containers."""
     if memory.get("planned"):
         return bool(memory.get("gpu") and memory.get("unified"))
     sign = CONTAINER_SIGN if sign is None else sign
-    return bool(memory.get("gpu") and memory.get("unified")) or sign.exists()
+    return bool(memory.get("gpu") and memory.get("unified")) or (sign.exists() and not _brain_in_ram(sign))
+
+
+def _brain_in_ram(settings: Path) -> bool:
+    """Whether the life's settings (its ``life.env``, which every life's container mounts, the
+    owner's PC's too) put its brain in this machine's RAM (``--compute cpu`` or ``offload``,
+    ``brain/compute.py``): a PC, budgeted by its own reserve, never by the Spark's plan. A file
+    that cannot be read says nothing (the Spark's, as before)."""
+    try:
+        text = settings.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    for line in text.splitlines():
+        name, _, value = line.partition("=")
+        if name.strip() == "LIFE_ARGS":
+            words = value.strip().strip("'\"").split()
+            return any(word == "--compute" and following.split(":")[0] in ("cpu", "offload")
+                       for word, following in zip(words, words[1:]))
+    return False
 
 
 def headroom(memory: Dict[str, object]) -> float:

@@ -143,3 +143,22 @@ def test_a_measurement_lets_go_of_the_card_before_the_next_one_measures_its_room
     assert len(made) == 3
     for each in made:
         assert not each.units and each.resident_bytes == 0
+
+
+# ------------------------------------------------------------------ the budget
+def test_a_life_whose_brain_is_in_the_pcs_ram_is_not_budgeted_as_the_spark(monkeypatch, tmp_path):
+    # Every life's container mounts its life.env at /etc/hbp/life.env (deploy/compose.yaml), the
+    # owner's PC's too: that alone made the PC's budget the Spark's plan (DGX OS, the Spark's
+    # containers, the self-change gate at its limit) in place of the machine's own reserve.
+    from brain.growth import budget as B
+
+    ram = {"name": "CPU (12 cores)", "total": 128 * 2**30, "free": 100e9, "unified": True, "gpu": False}
+    sign = tmp_path / "life.env"
+    monkeypatch.setattr(B, "CONTAINER_SIGN", sign)
+    for compute in ("offload:cuda:0,cuda:1", "cpu"):
+        sign.write_text(f"LIFE_ARGS=--preset small-donor --device cpu --compute {compute} --lockstep\n")
+        assert not B.on_the_spark(ram), compute
+        assert B.neighbours(ram) == {} and B.headroom(ram) == max(0.1 * ram["total"], 2e9)
+    # The Spark's own life (no --compute: its card decides) is the Spark's plan, as before.
+    sign.write_text("LIFE_ARGS=--preset spark-donor --modalities text,hearing,vision,scene\n")
+    assert B.on_the_spark(ram) and B.on_the_spark({"gpu": True, "unified": False})
