@@ -91,3 +91,34 @@ def test_autograd_grad_on_an_offloaded_layer_answers_with_its_gradient_and_leave
         model.language_logits(state, tokens).square().mean().backward(inputs=weights)
     for a, b in zip(_speech_layer(plain).ffn.parameters(), _speech_layer(moved).ffn.parameters()):
         assert b.grad is not None and torch.equal(a.grad, b.grad)
+
+
+def test_a_backward_pass_that_failed_does_not_stop_the_layers_on_the_card_learning():
+    # A backward pass that raises (a card out of memory; the night's phases catch it and go on)
+    # never reaches its end, where the gradients kept on the card are sent home.
+    plain, moved, cfg = brain_pair()
+    card = offload.Offload("cpu", stream_dtype=None).attach(moved)
+    tokens = torch.randint(1, 200, (1, 16))
+    state = torch.randn(1, 64, requires_grad=True)
+    failed = []
+
+    def out_of_memory(grad):
+        if not failed:
+            failed.append(True)
+            raise RuntimeError("CUDA out of memory (as a card says it)")
+        return grad
+
+    state.register_hook(out_of_memory)
+    try:
+        moved.language_logits(state, tokens).square().mean().backward()
+    except RuntimeError:
+        pass
+    assert failed
+    moved.zero_grad(set_to_none=True)
+    for model in (plain, moved):                                   # the next step, as the night's
+        model.language_logits(state.detach(), tokens).square().mean().backward()
+    for (name, a), b in zip(plain.named_parameters(), moved.parameters()):
+        assert (a.grad is None) == (b.grad is None), name
+        if a.grad is not None:
+            assert torch.allclose(a.grad, b.grad, rtol=1e-5, atol=1e-7), name
+    assert not card._kept and card._kept_bytes == 0

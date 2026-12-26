@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import threading
 import types
+import weakref
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Sequence
 
@@ -215,6 +216,7 @@ class Offload:
         self._kept: Dict[int, list] = {}
         self._kept_bytes = 0
         self._flush_queued = False
+        self._flush_ref = None
         self._lock = threading.RLock()
         self._sides = {str(d): _cuda_side(d) for d in self.devices}
 
@@ -393,6 +395,7 @@ class Offload:
             return entry.forward(*args, **kwargs)
         dtype = next((a.dtype for a in args if torch.is_tensor(a) and a.is_floating_point()), None)
         with self._lock:
+            self._forget_failed()                        # their room on the card, before this call takes it
             if self._last is not None and self._last != id(entry.module):
                 self._after[self._last] = id(entry.module)
             self._last = id(entry.module)
@@ -467,6 +470,7 @@ class Offload:
         if not self.accumulate:
             return False
         with self._lock:
+            self._forget_failed()
             kept = self._kept.get(id(master))
             if kept is None:
                 size = grad.numel() * grad.element_size()
@@ -477,9 +481,21 @@ class Offload:
             else:
                 kept[1].add_(grad.detach())
             if not self._flush_queued:
-                torch.autograd.Variable._execution_engine.queue_callback(self._flush)
+                flush = _Flush(self)
+                torch.autograd.Variable._execution_engine.queue_callback(flush)
+                self._flush_ref = weakref.ref(flush)
                 self._flush_queued = True
             return True
+
+    def _forget_failed(self) -> None:
+        """Let go of the sums kept for a backward pass that never reached its end (it raised: a
+        card out of memory, an error a night's phase caught and went on from). Autograd's engine
+        drops such a pass's callbacks uncalled, so they would never have gone home, and while its
+        flush counted as queued no later pass would have queued its own: every layer on the card
+        would have stopped learning. Seen by the flush being gone (``_Flush``); the plain path's
+        partial gradients of such a pass are cleared by the next step's ``zero_grad`` as well."""
+        if self._flush_queued and (self._flush_ref is None or self._flush_ref() is None):
+            self._kept, self._kept_bytes, self._flush_queued, self._flush_ref = {}, 0, False, None
 
     def _grad_room(self) -> float:
         """Bytes the gradients kept on the card may take: ``grad_budget``, else what the card has
@@ -521,6 +537,20 @@ class Offload:
                          + (f", {len(mine) - resident} streamed" if len(mine) > resident else ""))
         return (f"offload to {'; '.join(cards)} ({self.streamed_bytes / 1e9:.1f} GB streamed in fp32, crossing in "
                 f"{crossing}); computed in fp32 there, the rest of the brain on the CPU")
+
+
+class _Flush:
+    """The end of one backward pass for an ``Offload`` (``keep``): autograd's engine calls it when
+    the pass ends, and lets go of it uncalled when the pass raised (then ``_forget_failed`` finds
+    it gone, by a weak reference)."""
+
+    __slots__ = ("offload", "__weakref__")
+
+    def __init__(self, offload: "Offload"):
+        self.offload = offload
+
+    def __call__(self) -> None:
+        self.offload._flush()
 
 
 def _cuda_side(device: torch.device):
