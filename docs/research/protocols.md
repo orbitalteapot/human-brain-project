@@ -312,11 +312,16 @@ experiments/<id>/              never committed (/experiments/ in .gitignore; --e
 | `selfother` | who said it, how it knows, what others believe, on structures never practised, false belief with true-belief controls (`brain/eval/selfother.py`) | 11.0 | 2064 | 4032 |
 | `improvement` | every domain it can be scored on, from one restored state (`brain/eval/improvement.py`) | 1.9 | 252 | 690 |
 | `drift` | its self-state on fixed words, channel by channel, and the rise of its sense of disturbance under each kind of perturbation (`brain/eval/drift.py`) | 1.3 | 186 | 96 |
-| `memory` | the life-memory system on a simulated life: forgetting curve, who said what, where things are, recognition (`brain/eval/memory.py`) | 5.9 | 0 | 0 |
-| `embodied` | mirror mark, contingency, agency, ownership in held-out rooms (`brain/eval/embodied.py`) | 6.9 | 879 | 0 |
+| `memory` | the life-memory system on a simulated life: forgetting curve, who said what, where things are, recognition (`brain/eval/memory.py`); and, reported apart, the brain's own hippocampus recalling the episodes a day it lives wrote (`hippocampus`) | 5.9 | 0 | 0 |
+| `embodied` | mirror mark, contingency, agency, ownership in held-out rooms (`brain/eval/embodied.py`); a brain that sees takes the mark test through its eyes alone, no token for anything in a mirror | 6.9 | 879 | 0 |
 | `selfstate` | whether its self-state drives its choices: the same moments with its real, neutral and another moment's self tokens, its policy's draws compared (`brain/eval/selfstate.py`; `arm` runs one arm, for `protocols/self-state.toml`) | 0.5 | 119 | 119 |
 | `practice` | N questions practised as turns (changes the fork); not in the standard battery | | | |
 | `lesions` | which part of its brain does which job: every part of the brain's map silenced in turn on the fork, every probe run, the dissociation matrix with intervals and findings (`brain/eval/lesions.py`, [lesions.md](../lesions.md)); not in the standard battery, and refused anywhere but a fork | ~60 (27 lesions, 15 probes) | 28 conditions × 39 batched calls of `Brain.think` | 28 × 2 |
+
+Every measure of the self (`selfstate`, `awareness`, `drift`, `selfother`, `embodied`) also says,
+on a fork, what carried its result (`carried_by`): the result again with each part of the brain
+it claims silenced, and whether it depends on them ([lesions.md](../lesions.md)). That costs one
+more run per part claimed.
 
 The standard battery (`protocols/standard-battery.toml`) is the first seven with their default
 arguments (`selfstate` added since the timing below, about half a second more): **31.7 s on the tiny test brain** (64 wide, one thread), 3,610 passes through the
