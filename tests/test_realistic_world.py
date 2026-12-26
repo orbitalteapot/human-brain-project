@@ -653,31 +653,12 @@ def test_godot_plain_protocol_round_trip(godot_world):
     assert "Plain" not in [a["name"] for a in godot_world.client(timeout=30).snapshot()["agents"]]
 
 
-def lockstep_patience_checks(silent, busy, patience: float) -> None:
-    """Ada joins and never acts; Kit acts. Lockstep waits for her ``patience`` seconds, then
-    goes on without her; once she acts again it waits for her again. Both worlds."""
-    start = busy.join("Kit").tick
-    silent.join("Ada")
-    began = time.monotonic()
-    obs = busy.act("Kit", Action())
-    assert obs.tick == start + 1 and patience * 0.9 <= time.monotonic() - began < patience + 10
-    began = time.monotonic()
-    for _ in range(5):
-        obs = busy.act("Kit", Action())                         # not waited for again
-    assert obs.tick == start + 6 and time.monotonic() - began < 5 * patience
-    done = {}
-    ada = threading.Thread(target=lambda: done.__setitem__("Ada", silent.act("Ada", Action())))
-    ada.start()
-    time.sleep(0.3 * patience)                                  # she acts first, then Kit, within the patience
-    kit = busy.act("Kit", Action())
-    ada.join(30)
-    assert done["Ada"].tick == kit.tick == start + 7             # one tick, both in it: she is counted again
-
-
 @needs_godot
 def test_godot_lockstep_goes_on_without_a_being_that_stopped_acting():
     """A connection a client left open but stopped acting on (a failed test's, a hung brain's)
     holds a lockstep world only --lockstep-patience seconds, not for ever."""
+    from lockstep_checks import lockstep_patience_checks
+
     server = GodotWorld(extra=["--no-people", "--lockstep-patience", "1"])
     try:
         lockstep_patience_checks(server.client(timeout=30), server.client(timeout=30), 1.0)

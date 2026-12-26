@@ -119,7 +119,7 @@ def test_lockstep_steps_when_every_being_has_acted():
 def test_lockstep_goes_on_without_a_being_that_stopped_acting(capsys):
     """The Godot world's test (test_realistic_world.py) against the reference server: a
     connection left open but no longer acting holds lockstep only ``lockstep_patience``."""
-    from test_realistic_world import lockstep_patience_checks
+    from lockstep_checks import lockstep_patience_checks
 
     with serving(World(seed=0, start="12:00", people=False), pace="lockstep", lockstep_patience=1.0) as port:
         silent = RemoteWorld(f"ws://127.0.0.1:{port}/ws", token=BEING, timeout=30)
