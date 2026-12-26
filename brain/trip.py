@@ -790,6 +790,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if name in ("plan", "pack"):
             step.add_argument("--include-older-consent", action="store_true")
         if name == "pack":
+            step.add_argument("--coming-home", action="store_true",
+                              help="the way home: nothing is held back (what was held back never left)")
             step.add_argument("--out", type=Path, required=True)
             step.add_argument("--held", type=Path, default=None)
             step.add_argument("--about", default="", help="what ./hbp says of the trip (JSON)")
@@ -807,13 +809,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     st.add_argument("--until", default="", help="an ISO time with its offset; default: until stopped")
     st.add_argument("--window", default=os.environ.get("HBP_NIGHT_WINDOW") or "01:00-05:00")
     st.add_argument("--socket", default=None, help="the record's writer (default $HBP_RECORD_SOCKET)")
+    st.add_argument("--no-wait", action="store_true", help="exit when the stretch ends (default: wait, its "
+                                                          "container kept, until ./hbp trip home stops it)")
     st.add_argument("more", nargs="*", help="more for night.py (after --)")
     args = parser.parse_args(argv)
     try:
         if args.step == "plan":
             print(json.dumps(public(plan(args.life, args.record, args.include_older_consent))))
         elif args.step == "pack":
-            the_plan = plan(args.life, args.record, args.include_older_consent)
+            the_plan = ({"held": [], "older": []} if args.coming_home
+                        else plan(args.life, args.record, args.include_older_consent))
             info = pack(args.life, args.record, args.out, the_plan, held=args.held, owner=_owner(args.owner),
                         about=json.loads(args.about) if args.about else None,
                         volumes=[v for v in args.volumes.split(",") if v])
@@ -840,7 +845,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             finally:
                 if record is not None:
                     record.close()
-            print(json.dumps({"rounds": rounds}))
+            print(json.dumps({"rounds": rounds}), flush=True)
+            while not args.no_wait:              # its stretch is over: it waits to be brought home
+                time.sleep(3600)
     except (TripError, OSError, ValueError) as error:
         print(json.dumps({"error": str(error)}))
         return 1
