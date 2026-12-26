@@ -45,7 +45,7 @@ import torch  # noqa: E402
 
 #: The tiny brain: the test suite's sizes (``tests/test_embodiment.py``'s ``tiny``), every
 #: sense the life has and a body, grown senses, a learning rate a few hundred CPU steps move.
-TINY = dict(modalities="text,hearing,vision,scene", model_dim=64, transformer_heads=4, memory_dim=96,
+TINY = dict(modalities="text,hearing,vision,scene", rooms="4 social + 2 feeding", model_dim=64, transformer_heads=4, memory_dim=96,
             transformer_layers=1, frame_encoder_layers=1, temporal_encoder_layers=1, auditory_layers=1,
             text_encoder_layers=1, language_production_layers=1, narrative_layers=1, video_frames=2,
             num_object_slots=3, image_size=32, patch_size=8, workspace_audio_tokens=4,
@@ -73,7 +73,8 @@ def tiny_config(**changes):
     """The tiny brain's configuration."""
     from brain.config import Config
 
-    return dataclasses.replace(Config(), **{**TINY, **changes})
+    settings = {k: v for k, v in {**TINY, **changes}.items() if k != "rooms"}
+    return dataclasses.replace(Config(), **settings)
 
 
 def corpora(folder: Path) -> Dict[str, Path]:
@@ -139,8 +140,12 @@ def train(cache: Path, rounds: int = ROUNDS, seed: int = 0, log: Callable[[str],
     trainer = LifespanTrainer(Brain(cfg), cfg, torch.device("cpu"), total_steps=4 * rounds,
                               curriculum=Curriculum(cfg))
     trainer.curriculum.experience_seconds = cfg.target_experience_seconds * 0.9   # every gate open
+    # Four rooms with the person (talk, her moods, things moved) and two kitchens where it gets
+    # hungry fast and the caregiver feeds it (``FakeWorld.feeding``, as the feeding tests live):
+    # without them hunger was rare, and nothing taught its aim to follow it.
     worlds = [FakeWorld(seed=i, render=True, chatter=0.3, person_moves=0.2, social=True,
                         hunger_rate=0.004) for i in range(4)]
+    worlds += [FakeWorld.feeding(seed=10 + i, render=True) for i in range(2)]
     life = Life(trainer, worlds, guidance=0.5)
     loaders = {
         "media": DataLoader(MediaWindowDataset(data["film"], cfg, sequence_length=3), batch_size=2),
@@ -212,6 +217,18 @@ def trained_brain(cache: Path, rounds: int = ROUNDS, log: Callable[[str], None] 
     return load(cache)
 
 
+def bench_for(brain, narrative, cfg, payload):
+    """The probes' bench for the trained brain, as it lives: its world model's EMA copy to grade
+    predictions against, and the telemetry, drives and age a conversation carries for it."""
+    from brain.eval.lesion_probes import Bench
+    from brain.interface.continuity import Continuity, Life
+    from brain.memory import MindState
+
+    life = Life.from_checkpoint(payload, cfg, torch.device("cpu"), model=brain, target=True)
+    context = Continuity(cfg, life).inputs(MindState(), 1, torch.device("cpu"), cfg.torch_dtype)
+    return Bench(brain, cfg, narrative, seed=0, target=life.target, context=context)
+
+
 # ------------------------------------------------------------------ the experiment's measures
 def session_for(brain, cfg, payload):
     """A conversation with the trained brain (the life it was trained in carried)."""
@@ -248,10 +265,10 @@ def experiment_measures(brain, narrative, cfg, payload, lesions: Sequence[str] =
     number and verdict, with whether it moved as it should (``EXPECT``). The means each lesion
     gives are recorded over the probes' moments and the measures' own, intact."""
     from brain.eval import lesions as L
-    from brain.eval.lesion_probes import PROBES, Bench
+    from brain.eval.lesion_probes import PROBES
 
     harness = L.Harness(brain, narrative)
-    bench = Bench(brain, cfg, narrative, seed=0)
+    bench = bench_for(brain, narrative, cfg, payload)
     with harness.recording():
         for probe in PROBES:
             if not probe.costly:
@@ -328,8 +345,14 @@ def headline(name: str, result: Dict[str, Any]) -> Dict[str, Any]:
     if name == "memory":
         curve = (result.get("forgetting") or {}).get("curve") or {}
         values = [row.get("hybrid") for row in curve.values() if row.get("hybrid") is not None]
-        return {"value": sum(values) / len(values) if values else None,
-                "what": "exact recall over the forgetting curve (the life-memory system)"}
+        hippocampus = result.get("hippocampus") or {}
+        return {"value": hippocampus.get("recall"),
+                "verdict": None if "recall" not in hippocampus else
+                ("above chance" if hippocampus.get("above_chance") else "at chance"),
+                "chance": hippocampus.get("chance"),
+                "life_memory": sum(values) / len(values) if values else None,
+                "what": "its hippocampus recalling the episode a cue came from (the brain's own memory); "
+                        "beside it, exact recall over the life-memory system's forgetting curve"}
     return {}
 
 
@@ -468,13 +491,12 @@ def study(cache: Path, rounds: int = ROUNDS, quick: bool = False, measures: bool
     """Train (or reuse) the tiny brain, run the matrix (and the self-system's parts, and the
     experiment's measures under lesions); the whole result."""
     from brain.eval import lesions as L
-    from brain.eval.lesion_probes import Bench
 
     began = time.time()
     brain, narrative, cfg, payload, trained = trained_brain(cache, rounds, log=log)
     subparts = [f"self_system.{name}" for name, _ in brain.self_system.named_children()]
     harness = L.Harness(brain, narrative, subparts=subparts)
-    bench = Bench(brain, cfg, narrative, seed=0)
+    bench = bench_for(brain, narrative, cfg, payload)
     keys = harness.keys() + [k for k in TOGETHER if all(p in harness.parts for p in k.split("+"))]
     matrix = L.run_matrix(harness, bench, parts=keys, draws=500 if quick else L.DRAWS,
                           permutations=500 if quick else L.PERMUTATIONS, log=log)

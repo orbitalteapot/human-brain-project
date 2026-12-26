@@ -443,17 +443,17 @@ def test_the_trained_tiny_brains_parts_have_jobs(tmp_path):
     cache = Path(os.environ.get("HBP_LESION_CACHE") or tmp_path / "cache")
     result = lesion_study.study(cache, quick=True, measures=False, log=lambda line: None)
     probes, findings = result["probes"], result["findings"]
-    for name in ("see", "hear", "choose", "act", "agency"):
+    for name in ("see", "hear", "read", "choose", "act", "feel", "agency"):
         assert probes[name]["above_chance"], (name, probes[name])
     parts = findings["parts"]
-    for key, job in (("visual_cortex", "see"), ("auditory_cortex", "hear"), ("basal_ganglia", "choose"),
-                     ("motor_cortex", "act")):
+    for key, job in (("visual_cortex", "see"), ("auditory_cortex", "hear"), ("language_cortex", "read"),
+                     ("basal_ganglia", "choose"), ("motor_cortex", "act")):
         assert parts[key]["verdict"] == "own job" and job in parts[key]["own"], (key, parts[key])
     assert parts["cerebellum"]["elsewhere"] == ["agency"], "felt agency is the cerebellum's, not the self's"
     assert parts["prefrontal_cortex"]["verdict"] == "global deficit"
     assert parts["self_system"]["verdict"] == "no deficit"
+    assert {"parts": ["self_system", "thalamus"], "jobs": ["feel"]} in findings["redundant"]
     assert {"parts": ["visual_cortex", "auditory_cortex"], "jobs": ["see", "hear"]} in findings["double_dissociations"]
-
 
 def test_prediction_is_graded_against_what_its_world_model_is_trained_to_predict(made):
     """The cerebellum learns the next moment as the EMA copy perceives it, scene and all, without
