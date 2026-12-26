@@ -177,13 +177,16 @@ def telemetry_at(cfg: Config, age_years: float, age_fraction: float, batch: int 
 
 @torch.no_grad()
 def perceived_target(model, cfg: Config, *, video, audio, text, sensors, telemetry, drives,
-                     age_fraction, language_gate, regions=None) -> Optional[torch.Tensor]:
+                     age_fraction, language_gate, regions=None, world=None) -> Optional[torch.Tensor]:
     """The workspace the world model is trained to predict, for one moment.
 
     ``LifespanTrainer._target_workspace`` for senses grown in this brain: the senses
     unmodulated and unmasked, then the workspace over perception and the brainstem
     alone — no memory tokens, no self tokens, the thalamus on the raw ``sensors``.
     ``regions`` is the EMA copy (an ``EmaTarget``); None reads the brain's own modules.
+    ``world`` (a brain with a body, in its world): the scene's tokens as the EMA copy
+    perceives them, as training includes them (``embodied.target_tokens``); without them a
+    life's surprise was graded against a moment the world model never learned to predict.
     Borrowed senses (``cfg.senses == "pretrained"``) take their features inside
     ``Brain.encode``, where this cannot reach them: None, and the caller keeps its old
     measure.
@@ -199,7 +202,7 @@ def perceived_target(model, cfg: Config, *, video, audio, text, sensors, telemet
             return perceived_target(model, cfg, video=video, audio=audio, text=text,
                                     sensors=sensors, telemetry=telemetry, drives=drives,
                                     age_fraction=age_fraction, language_gate=language_gate,
-                                    regions=regions)
+                                    regions=regions, world=world)
         finally:
             regions.train(True)
 
@@ -225,6 +228,11 @@ def perceived_target(model, cfg: Config, *, video, audio, text, sensors, telemet
         shape = (text.shape[0], text.shape[1], cfg.model_dim)
         text_tokens = torch.zeros(shape, device=text.device, dtype=telemetry.dtype)
         text_padding = torch.zeros(shape[:2], dtype=torch.bool, device=text.device)
+    scene = {}
+    if world is not None and getattr(model, "scene_cortex", None) is not None:
+        from ..embodiment.objective import target_tokens
+
+        scene = target_tokens({name: region(name) for name in ("scene_cortex", "language_cortex")}, world)
     return region("prefrontal_cortex")(
         slots=slots,
         audio_frames=None if acoustic is None else acoustic["frames"],
@@ -234,6 +242,7 @@ def perceived_target(model, cfg: Config, *, video, audio, text, sensors, telemet
         memory_tokens=None,
         audio_padding=None if acoustic is None else acoustic["padding_mask"],
         text_padding=text_padding,
+        **scene,
     )["latent"]
 
 
@@ -322,13 +331,14 @@ class Continuity:
         }
 
     def target(self, model, carried: Dict[str, torch.Tensor], *, video, audio, text,
-               sensors, language_gate) -> Optional[torch.Tensor]:
-        """This moment as the world model was trained to see it (``perceived_target``)."""
+               sensors, language_gate, world=None) -> Optional[torch.Tensor]:
+        """This moment as the world model was trained to see it (``perceived_target``), the
+        scene included when it lives in a ``world``."""
         return perceived_target(
             model, self.cfg, video=video, audio=audio, text=text, sensors=sensors,
             telemetry=carried["telemetry"], drives=carried["drives"],
             age_fraction=carried["age_fraction"], language_gate=language_gate,
-            regions=self.life.target)
+            regions=self.life.target, world=world)
 
     def felt_surprise(self, state, surprise: float) -> float:
         """The surprise its self-loop perceives this moment: the mean over the last whole
