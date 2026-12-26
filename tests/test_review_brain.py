@@ -303,3 +303,25 @@ def test_inquiry_is_scored_where_autocast_refuses_binary_cross_entropy(tiny, vid
                                  batch_size=2)))
     metrics = trainer.step("media", batch)
     assert math.isfinite(metrics["inquiry"]) and metrics["inquiry"] > 0.0
+
+
+# ----------------------------------------------------- the memory trace's precision
+def test_the_memory_trace_recurs_in_float32_inside_autocast(tiny):
+    """The hippocampal cell is kept in float32 so its recurrence does not lose the small
+    updates that carry a slow timescale, and its docstring said a GRU cell has no autocast
+    kernel. It has one on CUDA (``aten::gru_cell`` is in autocast's lower-precision list,
+    checked below), and on any device its matrix products are autocast: inside a media
+    step the recurrence ran in bf16 whatever the cell's dtype. Here on the CPU's
+    autocast, the same effect: the trace must be what float32 computes."""
+    from brain.regions.hippocampus import Hippocampus
+
+    table = torch._C._dispatch_dump_table("aten::gru_cell")
+    assert any(line.startswith("AutocastCUDA") and "[kernel]" in line
+               for line in table.splitlines())
+    torch.manual_seed(0)
+    hippocampus = Hippocampus(tiny)
+    latent, memory = torch.randn(4, tiny.model_dim), torch.randn(4, tiny.memory_dim)
+    expected = hippocampus(latent, memory)
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        inside = hippocampus(latent, memory)
+    assert inside.dtype == torch.float32 and torch.equal(inside, expected)
