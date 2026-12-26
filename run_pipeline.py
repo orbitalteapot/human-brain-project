@@ -599,11 +599,12 @@ class Pipeline:
         """Trains its own ear (train_hearing.py) on corpora/speech within ``budget`` hours."""
         return self._train("hearing", "train_hearing.py", self.corpora / "speech", budget)
 
-    def _merge(self) -> int:
+    def _merge(self, modules=("reading", "vision", "hearing"), base: Optional[Path] = None) -> int:
+        """scripts/merge_brains.py into checkpoints/brain.pt: from ``modules``' checkpoints,
+        into a new brain, or into ``base`` (kept but for those modules' regions)."""
         return run(
-            [PYTHON, "scripts/merge_brains.py",
-             *sum(([f"--{m}", self.checkpoints / f"{m}.pt"]
-                   for m in ("reading", "vision", "hearing")), []),
+            [PYTHON, "scripts/merge_brains.py", *(["--base", base] if base is not None else []),
+             *sum(([f"--{m}", self.checkpoints / f"{m}.pt"] for m in modules), []),
              "--out", self.checkpoints / "brain.pt"],
             self.logs / "merge.log",
         )
@@ -614,11 +615,10 @@ class Pipeline:
         return self._merge()
 
     def stage_remerge(self, budget: float) -> int:
-        """The same merge again once its own ear is trained (``_merge``): brain.pt is written
-        afresh from the three module checkpoints."""
-        # scripts/merge_brains.py starts from a new brain, not from brain.pt: what the
-        # lifecycle trained is replaced here (its copy stays in milestones/lifecycle.pt).
-        return self._merge()
+        """Folds its own ear, once trained, into the brain the lifecycle made: checkpoints/brain.pt
+        keeps everything it has (its other regions, its steps, its self) and takes the auditory
+        cortex from hearing.pt (``scripts/merge_brains.py --base``)."""
+        return self._merge(("hearing",), base=self.checkpoints / "brain.pt")
 
     def stage_lifecycle(self, budget: float) -> int:
         """Lives the lifecycle (train.py) on checkpoints/brain.pt within ``budget`` hours."""

@@ -239,6 +239,45 @@ def test_status_on_a_fresh_directory_is_not_an_error(tmp_path):
     assert "Not started" in result.stdout
 
 
+def test_remerging_its_own_ear_keeps_what_the_lifecycle_trained(runner, tmp_path):
+    """The remerge stage runs after the lifecycle: it must fold the ear into that brain,
+    not rebuild brain.pt from the module checkpoints and lose the lifecycle's days."""
+    import dataclasses
+
+    from brain import Brain, Config
+    from brain.config import write_config_sidecar
+
+    cfg = dataclasses.replace(
+        Config(), model_dim=64, transformer_heads=4, memory_dim=96, transformer_layers=1,
+        frame_encoder_layers=1, temporal_encoder_layers=1, auditory_layers=1, text_encoder_layers=1,
+        language_production_layers=1, narrative_layers=1, video_frames=2, num_object_slots=3,
+        workspace_audio_tokens=4, workspace_text_tokens=4, workspace_memory_tokens=2, text_tokens=32,
+        param_dtype="fp32", episodic_capacity=200)
+    checkpoints = tmp_path / "checkpoints"
+    checkpoints.mkdir()
+    words, ear = "language_cortex.embedding.weight", "auditory_cortex.ctc_head.weight"
+
+    def save(name, fills, **extra):
+        state = Brain(cfg).state_dict()
+        for key, value in fills.items():
+            state[key] = torch.full_like(state[key], value)
+        torch.save({"config": dataclasses.asdict(cfg), "model": state, **extra}, checkpoints / name)
+        write_config_sidecar(cfg, checkpoints / name)
+
+    lived_target = {f"modules_.{ear}": torch.full_like(Brain(cfg).state_dict()[ear], 0.5)}
+    save("brain.pt", {words: 0.25, ear: 0.5}, steps=123, self_model={"sessions": 7}, target=lived_target)
+    save("reading.pt", {words: -1.0})            # the module the lifecycle trained further
+    save("hearing.pt", {ear: 0.75})              # its own ear, trained after the lifecycle
+
+    args = runner.build_parser().parse_args(["--checkpoints", str(checkpoints), "--logs", str(tmp_path / "logs")])
+    assert runner.Pipeline(args).stage_remerge(0.0) == 0, (tmp_path / "logs" / "merge.log").read_text()
+    brain = torch.load(checkpoints / "brain.pt", map_location="cpu", weights_only=False)
+    assert brain["steps"] == 123 and brain["self_model"] == {"sessions": 7}
+    assert torch.all(brain["model"][words] == 0.25)            # the lifecycle's reading kept
+    assert torch.all(brain["model"][ear] == 0.75)              # and its own ear folded in
+    assert torch.all(brain["target"][f"modules_.{ear}"] == 0.75)   # its slow target follows the ear
+
+
 def test_completed_stages_are_recorded_for_resume(tmp_path):
     state = tmp_path / "pipeline.state.json"
     state.write_text(json.dumps({
