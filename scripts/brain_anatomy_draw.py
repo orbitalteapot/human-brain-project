@@ -208,16 +208,17 @@ PLACES: Dict[str, Place] = {
     "amygdala": Place("medial", 246, 288, "Amygdala", rx=14, ry=11, deep=True, label=(226, 340)),
     "basal ganglia": Place("medial", 224, 194, "Basal ganglia", rx=28, ry=19, deep=True, label=(150, 200),
                            anchor="end"),
-    "precuneus": Place("medial", 444, 112, "Precuneus", rx=32, ry=28, label=(482, 96), anchor="start"),
+    "precuneus": Place("medial", 444, 112, "Precuneus", rx=32, ry=28, label=(438, 79), anchor="start"),
     "calcarine": Place("medial", 510, 206, "Primary visual cortex", rx=56, ry=18, rot=4, label=(536, 166)),
     "anterior cingulate": Place("medial", 160, 130, "Anterior cingulate", rx=26, ry=16, rot=-55),
-    "posterior cingulate": Place("medial", 392, 150, "Posterior cingulate", rx=22, ry=16, rot=30),
+    "posterior cingulate": Place("medial", 392, 150, "Posterior cingulate", rx=22, ry=16, rot=30, label=(379, 127),
+                                 anchor="start"),
     "basal forebrain": Place("medial", 212, 232, "Basal forebrain", rx=9, ry=7),
-    "vta": Place("medial", 298, 264, "VTA and substantia nigra", rx=11, ry=7),
-    "locus coeruleus": Place("medial", 356, 300, "Locus coeruleus", rx=6, ry=6),
+    "vta": Place("medial", 298, 264, "VTA and substantia nigra", rx=11, ry=7, label=(301, 282), anchor="middle"),
+    "locus coeruleus": Place("medial", 356, 300, "Locus coeruleus", rx=6, ry=6, label=(346, 243), anchor="end"),
     "raphe": Place("medial", 324, 318, "Raphe nuclei", rx=6, ry=14),
     # outside the brain
-    "eye": Place("medial", 6, 283, "Its eyes", icon="eye", label=(-42, 324), anchor="start"),
+    "eye": Place("medial", 6, 283, "Its eyes", icon="eye", label=(15, 234), anchor="middle"),
     "dinov2": Place("medial", 34, 264, "DINOv2", icon="box", w=156, h=38,
                     via=((206, 268), (262, 262), (340, 244))),
     "world": Place("medial", 376, 410, "Its world", icon="chip", w=176, h=38, via=((352, 470), (336, 420))),
@@ -248,9 +249,20 @@ ANATOMY: Dict[str, Seat] = {
     "auditory_cortex": Seat(("superior temporal",), "hearing"),
     "language_cortex": Seat(("wernicke",), "reading"),
     "language_production": Seat(("broca",), "speaking"),
-    "prefrontal_cortex": Seat(("prefrontal", "medial prefrontal"), "the workspace"),
+    "prefrontal_cortex": Seat(("prefrontal",), "the workspace"),
     "motor_cortex": Seat(("precentral", "paracentral"), "acting: aim, move, a verb"),
-    "self_system": Seat(("insula", "amygdala"), "the self, its feelings"),
+    # The self's regions (docs/brain-anatomy.md), each where it is in us.
+    "insula": Seat(("insula",), "the felt state"),
+    "amygdala": Seat(("amygdala",), "what matters, good or bad"),
+    "anterior_cingulate": Seat(("anterior cingulate",), "metacognition, control"),
+    "parietal": Seat(("superior parietal",), "felt agency, its body"),
+    "temporoparietal": Seat(("tpj",), "self and other"),
+    "self_cortex": Seat(("posterior cingulate",), "the self's own cortex"),
+    "default_mode": Seat(("medial prefrontal",), "the self-model"),
+    "vta": Seat(("vta",), "dopamine"),
+    "locus_coeruleus": Seat(("locus coeruleus",), "noradrenaline"),
+    "basal_forebrain": Seat(("basal forebrain",), "acetylcholine"),
+    "social": Seat((), "bonds: the value of a person"),
     "association": Seat(("angular",), "association: word to object"),
     "thalamus": Seat(("thalamus",), "relay and gain"),
     "brainstem": Seat(("brainstem",), "its state, one token"),
@@ -998,8 +1010,9 @@ def _draw_stub(svg: Canvas, view: View, link: Link, place: Place, words: str, ou
     centre = _centre(place)
     band = svg.bands[view.name]
     best = None
-    for length in (34, 56, 80):
-        for turn in (30, -30, 60, -60, 90, -90, 0, 120, -120, 150, -150, 180):
+    for length in (34, 56, 80, 110, 145, 185, 230, 280):
+        for turn in (30, -30, 60, -60, 90, -90, 0, 120, -120, 150, -150, 180, 45, -45, 75, -75, 105, -105,
+                     135, -135, 165, -165):
             a = math.radians(turn)
             dx, dy = toward * math.cos(a), math.sin(a)
             edge = anchor(place, (centre[0] + dx * 200, centre[1] + dy * 200))[0]
@@ -1030,6 +1043,43 @@ def _draw_stub(svg: Canvas, view: View, link: Link, place: Place, words: str, ou
              halo=True, italic=True)
     svg.solid.append(box)
     svg.layers["labels"].append("</g>")
+
+
+#: A grouped stub to this many other regions or more gives their count, not their names (its
+#: title, on hover, names them all).
+STUB_NAMES = 2
+
+
+def _stub_groups(out: Layout) -> Dict[str, List[Tuple[Link, str, bool]]]:
+    """The stubs between the views, grouped by the region they leave from or arrive at: each
+    region's end of every connection to the other view, ``(link, the other end, outgoing)``. One
+    stub a region, however many regions of the other view it is joined to: with the self's
+    regions on both sides (docs/brain-anatomy.md) a stub a connection left no room to read."""
+    groups: Dict[str, List[Tuple[Link, str, bool]]] = defaultdict(list)
+    for link in out.stubs:
+        groups[link.a].append((link, link.b, True))
+        groups[link.b].append((link, link.a, False))
+    return groups
+
+
+def _grouped(end: str, group: Sequence[Tuple[Link, str, bool]], out: Layout,
+             data: Dict[str, Any]) -> Tuple[Link, str, bool]:
+    """One stub for ``end``'s connections to the other view: a link carrying all their pairs (the
+    kind and width of the widest), the words (the other end by name, or how many there are when
+    ``STUB_NAMES`` or more, and which view), and whether it leaves (all outgoing) or arrives."""
+    widest = max(group, key=lambda item: item[0].flow)[0]
+    pairs = sorted({pair for link, _, _ in group for pair in link.pairs})
+    others = list(dict.fromkeys(other for _, other, _ in group))
+    outgoing = {o for _, _, o in group}
+    direction = "to" if outgoing == {True} else "from" if outgoing == {False} else "with"
+    view = out.places[others[0]][0].view
+    if len(others) <= STUB_NAMES - 1:
+        words = f"{direction} {name_of(others[0], out, data)}, {view} view"
+    else:   # the names are in its title (hover), the count on the picture
+        words = f"{direction} {len(others)} in the {view} view"
+    link = Link(widest.a, widest.b, widest.kind, pairs, max(lk.flow for lk, _, _ in group),
+                [c for lk, _, _ in group for c in lk.carries], both=len(outgoing) > 1)
+    return link, words, outgoing != {False}
 
 
 def _note(svg: Canvas, view: View, out: Layout) -> None:
@@ -1270,11 +1320,11 @@ def draw_anatomy(data: Dict[str, Any], theme: str, narrow: bool = False) -> Canv
     for key, place in sorted(labelled, key=lambda kp: bool(kp[1].icon)):
         if place.icon not in ("box", "chip"):
             _label(svg, views[place.view], place, out.jobs[key], key)
-    for link in out.stubs:
-        for end, other, outgoing in ((link.a, link.b, True), (link.b, link.a, False)):
-            place, there = out.places[end][0], out.places[other][0]
-            words = f"{'to' if outgoing else 'from'} {name_of(other, out, data)}, {there.view} view"
-            _draw_stub(svg, views[place.view], link, place, words, outgoing, _title(link, out, data))
+    for end, group in _stub_groups(out).items():
+        place = out.places[end][0]
+        link, words, outgoing = _grouped(end, group, out, data)
+        _draw_stub(svg, views[place.view], link, place, words, outgoing,
+                   "; ".join(_title(lk, out, data) for lk, _, _ in group))
     for view in views.values():
         _note(svg, view, out)
     bottom = _legend(svg, out, max(b[3] for b in svg.bands.values()) + gap)

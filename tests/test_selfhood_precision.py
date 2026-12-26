@@ -14,7 +14,12 @@ import torch
 
 from brain.brain import Brain
 from brain.config import Config
-from brain.selfhood.system import RUNNING_SCALES, SelfSystem
+from brain.selfhood.system import RUNNING_SCALES, SCALE_REGION, SelfSystem
+
+
+def key(name: str) -> str:
+    """A running scale's state-dict key: it lives in its nucleus (the VTA's, the locus coeruleus's)."""
+    return f"{SCALE_REGION[name]}.{name}"
 
 
 def probe(system: SelfSystem, updates: int = 3000):
@@ -63,11 +68,11 @@ def test_saving_and_loading_keeps_them_float32():
         target.load_state_dict(state, assign=assign)
         for name in RUNNING_SCALES:
             assert getattr(target, name).dtype == torch.float32, (name, assign)
-            assert torch.equal(getattr(target, name), state[name]), (name, assign)
+            assert torch.equal(getattr(target, name), state[key(name)]), (name, assign)
 
 
 def test_an_old_bf16_checkpoint_loads_into_float32():
-    old = {k: (v.to(torch.bfloat16) if k in RUNNING_SCALES else v)
+    old = {k: (v.to(torch.bfloat16) if k in {key(n) for n in RUNNING_SCALES} else v)
            for k, v in SelfSystem(model_dim=32, memory_dim=48).state_dict().items()}
     target = SelfSystem(model_dim=32, memory_dim=48)
     target.load_state_dict(old)

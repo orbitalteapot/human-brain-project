@@ -120,13 +120,13 @@ def test_a_sense_that_is_off_is_not_built(made):
     vision_only = ("visual_cortex.", "hippocampus.reconstruct_video_latent.", "association.",
                    "cerebellum.slot_dynamics.")
     hearing_only = ("auditory_cortex.", "hippocampus.reconstruct_audio.",
-                    "prefrontal_cortex.audio_pool.", "self_system.affect.prosody_head.")
+                    "prefrontal_cortex.audio_pool.", "amygdala.affect.prosody_head.")
     assert any(n.startswith(vision_only) for n in names) == sees
     assert any(n.startswith(hearing_only) for n in names) == hears
     assert any(n.startswith("association.video_projector.") for n in names) == (sees and hears)
     # Vision's temporal integration is trained by audio-visual alignment alone.
     assert any(n.startswith("visual_cortex.temporal_") for n in names) == (sees and hears)
-    assert any(n.startswith("self_system.affect.gain_head.") for n in names) == (sees or hears)
+    assert any(n.startswith("amygdala.affect.gain_head.") for n in names) == (sees or hears)
     # ... and no EMA copy of it.
     trainer = trainer_for(cfg)
     copied = set(trainer.target.modules_)
@@ -559,7 +559,8 @@ def test_think_runs_every_region_it_has(tmp_path):
     active = brain.active_regions(outputs)
     assert not active["visual_cortex"] and not active["auditory_cortex"]
     for region in ("language_cortex", "prefrontal_cortex", "hippocampus", "cerebellum",
-                   "basal_ganglia", "self_system", "inquiry", "language_production"):
+                   "basal_ganglia", "insula", "anterior_cingulate", "self_cortex", "inquiry",
+                   "language_production"):
         assert active[region], region
     with pytest.raises(RuntimeError, match="without hearing"):
         brain.hear(torch.zeros(1, 1000))

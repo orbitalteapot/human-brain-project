@@ -58,8 +58,8 @@ two brains at their real width, their depth and vocabulary extrapolated from sma
 
 | brain | understands language | this repository's CPU (4 threads, measured) | the PC's CPU alone (estimate) | offloaded to the 1080 (estimate) | a 4 h night |
 |---|---|---|---|---|---|
-| `small-donor` (1.32B, Qwen3.5-0.8B's layers) | yes, as a 0.8B model does | 3.4 s a moment | 1.6 s (AVX2 Xeon), 3.2 s (AVX only) | **~0.16-0.21 s: about real time** | whole: ~11,500-14,700 windows offloaded, ~800-1,600 on the CPU |
-| `spark-donor` (4.08B, Qwen3.5-2B's layers) | yes, better | 5.7 s a moment | 2.7 s (AVX2), 5.4 s (AVX) | ~0.5-0.8 s: 3-4x slower than real time | with its advisor beside it (its weights resident by night too) its nights rest; without it 3 of its 16 workspace layers a night, all in 6 (the rest of the brain every night), and only with the senses on the laptop: with them on the PC's CPU too its nights rest |
+| `small-donor` (1.58B, Qwen3.5-0.8B's layers, its self cortex 12 of them) | yes, as a 0.8B model does | 3.4 s a moment (3.45 with the self cortex, counted) | 1.6 s (AVX2 Xeon), 3.2 s (AVX only) | **~0.17-0.21 s: about real time** | whole: ~10,800-13,400 windows offloaded, ~780-1,560 on the CPU |
+| `spark-donor` (5.06B, Qwen3.5-2B's layers, its self cortex 16 of them) | yes, better | 5.7 s a moment (5.9 with the self cortex, counted) | 2.8 s (AVX2), 5.5 s (AVX) | ~0.7-0.9 s: 3-5x slower than real time | its nights rest in 128 GB: with its self cortex (0.9B more) not one workspace layer and the self-cortex layer paired with it fits beside the rest of the brain by night; with 144 GB, 6 of its 16 a night in turn (with the senses on the laptop, its advisor not beside it): `./hbp fit` says how many |
 
 The PC's CPU: "an old 12-core Xeon at 2.7 GHz" is most likely an E5-2697 v2 (Ivy Bridge: AVX
 without FMA, half the arithmetic of AVX2). `lscpu | grep -o 'avx2\|fma'` says which; `./hbp
@@ -96,7 +96,8 @@ stream. The infancy is where a rented GPU pays most: ten times the 1080's.
 **Which brain.** `./hbp fit` recommends **`small-donor`**: it understands language from its first
 day (its reading, speech and workspace begin as Qwen3.5-0.8B's layers), lives about in real
 time on the 1080 and trains its whole brain every night. `spark-donor` understands more (a 2B
-model), at a third of real time, and its nights train part of its workspace in turn. **A donor
+model), at a third of real time, but in 128 GB its nights rest (with 144 GB they train part of
+its workspace, and of its self cortex, in turn). **A donor
 is chosen once, at birth**: a living brain can grow (`./hbp grow`, as RAM allows: `./hbp fit`
 says what 256 GB would hold) but it keeps the donor it was born with. Choose before step 6.
 
@@ -111,12 +112,13 @@ keeps its days' frames compressed. A 4 h night relives part of a day (the table)
 kept for later nights and trips.
 
 **The PC's 128 GB, all of it together** (`./hbp fit`'s count, `small-donor`, the senses on the
-laptop): by day **65.6 GB**: the brain (~43 GB with its daily battery's fork and a moment's
+laptop): by day **67.6 GB**: the brain (~45 GB with its daily battery's fork and a moment's
 working memory), the speech recogniser (3.7 GB) and the household's models (3.4 GB) on the CPU,
-the containers and the world's process, and the advisor (22.4 GB); by night **90.7 GB**, the
+the containers and the world's process, and the advisor (22.4 GB); by night **95.7 GB**, the
 whole brain training with the advisor whole beside it: its weights (mapped from its file) stay
-resident by night too, for the being consults it at night as well. Without the laptop: 73.0 and
-98.0 GB.
+resident by night too, for the being consults it at night as well. Without the laptop: 75.0 and
+103.0 GB. (Its self cortex, [brain-anatomy.md](brain-anatomy.md), is 2.0 GB of that by day and
+5.0 GB by night: 65.6, 90.7, 73.0 and 98.0 GB before it.)
 
 ## 0. Before tomorrow: the machines' software
 
@@ -193,7 +195,8 @@ so. It needs ~162 GB free in Docker's volumes at its peak and keeps 21 GB; anoth
 most of it the download.
 
 And **the household's voices** ([voices.md](voices.md)): Piper 1.9.2 from its makers' release
-and five official voices from `rhasspy/piper-voices`, about 450 MB, every file checked against
+and six official voices from `rhasspy/piper-voices` (the household's, anyone else's and the
+being's own), about 560 MB, every file checked against
 its SHA-256 before it is put in place. The `voices` service waits for them, and the household
 are heard as words until they are there.
 

@@ -105,6 +105,12 @@ class BasalGanglia(nn.Module):
         memory = memory.to(self.dtype)
         return self.action_head(memory), self.value_head(memory).squeeze(-1)
 
+    def critic_parameters(self) -> list:
+        """The critic — the value head, the striatum's estimate of what its state is worth —
+        and nothing else: the group a small step by day trains from dopamine's error
+        (``Brain.day_learning_groups``). The action head is not in it."""
+        return list(self.value_head.parameters())
+
     def policy(self, memory: torch.Tensor, temperature: float = 1.0) -> Dict[str, torch.Tensor]:
         """What it would choose: the logits, the value, the action probabilities at ``temperature`` and
         the most probable action's index, each per row of ``memory``."""

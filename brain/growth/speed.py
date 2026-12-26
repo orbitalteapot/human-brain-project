@@ -64,12 +64,21 @@ REFERENCE: Dict[str, object] = {
     "cpu": "Intel Xeon (Sapphire Rapids class, KVM, 4 vCPUs), held to AVX2: 106 GFLOP/s a core in fp32 matrix "
            "products (436 on 4 threads), as an AVX2 core with FMA at 3.3 GHz",
     "cores": 4, "ghz": 3.3, "flops_per_cycle": 32,
-    # Measured 2026-12-26 (layer_costs, fp32, 4 threads; the night from night_ratio).
+    # Measured 2026-12-26 (layer_costs, fp32, 4 threads; the night from night_ratio), before the
+    # self had a cortex of its own: spark-donor 5.70 s (units 5.19, 1617 GFLOP, 3.04e9, 4.08e9
+    # trainable), small-donor 3.38 s (3.28, 621, 1.09e9, 1.32e9). The self cortex is added here
+    # COUNTED, not measured (docs/brain-anatomy.md): its layers' arithmetic (2 x parameters x
+    # its 28 tokens: 13.95 GFLOP for small-donor's 12 layers, 51.27 for spark-donor's 16) at the
+    # rate the units were measured at, and its 0.249e9 / 0.916e9 parameters among the units.
+    # This machine was shared with other work when the brain grew it (a load of ~7 on 4
+    # cores), and 12 layers then took 0.40 s here (0.032 s a layer, the best of 15): an upper
+    # bound, about twice the counted figure, short sequences being bound by reading weights.
+    # The small regions around it and the self-loop's heads add a few millionths of that.
     "presets": {
-        "spark-donor": {"moment": 5.70, "units": 5.19, "unit_gflop": 1617.0, "unit_params": 3.04e9,
-                        "trainable": 4.08e9},
-        "small-donor": {"moment": 3.38, "units": 3.28, "unit_gflop": 621.0, "unit_params": 1.09e9,
-                        "trainable": 1.32e9},
+        "spark-donor": {"moment": 5.86, "units": 5.35, "unit_gflop": 1668.3, "unit_params": 3.96e9,
+                        "trainable": 5.06e9},
+        "small-donor": {"moment": 3.45, "units": 3.35, "unit_gflop": 635.0, "unit_params": 1.34e9,
+                        "trainable": 1.58e9},
     },
     #: A night window's seconds over a moment's: a media step's forward, backward and update
     #: per window against the day's forward, measured at width 512 (4.2 for spark-donor's
@@ -186,14 +195,16 @@ def moment_inputs(cfg, model, heard: str = "hello there, how are you today?"):
 
 
 def think(model, inputs, tokens) -> None:
-    """One moment's thought as the life thinks it: the forward pass, speech's attempt at the
-    words heard (``Session.perceive``), and the motor cortex's choice (``decide``)."""
+    """One moment's thought as the life thinks it: the whole moment (``Brain.moment``, through
+    ``brain/embodiment/life.py``'s ``live_moment``: every region, the self cortex and the
+    self-loop included, and speech's attempt at the words heard), and the motor cortex's choice
+    (``decide``)."""
     import torch
 
-    with torch.no_grad():
-        outputs = model.encode(**inputs)
-        model.language_logits(outputs.get("production_state", outputs["memory_latent"]), tokens,
-                              context=outputs["workspace_tokens"])
+    from ..embodiment.life import live_moment
+
+    with torch.no_grad(), model.self_system.kept():
+        outputs = live_moment(model, inputs)
         if getattr(model, "motor_cortex", None) is not None:
             model.motor_cortex.act(outputs, greedy=True)
 
@@ -450,11 +461,13 @@ class _Given:
 
 
 # ------------------------------------------------------------------ extrapolating
-def at_depth(cfg, workspace: int, reading: int, speech: int, vocab: Optional[int] = None):
+def at_depth(cfg, workspace: int, reading: int, speech: int, vocab: Optional[int] = None,
+             self_cortex: Optional[int] = None):
     """``cfg`` (its donor shape recorded: ``brain.hardware.sized``) with ``workspace``
-    workspace layers, ``reading`` reading layers and a donor of ``speech`` layers (its
-    layer types kept in their pattern: three linear-attention layers to one full), and a
-    vocabulary of ``vocab`` tokens where given: the real width, fewer layers."""
+    workspace layers, ``reading`` reading layers, ``self_cortex`` self-cortex layers (as many as
+    the workspace when not given) and a donor of ``speech`` layers (its layer types kept in their
+    pattern: three linear-attention layers to one full), and a vocabulary of ``vocab`` tokens
+    where given: the real width, fewer layers."""
     import json
 
     data = json.loads(cfg.donor_shape)
@@ -462,30 +475,36 @@ def at_depth(cfg, workspace: int, reading: int, speech: int, vocab: Optional[int
     data["layer_types"] = [pattern[i % len(pattern)] for i in range(int(speech))]
     data["workspace"] = [round(i * (speech - 1) / max(workspace - 1, 1)) for i in range(int(workspace))]
     data["reading"] = list(range(min(int(reading), int(speech))))
+    selfish = int(workspace if self_cortex is None else self_cortex)
+    data["self"] = [round(i * (speech - 1) / max(selfish - 1, 1)) for i in range(selfish)]
     if vocab:
         data["vocab_size"] = int(vocab)
     return dataclasses.replace(cfg, transformer_layers=int(workspace), text_encoder_layers=int(reading),
-                               donor_shape=json.dumps(data, sort_keys=True))
+                               self_cortex_layers=selfish, donor_shape=json.dumps(data, sort_keys=True))
 
 
 def layer_costs(cfg, build: Callable, repeats: int = 2, log: Callable[[str], None] = print) -> Dict[str, float]:
-    """A moment of ``cfg``'s brain, extrapolated from four smaller ones at its real width
-    (``at_depth``): workspace, reading and speech layers each added in turn, and the
+    """A moment of ``cfg``'s brain, extrapolated from smaller ones at its real width
+    (``at_depth``): workspace, reading, speech and self-cortex layers each added in turn, and the
     vocabulary from 16,384 to 32,768 tokens, each brain built by ``build(cfg)`` and timed
     (``time_moment``). Returns the moment's seconds and their parts."""
     import json
 
+    from ..regions.donor import self_cortex_depth
+
     full = json.loads(cfg.donor_shape)
     sizes = {"workspace": int(cfg.transformer_layers), "reading": int(cfg.text_encoder_layers),
-             "speech": len(full["layer_types"]), "vocab": int(full.get("vocab_size") or 248_320)}
-    base = {"workspace": 2, "reading": 1, "speech": 4, "vocab": 16_384}
+             "speech": len(full["layer_types"]), "vocab": int(full.get("vocab_size") or 248_320),
+             "self": self_cortex_depth(cfg)}
+    base = {"workspace": 2, "reading": 1, "speech": 4, "vocab": 16_384, "self": 2}
     steps = {"workspace": {"workspace": 6}, "reading": {"reading": 3}, "speech": {"speech": 8},
-             "vocab": {"vocab": 32_768}}
+             "vocab": {"vocab": 32_768}, "self": {"self": 6}}
     timed: Dict[str, Dict[str, float]] = {}
     for name, change in [("base", {})] + list(steps.items()):
         shape = dict(base, **change)
         log(f"  timing {name}: {shape}")
-        model = build(at_depth(cfg, shape["workspace"], shape["reading"], shape["speech"], shape["vocab"]))
+        model = build(at_depth(cfg, shape["workspace"], shape["reading"], shape["speech"], shape["vocab"],
+                               self_cortex=shape["self"]))
         timed[name] = time_moment(model, model.cfg, repeats=repeats)
         del model
     out = {"base": timed["base"]["moment"]}

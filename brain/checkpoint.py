@@ -152,7 +152,7 @@ def _interoceptive_inputs() -> Tuple[str, ...]:
     from .selfhood.interoception import InteroceptiveEncoder
 
     return ("thalamus.relay.0.weight",) + tuple(
-        f"self_system.encoder.projections.{group}.0.weight"
+        f"insula.encoder.projections.{group}.0.weight"
         for group in InteroceptiveEncoder.GROUPS)
 
 
@@ -255,12 +255,154 @@ def migrate_world_verbs(
 #: optimizer state is shorter than the optimizer's and cannot be loaded by position.
 #: ``layout_before`` re-lays it by name without them: they start fresh, as a new
 #: parameter should, and every other parameter keeps its own moments.
-ADDED_SINCE = ("self_system.introspection.",
+ADDED_SINCE = ("anterior_cingulate.introspection.",
+               # >>> anatomy: the self's regions' new parts, its cortex, the nuclei's gains and
+               # the basal ganglia's loop through the thalamus (docs/brain-anatomy.md)
+               "insula.anterior.", "amygdala.fast.", "anterior_cingulate.control.",
+               "anterior_cingulate.token.", "anterior_cingulate.to_choice.",
+               "anterior_cingulate.to_workspace.", "parietal.schema", "parietal.efference_in.",
+               "temporoparietal.norm.",
+               "temporoparietal.attend.", "temporoparietal.other.", "vta.vigor",
+               "locus_coeruleus.gain", "basal_forebrain.", "self_cortex.", "default_mode.",
+               "thalamus.gate.", "hypothalamus.motivation.", "hypothalamus.to_motor.",
+               # <<< anatomy
                # >>> body change: the body descriptor's readings (brain/embodiment/bodies.py)
                "scene_cortex.build.", "motor_cortex.build.", "cerebellum.efference.build.",
                "cerebellum.efference.gain.",
                # <<< body change
                "social.")          # friendship: bonds into the brain, reading feelings
+
+
+# >>> anatomy: the self's parts became regions of their own (docs/brain-anatomy.md). A checkpoint
+# from before names them by where they were; each name is carried to where it is, weights,
+# running scales and the optimizer's names alike, and nothing else changes.
+ANATOMY_RENAMES: Tuple[Tuple[str, str], ...] = (
+    ("self_system.encoder.", "insula.encoder."),
+    ("self_system.affect.temperature_head.", "locus_coeruleus.temperature."),
+    ("self_system.affect.", "amygdala.affect."),
+    ("self_system.metacognition.", "anterior_cingulate.metacognition."),
+    ("self_system.introspection.", "anterior_cingulate.introspection."),
+    ("self_system.agency.", "parietal.agency."),
+    ("self_system.rpe_scale", "vta.rpe_scale"),
+    ("self_system.surprise_mean", "locus_coeruleus.surprise_mean"),
+    ("self_system.surprise_var", "locus_coeruleus.surprise_var"),
+    ("social.feeling.", "temporoparietal.feeling."),
+    ("social.norm.", "temporoparietal.feeling_norm."),
+)
+
+
+def anatomical_name(name: str) -> str:
+    """A tensor's name as the brain has it now: a part of the self named where it was
+    (``self_system.affect...``) by the region it is in (``amygdala.affect...``)."""
+    for old, new in ANATOMY_RENAMES:
+        if name == old or (old.endswith(".") and name.startswith(old)):
+            return new + name[len(old):]
+    return name
+
+
+def migrate_anatomy(state_dict: Dict[str, torch.Tensor]) -> Tuple[Dict[str, torch.Tensor], List[str]]:
+    """``state_dict`` with every tensor of the self's parts under its region's name, and the
+    old names it carried (none: the same dict back)."""
+    moved = [name for name in state_dict if anatomical_name(name) != name]
+    if not moved:
+        return state_dict, []
+    return {anatomical_name(name): value for name, value in state_dict.items()}, moved
+
+
+def migrate_anatomy_payload(payload: dict) -> dict:
+    """A checkpoint's model and its optimizer's names carried to the regions' names. A
+    checkpoint whose optimizer state has no names (laid out by position, the old way) has its
+    moments dropped rather than handed to the wrong parameters: the self's parts are in other
+    places in the order now, and same-shaped tensors would swap silently. Weights are never
+    dropped. Anything else is returned as it was."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("model"), dict):
+        return payload
+    model, moved = migrate_anatomy(payload["model"])
+    if not moved:
+        return payload
+    payload = dict(payload, model=model)
+    names = payload.get("optimizer_names")
+    if names:
+        payload["optimizer_names"] = [[anatomical_name(n) for n in group] for group in names]
+    elif payload.get("optimizer"):
+        payload.pop("optimizer")
+        print("Optimizer moments restart: this checkpoint's were laid out by position before the "
+              "self's parts became regions, and cannot be carried by name. Its weights load.")
+    payload["anatomy_migrated"] = len(moved)
+    return payload
+
+
+def seed_self_cortex(model: nn.Module, state_dict: Dict[str, torch.Tensor],
+                     target: Dict[str, torch.Tensor]) -> Dict[str, torch.Tensor]:
+    """For a life from before its self cortex: that cortex's layers from its own workspace's.
+
+    The self cortex is chosen from the donor's layers as the workspace is (evenly spaced); a
+    life that predates it has the same donor's layers in its workspace, matured by its life.
+    Each self-cortex layer takes the workspace layer of the same donor layer (or the nearest
+    one of the same kind), and its entry norm the workspace's: it starts understanding what
+    the workspace understands. What it writes out starts at zero (``regions/default_mode.py``),
+    so the life computes exactly what it did. Returns the tensors to load (empty when the
+    checkpoint has the self cortex, or the brain has none)."""
+    prefix, source = "self_cortex.stack.", "prefrontal_cortex.workspace."
+    wanted = [k for k in target if k.startswith(prefix)]
+    if not wanted or any(k.startswith(prefix) for k in state_dict) \
+            or not any(k.startswith(source) for k in state_dict):
+        return quiet_new_pathways(state_dict, target) if state_dict else {}
+    cortex = getattr(getattr(model, "self_cortex", None), "stack", None)
+    workspace = getattr(getattr(model, "prefrontal_cortex", None), "workspace", None)
+    if cortex is None or workspace is None or not hasattr(cortex, "layers"):
+        return {}
+    donors_self = donors_workspace = None
+    try:
+        from .regions import donor
+
+        if donor.enabled(model.cfg):
+            layout = donor.plan(model.cfg)
+            donors_self, donors_workspace = layout.self_cortex, layout.workspace
+    except Exception:                    # noqa: BLE001 — no plan: spaced evenly by position
+        donors_self = None
+    count = len(workspace.layers)
+    kinds = [getattr(layer, "kind", None) for layer in workspace.layers]
+    seeded: Dict[str, torch.Tensor] = {}
+    for index, layer in enumerate(cortex.layers):
+        kind = getattr(layer, "kind", None)
+        same = [j for j in range(count) if kinds[j] == kind]
+        if not same:
+            continue
+        if donors_self is not None and index < len(donors_self):
+            want = donors_self[index]
+            j = min(same, key=lambda j: (abs(donors_workspace[j] - want) if j < len(donors_workspace)
+                                         else 10**6, j))
+        else:
+            spot = round(index * (count - 1) / max(len(cortex.layers) - 1, 1))
+            j = min(same, key=lambda j: (abs(j - spot), j))
+        for key in [k for k in wanted if k.startswith(f"{prefix}layers.{index}.")]:
+            rest = key[len(f"{prefix}layers.{index}."):]
+            value = state_dict.get(f"{source}layers.{j}.{rest}")
+            if value is not None and value.shape == target[key].shape:
+                seeded[key] = value.clone()
+    entry = state_dict.get(f"{source}entry.weight")
+    if f"{prefix}entry.weight" in target and entry is not None \
+            and entry.shape == target[f"{prefix}entry.weight"].shape:
+        seeded[f"{prefix}entry.weight"] = entry.clone()
+    seeded.update(quiet_new_pathways(state_dict, target))
+    return seeded
+
+
+#: What a new brain starts live and a life that gains it starts at zero: the default mode's
+#: projections into the self tokens, choosing and speech, and the hypothalamus's pull on
+#: choosing and acting (docs/brain-anatomy.md).
+QUIET_FOR_A_LIFE = ("default_mode.to_workspace.", "default_mode.to_choice.", "default_mode.to_speech.",
+                    "hypothalamus.motivation.", "hypothalamus.to_motor.")
+
+
+def quiet_new_pathways(state_dict: Dict[str, torch.Tensor],
+                       target: Dict[str, torch.Tensor]) -> Dict[str, torch.Tensor]:
+    """Zeros for ``QUIET_FOR_A_LIFE`` where ``state_dict`` (a checkpoint) does not have them: a
+    life that gains these pathways computes exactly what it did until they learn."""
+    return {name: torch.zeros_like(value) for name, value in target.items()
+            if name.startswith(QUIET_FOR_A_LIFE) and name not in state_dict}
+# <<< anatomy
 
 
 def layout_before(names: List[List[str]], saved_model: Dict[str, torch.Tensor]) -> List[List[str]]:
@@ -318,6 +460,19 @@ def load_compatible(model: nn.Module, state_dict: Dict[str, torch.Tensor]) -> Tu
     recreate(model, state_dict)
     # <<< connectome
     target = model.state_dict()
+    # >>> anatomy: the self's parts under their regions' names, and a self cortex for a life
+    # from before it, from its own workspace
+    state_dict, moved = migrate_anatomy(state_dict)
+    if moved:
+        print(f"Carried {len(moved)} tensor(s) of the self's parts to the regions they are in now "
+              f"(insula, amygdala, anterior cingulate, parietal cortex, the nuclei, the "
+              f"temporoparietal junction): docs/brain-anatomy.md.")
+    seeded = seed_self_cortex(model, state_dict, target)
+    if seeded:
+        state_dict = {**state_dict, **seeded}
+        print(f"Self cortex: its {len(getattr(model.self_cortex.stack, 'layers', []))} layers begin as "
+              f"its own workspace's; what it writes starts at zero, so it computes what it did.")
+    # <<< anatomy
     state_dict, migrated = migrate_action_space(state_dict, target)
     if migrated:
         print(
@@ -683,14 +838,16 @@ def load_payload(path: Union[str, Path], map_location="cpu", mmap: bool = False)
     a fork, a rented machine), readable where the optimizer backend that wrote its moments is
     not installed: those moments come back as their parts (``OPTIONAL_STATE_PACKAGES``,
     ``AbsentState``) and ``drop_mismatched_moments`` carries them into the loading optimizer's
-    own form. ``pickle.UnpicklingError`` for a file that names anything else, saying what."""
+    own form. ``pickle.UnpicklingError`` for a file that names anything else, saying what. A
+    brain's checkpoint from before the self's parts became regions has their tensors' names
+    carried to the regions' (``migrate_anatomy_payload``)."""
     options = {"map_location": map_location, "weights_only": True, **({"mmap": True} if mmap else {})}
     try:
         with torch.serialization.safe_globals(_allowed(path)):
             payload = torch.load(path, **options)
     except pickle.UnpicklingError as error:
         raise pickle.UnpicklingError(f"{path} holds more than data, and is not read: {str(error)[:600]}") from None
-    return _as_parts(payload)
+    return migrate_anatomy_payload(_as_parts(payload))                # anatomy
 
 
 def out_of_memory(error: BaseException) -> bool:

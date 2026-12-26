@@ -118,14 +118,16 @@ class Frozen:
 
 def freeze(trainer, plan: Optional[NightPlan], checkpoint=None, log: Callable[[str], None] = print
            ) -> Optional[Frozen]:
-    """Freeze tonight's other workspace layers on ``trainer`` (``plan`` is ``PARTIAL``; any
-    other plan changes nothing and returns None): their parameters stop requiring gradients
+    """Freeze tonight's other workspace layers on ``trainer``, and the self cortex's layers
+    paired with them (``partial.paired``; ``plan`` is ``PARTIAL``; any other plan changes
+    nothing and returns None): their parameters stop requiring gradients
     and leave the optimizer, so the optimizer never makes moments for them on the device.
     Called on a trainer just built, before it loads its checkpoint (``take`` then keeps their
     moments on disk); on one that already holds their moments, they are moved off the device
     to the CPU. ``checkpoint``: whose rotation moves on when tonight's training is saved."""
     from ..optim import detach_parameters
-    from .budget import workspace_of
+    from .budget import self_cortex_layers, workspace_of
+    from .partial import paired
 
     if plan is None or plan.mode != PARTIAL:
         return None
@@ -139,6 +141,10 @@ def freeze(trainer, plan: Optional[NightPlan], checkpoint=None, log: Callable[[s
     order = [list(group) for group in trainer._group_names]
     group_of = {name: index for index, group in enumerate(order) for name in group}
     params = [p for index in plan.frozen for p in stack.layers[index].parameters() if p.requires_grad]
+    # The self cortex's layers rest with the workspace layer each is paired with (``partial.paired``).
+    selves = self_cortex_layers(trainer.model)
+    params += [p for index in plan.frozen for j in paired(index, count, len(selves))
+               for p in selves[j].parameters() if p.requires_grad]
     held = {}
     for param in params:
         entry = trainer.optimizer.state.get(param)

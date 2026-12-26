@@ -67,6 +67,24 @@ static func read(file: String) -> Dictionary:
 	return out
 
 
+## The being's own voice, as the being file gives it ("voice": a model of world/voices.py, its
+## speaker, pitch and pace), or {} for the voices service's default: what it speaks aloud with
+## (scripts/voices.gd).
+static func voice() -> Dictionary:
+	var file := path if path != "" else default_path()
+	if not FileAccess.file_exists(file):
+		return {}
+	var data = JSON.parse_string(FileAccess.get_file_as_string(file))
+	var given = data.get("voice", {}) if typeof(data) == TYPE_DICTIONARY else {}
+	if not (given is Dictionary):
+		return {}
+	var out := {}
+	for key in ["model", "speaker", "pitch", "pace"]:
+		if given.has(key):
+			out[key] = given[key]
+	return out
+
+
 ## The colour the being file gives each word, part by part ("colors"), in the file's order:
 ## the one palette everyone is drawn from (world/being.py load_palette). Without a file,
 ## only the default look's own three words.

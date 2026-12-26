@@ -44,9 +44,12 @@ HEADROOM = 0.2
 #: Measured per-window activation memory of the whole brain at width 1152 in bf16 with
 #: gradient checkpointing, scaling as width**0.6 (``brain/config.py``'s presets).
 ACTIVATION_PER_WINDOW = 161e6
-CORE = ("prefrontal_cortex", "hippocampus", "self_system", "basal_ganglia",
+CORE = ("prefrontal_cortex", "hippocampus", "basal_ganglia",
         "cerebellum", "hypothalamus", "thalamus", "brainstem", "association",
-        "inquiry", "language_cortex", "language_production")
+        "inquiry", "language_cortex", "language_production",
+        # The self's regions and its cortex stay with the core (docs/brain-anatomy.md).
+        "insula", "amygdala", "anterior_cingulate", "parietal", "temporoparietal",
+        "self_cortex", "default_mode", "vta", "locus_coeruleus", "basal_forebrain")
 CORE_WORDS = ("workspace", "memory", "self", "choosing", "prediction", "drives",
               "thalamus", "brainstem", "association", "curiosity", "reading", "speaking")
 

@@ -267,10 +267,14 @@ def test_a_conversation_carries_the_previous_moment(tiny, tmp_path):
     brain.connectome.add("reading->production", step=0, age=0.0)
     with torch.no_grad():
         brain.connectome.pathways["reading->production"].up.weight.normal_(0, 0.1)
+        # The default mode also writes into speech's state, live from birth in a new brain
+        # (docs/brain-anatomy.md); quieted here, as in a life that gained it, to see the pathway.
+        brain.default_mode.to_speech.weight.zero_()
     session = InteractionSession(brain, tiny, torch.device("cpu"), ear_backend="learned",
                                  state_path=tmp_path / "mind.state")
     first = session.perceive("hello there")
-    assert "production_state" not in first               # a first moment carries nothing
+    # A first moment carries nothing: speech's state is memory's readout.
+    assert torch.equal(first["production_state"], first["memory_latent"])
     assert set(session.state.sources) >= {"reading"}
     second = session.respond("how are you")
     assert second["reply"] is not None

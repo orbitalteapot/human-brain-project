@@ -275,6 +275,20 @@ def encode_inputs(cfg, device, tokenizer, moments: Sequence[Moment], beings: Seq
     return inputs, world, tokens
 
 
+def live_moment(model, inputs: Dict[str, object], predicted: Optional[torch.Tensor] = None,
+                **flags) -> Dict[str, torch.Tensor]:
+    """One moment of a being in a world through ``Brain.moment``: every region in its order,
+    Broca's own attempt at the words it heard where any were said to it (a moment with none has
+    no answer to judge), and the cerebellum's error against its last prediction
+    (``predicted``)."""
+    text, gate = inputs.get("text"), inputs.get("language_gate")
+    pad = int(getattr(model.language_production, "pad_id", 0) or 0)
+    heard = text is not None and bool(text.ne(pad).any()) and gate is not None \
+        and float(gate.reshape(-1)[0]) > 0.0
+    return model.moment(**inputs, previous_prediction=predicted, speak=False,
+                        own_answer=heard, **flags)
+
+
 class Actor:
     """The brain acting without learning — an evaluation, or a visit: memory and the
     connectome's sources carried from tick to tick, nothing trained."""
@@ -290,10 +304,13 @@ class Actor:
         self.age_years = age_years
         self.memory = None
         self.previous = None
+        self.felt = None
+        self.predicted = None
 
     def reset(self) -> None:
-        """Forget the memory and the connectome's sources carried so far (a new episode)."""
-        self.memory, self.previous = None, None
+        """Forget the memory, the connectome's sources, the felt state and the prediction carried
+        so far (a new episode)."""
+        self.memory, self.previous, self.felt, self.predicted = None, None, None, None
 
     @torch.no_grad()
     def perceive(self, beings: Sequence[Being]) -> Tuple[List[Moment], Dict[str, torch.Tensor]]:
@@ -306,16 +323,21 @@ class Actor:
         batch = len(moments)
         if self.memory is None or self.memory.shape[0] != batch:
             self.memory = self.model.initial_memory(batch, device).to(cfg.torch_dtype)
-            self.previous = None
+            self.previous, self.felt, self.predicted = None, None, None
         age = torch.full((batch, 1), min(self.age_years / max(cfg.years, 1e-9), 1.0))
+        felt = self.felt if self.felt is not None else \
+            InteroceptiveState().to_tensor(batch, device, cfg.torch_dtype)
         inputs, _, _ = encode_inputs(
             cfg, device, self.tokenizer, moments, beings, memory=self.memory, narrative=None,
             drives=torch.zeros(batch, cfg.drive_dim), telemetry=torch.zeros(batch, cfg.telemetry_dim),
-            age=age, interoception=InteroceptiveState().to_tensor(batch, device, cfg.torch_dtype),
-            previous=self.previous)
+            age=age, interoception=felt, previous=self.previous)
         self.model.eval()
-        outputs = self.model.encode(**inputs)
+        # The whole moment (``Brain.moment``), the felt state carried tick to tick; what the
+        # self-loop keeps between moments is left as it was (an evaluation, or a visit).
+        with self.model.self_system.kept():
+            outputs = live_moment(self.model, inputs, self.predicted)
         self.memory, self.previous = outputs["memory"], outputs.get("sources")
+        self.felt, self.predicted = outputs["interoception_next"], outputs["predicted_next"]
         return moments, outputs
 
     def step(self, beings: Sequence[Being], greedy: bool = True, temperature: float = 1.0,
@@ -832,7 +854,7 @@ class Life:
         g = self.guidance
         return float(g(self.trainer.curriculum.age_years) if callable(g) else g)
 
-    def _inputs(self, moments: List[Moment], memory, narrative, drives, previous):
+    def _inputs(self, moments: List[Moment], memory, narrative, drives, previous, felt=None):
         trainer, cfg = self.trainer, self.cfg
         batch = len(moments)
         telemetry, _, age = trainer._context(batch)
@@ -841,7 +863,8 @@ class Life:
         return encode_inputs(cfg, self.device, trainer.tokenizer, moments, self.beings,
                              memory=memory, narrative=narrative, drives=drives,
                              telemetry=telemetry, age=age,
-                             interoception=trainer._self_state(batch, cfg.torch_dtype),
+                             interoception=(felt if felt is not None
+                                            else trainer._self_state(batch, cfg.torch_dtype)),
                              gate=gate, previous=previous)
 
     def _features(self, inputs) -> Optional[Dict[str, Dict[str, torch.Tensor]]]:
@@ -881,17 +904,24 @@ class Life:
         model.eval()
         memory, narrative = self._start()
         drives = trainer._drives_for(len(self.beings)).clone()
-        previous = None
+        previous = felt = predicted = None
         guidance = self.guidance_now()
         steps: List[Dict[str, object]] = []
         for _ in range(length):
             moments = [b.perceive(cfg) for b in self.beings]
-            inputs, world, tokens = self._inputs(moments, memory, narrative, drives, previous)
+            inputs, world, tokens = self._inputs(moments, memory, narrative, drives, previous, felt)
             features = self._features(inputs)                      # borrowed senses
             if features is not None:
                 inputs["features"] = features
-            outputs = model.encode(**inputs)
+            # The whole moment (``Brain.moment``), the felt state carried tick to tick. What the
+            # self-loop keeps between moments is left as it was: training lives these moments
+            # again, and it is there that they count.
+            with model.self_system.kept():
+                # Its surprise graded as the trainer's world model learns it: the EMA copy.
+                outputs = live_moment(model, inputs, predicted,
+                                      target_regions=getattr(trainer, "target", None))
             memory, previous = outputs["memory"], outputs.get("sources")
+            felt, predicted = outputs["interoception_next"], outputs["predicted_next"]
             drives = (drives + 0.01 * outputs["drive_delta"].float()).clamp(0.0, 1.0)
             actions, chosen = decide(model, outputs, moments, trainer.tokenizer,
                                      say_max=self.say_max)
@@ -913,7 +943,7 @@ class Life:
         saved = [dict(b.perceiver._last) for b in self.beings]
         moments = [b.perceiver.moment(b.observation, b.last_action, b.last_kind, b.last_agency)
                    for b in self.beings]
-        inputs, _, _ = self._inputs(moments, memory, narrative, drives, previous)
+        inputs, _, _ = self._inputs(moments, memory, narrative, drives, previous, felt)
         features = self._features(inputs)
         if features is not None:
             inputs["features"] = features

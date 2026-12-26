@@ -21,5 +21,7 @@ from __future__ import annotations
 # a membership test (tests/test_regions.py keeps every name real).
 AWAKE_PLASTIC = (
     "hippocampus", "association", "basal_ganglia", "hypothalamus",
-    "self_system", "inquiry",
+    # The self-system's parts, now regions of their own (docs/brain-anatomy.md): the felt
+    # state, affect, metacognition and agency. Not its cortex: that is a big change.
+    "insula", "amygdala", "anterior_cingulate", "parietal", "inquiry",
 )

@@ -127,6 +127,11 @@ def felt_agency(model, outputs: Dict[str, torch.Tensor], copies: torch.Tensor):
                                            build=outputs.get("scene_build"))
 
     def feel(changes, masks, body_changes) -> torch.Tensor:
+        # The comparison is the parietal cortex's (``regions/parietal.py``): the cerebellum
+        # predicted, the parietal cortex compares the prediction with what was felt.
+        parietal = getattr(model, "parietal", None)
+        if parietal is not None:
+            return parietal.felt_agency(predicted, changes, masks, body_changes).cpu()
         device = predicted["things"].device
         changes, masks = changes.to(device).float(), masks.to(device).float()
         moved = masks * (changes.abs().sum(-1) > 1e-3).float()

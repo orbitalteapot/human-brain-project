@@ -1279,6 +1279,10 @@ class LifespanTrainer:
                     # this moment was disturbed.
                     workspace=current["workspace"],
                     introspect_from=current["memory"],
+                    # The moment's own regions (docs/brain-anatomy.md): the amygdala's fast
+                    # route and the default mode's self-model are scored against what this
+                    # pass measures — the self cortex's own signal.
+                    moment=current,
                 )
                 observation["perturbed"] = perturbed.to(self.device)
                 observation["perturbed_stream"] = stream.to(self.device)

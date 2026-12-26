@@ -62,7 +62,7 @@ records three things:
   - on the preset's own brain at full size on the meta device, so every shape is one the
     preset computes.
 
-  Both runs must record the same connections, and they do: 110 of them, between 80 pairs
+  Both runs must record the same connections, and they do: 182 of them, between 136 pairs
   of nodes. They also build the workspace's sequence in the same order.
 - **The JSON.** [`img/brain-map.json`](img/brain-map.json) holds all of it. The pictures,
   the four below and the human brain above, are drawn from that file by
@@ -148,17 +148,28 @@ python scripts/brain_map.py --preset spark-max --out /tmp/map/ --png  # another 
     3 life-memory tokens, become workspace tokens.
   - When surprise passes its own 85th percentile, an event closes. The memory,
     summarised to 2048, is written to the store and steps the narrative.
-- **The self and prediction.**
+- **The self and prediction** (each part's job and its anatomy: [brain-anatomy.md](brain-anatomy.md)).
   - The cerebellum predicts the next workspace from memory. Its error against the next
     readout is surprise, one number, which goes to curiosity, the event boundaries and
-    the self.
-  - The self reads memory, surprise, the policy's choice and the readout. Metacognition
-    also reads the answer the moment gives: four numbers from Broca's logits (entropy,
-    top-1, margin, vocabulary size). The self produces the 24 channels that the next
-    moment's self tokens and relay are made from, and the affect gain that the senses'
-    context carries.
+    the locus coeruleus.
+  - The self is regions of its own. After the workspace: the insula's felt vector, the
+    amygdala's fast evaluation of the percepts, the temporoparietal junction's self and
+    other, the parietal cortex's body and agency, and the anterior cingulate's control
+    (to the striatum now, to the workspace next moment). The self cortex, 16 of the donor's
+    layers, reads them with the workspace pooled to 16 tokens, memory and the narrative;
+    the default mode predicts its own coming felt state and writes into the next moment's
+    self tokens, the choice and speech's state.
+  - After the moment, the self-loop: the parietal cortex's agency, the cingulate's
+    metacognition (it reads the answer the moment gives: four numbers from Broca's logits)
+    and its sense that something is off, dopamine's and noradrenaline's errors, the
+    amygdala's appraisal, the locus coeruleus's exploration, and the insula's 24 channels
+    that the next moment's self tokens, relay and nuclei read.
+  - The nuclei read the felt state at the moment's start: dopamine sets a gain on the
+    striatum's input, noradrenaline on each workspace stream, acetylcholine on the
+    relayed senses; the basal ganglia's last choice gates the relay too.
 - **Choosing and output.**
-  - The basal ganglia read memory (2816) and give logits for eight actions: attend, ask,
+  - The basal ganglia read memory (2816), with the cingulate's control and the default
+    mode added and dopamine's gain, and give logits for eight actions: attend, ask,
     consult, use_tool, read, replay, report, think.
   - Inquiry, speaking and the motor cortex act from memory's readout (2048).
   - Speaking also attends all 98 workspace tokens. Its logits are 257 × 248,320.
@@ -208,9 +219,9 @@ attention layer, so the workspace has 12 of one kind and 4 of the other.
 
 | | spark-donor | spark-max |
 |---|---|---|
-| In the brain, on the Spark | 4.08B | 8.06B |
-| of which inherited from the donor | 3.03B (74%) | 6.44B (80%) |
-| of which grown | 1.05B | 1.62B |
+| In the brain, on the Spark | 5.06B | 8.16B |
+| of which inherited from the donor | 3.94B (78%) | 6.44B (79%) |
+| of which grown | 1.12B | 1.72B |
 | Frozen on a GPU PC: vision, hearing, speaker | 0.82B | 1.04B |
 | Teacher, a GPU PC (training only) | 9B | 27B |
 

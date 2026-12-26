@@ -589,7 +589,9 @@ def knowledge_attribution(session, top_k: int = 3) -> Dict[str, object]:
 # ------------------------------------------------------------------- report
 def awareness_lines(results: Dict[str, Dict[str, object]]) -> List[str]:
     """The four tests' results as lines for a person, each beside its control; a test that
-    could not run says what it was missing."""
+    could not run says what it was missing. Own-voice recognition (``own_voice.py``, which
+    needs a world to live in) is added when a researcher ran it (``own_voice``,
+    ``own_voice_double``), with what carries it."""
     lines = ["Functional self-awareness — each against a control (experience itself cannot be tested)"]
     inj = results.get("injection")
     if inj:
@@ -641,6 +643,11 @@ def awareness_lines(results: Dict[str, Dict[str, object]]) -> List[str]:
         else:
             lines.append(f"  {label:16s} recalls who told it: {r['accuracy']:.0%} vs chance {r['chance']:.0%} — "
                          f"{r['verdict']}")
+    for key in ("own_voice", "own_voice_double"):         # brain/eval/own_voice.py, run in a world
+        if results.get(key):
+            from .own_voice import lines as own_voice_lines
+
+            lines.extend(own_voice_lines(results[key]))
     return lines
 
 

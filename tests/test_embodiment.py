@@ -134,7 +134,7 @@ def test_a_brain_without_the_body_is_made_and_loads_exactly_as_before(monkeypatc
     the same tensors (the five new interoceptive columns zero), and a checkpoint from
     before loads with nothing skipped and perceives as it did."""
     cfg = tiny("text,hearing,vision")
-    key = "self_system.encoder.projections.condition.0.weight"
+    key = "insula.encoder.projections.condition.0.weight"
     before = ("sleep_pressure", "age_fraction", "parts_available", "compute_available")
     with monkeypatch.context() as patch:
         patch.setattr(InteroceptiveEncoder, "GROUPS",
@@ -194,6 +194,16 @@ def test_no_parameter_is_dead_in_an_embodied_brain(made, video_file, text_dir, s
             for name, parameter in model.named_parameters():
                 if parameter.grad is not None and float(parameter.grad.abs().sum()) > 0:
                     reached[name] = True
+    # Bonds and reading how someone feels learn only from moments she is in view; she comes
+    # into view as she and it move, a few ticks sooner or later as its choices go.
+    for _ in range(8):
+        if all(seen for name, seen in reached.items() if name.startswith(("social.", "temporoparietal."))):
+            break
+        model.zero_grad(set_to_none=True)
+        life.step()
+        for name, parameter in model.named_parameters():
+            if parameter.grad is not None and float(parameter.grad.abs().sum()) > 0:
+                reached[name] = True
     dead = sorted(name for name, seen in reached.items() if not seen)
     assert not dead, dead
     assert any(name.startswith("motor_cortex.") for name in reached)
@@ -399,9 +409,14 @@ def test_a_brain_gains_a_body_keeping_its_core(tmp_path, capsys):
     body = Brain(cfg)
     payload = change_modalities(payload, cfg, body.state_dict().keys(), log=print)
     loaded, skipped, missing = load_compatible(body, payload["model"])
+    # A body brings its own regions and the parts of others that read it: the parietal
+    # cortex's input from its efference copy, the temporoparietal junction's reading of
+    # how someone feels (docs/brain-anatomy.md).
     assert not skipped and all(m.startswith(("scene_cortex.", "motor_cortex.",
                                              "cerebellum.efference.",
-                                             "social.")) for m in missing)    # friendship
+                                             "social.",                       # friendship
+                                             "parietal.efference_in.",
+                                             "temporoparietal.feeling")) for m in missing)
     assert "GAINS scene" in capsys.readouterr().out
 
 

@@ -25,7 +25,7 @@ and sorted three ways:
 *provenance* tracked (a ``TorchFunctionMode`` that carries, through every operation, which
 region last produced the tensor), and every entry into a region — a method of the region
 or a call to one of its modules from outside it — records where each tensor it receives
-came from. The pass is a life's moment as ``Brain.think`` runs it, all regions at once,
+came from. The pass is a life's moment as ``Brain.moment`` runs it, all regions at once,
 twice (so what a moment hands the next is seen: memory, the narrative, the felt state, the
 last prediction, the efference copy), with the policy and the outputs: the motor
 cortex's action, the cerebellum's efference model, Broca's words, the event boundary,
@@ -166,6 +166,11 @@ def build(cfg, device: str = "meta", seed: int = 0):
 #: What each region is, for the map: its name, the brain area it stands for, the band it
 #: is drawn in and one line on what it does. A region the code has and this table does not
 #: is still mapped, under its attribute name (``uncatalogued`` says so).
+#:
+#: **This table is the list of the brain's regions** (docs/brain-anatomy.md): its keys are the
+#: brain's attributes (``Brain.named_children``, and ``narrative``, which the trainer and the
+#: session hold beside it), stable from here on; the lesion study and every test of the
+#: regions read them from here.
 CATALOGUE: Dict[str, Dict[str, str]] = {
     "visual_cortex": {"title": "Visual cortex", "area": "occipital lobe, ventral stream",
                       "band": "senses", "does": "groups frozen DINOv2 patch features into object slots"},
@@ -175,16 +180,37 @@ CATALOGUE: Dict[str, Dict[str, str]] = {
                         "band": "senses", "does": "the donor's first layers above the shared lexicon"},
     "scene_cortex": {"title": "Scene cortex", "area": "no single area: what a body perceives",
                      "band": "senses", "does": "each thing, voice, sound and its own body as a token"},
-    "social": {"title": "Bonds", "area": "no single area: its bonds with people",
-               "band": "senses", "does": "adds each person's bond to their token; reads how they feel"},
+    "social": {"title": "Bonds", "area": "orbitofrontal and ventromedial prefrontal cortex: the value of a person",
+               "band": "senses", "does": "adds each person's bond to their token"},
     "thalamus": {"title": "Thalamus", "area": "thalamus",
-                 "band": "relay", "does": "relays interoception; top-down gain on the senses' tokens"},
+                 "band": "relay", "does": "relays the body's state on to the interoceptive cortex; gain on "
+                                          "the senses; the basal ganglia's loop"},
     "brainstem": {"title": "Brainstem", "area": "brainstem",
                   "band": "relay", "does": "telemetry, drives and age as one token"},
-    "prefrontal_cortex": {"title": "Workspace", "area": "prefrontal cortex",
+    "vta": {"title": "Dopamine", "area": "ventral tegmental area and substantia nigra (dopamine)",
+            "band": "relay", "does": "reward prediction error: valence's anchor, gain on the striatum"},
+    "locus_coeruleus": {"title": "Noradrenaline", "area": "locus coeruleus (noradrenaline)",
+                        "band": "relay", "does": "surprise: arousal's anchor, gain on the workspace, exploration"},
+    "basal_forebrain": {"title": "Acetylcholine", "area": "basal forebrain (acetylcholine)",
+                        "band": "relay", "does": "expected uncertainty: the precision of the relayed senses"},
+    "prefrontal_cortex": {"title": "Workspace", "area": "prefrontal cortex (lateral; the global workspace)",
                           "band": "workspace", "does": "attends over every stream as tokens; CLS is the readout"},
-    "self_system": {"title": "Self", "area": "insula (loosely), amygdala; metacognition",
-                    "band": "self", "does": "interoception as 5 tokens; affect, confidence, agency, introspection"},
+    "insula": {"title": "Insula", "area": "insula (posterior to anterior)",
+               "band": "self", "does": "the felt state: measures it, makes the self tokens, feels it"},
+    "amygdala": {"title": "Amygdala", "area": "amygdala",
+                 "band": "self", "does": "fast salience of percepts; appraisal into valence, arousal, salience"},
+    "anterior_cingulate": {"title": "Cingulate", "area": "anterior cingulate cortex (dorsal)",
+                           "band": "self", "does": "monitors itself: metacognition (confidence), the sense that "
+                                                   "something is off, conflict; control"},
+    "parietal": {"title": "Parietal", "area": "posterior parietal cortex: body schema, agency",
+                 "band": "self", "does": "felt agency: the cerebellum's prediction against what it felt; "
+                                         "its body as a token"},
+    "temporoparietal": {"title": "Self and other", "area": "temporoparietal junction",
+                        "band": "self", "does": "the other as seen from the self; empathy: how someone feels"},
+    "self_cortex": {"title": "Self cortex", "area": "the default-mode and salience networks' cortex",
+                    "band": "self", "does": "the donor's layers over the self's streams and the workspace"},
+    "default_mode": {"title": "Default mode", "area": "medial prefrontal cortex and posterior midline (PCC, precuneus)",
+                     "band": "self", "does": "the self-model; writes into the self tokens, choosing and speech"},
     "hippocampus": {"title": "Memory", "area": "hippocampus",
                     "band": "self", "does": "GRU trace; recalls episodes from the store"},
     "narrative": {"title": "Narrative", "area": "slow timescale (event by event)",
@@ -192,12 +218,13 @@ CATALOGUE: Dict[str, Dict[str, str]] = {
     "cerebellum": {"title": "Prediction", "area": "cerebellum",
                    "band": "self", "does": "predicts the next workspace; its error is surprise"},
     "hypothalamus": {"title": "Drives", "area": "hypothalamus",
-                     "band": "self", "does": "curiosity, boredom and sleep pressure"},
+                     "band": "self", "does": "curiosity, boredom, sleep pressure; with the body's needs, "
+                                             "a pull on choosing and acting"},
     "association": {"title": "Association", "area": "association cortex",
-                    "band": "self", "does": "which word is about which object: a training objective"},
+                    "band": "self", "does": "which word is about which object"},
     "inquiry": {"title": "Inquiry", "area": "no single area: asking",
                 "band": "choosing", "does": "turns the most uncertain slot into a question"},
-    "basal_ganglia": {"title": "Choosing", "area": "basal ganglia",
+    "basal_ganglia": {"title": "Choosing", "area": "basal ganglia (striatum: the policy and its critic)",
                       "band": "choosing", "does": "the policy over its eight actions, and their value"},
     "language_production": {"title": "Speaking", "area": "Broca's area",
                             "band": "output", "does": "the donor's whole decoder, attending the workspace"},
@@ -1122,7 +1149,8 @@ def moment_inputs(cfg, device: str, batch: int, generator: Optional[torch.Genera
 
 def live_two_moments(brain, narrative, cfg, device: str, tracer: Tracer,
                      processes: "_Processes") -> Dict[str, Any]:
-    """Two moments of a life, as ``Brain.think`` runs them, with what happens between.
+    """Two moments of a life, as ``Brain.moment`` runs them (the one function every lived moment
+    goes through), with what happens between.
 
     Moment 1 is a first moment (no memory, narrative or prediction yet). After it: the
     motor cortex acts and the cerebellum's efference model predicts what that will change
@@ -1161,8 +1189,7 @@ def live_two_moments(brain, narrative, cfg, device: str, tracer: Tracer,
                          previous_prediction=previous["predicted_next"],
                          affect_gain=previous["gain"], previous=previous.get("sources"))
             senses["interoception"] = previous["interoception_next"]
-        out = brain.think(text_target=text_target, **senses, **extra)
-        observation = tracer.returns.get(("self_system", "observe"))
+        out = brain.moment(text_target=text_target, **senses, **extra)
         outputs[moment] = out
         # The policy and the outputs of the moment.
         acted = brain.motor_cortex.act(out, greedy=True)
@@ -1180,7 +1207,7 @@ def live_two_moments(brain, narrative, cfg, device: str, tracer: Tracer,
         previous = {"memory": out["memory"], "predicted_next": out["predicted_next"],
                     "drive_delta": out["drive_delta"],
                     "interoception_next": out["interoception_next"], "efference": copy,
-                    "gain": observation["gain"] if observation else None,
+                    "gain": out.get("affect_gain"),
                     "sources": out.get("sources")}
     return outputs
 

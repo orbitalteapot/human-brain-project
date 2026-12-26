@@ -33,7 +33,7 @@ attaches a local ``feature_source`` (``brain/regions/sources.py``).
 
 from __future__ import annotations
 
-from typing import Dict, Optional
+from typing import Callable, Dict, Optional
 
 import torch
 import torch.nn as nn
@@ -42,7 +42,7 @@ from .config import Config
 from .data.tokenizer import ByteTokenizer
 from . import modalities
 from .eval.perturbation import streams_of
-from .selfhood.system import SelfSystem, SelfWeights
+from .selfhood.system import PARTS, SelfSystem, SelfWeights, build_parts
 from .regions import senses as sense_tokens
 from .regions.borrowed import BorrowedAuditoryCortex, BorrowedVisualCortex, blank_tokens
 from .regions.connectome import Wiring, for_brain as connectome_for   # connectome
@@ -63,6 +63,20 @@ from .regions import (
     Thalamus,
     VisualCortex,
 )
+
+#: Keys of ``output["sources"]`` that carry the anatomy's state to the next moment (beside the
+#: connectome's sources, which never use the prefix): the choice, the control, the self.
+CARRY = "anatomy."
+
+
+def _carried(previous: Optional[Dict[str, torch.Tensor]], batch: int) -> Dict[str, torch.Tensor]:
+    """What the last moment carried for the anatomy (``CARRY``), by name, for this batch."""
+    out: Dict[str, torch.Tensor] = {}
+    for key, value in (previous or {}).items():
+        if key.startswith(CARRY) and torch.is_tensor(value) and value.shape[0] == batch:
+            out[key[len(CARRY):]] = value
+    return out
+
 
 # Regions the EMA target encoder mirrors: everything on the path to a workspace state.
 TARGET_MODULES = (
@@ -130,23 +144,25 @@ class Brain(nn.Module):
         self.basal_ganglia = BasalGanglia(cfg)
         self.hypothalamus = Hypothalamus(cfg)
 
-        # The self-system: interoception, affect, metacognition, agency. Replaces the
-        # amygdala's decorative affect head with one that is trained and that changes
-        # behaviour, and gives the workspace its own state to attend over.
-        # Its introspective head names which of the workspace's input streams was
-        # disturbed — the streams this brain has (``streams_of``), in the order the
-        # perturbations are defined.
-        self.self_system = SelfSystem(
-            model_dim=cfg.model_dim,
-            memory_dim=cfg.memory_dim,
-            action_dim=cfg.action_dim,
-            dropout=cfg.dropout,
-            prosody=hears,
-            gain=sees or hears,
+        # The self's regions (docs/brain-anatomy.md): the insula (the felt state), the
+        # amygdala (appraisal, salience), the anterior cingulate (metacognition, the sense
+        # that something is off, control), the parietal cortex (agency, the body schema), and
+        # the dopamine and noradrenaline nuclei the affect is anchored to. Made in the order
+        # and with the random draws the self-system made its parts in. The introspective head
+        # names which of the workspace's input streams was disturbed — the streams this brain
+        # has (``streams_of``), in the order the perturbations are defined.
+        from .embodiment.senses import EFFERENCE
+
+        parts = build_parts(cfg.model_dim, cfg.memory_dim, cfg.action_dim, cfg.dropout,
+                            prosody=hears, gain=sees or hears, streams=len(streams_of(cfg)),
+                            efference=len(EFFERENCE) if modalities.embodied(cfg) else 0)
+        for name in PARTS:
+            setattr(self, name, parts[name])
+        # The self-loop: the order those regions run in, not a region (it owns none of them).
+        object.__setattr__(self, "self_system", SelfSystem(
             weights=SelfWeights(introspection=getattr(cfg, "introspection_weight", 0.10),
                                 prosody=getattr(cfg, "prosody_weight", 0.05)),
-            streams=len(streams_of(cfg)),
-        )
+            parts=parts))
 
         # Forward models, binding, and asking.
         self.cerebellum = Cerebellum(cfg)
@@ -172,6 +188,22 @@ class Brain(nn.Module):
         # stream, so every region above is initialised as it was. None otherwise.
         social.build(self, cfg)
         # <<< friendship
+        # >>> anatomy: the self's cortex and the regions around it that are new, each on a
+        # generator of its own, so every region above is initialised as it was
+        # (docs/brain-anatomy.md): the temporoparietal junction (self and other; with a body,
+        # reading how someone feels), the basal forebrain (acetylcholine at the relay), the
+        # self cortex (the donor's layers) and the default mode's self-model.
+        from .regions.default_mode import DefaultMode
+        from .regions.neuromodulators import BasalForebrain
+        from .regions.self_cortex import SelfCortex
+        from .regions.temporoparietal import TemporoparietalJunction
+        from .selfhood.interoception import CHANNELS
+
+        self.temporoparietal = TemporoparietalJunction(cfg.model_dim, embodied=modalities.embodied(cfg))
+        self.basal_forebrain = BasalForebrain(Thalamus.RELAYED)
+        self.self_cortex = SelfCortex(cfg, queries=self.insula.num_tokens)
+        self.default_mode = DefaultMode(cfg.model_dim, cfg.memory_dim, len(CHANNELS))
+        # <<< anatomy
 
     # ------------------------------------------------------------------ memory
     def initial_memory(self, batch_size: int, device: torch.device) -> torch.Tensor:
@@ -179,29 +211,77 @@ class Brain(nn.Module):
         starts from."""
         return self.hippocampus.initial_memory(batch_size, device)
 
-    # ------------------------------------------------------------------- think
-    def think(
+    # ------------------------------------------------------------------ a moment
+    def _perceived(self, senses: Dict[str, object], target_regions: Optional[nn.Module]
+                   ) -> Optional[torch.Tensor]:
+        """This moment as the world model is trained to predict it (``LifespanTrainer``'s
+        target: ``continuity.perceived_target``): the senses and the scene through
+        ``target_regions`` (the EMA copy; None: this brain's own modules), the workspace over
+        perception alone. None where it cannot be had (borrowed senses, or a moment without
+        the brainstem's inputs)."""
+        from .interface.continuity import perceived_target
+
+        needed = ("text", "sensors", "telemetry", "drives", "age_fraction", "language_gate")
+        if any(senses.get(name) is None for name in needed):
+            return None
+        return perceived_target(
+            self, self.cfg, video=senses.get("video"), audio=senses.get("audio"), text=senses["text"],
+            sensors=senses["sensors"], telemetry=senses["telemetry"], drives=senses["drives"],
+            age_fraction=senses["age_fraction"], language_gate=senses["language_gate"],
+            regions=target_regions, world=senses.get("world"))
+
+    def moment(
         self,
         *,
         text_target: Optional[torch.Tensor] = None,
         narrative_state: Optional[torch.Tensor] = None,
         speak: bool = True,
         previous_prediction: Optional[torch.Tensor] = None,
+        target_regions: Optional[nn.Module] = None,
+        appraise: Optional[Callable[[Dict[str, torch.Tensor]], Dict[str, object]]] = None,
+        own_answer: bool = True,
+        observe: bool = True,
+        associate: bool = True,
+        inquire: bool = True,
         **senses,
     ) -> Dict[str, torch.Tensor]:
-        """One moment with **every region active at once**.
+        """One moment of the brain, **every region in its anatomical order** — the one
+        function every lived moment goes through: a conversation (``InteractionSession``), the
+        practice and infancy lives in a world (``brain/embodiment/life.py``), the brain map's
+        trace and the evaluators. What is measured is what lives.
 
-        ``encode`` deliberately stops at the workspace and its immediate readouts, so
-        the trainers can skip the output cortex they are not scoring. That leaves
-        several regions dormant in any single call, which is fine for training and wrong
-        for a brain that is supposed to be running as a whole.
+        The order (docs/brain-anatomy.md):
 
-        ``think`` closes the loop: perception feeds the workspace, the workspace feeds
-        memory, memory drives prediction, narrative, policy, writing, and asking — and
-        what comes back out modulates the next perception. Every region is co-active and
-        the outputs of each are available to the others.
+        1. ``encode``: the neuromodulators read the felt state; the senses, reading and a
+           body's scene; the thalamus relays them under the basal ganglia's last choice and
+           acetylcholine; the brainstem; the hippocampus recalls; the insula's feeling tokens
+           (with what the self cortex made of itself a moment ago); the workspace, under
+           noradrenaline and the anterior cingulate's control; the hippocampus's trace; the
+           self's regions and the self cortex (``_selfhood``); the basal ganglia choose from
+           memory, the cingulate, the default mode and dopamine; the hypothalamus regulates.
+        2. the cerebellum predicts the next moment, and how wrong its last prediction was
+           (``prediction_error``, with its graph: what a step by day would learn from),
+           graded against this moment as the world model is trained to predict it
+           (``perceived``: ``continuity.perceived_target``, perception alone through
+           ``target_regions``, the EMA copy, the scene included in a body; the brain's own
+           modules without one; the online workspace only where that cannot be had: borrowed
+           senses);
+        3. the association cortex binds words to objects (``associate``);
+        4. Broca's area writes (``speak`` with a ``text_target``) or judges its own attempt at
+           the words it perceived (``own_answer``): what metacognition reads;
+        5. the self-loop (``observe``): the parietal cortex's agency, the cingulate's
+           metacognition and sense that something is off, the nuclei's errors, the amygdala's
+           appraisal, the locus coeruleus's exploration, the insula's felt state for the next
+           moment. ``appraise(outputs)`` lets the caller give what the loop reads that only it
+           measures (learning progress, familiarity, its drives, a body's channels, the
+           surprise it felt): a dict of ``SelfSystem.observe``'s arguments;
+        6. the inquiry cortex asks about what it cannot resolve (``inquire``).
+
+        A flag turned off skips that step for a caller that pays for it elsewhere (a trainer
+        scoring the output cortex itself); the default is the whole brain. ``narrative`` may be
+        given as ``narrative_state`` (the name ``think`` took).
         """
-        # The self-system runs on every ``think``. Without an interoceptive state the
+        # The self-system runs on every moment. Without an interoceptive state the
         # workspace has nothing of its own to attend to and the channel is dormant —
         # which is exactly the dead pathway this whole change exists to close. A
         # neutral state is supplied when the caller has none, so the pathway is always
@@ -214,8 +294,10 @@ class Brain(nn.Module):
             senses["interoception"] = InteroceptiveState().to_tensor(
                 reference.shape[0], reference.device, reference.dtype
             )
+        if narrative_state is not None:
+            senses["narrative"] = narrative_state
 
-        outputs = self.encode(narrative=narrative_state, **senses)
+        outputs = self.encode(**senses)
         memory, latent = outputs["memory"], outputs["memory_latent"]
         workspace_tokens = outputs["workspace_tokens"]
 
@@ -226,19 +308,24 @@ class Brain(nn.Module):
         outputs["predicted_next"] = self.cerebellum.predict_next_passive(
             outputs.get("cerebellum_input", memory))                 # connectome
         if previous_prediction is not None and previous_prediction.shape == outputs["workspace"].shape:
-            outputs["surprise"] = self.cerebellum.surprise(previous_prediction, outputs["workspace"])
+            actual = self._perceived(senses, target_regions)
+            if actual is None or actual.shape != previous_prediction.shape:
+                actual = outputs["workspace"]
+            outputs["perceived"] = actual
+            outputs["prediction_error"] = self.cerebellum.surprise(previous_prediction, actual)
+            outputs["surprise"] = outputs["prediction_error"].detach()
         else:
             outputs["surprise"] = outputs["workspace"].new_zeros(outputs["workspace"].shape[0]).float()
 
         # Association: which words are attached to which objects right now.
-        if self.association is not None and "object_slots" in outputs:
+        if associate and self.association is not None and "object_slots" in outputs:
             grounding = self.association.ground_words_to_objects(
                 outputs["object_slots"], outputs["text_tokens"], outputs["text_padding"]
             )
             outputs["word_object_alignment"] = grounding["alignment"]
             outputs["binding_strength"] = grounding["binding_strength"]
 
-        # Basal ganglia: what to do about any of it.
+        # Basal ganglia: what to do about any of it (the policy over what encode chose from).
         outputs["policy"] = self.basal_ganglia.policy(outputs.get("choice_input", memory))  # connectome
 
         # Broca: what it would write, conditioned on the whole workspace rather than a
@@ -251,40 +338,58 @@ class Brain(nn.Module):
             outputs["language_logits"] = self.language_production(
                 production_state, text_target, context=workspace_tokens
             )
-        evidence = self._own_answer(outputs, production_state, workspace_tokens, senses)
+        evidence = (self._own_answer(outputs, production_state, workspace_tokens, senses)
+                    if own_answer or "language_logits" in outputs else None)
+        if evidence is not None:
+            outputs["answer_evidence"] = evidence
 
         # The self-loop: appraise the moment, feel something about it, judge how sure it
         # is, and measure how much of what just happened it brought about. The reading
         # produced here is what the *next* moment perceives.
-        observation = self.self_system.observe(
-            memory,
-            surprise=outputs["surprise"].detach().reshape(-1),
-            action=outputs["policy"]["choice"].detach(),
-            evidence=evidence,
-            age_fraction=float(senses["age_fraction"].reshape(-1)[0]),
-            workspace=outputs["workspace"],
-        )
-        outputs["self_state"] = observation["state"]
-        outputs["interoception_next"] = observation["tensor"]
-        outputs["valence"] = observation["affect"]["valence"]
-        outputs["arousal"] = observation["affect"]["arousal"]
-        outputs["salience"] = observation["salience"]
-        outputs["control"] = observation["agency"]["control"]
-        if observation["metacognition"] is not None:
-            outputs["confidence"] = observation["metacognition"]["confidence"]
+        if observe:
+            reading = dict(
+                surprise=outputs["surprise"].detach().reshape(-1),
+                action=outputs["policy"]["choice"].detach(),
+                evidence=evidence,
+                age_fraction=float(senses["age_fraction"].reshape(-1)[0]),
+                workspace=outputs["workspace"],
+            )
+            if appraise is not None:
+                reading.update(appraise(outputs) or {})
+            observation = self.self_system.observe(memory, moment=outputs, **reading)
+            outputs["observation"] = observation
+            outputs["self_state"] = observation["state"]
+            outputs["interoception_next"] = observation["tensor"]
+            outputs["valence"] = observation["affect"]["valence"]
+            outputs["arousal"] = observation["affect"]["arousal"]
+            outputs["salience"] = observation["salience"]
+            outputs["control"] = observation["agency"]["control"]
+            outputs["temperature"] = observation["temperature"]
+            if observation.get("gain") is not None:
+                outputs["affect_gain"] = observation["gain"]
+            if observation.get("dopamine") is not None:
+                # The striatal critic's error, with its graph: a step by day learns from it.
+                outputs["dopamine_rpe"] = observation["dopamine"]
+            if observation["metacognition"] is not None:
+                outputs["confidence"] = observation["metacognition"]["confidence"]
 
         # Inquiry: what it cannot resolve, and how much that is worth asking about.
-        if "object_slots" in outputs:
-            entity, slot_index = self.inquiry.most_uncertain_slot(outputs["object_slots"])
-            kind = "object"
-        else:   # made without sight: what it heard or read is what it can ask about
-            entity, slot_index, kind = outputs.get("audio", outputs["text"]), None, "word"
-        question = self.inquiry(latent, entity, kind=kind)
-        outputs["question_prompt"] = question["prompt"]
-        outputs["question_worth"] = question["worth"]
-        outputs["uncertain_slot"] = slot_index
+        if inquire:
+            if "object_slots" in outputs:
+                entity, slot_index = self.inquiry.most_uncertain_slot(outputs["object_slots"])
+                kind = "object"
+            else:   # made without sight: what it heard or read is what it can ask about
+                entity, slot_index, kind = outputs.get("audio", outputs["text"]), None, "word"
+            question = self.inquiry(latent, entity, kind=kind)
+            outputs["question_prompt"] = question["prompt"]
+            outputs["question_worth"] = question["worth"]
+            outputs["uncertain_slot"] = slot_index
 
         return outputs
+
+    def think(self, **kwargs) -> Dict[str, torch.Tensor]:
+        """One moment with every region active at once: ``moment`` (the name it had)."""
+        return self.moment(**kwargs)
 
     def _own_answer(self, outputs: Dict[str, torch.Tensor], state: torch.Tensor,
                     context: torch.Tensor, senses: Dict[str, torch.Tensor]) -> Optional[torch.Tensor]:
@@ -327,7 +432,16 @@ class Brain(nn.Module):
             "cerebellum": "predicted_next" in outputs,
             "association": "word_object_alignment" in outputs,
             "basal_ganglia": "policy" in outputs,
-            "self_system": "self_tokens" in outputs,
+            "insula": "felt" in outputs,
+            "amygdala": "fast_salience" in outputs or "valence" in outputs,
+            "anterior_cingulate": "control_state" in outputs,
+            "parietal": "self_cortex" in outputs,
+            "temporoparietal": "self_cortex" in outputs,
+            "self_cortex": "self_cortex" in outputs,
+            "default_mode": "self_prediction" in outputs,
+            "vta": "dopamine" in outputs,
+            "locus_coeruleus": "noradrenaline" in outputs,
+            "basal_forebrain": "acetylcholine" in outputs,
             "hypothalamus": "drive_delta" in outputs,
             "inquiry": "question_prompt" in outputs,
             "language_production": "language_logits" in outputs,
@@ -552,14 +666,39 @@ class Brain(nn.Module):
         scene = social.sense(self, scene, world)          # friendship: each person's bond
         # <<< embodiment
 
+        # >>> anatomy: what the last moment left (its choice, its control, what the self
+        # cortex made of itself) and the neuromodulators' levels, read from the felt state
+        # the insula carried (docs/brain-anatomy.md).
+        carried = _carried(previous, batch)
+        # The felt state, as the insula holds it: everything after reads it from there, so it
+        # reaches choosing and speaking through the insula, not around it. The thalamus relays
+        # the body's state itself (below), to the insula.
+        body_state = interoception
+        if interoception is not None:
+            interoception = self.insula.carry(interoception)
+        dopamine = self.vta.level(interoception)
+        noradrenaline = self.locus_coeruleus.level(interoception)
+        acetylcholine = self.basal_forebrain.level(interoception)
+        # <<< anatomy
+
         # The thalamus relays the interoceptive state, not a zero vector. When no
         # state is supplied the caller's `sensors` is used, which preserves the old
         # contract for checkpoints and callers that predate the self-system.
         sensor_latent = self.thalamus(
-            interoception.to(dtype) if interoception is not None else sensors
+            body_state.to(dtype) if body_state is not None else sensors
         )
         if wiring is not None:
             sensor_latent = wiring.into("thalamus", sensor_latent)   # connectome
+        # >>> anatomy: the relay under the basal ganglia's last choice (the cortico-basal
+        # ganglia-thalamo-cortical loop) and acetylcholine's precision
+        attended_seen, attended_heard, sensor_latent = self.thalamus.relay_gained(
+            attended_seen, attended_heard, sensor_latent,
+            self.thalamus.gains(carried.get("choice"),
+                                self.basal_forebrain.precision(acetylcholine, sensor_latent.dtype),
+                                sensor_latent))
+        # The relayed body state reaches the workspace through the posterior insula.
+        sensor_latent = self.insula.receive(sensor_latent)
+        # <<< anatomy
         brainstem_latent = self.brainstem(telemetry, drives, age_fraction)
 
         if memory is None:
@@ -586,10 +725,35 @@ class Brain(nn.Module):
         # channel was fed literal zeros in every code path that ever produced it, so
         # this is the first signal that pathway has carried.
         self_tokens = None
+        # >>> anatomy: the insula's feeling tokens, and what the self cortex made of itself
+        # a moment ago added to them (the default mode's projection, zero at first). Without
+        # a felt state the workspace has no self stream (the old contract) and the self's
+        # regions read a neutral one.
+        felt_state = interoception
+        if felt_state is None:
+            from .selfhood import InteroceptiveState
+
+            felt_state = InteroceptiveState().to_tensor(batch, device, dtype)
+        feeling = self.self_system.tokens(felt_state.to(dtype))
         if interoception is not None:
-            self_tokens = self.self_system.tokens(interoception.to(dtype))
+            self_tokens = feeling
+            reflected = carried.get("self")
+            if reflected is not None and reflected.shape == feeling.shape:
+                self_tokens = feeling + reflected.to(feeling.dtype)
+        # <<< anatomy
+        if self_tokens is not None:
             if wiring is not None:
                 self_tokens = wiring.into("self", self_tokens)       # connectome
+
+        # >>> anatomy: noradrenaline's gain per stream and the anterior cingulate's control of
+        # the last moment as a gain and shift per channel, on the workspace's input (both the
+        # identity at first)
+        streams = self.locus_coeruleus.stream_gains(noradrenaline, dtype)
+        bias = self.anterior_cingulate.bias_workspace(carried.get("control"))
+        modulation = dict(stream_gain=streams, stream_names=tuple(self.locus_coeruleus.streams),
+                          control_gain=None if bias is None else bias[0],
+                          control_shift=None if bias is None else bias[1])
+        # <<< anatomy
 
         # A sense the brain was made without hands the workspace no stream at all.
         workspace = self.prefrontal_cortex(
@@ -603,13 +767,29 @@ class Brain(nn.Module):
             audio_padding=None if heard is None else heard["padding_mask"],
             text_padding=text_padding,
             **embodied.extra(scene),                                    # embodiment
+            **modulation,                                               # anatomy
         )
         workspace_latent = workspace["latent"]
         new_memory = self.hippocampus(
             workspace_latent if wiring is None else wiring.into("hippocampus", workspace_latent),
             memory)
+        memory_latent = self.hippocampus.memory_to_latent(new_memory)
 
+        # >>> anatomy: the self's regions around its cortex, and the cortex
+        selfhood = self._selfhood(workspace, memory_latent, narrative, feeling, interoception,
+                                  carried, scene, world, text_padding, gate_value)
+        # <<< anatomy
         choice_input = new_memory if wiring is None else wiring.into("basal_ganglia", new_memory)
+        # >>> anatomy: the striatum's input from the cortex that projects to it — the
+        # anterior cingulate's control and the default mode's self (both zero at first) —
+        # under dopamine's gain (one at first)
+        motivation = self.hypothalamus.motivate(drives, interoception)
+        choice_input = choice_input + (selfhood["control"]["choice"] + selfhood["default_mode"]["choice"]
+                                       + motivation["choice"]).to(choice_input.dtype)
+        vigor = self.vta.invigorate(dopamine, choice_input.dtype)
+        if vigor is not None:
+            choice_input = choice_input * vigor
+        # <<< anatomy
         action_logits, value = self.basal_ganglia(choice_input)
         drive = self.hypothalamus.regulate(
             new_memory if wiring is None else wiring.into("hypothalamus", new_memory))
@@ -639,7 +819,7 @@ class Brain(nn.Module):
             # Where each stream sits in ``workspace_tokens`` (``cfg.workspace_order``).
             "workspace_spans": workspace["spans"],
             "memory": new_memory,
-            "memory_latent": self.hippocampus.memory_to_latent(new_memory),
+            "memory_latent": memory_latent,
             "action_logits": action_logits,
             "value": value,
             "drive_delta": drive["drive_delta"],
@@ -685,7 +865,81 @@ class Brain(nn.Module):
                           narrative=narrative, self_tokens=self_tokens, new_memory=new_memory,
                           choice_input=choice_input, unavailable=unavailable)
         # <<< connectome
+        # >>> anatomy: what the moment hands on, and the self's readings
+        self._finish_selfhood(output, selfhood, choice_input, action_logits,
+                              dopamine, noradrenaline, acetylcholine)
+        if getattr(self, "motor_cortex", None) is not None and motivation["motor"] is not None:
+            # The hypothalamus's pull on acting: added to the state the motor cortex acts from.
+            acting = output.get("motor_input", output["memory_latent"])
+            output["motor_input"] = acting + motivation["motor"].to(acting.dtype)
+        # <<< anatomy
         return output
+
+    # ---------------------------------------------------------------- anatomy
+    def _selfhood(self, workspace, memory_latent, narrative, feeling, interoception, carried,
+                  scene, world, text_padding, gate_value) -> Dict[str, object]:
+        """The self's regions in their order after the workspace (docs/brain-anatomy.md): the
+        anterior insula's feeling, the amygdala's fast evaluation of the percepts, the
+        temporoparietal junction's self and other, the parietal cortex's body and agency, the
+        anterior cingulate's control, then the self cortex reading all of them with the
+        workspace and memory, and the default mode's self-model and projections out."""
+        tokens, spans = workspace["tokens"], workspace["spans"]
+        batch, device = tokens.shape[0], tokens.device
+        felt = self.insula.feel(feeling)
+        fast = self.amygdala.perceive(tokens, spans)
+        other = self.temporoparietal.compare(felt, tokens, spans)
+        # The efference copy of what its body last did, as the world returns it.
+        efference = world.get("efference") if isinstance(world, dict) and scene is not None else None
+        schema = self.parietal.sense(carried.get("choice"), interoception, efference, batch, device)
+        control = self.anterior_cingulate.regulate(felt, interoception, carried.get("choice"))
+        cortex = self.self_cortex(tokens, memory_latent, narrative, {
+            "insula": felt, "amygdala": None if fast is None else fast["token"],
+            "anterior_cingulate": control["token"], "temporoparietal": other, "parietal": schema})
+        # Engaged with the world: words reached it this moment, or a world did.
+        words = (~text_padding).any(dim=1).float() if gate_value > 0.0 \
+            else torch.zeros(batch, device=device)
+        engaged = torch.ones(batch, device=device) if world is not None else words
+        choice = carried.get("choice")
+        from .regions.basal_ganglia import ACTIONS
+
+        thinking = None if choice is None else choice[:, ACTIONS.index("think")]
+        default_mode = self.default_mode(cortex, engaged, thinking)
+        return {"felt": felt, "fast": fast, "control": control, "cortex": cortex,
+                "default_mode": default_mode}
+
+    def _finish_selfhood(self, output, selfhood, choice_input, action_logits,
+                         dopamine, noradrenaline, acetylcholine) -> None:
+        """Speech's state from the default mode (zero at first), the striatum's input, the
+        self's readings, and what the next moment receives (``sources``: its choice, the
+        cingulate's control, the default mode's self tokens)."""
+        default_mode = selfhood["default_mode"]
+        production = output.get("production_state", output["memory_latent"])
+        output["production_state"] = production + default_mode["speech"].to(production.dtype)
+        output["choice_input"] = choice_input
+        output["felt"] = selfhood["felt"]
+        output["self_cortex"] = selfhood["cortex"]["readout"]
+        output["self_prediction"] = default_mode["prediction"]
+        output["default_mode_gain"] = default_mode["gain"]
+        output["control_state"] = selfhood["control"]["control"]
+        output["conflict"] = selfhood["control"]["conflict"]
+        if selfhood["fast"] is not None:
+            output["fast_salience"] = selfhood["fast"]["salience"]
+        for name, level in (("dopamine", dopamine), ("noradrenaline", noradrenaline),
+                            ("acetylcholine", acetylcholine)):
+            if level is not None:
+                output[name] = level
+        carry = {f"{CARRY}choice": action_logits.detach().float().softmax(dim=-1),
+                 f"{CARRY}control": selfhood["control"]["control"],
+                 f"{CARRY}self": default_mode["workspace"]}
+        output["sources"] = {**(output.get("sources") or {}), **carry}
+
+    def day_learning_groups(self) -> Dict[str, list]:
+        """The parameters a small step by day would train (docs/brain-anatomy.md): the
+        cerebellum's predictor of the next moment (from ``Brain.moment``'s
+        ``prediction_error``) and the striatum's critic (from its ``dopamine_rpe``). Each is
+        its own group: nothing else in them."""
+        return {"cerebellum": self.cerebellum.predictor_parameters(),
+                "critic": self.basal_ganglia.critic_parameters()}
 
     def top_down_context(
         self,

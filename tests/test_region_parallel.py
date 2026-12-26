@@ -215,7 +215,7 @@ def test_with_both_senses_split_the_gain_head_receives_no_gradient_from_them():
     split = ("visual_cortex", "auditory_cortex")
     single = Run("single", split)
     apart = Run("split", split)
-    gain = {n for n in single.grads if n.startswith("self_system.affect.gain_head")}
+    gain = {n for n in single.grads if n.startswith("amygdala.affect.gain_head")}
     assert gain and all(single.grads[n].abs().sum() > 0 for n in gain)
     assert not gain & set(apart.grads)
 

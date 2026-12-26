@@ -162,11 +162,11 @@ class Eyes:
         f = (size / 2.0) / math.tan(fov / 2.0)
         offsets = (size / 2.0 - (np.arange(size) + 0.5)) / f
         theta = np.arctan(offsets)                       # left positive
-        yaw = agent.heading + agent.gaze_yaw
+        yaw = agent.eye_yaw                              # lying: from its head toward its feet
         horizon = size / 2.0 + f * math.tan(agent.gaze_pitch)
         image = np.zeros((size, size, 3), dtype=np.float64)
         depth = np.full((size, size), np.inf)
-        ex, ey, ez = agent.x, agent.y, agent.eye_z
+        ex, ey, ez = agent.eye_point                     # lying: at its head, not its middle
         mirror_hit = self._pass(image, depth, (ex, ey, ez), yaw, 1.0, theta, f, horizon,
                                 np.zeros(size), np.ones(size, dtype=bool), skip=agent.id)
         for mirror, mask, near in mirror_hit:

@@ -270,7 +270,7 @@ def test_a_five_action_self_is_carried_forward_not_retrained(tiny):
     keep = [ACTIONS.index(a) for a in LEGACY_ACTIONS]
     for name in ("basal_ganglia.action_head.2.weight", "basal_ganglia.action_head.2.bias"):
         state[name] = torch.randn_like(state[name])[keep]
-    table = "self_system.agency.action_embedding.weight"
+    table = "parietal.agency.action_embedding.weight"
     old_table = torch.randn(len(LEGACY_ACTIONS) + 1, state[table].shape[1])
     state[table] = old_table
 

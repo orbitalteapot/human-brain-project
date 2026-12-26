@@ -264,6 +264,17 @@ class Config:
     # default (8/3 of model_dim, rounded up to 256). Set only by growth (brain/growth/ops.py),
     # which widens it without changing what the brain computes, so a grown brain rebuilds.
     workspace_ffn_hidden: int = 0
+    # The self's own cortex (``brain/regions/self_cortex.py``, docs/brain-anatomy.md): a deep
+    # stack of its own beside the workspace — the association cortex the default-mode and
+    # salience networks sit in — that reads the self-relevant streams and writes back into
+    # the workspace's self tokens, the basal ganglia's choice and speech's prefix. Its depth
+    # is sized at a human proportion of the brain's cortex: as deep as the workspace (-1,
+    # resolved when the brain is built and kept, so a workspace grown later leaves it be).
+    self_cortex_layers: int = -1
+    # Its feed-forward width (0: the block's own), set only by growth, as the workspace's.
+    self_cortex_ffn_hidden: int = 0
+    # The workspace's tokens it reads, pooled by learned queries to this many.
+    self_cortex_pool: int = 16
     frame_encoder_layers: int = 8        # per-frame visual cortex
     temporal_encoder_layers: int = 3     # visual temporal integration
     auditory_layers: int = 7             # auditory cortex (hearing)
@@ -595,27 +606,29 @@ PRESETS = {
     "6gb": {
         "config": {
             "model_dim": 768, "memory_dim": 1024, "sequence_length": 12,
-            "transformer_layers": 4, "frame_encoder_layers": 4,
+            "transformer_layers": 2, "self_cortex_layers": 2, "frame_encoder_layers": 4,
             "temporal_encoder_layers": 2, "auditory_layers": 4,
             "text_encoder_layers": 3, "language_production_layers": 4,
             "narrative_layers": 1, "episodic_capacity": 100000},
         "batch_size": 2,
-        "note": "196M · ~4.3 GB of 6 · 24 windows/step · the floor that still learns",
+        "note": "213M (its 4 cortical layers shared: 2 workspace, 2 self cortex) · ~4.7 GB of 6 · "
+                "24 windows/step · the floor that still learns",
     },
     "8gb": {
         "config": {
             "model_dim": 896, "memory_dim": 1216, "sequence_length": 12,
-            "transformer_layers": 4, "frame_encoder_layers": 4,
+            "transformer_layers": 2, "self_cortex_layers": 2, "frame_encoder_layers": 4,
             "temporal_encoder_layers": 2, "auditory_layers": 4,
             "text_encoder_layers": 3, "language_production_layers": 4,
             "narrative_layers": 1, "episodic_capacity": 100000},
         "batch_size": 3,
-        "note": "264M · ~6.7 GB of 8 · 36 windows/step",
+        "note": "298M (2 workspace layers, 2 self cortex) · ~7.3 GB of 8 · 36 windows/step",
     },
     "12gb": {
-        "config": {"model_dim": 1024, "memory_dim": 1408, "sequence_length": 16, "episodic_capacity": 250000},
+        "config": {"model_dim": 1024, "memory_dim": 1408, "sequence_length": 16, "episodic_capacity": 250000,
+                   "transformer_layers": 4, "self_cortex_layers": 3},
         "batch_size": 2,
-        "note": "548M · ~8.5 GB of 12 · 32 windows/step",
+        "note": "602M (4 workspace layers, 3 self cortex) · ~9.7 GB of 12 · 32 windows/step",
     },
     # Borrowed senses from here up (BORROWED, above): the frozen encoders run on the
     # feature hosts, the card holds only what is trained, and the depth the senses
@@ -624,28 +637,28 @@ PRESETS = {
         "config": {"model_dim": 1152, "memory_dim": 1536, "sequence_length": 16,
                    "episodic_capacity": 250000, **BORROWED, "transformer_layers": 12,
                    "temporal_encoder_layers": 2, "borrowed_hearing_layers": 3,
-                   "cerebellum_layers": 1},
+                   "cerebellum_layers": 1, "self_cortex_layers": 12},
         "batch_size": 3,
-        "note": "0.64B trainable (DINOv2-B + Whisper-turbo frozen, on feature hosts) · "
-                "<=13 GB of 16 · 48 windows/step",
+        "note": "0.83B trainable (DINOv2-B + Whisper-turbo frozen, on feature hosts; 12 workspace "
+                "layers and a self cortex as deep) · <=14.3 GB of 16 · 48 windows/step",
     },
     "24gb": {
         "config": {"model_dim": 1408, "memory_dim": 1920, "sequence_length": 16,
-                   "episodic_capacity": 400000, **BORROWED, "transformer_layers": 13,
+                   "episodic_capacity": 400000, **BORROWED, "transformer_layers": 7, "self_cortex_layers": 6,
                    "temporal_encoder_layers": 2, "borrowed_hearing_layers": 3,
                    "cerebellum_layers": 1},
         "batch_size": 4,
-        "note": "0.98B trainable (DINOv2-B + Whisper-turbo frozen, on feature hosts) · "
-                "<=20 GB of 24 · 64 windows/step",
+        "note": "1.01B trainable (DINOv2-B + Whisper-turbo frozen, on feature hosts; 7 workspace "
+                "layers, 6 self cortex) · <=20.2 GB of 24 · 64 windows/step",
     },
     "32gb": {
         "config": {"model_dim": 1664, "memory_dim": 2176, "sequence_length": 16,
-                   "episodic_capacity": 400000, **BORROWED, "transformer_layers": 14,
+                   "episodic_capacity": 400000, **BORROWED, "transformer_layers": 7, "self_cortex_layers": 7,
                    "temporal_encoder_layers": 2, "borrowed_hearing_layers": 3,
                    "cerebellum_layers": 1, "narrative_layers": 3},
         "batch_size": 5,
-        "note": "1.43B trainable (DINOv2-B + Whisper-turbo frozen, on feature hosts) · "
-                "<=28 GB of 32 · 80 windows/step · the discrete-card default",
+        "note": "1.47B trainable (DINOv2-B + Whisper-turbo frozen, on feature hosts; 7 workspace "
+                "layers, 7 self cortex) · <=28 GB of 32 · 80 windows/step · the discrete-card default",
     },
     # A big-memory, modest-bandwidth machine: Grace Blackwell desktops (DGX Spark and
     # relatives) with 128 GB of coherent LPDDR5X. Four times a 32 GB card's memory at
@@ -674,11 +687,11 @@ PRESETS = {
         "config": {"model_dim": 2560, "memory_dim": 3456, "sequence_length": 16,
                    "episodic_capacity": 1000000, **BORROWED, "transformer_layers": 24,
                    "temporal_encoder_layers": 2, "borrowed_hearing_layers": 3,
-                   "cerebellum_layers": 2, "narrative_layers": 4},
+                   "cerebellum_layers": 2, "narrative_layers": 4, "self_cortex_layers": 24},
         "batch_size": 10,
-        "note": "4.20B trainable, all of it core but ~0.5B of sense above frozen DINOv2-B "
-                "and Whisper-turbo (on feature hosts) · <=78 GB of 128 · 160 windows/step "
-                "(320s of continuous experience)",
+        "note": "5.96B trainable, all of it core but ~0.5B of sense above frozen DINOv2-B "
+                "and Whisper-turbo (on feature hosts); a 24-layer workspace and a self cortex as deep "
+                "· <=116 GB of 128 · 160 windows/step (320s of continuous experience)",
     },
     # >>> donor: the Spark with inherited language (docs/language.md). Reading, speech
     # and the workspace begin as Qwen3.5-2B's layers — a hybrid reasoning model of the
@@ -687,23 +700,25 @@ PRESETS = {
     # inherit an assistant's habit of agreeing and pleasing (friendship above obedience,
     # docs/friendship.md); the chat model is ``spark-donor-chat``. Speech takes its
     # whole 24-layer decoder and head, reading its first 4 layers, the workspace 16 of
-    # them evenly spaced; the rest of the brain is grown at that width. Counted on the
-    # meta device: 4.08B trainable with the full 248k vocabulary and the body a life
-    # gives it (scene and motor cortices, bonds, the efference model: 0.09B; 3.99B
-    # without, 3.61B with a 64k sub: cut), 3.03B of it inherited; ~69 GB of 128 at
-    # batch 10 x 16. The donor's config is read when the run starts (the width follows
-    # it) and the real figures printed.
+    # them evenly spaced, and the self cortex 16 more chosen the same way (as deep as the
+    # workspace: the share of cortex the self's networks take in a human brain,
+    # docs/brain-anatomy.md); the rest of the brain is grown at that width. Counted on the
+    # meta device: 5.06B trainable with the full 248k vocabulary and the body a life
+    # gives it, 3.94B of it inherited (4.08B and 3.03B before the self had a cortex);
+    # the life's peak ~95 GB of 128. The donor's config is read when the run starts (the
+    # width follows it) and the real figures printed.
     "spark-donor": {
         "config": {"model_dim": 2048, "memory_dim": 2816, "sequence_length": 16,
                    "episodic_capacity": 1000000, **BORROWED, "transformer_layers": 16,
                    "text_encoder_layers": 4, "temporal_encoder_layers": 2,
                    "borrowed_hearing_layers": 3, "cerebellum_layers": 2,
-                   "narrative_layers": 4, "language_init": "donor:Qwen/Qwen3.5-2B-Base"},
+                   "narrative_layers": 4, "self_cortex_layers": 16,
+                   "language_init": "donor:Qwen/Qwen3.5-2B-Base"},
         "batch_size": 10,
-        "note": "4.08B trainable with its body (3.03B inherited from Qwen3.5-2B-Base, the plain model: "
-                "speech its 24 layers, reading 4, the workspace 16; the self grown) · senses "
-                "above frozen DINOv2-B and Whisper-turbo (on feature hosts) · <=70 GB of 128 · "
-                "160 windows/step",
+        "note": "5.06B trainable with its body (3.94B inherited from Qwen3.5-2B-Base, the plain model: "
+                "speech its 24 layers, reading 4, the workspace 16, the self cortex 16; the self's "
+                "regions around it grown) · senses above frozen DINOv2-B and Whisper-turbo (on "
+                "feature hosts) · <=96 GB of 128 · 160 windows/step",
     },
     # The same with the assistant-tuned (chat) donor, kept by name: its language comes
     # with a habit of agreeing (brain/eval/autonomy.py measures it).
@@ -712,7 +727,8 @@ PRESETS = {
                    "episodic_capacity": 1000000, **BORROWED, "transformer_layers": 16,
                    "text_encoder_layers": 4, "temporal_encoder_layers": 2,
                    "borrowed_hearing_layers": 3, "cerebellum_layers": 2,
-                   "narrative_layers": 4, "language_init": "donor:Qwen/Qwen3.5-2B"},
+                   "narrative_layers": 4, "self_cortex_layers": 16,
+                   "language_init": "donor:Qwen/Qwen3.5-2B"},
         "batch_size": 10,
         "note": "as spark-donor, inheriting from the chat model Qwen3.5-2B (assistant-tuned)",
     },
@@ -724,8 +740,11 @@ PRESETS = {
     # model, so the core's width is its 2,560: speech takes its 32 layers, reading 4, the
     # workspace 16 of them evenly spaced; the rest is grown at that width, the memory at
     # 3,456 as on the grown Spark. Counted on the meta device with the donor's shape as
-    # recalled (brain.hardware.DONOR_SHAPES; the run reads its real config): 8.06B
-    # trainable with the full 248k vocabulary, twice spark-donor. The night is what binds:
+    # recalled (brain.hardware.DONOR_SHAPES; the run reads its real config). With the self
+    # cortex (docs/brain-anatomy.md) its 16 association layers are shared evenly, 8 the
+    # workspace's and 8 the self's: as deep as each other, the human proportion, and the
+    # same 16 the night could already hold (16 more would need ~15 GB the Spark does not
+    # have). 8.16B trainable with the full 248k vocabulary. The night is what binds:
     # the living brain beside the night's trainer, a relived day's activations (measured,
     # ACTIVATION_FITS) and both episodic stores; half a million episodes a store (not a
     # million) is what lets this brain fit, ~1 GB to spare beyond the headroom. Its plan needs the
@@ -734,24 +753,26 @@ PRESETS = {
     "spark-max": {
         "config": {"model_dim": 2560, "memory_dim": 3456, "sequence_length": 16,
                    "episodic_capacity": 500000, **BORROWED,
-                   "vision_encoder": "facebook/dinov2-large", "transformer_layers": 16,
+                   "vision_encoder": "facebook/dinov2-large", "transformer_layers": 8,
                    "text_encoder_layers": 4, "temporal_encoder_layers": 2,
                    "borrowed_hearing_layers": 3, "cerebellum_layers": 2,
-                   "narrative_layers": 4, "language_init": "donor:Qwen/Qwen3.5-4B-Base"},
+                   "narrative_layers": 4, "self_cortex_layers": 8,
+                   "language_init": "donor:Qwen/Qwen3.5-4B-Base"},
         "batch_size": 6,
-        "note": "8.06B trainable (inherited from Qwen3.5-4B-Base, the plain model: speech its 32 "
-                "layers, reading 4, the workspace 16; the self grown) · senses above frozen "
-                "DINOv2-L and Whisper-turbo, the teacher Qwen3.5-27B (on the 32 GB GPU PC) · "
-                "500k episodes · the life's night ~127 GB of 128 with its headroom inside "
-                "(docs/hardware.md) · 96 windows/step",
+        "note": "8.16B trainable (6.44B inherited from Qwen3.5-4B-Base, the plain model: speech its "
+                "32 layers, reading 4, and 16 shared evenly: the workspace 8, the self cortex 8) · "
+                "senses above frozen DINOv2-L and Whisper-turbo, the teacher Qwen3.5-27B (on the "
+                "32 GB GPU PC) · 500k episodes · the life's night ~126 GB of 128 with its headroom "
+                "inside (docs/hardware.md) · 96 windows/step",
     },
     "spark-max-chat": {
         "config": {"model_dim": 2560, "memory_dim": 3456, "sequence_length": 16,
                    "episodic_capacity": 500000, **BORROWED,
-                   "vision_encoder": "facebook/dinov2-large", "transformer_layers": 16,
+                   "vision_encoder": "facebook/dinov2-large", "transformer_layers": 8,
                    "text_encoder_layers": 4, "temporal_encoder_layers": 2,
                    "borrowed_hearing_layers": 3, "cerebellum_layers": 2,
-                   "narrative_layers": 4, "language_init": "donor:Qwen/Qwen3.5-4B"},
+                   "narrative_layers": 4, "self_cortex_layers": 8,
+                   "language_init": "donor:Qwen/Qwen3.5-4B"},
         "batch_size": 6,
         "note": "as spark-max, inheriting from the chat model Qwen3.5-4B (assistant-tuned)",
     },
@@ -760,7 +781,8 @@ PRESETS = {
     # (``brain/offload.py``). Reading, speech and the workspace begin as Qwen3.5-0.8B's
     # layers, so the core's width is its hidden size, 1,024: speech its 24 layers, reading
     # its first 4, the workspace 12 of them evenly spaced (half spark-donor's 16: the
-    # moment is what binds on such a machine, brain/growth/speed.py). The plain model, as
+    # moment is what binds on such a machine, brain/growth/speed.py), and the self cortex
+    # 12 more (docs/brain-anatomy.md: ~250M, a few hundredths of a second a moment). The plain model, as
     # spark-donor's; ``small-donor-chat`` is the assistant-tuned one, which
     # brain/teachers.py names. It understands language less than spark-donor (a 0.8B
     # model against a 2B one) and thinks a moment about three times faster (measured:
@@ -770,18 +792,21 @@ PRESETS = {
                    "episodic_capacity": 250000, **BORROWED, "transformer_layers": 12,
                    "text_encoder_layers": 4, "temporal_encoder_layers": 2,
                    "borrowed_hearing_layers": 3, "cerebellum_layers": 1,
-                   "narrative_layers": 2, "language_init": "donor:Qwen/Qwen3.5-0.8B-Base"},
+                   "narrative_layers": 2, "self_cortex_layers": 12,
+                   "language_init": "donor:Qwen/Qwen3.5-0.8B-Base"},
         "batch_size": 4,
-        "note": "~1.3B trainable with its body (inherited from Qwen3.5-0.8B-Base, the plain model: speech "
-                "its 24 layers, reading 4, the workspace 12; the self grown) · senses above frozen "
-                "DINOv2-B and Whisper-turbo (on a feature host) · for a CPU, or a CPU and an old card",
+        "note": "~1.58B trainable with its body (1.33B inherited from Qwen3.5-0.8B-Base, the plain model: "
+                "speech its 24 layers, reading 4, the workspace 12, the self cortex 12; the self's "
+                "regions around it grown) · senses above frozen DINOv2-B and Whisper-turbo (on a "
+                "feature host) · for a CPU, or a CPU and an old card",
     },
     "small-donor-chat": {
         "config": {"model_dim": 1024, "memory_dim": 1408, "sequence_length": 16,
                    "episodic_capacity": 250000, **BORROWED, "transformer_layers": 12,
                    "text_encoder_layers": 4, "temporal_encoder_layers": 2,
                    "borrowed_hearing_layers": 3, "cerebellum_layers": 1,
-                   "narrative_layers": 2, "language_init": "donor:Qwen/Qwen3.5-0.8B"},
+                   "narrative_layers": 2, "self_cortex_layers": 12,
+                   "language_init": "donor:Qwen/Qwen3.5-0.8B"},
         "batch_size": 4,
         "note": "as small-donor, inheriting from the chat model Qwen3.5-0.8B (assistant-tuned)",
     },
@@ -869,12 +894,24 @@ def config_from_stored(data: dict, notes: Optional[list] = None) -> Config:
     * the thalamic relay is widened to every interoceptive channel (``sensor_dim``): the
       checkpoint's relay weight is carried with zero columns for the channels it did
       not read (``checkpoint.migrate_interoception``), so it computes what it did and
-      learns to read the rest.
+      learns to read the rest;
+    * a life from before the self cortex gains one as deep as its workspace
+      (``self_cortex_layers``), at its identity start.
     """
     fields = {f.name for f in dataclasses.fields(Config)}
     data = {k: v for k, v in dict(data).items() if k in fields}
     from .selfhood.interoception import CHANNELS
 
+    if "self_cortex_layers" not in data:
+        # A life from before the self had a cortex of its own gains one as deep as its
+        # workspace, at its identity start: everything it adds starts at zero, so the life
+        # computes what it did until it learns (docs/brain-anatomy.md).
+        data["self_cortex_layers"] = int(data.get("transformer_layers", Config.transformer_layers))
+        if notes is not None:
+            notes.append(
+                f"Self cortex: a cortex of its own for the self, {data['self_cortex_layers']} layers "
+                f"(as deep as its workspace), added at its identity start: what it adds to the "
+                f"workspace, choosing and speech starts at zero and is learned.")
     width = int(data.get("sensor_dim", len(CHANNELS)))
     if width < len(CHANNELS):
         data["sensor_dim"] = len(CHANNELS)

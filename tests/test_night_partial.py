@@ -247,9 +247,13 @@ def moments(checkpoint: dict) -> dict:
 
 
 def layer_of(name: str):
-    """The workspace layer a model or optimizer name belongs to (None outside the workspace)."""
-    head = "prefrontal_cortex.workspace.layers."
-    return int(name[len(head):].split(".")[0]) if name.startswith(head) else None
+    """The workspace layer a model or optimizer name belongs to, or trains with: the self
+    cortex's layers are paired with the workspace's at their depth (``partial.paired``; as deep
+    here, one each). None outside them."""
+    for head in ("prefrontal_cortex.workspace.layers.", "self_cortex.stack.layers."):
+        if name.startswith(head):
+            return int(name[len(head):].split(".")[0])
+    return None
 
 
 def same_entry(a: dict, b: dict) -> bool:
@@ -303,6 +307,8 @@ def test_a_budget_fitting_k_of_l_trains_exactly_those_layers_and_keeps_the_other
     trainer = built(world, checkpoint, plan)
     frozen = trainer.frozen
     assert all(not p.requires_grad for i in (2, 3) for p in trainer.model.prefrontal_cortex.workspace.layers[i].parameters())
+    assert all(not p.requires_grad for i in (2, 3) for p in trainer.model.self_cortex.stack.layers[i].parameters())
+    assert all(p.requires_grad for i in (0, 1) for p in trainer.model.self_cortex.stack.layers[i].parameters())
     # Their moments stayed on disk: none in the optimizer, every one the checkpoint had held aside.
     names = {id(p): n for n, p in trainer.model.named_parameters()}
     assert all(layer_of(names.get(id(p), "")) not in (2, 3) for p in trainer.optimizer.state)

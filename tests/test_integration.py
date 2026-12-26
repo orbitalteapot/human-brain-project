@@ -490,7 +490,7 @@ def test_no_parameter_is_dead(tiny, video_file, text_dir, speech_dir, introspect
             if condition.grad is not None and float(condition.grad[:, column].abs().sum()) > 0:
                 felt = True
     assert felt, "the disturbance channel's input column took no gradient"
-    assert any(name.startswith("self_system.introspection.") for name in reached)
+    assert any(name.startswith("anterior_cingulate.introspection.") for name in reached)
 
     sizes = {name: p.numel() for name, p in model.named_parameters()}
     dead = sorted(
@@ -519,8 +519,10 @@ def test_affect_reaches_perception_memory_and_action(trainer, tiny, video_file):
         trainer.step("media", next(iterator))
 
     affect = trainer.model.self_system.affect
-    for outlet in ("gain_head", "salience_head", "temperature_head"):
-        module = getattr(affect, outlet)
+    # The temperature is the locus coeruleus's (exploration is noradrenaline's), read from
+    # the affect's felt state.
+    for outlet, module in (("gain_head", affect.gain_head), ("salience_head", affect.salience_head),
+                           ("temperature", trainer.model.locus_coeruleus.temperature)):
         assert any(
             p.grad is not None and float(p.grad.abs().sum()) > 0 for p in module.parameters()
         ), f"{outlet} is not connected to anything"

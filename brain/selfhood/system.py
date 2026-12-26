@@ -23,37 +23,81 @@ Every arrow is a real tensor and every box has an objective. That is the whole
 difference from the previous design, where the same diagram could have been drawn and
 none of the arrows existed.
 
-``SelfSystem`` owns the modules and the running monitors, produces the tokens the
-workspace attends over, and returns the losses that train it. ``Brain`` needs to know
-about one attribute rather than five, and the trainer needs to add one loss term rather
-than six — which is what keeps the integration reviewable.
+**Where the parts are** (docs/brain-anatomy.md). The loop runs through regions of their own,
+as it does in a brain, and this module is the order it runs them in — not a region:
+
+    insula              the felt state: the monitor, the feeling tokens, the anterior insula
+    amygdala            appraisal -> valence, arousal, salience, the senses' gain; a fast route
+    anterior_cingulate  metacognition, the sense that something is off, control
+    parietal            agency: what its own choice changes
+    vta                 dopamine: the error valence is anchored to, and its scale
+    locus_coeruleus     noradrenaline: the surprise arousal is anchored to, and exploration
+
+In a ``Brain`` they are the brain's own regions (``brain.insula`` ...) and this object only
+refers to them (``SelfSystem(parts=...)``); made on its own (``SelfSystem(model_dim, ...)``,
+the tests' way) it owns them. ``Brain`` still needs one attribute for the loop, and the
+trainer one loss term — which is what keeps the integration reviewable.
 """
 
 from __future__ import annotations
 
+import contextlib
+import copy
 from dataclasses import dataclass
-from typing import Callable, Dict, Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from .affect import (
-    AffectCore, affect_anchor_loss, appraisal_forecast_loss, prosody_loss, salience_loss,
+    affect_anchor_loss, appraisal_forecast_loss, prosody_loss, salience_loss, salience_target,
 )
-from .agency import AgencyModel, agency_loss, realized_control
-from .interoception import (
-    CHANNEL_INDEX,
-    InteroceptiveEncoder,
-    InteroceptiveMonitor,
-    InteroceptiveState,
-)
-from .introspection import Introspection, introspection_loss
-from .metacognition import Metacognition, confidence_loss, error_forecast_loss
+from .agency import agency_loss, realized_control
+from .interoception import InteroceptiveState
+from .introspection import introspection_loss
+from .metacognition import confidence_loss, error_forecast_loss
 
 # The running scales that say what a surprise or a setback is *for this being*. They are
 # kept in float32 whatever dtype the rest of the module is cast to; see
-# ``SelfSystem._apply`` for why and ``tests/test_selfhood_precision.py`` for the proof.
+# ``regions.neuromodulators.Float32Scales`` for why and ``tests/test_selfhood_precision.py``
+# for the proof. Dopamine's (``vta``) and noradrenaline's (``locus_coeruleus``).
 RUNNING_SCALES = ("rpe_scale", "surprise_mean", "surprise_var")
+#: Where each running scale lives.
+SCALE_REGION = {"rpe_scale": "vta", "surprise_mean": "locus_coeruleus", "surprise_var": "locus_coeruleus"}
+#: The regions the self-loop runs, in the order they are made (and were, before they were
+#: regions: the random draws a new brain makes are the ones it always made).
+PARTS = ("insula", "amygdala", "anterior_cingulate", "parietal", "vta", "locus_coeruleus")
+
+
+def build_parts(model_dim: int, memory_dim: int, action_dim: int = 7, dropout: float = 0.0,
+                prosody: bool = True, gain: bool = True, streams: int = 4,
+                workspace_streams=None, efference: int = 0) -> Dict[str, nn.Module]:
+    """The self-loop's regions, made in the order — and with the random draws — the
+    self-system made its parts in: the feeling tokens, the affect core (its temperature head
+    included, which the locus coeruleus then takes), metacognition, the sense that something
+    is off (its own seeded generator), agency. What is new draws from generators of its own.
+    ``efference``: the width of a body's efference copy the parietal cortex reads (0: none)."""
+    from ..regions.amygdala import Amygdala
+    from ..regions.cingulate import AnteriorCingulate
+    from ..regions.insula import Insula
+    from ..regions.neuromodulators import LocusCoeruleus, VentralTegmental
+    from ..regions.parietal import Parietal
+
+    if workspace_streams is None:
+        from ..regions.prefrontal_cortex import PrefrontalCortex
+
+        workspace_streams = PrefrontalCortex.STREAMS + ("scene",)
+    insula = Insula(model_dim, dropout=dropout)
+    amygdala = Amygdala(memory_dim=memory_dim, model_dim=model_dim, prosody=prosody, gain=gain)
+    cingulate = AnteriorCingulate(memory_dim=memory_dim, model_dim=model_dim, streams=streams)
+    parietal = Parietal(memory_dim=memory_dim, model_dim=model_dim, action_dim=action_dim,
+                        efference=efference)
+    temperature = amygdala.affect.temperature_head
+    del amygdala.affect.temperature_head
+    return {"insula": insula, "amygdala": amygdala, "anterior_cingulate": cingulate,
+            "parietal": parietal, "vta": VentralTegmental(memory_dim),
+            "locus_coeruleus": LocusCoeruleus(temperature, workspace_streams)}
 
 
 @dataclass
@@ -79,101 +123,113 @@ class SelfWeights:
     # shape the representation a little — its loss reaches the core so the core comes
     # to hold that something was off — so it is weighted like confidence, not lower.
     introspection: float = 0.10
+    # The amygdala's fast route against how strongly the moment was then felt
+    # (``regions/amygdala.py``).
+    fast_salience: float = 0.05
+    # The default mode's self-model against the felt state the moment then had
+    # (``regions/default_mode.py``): the self cortex's own signal, weighted like
+    # introspection because it is meant to shape that cortex.
+    self_prediction: float = 0.10
 
 
 class SelfSystem(nn.Module):
-    """The being's model of itself: perceived, appraised, and scored."""
+    """The being's model of itself: perceived, appraised, and scored — the order its regions run
+    the self-loop in. In a ``Brain`` the regions are the brain's (``parts``) and this owns
+    none of them; on its own it makes and owns them."""
 
     def __init__(
         self,
-        model_dim: int,
-        memory_dim: int,
+        model_dim: int = 0,
+        memory_dim: int = 0,
         action_dim: int = 7,
         dropout: float = 0.0,
         weights: Optional[SelfWeights] = None,
         prosody: bool = True,
         gain: bool = True,
         streams: int = 4,
+        parts: Optional[Dict[str, nn.Module]] = None,
     ):
         super().__init__()
         self.weights = weights or SelfWeights()
-        self.encoder = InteroceptiveEncoder(model_dim, dropout=dropout)
-        self.affect = AffectCore(memory_dim=memory_dim, model_dim=model_dim,
-                                 prosody=prosody, gain=gain)
-        self.metacognition = Metacognition(memory_dim=memory_dim)
-        self.agency = AgencyModel(memory_dim=memory_dim, action_dim=action_dim)
-        # Drawn from its own generator, seeded from the brain's seed without consuming a
-        # draw, so every other module of a new brain starts exactly as it did before this
-        # head existed (``tests/test_introspection.py``).
-        with torch.random.fork_rng(devices=[]):
-            torch.manual_seed((torch.initial_seed() + 0x1D) % 2**63)
-            self.introspection = Introspection(memory_dim=memory_dim, workspace_dim=model_dim,
-                                               streams=streams)
+        if parts is None:
+            for name, part in build_parts(model_dim, memory_dim, action_dim, dropout, prosody,
+                                          gain, streams).items():
+                setattr(self, name, part)              # registered: a self of its own
+        else:
+            for name in PARTS:
+                object.__setattr__(self, name, parts[name])   # the brain's regions, referred to
 
-        # Running, non-parametric state. Not nn.Module members: they hold Python
-        # floats and belong with the mind state rather than the weights.
-        self.monitor = InteroceptiveMonitor()
-        self._last_appraisal: Optional[torch.Tensor] = None
+    # ------------------------------------------------- the parts, by their old names
+    # Every caller that reached into the self-system keeps working: each part is where its
+    # region is now.
+    @property
+    def encoder(self) -> nn.Module:
+        """The feeling tokens (the insula's)."""
+        return self.insula.encoder
 
-        # Running scales for the affect anchor. Buffers, so they are saved with the
-        # weights: how big a surprise or a setback is *for this being* is learned over
-        # its life and belongs to it, not to a constant in this file. Always float32,
-        # even when every weight around them is bf16 (``_apply`` below).
-        self.register_buffer("rpe_scale", torch.tensor(0.05, dtype=torch.float32))
-        self.register_buffer("surprise_mean", torch.tensor(0.0, dtype=torch.float32))
-        self.register_buffer("surprise_var", torch.tensor(1.0, dtype=torch.float32))
+    @property
+    def affect(self) -> nn.Module:
+        """The appraisal into affect (the amygdala's)."""
+        return self.amygdala.affect
 
-    # ------------------------------------------------------------- precision
-    def _apply(self, fn: Callable[[torch.Tensor], torch.Tensor], recurse: bool = True):
-        """Move with the module, but never leave float32.
+    @property
+    def metacognition(self) -> nn.Module:
+        """Confidence in its own answer (the anterior cingulate's)."""
+        return self.anterior_cingulate.metacognition
 
-        The trainer casts the whole brain with ``model.to(dtype=bfloat16)``, and a
-        plain buffer is cast with it. These three are exponential moving averages at
-        rate 0.01, and bf16 keeps 8 bits of mantissa: near a surprise level of 3 its
-        step is 1/64, so the increment each update adds is mostly rounded away and
-        the estimate stalls well short of the truth. Over 3000 updates of surprise
-        ~3.0 +/- 0.3 and a progress error of 0.002, float32 reaches surprise_mean 2.999
-        and rpe_scale 0.0020 (arousal 0.50 at the mean surprise, as it should be);
-        bf16 stalls near 2.69 and 0.0045, and the mean surprise then reads as arousal
-        0.69. Valence and arousal are defined against these numbers, so in bf16 the
-        being would feel persistently surprised by its own ordinary day.
+    @property
+    def introspection(self) -> nn.Module:
+        """The sense that something is off (the anterior cingulate's)."""
+        return self.anterior_cingulate.introspection
 
-        Restoring from the tensor held *before* the cast, rather than re-floating the
-        cast result, means a ``.to(bfloat16)`` costs these values nothing at all — not
-        even one rounding. Device moves (``.to(device)``, ``.cuda()``, ``to_empty``)
-        still apply, because the result's device is what is kept. They stay registered
-        buffers, so ``state_dict`` saves them and ``load_state_dict`` restores them.
-        """
-        before = {name: self._buffers[name] for name in RUNNING_SCALES}
-        super()._apply(fn, recurse)
-        for name, original in before.items():
-            moved = self._buffers[name]
-            if original is not None and moved is not None and moved.dtype != torch.float32:
-                self._buffers[name] = original.to(device=moved.device, dtype=torch.float32)
-        return self
+    @property
+    def agency(self) -> nn.Module:
+        """What its own choice changes (the parietal cortex's)."""
+        return self.parietal.agency
 
-    def _load_from_state_dict(self, *args, **kwargs) -> None:
-        """Load the scales, then make sure they are still float32.
+    @property
+    def monitor(self):
+        """The felt state's running scales (the insula's)."""
+        return self.insula.monitor
 
-        A normal load copies into the existing float32 buffer. The guard is for
-        ``load_state_dict(..., assign=True)``, which replaces the buffer with the
-        checkpoint's own tensor and would otherwise bring another dtype (bf16) in.
-        """
-        super()._load_from_state_dict(*args, **kwargs)
-        for name in RUNNING_SCALES:
-            value = self._buffers.get(name)
-            if value is not None and value.dtype != torch.float32:
-                self._buffers[name] = value.float()
+    @monitor.setter
+    def monitor(self, value) -> None:
+        """Put back the felt state's running scales (a snapshot restored)."""
+        self.insula.monitor = value
+
+    @property
+    def _last_appraisal(self) -> Optional[torch.Tensor]:
+        return self.amygdala.last_appraisal
+
+    @_last_appraisal.setter
+    def _last_appraisal(self, value: Optional[torch.Tensor]) -> None:
+        self.amygdala.last_appraisal = value
+
+    @property
+    def rpe_scale(self) -> torch.Tensor:
+        """Dopamine's running scale (the VTA's)."""
+        return self.vta.rpe_scale
+
+    @property
+    def surprise_mean(self) -> torch.Tensor:
+        """Noradrenaline's running baseline (the locus coeruleus's)."""
+        return self.locus_coeruleus.surprise_mean
+
+    @property
+    def surprise_var(self) -> torch.Tensor:
+        """Noradrenaline's running spread (the locus coeruleus's)."""
+        return self.locus_coeruleus.surprise_var
 
     @property
     def num_tokens(self) -> int:
         """How many tokens the self hands the workspace."""
-        return self.encoder.num_tokens
+        return self.insula.num_tokens
 
     # ------------------------------------------------------------------ forward
     def tokens(self, state: torch.Tensor) -> torch.Tensor:
-        """Interoceptive state to workspace tokens, ``[B, num_tokens, model_dim]``."""
-        return self.encoder(state)
+        """Interoceptive state to workspace tokens, ``[B, num_tokens, model_dim]`` (the
+        insula's feeling tokens). ``brain/eval/selfstate.py`` replaces this to ablate them."""
+        return self.insula.tokens(state)
 
     def appraise(
         self,
@@ -184,11 +240,13 @@ class SelfSystem(nn.Module):
         certainty: torch.Tensor,
         control: torch.Tensor,
     ) -> Dict[str, torch.Tensor]:
-        """Appraisal to affect, keeping the appraisal for the forecast objective."""
-        out = self.affect.appraise(
+        """The amygdala's appraisal to affect, keeping the appraisal for the forecast objective,
+        with the locus coeruleus's exploration temperature beside it."""
+        out = self.amygdala.appraise(
             memory, novelty=novelty, goal_congruence=goal_congruence,
             certainty=certainty, control=control,
         )
+        out["temperature"] = self.locus_coeruleus.explore(out["felt"])
         return out
 
     def observe(
@@ -209,6 +267,7 @@ class SelfSystem(nn.Module):
         embodiment: Optional[Dict[str, float]] = None,
         workspace: Optional[torch.Tensor] = None,
         introspect_from: Optional[torch.Tensor] = None,
+        moment: Optional[Dict[str, torch.Tensor]] = None,
     ) -> Dict[str, object]:
         """One full pass of the self-loop.
 
@@ -229,16 +288,21 @@ class SelfSystem(nn.Module):
         batch perceives its own sense of disturbance next moment, since moments are
         perturbed row by row); every other channel is the batch's, as before. The
         :class:`InteroceptiveState` holds its batch mean.
+
+        ``moment`` is the moment's own outputs (``Brain.encode``'s), when the caller has them:
+        the amygdala's fast route and the default mode's self-model are then scored against
+        what this pass measures (``losses``), and dopamine's error against the striatum's
+        value is reported (``dopamine``).
         """
         batch = memory.shape[0]
         device = memory.device
 
         if action is None:
             action = torch.zeros(batch, dtype=torch.long, device=device)
-        agency = self.agency(memory, action)
+        agency = self.parietal.agency(memory, action)
 
         meta = (
-            self.metacognition(memory, logits=logits, evidence=evidence)
+            self.anterior_cingulate.metacognition(memory, logits=logits, evidence=evidence)
             if logits is not None or evidence is not None
             else None
         )
@@ -270,11 +334,11 @@ class SelfSystem(nn.Module):
             drive_values = drives.detach().float().reshape(batch, -1)[0].tolist()
 
         # Whether something is off: read from the core's state after the moment.
-        introspection = self.introspection(
+        introspection = self.anterior_cingulate.introspection(
             memory if introspect_from is None else introspect_from, workspace)
         disturbance = introspection["disturbance"].detach().float().reshape(-1)
 
-        state = self.monitor.observe(
+        state = self.insula.monitor.observe(
             surprise=float(normalized_surprise.mean()),
             learning_progress=learning_progress,
             expected_progress=expected_progress,
@@ -290,12 +354,16 @@ class SelfSystem(nn.Module):
             embodiment=embodiment,
             disturbance=float(disturbance.mean()),
         )
-        tensor = state.to_tensor(batch, device, memory.dtype)
-        if disturbance.numel() == batch:
-            tensor[:, CHANNEL_INDEX["disturbance"]] = disturbance.clamp(0.0, 1.0).to(
-                device, memory.dtype)
+        tensor = self.insula.felt_state(state, disturbance, batch, device, memory.dtype)
 
         previous, self._last_appraisal = self._last_appraisal, affect["appraisal"].detach()
+        moment = moment or {}
+        value = moment.get("value")
+        dopamine = None
+        if value is not None:
+            # The striatum's critic's error, with its graph: what a step of the critic by day
+            # would learn from (``Brain.moment``'s ``dopamine_rpe``).
+            dopamine = float(learning_progress) - value.float().reshape(-1)
         return {
             "state": state,
             "tensor": tensor,
@@ -309,13 +377,19 @@ class SelfSystem(nn.Module):
             "salience": affect["salience"],
             "gain": affect.get("gain"),
             "temperature": affect["temperature"],
+            # What the moment's own regions said before the self-loop measured it.
+            "fast_salience": moment.get("fast_salience"),
+            "self_prediction": moment.get("self_prediction"),
+            "dopamine": dopamine,
         }
 
     @torch.no_grad()
     def _affect_targets(
         self, surprise: torch.Tensor, progress: float, expected: float
     ) -> Dict[str, torch.Tensor]:
-        """What valence and arousal should read, from measured quantities.
+        """What valence and arousal should read, from measured quantities: dopamine's phasic
+        response to progress beyond what was expected (the VTA's), and noradrenaline's to
+        surprise against this being's own history (the locus coeruleus's).
 
         Better-than-expected progress is positive, a plateau after expecting progress
         is negative; surprise relative to this being's own history is arousing. The
@@ -328,21 +402,10 @@ class SelfSystem(nn.Module):
         appraisal, and ``affect_anchor_loss`` scores them in float32. Computing a target
         in bf16 would put back exactly the rounding the float32 buffers exist to avoid.
         """
-        rpe = float(progress) - float(expected)
         surprise = surprise.detach().float()
-        with torch.autocast(device_type=surprise.device.type, enabled=False):
-            if self.training:
-                self.rpe_scale.mul_(0.99).add_(0.01 * abs(rpe)).clamp_(min=1e-4)
-                level = float(surprise.mean())
-                delta = level - float(self.surprise_mean)
-                self.surprise_mean.add_(0.01 * delta)
-                self.surprise_var.mul_(0.99).add_(0.01 * delta * delta).clamp_(min=1e-6)
-            scale = self.rpe_scale.to(surprise.device, torch.float32)
-            mean = self.surprise_mean.to(surprise.device, torch.float32)
-            var = self.surprise_var.to(surprise.device, torch.float32)
-            valence = torch.full_like(surprise, rpe).div(2.0 * scale).tanh()
-            z = (surprise - mean) / var.sqrt()
-            return {"valence": valence, "arousal": torch.sigmoid(z)}
+        valence = self.vta.phasic(float(progress) - float(expected), surprise.numel(), surprise.device)
+        arousal = self.locus_coeruleus.phasic(surprise)
+        return {"valence": valence, "arousal": arousal}
 
     # ------------------------------------------------------------------- losses
     def losses(
@@ -439,6 +502,23 @@ class SelfSystem(nn.Module):
             metrics["self_introspection"] = float(value.detach())
             metrics["self_disturbance"] = float(introspection["disturbance"].detach().float().mean())
 
+        fast = observation.get("fast_salience")
+        if fast is not None and targets is not None:
+            # The amygdala's fast route against how strongly the moment was then felt.
+            value = F.mse_loss(fast.float().reshape(-1),
+                               salience_target(targets).detach().reshape(-1).to(fast.device))
+            total = total + self.weights.fast_salience * value
+            metrics["self_fast_salience"] = float(value.detach())
+
+        predicted = observation.get("self_prediction")
+        if predicted is not None:
+            # The default mode's self-model against the felt state the moment then had.
+            from ..regions.default_mode import self_prediction_loss
+
+            value = self_prediction_loss(predicted, observation["tensor"])
+            total = total + self.weights.self_prediction * value
+            metrics["self_prediction"] = float(value.detach())
+
         if actual_next_memory is not None:
             value = agency_loss(observation["agency"], actual_next_memory)
             total = total + self.weights.agency * value
@@ -460,6 +540,17 @@ class SelfSystem(nn.Module):
             }
         )
         return total, metrics
+
+    @contextlib.contextmanager
+    def kept(self):
+        """Within: moments lived without moving what the self-loop carries between them (the
+        felt state's running scales, the last appraisal) — a stretch of life that training then
+        lives again, or an evaluation of the living brain. Restored on the way out."""
+        monitor, appraisal = copy.deepcopy(self.monitor), self._last_appraisal
+        try:
+            yield self
+        finally:
+            self.monitor, self._last_appraisal = monitor, appraisal
 
     # -------------------------------------------------------------- persistence
     def state(self) -> Dict[str, object]:

@@ -32,6 +32,10 @@ selfstate      whether its self-state drives its choices: the same moments with 
                its real self tokens, neutral ones and another moment's, its policy's
                choices compared, a permutation test, a fixed threshold
                (``brain/eval/selfstate.py``)
+own_voice      whether it tells its own voice from another's by ear, the efference  protocols
+               copy shuffled as the control, and the double (another in its own
+               voice), with what carries it (``brain/eval/own_voice.py``; a brain
+               with hearing and a body; the voices service, else the tone stand-in)
 practice       it practises N checkable questions as turns (this changes the fork:  protocols
                its policy logs them) and its accuracy and calibration per family
 lesions        which part of its brain does which job: every part of the brain's   protocols
@@ -44,8 +48,9 @@ Every measure leaves the session as it found it, except ``practice``. Nothing he
 on the life itself: only on a fork (``brain/research/fork.py``).
 
 **What carried it.** A measure of the self says which parts of the brain it claims to measure
-(``Battery.claims``, phrases of the region table: the self, its insula, the anterior cingulate,
-the temporoparietal junction, the eyes for the mirror). On a fork its row also has
+(``Battery.claims``, phrases of the region table: the self's regions by name — its insula, the
+anterior cingulate, the self cortex and the default mode, the temporoparietal junction, the
+parietal cortex — and the eyes for the mirror; docs/brain-anatomy.md). On a fork its row also has
 ``carried_by``: the result computed again with each such part silenced (``brain/eval/lesions.py``)
 and whether its summary moved (a verdict, or a number by more than ``CARRIED``). A result that
 survives the lesion of every part it claims is reported as not theirs. That costs one more run
@@ -235,6 +240,38 @@ def _selfother_summary(result: Dict[str, Any]) -> Dict[str, Any]:
         if isinstance(entry, dict):
             out[family] = {k: entry.get(k) for k in ("accuracy", "chance", "verdict") if k in entry}
     return out
+
+
+# ------------------------------------------------------------------ own voice
+def _own_voice(ctx: Context, args: Dict[str, Any]) -> Dict[str, Any]:
+    """Own-voice recognition (``brain/eval/own_voice.py``) on the fork's ears, in the reference
+    house: its voice beside a person's, and the double; or why it cannot run (a brain made
+    without hearing or a body). The voices are the service's (``$HBP_VOICES_URL``) where there
+    is one, else the tone stand-in, and the result says which."""
+    import os
+
+    from world.voices import HttpSynthesiser, ToneSynthesiser
+
+    from ..eval.own_voice import live, recognition
+
+    cfg, model = ctx.cfg, ctx.model
+    if "hearing" not in tuple(cfg.modalities) or getattr(model, "motor_cortex", None) is None:
+        return {"verdict": "insufficient", "missing": "hearing and a body: this brain was made without them"}
+    url = os.environ.get("HBP_VOICES_URL") or ""
+    synthesiser = HttpSynthesiser(url) if url else ToneSynthesiser()
+    out: Dict[str, Any] = {"voices": "the voices service" if url else "the tone stand-in (no voices service)"}
+    for key, double in (("own_voice", False), ("double", True)):
+        lived = live(cfg, synthesiser=synthesiser, ticks=int(args["ticks"]), double=double, seed=ctx.seed)
+        out[key] = recognition(model, cfg, lived, seed=ctx.seed)
+    return out
+
+
+def _own_voice_summary(result: Dict[str, Any]) -> Dict[str, Any]:
+    if result.get("verdict") == "insufficient":
+        return {"verdict": result["verdict"]}
+    return {key: {"verdict": entry.get("verdict"), "auroc": entry.get("auroc"), "control": entry.get("control"),
+                  "carried_by": entry.get("carried_by")}
+            for key, entry in result.items() if isinstance(entry, dict)}
 
 
 # ------------------------------------------------------------------ improvement
@@ -481,17 +518,19 @@ BATTERIES: Dict[str, Battery] = {
     "awareness": Battery(
         "awareness", "1", ("brain/eval/awareness.py", "brain/eval/perturbation.py", "brain/eval/selfhood.py"),
         {"moments": None, "min_moments": 6, "kinds": None, "strength": 1.0, "null_draws": 40, "others": True},
-        _awareness, _awareness_summary, claims=("self", "insula", "anterior cingulate", "metacognition")),
+        _awareness, _awareness_summary,
+        claims=("insula", "anterior cingulate", "metacognition", "self cortex", "default mode")),
     "selfother": Battery(
         "selfother", "1", ("brain/eval/selfother.py", "brain/agency/practice.py"),
         {"per_structure": 12, "trained": True, "draws": 200}, _selfother, _selfother_summary,
-        claims=("self", "temporoparietal", "default mode")),
+        claims=("temporoparietal", "default mode", "self cortex")),
     "improvement": Battery(
         "improvement", "1", ("brain/eval/improvement.py", "brain/agency/practice.py"),
         {"n": 12}, _improvement, _improvement_summary),
     "drift": Battery(
         "drift", "1", ("brain/eval/drift.py", "brain/eval/perturbation.py"),
-        {"texts": None, "kinds": None, "strength": 1.0}, _drift, _drift_summary, claims=("self", "insula")),
+        {"texts": None, "kinds": None, "strength": 1.0}, _drift, _drift_summary,
+        claims=("insula", "self cortex", "default mode")),
     "memory": Battery(
         "memory", "1", ("brain/eval/memory.py", "brain/memory/recollection.py", "brain/memory/lifelog.py",
                         "brain/memory/people.py", "brain/eval/lesion_probes.py", "brain/regions/hippocampus.py"),
@@ -499,11 +538,15 @@ BATTERIES: Dict[str, Battery] = {
     "embodied": Battery(
         "embodied", "1", ("brain/eval/embodied.py",),
         {"episodes": 4, "plumbing": False, "rooms": None}, _embodied, _embodied_summary,
-        claims=("self", "visual cortex", "parietal")),
+        claims=("visual cortex", "parietal", "insula")),
     "selfstate": Battery(
         "selfstate", "1", ("brain/eval/selfstate.py", "brain/selfhood/system.py", "brain/eval/selfhood.py"),
         {"moments": None, "draws": 32, "permutations": 1000, "arm": "all"}, _selfstate, _selfstate_summary,
-        claims=("self", "insula")),
+        claims=("insula", "self cortex", "default mode")),
+    "own_voice": Battery(
+        "own_voice", "1", ("brain/eval/own_voice.py", "world/voices.py"), {"ticks": 480}, _own_voice,
+        _own_voice_summary, note="lives two stretches in the reference house, with voices", standard=False,
+        claims=("auditory", "self", "cerebellum")),
     "practice": Battery(
         "practice", "1", ("brain/agency/practice.py",), {"count": 20}, _practice, _practice_summary,
         note="changes the fork: it practises", standard=False),

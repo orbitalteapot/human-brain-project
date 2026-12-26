@@ -347,7 +347,7 @@ def test_a_new_layer_starts_as_the_old_one_did_plus_zero_columns():
 
 def test_a_checkpoint_from_before_the_body_channels_loads_and_perceives_as_before(
         tiny, monkeypatch):
-    key = "self_system.encoder.projections.condition.0.weight"
+    key = "insula.encoder.projections.condition.0.weight"
     with monkeypatch.context() as patch:          # the encoder as it was
         patch.setattr(InteroceptiveEncoder, "GROUPS",
                       {**InteroceptiveEncoder.GROUPS,

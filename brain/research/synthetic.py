@@ -75,7 +75,7 @@ def _state(rng: np.random.Generator, t: float, events: Dict[str, float], people:
         "policy": dict(zip(("none", "wave", "point", "move", "grab"), (round(float(p), 4) for p in policy))),
         "regions": {"visual_cortex": round(float(rng.uniform(0.3, 0.9)), 3),
                     "auditory_cortex": round(float(rng.uniform(0.2, 0.8)), 3),
-                    "self_system": round(float(rng.uniform(0.2, 0.6)), 3)},
+                    "insula": round(float(rng.uniform(0.2, 0.6)), 3)},
         "asleep": False, "place": place, "posture": "standing", "holding": holding,
     }
 

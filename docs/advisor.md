@@ -89,14 +89,15 @@ or two) while the night trains: `./hbp fit` counts the weights and its working m
 day and by night alike, and the life's growth budget subtracts them (`HBP_NEIGHBOURS_GB`).
 
 **The whole PC in 128 GB**, as `./hbp fit` counts it for `small-donor` with the senses on the
-laptop: by day **65.6 GB** (the brain and a fork for its daily battery, a moment's working memory,
+laptop: by day **67.6 GB** (the brain and a fork for its daily battery, a moment's working memory,
 the containers, the world's process, the speech recogniser and the household's models in fp32 on
-the CPU, and the advisor whole); by night **90.7 GB**, the whole brain training with the advisor
-whole beside it. Without the laptop (the senses on the CPU too): 73.0 GB by day, 98.0 GB by night.
-**The cost, for a larger brain:** `spark-donor`'s nights on this PC already train only part of its
-workspace in turn (3 of its 16 layers a night without the advisor); with the advisor whole beside
-them (22.4 GB, by night too) they rest. `small-donor`, the brain recommended here, trains whole
-either way.
+the CPU, and the advisor whole); by night **95.7 GB**, the whole brain training with the advisor
+whole beside it. Without the laptop (the senses on the CPU too): 75.0 GB by day, 103.0 GB by night.
+(With the brain's self cortex, [brain-anatomy.md](brain-anatomy.md): 2.0 GB more by day, 5.0 GB by
+night.) **The cost, for a larger brain:** `spark-donor`'s nights on this PC already train only part
+of its workspace in turn (3 of its 16 layers a night without the advisor, fewer with its self
+cortex); with the advisor whole beside them (22.4 GB, by night too) they rest. `small-donor`, the
+brain recommended here, trains whole either way.
 
 **Speed** (`brain/growth/speed.py`, `advisor_speed`). Writing an answer a token at a time, a CPU
 reads every active weight once a token: 2.95B × 4.88 bits = 1.8 GB. Two bounds, the slower wins:

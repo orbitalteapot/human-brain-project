@@ -163,7 +163,7 @@ def remap_interoception(state: Dict[str, torch.Tensor], old: bodies.BodyDescript
                 state["thalamus.relay.0.weight"] = relay
                 copied.append("thalamus")
         for group, members in groups.items():
-            key = f"self_system.encoder.projections.{group}.0.weight"
+            key = f"insula.encoder.projections.{group}.0.weight"
             weight = state.get(key)
             members = list(members)
             if weight is None or channel not in members or meaning_of not in members:

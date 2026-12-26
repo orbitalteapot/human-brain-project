@@ -9,6 +9,14 @@
     "eyes": "blue"
   },
 
+  "voice": {
+    "about": "How the being sounds when it speaks aloud, in both worlds: one of world/voices.py's official Piper voices, used by no one of the household (docs/voices.md). A young adult's: VCTK's readers were 18 to 38, and p226 is a young man's voice, apart in pitch from the household's women's voices and from the older man's voice anyone else speaks with. Its own ears hear it as they hear any voice: nothing marks it as its own.",
+    "model": "en_GB-vctk-medium",
+    "speaker": "p226",
+    "pitch": 1.0,
+    "pace": 1.0
+  },
+
   "colors": {
     "about": "What each word looks like: red, green and blue, each 0 to 1. To give the being another look, choose other words above, or add a word here and choose it. Everyone is drawn from these: the people of the house by the words their 'look' in world/household.json chooses, anyone else by their name (so a word added here changes how visitors are drawn).",
     "skin": {

@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1120" viewBox="0 0 1280 1120" role="img" aria-labelledby="t d"><title id="t">The brain's map, 1 of 4: perception, into the workspace</title><desc id="d">Read from the code by scripts/brain_map.py: the world and the frozen senses (on a GPU PC), the senses' trainable cortex, the thalamus, and every stream entering the workspace as its token sequence, each arrow labelled with the shape it carries for one moment of one being.</desc><style>text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;}</style>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1128" viewBox="0 0 1280 1128" role="img" aria-labelledby="t d"><title id="t">The brain's map, 1 of 4: perception, into the workspace</title><desc id="d">Read from the code by scripts/brain_map.py: the world and the frozen senses (on a GPU PC), the senses' trainable cortex, the thalamus, and every stream entering the workspace as its token sequence, each arrow labelled with the shape it carries for one moment of one being.</desc><style>text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;}</style>
 <defs><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="7" stroke="#e76624" stroke-width="1.4" stroke-opacity="0.35"/></pattern><marker id="m7d8590" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7d8590"/></marker><marker id="m338ced" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#338ced"/></marker><marker id="me24d8b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e24d8b"/></marker><marker id="me76624" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e76624"/></marker></defs>
-<rect x="0.5" y="0.5" width="1279" height="1119" rx="14" fill="#151b23" stroke="#3d444d" stroke-width="1"/>
+<rect x="0.5" y="0.5" width="1279" height="1127" rx="14" fill="#151b23" stroke="#3d444d" stroke-width="1"/>
 <text x="28.0" y="42.0" font-size="22" font-weight="700" fill="#f0f6fc" text-anchor="start">Perception: from the world into the workspace</text>
-<text x="28.0" y="66.0" font-size="13.5" fill="#9198a1" text-anchor="start">spark-donor · the brain, on the Spark: 4.08B (3.03B inherited, 1.05B grown) · frozen on a GPU PC: 822.7M</text>
+<text x="28.0" y="66.0" font-size="13.5" fill="#9198a1" text-anchor="start">spark-donor · the brain, on the Spark: 5.06B (3.94B inherited, 1.12B grown) · frozen on a GPU PC: 822.7M</text>
 <text x="28.0" y="85.0" font-size="13.5" fill="#9198a1" text-anchor="start">Read from the code (scripts/brain_map.py). A shape is one moment of one being. Picture 1 of 4.</text>
 <rect x="806.0" y="20.0" width="14.0" height="12.0" rx="3" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.55"/>
 <text x="826.0" y="30.0" font-size="12" fill="#9198a1" text-anchor="start">grown (trained here)</text>
@@ -26,7 +26,8 @@
 <g><path d="M1044.0,44.0 L1074.0,44.0" fill="none" stroke="#338ced" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#m338ced)"/></g>
 <g><path d="M1044.0,62.0 L1074.0,62.0" fill="none" stroke="#e24d8b" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#me24d8b)"/></g>
 <g><path d="M1044.0,80.0 L1074.0,80.0" fill="none" stroke="#e76624" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="2 4" marker-end="url(#me76624)"/></g>
-<g data-pairs="hippocampus->thalamus narrative->thalamus self_system->thalamus"><path d="M440.0,693.0 L430.0,693.0" fill="none" stroke="#e24d8b" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#me24d8b)"/></g>
+<g data-pairs="amygdala->thalamus hippocampus->thalamus narrative->thalamus"><path d="M440.0,693.0 L430.0,693.0" fill="none" stroke="#e24d8b" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#me24d8b)"/></g>
+<g data-pairs="basal_forebrain->thalamus basal_ganglia->thalamus"><path d="M644.0,689.0 L634.0,689.0 L634.0,709.0 L430.0,709.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
 <g data-pairs="camera->dinov2"><path d="M70.2,204.5 L70.2,266.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
 <g data-pairs="dinov2->visual_cortex"><path d="M70.2,351.5 L70.2,417.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
 <g data-pairs="microphone->whisper"><path d="M295.2,188.0 L295.2,266.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
@@ -38,7 +39,7 @@
 <g data-pairs="lexicon->scene_cortex scene_cortex->lexicon"><path d="M1126.0,368.5 L1126.0,396.5 L490.0,396.5 L490.0,417.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)" marker-start="url(#m7d8590)"/></g>
 <g data-pairs="world->scene_cortex"><path d="M570.0,204.5 L570.0,417.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
 <g data-pairs="world->social"><path d="M733.0,204.5 L733.0,417.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g data-pairs="world->brainstem world->self_system world->thalamus"><path d="M774.0,162.0 L788.0,162.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g data-pairs="world->anterior_cingulate world->basal_forebrain world->brainstem world->insula world->locus_coeruleus world->parietal world->thalamus world->vta"><path d="M774.0,162.0 L788.0,162.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
 <g data-pairs="body_state->thalamus"><path d="M808.9,221.0 L808.9,266.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
 <g data-pairs="body_state->brainstem"><path d="M974.4,221.0 L974.4,417.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
 <g data-pairs="thalamus->prefrontal_cortex visual_cortex->prefrontal_cortex visual_cortex->thalamus"><path d="M129.0,569.5 L129.0,658.0" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
@@ -52,7 +53,8 @@
 <g data-pairs="brainstem->prefrontal_cortex"><path d="M899.7,503.5 L899.7,801.5 L622.7,801.5 L622.7,863.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
 <g><path d="M60.0,899.5 L60.0,933.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
 <g data-pairs="hippocampus->prefrontal_cortex narrative->prefrontal_cortex"><path d="M1050.8,956.5 L1050.8,930.5 L1069.2,930.5 L1069.2,899.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
-<g data-pairs="self_system->prefrontal_cortex"><path d="M1161.8,956.5 L1161.8,899.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g data-pairs="default_mode->prefrontal_cortex insula->prefrontal_cortex"><path d="M1161.8,956.5 L1161.8,899.5" fill="none" stroke="#7d8590" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#m7d8590)"/></g>
+<g data-pairs="anterior_cingulate->prefrontal_cortex locus_coeruleus->prefrontal_cortex"><path d="M324.0,933.5 L324.0,904.5" fill="none" stroke="#e24d8b" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="7 5"/></g>
 <g data-node="camera">
 <rect x="24.0" y="136.0" width="210.0" height="68.5" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
 <text x="35.0" y="160.5" font-size="14" font-weight="700" fill="#f0f6fc" text-anchor="start">Its eyes</text>
@@ -175,7 +177,7 @@
 <text x="677.0" y="476.0" font-size="12" fill="#9198a1" text-anchor="start">each person's</text>
 <text x="677.0" y="492.5" font-size="12" fill="#9198a1" text-anchor="start">bond, added</text>
 <text x="677.0" y="509.0" font-size="12" fill="#9198a1" text-anchor="start">to their token</text>
-<text x="677.0" y="525.5" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">4.2M · grown</text>
+<text x="677.0" y="525.5" font-size="12" font-weight="700" fill="#f0f6fc" text-anchor="start">12.3k · grown</text>
 </g>
 <g data-node="brainstem">
 <rect x="825.0" y="418.5" width="166.0" height="85.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
@@ -198,6 +200,22 @@
 <text x="451.0" y="698.5" font-size="11.5" fill="#9198a1" text-anchor="start">memory + narrative + affect</text>
 <text x="451.0" y="714.5" font-size="11.5" fill="#9198a1" text-anchor="start">gain: one 2048 vector</text>
 <text x="451.0" y="730.5" font-size="11.5" fill="#9198a1" text-anchor="start">(picture 2)</text>
+</g>
+<g data-node="thalamus_loop">
+<rect x="644.0" y="659.0" width="300.0" height="98.5" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<text x="655.0" y="682.5" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">The relay's gain, next moment</text>
+<g data-pairs="basal_forebrain->thalamus basal_ganglia->thalamus">
+<text x="655.0" y="698.5" font-size="11.5" fill="#9198a1" text-anchor="start">× (1 + tanh) of the basal ganglia's last choice</text>
+</g>
+<g data-pairs="basal_forebrain->thalamus basal_ganglia->thalamus">
+<text x="655.0" y="714.5" font-size="11.5" fill="#9198a1" text-anchor="start">(their loop through the thalamus), ×</text>
+</g>
+<g data-pairs="basal_forebrain->thalamus basal_ganglia->thalamus">
+<text x="655.0" y="730.5" font-size="11.5" fill="#9198a1" text-anchor="start">acetylcholine's precision: on the slots, the</text>
+</g>
+<g data-pairs="basal_forebrain->thalamus basal_ganglia->thalamus">
+<text x="655.0" y="746.5" font-size="11.5" fill="#9198a1" text-anchor="start">frames, the relayed state</text>
+</g>
 </g>
 <rect x="40.0" y="864.5" width="128.7" height="34.0" rx="4" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.484"/>
 <text x="104.4" y="886.0" font-size="12" fill="#f0f6fc" text-anchor="middle">12 object slots</text>
@@ -239,13 +257,17 @@
 <text x="941.8" y="1012.0" font-size="11.5" fill="#9198a1" text-anchor="start">life memory, 1</text>
 <text x="941.8" y="1028.0" font-size="11.5" fill="#9198a1" text-anchor="start">narrative (picture 2)</text>
 </g>
-<g data-node="self_system_below">
-<rect x="1086.8" y="956.5" width="150.0" height="82.5" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
-<rect x="1086.8" y="956.5" width="150.0" height="82.5" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
-<text x="1097.8" y="980.0" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Self</text>
-<text x="1097.8" y="996.0" font-size="11.5" fill="#9198a1" text-anchor="start">certainty, novelty,</text>
-<text x="1097.8" y="1012.0" font-size="11.5" fill="#9198a1" text-anchor="start">progress, affect,</text>
-<text x="1097.8" y="1028.0" font-size="11.5" fill="#9198a1" text-anchor="start">condition (picture 2)</text>
+<g data-node="insula_below">
+<rect x="1086.8" y="956.5" width="150.0" height="148.0" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="1086.8" y="956.5" width="150.0" height="148.0" rx="9" fill="#00a888" stroke="#00a888" stroke-width="1.2" fill-opacity="0.22"/>
+<text x="1097.8" y="980.0" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Insula + default</text>
+<text x="1097.8" y="997.5" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">mode</text>
+<text x="1097.8" y="1013.5" font-size="11.5" fill="#9198a1" text-anchor="start">feeling tokens:</text>
+<text x="1097.8" y="1029.5" font-size="11.5" fill="#9198a1" text-anchor="start">certainty, novelty,</text>
+<text x="1097.8" y="1045.5" font-size="11.5" fill="#9198a1" text-anchor="start">progress, affect,</text>
+<text x="1097.8" y="1061.5" font-size="11.5" fill="#9198a1" text-anchor="start">condition; plus what</text>
+<text x="1097.8" y="1077.5" font-size="11.5" fill="#9198a1" text-anchor="start">the self cortex made</text>
+<text x="1097.8" y="1093.5" font-size="11.5" fill="#9198a1" text-anchor="start">of itself (picture 2)</text>
 </g>
 <g data-node="first_moment">
 <rect x="638.0" y="956.5" width="156.0" height="98.5" rx="9" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
@@ -292,6 +314,8 @@
 <text x="808.3" y="533.5" font-size="11.5" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">1 × 2048</text>
 <text x="905.7" y="518.5" font-size="11.5" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">1 × 2048</text>
 <text x="66.0" y="916.5" font-size="11.5" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">98 × 2048 a moment, in this order → the stack</text>
+<text x="330.0" y="930.5" font-size="11.5" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">× noradrenaline per stream, × (1 + g) + s from</text>
+<text x="330.0" y="944.5" font-size="11.5" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">the cingulate's control (picture 2)</text>
 <text x="1063.2" y="918.5" font-size="11.5" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="end">12 × 2048</text>
 <text x="1167.8" y="918.5" font-size="11.5" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">5 × 2048</text>
 </svg>

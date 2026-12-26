@@ -211,7 +211,7 @@ def test_a_grown_checkpoint_keeps_its_core_when_the_senses_are_borrowed(video_fi
         if key in state and state[key].shape == saved["model"][key].shape:
             assert torch.equal(state[key], saved["model"][key]), key
     assert any(k.startswith("prefrontal_cortex.") for k in core)
-    assert any(k.startswith("self_system.") for k in core)
+    assert any(k.startswith("insula.") for k in core)
     # The senses start untrained: no grown sense tensor reached them.
     for key in state:
         if key.startswith(("visual_cortex.", "auditory_cortex.")):
@@ -400,7 +400,8 @@ def test_the_spark_grows_its_core_into_what_the_senses_gave_back():
     cfg = apply_preset(Config(), "spark")
     assert cfg.senses == "pretrained" and cfg.transformer_layers == 24
     memory = training_memory(cfg, PRESETS["spark"]["batch_size"])
-    assert 3.8e9 < memory["trainable"] < 4.6e9
+    # With the self's cortex as deep as its workspace (docs/brain-anatomy.md): 24 more layers.
+    assert 5.6e9 < memory["trainable"] < 6.3e9
     assert memory["encoders_gb"] == 0.0             # on the hosts, not here
     assert memory["frozen_parameters"] == 86_600_000 + 635_000_000
     assert memory["total_gb"] < 0.8 * 128
@@ -435,7 +436,7 @@ def test_preflight_says_where_the_encoders_run():
         rows = {item: (status, detail) for status, item, detail, _ in report.rows}
         assert expect in rows["frozen encoders"][1]
         assert ("feature hosts" in rows) == (not here)
-        assert "4.20B trainable" in rows["senses"][1]
+        assert "5.96B trainable" in rows["senses"][1]
 
 
 def test_transcoding_offers_448p_and_224p_and_estimates_the_archive():

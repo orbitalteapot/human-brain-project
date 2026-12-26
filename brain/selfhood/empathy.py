@@ -13,7 +13,9 @@ workspace serves (the motor policy, the world model, the self-loop). So everythi
 chooses from the workspace — how it moves, whom it goes to, what it says — can depend on
 who is there and how it feels about them.
 
-**Reading how someone feels** (``SocialCortex.feeling``). From what it perceives of a
+**Reading how someone feels** (the temporoparietal junction's ``feeling``,
+``brain/regions/temporoparietal.py``: reading another's state is that region's job, the
+bond's value is this one's; it was this cortex's until the anatomy split them). From what it perceives of a
 person — the workspace's token of them (where they are, how they stand and move, what
 they hold), the words they just said (read through its own lexicon, as it reads all
 words) and the cues their face and voice give (``CUES``: an expression, a laugh, a sigh,
@@ -67,20 +69,16 @@ def person_id(key: str) -> int:
 
 
 class SocialCortex(nn.Module):
-    """The bond added to a person's token, and the estimate of how they feel."""
+    """The bond added to a person's token: what each person is to it (orbitofrontal and
+    ventromedial prefrontal value of a person, docs/brain-anatomy.md). Reading how they feel
+    is the temporoparietal junction's (``brain/regions/temporoparietal.py``)."""
 
     def __init__(self, cfg):
         super().__init__()
         dim = int(cfg.model_dim)
-        # Drawn from the random stream and the stream restored after: every other region
-        # of a brain made with this one is initialised exactly as without it.
-        with torch.random.fork_rng(devices=[]):
-            # Zero at birth: the person's token is the scene's own until it learns.
-            self.bond = nn.Parameter(torch.zeros(len(BOND_FEATURES), dim))
-            hidden = max(dim // 2, 16)
-            self.feeling = nn.Sequential(nn.Linear(2 * dim + len(CUES), hidden), nn.GELU(),
-                                         nn.Linear(hidden, 1))
-            self.norm = nn.LayerNorm(dim)
+        # Zero at birth: the person's token is the scene's own until it learns. No random
+        # draws: every other region of a brain made with this one is initialised as without it.
+        self.bond = nn.Parameter(torch.zeros(len(BOND_FEATURES), dim))
 
     @property
     def dtype(self) -> torch.dtype:
@@ -91,11 +89,6 @@ class SocialCortex(nn.Module):
         """``[B, N, len(BOND_FEATURES)]`` -> ``[B, N, D]``, zero where nobody is known."""
         return bonds.to(self.dtype) @ self.bond
 
-    def read(self, tokens: torch.Tensor, words: torch.Tensor, cues: torch.Tensor) -> torch.Tensor:
-        """Estimated valence ``[B, N]`` (-1 .. 1) of whoever each token is."""
-        dtype = self.dtype
-        joined = torch.cat([self.norm(tokens.to(dtype)), words.to(dtype), cues.to(dtype)], dim=-1)
-        return torch.tanh(self.feeling(joined).squeeze(-1))
 
 
 # ------------------------------------------------------------------ in the brain
@@ -125,8 +118,9 @@ def sense(brain, scene: Optional[Dict[str, torch.Tensor]], world) -> Optional[Di
 def finish(brain, output: Dict[str, torch.Tensor], world) -> None:
     """``output["other_valence"]``: how it reads each scene token's person as feeling,
     ``[B, N]`` (meaningful where the token is a person or a voice)."""
-    social = getattr(brain, "social", None)
-    if social is None or not isinstance(world, dict) or "scene_things" not in output:
+    reader = getattr(brain, "temporoparietal", None)
+    if reader is None or not hasattr(reader, "feeling") or not isinstance(world, dict) \
+            or "scene_things" not in output:
         return
     if "said" not in world or "cues" not in world:
         return
@@ -136,7 +130,7 @@ def finish(brain, output: Dict[str, torch.Tensor], world) -> None:
     pad = int(lexicon.padding_idx) if lexicon.padding_idx is not None else 0
     tokens = output["scene_things"]
     words = pool_words(lexicon, world["said"].to(tokens.device), pad)
-    output["other_valence"] = social.read(tokens, words, world["cues"].to(tokens.device))
+    output["other_valence"] = reader.read(tokens, words, world["cues"].to(tokens.device))
 
 
 # ------------------------------------------------------------------ what it perceives

@@ -20,6 +20,13 @@ The model's width (``model_dim``) is the whole brain's residual stream and is no
 widened here; the workspace's feed-forward is the workspace's own width, and most of
 its parameters.
 
+**The self cortex grows the same two ways** (``deepen_self``, ``widen_self``;
+``brain/regions/self_cortex.py``): its stack is the donor's layers too, so a layer appended
+as a copy of its last with the outputs at zero, or units added to every layer's feed-forward,
+keep what it computes exactly as the workspace's do. It stays on the core's machine, so its
+growth is always this machine's. The night's tuner offers them beside the workspace's and
+keeps whichever its measurements say helped (``brain/agency/tuning.py``).
+
 **Remembering more** (``grow_memory``): the episodic stores' capacity raised. Every
 episode stays and is found as before; memory is still taken as the store fills, but the
 budget counts the whole capacity.
@@ -77,7 +84,11 @@ import torch.nn as nn
 from .budget import Budget, measure
 
 #: The kinds, by the names the night's plans use.
-KINDS = ("deepen", "widen", "memory", "sharpen")
+KINDS = ("deepen", "widen", "memory", "sharpen", "deepen_self", "widen_self")
+#: The stacks that grow, and where each is: the workspace, and the self's cortex.
+STACKS = {"workspace": ("prefrontal_cortex", "workspace"), "self": ("self_cortex", "stack")}
+#: What each stack is called where a growth says what it did.
+STACK_WORDS = {"workspace": "its workspace", "self": "its self cortex"}
 #: The finest scene grid borrowed vision grows to (DINOv2's 32x32 patches at 448 px, 2x2).
 MAX_GRID = 16
 #: The most a workspace layer's feed-forward may be widened to, as a multiple of the
@@ -135,12 +146,19 @@ class Growth:
 
 
 # ------------------------------------------------------------------ helpers
+def stack_of(model, part: str = "workspace") -> nn.Module:
+    """The brain's ``part`` stack (``STACKS``: the workspace, or the self cortex); ``Refused``
+    when it has none with layers to grow."""
+    region, attribute = STACKS[part]
+    stack = getattr(getattr(model, region, None), attribute, None)
+    if stack is None or not hasattr(stack, "layers") or not len(stack.layers):
+        raise Refused(f"{STACK_WORDS[part]} is not a stack of layers it can grow")
+    return stack
+
+
 def workspace(model) -> nn.Module:
     """The brain's workspace stack; ``Refused`` when it has none with layers to grow."""
-    stack = getattr(getattr(model, "prefrontal_cortex", None), "workspace", None)
-    if stack is None or not hasattr(stack, "layers") or not len(stack.layers):
-        raise Refused("its workspace is not a stack of layers it can grow")
-    return stack
+    return stack_of(model, "workspace")
 
 
 def pipeline_of(trainer):
@@ -159,10 +177,11 @@ def layer_count(model) -> int:
     return int(getattr(stack, "total_layers", None) or len(stack.layers))
 
 
-def _target_workspace(trainer) -> Optional[nn.Module]:
+def _target_workspace(trainer, part: str = "workspace") -> Optional[nn.Module]:
+    region, attribute = STACKS[part]
     target = getattr(trainer, "target", None)
-    if target is not None and "prefrontal_cortex" in target:
-        return target["prefrontal_cortex"].workspace
+    if target is not None and region in target:
+        return getattr(target[region], attribute)
     return None
 
 
@@ -244,15 +263,24 @@ def _offload_follows(trainer) -> None:
         offload.refresh()
 
 
-def _record_config(trainer) -> None:
-    stack = workspace(trainer.model)
-    trainer.cfg.transformer_layers = layer_count(trainer.model)
+def _record_config(trainer, part: str = "workspace") -> None:
+    """Keep the trainer's config the shape ``part``'s stack has now (its depth, its
+    feed-forward's width), so the grown brain rebuilds as it is."""
+    stack = stack_of(trainer.model, part)
+    if part == "self":
+        trainer.cfg.self_cortex_layers = len(stack.layers)
+    else:
+        trainer.cfg.transformer_layers = layer_count(trainer.model)
     hidden = None
     ffn = _swiglu(stack.layers[-1])
     if ffn is not None:
         hidden = ffn.down_proj.in_features
         dim = ffn.down_proj.out_features
-        trainer.cfg.workspace_ffn_hidden = 0 if hidden == default_hidden(dim) else int(hidden)
+        width = 0 if hidden == default_hidden(dim) else int(hidden)
+        if part == "self":
+            trainer.cfg.self_cortex_ffn_hidden = width
+        else:
+            trainer.cfg.workspace_ffn_hidden = width
 
 
 # ------------------------------------------------------------------ deeper
@@ -265,25 +293,27 @@ def identity_block(template: nn.Module) -> nn.Module:
     return block
 
 
-def deepen(trainer, budget: Optional[Budget] = None) -> Growth:
-    """Append an identity layer to the workspace — model, slow target and optimizer."""
+def deepen(trainer, budget: Optional[Budget] = None, part: str = "workspace") -> Growth:
+    """Append an identity layer to the workspace (``part="self"``: to the self cortex) —
+    model, slow target and optimizer."""
     from ..optim import attach_parameters
 
-    pipe = pipeline_of(trainer)
+    pipe = pipeline_of(trainer) if part == "workspace" else None
     if pipe is not None:
         return _deepen_across(trainer, pipe, budget)
-    stack = workspace(trainer.model)
+    words = STACK_WORDS[part]
+    stack = stack_of(trainer.model, part)
     template = stack.layers[-1]
     if not hasattr(getattr(template, "attention", None), "o_proj") or _swiglu(template) is None:
-        raise Refused("its workspace's blocks cannot be grown as the identity")
+        raise Refused(f"{words}'s blocks cannot be grown as the identity")
     count = sum(p.numel() for p in template.parameters())
     probe = budget or measure(trainer, **_options(trainer))
-    check(trainer, count, probe.layer_activation, budget=budget, what="a workspace layer")
+    check(trainer, count, probe.layer_activation, budget=budget, what=f"a layer of {words}")
     before = len(stack.layers)
     block = identity_block(template)
     stack.layers.append(block)
     replica = None
-    target = _target_workspace(trainer)
+    target = _target_workspace(trainer, part)
     if target is not None:
         replica = copy.deepcopy(block)
         for param in replica.parameters():
@@ -291,7 +321,7 @@ def deepen(trainer, budget: Optional[Budget] = None) -> Growth:
         target.layers.append(replica)
     params = [p for p in block.parameters() if p.requires_grad]
     attach_parameters(trainer, params)
-    _record_config(trainer)
+    _record_config(trainer, part)
 
     def undo() -> None:
         from ..optim import detach_parameters
@@ -301,7 +331,7 @@ def deepen(trainer, budget: Optional[Budget] = None) -> Growth:
         if replica is not None and target is not None and target.layers[-1] is replica:
             del target.layers[-1]
         detach_parameters(trainer, params)
-        _record_config(trainer)
+        _record_config(trainer, part)
 
     @contextlib.contextmanager
     def lesion():
@@ -312,7 +342,8 @@ def deepen(trainer, budget: Optional[Budget] = None) -> Growth:
         finally:
             stack.layers.insert(index, block)
 
-    growth = Growth("deepen", f"its workspace grew from {before} to {before + 1} layers",
+    growth = Growth("deepen" if part == "workspace" else "deepen_self",
+                    f"{words} grew from {before} to {before + 1} layers",
                     parameters=count, params=params, block=block, replica=replica,
                     before={"layers": before}, after={"layers": before + 1}, undo=undo,
                     lesion=lesion)
@@ -579,7 +610,7 @@ class Widening:
 
 
 def widen(trainer, units: Optional[int] = None, budget: Optional[Budget] = None,
-          seed: int = 0, noise: float = 1e-2, fold: bool = True) -> Growth:
+          seed: int = 0, noise: float = 1e-2, fold: bool = True, part: str = "workspace") -> Growth:
     """``units`` more hidden units in every workspace layer's feed-forward (by default a
     quarter of the width, at least 64), the outputs unchanged at the moment of growth.
 
@@ -589,40 +620,43 @@ def widen(trainer, units: Optional[int] = None, budget: Optional[Budget] = None,
     the feed-forward, moments and all. ``fold=True`` folds at once.
 
     With the workspace pipelined (``pipeline_of``), this machine's layers widen here and
-    every core shard widens its own, from the same draws."""
+    every core shard widens its own, from the same draws. ``part="self"``: the self cortex's
+    layers instead (always this machine's)."""
     from ..optim import attach_parameters, detach_parameters
 
-    stack = workspace(trainer.model)
+    words = STACK_WORDS[part]
+    stack = stack_of(trainer.model, part)
     ffns = [_swiglu(layer) for layer in stack.layers]
     if any(f is None for f in ffns):
-        raise Refused("its workspace's blocks have no gated feed-forward to widen")
+        raise Refused(f"{words}'s blocks have no gated feed-forward to widen")
     hidden = ffns[0].down_proj.in_features
     if any(f.down_proj.in_features != hidden for f in ffns):
-        raise Refused("its workspace's layers are not all the same width")
+        raise Refused(f"{words}'s layers are not all the same width")
     if any(f._modules.get("extra") is not None for f in ffns):
-        raise Refused("its workspace is already trying new units")
+        raise Refused(f"{words} is already trying new units")
     dim = ffns[0].down_proj.out_features
     units = int(units or widen_step(hidden))
     ceiling = int(MAX_WIDTH_RATIO * default_hidden(dim))
     if hidden + units > ceiling:
-        raise Refused(f"its workspace is {hidden} units wide; {hidden + units} would pass the "
+        raise Refused(f"{words} is {hidden} units wide; {hidden + units} would pass the "
                       f"{ceiling} allowed ({MAX_WIDTH_RATIO:g}x the block's own width)")
-    pipe = pipeline_of(trainer)
-    layers = layer_count(trainer.model)
+    pipe = pipeline_of(trainer) if part == "workspace" else None
+    layers = layer_count(trainer.model) if part == "workspace" else len(stack.layers)
     count = 3 * dim * units * layers
     probe = budget or measure(trainer, **_options(trainer))
     check(trainer, count, probe.unit_activation * units, budget=budget,
-          what=f"{units} more units in each of its {layers} workspace layers",
+          what=f"{units} more units in each of the {layers} layers of {words}",
           shape=("widen", units) if pipe is not None else None)
-    target = _target_workspace(trainer)
+    target = _target_workspace(trainer, part)
     replicas = [_swiglu(layer) for layer in target.layers] if target is not None else []
     widening = Widening(ffns, replicas, lambda: trainer.optimizer,
                         lambda params: attach_parameters(trainer, params),
                         lambda params: detach_parameters(trainer, params), units, seed, noise)
     ident = pipe.grow_widen(units, seed, noise) if pipe is not None else None
     params = list(widening.params) + ([pipe.anchor] if pipe is not None else [])
-    growth = Growth("widen", f"its workspace's feed-forward grew from {hidden} to {hidden + units} "
-                             f"units in each of {layers} layers",
+    growth = Growth("widen" if part == "workspace" else "widen_self",
+                    f"{words}'s feed-forward grew from {hidden} to {hidden + units} "
+                    f"units in each of {layers} layers",
                     parameters=count, params=params, before={"ffn_hidden": hidden},
                     after={"ffn_hidden": hidden + units})
 
@@ -636,13 +670,13 @@ def widen(trainer, units: Optional[int] = None, budget: Optional[Budget] = None,
         growth.restarted = widening.restarted
         if growth.restarted:
             growth.detail += f"; {growth.restarted} tensors' 8-bit moments restarted"
-        _record_config(trainer)
+        _record_config(trainer, part)
 
     def undo() -> None:
         widening.undo()
         if pipe is not None:
             pipe.undo_growth(ident)
-        _record_config(trainer)
+        _record_config(trainer, part)
 
     @contextlib.contextmanager
     def lesion():
@@ -657,7 +691,7 @@ def widen(trainer, units: Optional[int] = None, budget: Optional[Budget] = None,
                 pipe.lesion_growth(ident, False)
 
     growth.undo, growth.settle, growth.lesion = undo, settle, lesion
-    _record_config(trainer)
+    _record_config(trainer, part)
     if fold:
         settle()
     return _remember(trainer, growth)
@@ -850,6 +884,10 @@ def grow(trainer, kind: str, budget: Optional[Budget] = None, stores: Sequence =
         return grow_memory(trainer, stores, budget=budget)
     if kind == "sharpen":
         return sharpen(trainer, budget)
+    if kind == "deepen_self":
+        return deepen(trainer, budget, part="self")
+    if kind == "widen_self":
+        return widen(trainer, budget=budget, seed=seed, fold=fold, part="self")
     raise Refused(f"no such growth: {kind!r}")
 
 

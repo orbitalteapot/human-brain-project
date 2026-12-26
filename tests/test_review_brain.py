@@ -802,7 +802,7 @@ def test_the_region_probe_does_not_sync_in_its_hooks(tiny, tmp_path, monkeypatch
     activity = probe.snapshot()
     assert len(synced) <= 1                                   # one read for the frame
     assert activity and all(0.0 <= value <= 1.0 for value in activity.values())
-    assert {"prefrontal_cortex", "hippocampus", "self_system"} <= set(activity)
+    assert {"prefrontal_cortex", "hippocampus", "insula"} <= set(activity)
     probe.remove()
 
 

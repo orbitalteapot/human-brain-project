@@ -211,7 +211,80 @@ class InteractionSession:
         # <<< continuity
         remembered = self._remembered()                                    # life memory
 
-        outputs = self.model.encode(
+        def appraise(outputs: Dict[str, torch.Tensor]) -> Dict[str, object]:
+            """What the self-loop reads that the conversation measures: the surprise against
+            the target, the progress curiosity sees, how familiar it is, its drives, the body."""
+            self.state.memory = outputs["memory"]
+            self.state.sources = outputs.get("sources")          # connectome
+            self.state.steps += 1
+            self.last_outputs = outputs
+            if self.life is not None:                                      # life memory
+                self.life.perceived(self, outputs)
+            self._report_senses(outputs)
+
+            # Surprise is how wrong the LAST moment's prediction was about THIS one — what
+            # training scores (the prediction made at t against the workspace at t+1). It
+            # used to score this moment's prediction of the next against this moment, which
+            # is a prediction of the future graded against the present. The first moment of
+            # a conversation has nothing predicted, so nothing to be surprised by.
+            # >>> continuity: graded in the moment (``Brain.moment``) against the moment as the
+            # world model was trained to predict it: perception alone, through its target
+            # modules, the scene included in a body; the online workspace, memory and all,
+            # only where that cannot be had (borrowed senses).
+            error = outputs.get("prediction_error")
+            surprise = float(error.detach().float().mean()) if error is not None else 0.0
+            # <<< continuity
+            self.last_surprise = surprise          # what an autonomous moment feels (brain/autonomy)
+            self._predicted_next = outputs["predicted_next"].detach()
+
+            # How much of what it just heard it would have said itself — the same score
+            # training records as grounded production (Broca's own attempt at the words,
+            # judged in the moment), so competence measured in conversation continues the
+            # record from its life rather than starting a second, incomparable one.
+            understanding = outputs.get("understanding")
+            valid = tokens.ne(self.tokenizer.pad_id)
+            self.last_understanding = (float(understanding.float().mean())
+                                       if understanding is not None and bool(valid.any()) else None)
+
+            # Progress: on the world it is predicting, and on whatever it has chosen to get
+            # better at. Both are rates of error reduction, the quantity training uses.
+            progress = self.curiosity.observe("live:world", surprise)
+            if self.goal_stream is not None:
+                progress += self.curiosity.progress(self.goal_stream)
+            # >>> friendship: the people it cares about seeming to feel better or worse is
+            # things going well or badly for it (empathy by closeness; zero without a body,
+            # or with no one it cares about perceived) — brain/selfhood/empathy.py
+            from ..selfhood.empathy import FELT_FOR_OTHERS, felt_for_others
+
+            felt = felt_for_others(outputs, self.world)
+            progress += FELT_FOR_OTHERS * (felt - getattr(self, "felt_for_others", 0.0))
+            self.felt_for_others = felt
+            # <<< friendship
+            expected = outputs.get("expected_progress")
+            expected = float(expected.detach().float().mean()) if expected is not None else 0.0
+            memory = outputs["memory"]
+            return dict(
+                # continuity: the self feels the last chunk's mean surprise, as training's does
+                surprise=torch.full((memory.shape[0],), self.continuity.felt_surprise(self.state, surprise),
+                                    device=memory.device),
+                learning_progress=progress,
+                expected_progress=expected,
+                familiarity=familiarity(self.model, outputs["memory_latent"], self.episodic),
+                action=outputs["action_logits"].argmax(dim=-1),
+                drives=carried["drives"],                            # continuity
+                age_fraction=carried["age"],                         # continuity
+                boundary=False,
+                embodiment=({**(self.body.channels() if self.body is not None else {}),
+                             **(self.world_body or {})} or None),             # embodiment
+            )
+
+        # The whole moment (``Brain.moment``): every region in its order — the self's
+        # regions and cortex, the cerebellum's prediction, the association cortex, Broca's own
+        # attempt at the words heard (whenever words are perceived at all, as training reads
+        # its own answer at every window its gate is open), the self-loop with what this
+        # conversation measures, and the inquiry cortex. The self-loop reads, beside memory,
+        # the workspace's summary of this moment, as in training.
+        outputs = self.model.moment(
             video=video,
             audio=audio,
             text=tokens,
@@ -231,105 +304,15 @@ class InteractionSession:
             decode_visual=False,
             mask_audio=False,
             previous=self.state.sources,                         # connectome
+            previous_prediction=self._predicted_next,
+            target_regions=self.continuity.life.target,                  # continuity
+            speak=False,
+            own_answer=float(gate.reshape(-1)[0]) > 0.0,
+            appraise=appraise,
             **({"world": self.world} if self.world is not None else {}),   # embodiment
             **({"remembered": remembered} if remembered is not None else {}),  # life memory
         )
-        self.state.memory = outputs["memory"]
-        self.state.sources = outputs.get("sources")              # connectome
-        self.state.steps += 1
-        self.last_outputs = outputs
-        if self.life is not None:                                          # life memory
-            self.life.perceived(self, outputs)
-        self._report_senses(outputs)
-
-        # Surprise is how wrong the LAST moment's prediction was about THIS one — what
-        # training scores (the prediction made at t against the workspace at t+1). It
-        # used to score this moment's prediction of the next against this moment, which
-        # is a prediction of the future graded against the present. The first moment of
-        # a conversation has nothing predicted, so nothing to be surprised by.
-        previous = self._predicted_next
-        if previous is not None and previous.shape == outputs["workspace"].shape:
-            # >>> continuity: graded against the moment as the world model was trained to
-            # predict it (perception alone, through its target modules); the online
-            # workspace, memory and all, only where that cannot be had (borrowed senses).
-            actual = self.continuity.target(self.model, carried, video=video, audio=audio,
-                                            text=tokens, sensors=sensors, language_gate=gate,
-                                            world=self.world)
-            if actual is None or actual.shape != previous.shape:
-                actual = outputs["workspace"]
-            # <<< continuity
-            surprise = float(self.model.cerebellum.surprise(previous, actual).mean())
-        else:
-            surprise = 0.0
-        self.last_surprise = surprise              # what an autonomous moment feels (brain/autonomy)
-        self._predicted_next = self.model.cerebellum.predict_next_passive(
-            outputs.get("cerebellum_input", outputs["memory"])).detach()   # connectome
-
-        # The self-loop, live. What the dashboard reports as affect used to be a fixed
-        # random function of memory — the amygdala's head took zero gradient from any
-        # loss. These are appraised from measured quantities and the state is carried
-        # into the next moment's perception, exactly as in training.
-        # Its own attempt at the words just heard, so metacognition has something to
-        # be confident *about*. Without it the live confidence was the 0.5 default on
-        # every turn — a self-report about nothing.
-        own_logits = None
-        self.last_understanding = None
-        # continuity: whenever words are perceived at all — as training reads its own
-        # answer at every window its gate is open, a window with nothing said included.
-        # Only on spoken moments, a silent one was left at confidence 0.5, a value
-        # training never produced.
-        if float(gate.reshape(-1)[0]) > 0.0:
-            own_logits = self.model.language_logits(
-                outputs.get("production_state", outputs["memory_latent"]),  # connectome
-                tokens, context=outputs["workspace_tokens"]
-            )
-            # How much of what it just heard it would have said itself — the same
-            # score training records as grounded production, so competence measured
-            # in conversation continues the record from its life rather than starting
-            # a second, incomparable one.
-            predicted = own_logits[:, : tokens.shape[1]].argmax(dim=-1)
-            valid = tokens.ne(self.tokenizer.pad_id)
-            if bool(valid.any()):
-                self.last_understanding = float(
-                    (predicted.eq(tokens) & valid).sum() / valid.sum()
-                )
-
-        # Progress: on the world it is predicting, and on whatever it has chosen to get
-        # better at. Both are rates of error reduction, the quantity training uses.
-        progress = self.curiosity.observe("live:world", surprise)
-        if self.goal_stream is not None:
-            progress += self.curiosity.progress(self.goal_stream)
-        # >>> friendship: the people it cares about seeming to feel better or worse is
-        # things going well or badly for it (empathy by closeness; zero without a body,
-        # or with no one it cares about perceived) — brain/selfhood/empathy.py
-        from ..selfhood.empathy import FELT_FOR_OTHERS, felt_for_others
-
-        felt = felt_for_others(outputs, self.world)
-        progress += FELT_FOR_OTHERS * (felt - getattr(self, "felt_for_others", 0.0))
-        self.felt_for_others = felt
-        # <<< friendship
-        expected = outputs.get("expected_progress")
-        expected = float(expected.detach().float().mean()) if expected is not None else 0.0
-
-        # continuity: the self feels the last chunk's mean surprise, as training's does
-        felt = self.continuity.felt_surprise(self.state, surprise)
-        self.self_observation = self.model.self_system.observe(
-            outputs["memory"],
-            surprise=torch.full((outputs["memory"].shape[0],), felt, device=outputs["memory"].device),
-            learning_progress=progress,
-            expected_progress=expected,
-            familiarity=familiarity(self.model, outputs["memory_latent"], self.episodic),
-            action=outputs["action_logits"].argmax(dim=-1),
-            logits=own_logits,
-            drives=carried["drives"],                            # continuity
-            age_fraction=carried["age"],                         # continuity
-            boundary=False,
-            embodiment=({**(self.body.channels() if self.body is not None else {}),
-                         **(self.world_body or {})} or None),             # embodiment
-            # What its introspective sense reads beside memory: the workspace's summary
-            # of this moment, as in training.
-            workspace=outputs["workspace"],
-        )
+        self.self_observation = outputs["observation"]
         self.state.interoception = self.self_observation["tensor"].detach().cpu()
         # >>> continuity: narrative chunk, regulated drives, gain, the monitor's scales
         self.continuity.after(self.state, self.model, outputs, self.self_observation, carried)
@@ -340,6 +323,7 @@ class InteractionSession:
         from ..selfhood.affect import salience_weight
 
         felt = float(salience_weight(self.self_observation["salience"]).mean())
+        surprise = self.last_surprise
         if self.segmenter.observe(surprise * felt) and text.strip():
             self.episodic.write(
                 self.model.hippocampus.summarize(outputs["memory"][0]),

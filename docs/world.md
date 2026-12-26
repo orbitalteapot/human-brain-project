@@ -429,17 +429,20 @@ look. `act` returns the observation after that tick.
 seat or bed when on furniture). `heading` is wrapped to [-π, π). `gaze` = (yaw,
 pitch) relative to the body, changed by `Action.look` per tick, clamped to ±1.4 and
 ±1.2. Eye height: standing = body height − 0.1 (the being: 1.6), sitting = seat +
-0.42 × height, lying = surface + 0.15, fallen = 0.2. `touching` = held thing, the
+0.42 × height, lying = surface + 0.15, fallen = 0.2. Lying or fallen, a body lies along its
+heading with its middle where it lies, and its eyes are at its head, 0.42 × height along its
+heading from there (`Agent.eye_point`), looking back along its body toward its feet
+(`eye_yaw`: heading + π + gaze yaw), as a room is seen from a pillow. `touching` = held thing, the
 furniture sat or lain on, and whatever it bumped or touched this tick. `marks` = the
 marks at the touched place, only in the observation after a `touch` of itself.
 
 **Seen geometry.** For a target point P and the eye E, with head yaw H = heading + gaze
-yaw: `bearing` = wrap(atan2(Py−Ey, Px−Ex) − H) (positive left), `elevation` =
+yaw (lying, `eye_yaw`): `bearing` = wrap(atan2(Py−Ey, Px−Ex) − H) (positive left), `elevation` =
 atan2(Pz−Ez, horizontal distance) − gaze pitch, `distance` = |P − E| in 3-D. Target
 points: a thing's centre (its base + size/2; a held thing is in the holder's hand,
 0.45 m ahead at eye height − 0.35); furniture at its footprint's centre at 0.9 × and
 0.5 × its height; a door, window or mirror at the middle of its opening; a person's
-head (eye height) and trunk. A target is seen through its first visible point, in that
+head (eye height, at `eye_point`: on the pillow when they lie) and trunk. A target is seen through its first visible point, in that
 order. `size` is metres (a person's height). Floats are rounded to 4 decimals.
 
 **What is seen.** A target is in `seen` only if all hold: |bearing| ≤ 45° and
@@ -520,9 +523,10 @@ below, nothing. `speaker` is the name if the listener knows it, else "" — visi
 known to everyone; a being learns a person's name when that person says "I'm <Name>"
 (or "I am", "my name is", "call me", "this is", "it's") in its hearing, words heard.
 Its own speech comes back as `Heard(own=True)`, distance 0, loudness 1. With voices
-(`World(voices=...)`, `docs/voices.md`) a person's line is also heard as sound, once its
-voice has made it: in `world.audio[name]` as `(meta, PCM16)` pieces, as loud as the words
-are there (L above) and from where (`bearing`); the tick never waits for it. Each line says
+(`World(voices=...)`, `docs/voices.md`) a person's or a being's line is also heard as sound,
+once its voice has made it: in `world.audio[name]` as `(meta, PCM16)` pieces, as loud as the
+words are there (L above) and from where (`bearing`); a being hears its own voice through its
+own ears, unnamed, shaped as any voice's piece; the tick never waits for it. Each line says
 where its words came from, `Heard.source` (`world.api.HEARD_SOURCES`): `typed` (a
 visitor), `household` (the people), `world` (a film, a scripted `say`, a being); the
 realistic world adds `speech`, a visitor's voice recognised by the ASR host, with
