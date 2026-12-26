@@ -361,3 +361,35 @@ def test_the_world_takes_its_library_from_the_home_network_only():
         world.close()
     assert "203.0.113.5:8700 is not on the home network" in out, out[-3000:]
     assert "SCRIPT ERROR" not in out, out[-3000:]
+
+
+@needs_godot
+def test_handshakes_at_once_get_no_more_sessions_than_the_cap():
+    """--max-sessions counts the connections still at the door too: handshakes that came
+    together were each told there was room (the sessions already open were counted, not
+    those being let in), and all became sessions, six with --max-sessions 1."""
+    world = GodotWorld(extra=["--no-people", "--max-sessions", "1"])
+    try:
+        statuses = []
+        raws = []
+        for _ in range(6):
+            raw = socket.create_connection(("127.0.0.1", world.port), timeout=10)
+            key = base64.b64encode(os.urandom(16)).decode()
+            raw.sendall((f"GET /ws HTTP/1.1\r\nHost: 127.0.0.1:{world.port}\r\nUpgrade: websocket\r\n"
+                         f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+            raws.append(raw)
+        for raw in raws:
+            got = b""
+            while b"\r\n" not in got:
+                piece = raw.recv(4096)
+                if not piece:
+                    break
+                got += piece
+            statuses.append(got.split(b"\r\n")[0])
+            raw.close()
+        assert sum(status.endswith(b"101 Switching Protocols") for status in statuses) == 1, statuses
+        assert sum(status.endswith(b"503 Service Unavailable") for status in statuses) == 5, statuses
+    finally:
+        out = world.output()
+        world.close()
+    assert "SCRIPT ERROR" not in out, out[-3000:]

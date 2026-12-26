@@ -144,12 +144,15 @@ func knock(tcp: StreamPeerTCP, room: bool) -> void:
 
 
 ## Read handshakes, make loopbacks; returns the doors that are ready (door.inside is the
-## stream to give WebSocketPeer.accept_stream).
+## stream to give WebSocketPeer.accept_stream). ``room``: how many more sessions the world
+## takes; a request read when the doors being let in fill it is refused (503), as one that
+## came when the world was full. (Counted at knock alone, handshakes that came together were
+## each told there was room, and all became sessions, past --max-sessions.)
 ##
 ## Called every frame by the network server. A loopback connection is matched to its door by
 ## port (the door's end's local port is the port the listener sees it come from); one no
 ## door claims within 2 seconds is not the door's own and is closed.
-func poll() -> Array:
+func poll(room: int = MAX_WAITING) -> Array:
 	var now := Time.get_ticks_msec()
 	var still: Array = []
 	for d in waiting:
@@ -176,6 +179,9 @@ func poll() -> Array:
 		var why := check(d.head.slice(0, end).get_string_from_utf8(), d)
 		if why != "":
 			_refuse(d.outside, why, 403 if d.upgrade else 400)
+			continue
+		if opening.size() >= room:
+			_refuse(d.outside, "the world is full: try again later", 503)
 			continue
 		d.to_inside = d.head                  # the request and anything after it, for Godot's own parser
 		d.head = PackedByteArray()

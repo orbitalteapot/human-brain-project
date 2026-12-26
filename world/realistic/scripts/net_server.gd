@@ -566,7 +566,7 @@ func _on_frame_drawn() -> void:
 func _poll() -> void:
 	while server.is_connection_available():
 		gate.knock(server.take_connection(), sessions.size() < max_sessions)    # net_gate.gd
-	for door in gate.poll():
+	for door in gate.poll(max_sessions - sessions.size()):       # those let in count against the cap too
 		var s = Session.new()
 		s.ws = WebSocketPeer.new()
 		s.ws.inbound_buffer_size = 4 * 1024 * 1024
