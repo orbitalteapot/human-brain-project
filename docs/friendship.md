@@ -127,7 +127,9 @@ places:
 - **The Mind's reward** for each action in a conversation: the asker's estimated feeling
   before and after.
 - **Its affect:** the care-weighted change counts as things going well or badly in the
-  self-loop's appraisal (`InteractionSession.perceive`, weight 0.05).
+  self-loop's appraisal (`InteractionSession.perceive`, weight 0.05). What the people it
+  cares about seem to feel (`felt_for_others`) is each one's estimated valence times its
+  care for them, summed and kept within -1 .. 1, so its change is the empathic reward's.
 
 So a close friend's distress feels bad to it, and their joy good. A stranger's barely
 registers until it gets to know and like them. Helping a friend feels good only because
