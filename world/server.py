@@ -128,7 +128,7 @@ from typing import Any, Dict, Optional
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from .api import TICK_SECONDS, VERBS, Action
+from .api import MAX_VIEW, TICK_SECONDS, VERBS, Action
 from .home_network import private_address, same_origin, trusted_host
 from .join_tokens import (MAX_FAILURES, MAX_SESSIONS, TRUSTED_BUDGET, VISITOR_BUDGET, Budget, JoinRules,
                           VISITORS_FILE, refusal as join_refusal, refused_for_token, token_refusal)
@@ -139,6 +139,18 @@ MAX_MESSAGE = 256 * 1024
 #: A visitor's lines waiting to be said (one a tick); a line past them is refused, so a
 #: client that types faster than the world ticks cannot grow the server without bound.
 VISITOR_SAYS = 16
+
+
+def _size(message: Dict[str, Any], key: str) -> int:
+    """A size a being asks for at its join (``view``, ``media``): a whole number of pixels from
+    0 to ``MAX_VIEW``; ValueError for anything else."""
+    value = message.get(key) or 0
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) \
+            or value != int(value):
+        raise ValueError(f"{key} is a whole number of pixels, not {value!r}")
+    if not 0 <= value <= MAX_VIEW:
+        raise ValueError(f"{key} is at most {MAX_VIEW} pixels a side (asked {int(value)})")
+    return int(value)
 
 
 def refusal(client: Optional[str], headers) -> Optional[str]:
@@ -564,6 +576,11 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                     if name is not None and name != joining:
                         await ws.send_text(json.dumps({"type": "error", "error": "this connection has joined already"}))
                         continue
+                    try:
+                        size, media = (_size(message, "view"), _size(message, "media")) if asked == "being" else (0, 0)
+                    except ValueError as error:
+                        await ws.send_text(json.dumps({"type": "error", "error": str(error)}))
+                        continue
                     name, kind = joining, asked
                     admitted_as_owner = admission.admin
                     if kind == "being":
@@ -577,9 +594,7 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                             name = None
                             continue
                         if kind == "being":
-                            size = int(message.get("view") or 0)
                             world.set_view(name, size)
-                            media = int(message.get("media") or 0)
                             if hasattr(world, "set_media"):
                                 world.set_media(name, media)
                             # API 3: the body's sensors, and depth beside the view.

@@ -58,7 +58,7 @@ import tomllib
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from ..api import Action
+from ..api import MAX_VIEW, Action
 from .bridge import RobotWorld
 
 SOCKET = "/run/hbp-robot/robot.sock"
@@ -262,7 +262,11 @@ class RobotServer:
                             f"this body is {bridge.body_spec.name}, not {wanted}: the life's --body must "
                             f"name the robot's body")}))
                         continue
-                    self._fit(message)
+                    try:
+                        self._fit(message)
+                    except ValueError as error:
+                        connection.send(json.dumps({"type": "error", "error": str(error)}))
+                        continue
                     obs = bridge.join(name, kind=str(message.get("kind") or "being"))
                     self.being, self.state = name, "connected"
                     self.write_status()
@@ -283,9 +287,12 @@ class RobotServer:
             pass
 
     def _fit(self, join: Dict[str, Any]) -> None:
-        """The being's view and depth, as it asks for them."""
+        """The being's view and depth, as it asks for them; ValueError for a view that is not a
+        whole number of pixels up to ``MAX_VIEW``."""
         bridge = self.bridge
-        size = int(join.get("view") or 0)
+        size = join.get("view") or 0
+        if isinstance(size, bool) or not isinstance(size, int) or not 0 <= size <= MAX_VIEW:
+            raise ValueError(f"view is a whole number of pixels up to {MAX_VIEW}, not {size!r}")
         if size != bridge.view_size:
             bridge.view_size = size
             driver = bridge.driver

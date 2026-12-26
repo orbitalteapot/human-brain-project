@@ -497,3 +497,20 @@ def test_a_ros2_walk_stops_when_its_time_is_up(monkeypatch):
     time.sleep(0.3)
     assert sent[-1] == (0.2, 0.0, 0.0), "a renewed walk was stopped by the one before it"
     assert _wait(lambda: sent[-1] == (0.0, 0.0, 0.0), 2.0)
+
+
+# ------------------------------------------------------------------ what a being may ask for
+def test_a_being_may_not_ask_for_a_view_past_the_largest_any_use_needs():
+    """A being's join named any view and film frame size, rendered every tick: a 30,000 px
+    view alone is 2.7 GB a frame. A size is now a whole number of pixels up to ``MAX_VIEW``
+    (twice the largest eye any tool asks for); anything else is refused, the connection kept."""
+    world = World(seed=0, start="12:00", people=False)
+    app = _app(world, pace="lockstep")
+    with TestClient(app) as client, client.websocket_connect("/ws") as ws:
+        for asked in ({"view": 1100}, {"media": 10 ** 6}, {"view": "large"}, {"view": -1}):
+            ws.send_json({"type": "join", "name": "Ada", "kind": "being", "token": BEING, **asked})
+            answer = ws.receive_json()
+            assert answer["type"] == "error" and "pixels" in answer["error"], asked
+        assert "Ada" not in world.names
+        ws.send_json({"type": "join", "name": "Ada", "kind": "being", "token": BEING, "view": 16})
+        assert ws.receive_json()["observation"]["view_size"] == 16
