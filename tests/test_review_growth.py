@@ -332,6 +332,65 @@ def test_a_night_step_the_card_cannot_hold_trains_its_rows_in_halves_instead_of_
         raise AssertionError("a measurement must hear that four rows do not fit")
 
 
+#: The owner's placement plan (brain/placement.py's example): the brain in the Xeon's RAM, its layers
+#: on the 1080 by day and on the 1080 and the 1070 by night; the world on the 1070.
+OWNERS_PLAN = {
+    "version": 1,
+    "brain": {"machine": "owner", "mode": "offload", "card": "0", "cards": ["0", "1"], "image": "pascal"},
+    "roles": {"world": {"machine": "owner", "card": "1", "image": "pascal"},
+              "senses": {"machine": "laptop", "card": "0", "image": "gpu"},
+              "asr": {"machine": "owner", "card": "cpu"}, "people": {"machine": "owner", "card": "cpu"},
+              "advisor": {"machine": "owner", "card": "cpu", "threads": 6}, "gateway": {"machine": "owner"},
+              "teacher": None},
+    "shards": [], "preset": "small-donor", "pace": "lockstep", "tuning": {"night_rows": 4, "infancy_beings": 4},
+}
+
+
+def test_by_night_the_brain_never_takes_what_the_world_needs_of_its_card(monkeypatch):
+    # The 1070 by night: the world holds little of it then (it draws nothing), so its free memory
+    # says nearly all; but the world needs its 6 GB again (it may draw at any time, and does each
+    # morning). The brain's layers, its working memory and its kept gradients stay within the rest.
+    from brain import compute, placement
+
+    total, free = 8.0e9, 7.4e9
+    monkeypatch.setattr(offload.Offload, "free_bytes", lambda self, device=None: free)
+    monkeypatch.setattr(offload.Offload, "total_bytes", lambda self, device=None: total)
+    night, living = _small_donor_on_meta(2)
+    largest = max(offload.unit_bytes(u) for u in offload.units_of(night) if not isinstance(u, torch.nn.Linear))
+    world = 6.0e9
+    for reserve, keeps in (({}, False), ({"cuda:1": world}, True), ({"cuda:1": 4.0e9}, True)):
+        card = offload.Offload(["cuda:0", "cuda:1"], rows=4, reserve=reserve).attach(night).attach(living)
+        used = {e.card for e in card.units.values()}
+        if reserve.get("cuda:1") == world:
+            # 8 GB less the world's 6 and the margin leaves less than a step's working memory: the
+            # 1070 is the world's alone, and everything the 1080 cannot hold streams to the 1080.
+            assert used == {0} and card.head_card == 0
+            continue
+        assert 1 in used
+        on_world_card = card.resident_on[1] + card.reserved_on[1] + offload.WORKING_BYTES + 2 * largest
+        held = reserve.get("cuda:1", world)
+        assert (on_world_card + held + offload.RESERVE_MARGIN <= total + 1) == keeps, reserve
+        if keeps:                                              # and what it keeps there in gradients
+            room = card._grad_room("cuda:1")
+            assert card.resident_on[1] + room + offload.WORKING_BYTES + held + offload.RESERVE_MARGIN <= total + 1
+    # The plan says so, and the life reads it.
+    env = placement.life_memory_env(OWNERS_PLAN, {"owner"})
+    assert env == {"HBP_CARD_RESERVE_GB": "cuda:1=6"}
+    assert compute.card_reserves(env["HBP_CARD_RESERVE_GB"]) == {"cuda:1": 6.0e9}
+    assert placement.life_memory_env(OWNERS_PLAN, {"laptop"}) == {}
+
+
+def test_hbp_writes_what_the_parts_beside_the_brain_need_into_the_lifes_settings(monkeypatch):
+    from test_hbp import _cfg, hbp
+
+    cfg = _cfg("all", spark={"address": "owner"})
+    cfg["placement"] = dict(OWNERS_PLAN)
+    monkeypatch.setattr(hbp.socket, "gethostname", lambda: "owner")
+    env = hbp.life_env(cfg)
+    assert "--compute offload:cuda:0,cuda:1" in env["LIFE_ARGS"]
+    assert env["HBP_CARD_RESERVE_GB"] == "cuda:1=6"
+
+
 # ------------------------------------------------------------------ the budget
 def test_a_life_whose_brain_is_in_the_pcs_ram_is_not_budgeted_as_the_spark(monkeypatch, tmp_path):
     # Every life's container mounts its life.env at /etc/hbp/life.env (deploy/compose.yaml), the

@@ -148,11 +148,33 @@ def adapt(cfg, path: str, info: Optional[Dict[str, object]] = None):
     return cfg
 
 
+#: The life's setting (life.env, written by ./hbp from the placement plan: ``brain/placement.py``
+#: ``life_memory_env``) naming what other parts of the life need of the cards the brain borrows
+#: by night: ``cuda:1=6.0`` (GB; several joined by commas).
+CARD_RESERVE_ENV = "HBP_CARD_RESERVE_GB"
+
+
+def card_reserves(text: Optional[str] = None) -> Dict[str, float]:
+    """``CARD_RESERVE_ENV``'s value (by default this process's) as bytes by card: ``{"cuda:1":
+    6e9}``; what does not read is left out."""
+    text = os.environ.get(CARD_RESERVE_ENV, "") if text is None else text
+    out: Dict[str, float] = {}
+    for item in (text or "").split(","):
+        name, _, value = item.partition("=")
+        try:
+            out[name.strip()] = float(value) * 1e9
+        except ValueError:
+            continue
+    return {k: v for k, v in out.items() if re.fullmatch(r"cuda(:\d+)?", k)}
+
+
 def offload_for(path: Dict[str, object], every_card: bool = False, log=print, rows=None):
     """The ``brain.offload.Offload`` a life on the offload path uses: its first card (by day), or
     ``every_card`` it was given (by night, and in its infancy), for training steps of ``rows`` rows
-    (its infancy's beings; None by day). None on any other path, or when no card is seen (then it
-    runs on the CPU, and says so); a card that is not there is left out."""
+    (its infancy's beings; None by day), never taking what other parts of the life declared they
+    need of a card (``card_reserves``: the world's on the card it borrows by night). None on any
+    other path, or when no card is seen (then it runs on the CPU, and says so); a card that is not
+    there is left out."""
     if path.get("path") != "offload":
         return None
     import torch
@@ -167,7 +189,7 @@ def offload_for(path: Dict[str, object], every_card: bool = False, log=print, ro
     seen = [d for d in devices if d.type != "cuda" or (d.index or 0) < torch.cuda.device_count()]
     if len(seen) < len(devices):
         log(f"[compute] offload: {len(devices) - len(seen)} of its cards not seen here; it uses the others")
-    return Offload(seen if every_card else seen[:1], rows=rows) if seen else None
+    return Offload(seen if every_card else seen[:1], rows=rows, reserve=card_reserves()) if seen else None
 
 
 def cards_of(path: Dict[str, object], every_card: bool) -> List[str]:

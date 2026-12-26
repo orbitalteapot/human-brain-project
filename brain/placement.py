@@ -261,6 +261,30 @@ def placed_here(plan: dict, names: Set[str]) -> Dict[str, dict]:
             if str(entry.get("machine") or "").split(".")[0].lower() in names}
 
 
+def life_memory_env(plan: dict, names: Set[str]) -> Dict[str, str]:
+    """The life's settings (life.env) that say what the other parts beside it need, where this
+    machine holds the brain on the offload path: ``HBP_CARD_RESERVE_GB``, what each part placed on
+    a card the brain borrows by night declares it needs there (the world's figure,
+    ``brain.machines.WORLD_GB`` at the quality it runs at, medium), by the card's name inside the
+    life's container (``cuda:N``, its cards in nvidia-smi's order: ``brain_cards``). Empty
+    elsewhere."""
+    here = placed_here(plan, names)
+    brain = here.get("brain") or {}
+    if brain.get("mode") != "offload":
+        return {}
+    cards = brain_cards(brain)
+    needs = {"world": _plans().WORLD_GB["medium"]}
+    held: Dict[str, float] = {}
+    for part, entry in here.items():
+        card = str((entry or {}).get("card", ""))
+        if part != "brain" and part in needs and card in cards:
+            inside = f"cuda:{cards.index(card)}"
+            held[inside] = held.get(inside, 0.0) + needs[part]
+    if not held:
+        return {}
+    return {"HBP_CARD_RESERVE_GB": ",".join(f"{name}={gb:g}" for name, gb in sorted(held.items()))}
+
+
 def brain_cards(entry: dict) -> List[str]:
     """The cards the plan gives the brain on the offload path (``cards``, by night and in its infancy;
     else its one ``card``), as nvidia-smi numbers them, by index."""
