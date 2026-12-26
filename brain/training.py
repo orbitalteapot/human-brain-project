@@ -62,6 +62,7 @@ from .memory.episodic import familiarity
 from .teacher import LanguageTeacher, TeacherSpec, reading_losses
 from .memory import EpisodicStore, NarrativeCortex, batch_boundaries
 from .selfhood import CorrectnessLog, SelfModel, SelfNarrator
+from .selfhood.affect import salience_weight
 from .optim import build_optimizer, parameter_groups
 from .schedule import warmup_cosine
 
@@ -1280,7 +1281,12 @@ class LifespanTrainer:
                     current["text"],
                     _without(text_present[:, index], unseen),
                 ))
-                accumulate("memory_recall", sum(recalled) / float(len(recalled)))
+                # Affect's memory outlet: what it felt strongly about, it should be able to
+                # recall, so this window's recall counts as strongly as it was felt (neutral
+                # salience: as configured). A weight, not a path: salience is trained by its
+                # own label, since a weight on a positive loss would only learn to shrink.
+                felt = salience_weight(observation["salience"]).mean().clamp(0.5, 2.0)
+                accumulate("memory_recall", felt * sum(recalled) / float(len(recalled)))
 
                 if grounding_gate > 0.0 and self.sees:   # words to objects: needs sight
                     grounded = self.model.association.ground_words_to_objects(
@@ -1360,16 +1366,6 @@ class LifespanTrainer:
                 "narrative",
                 self.narrative.next_event_loss(events, result=narrative_result),
             )
-
-            # Affect's memory outlet, applied before the objective is summed. What it
-            # felt strongly about, it should be able to recall — so salience weights the
-            # recall objective rather than merely deciding what gets written, which is a
-            # no_grad decision and could never train the head.
-            if self_observations:
-                salience = torch.stack(
-                    [o["salience"].mean() for o in self_observations]
-                ).mean().clamp(0.25, 2.0)
-                totals["memory_recall"] = totals["memory_recall"] * salience
 
             workspaces = torch.stack([state["workspace"] for state in states], dim=1)
             variance, covariance = variance_covariance(workspaces.reshape(-1, self.cfg.model_dim))
@@ -1639,7 +1635,16 @@ class LifespanTrainer:
             return
         if observations:
             self._remember_self(observations)
-        boundaries = batch_boundaries(surprise, self.cfg.event_boundary_percentile)
+        # Affect's memory outlet: how strongly each moment was felt raises or lowers the
+        # chance it closes an episode, and how strongly the episode is kept (``prune``
+        # keeps the most salient). Neutral salience leaves surprise alone to decide.
+        felt = torch.ones_like(surprise, dtype=torch.float32)
+        if observations and len(observations) == surprise.shape[1] \
+                and all(o.get("salience") is not None for o in observations):
+            felt = torch.stack([salience_weight(o["salience"]).reshape(-1).to(surprise.device)
+                                for o in observations], dim=1)
+        weighted = surprise.float() * felt
+        boundaries = batch_boundaries(weighted, self.cfg.event_boundary_percentile)
         paths = batch.get("path")
         for row, column in boundaries.nonzero(as_tuple=False).tolist():
             if disturbed is not None and bool(disturbed[row, column]):
@@ -1649,7 +1654,7 @@ class LifespanTrainer:
             self.episodic.write(
                 summary,
                 text=text,
-                salience=float(surprise[row, column]),
+                salience=float(weighted[row, column]),
                 age_years=self.curriculum.age_years,
                 source=paths[row] if isinstance(paths, (list, tuple)) else "media",
                 # Keyed separately so "have I seen this before" is answerable from

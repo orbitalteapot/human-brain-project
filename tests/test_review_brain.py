@@ -325,3 +325,76 @@ def test_the_memory_trace_recurs_in_float32_inside_autocast(tiny):
     with torch.autocast("cpu", dtype=torch.bfloat16):
         inside = hippocampus(latent, memory)
     assert inside.dtype == torch.float32 and torch.equal(inside, expected)
+
+
+# ------------------------------------------------------------------------- salience
+def test_salience_learns_what_was_felt_strongly_both_ways(tiny):
+    """Salience is trained to read how strongly the moment was felt, as measured (the
+    affect anchor's targets: unexpectedness and how much better or worse than expected),
+    so its head is pushed up where that was strong and down where it was weak. It used to
+    take its only gradient from multiplying the recall loss, which can only push it down."""
+    system = Brain(tiny).self_system
+    head = system.affect.salience_head[0]
+    memory = torch.randn(4, tiny.memory_dim)
+    observation = system.observe(memory, surprise=torch.zeros(4), evidence=torch.rand(4, 4))
+    signs = []
+    for felt in (1.0, 0.0):
+        observation["affect_targets"] = {"valence": torch.full((4,), 0.0),
+                                         "arousal": torch.full((4,), felt)}
+        head.bias.grad = None
+        total, metrics = system.losses(observation)
+        total.backward(retain_graph=True)
+        assert "self_salience" in metrics
+        signs.append(float(head.bias.grad.sum()))
+    assert signs[0] < 0.0 < signs[1]           # strongly felt: up; not felt: down
+
+
+def test_recall_no_longer_trains_salience_down(tiny, video_file):
+    """With its own objective switched off, salience takes no gradient from a media step:
+    weighting the recall loss by it no longer teaches it to shrink."""
+    torch.manual_seed(0)
+    trainer = LifespanTrainer(Brain(tiny), tiny, torch.device("cpu"), total_steps=10,
+                              curriculum=Curriculum(tiny))
+    trainer.model.self_system.weights.salience = 0.0
+    batch = next(iter(DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=2),
+                                 batch_size=2)))
+    trainer.step("media", batch)
+    grad = trainer.model.self_system.affect.salience_head[0].weight.grad
+    assert grad is None or float(grad.abs().max()) == 0.0
+
+
+def test_salience_raises_or_lowers_the_chance_an_episode_is_written(tiny):
+    """Two moments equally surprising: the one felt strongly is written, the one barely
+    felt is not, and what is kept carries how strongly it was felt."""
+    trainer = LifespanTrainer(Brain(tiny), tiny, torch.device("cpu"), total_steps=10,
+                              curriculum=Curriculum(tiny))
+    states = [{"memory": torch.randn(2, tiny.memory_dim)} for _ in range(3)]
+    surprise = torch.tensor([[1.0, 1.0, 0.0], [1.0, 1.0, 0.0]])
+    observations = [{"salience": torch.tensor([0.9, 0.1]), "state": None} for _ in range(3)]
+    trainer._remember_self = lambda observations: None
+    batch = {"text": torch.zeros(2, 3, tiny.text_tokens, dtype=torch.long), "path": ["a", "b"]}
+    trainer._write_episodes(states, surprise, batch, observations)
+    sources = [e.source for e in trainer.episodic.episodes if e is not None]
+    assert sources and set(sources) == {"a"}
+    assert all(abs(e.salience - 1.8) < 1e-6 for e in trainer.episodic.episodes if e is not None)
+
+
+def test_a_conversation_writes_what_it_felt_strongly(tiny, tmp_path):
+    """In conversation too: the moment's salience scales the surprise the segmenter
+    judges, and the strength the episode is kept with."""
+    from brain.interface import InteractionSession
+    from brain.memory import EpisodicStore, MindState
+
+    session = InteractionSession(
+        Brain(tiny), tiny, torch.device("cpu"), state=MindState(),
+        episodic=EpisodicStore(tiny.model_dim, 64), ear_backend="learned",
+        state_path=tmp_path / "mind.state")
+    with torch.no_grad():                       # it feels everything strongly
+        session.model.self_system.affect.salience_head[0].bias.fill_(20.0)
+    judged = []
+    session.segmenter.observe = lambda value: judged.append(value) or True
+    session.perceive("the cat jumped")
+    session.perceive("then it slept")
+    assert judged[-1] == pytest.approx(2.0 * session.last_surprise)
+    kept = [e for e in session.episodic.episodes if e is not None]
+    assert kept and kept[-1].salience == pytest.approx(2.0 * session.last_surprise)

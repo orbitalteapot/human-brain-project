@@ -331,10 +331,15 @@ class InteractionSession:
         self.continuity.after(self.state, self.model, outputs, self.self_observation, carried)
         # <<< continuity
 
-        if self.segmenter.observe(surprise) and text.strip():
+        # Affect's memory outlet, as in training: how strongly the moment was felt raises
+        # or lowers the chance it closes an episode, and how strongly it is kept.
+        from ..selfhood.affect import salience_weight
+
+        felt = float(salience_weight(self.self_observation["salience"]).mean())
+        if self.segmenter.observe(surprise * felt) and text.strip():
             self.episodic.write(
                 self.model.hippocampus.summarize(outputs["memory"][0]),
-                text=text, salience=surprise, age_years=self.state.age_years, source="live",
+                text=text, salience=surprise * felt, age_years=self.state.age_years, source="live",
                 visual=(outputs["identity"][0, -1].mean(dim=0)
                         if "identity" in outputs else None),
             )

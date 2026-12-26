@@ -23,7 +23,8 @@ interpretable: you can ask why it is negative and get an answer in terms of the 
 decoration is the specific sin being corrected. Affect here has three causal outlets,
 each of which can be ablated and measured:
 
-    salience         raises or lowers the chance an episode is written to memory
+    salience         raises or lowers the chance an episode is written to memory, and
+                     how strongly what is written is kept (``salience_weight``)
     gain             modulates top-down gain on vision and hearing
     temperature      widens or narrows exploration in action selection
 
@@ -36,6 +37,13 @@ one step ahead, using labels that arrive for free a step later; and where speech
 present it must predict the prosody of what was heard, which is measurable directly
 from the waveform. The second objective is what the original design intended
 ``prosody_weight`` for; that config field weights it (``SelfWeights.prosody``).
+
+Salience has a label of its own (``salience_loss``): how strongly the moment was felt,
+as measured — the larger of its unexpectedness and how much better or worse than
+expected it went, the two quantities the affect anchor pins arousal and valence to. A
+memory outlet is about what was felt strongly; those are the measurements of "strongly"
+this module already trusts, and they push the head up as readily as down. (Weighting a
+loss by it could not train it: a weight on a positive loss is only ever pushed down.)
 """
 
 from __future__ import annotations
@@ -312,6 +320,26 @@ def appraisal_forecast_loss(
     it is available on every corpus, including the silent ones where prosody is not.
     """
     return F.smooth_l1_loss(forecast.float(), next_appraisal.detach().float())
+
+
+def salience_weight(salience: torch.Tensor) -> torch.Tensor:
+    """How strongly a moment of ``salience`` (in [0, 1]) is written and kept: twice it, so
+    neutral salience (0.5) weighs 1.0 and leaves surprise alone to decide, as before there
+    was any affect. Carries no gradient: it is an outlet, trained by ``salience_loss``."""
+    return (2.0 * salience.detach().float()).clamp(0.0, 2.0)
+
+
+def salience_target(targets: Dict[str, torch.Tensor]) -> torch.Tensor:
+    """How strongly the moment was felt, as measured: the larger of the arousal target
+    (unexpectedness) and the valence target's magnitude (how much better or worse than
+    expected), in [0, 1]."""
+    return torch.maximum(targets["arousal"].float(), targets["valence"].float().abs()).clamp(0.0, 1.0)
+
+
+def salience_loss(affect: Dict[str, torch.Tensor], targets: Dict[str, torch.Tensor]) -> torch.Tensor:
+    """Salience against how strongly the moment was felt (``salience_target``): a squared error,
+    so the head is pushed up where the moment was felt strongly and down where it was not."""
+    return F.mse_loss(affect["salience"].float(), salience_target(targets).detach())
 
 
 def affect_anchor_loss(
