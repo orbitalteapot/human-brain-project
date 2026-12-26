@@ -546,3 +546,22 @@ def test_the_cerebellum_has_no_imagined_rollout_that_nothing_calls(tiny):
     cerebellum = Cerebellum(narrow)
     assert not hasattr(cerebellum, "rollout"), "it raised: " + str(
         pytest.raises(RuntimeError, cerebellum.rollout, torch.randn(2, 48), 2).value)[:60]
+
+
+# ------------------------------------------------------------- recall with few memories
+def test_recall_pads_with_nothing_when_it_has_fewer_memories(tiny):
+    """With an empty store recall gives zero tokens, "so early training needs no special
+    casing". With fewer episodes than ``top_k`` the missing ones went through the projection
+    and norm too and came back as a constant non-zero token, the same for every moment —
+    something remembered that nobody lived. They are zero, as with an empty store."""
+    from brain.regions.hippocampus import Hippocampus
+
+    torch.manual_seed(0)
+    hippocampus = Hippocampus(tiny)
+    query = torch.randn(3, tiny.model_dim)
+    assert torch.equal(hippocampus.recall(query, None, 4), torch.zeros(3, 4, tiny.model_dim))
+    store = torch.randn(2, tiny.model_dim)
+    recalled = hippocampus.recall(query, store, 4)
+    assert recalled.shape == (3, 4, tiny.model_dim)
+    assert recalled[:, :2].abs().sum() > 0
+    assert torch.equal(recalled[:, 2:], torch.zeros(3, 2, tiny.model_dim))
