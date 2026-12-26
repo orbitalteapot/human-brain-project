@@ -259,6 +259,8 @@ def _merged(refs: List[Tuple[float, str, str]], close: float) -> List[Tuple[floa
 
 
 def _trajectory_notes(item: Trajectory) -> str:
+    """The notes under a trajectory's chart: its change points (or why there are none), its
+    plateaus, its rising and falling stretches, and where the instrument's version changed."""
     lines = []
     if item.change_points:
         lines.append("Change points: " + "; ".join(f"({i + 1}) {p.describe()}" for i, p in enumerate(item.change_points))
@@ -282,6 +284,9 @@ def _trajectory_notes(item: Trajectory) -> str:
 
 # ------------------------------------------------------------------ the summary
 def _item(r: Result, life: Life) -> str:
+    """One milestone in the summary: for one reached, when it was reached and confirmed, its
+    first glimpse, its statistic against chance and combined p, when it was lost, and a
+    quote; for any other, the reason."""
     if r.status == REACHED:
         text = (f"<b>{c.esc(r.title)}</b> — day {r.reached_age} ({c.esc(r.reached)}), confirmed day "
                 f"{r.confirmed_age}")
@@ -301,6 +306,8 @@ def _item(r: Result, life: Life) -> str:
 
 
 def summary(assessment: Assessment) -> str:
+    """The summary card: the milestones grouped by status (reached, glimpsed, not yet, not
+    computable), and the caveats to read them with."""
     life = assessment.life
     groups = assessment.by_status()
     heads = ((REACHED, "Reached robustly", "good", "✓"), (GLIMPSED, "Glimpsed, not robust", "info", "~"),
@@ -329,6 +336,9 @@ def summary(assessment: Assessment) -> str:
 
 
 def details(results: Sequence[Result], life: Life) -> str:
+    """The card on each milestone: a table of its status, ages, statistic and chance, p,
+    stability, what happened since and the evidence rows, with how each is judged folded
+    below."""
     rows = []
     for r in results:
         after = ""
@@ -351,6 +361,8 @@ def details(results: Sequence[Result], life: Life) -> str:
 
 
 def periods(assessment: Assessment) -> str:
+    """The card comparing each trajectory's daily values in one development period with the
+    next."""
     table = assessment.comparisons
     rows = [[r.trajectory, r.period_a, r.period_b, r.n_a, r.n_b, r.mean_a, r.mean_b, r.difference, r.hedges_g,
              r.cliffs_delta, _p(r.p)] for r in table.itertuples()] if not table.empty else []
@@ -392,12 +404,15 @@ def milestones_report(data: ResearchData, identified: bool = False, definitions:
     by_id = {r.id: r for r in assessment.milestones}
     charts = [trajectory_chart(t, life, by_id.get(t.milestone), int(definitions.settings["smooth_days"]))
               for t in assessment.trajectories]
+    # Built apart, not inside the f-string below: a quote of the f-string's own kind inside
+    # its braces parses only on Python 3.12 and later, and ./hbp runs on 3.9 and newer.
+    drawn = "".join(charts) if charts else '<p class="empty">No trajectories defined.</p>'
     body.append('<section class="card"><h2>Trajectories</h2><p class="sub">One number per measured day on its age. The '
                 'trend is the mean of the daily values in a centred window; the band its 95% t-interval. Change points '
                 'are found by binary segmentation, each kept only if a permutation test of the best split gives '
                 f'p &lt; {definitions.settings["alpha"]:g} (deeper splits at a stricter level); a level stretch of '
                 f'{definitions.settings["plateau_days"]} days or more is a plateau.</p>'
-                f'<div class="grid2">{"".join(charts) if charts else '<p class="empty">No trajectories defined.</p>'}'
+                f'<div class="grid2">{drawn}'
                 '</div></section>')
     body.append(periods(assessment))
     body.append(_record_card(data))

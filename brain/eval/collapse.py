@@ -83,6 +83,7 @@ class CollapseMonitor:
         return change is not None and change < -0.5 * latest
 
     def summary(self) -> Dict[str, float]:
+        """The mean of each statistic over the window."""
         return {
             name: sum(series) / len(series)
             for name, series in self.history.items()

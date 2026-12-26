@@ -126,6 +126,10 @@ EXPLAINED = {
 
 # ------------------------------------------------------------------ configuration
 def _rule_config(name: str, given: Dict[str, Any], base: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """One rule's settings checked: its kind's defaults, then ``base`` (the rule as the
+    defaults give it), then ``given`` over them. Every key must be one its kind takes, each
+    of the type of its default; ``above``, ``below`` and ``falling`` need a channel.
+    ``ValueError`` naming the rule otherwise."""
     kind = given.get("kind", (base or {}).get("kind"))
     if kind not in KINDS:
         raise ValueError(f"welfare rule {name!r}: kind must be one of {', '.join(KINDS)}, not {kind!r}")
@@ -260,6 +264,10 @@ def _sessions(value: Any) -> List[str]:
 # ------------------------------------------------------------------ rules
 @dataclass
 class Firing:
+    """A rule that fired: what it read and against what, how long it held, the message,
+    whether it ends sessions (and which; ``None``: every open one), and anything more it
+    says."""
+
     rule: str
     channel: str
     value: float
@@ -319,10 +327,15 @@ class Run:
 
 
 class Rule:
+    """A welfare rule: its name and settings, and the longest gap between samples that still
+    counts as one run (``max_gap``). Fed each state row by ``update``."""
+
     def __init__(self, name: str, config: Dict[str, Any], max_gap: float):
         self.name, self.config, self.max_gap = name, config, float(max_gap)
 
     def update(self, t: float, data: Dict[str, Any], sessions: List[str]) -> List[Firing]:
+        """What this rule raises on one state row at time ``t``, with the sessions open
+        then."""
         raise NotImplementedError
 
 
@@ -336,6 +349,8 @@ class Threshold(Rule):
         self.up = config["kind"] == "above"
 
     def update(self, t, data, sessions):
+        """The channel read from the row and held against its level (``Run``): a firing once
+        it has held long enough."""
         value = read_channel(data, self.config["channel"])
         if value is None:
             return []
@@ -360,6 +375,7 @@ class Distress(Rule):
                        config["cooldown"], max_gap)
 
     def update(self, t, data, sessions):
+        """Valence and arousal read from the row and held against their levels (``Run``)."""
         valence, arousal = read_channel(data, "valence"), read_channel(data, "arousal")
         if valence is None or arousal is None:
             return []
@@ -386,6 +402,9 @@ class Falling(Rule):
         self.last: Optional[float] = None
 
     def update(self, t, data, sessions):
+        """The channel's median over the last ``smooth`` samples, against its highest median
+        in the last ``window`` seconds: fires when it has fallen by ``drop``, again only
+        after it has come back within half of that and ``cooldown`` has passed."""
         value = read_channel(data, self.config["channel"])
         if value is None:
             return []
@@ -397,6 +416,7 @@ class Falling(Rule):
         self.raw.append(value)
         if len(self.raw) < self.raw.maxlen:
             return []
+        # The median of the last ``smooth`` samples (the upper one of an even count).
         now = sorted(self.raw)[len(self.raw) // 2]
         self.smoothed.append((t, now))
         while self.smoothed and t - self.smoothed[0][0] > self.config["window"]:
@@ -435,6 +455,8 @@ class _Trend:
         self.sty += sign * t * y
 
     def add(self, t: float, y: float, window: float) -> None:
+        """Add a sample at ``t`` (absolute) and drop the samples older than ``window``
+        seconds before it."""
         t -= self.origin
         self.points.append((t, y))
         self._add(t, y, 1.0)
@@ -464,6 +486,10 @@ class Worsening(Rule):
         self.trends: Dict[str, _Trend] = {}
 
     def update(self, t, data, sessions):
+        """For each open session, how bad it is (``badness``) fitted against time over the
+        last ``window`` seconds: fires once per session when the fitted rise over at least
+        ``min_seconds`` reaches ``rise`` with a correlation of at least ``correlation``. A
+        session not seen for an hour is forgotten."""
         y = badness(data)
         if y is None:
             return []
@@ -549,6 +575,9 @@ class WelfareMonitor:
                 pass
 
     def _act(self, firing: Firing, row: Dict[str, Any]) -> None:
+        """Carry out a firing: its ``welfare`` row, kept in the alerts (and their file),
+        said in the log, the targeted sessions ended (reason ``welfare``) when the rule ends
+        sessions, and every alert hook called."""
         open_now = (sorted(self.record.open_sessions) if self.record is not None
                     else _sessions(row.get("session")))
         targets = [s for s in (firing.sessions if firing.sessions is not None else open_now)
@@ -627,6 +656,8 @@ def read_alerts(root: PathLike = DEFAULT_ROOT, limit: int = 20) -> List[Dict[str
 
 
 def _read_alerts_file(path: Path, limit: int) -> List[Dict[str, Any]]:
+    """The last ``limit`` alerts in the file at ``path`` (none when it cannot be read; bad
+    lines skipped)."""
     try:
         handle = path.open("r", encoding="utf-8")
     except OSError:                      # none yet, or not this account's to read
@@ -654,6 +685,8 @@ def replay(root: PathLike = DEFAULT_ROOT, config: Optional[Dict[str, Any]] = Non
 
 # ------------------------------------------------------------------ the command line
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The command line: write the ``defaults``, show the newest ``alerts``, or ``replay``
+    the rules over the record."""
     parser = argparse.ArgumentParser(prog="python -m brain.research.welfare",
                                      description="Welfare rules over the entity's state.")
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT, help="the record's folder")

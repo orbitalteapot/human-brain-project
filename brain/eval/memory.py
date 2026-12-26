@@ -46,7 +46,7 @@ import shutil
 import tempfile
 import time
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence
+from typing import Callable, Dict, List, Optional, Sequence
 
 import numpy as np
 
@@ -76,6 +76,9 @@ CHATTER = ("the weather is turning", "did you see the birds this morning", "the 
 
 
 class Clock:
+    """The simulated clock a test life runs on: ``t`` seconds since the epoch, moved forward
+    by the test, read by ``LifeMemory`` as its ``clock``."""
+
     def __init__(self, start: float = START):
         self.t = float(start)
 
@@ -154,6 +157,14 @@ def _chatter(life: LifeMemory, clock: Clock, rng: np.random.Generator, until: fl
 def forgetting(delays: Sequence[float] = (60, 3600, DAY, 7 * DAY, 30 * DAY), facts_per_delay: int = 8,
                per_day: float = 600, window: int = 200, seed: int = 0,
                root: Optional[Path] = None) -> Dict[str, object]:
+    """The forgetting curve. Facts its owner tells it are scheduled at each delay before the
+    end of a simulated life, each followed within a minute by someone else saying a
+    near-identical decoy, and buried in ``per_day`` rows of other talk and moments. At the
+    end each fact's question is asked as the owner, and the top recall scores only if it is
+    exactly the owner's sentence. Per delay: the share recalled by its memory, by a recent
+    transcript only (the last ``window`` utterances), by meaning only, and with no memory (0
+    by construction). The life is built under ``root`` (a temporary directory by default)
+    and the directory is removed afterwards."""
     rng = np.random.default_rng(seed)
     root = Path(root or tempfile.mkdtemp(prefix="forgetting-"))
     clock = Clock()
@@ -166,10 +177,12 @@ def forgetting(delays: Sequence[float] = (60, 3600, DAY, 7 * DAY, 30 * DAY), fac
     for i, delay in enumerate(delays):
         for j in range(facts_per_delay):
             fact = facts[i * facts_per_delay + j]
+            # Told up to half its delay (at most 5 minutes) earlier than the delay says, so facts of
+            # one delay are not told all at one moment.
             schedule.append((end - delay - float(rng.uniform(0, min(delay, 600) * 0.5)), fact, delay))
     schedule.sort(key=lambda item: item[0])
     others = [p for p in PEOPLE]
-    for when, fact, delay in schedule:
+    for when, fact, _ in schedule:
         _chatter(life, clock, rng, when, per_day, others + ["Alex"])
         clock.t = when
         life.heard("you", fact["said"])                               # the owner, typing
@@ -182,6 +195,7 @@ def forgetting(delays: Sequence[float] = (60, 3600, DAY, 7 * DAY, 30 * DAY), fac
     curve: Dict[str, Dict[str, float]] = {}
     for delay in delays:
         mine = [f for _, f, d in schedule if d == delay]
+        # No memory recalls nothing: that control is 0 by construction, kept for the table.
         scores = {"hybrid": 0, "recent_only": 0, "meaning_only": 0, "no_memory": 0}
         for fact in mine:
             for name, options in (("hybrid", {}), ("recent_only", {"within": recent}),
@@ -580,67 +594,78 @@ def latency(sizes: Sequence[int] = (1_000_000, 10_000_000), root: Optional[Path]
         began = time.monotonic()
         log_, topics, vocabulary, people = build_large(root / "lifelog", size, log=log)
         built = time.monotonic() - began
-
-        def timed(function, repeats):
-            times = []
-            for _ in range(repeats):
-                start = time.perf_counter()
-                function()
-                times.append(1000 * (time.perf_counter() - start))
-            return {"p50_ms": round(float(np.percentile(times, 50)), 2),
-                    "p95_ms": round(float(np.percentile(times, 95)), 2)}
-
-        zipf = 1.0 / np.arange(1, len(vocabulary) + 1) ** 1.05
-
-        def query_vector():                      # three words, drawn as rows' words are
-            vector = topics[rng.choice(len(vocabulary), 3, p=zipf / zipf.sum())].sum(axis=0)
-            return (vector / np.linalg.norm(vector)).astype(np.float32)
-
-        stats = {"rows": len(log_), "build_s": round(built, 1),
-                 "disk_gb": round(log_.disk_bytes() / 1e9, 2)}
-        stats["meaning_coarse_index_top10"] = timed(lambda: log_.nearest(query_vector(), 10), queries)
-        stats["meaning_coarse_index_top10_nprobe64"] = timed(
-            lambda: log_.nearest(query_vector(), 10, nprobe=64), queries)
-        stats["words_2_terms"] = timed(lambda: log_.keyword(
-            [vocabulary[int(rng.integers(50, 2000))], vocabulary[int(rng.integers(50, 2000))]], 10), queries)
-
-        def person_window():
-            t0 = log_.time(int(rng.integers(len(log_) - 2000)))
-            lo, hi = log_.time_range(t0, t0 + 7 * DAY)
-            ids = log_.postings(f"who:{people[int(rng.integers(len(people)))].lower()}")
-            ids = ids[(ids >= lo) & (ids < hi)]
-            return log_.nearest(query_vector(), 10, lo, hi, candidates=ids)
-        stats["person_in_a_week_by_meaning"] = timed(person_window, queries)
-        stats["time_window_day"] = timed(lambda: log_.time_range(
-            log_.time(int(rng.integers(len(log_) - 1))), log_.time(int(rng.integers(len(log_) - 1))) + DAY), queries)
-
-        agree, agree64, exact_times = [], [], []
-        for _ in range(exact_checks):
-            vector = query_vector()
-            start = time.perf_counter()
-            exact = log_.brute_nearest(vector, 10)
-            exact_times.append(1000 * (time.perf_counter() - start))
-            # Agreement on scores, not ids: ties among equal-scoring rows are common.
-            floor = exact[-1][1] - 1e-4
-            agree.append(sum(score >= floor for _, score in log_.nearest(vector, 10)) / 10)
-            agree64.append(sum(score >= floor for _, score in log_.nearest(vector, 10, nprobe=64)) / 10)
-        stats["meaning_exact_top10_ms"] = round(float(np.median(exact_times)), 1)
-        stats["coarse_index_recall_at_10"] = round(float(np.mean(agree)), 3)
-        stats["coarse_index_recall_at_10_nprobe64"] = round(float(np.mean(agree64)), 3)
-
-        life = LifeMemory(root, clock=lambda: log_.last_time, writable=False)
-        life.log.close()
-        life.log = log_
-        stats["question_yesterday_evening_end_to_end"] = timed(lambda: life.recall(
-            f"what was said about {vocabulary[int(rng.integers(50, 500))]} yesterday evening", 5), queries)
-        stats["question_whole_life_end_to_end"] = timed(lambda: life.recall(
-            f"what was said about {vocabulary[int(rng.integers(50, 2000))]} and "
-            f"{vocabulary[int(rng.integers(50, 2000))]}", 5), queries)
+        stats = _latency_of(log_, topics, vocabulary, people, root, rng, queries, exact_checks, built)
         results[f"{size:,}"] = stats
         log(f"{size:,} rows: {json.dumps(stats)}")
     if log_ is not None:
         log_.close()
     return results
+
+
+def _timed(function: Callable[[], object], repeats: int) -> Dict[str, float]:
+    """Median and 95th-percentile milliseconds of ``repeats`` calls of ``function``."""
+    times = []
+    for _ in range(repeats):
+        start = time.perf_counter()
+        function()
+        times.append(1000 * (time.perf_counter() - start))
+    return {"p50_ms": round(float(np.percentile(times, 50)), 2),
+            "p95_ms": round(float(np.percentile(times, 95)), 2)}
+
+
+def _latency_of(log_, topics: np.ndarray, vocabulary: List[str], people: List[str], root: Path,
+                rng: np.random.Generator, queries: int, exact_checks: int, built: float) -> Dict[str, object]:
+    """One large lifelog's query latencies (``latency``): meaning (coarse index, wider probe,
+    exact), words, a person in a week, a day's time window and whole questions end to end,
+    and the coarse index's agreement with exact search; beside its rows, its size on disk and
+    the seconds it took to build (``built``). Its queries are drawn from ``rng``, which goes
+    on from one size to the next."""
+    zipf = 1.0 / np.arange(1, len(vocabulary) + 1) ** 1.05
+
+    def query_vector():                      # three words, drawn as rows' words are
+        vector = topics[rng.choice(len(vocabulary), 3, p=zipf / zipf.sum())].sum(axis=0)
+        return (vector / np.linalg.norm(vector)).astype(np.float32)
+
+    stats = {"rows": len(log_), "build_s": round(built, 1), "disk_gb": round(log_.disk_bytes() / 1e9, 2)}
+    stats["meaning_coarse_index_top10"] = _timed(lambda: log_.nearest(query_vector(), 10), queries)
+    stats["meaning_coarse_index_top10_nprobe64"] = _timed(
+        lambda: log_.nearest(query_vector(), 10, nprobe=64), queries)
+    stats["words_2_terms"] = _timed(lambda: log_.keyword(
+        [vocabulary[int(rng.integers(50, 2000))], vocabulary[int(rng.integers(50, 2000))]], 10), queries)
+
+    def person_window():
+        t0 = log_.time(int(rng.integers(len(log_) - 2000)))
+        lo, hi = log_.time_range(t0, t0 + 7 * DAY)
+        ids = log_.postings(f"who:{people[int(rng.integers(len(people)))].lower()}")
+        ids = ids[(ids >= lo) & (ids < hi)]
+        return log_.nearest(query_vector(), 10, lo, hi, candidates=ids)
+    stats["person_in_a_week_by_meaning"] = _timed(person_window, queries)
+    stats["time_window_day"] = _timed(lambda: log_.time_range(
+        log_.time(int(rng.integers(len(log_) - 1))), log_.time(int(rng.integers(len(log_) - 1))) + DAY), queries)
+
+    agree, agree64, exact_times = [], [], []
+    for _ in range(exact_checks):
+        vector = query_vector()
+        start = time.perf_counter()
+        exact = log_.brute_nearest(vector, 10)
+        exact_times.append(1000 * (time.perf_counter() - start))
+        # Agreement on scores, not ids: ties among equal-scoring rows are common.
+        floor = exact[-1][1] - 1e-4
+        agree.append(sum(score >= floor for _, score in log_.nearest(vector, 10)) / 10)
+        agree64.append(sum(score >= floor for _, score in log_.nearest(vector, 10, nprobe=64)) / 10)
+    stats["meaning_exact_top10_ms"] = round(float(np.median(exact_times)), 1)
+    stats["coarse_index_recall_at_10"] = round(float(np.mean(agree)), 3)
+    stats["coarse_index_recall_at_10_nprobe64"] = round(float(np.mean(agree64)), 3)
+
+    life = LifeMemory(root, clock=lambda: log_.last_time, writable=False)
+    life.log.close()
+    life.log = log_
+    stats["question_yesterday_evening_end_to_end"] = _timed(lambda: life.recall(
+        f"what was said about {vocabulary[int(rng.integers(50, 500))]} yesterday evening", 5), queries)
+    stats["question_whole_life_end_to_end"] = _timed(lambda: life.recall(
+        f"what was said about {vocabulary[int(rng.integers(50, 2000))]} and "
+        f"{vocabulary[int(rng.integers(50, 2000))]}", 5), queries)
+    return stats
 
 
 # ------------------------------------------------------------------ all of it
@@ -691,6 +716,8 @@ def run_battery(quick: bool = True, seed: int = 0, log=print,
 
 
 def battery_lines(report: Dict[str, object]) -> List[str]:
+    """The battery's report as lines for a person: each measure that ran, beside its
+    controls."""
     lines = []
     forgetting_ = report.get("forgetting")
     if forgetting_:
@@ -781,8 +808,13 @@ def people_command(life) -> List[str]:
     lines = []
     for person in rows:
         views = {cue: len(bank) for cue, bank in life.people.banks.get(person.pid, {}).items()}
-        views.update({"voice print": len(table[person.pid].counts)                 # speaker
-                      for table in life.people.prints.prints.values() if person.pid in table})
+        # >>> speaker: one "voice print" entry however many speaker models made a print of
+        # them (a print per model space): the most meetings any of their prints holds.
+        meetings = [len(table[person.pid].counts) for table in life.people.prints.prints.values()
+                    if person.pid in table]
+        if meetings:
+            views["voice print"] = max(meetings)
+        # <<< speaker
         line = f"  {life.people.describe(person, now)}; familiarity {person.familiarity():.2f}"
         if person.facts:
             line += f"; told it {len(person.facts)} thing{'s' if len(person.facts) != 1 else ''} " \
@@ -815,6 +847,8 @@ def diary_command(life, prefix, argument: str = "", voice=None) -> List[str]:
 
 
 def main(argv=None) -> int:
+    """The command line (the module docstring): the battery, or with ``--latency`` the large
+    lifelogs; the report written to ``--out`` as JSON when given."""
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--quick", action="store_true")

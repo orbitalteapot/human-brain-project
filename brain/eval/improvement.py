@@ -101,14 +101,19 @@ CONVERSATION = "grounded_production"
 
 
 def domain_of(family: str) -> str:
+    """The domain a family is scored under: ``practice:<family>``."""
     return f"practice:{family}"
 
 
 def family_of(domain: str) -> str:
+    """The family a ``practice:`` domain scores, or ``""`` for a domain that is not a
+    family's."""
     return domain.split(":", 1)[1] if domain.startswith("practice:") else ""
 
 
 def is_tool_family(family: str) -> bool:
+    """Whether ``family`` is one of the tool families defined here rather than a practice
+    family."""
     return family in TOOL_STRUCTURES
 
 
@@ -251,10 +256,15 @@ class HelperCalls:
         self.failures = 0
 
     def value(self, item: P.Item):
+        """What its helper for the item's family returns for the item's question, or
+        ``None`` when it has no helper for that family or the call failed. Each question is
+        asked of a helper once per measurement; a repeat returns the first answer."""
         entry = self.helpers.get(item.family)
         box, name = entry if isinstance(entry, tuple) else (self.toolbox, entry)
         if not name or box is None or name not in box:
             return None
+        # By toolbox too: a helper on trial (in its scratch toolbox) may share its name with
+        # the approved one.
         key = (id(box), name, item.heard())
         if key not in self._seen:
             self.calls += 1
@@ -287,6 +297,7 @@ class Score:
         return (self.value - self.chance) / max(1.0 - self.chance, 1e-6)
 
     def row(self) -> Dict[str, object]:
+        """The score as a table row: without the per-item lists, with ``normalized`` added."""
         row = asdict(self)
         row.pop("outcomes")
         row.pop("confidences")
@@ -328,6 +339,10 @@ def paired(before: Score, after: Score) -> Tuple[Score, Score]:
 
 @dataclass
 class Survey:
+    """One measurement of every domain it can be scored on tonight: the scores, the domains
+    that could not be measured and why, how many helper calls were made, and how much of the
+    plan the deadline let it score."""
+
     seed: int
     n: int
     scores: Dict[str, Score] = field(default_factory=dict)
@@ -341,6 +356,7 @@ class Survey:
     cut: bool = False
 
     def table(self) -> Dict[str, Dict[str, object]]:
+        """Each domain's score as a row (``Score.row``), in domain order."""
         return {d: s.row() for d, s in sorted(self.scores.items())}
 
     def scored(self) -> Dict[str, int]:
@@ -509,6 +525,10 @@ def sign_test(before: Sequence[float], after: Sequence[float]) -> float:
 
 @dataclass
 class Verdict:
+    """The judgement of one means: the target's and control's values before and after, the
+    net effect (target gain minus control gain), whether it was kept, the paired test's
+    p-value and item count, the reason, and any other domain it significantly harmed."""
+
     target: str
     control: str
     before: float
@@ -525,6 +545,8 @@ class Verdict:
     harmed: Dict[str, float] = field(default_factory=dict)   # domain -> its significant fall
 
     def describe(self) -> str:
+        """The verdict in one line: target and control before and after, net effect, cost,
+        kept or undone."""
         control = (f" vs {self.control} {self.control_before:.0%}->{self.control_after:.0%}"
                    if self.control else " (no control measured)")
         cost = ("; but it cost " + ", ".join(f"{d} {v:+.0%}" for d, v in self.harmed.items())
@@ -692,6 +714,8 @@ def twin_nights(treated: Sequence[Dict[str, float]], untreated: Sequence[Dict[st
 
 
 def twin_lines(result: Dict[str, object]) -> List[str]:
+    """The twin comparison (``twin_nights``) as lines for a person: each night's effect, the
+    mean, and each domain over the whole run."""
     lines = ["The improve phase against its twin without it (same brain, same nights, same items):"]
     for row in result["nights"]:
         lines.append(f"  night {row['night']}: aimed at {row['target']:28s} "
@@ -708,6 +732,8 @@ def twin_lines(result: Dict[str, object]) -> List[str]:
 
 
 def read_log(path: Union[str, Path]) -> List[Dict[str, object]]:
+    """The rows of a JSON-lines log (such as ``<checkpoint>.tooluse.jsonl``); a line that
+    does not parse is skipped, and a missing file gives no rows."""
     rows = []
     path = Path(path)
     if path.exists():
@@ -727,4 +753,5 @@ def morning(mind, material, *, n: int, seed: int, toolbox=None,
 
 
 def stamp() -> str:
+    """The local time to the minute, as the improve phase stamps its rows and reports."""
     return dt.datetime.now().strftime("%Y-%m-%d %H:%M")

@@ -155,9 +155,12 @@ class ResearchData:
     unregistered: int = 0                  # people a pseudonymised copy named U01.. (not in the registry)
 
     def tables(self) -> Dict[str, pd.DataFrame]:
+        """Every table by its name (``TABLES``)."""
         return {name: getattr(self, name) for name in TABLES}
 
     def time_range(self) -> Tuple[Optional[float], Optional[float]]:
+        """The times of the first and last rows read (Unix seconds), or ``(None, None)``
+        with no rows."""
         if self.events.empty:
             return None, None
         return float(self.events["t"].min()), float(self.events["t"].max())
@@ -224,6 +227,8 @@ class ResearchData:
         return sorted(n for n in names if _a_person(n))
 
     def describe(self) -> str:
+        """What was read, in one line: the record, its verdict, the time span, and each
+        table's size."""
         first, last = self.time_range()
         span = "no rows" if first is None else f"{_iso(first)} .. {_iso(last)}"
         counts = ", ".join(f"{name} {len(getattr(self, name))}" for name in TABLES if name != "provenance")
@@ -483,6 +488,9 @@ def _frame(records: List[Dict[str, Any]], columns: Sequence[str] = ()) -> pd.Dat
 
 
 def _events(rows: List[Dict[str, Any]]) -> pd.DataFrame:
+    """The ``events`` table: one row per record row, with its kind, who, tick, the personal
+    fields erased from it, and each data field as a ``data.<key>`` column (nested values as
+    JSON)."""
     records = []
     for row in rows:
         record = _base(row)
@@ -499,6 +507,9 @@ def _events(rows: List[Dict[str, Any]]) -> pd.DataFrame:
 
 
 def _utterances(rows: List[Dict[str, Any]]) -> pd.DataFrame:
+    """The ``utterances`` table: what it heard (speaker, to whom, from a film or not) and
+    what it said (to whom, and as what: speech, reply, draft, thought), one row each, other
+    data fields as columns."""
     records = []
     for row in rows:
         kind = row.get("kind")
@@ -552,6 +563,8 @@ def behaviour(verb: Any, move: Any = None, turn: Any = None) -> str:
 
 
 def _actions(rows: List[Dict[str, Any]]) -> pd.DataFrame:
+    """The ``actions`` table: one row per ``action`` row, its data flattened one level, with
+    its ethogram category (``behaviour``)."""
     records = []
     for row in rows:
         if row.get("kind") != "action":
@@ -567,6 +580,9 @@ def _actions(rows: List[Dict[str, Any]]) -> pd.DataFrame:
 
 
 def _states(rows: List[Dict[str, Any]]) -> pd.DataFrame:
+    """The ``states`` table: one row per ``state`` row, its data flattened two levels deep;
+    the affect columns, and the needs, interoception, policy, region and bond columns that
+    hold only numbers, made numeric."""
     records = []
     for row in rows:
         if row.get("kind") != "state":
@@ -639,6 +655,8 @@ def _in_effect(frame: pd.DataFrame, provenance: pd.DataFrame, own: Optional[pd.S
 
 
 def _measures(rows: List[Dict[str, Any]], provenance: pd.DataFrame) -> pd.DataFrame:
+    """The ``measures`` table: one row per ``measure`` row, its result flattened two levels
+    deep, with the code commit and checkpoint fingerprint in effect (``_in_effect``)."""
     records, own = [], []
     for row in rows:
         if row.get("kind") != "measure":
@@ -662,6 +680,7 @@ def _measures(rows: List[Dict[str, Any]], provenance: pd.DataFrame) -> pd.DataFr
 
 
 def _nights(rows: List[Dict[str, Any]], provenance: pd.DataFrame) -> pd.DataFrame:
+    """The ``nights`` table: one row per ``night`` row, with the provenance in effect at it."""
     records, own = [], []
     for row in rows:
         if row.get("kind") != "night":
@@ -679,6 +698,8 @@ def _nights(rows: List[Dict[str, Any]], provenance: pd.DataFrame) -> pd.DataFram
 
 def _sessions_in_window(infos: Dict[str, Dict[str, Any]], session_rows: List[Dict[str, Any]],
                         lo: Optional[float], hi: Optional[float]) -> List[str]:
+    """The sessions to read for a time window: every session file whose time overlaps ``[lo,
+    hi)``, and any session a row in the window was written in."""
     ids = []
     for sid, info in infos.items():
         started = float(info.get("started") or 0)
@@ -786,11 +807,10 @@ def _sessions(root: Path, ids: Sequence[str], infos: Dict[str, Dict[str, Any]],
         end = ends.get(sid)
         chained = (begin or {}).get("data") or {}
         source = "chain" if begin is not None else "file"
-        def pick(key: str, default: Any = None) -> Any:
-            if begin is not None:
-                return chained.get(key, default)
-            return info.get(key, default)
-        names, roles, count = _participants(pick("participants", []))
+        # What the session said of itself: its begin row's data when the chain has the row,
+        # else its file.
+        said = chained if begin is not None else info
+        names, roles, count = _participants(said.get("participants", []))
         started = begin["t"] if begin is not None else info.get("started")
         ended = end["t"] if end is not None else info.get("ended")
         reason = ((end or {}).get("data") or {}).get("reason") if end is not None else info.get("end_reason")
@@ -798,9 +818,9 @@ def _sessions(root: Path, ids: Sequence[str], infos: Dict[str, Dict[str, Any]],
         nobody = ended is not None and str(reason or "") in ENDED_BY and not (end or {}).get("who")
         rows_in = int(counts.get(sid, 0))
         records.append({
-            "id": sid, "title": pick("title", ""), "protocol": pick("protocol", ""),
+            "id": sid, "title": said.get("title", ""), "protocol": said.get("protocol", ""),
             "participant_names": names, "participant_roles": roles, "participants": count,
-            "learn": pick("learn", True), "live": pick("live", True), "notes": pick("notes", ""),
+            "learn": said.get("learn", True), "live": said.get("live", True), "notes": said.get("notes", ""),
             "started": started, "ended": ended,
             "duration_s": (float(ended) - float(started)) if ended is not None and started is not None else None,
             "end_reason": reason, "ended_by": str(reason) if nobody else "", "open": ended is None,
@@ -886,6 +906,9 @@ def marker_locked(data: ResearchData, columns: Sequence[str] = ("valence", "arou
 
 
 def _interpolate(times: np.ndarray, values: np.ndarray, grid: np.ndarray, gap: float) -> np.ndarray:
+    """``values`` at ``times`` read at each point of ``grid`` by linear interpolation
+    between the two samples around it; ``NaN`` where the grid point is outside the samples
+    or either of the two is more than ``gap`` seconds away (a gap in the trace stays a gap)."""
     out = np.full(len(grid), np.nan)
     right = np.searchsorted(times, grid, side="left")
     for i, (g, r) in enumerate(zip(grid, right)):
@@ -1291,9 +1314,12 @@ class Comparison:
     alternative: str = "two-sided"  # or "greater" (b > a) / "less" (b < a): a one-sided test
 
     def as_dict(self) -> Dict[str, Any]:
+        """The comparison as plain values."""
         return {f.name: getattr(self, f.name) for f in fields(self)}
 
     def describe(self) -> str:
+        """The comparison in one sentence: means, difference, effect sizes and the
+        permutation p."""
         return (f"{self.label_a}: mean {self.mean_a:.4g} (n {self.n_a}); {self.label_b}: mean {self.mean_b:.4g} "
                 f"(n {self.n_b}); difference {self.difference:+.4g}, Hedges' g {self.hedges_g:.3g}, "
                 f"Cliff's delta {self.cliffs_delta:.3g}; permutation p = {self.p:.3g} ({_sided(self.alternative)}, "
@@ -1303,6 +1329,9 @@ class Comparison:
 
 
 def hedges_g(a: np.ndarray, b: np.ndarray) -> float:
+    """Hedges' g of ``b`` against ``a``: the difference of means over the pooled standard
+    deviation, small-sample corrected; ``NaN`` with fewer than two values in a group or no
+    spread."""
     n_a, n_b = len(a), len(b)
     if n_a < 2 or n_b < 2:
         return float("nan")
@@ -1314,6 +1343,8 @@ def hedges_g(a: np.ndarray, b: np.ndarray) -> float:
 
 
 def cliffs_delta(a: np.ndarray, b: np.ndarray) -> float:
+    """Cliff's delta of ``b`` against ``a``: P(b > a) - P(b < a) over every pair, from -1 to
+    1; ``NaN`` when a group is empty."""
     if not len(a) or not len(b):
         return float("nan")
     ordered = np.sort(a)

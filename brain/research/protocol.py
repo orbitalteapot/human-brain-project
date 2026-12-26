@@ -103,6 +103,9 @@ Number = (int, float)
 
 @dataclass(frozen=True)
 class Field:
+    """One field a step may take: the types it accepts, whether it is required, and what it
+    is."""
+
     kinds: tuple
     required: bool = False
     help: str = ""
@@ -166,20 +169,29 @@ class ProtocolError(ValueError):
 
 @dataclass
 class Step:
+    """One step of a protocol: its place in the file, what it does, and its fields."""
+
     index: int
     do: str
     args: Dict[str, Any]
 
     @property
     def where(self) -> str:
+        """Where the step is, for problems and logs: ``steps[3] (say)``."""
         return f"steps[{self.index}] ({self.do})"
 
     def get(self, key: str, default: Any = None) -> Any:
+        """The step's field ``key``, or ``default``."""
         return self.args.get(key, default)
 
 
 @dataclass
 class Protocol:
+    """A protocol read and checked: its name and version, what it is for, whether the night
+    may learn from it, its participants and steps, the seed and start time a fork lives it
+    with, the file it came from and that file's SHA-256, and whether a fork's copy is kept
+    and trained."""
+
     name: str
     version: str
     description: str
@@ -195,21 +207,27 @@ class Protocol:
 
     @property
     def ident(self) -> str:
+        """``name@version``, as sessions and studies name it."""
         return f"{self.name}@{self.version}"
 
     @property
     def title(self) -> str:
+        """The session's title: its ``begin`` step's, else its name."""
         return str(self.steps[0].get("title", self.name)) if self.steps else self.name
 
     def role_of(self, name: str) -> str:
+        """The role of participant ``name``, or ``""`` if they are not one."""
         return next((p["role"] for p in self.participants if p["name"] == name), "")
 
     def uses(self, do: str) -> bool:
+        """Whether any step does ``do``."""
         return any(s.do == do for s in self.steps)
 
 
 # ------------------------------------------------------------------ reading
 def household_names() -> Tuple[str, ...]:
+    """The names of the world's household (``world/people``); none when its file cannot be
+    read."""
     try:
         from world.people import load_household
 
@@ -231,6 +249,9 @@ def load(path, mode: Optional[str] = None) -> Protocol:
 
 
 def parse(text: str, path: str = "", mode: Optional[str] = None, digest: str = "") -> Protocol:
+    """Read and check a protocol's TOML ``text`` (``mode`` as for ``load``);
+    ``ProtocolError`` with every problem found. ``digest`` is the SHA-256 of the file it
+    came from (of ``text`` when not given)."""
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
@@ -246,6 +267,9 @@ def parse(text: str, path: str = "", mode: Optional[str] = None, digest: str = "
 
 
 def _build(data: Dict[str, Any], problems: List[str]) -> Protocol:
+    """The protocol's sections read into a ``Protocol``, adding every problem found to
+    ``problems`` (a field in the wrong form is still read as best it can be, so the rest can
+    be checked too); ``check`` looks at the protocol as a whole afterwards."""
     unknown = sorted(set(data) - {"protocol", "participants", "steps"})
     if unknown:
         problems.append(f"unknown section{'s' if len(unknown) > 1 else ''} {unknown}: a protocol has "
@@ -541,6 +565,8 @@ class Outcome:
     stopped: str = ""                       # why the session ended before its end step (welfare)
 
     def lines(self) -> List[str]:
+        """What happened, as lines for a person: the session, each step, the measures and
+        scenarios, the record."""
         out = [f"{self.protocol} ({self.mode}): session {self.session or '-'}"
                + (f", experiment {self.experiment} run {self.run}" if self.experiment else "")
                + f", {len(self.steps)} steps in {self.seconds:.1f}s"]
@@ -675,6 +701,7 @@ def _household_back(protocol: Protocol, target, why: str, log: Callable[[str], N
 
 
 def _brief(step: Step) -> str:
+    """A step in a few words, for the log as it begins."""
     a = step.args
     if step.do == "household":
         return f"{a.get('mode')}" + (f" ({a.get('people')})" if a.get("people") not in (None, "all") else "") \
@@ -698,6 +725,9 @@ def _brief(step: Step) -> str:
 
 def _do(protocol: Protocol, step: Step, target, confirm: Optional[Confirm],
         outcome: Outcome) -> Optional[Dict[str, Any]]:
+    """Carry out one step on ``target`` (``begin`` and ``end`` are the runner's own).
+    Returns what the step said, for the outcome (``None`` when it says nothing); a prompt
+    answered ``abort`` raises ``KeyboardInterrupt``."""
     a = step.args
     if step.do == "wait":
         target.wait(seconds=a.get("seconds"), ticks=a.get("ticks"))
@@ -771,11 +801,14 @@ def confirm_at_terminal(text: str, who: str) -> str:
 
 
 def auto_confirm(text: str, who: str) -> str:
+    """Every prompt confirmed as it comes (``--yes``): printed, and answered ``auto``."""
     print(f">>> {f'[{who}] ' if who else ''}{text}  (confirmed: --yes)")
     return "auto"
 
 
 def _common(parser: argparse.ArgumentParser) -> None:
+    """The options ``run`` and ``battery`` share: the life's files, and where and how forks
+    are made."""
     group = parser.add_argument_group("the life's files (forks copy them; nothing there is written)")
     group.add_argument("--checkpoint", type=Path, default=Path("checkpoints/life.pt"))
     group.add_argument("--state", type=Path, default=None, help="default: <checkpoint dir>/world.state")
@@ -813,6 +846,8 @@ def _common(parser: argparse.ArgumentParser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """The command line's parser: ``validate``, ``list``, ``run``, ``battery`` and
+    ``measures``."""
     parser = argparse.ArgumentParser(prog="python -m brain.research.protocol",
                                      description="Protocols: run what researchers do with the entity.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -872,6 +907,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The command line (the module docstring)."""
     args = build_parser().parse_args(argv)
     if args.command == "validate":
         bad = 0

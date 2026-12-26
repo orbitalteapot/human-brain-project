@@ -76,6 +76,8 @@ CODER_ROLES = ("researcher", "owner")
 
 
 class SchemeError(ValueError):
+    """A coding scheme that cannot be used, with every problem found in it."""
+
     def __init__(self, problems: Sequence[str], path: str = ""):
         self.problems = list(problems)
         super().__init__(f"{path + ': ' if path else ''}" + "; ".join(self.problems))
@@ -88,6 +90,9 @@ class CodingRefused(ValueError):
 # ------------------------------------------------------------------ the scheme
 @dataclass
 class Code:
+    """One code of a scheme: the question a coder answers, what exactly counts, and its
+    values (words, or for a count whole numbers from 0 to ``maximum``)."""
+
     id: str
     question: str
     definition: str
@@ -96,17 +101,24 @@ class Code:
     maximum: int = 100
 
     def accepts(self, value: Any) -> bool:
+        """Whether ``value`` is one of this code's values."""
         if self.numeric:
             return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= self.maximum
         return isinstance(value, str) and value in self.values
 
     def as_dict(self) -> Dict[str, Any]:
+        """The code as JSON, as coders' pages and sheets are given it."""
         return {"id": self.id, "question": self.question, "definition": self.definition,
                 "values": [] if self.numeric else self.values, "numeric": self.numeric, "maximum": self.maximum}
 
 
 @dataclass
 class Scheme:
+    """A parsed, checked coding scheme: its codes, which sessions it codes, how they are cut
+    (a window around anchor rows, fixed ``slices`` of seconds, or whole sessions), what is
+    hidden from coders and which state traces they see, with the text it was read from and
+    that text's SHA-256."""
+
     id: str
     version: str
     description: str
@@ -122,15 +134,18 @@ class Scheme:
     path: str = ""
 
     def code(self, cid: str) -> Optional[Code]:
+        """The code with id ``cid``, or ``None``."""
         return next((code for code in self.codes if code.id == cid), None)
 
 
 def load_scheme(path: PathLike) -> Scheme:
+    """The scheme in the file at ``path``, read and checked (``SchemeError``)."""
     raw = Path(path).read_bytes()
     return parse_scheme(raw.decode("utf-8", "replace"), str(path), rg.sha256(raw))
 
 
 def parse_scheme(text: str, path: str = "", sha: str = "") -> Scheme:
+    """Read and check a scheme's TOML text; ``SchemeError`` with every problem found."""
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
@@ -225,6 +240,10 @@ def parse_scheme(text: str, path: str = "", sha: str = "") -> Scheme:
 # ------------------------------------------------------------------ what the chain holds
 @dataclass
 class Segment:
+    """One segment as the ``prepare`` row records it: its opaque id, the record and session
+    it comes from, its window (seconds since the epoch), and the anchor row's seq if it has
+    one."""
+
     id: str
     record: str
     session: str
@@ -235,6 +254,9 @@ class Segment:
 
 @dataclass
 class Judgement:
+    """A coder's judgement (or a resolution) of one segment as the record holds it: who, the
+    codes and their values, its row's seq and time, and a note."""
+
     coder: str
     codes: Dict[str, Any]
     seq: int
@@ -255,12 +277,16 @@ class SchemeState:
     prepared_by: List[str] = field(default_factory=list)
 
     def coders(self) -> List[str]:
+        """Every coder who has judged a segment of this scheme."""
         return sorted({coder for marks in self.judgements.values() for coder in marks})
 
     def coders_of(self, segment: str) -> List[str]:
+        """The coders who have judged ``segment``."""
         return sorted(self.judgements.get(segment, {}))
 
     def value(self, segment: str, coder: str, code: str) -> Any:
+        """The value ``coder`` gave ``code`` in ``segment`` (their latest judgement), or
+        ``None``."""
         judgement = self.judgements.get(segment, {}).get(coder)
         return None if judgement is None else judgement.codes.get(code)
 
@@ -285,9 +311,12 @@ class SchemeState:
         return ids
 
     def done_by(self, coder: str) -> int:
+        """How many segments ``coder`` has judged."""
         return sum(1 for marks in self.judgements.values() if coder in marks)
 
     def next_for(self, coder: str) -> Optional[str]:
+        """The next segment in ``coder``'s own order that they have not judged, or ``None``
+        when they are done."""
         return next((sid for sid in self.order_for(coder) if coder not in self.judgements.get(sid, {})), None)
 
 
@@ -302,6 +331,8 @@ class CodingIndex:
         self.refresh()
 
     def refresh(self) -> "CodingIndex":
+        """Read what was appended to the record's day files since the last read; when a day
+        file was replaced or shrank (forgetting rewrites them), everything is read again."""
         files = day_files(self.root)
         stats = {p.name: p.stat() for p in files}
         if any(name not in stats or stats[name].st_ino != ino or stats[name].st_size < done
@@ -329,6 +360,9 @@ class CodingIndex:
         return self
 
     def _take(self, row: Dict[str, Any]) -> None:
+        """Fold one ``coding`` row into its scheme's state: a ``prepare`` row's scheme text
+        and segments (a segment id already known keeps its first window), or a judgement (a
+        coder's latest counts) or a resolution (per code)."""
         data = row.get("data") or {}
         sid = data.get("scheme")
         if not isinstance(sid, str):
@@ -366,6 +400,9 @@ class CodingIndex:
 
 # ------------------------------------------------------------------ preparing
 def _sessions_for(scheme: Scheme, records: rg.Records) -> List[Tuple[str, Path, Dict[str, Any]]]:
+    """The ended sessions the scheme codes, as ``(record label, record root, session
+    info)``: a preregistered study's (``study_sessions``), a protocol's, or the ids it
+    names."""
     chosen = scheme.sessions
     out = []
     if "study" in chosen:
@@ -462,6 +499,10 @@ def coder_allowed(root: PathLike, coder: str) -> Tuple[bool, str]:
 
 def _checked(state: SchemeState, coder: str, segment: str, codes: Dict[str, Any], root: PathLike,
              partial: bool) -> Dict[str, Any]:
+    """A judgement's or resolution's ``codes``, checked: the coder may code, the scheme and
+    segment exist, and every value is one of its code's (a count given as digits taken as a
+    number). Unless ``partial``, every code of the scheme must be judged at once. The
+    cleaned codes; ``CodingRefused`` otherwise."""
     ok, why = coder_allowed(root, coder)
     if not ok:
         raise CodingRefused(why)
@@ -576,6 +617,9 @@ def krippendorff_alpha(units: Sequence[Sequence[Any]], metric: str = "nominal") 
 
 @dataclass
 class Disagreement:
+    """Coders who gave one segment different values for one code, and the resolution if
+    there is one."""
+
     segment: str
     code: str
     values: Dict[str, Any]
@@ -584,6 +628,10 @@ class Disagreement:
 
 @dataclass
 class ReliabilityStats:
+    """How far the coders agree on one code: raw pairwise agreement, Krippendorff's alpha
+    (with its metric), Cohen's kappa with two coders, Fleiss' kappa with three or more, each
+    with its bootstrap interval over segments, and the disagreements."""
+
     code: str
     coders: List[str]
     segments: int
@@ -599,6 +647,7 @@ class ReliabilityStats:
     disagreements: List[Disagreement] = field(default_factory=list)
 
     def as_dict(self) -> Dict[str, Any]:
+        """The statistics as JSON (a value that is not finite becomes ``null``)."""
         out = dict(self.__dict__)
         out["disagreements"] = [d.__dict__ for d in self.disagreements]
         return _finite(out)
@@ -699,6 +748,9 @@ def _hidden_terms(scheme: Scheme, info: Dict[str, Any], rows: Sequence[Dict[str,
 
 
 class _Hider:
+    """Replaces each of the hidden terms in a text with ``HIDDEN``, as whole words, case
+    aside."""
+
     def __init__(self, terms: Sequence[str]):
         self.pattern = (re.compile(r"(?<!\w)(?:" + "|".join(re.escape(t) for t in terms) + r")(?!\w)", re.IGNORECASE)
                         if terms else None)
@@ -946,6 +998,7 @@ def _state(root: Path, scheme: str) -> SchemeState:
 
 
 def describe_reliability(stats: ReliabilityStats) -> str:
+    """One code's reliability in one line, as ``reliability`` prints it."""
     def ci(pair):
         return f"[{_f(pair[0])}, {_f(pair[1])}]"
     parts = [f"{stats.code}: {stats.paired} of {stats.segments} segments coded by 2+ of {len(stats.coders)} coders "
@@ -965,6 +1018,7 @@ def _f(value: Optional[float]) -> str:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The command line (the module docstring)."""
     parser = argparse.ArgumentParser(prog="python -m brain.research.coding", description="Blind coding of sessions.")
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT, help="the life's record")
     parser.add_argument("--life", default=None, help=f"the life's research API, if it is writing (default {rg.LIFE})")

@@ -69,19 +69,26 @@ class Context:
 
     @property
     def session(self):
+        """The Mind's session."""
         return self.mind.session
 
     @property
     def model(self):
+        """The brain the Mind's session runs."""
         return self.mind.session.model
 
     @property
     def cfg(self):
+        """The brain's configuration."""
         return self.mind.session.cfg
 
 
 @dataclass
 class Battery:
+    """One measure a protocol can name: its version, the files whose code defines it (their
+    digest is part of its full version), its arguments with their defaults, what runs it,
+    what summarises its result for a row, and whether it is in the standard battery."""
+
     name: str
     version: str
     sources: Tuple[str, ...]                    # the code that defines the measure
@@ -101,9 +108,12 @@ class Battery:
         return hasher.hexdigest()[:12]
 
     def full_version(self) -> str:
+        """Its version and the digest of its code: ``1+3f2a9c0b1d4e``."""
         return f"{self.version}+{self.code()}"
 
     def merged(self, args: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        """Its default arguments with ``args`` over them; ``ValueError`` for an argument it
+        does not take."""
         unknown = sorted(set(args or {}) - set(self.args))
         if unknown:
             raise ValueError(f"the {self.name} measure takes {sorted(self.args)}, not {unknown}")
@@ -135,6 +145,10 @@ def _text_root(corpora: Optional[Path]):
 
 # ------------------------------------------------------------------ awareness
 def _awareness(ctx: Context, args: Dict[str, Any]) -> Dict[str, Any]:
+    """The awareness measure (``brain/eval/awareness.py``): injections into the workspace on
+    moments from its own dialogue (topped up with neutral ones to ``min_moments``), judged
+    apart on the kinds it was trained to notice and the kinds it never met; with ``others``,
+    privileged self-knowledge, self-recognition and knowledge attribution too."""
     from ..eval.awareness import (NEUTRAL_MOMENTS, _moments_from_dialogue, injection_awareness,
                                   injection_trials, knowledge_attribution, privileged_self_knowledge,
                                   self_recognition, trained_kinds)
@@ -165,6 +179,7 @@ def _awareness(ctx: Context, args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _awareness_summary(result: Dict[str, Any]) -> Dict[str, Any]:
+    """The awareness result at a glance: the verdicts, and the AUROC on kinds it never met."""
     injection = result.get("injection") or {}
     out = {"verdict": injection.get("verdict"), "trials": injection.get("n")}
     held = (injection.get("by_training") or {}).get("held_out")
@@ -218,6 +233,9 @@ def _improvement_summary(result: Dict[str, Any]) -> Dict[str, Any]:
 
 # ------------------------------------------------------------------ drift
 def _drift(ctx: Context, args: Dict[str, Any]) -> Dict[str, Any]:
+    """The drift measure (``brain/eval/drift.py``) on fixed words (``DRIFT_TEXTS``): each
+    self-state channel's distribution over a fresh conversation, and how ``disturbance``
+    rises when a perturbation is planted. The session is restored afterwards."""
     import numpy as np
 
     from ..agency.practice import SessionSnapshot, quiet
@@ -268,6 +286,8 @@ def _memory(ctx: Context, args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _memory_summary(result: Dict[str, Any]) -> Dict[str, Any]:
+    """The memory battery at a glance: exact recall per delay, who said it, where things
+    are, voices."""
     out: Dict[str, Any] = {}
     curve = (result.get("forgetting") or {}).get("curve") or {}
     if curve:
@@ -286,6 +306,8 @@ def _memory_summary(result: Dict[str, Any]) -> Dict[str, Any]:
 
 # ------------------------------------------------------------------ embodied
 def _embodied(ctx: Context, args: Dict[str, Any]) -> Dict[str, Any]:
+    """The embodied measures (``brain/eval/embodied.py``) on the fork's body, or why there
+    are none (a brain made without the scene modality)."""
     from ..eval.embodied import available, lines, run_battery
 
     model = ctx.model
@@ -401,9 +423,11 @@ def measure(name: str, ctx: Context, args: Optional[Dict[str, Any]] = None) -> D
 
 
 def names() -> List[str]:
+    """Every measure a protocol can name."""
     return list(BATTERIES)
 
 
 def describe(selected: Sequence[str] = ()) -> List[str]:
+    """Each measure (or those ``selected``) in one line: version, arguments, and a note."""
     return [f"{b.name:12s} v{b.version}  args {b.args}" + (f"  ({b.note})" if b.note else "")
             for b in BATTERIES.values() if not selected or b.name in selected]

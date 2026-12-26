@@ -298,6 +298,8 @@ class Redactor:
 
     # -------------------------------------------------------------- text
     def is_name(self, value: Any) -> bool:
+        """Whether ``value`` is one of their names exactly (whitespace and case aside), not
+        merely holds one."""
         return isinstance(value, str) and value.strip().casefold() in self.folded
 
     def _covered(self, words: Sequence[str]) -> List[bool]:
@@ -315,6 +317,8 @@ class Redactor:
         return covered
 
     def _runs_out(self, text: str) -> str:
+        """``text`` with every stretch of words that lies inside a run of theirs replaced by
+        one ``[forgotten]``; the text between the words (spaces, punctuation) is kept."""
         found = [(m.start(), m.end(), m.group(0).casefold()) for m in _WORD.finditer(text)]
         covered = self._covered([w for _, _, w in found])
         if not any(covered):
@@ -366,6 +370,8 @@ class Redactor:
         return value
 
     def mentions(self, value: Any) -> bool:
+        """Whether redacting ``value`` would change it: it holds their name, a run of their
+        words, or a quote of them."""
         return self.deep(value) != value
 
     # -------------------------------------------------------------- bytes
@@ -475,18 +481,25 @@ def scan(paths: Iterable[PathLike], redactor: Redactor) -> List[Tuple[Path, str]
 
 
 def redaction_digest(value: Any) -> str:
+    """The SHA-256 of a redacted copy in canonical JSON (sorted keys, no spaces): what a
+    ``forget`` row commits to, and ``verify_redactions`` checks."""
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"),
                                      ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
 @dataclass
 class RedactionVerdict:
+    """What ``verify_redactions`` found: whether every redacted copy matches what its forget
+    row committed to, how many copies there are, the first problem, and how the rows were
+    read."""
+
     ok: bool
     copies: int
     problem: str = ""
     how: str = ""                      # how the rows were read (``verified.read_indexed``)
 
     def describe(self) -> str:
+        """The verdict in one line."""
         return (f"ok: {self.copies} rows with redacted copies, each as its forget row committed"
                 + (f" ({self.how})" if self.how else "") if self.ok else f"BROKEN: {self.problem}")
 
@@ -549,10 +562,14 @@ class Stores:
 
     @property
     def folder(self) -> Optional[Path]:
+        """The checkpoint's folder, which holds the life's stores (``None`` without a
+        checkpoint)."""
         return self.checkpoint.parent if self.checkpoint is not None else None
 
     @property
     def memory(self) -> Optional[Path]:
+        """The life's ``memory/`` folder beside the checkpoint (``None`` without a
+        checkpoint)."""
         return self.folder / "memory" if self.folder is not None else None
 
     def life(self) -> "Stores":
@@ -619,6 +636,10 @@ def what_is_running(stores: Stores, household_quiet: float = HOUSEHOLD_QUIET) ->
 # ------------------------------------------------------------------ the person
 @dataclass
 class _Person:
+    """The person being forgotten, as the passes use them: the registry's key, pseudonym and
+    role, every name they were known by, their ids in the people memory, and the redactor
+    built for their names and words."""
+
     key: str
     pseudonym: str
     role: str
@@ -627,6 +648,7 @@ class _Person:
     redactor: Optional[Redactor] = None
 
     def is_name(self, value: Any) -> bool:
+        """Whether ``value`` is one of their names exactly (whitespace and case aside)."""
         return isinstance(value, str) and value.strip().casefold() in {n.casefold() for n in self.names}
 
 
@@ -659,6 +681,8 @@ class Plan:
     case_sensitive: Optional[bool] = None
 
     def add(self, names: Iterable[str] = (), pids: Iterable[str] = (), said: Iterable[str] = ()) -> "Plan":
+        """Add names, ids and words not already in the plan (first seen first, empty ones
+        skipped); the plan itself, so calls can be chained."""
         for target, values in ((self.names, names), (self.pids, pids), (self.said, said)):
             known = set(target)
             for value in values:
@@ -675,10 +699,15 @@ class Plan:
         return person
 
     def as_dict(self) -> Dict[str, Any]:
+        """The plan as a JSON object, as it travels to the writer and the life pass (never
+        to a file)."""
         return asdict(self)
 
     @classmethod
     def from_dict(cls, data: Any) -> "Plan":
+        """The plan in ``data``, checked: key, pseudonym, role and date given as text, the
+        pseudonym a pseudonym, at most 1000 names and ids; the key is always among the
+        names. ``ValueError`` otherwise."""
         if not isinstance(data, dict):
             raise ValueError("a plan is an object")
         for key in ("key", "pseudonym", "role", "date"):
@@ -722,13 +751,17 @@ class PassResult:
 
     @property
     def done(self) -> bool:
+        """Whether the pass ran to its end."""
         return self.status == DONE
 
     def as_dict(self) -> Dict[str, Any]:
+        """The result as a JSON object (it travels between the passes' processes)."""
         return asdict(self)
 
     @classmethod
     def from_dict(cls, data: Any) -> "PassResult":
+        """The result in ``data`` (fields it does not know are dropped); ``ValueError`` if
+        it has no name."""
         if not isinstance(data, dict) or not isinstance(data.get("name"), str):
             raise ValueError("a pass's result is an object with a name")
         known = {f for f in cls.__dataclass_fields__}
@@ -773,13 +806,19 @@ class Report:
 
     @property
     def complete(self) -> bool:
+        """Both passes finished, nothing still holds them, and every check is ok: the
+        withdrawal is done."""
         return (self.finished and not self.residue
                 and all(v.startswith("ok") for v in self.checks.values()))
 
     def as_dict(self) -> Dict[str, Any]:
+        """The report as a JSON object."""
         return asdict(self)
 
     def describe(self) -> str:
+        """The report in words for the owner: per store what was done, how each pass ended,
+        the checks, what still holds them, what is kept, and what must be run elsewhere.
+        Never their name."""
         if self.dry_run:
             head = f"What is kept about {self.pseudonym} ({self.role}) — nothing was changed:"
         elif self.finished:
@@ -1054,6 +1093,10 @@ def _write_text(path: Path, text: str) -> None:
 
 def _record(writer: Optional[ResearchRecord], root: Path, person: _Person,
             dry_run: bool) -> Tuple[Dict[str, int], Dict[str, str]]:
+    """Forget the person in one record: every row they wrote or that names or quotes them
+    (through ``writer``'s ``rewrite_rows``, which keeps the chain; read only, with
+    ``dry_run`` or no writer), and its session files. Returns the counts and the digest of
+    every redacted copy made, for the ``forget`` row to commit to."""
     counts = {"rows_erased": 0, "fields_erased": 0, "fields_with_redacted_copy": 0, "sessions": 0,
               "left_in_plain_fields": 0}
     digests: Dict[str, str] = {}
@@ -1159,6 +1202,10 @@ _KEEP = ("t", "k", "place", "ch", "gone")
 
 
 def _lifelog_change(row: Dict[str, Any], person: _Person) -> Optional[Dict[str, Any]]:
+    """One lifelog row as it is after forgetting, or ``None`` when it does not change. Their
+    own rows keep only their kind, time, place and numbers (every word becomes
+    ``[forgotten]``); anyone else's lose their id where it says whom a row was to or with,
+    and their name and words in every text field."""
     if row.get("who") in person.pids:                        # theirs: kind, time, place
         new: Dict[str, Any] = {}
         for key, value in row.items():
@@ -1184,6 +1231,9 @@ def _lifelog_change(row: Dict[str, Any], person: _Person) -> Optional[Dict[str, 
 
 
 def _lifelog(writer, stores: Stores, person: _Person, dry_run: bool) -> Tuple[Dict[str, int], List[int]]:
+    """Forget the person in the lifelog through ``writer`` (an open lifelog: its vectors and
+    indexes are derived again), or only count with ``dry_run`` or no writer. Returns the
+    counts and the ids of the rows that changed, whose moment vectors go next."""
     root = stores.memory / "lifelog" if stores.memory is not None else None
     if root is None or not (root / "meta.json").exists():
         return {}, []
@@ -1213,6 +1263,8 @@ def _lifelog(writer, stores: Stores, person: _Person, dry_run: bool) -> Tuple[Di
 
 
 def _moment_vectors(stores: Stores, ids: Sequence[int], dry_run: bool) -> Dict[str, int]:
+    """Remove the moment vectors of the lifelog rows ``ids`` from every day's store (counted
+    with ``dry_run``)."""
     from brain.memory.recollection import EpisodeVectors
 
     root = stores.memory / "episodes" if stores.memory is not None else None
@@ -1229,6 +1281,10 @@ def _moment_vectors(stores: Stores, ids: Sequence[int], dry_run: bool) -> Dict[s
 
 # ------------------------------------------------------------------ people
 def _people(people, stores: Stores, person: _Person, dry_run: bool) -> Dict[str, int]:
+    """Forget the person in the people memory (``people``, loaded): their records with every
+    voice, look and face view, voice print and fact, then others' relationships and facts
+    that name or quote them, and aliases that are their names. Counts; saved unless
+    ``dry_run``."""
     counts = {"people": 0, "voice_views": 0, "look_views": 0, "face_views": 0, "voice_prints": 0,
               "facts": 0, "others_facts_redacted": 0, "others_relationships_removed": 0}
     if people is None:
@@ -1289,6 +1345,8 @@ def _bonds(stores: Stores, person: _Person, dry_run: bool) -> Dict[str, int]:
 
 # ------------------------------------------------------------------ beside the checkpoint
 def _diary(stores: Stores, person: _Person, dry_run: bool) -> Dict[str, int]:
+    """Redact the diary (``*.diary.jsonl``) entry by entry and write its readable copy
+    again; counts."""
     from brain.memory import diary
 
     counts = {"entries_redacted": 0, "files": 0}
@@ -1313,6 +1371,9 @@ def _diary(stores: Stores, person: _Person, dry_run: bool) -> Dict[str, int]:
 
 
 def _transcripts(stores: Stores, person: _Person, dry_run: bool) -> Dict[str, int]:
+    """Forget the person in every Mind state's transcript: their turns removed, their name
+    and words taken out of the rest and of the segmenter's and curiosity's carried state.
+    The state is unpickled, so only the account that wrote it may (``_loadable``). Counts."""
     counts = {"turns_removed": 0, "turns_redacted": 0, "files": 0}
     paths = _mind_states(stores)
     if not paths:
@@ -1346,6 +1407,8 @@ def _transcripts(stores: Stores, person: _Person, dry_run: bool) -> Dict[str, in
 
 
 def _episodic(stores: Stores, person: _Person, dry_run: bool) -> Dict[str, int]:
+    """Remove every episode that names or quotes them, vector and all, from each episodic
+    store beside the checkpoint (an unpickled file, ``_loadable``); counts."""
     counts = {"episodes_removed": 0, "files": 0}
     paths = sorted(stores.folder.glob("*.episodes")) if stores.folder and stores.folder.is_dir() else []
     if not paths:
@@ -1371,6 +1434,8 @@ def _episodic(stores: Stores, person: _Person, dry_run: bool) -> Dict[str, int]:
 
 
 def _entities(stores: Stores, person: _Person, dry_run: bool) -> Dict[str, int]:
+    """Forget the face views named as them in each entity store, and redact their name and
+    words in every entity's contexts (an unpickled file, ``_loadable``); counts."""
     counts = {"named_views_forgotten": 0, "contexts_redacted": 0}
     paths = sorted(stores.folder.glob("*.entities")) if stores.folder and stores.folder.is_dir() else []
     if not paths:
@@ -1395,6 +1460,10 @@ def _entities(stores: Stores, person: _Person, dry_run: bool) -> Dict[str, int]:
 
 
 def _household(stores: Stores, person: _Person, dry_run: bool) -> Dict[str, int]:
+    """Forget the person in the household's memories (``world/.people``): a household
+    member's own file is deleted; in the others, lines they said are removed, the rest of
+    the talk and the notes, events and sightings redacted, and their entry among the people
+    dropped. A rewritten file keeps its time (see the comment below). Counts."""
     counts = {"lines_removed": 0, "lines_redacted": 0, "people_entries": 0, "files": 0}
     if stores.household is None or not stores.household.is_dir():
         return counts
@@ -1438,6 +1507,9 @@ def _household(stores: Stores, person: _Person, dry_run: bool) -> Dict[str, int]
 
 
 def _journal(stores: Stores, person: _Person, dry_run: bool) -> Dict[str, int]:
+    """Redact the journal its nights learn from. The consolidated part and the rest are
+    redacted apart, so the night's marker of how far it has learned can be moved to where
+    the consolidated part now ends. Counts the passages that changed."""
     counts = {"passages_redacted": 0}
     path = stores.journal
     if path is None or not path.is_file():
@@ -1504,6 +1576,8 @@ def _life_handled(stores: Stores) -> Tuple[List[Path], List[Path]]:
 
 
 def _torch_redact(value: Any, redactor: Redactor) -> Any:
+    """A value loaded from a torch file with every string redacted, keys included; dicts
+    keep their type, named tuples and everything else (tensors) are left as they are."""
     if isinstance(value, str):
         return redactor.text(value)
     if isinstance(value, dict):
@@ -1609,6 +1683,9 @@ def _other_files(roots: Sequence[Optional[Path]], handled: Tuple[List[Path], Lis
 
 # ------------------------------------------------------------------ checks
 def _check_lifelog(stores: Stores, person: _Person) -> Optional[str]:
+    """The lifelog's check after forgetting: neither its word index (their names, their ids)
+    nor a word search or a meaning search for their phrases finds them. ``None`` when there
+    is no lifelog; otherwise ``ok: ...`` or ``BROKEN: ...``."""
     root = stores.memory / "lifelog" if stores.memory is not None else None
     if root is None or not (root / "meta.json").exists():
         return None
@@ -1953,6 +2030,10 @@ class LifePaths:
         return out
 
     def stores(self) -> Stores:
+        """The life's stores these paths describe: relative paths taken under ``life_dir``,
+        defaults read from the life's settings file (``CHECKPOINT``, ``CORPORA``,
+        ``HBP_EXPERIMENTS``), the household's memories only when that folder is here, and
+        the life's ``workspace/`` swept when no other sweep is given."""
         base = Path(self.life_dir) if self.life_dir else None
         env = read_env(self.life_env) if self.life_env else {}
 
@@ -2329,6 +2410,9 @@ class LifeRunner:
         return entry.pw_uid == _uid()
 
     def command(self, step: str) -> List[str]:
+        """The command line that runs life pass ``step``: this Python directly when this
+        process is already the life's account, else through ``deploy/as_life.py`` (or the
+        container bridge named by the environment) as that account, in this checkout."""
         args = [self.python, "-m", "brain.research.governance", "life", step,
                 "--household-quiet", str(self.household_quiet), *self.paths.arguments()]
         if self._is_me():
@@ -2473,6 +2557,9 @@ def withdraw_split(who: str, socket_path: PathLike, run_life: Callable[[str, Pla
 
 # ------------------------------------------------------------------ the life pass's command
 def _life_main(args) -> Tuple[int, Dict[str, Any]]:
+    """The life pass's command: read the plan from standard input, then gather (names, ids
+    and words from the life's stores), count or forget. Returns the exit code and the one
+    JSON answer; an error is answered in words without their name."""
     try:
         request = json.loads(sys.stdin.read() or "{}")
         plan = Plan.from_dict(request.get("plan"))
@@ -2504,6 +2591,9 @@ def _life_main(args) -> Tuple[int, Dict[str, Any]]:
 
 
 def _household_main(args) -> int:
+    """``household NAME``: forget them in the household's memories on the machine that keeps
+    them, print what was done, and exit 0 (or 3 when the household's host is running, 4 when
+    something still holds them)."""
     label = args.pseudonym or "this person"
     try:
         result = household_pass(args.who, args.household_memory, also=args.also, pseudonym=args.pseudonym,

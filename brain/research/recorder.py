@@ -273,10 +273,15 @@ def _size(count: int) -> str:
 
 
 class _Refused(Exception):
+    """A request the writer will not carry out (answered as a ``Refused`` error)."""
+
     pass
 
 
 class _Protocol(Exception):
+    """A request that breaks the protocol. Nothing raises it now: protocol errors are
+    answered where they are found (``handle``, ``_refuse``)."""
+
     pass
 
 
@@ -306,6 +311,7 @@ def _exactly(conn: socket.socket, size: int, deadline: float) -> bytes:
 
 
 def send_message(conn: socket.socket, value: Any, timeout: float = IO_SECONDS) -> None:
+    """Send ``value`` as one message: its length (4 bytes, big-endian), then its UTF-8 JSON."""
     body = json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
     conn.settimeout(timeout)
     conn.sendall(_HEADER.pack(len(body)) + body)
@@ -420,6 +426,10 @@ def account_ids(names: Iterable[Union[str, int]]) -> List[int]:
 # ------------------------------------------------------------------ the writer
 @dataclass
 class Peer:
+    """One connection's peer, as the kernel says it is (pid, uid, gid) and the role its uid
+    has here, with whether it has said hello and had its ``record.open`` row written, and
+    the provenance it gave."""
+
     pid: int
     uid: int
     gid: int
@@ -587,6 +597,9 @@ class Recorder:
 
     # -------------------------------------------------------------- serving
     def bind(self) -> "Recorder":
+        """Bind the writer's socket, replacing one only when it is a socket no writer
+        answers at (left by one that died), and listen; the socket's mode is
+        ``socket_mode``."""
         path = self.socket_path
         if path.is_symlink() or path.exists():
             if not stat.S_ISSOCK(os.lstat(path).st_mode):
@@ -610,6 +623,10 @@ class Recorder:
         return self
 
     def serve_forever(self) -> None:
+        """Accept connections until ``interrupt``. Each peer's uid is read from the socket
+        first: an account that may not write is refused at once, and each role has a bound
+        on its connections at once; every accepted connection is served on a thread of its
+        own."""
         if self._server is None:
             self.bind()
         server = self._server
@@ -712,6 +729,8 @@ class Recorder:
             conn.close()
 
     def _client(self, conn: socket.socket, peer: Peer) -> None:
+        """Serve one connection: requests read and answered one at a time until the peer
+        closes, sits idle, breaks the protocol, or the writer stops."""
         key = id(conn)
         try:
             while not self._stopping.is_set():
@@ -744,6 +763,8 @@ class Recorder:
             self._op_rows.append(row)
 
     def view(self) -> Dict[str, Any]:
+        """What every reply carries of the record's state: the head, today's day file, the
+        pause, whether learning is on, the open sessions and the newest night lived."""
         record = self.record
         with record._lock:
             return {"seq": record.seq, "prev": record.prev, "day": record._day,
@@ -828,6 +849,9 @@ class Recorder:
         return reply
 
     def _op_hello(self, peer: Peer, request: Dict[str, Any]) -> Dict[str, Any]:
+        """``hello``: keep the provenance the peer gives (at most 4 KB), and answer what
+        this writer is: its protocol, record, who may write, welfare, night window and the
+        chain as it found it on starting."""
         given = request.get("provenance")
         if isinstance(given, dict) and len(json.dumps(given, default=str)) <= 4096:
             peer.provenance = _clean(given)
@@ -842,6 +866,8 @@ class Recorder:
                 "chain": self.chain.describe() if self.chain is not None else "being checked"}
 
     def _op_event(self, peer: Peer, request: Dict[str, Any]) -> Dict[str, Any]:
+        """``event``: a row of the peer's, refused when its kind is the writer's own or
+        belongs to another account's role (the code relay's rows are the relay's alone)."""
         kind = _text(request, "kind", limit=64, required=True)
         if kind in RESERVED:
             raise _Refused(f"a {kind} row is the writer's own to write")
@@ -899,6 +925,7 @@ class Recorder:
 
     # -------------------------------------------------------------- forgetting (the owner's)
     def life_connections(self) -> int:
+        """How many connections the life's account has open now."""
         with self._clients_lock:
             return sum(1 for _, role in self._clients.values() if role == "life")
 
@@ -915,6 +942,10 @@ class Recorder:
                            f"until it is done")
 
     def _op_forget(self, peer: Peer, request: Dict[str, Any]) -> Any:
+        """The owner's ``forget`` (see the module docstring): ``plan`` resolves the person
+        and gathers their words in the record, then holds rows that name them; ``record``
+        does the record pass; ``release`` lifts the hold. Refused, changing nothing, while
+        the life's account has a connection open (except a dry run)."""
         from . import governance as gov
         from .participants import ROLES
 
@@ -1065,6 +1096,10 @@ class Recorder:
         return entry
 
     def _deposit_begin(self, peer: Peer, request: Dict[str, Any]) -> Dict[str, Any]:
+        """Begin a fork's deposit: check its id, drop this connection's unfinished one and
+        any left idle too long, and stage the experiment's ``experiment.json`` and
+        ``summary.json`` in a private folder; refused when the forks' records kept would
+        already exceed the cap."""
         ident = _text(request, "experiment", limit=120, required=True)
         if not _EXPERIMENT_ID.match(ident):
             raise ValueError(f"{ident!r} is not an experiment's id")
@@ -1114,6 +1149,9 @@ class Recorder:
                 f"{self.root / 'experiments'}) or raises the cap and restarts the writer")
 
     def _deposit_file(self, peer: Peer, request: Dict[str, Any]) -> Dict[str, Any]:
+        """One piece of a file of the fork's record (base64), appended to it in the staging
+        folder. Its offset must be what was sent of that file so far; a deposit past its own
+        limit or the cap for all deposits is dropped."""
         entry = self._deposit_of(peer)
         name = _text(request, "path", limit=200, required=True)
         if not _DEPOSIT_PATH.match(name):
@@ -1145,6 +1183,9 @@ class Recorder:
         return {"offset": entry["files"][name]}
 
     def _deposit_end(self, peer: Peer, rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Finish a deposit: the staged record must verify and, where a copy of it is kept
+        already, continue that copy's chain from its head; then it replaces the kept copy,
+        and the ``experiment.deposit`` row says so. Anything wrong drops the deposit."""
         entry = self._deposit_of(peer)
         research = entry["staging"] / "research"
         if not (research / "days").is_dir():
@@ -1254,6 +1295,8 @@ class RemoteRecord:
 
     # -------------------------------------------------------------- the wire
     def _connect(self) -> None:
+        """Open a connection to the writer and say hello (``RecorderUnavailable`` if it does
+        not answer)."""
         conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             conn.settimeout(self.timeout)
@@ -1344,6 +1387,8 @@ class RemoteRecord:
             self.open_sessions = {str(k): v for k, v in view["open"].items()}
 
     def _tell(self, row: Dict[str, Any]) -> None:
+        """Give ``row`` to every listener. A listener that raises is dropped, and a ``note``
+        row says so: a listener never costs a row."""
         for listener in list(self.listeners):
             if listener not in self.listeners:
                 continue
@@ -1409,29 +1454,37 @@ class RemoteRecord:
     # -------------------------------------------------------------- ResearchRecord's interface
     def event(self, kind: str, data: Optional[Dict[str, Any]] = None, who: str = "",
               tick: Optional[int] = None, t: Optional[float] = None) -> Dict[str, Any]:
+        """Write a row through the writer; the row. The writer gives each row its time, so
+        ``t`` is refused."""
         if t is not None:
             raise ValueError("the record's writer gives each row its time")
         return self.call("event", kind=str(kind), data=_clean(data or {}), who=str(who or ""),
                          tick=None if tick is None else int(tick))
 
     def mark(self, label: str, note: str = "", who: str = "") -> Dict[str, Any]:
+        """Write a marker through the writer; the row."""
         return self.call("mark", label=label, note=note, who=who)
 
     def note(self, text: str, who: str = "") -> Dict[str, Any]:
+        """Write a note through the writer; the row."""
         return self.call("note", text=text, who=who)
 
     def begin(self, title: str, protocol: str = "", participants: Sequence[Dict[str, str]] = (),
               learn: bool = True, notes: str = "", live: bool = True, who: str = "",
               meta: Optional[Dict[str, Any]] = None) -> str:
+        """Open a session through the writer; its id."""
         return str(self.call("begin", title=title, protocol=protocol,
                              participants=[dict(p) for p in participants], learn=bool(learn),
                              notes=notes, live=bool(live), who=who,
                              meta=None if meta is None else _clean(meta)))
 
     def end(self, sid: str, reason: str = "", who: str = "") -> Dict[str, Any]:
+        """Close session ``sid`` through the writer; its end row."""
         return self.call("end", id=sid, reason=reason, who=who)
 
     def resume(self, reason: str, who: str = "") -> Optional[Dict[str, Any]]:
+        """Lift the welfare pause (the owner's account only), with the reason in words; the
+        row, or ``None`` when nothing was paused."""
         if not str(reason or "").strip():
             raise ValueError("lifting the welfare pause needs a reason, in words")
         return self.call("resume", reason=str(reason), who=who)
@@ -1441,12 +1494,15 @@ class RemoteRecord:
         return self._learning
 
     def sessions(self) -> List[Dict[str, Any]]:
+        """Every session file, as the writer reads them for a process that cannot."""
         return list(self.call("sessions") or [])
 
     def alerts(self, count: int = 20) -> List[Dict[str, Any]]:
+        """The newest ``count`` welfare alerts, as the writer has them."""
         return list(self.call("alerts", n=int(count)) or [])
 
     def head(self) -> Dict[str, Any]:
+        """The record's head as the writer has it now: seq, hash, day and its clock's time."""
         return self.call("head")
 
     def refresh(self) -> None:
@@ -1458,13 +1514,17 @@ class RemoteRecord:
             self.call("flush")
 
     def flush(self) -> None:
+        """Ask the writer to sync the record to disk now."""
         self._sync(force=True)
 
     def rewrite_rows(self, change) -> int:
+        """Refused: rows already written change only inside the writer, by the owner's
+        forget."""
         raise RecorderRefused("rows already written change only inside the record's writer, by the "
                               "owner's forget (python -m brain.research.participants withdraw)")
 
     def close(self) -> None:
+        """Close the connection; the record is not usable from here afterwards."""
         with self._lock:
             if self.closed:
                 return
@@ -1499,6 +1559,9 @@ def open_writer(root: PathLike = DEFAULT_ROOT, socket_path: Optional[PathLike] =
 
 # ------------------------------------------------------------------ the command line
 def _serve(args) -> int:
+    """``serve``: start the writer for ``--root`` on ``--socket``, the accounts it serves
+    named by ``--life-user``, ``--admin-user`` and ``--relay-user``, and serve until SIGTERM
+    or SIGINT."""
     life = account_ids(args.life_user)
     admin = account_ids(args.admin_user)
     from .record import RecordLocked
@@ -1535,6 +1598,7 @@ def _serve(args) -> int:
 
 
 def _status(args) -> int:
+    """``status``: what the writer says about itself and the record, as JSON."""
     try:
         record = RemoteRecord(args.socket, provenance_of={})
     except RecorderRefused as error:
@@ -1559,6 +1623,8 @@ def _status(args) -> int:
 
 
 def _resume(args) -> int:
+    """``resume``: lift the welfare pause through the writer, as the owner, with
+    ``--reason``."""
     if not args.reason.strip():
         print("resume needs --reason: why the pause is lifted, in words")
         return 1
@@ -1579,6 +1645,8 @@ def _resume(args) -> int:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The command line (the module docstring): ``serve`` (the default), ``status`` or
+    ``resume``."""
     argv = list(sys.argv[1:] if argv is None else argv)
     command = argv.pop(0) if argv and argv[0] in ("serve", "status", "resume") else "serve"
     parser = argparse.ArgumentParser(prog=f"python -m brain.research.recorder {command}",

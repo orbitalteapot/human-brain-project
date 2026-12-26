@@ -209,7 +209,7 @@ def report_validity(
 
         true_correlation = spearman(reported, measured)
         shuffled_scores = []
-        for trial in range(64):
+        for _ in range(64):
             order = list(range(len(measured)))
             generator.shuffle(order)
             shuffled_scores.append(spearman(reported, [measured[i] for i in order]))
@@ -849,11 +849,12 @@ class InstrumentAudit:
     """Counts every language-model call a :class:`Mind` makes, and why it was made.
 
     Attaches to instances only, so ``mind.py`` is untouched and an un-audited mind
-    pays nothing. It wraps each distinct model's ``generate_text`` — the one place a
-    borrowed model produces anything, so a call by any route is counted — the mind's
-    ``_act``, to know which chosen action is running when a call happens, and its
+    pays nothing. It wraps each distinct model's ``generate_text`` and ``complete`` — the
+    two ways a borrowed model produces anything, so a call by any route is counted — the
+    mind's ``_act``, to know which chosen action is running when a call happens, its
     ``turn``, to cut the record into turns whose chosen actions are read back from the
-    decision log. ``detach`` restores everything.
+    decision log, and its ``write_change`` where it has one, so a self-change is a record
+    of its own. ``detach`` restores everything.
 
         with InstrumentAudit(mind) as audit:
             mind.turn("hello")
@@ -882,6 +883,9 @@ class InstrumentAudit:
         setattr(owner, name, make(original))
 
     def attach(self) -> None:
+        """Wrap the mind's borrowed models (``generate_text`` and ``complete``), its
+        ``_act``, ``turn`` and, where it has one, ``write_change``. Attaching twice does
+        nothing."""
         if self._restore:
             return
         instruments = self.mind.instruments
@@ -904,6 +908,7 @@ class InstrumentAudit:
             self._wrap(self.mind, "write_change", self._changing)
 
     def detach(self) -> None:
+        """Undo every wrap, newest first, so each attribute is as it was before ``attach``."""
         for owner, name, own, value in reversed(self._restore):
             if own:
                 setattr(owner, name, value)
@@ -912,6 +917,10 @@ class InstrumentAudit:
         self._restore.clear()
 
     def _counted(self, original: Callable) -> Callable:
+        """A wrapper for a borrowed model's method that records each call: the chosen action
+        running at the time, and whether the Mind's own instrument log says it was for
+        expression (a reply or a question) or something else. A call outside any turn gets a
+        record of its own."""
         def counted(*args, **kwargs):
             # The context is what the audit itself saw running, not what any log says.
             context = self._acting[-1] if self._acting else ""

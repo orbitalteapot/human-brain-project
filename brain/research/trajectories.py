@@ -54,6 +54,9 @@ SPOKEN = ("reply", "speech", "draft")
 
 
 def t975(df: int) -> float:
+    """The two-sided 95% Student t quantile (97.5th percentile) for ``df`` degrees of
+    freedom: from the table up to 30, then ``1.96 + 2.4 / df``, a close approximation
+    beyond; ``NaN`` below 1."""
     if df < 1:
         return float("nan")
     return _T975[df - 1] if df <= len(_T975) else 1.96 + 2.4 / df
@@ -76,12 +79,17 @@ class ChangePoint:
     version_change: bool = False
 
     def describe(self) -> str:
+        """The change point in one line: when, the means on either side, and its p."""
         return (f"day {self.age} ({self.day}): {self.before:.3g} -> {self.after:.3g}, permutation p = {self.p:.3g}"
                 + ("; the instrument's version changed here too" if self.version_change else ""))
 
 
 @dataclass
 class Segment:
+    """A stretch of a trajectory between change points: its ages, how many days it holds,
+    its mean and slope (per day of age), the permutation p of that slope, and what it is
+    (``rising``, ``falling``, ``plateau`` when long and flat, or ``level``)."""
+
     from_age: int
     to_age: int
     n: int
@@ -92,11 +100,16 @@ class Segment:
 
     @property
     def days(self) -> int:
+        """How many days of age it spans, both ends included."""
         return self.to_age - self.from_age + 1
 
 
 @dataclass
 class Trajectory:
+    """One measure's (or its speech's) value by age: the daily series with its trend and
+    band, the change points found in it, the segments between them, where the instrument's
+    version changed, and the milestone it belongs beside."""
+
     label: str
     key: str
     source: str
@@ -110,9 +123,11 @@ class Trajectory:
 
     @property
     def plateaus(self) -> List[Segment]:
+        """The segments that are plateaus."""
         return [s for s in self.segments if s.kind == "plateau"]
 
     def as_dict(self) -> Dict[str, Any]:
+        """The trajectory as plain values (for JSON)."""
         series = self.series.replace({np.nan: None}).to_dict(orient="records")
         return {"label": self.label, "key": self.key, "source": self.source, "milestone": self.milestone,
                 "chance": self.chance_label, "note": self.note, "series": series,
@@ -310,6 +325,10 @@ def _seed(seed: int, key: str) -> int:
 
 def segments_of(frame: pd.DataFrame, cuts: Sequence[int], settings: Dict[str, Any],
                 rng: np.random.Generator) -> List[Segment]:
+    """The segments between ``cuts`` (row positions in ``frame``), each judged by a
+    permutation test of its trend: ``rising`` or ``falling`` when the slope is significant
+    at ``alpha``, a ``plateau`` when it is not and the segment spans at least
+    ``plateau_days`` days, else ``level`` (too short, or under four values: untested)."""
     bounds = [0] + list(cuts) + [len(frame)]
     out = []
     for lo, hi in zip(bounds[:-1], bounds[1:]):

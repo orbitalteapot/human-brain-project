@@ -89,6 +89,9 @@ class Limiter:
         self._lock = threading.Lock()
 
     def _count(self, client: str) -> None:
+        """Count one heavy request for ``client`` in its sliding window, or refuse it (429,
+        with when to come back) when it has had ``per_client`` already; at most
+        ``_CLIENTS_KEPT`` addresses are remembered."""
         now = self.clock()
         with self._lock:
             asked = self._asked.pop(client, None) or collections.deque()
@@ -169,6 +172,8 @@ class Verifier:
         return tuple((p.name, *DigestCache.identity(p)) for p in day_files(self.root))
 
     def verdict(self, fresh: bool = False) -> Verdict:
+        """The chain's verdict: walked again (``check``, with the digest cache) when any day
+        file changed since the last walk or when asked ``fresh``, else the last one."""
         with self._lock:
             key = self._state()
             if fresh or key != self._key or self._verdict is None:
@@ -179,6 +184,8 @@ class Verifier:
             return self._verdict
 
     def describe(self, fresh: bool = False) -> Dict[str, Any]:
+        """The chain's verdict as the page's API answers it, with when it was checked and
+        how long it took."""
         verdict = self.verdict(fresh)
         return {"ok": verdict.ok, "rows": verdict.rows, "head": verdict.head, "problem": verdict.problem,
                 "verdict": verdict.describe(), "checked_at": self.checked_at, "seconds": self.seconds}
@@ -408,6 +415,7 @@ download the session's export (CSV tables, data dictionary, manifest).</p>
 
 
 def main(argv=None) -> int:
+    """The command line: serve the research page on the home network."""
     parser = argparse.ArgumentParser(prog="python -m brain.research.page",
                                      description="The read-only research page: sessions, reports, exports, the chain.")
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT, help="the record's folder")

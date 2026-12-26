@@ -112,6 +112,7 @@ def _in_containers() -> bool:
 
 
 def today_utc() -> str:
+    """Today's date in UTC, as ``YYYY-MM-DD``."""
     return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
 
 
@@ -167,6 +168,7 @@ class Registry:
 
     @classmethod
     def at(cls, root: PathLike = DEFAULT_ROOT) -> "Registry":
+        """The registry of the record at ``root`` (``participants.json``)."""
         return cls(Path(root) / REGISTRY_NAME)
 
     @classmethod
@@ -182,6 +184,7 @@ class Registry:
 
     @property
     def people(self) -> Dict[str, Dict[str, Any]]:
+        """Every entry, by its key (a name, or ``[forgotten] R01`` for one withdrawn)."""
         return self.data["people"]
 
     # -------------------------------------------------------------- reading
@@ -204,6 +207,7 @@ class Registry:
             return None
 
     def active(self) -> Dict[str, Dict[str, Any]]:
+        """The entries of everyone who has not withdrawn."""
         return {k: e for k, e in self.people.items() if not e.get("withdrawn")}
 
     def allows(self, name: str, what: Optional[str] = None) -> Tuple[bool, str]:
@@ -327,6 +331,9 @@ class Registry:
 
     # -------------------------------------------------------------- writing
     def next_pseudonym(self, role: str) -> str:
+        """The next pseudonym for ``role``: its letter and the number after the highest ever
+        issued for it (kept in ``issued``, so a withdrawn person's number is never given
+        again)."""
         letter = ROLES[role]
         issued = int((self.data.get("issued") or {}).get(letter, 0))
         for entry in self.people.values():
@@ -456,6 +463,8 @@ class Registry:
 
 # ------------------------------------------------------------------ join tokens
 def join_token_path(root: PathLike, pseudonym: str) -> Path:
+    """Where the join token file of ``pseudonym`` is kept:
+    ``<root>/join/<pseudonym>.token``."""
     return Path(root) / JOIN_FOLDER / f"{pseudonym}.token"
 
 
@@ -530,6 +539,8 @@ def _kept(path: PathLike) -> Optional[Tuple[bytes, int]]:
 
 
 def _put_back(path: Path, kept: Optional[Tuple[bytes, int]]) -> None:
+    """Put a file back as ``_kept`` read it: its bytes and mode, through a temporary file,
+    never through a link; ``None`` (there was none) removes it."""
     if kept is None:
         if path.is_symlink() or path.exists():
             path.unlink()
@@ -585,6 +596,7 @@ def forget_join_tokens(registry: Registry, root: PathLike) -> int:
 
 # ------------------------------------------------------------------ enrolment
 def enrol_script() -> Path:
+    """The owner's enrolment script, ``scripts/enrol_owner.py``."""
     return Path(__file__).resolve().parents[2] / "scripts" / "enrol_owner.py"
 
 
@@ -606,6 +618,8 @@ _WRITER_HINT = ("Run it as the account that writes the record (on the Spark with
 
 
 def _print_list(registry: Registry) -> None:
+    """Print the registry as a table (``list``): pseudonym, role, consent, withdrawal and
+    name."""
     if not registry.people:
         print(f"Nobody is registered in {registry.path}.")
         return
@@ -700,6 +714,7 @@ def _withdraw_between_accounts(args, socket: str, who: str, dry_run: bool, log=p
 
 
 def _store_arguments(parser: argparse.ArgumentParser) -> None:
+    """The options ``withdraw`` takes for where the life keeps what it keeps."""
     # Text, not Path: Path("") is ".", and '' must mean "none", not this folder. None (not
     # given): the default here, or, between two accounts, what the life's settings say.
     parser.add_argument("--checkpoint", default=None,
@@ -738,6 +753,8 @@ def _store_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The command line (the module docstring). Arguments after ``--`` are passed to the
+    enrolment script."""
     argv = list(sys.argv[1:] if argv is None else argv)
     passed: List[str] = []
     if "--" in argv:
@@ -1005,8 +1022,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                       f"--root {root} visitors, then copy it to the world PC. {_WRITER_HINT}")
         else:
             if _in_containers():
-                print(f"Their join token is gone, and so is their name from the visitors file: `./hbp "
-                      f"visitors` takes it to the world, so it leaves there too.")
+                print("Their join token is gone, and so is their name from the visitors file: `./hbp "
+                      "visitors` takes it to the world, so it leaves there too.")
             else:
                 print(f"Their join token is gone, and so is their name from {path}: copy it to the world PC "
                       f"(world/visitors.json there) so it leaves there too.")

@@ -109,6 +109,7 @@ class Measure:
     value: Optional[str] = None
 
     def describe(self) -> str:
+        """The measure in words, as the plan's validation and report say it."""
         if self.coding:
             what = f"code {self.code}" + (f" = {self.value!r}" if self.value is not None else "")
             return f"{self.aggregate} of the coders' agreed {what} (scheme {self.coding}) over the segments in each window"
@@ -120,6 +121,7 @@ class Measure:
         return f"{self.aggregate} of {self.field} in {rows} rows"
 
     def as_dict(self) -> Dict[str, Any]:
+        """The measure as the plan writes it (only the fields it uses)."""
         if self.coding:
             out = {"coding": self.coding, "code": self.code, "aggregate": self.aggregate}
             if self.value is not None:
@@ -158,6 +160,8 @@ def _number(value: Any) -> Optional[float]:
 
 
 def aggregate(values: Sequence[float], how: str) -> Optional[float]:
+    """``values`` reduced as ``how`` says (one of ``AGGREGATES``). ``count`` and ``any``
+    have a value even with no values (0); every other aggregate of nothing is ``None``."""
     if how == "count":
         return float(len(values))
     if how == "any":
@@ -181,6 +185,8 @@ class Condition:
     window: rg.Window = field(default_factory=rg.Window)
 
     def selects(self, info: Dict[str, Any]) -> bool:
+        """Whether a session's file (``info``) holds every value this condition's
+        ``session`` asks for."""
         for key, expected in self.session.items():
             value = rg.get_path(info, key)
             if rg.missing(value) or not rg._same(expected, value):
@@ -188,6 +194,7 @@ class Condition:
         return True
 
     def describe(self) -> str:
+        """Where the condition happens, in words: its window, and which sessions."""
         parts = [self.window.describe()]
         if self.session:
             parts.append("in sessions with " + ", ".join(f"{k} = {v!r}" for k, v in self.session.items()))
@@ -196,6 +203,11 @@ class Condition:
 
 @dataclass
 class Hypothesis:
+    """One hypothesis as registered: its primary measure, the two conditions compared (``b``
+    against ``a``), the design, the predicted direction, alpha, the smallest effect of
+    interest (``(effect size, value)``), the unit analysed, and the permutation test's draws
+    and seed."""
+
     id: str
     statement: str
     measure: Measure
@@ -210,18 +222,22 @@ class Hypothesis:
     seed: int = 0
 
     def as_dict(self) -> Dict[str, Any]:
+        """The hypothesis as the plan writes it."""
         return {"id": self.id, "statement": self.statement, "measure": self.measure.as_dict(),
                 "compare": {"a": self.a, "b": self.b}, "design": self.design, "direction": self.direction,
                 "alpha": self.alpha, "minimum_effect": {self.minimum[0]: self.minimum[1]}, "unit": self.unit,
                 "permutations": self.permutations, "seed": self.seed}
 
     def prediction(self) -> str:
+        """What it predicts, in symbols: ``b > a``, ``b < a`` or ``b ≠ a``."""
         return {"greater": f"{self.b} > {self.a}", "less": f"{self.b} < {self.a}",
                 "two-sided": f"{self.b} ≠ {self.a}"}[self.direction]
 
 
 @dataclass
 class Exclusion:
+    """One exclusion rule of the plan (``RULES``): the rule, why, and what it takes."""
+
     rule: str
     reason: str
     options: Dict[str, Any] = field(default_factory=dict)
@@ -229,6 +245,10 @@ class Exclusion:
 
 @dataclass
 class CodingPlan:
+    """The plan's blind coding: the schemes' files (relative to the plan), the reliability
+    statistic, the reliability required (``None``: none), and how many coders a segment
+    needs."""
+
     schemes: List[str] = field(default_factory=list)       # scheme files, relative to the plan
     statistic: str = "krippendorff"
     min_reliability: Optional[float] = None
@@ -237,6 +257,10 @@ class CodingPlan:
 
 @dataclass
 class Plan:
+    """A parsed, checked plan: the study, its conditions and hypotheses, and its analysis
+    plan (membership, stopping rule, exclusions, correction, confidence level, bootstrap
+    draws, coding), with the text it was read from and that text's SHA-256."""
+
     study: str
     title: str
     protocols: List[str]
@@ -262,6 +286,8 @@ _PLAN_SECTIONS = {"study", "conditions", "hypotheses", "analysis", "coding"}
 
 
 def load_plan(path: PathLike) -> Plan:
+    """The plan in the file at ``path``, read and checked (``PlanError`` with every problem
+    found)."""
     path = Path(path)
     try:
         raw = path.read_bytes()
@@ -374,6 +400,8 @@ def _table(data: Dict[str, Any], key: str, problems: List[str]) -> Dict[str, Any
 
 
 def _condition(cid: str, table: Any, where: str, problems: List[str]) -> Optional[Condition]:
+    """One ``[conditions.<id>]`` table checked and read; problems are added to ``problems``,
+    and ``None`` is returned only when the table is not a table at all."""
     if not IDENT.match(cid):
         problems.append(f"{where}: a condition's id is a short name: letters, digits, - _ .")
     if not isinstance(table, dict):
@@ -394,6 +422,9 @@ def _condition(cid: str, table: Any, where: str, problems: List[str]) -> Optiona
 
 
 def _measure(value: Any, where: str, problems: List[str]) -> Optional[Measure]:
+    """A hypothesis's measure, written as ``"<kind>.<field>"`` or as a table (rows
+    aggregated, or a coded measure: ``coding``, ``code``, ``value``), checked and read;
+    ``None`` when it cannot be used, with the reason added to ``problems``."""
     if isinstance(value, str):
         kind, _, path = value.partition(".")
         if not kind or not path:
@@ -440,6 +471,11 @@ def _measure(value: Any, where: str, problems: List[str]) -> Optional[Measure]:
 
 def parse_hypotheses(raw: Any, conditions: Dict[str, Condition], problems: List[str],
                      where: str = "hypotheses") -> List[Hypothesis]:
+    """The ``[[hypotheses]]`` tables (``raw``) checked and read against the plan's
+    conditions. Every problem is added to ``problems`` and a sensible default stands in so
+    the rest can still be checked; a hypothesis without a usable measure is left out.
+    ``where`` names the section in the problems (amendments and ``--explore`` files use
+    their own)."""
     if raw is None:
         return []
     if not isinstance(raw, list):
@@ -531,6 +567,8 @@ def parse_hypotheses(raw: Any, conditions: Dict[str, Condition], problems: List[
 
 
 def _exclusions(raw: Any, conditions: Dict[str, Condition], problems: List[str]) -> List[Exclusion]:
+    """``analysis.exclusions`` checked and read: each rule known, with a reason, and only
+    the options that rule takes."""
     if not isinstance(raw, list):
         problems.append("analysis.exclusions must be a list of { rule = ..., reason = ... }")
         return []
@@ -563,6 +601,7 @@ def _exclusions(raw: Any, conditions: Dict[str, Condition], problems: List[str])
 
 
 def _coding(raw: Any, problems: List[str]) -> CodingPlan:
+    """The ``[coding]`` table checked and read; with none, a plan without blind coding."""
     if raw is None:
         return CodingPlan()
     if not isinstance(raw, dict):
@@ -607,9 +646,11 @@ class Registration:
 
     @property
     def when(self) -> str:
+        """When it was registered, in UTC, for people."""
         return dt.datetime.fromtimestamp(self.t, dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
     def intact(self) -> bool:
+        """Whether the plan text in the row still has the SHA-256 the row gives."""
         return rg.sha256(self.plan_text) == self.sha256
 
 
@@ -709,6 +750,10 @@ def register(plan_path: PathLike, root: PathLike = DEFAULT_ROOT, who: str = "", 
 # ------------------------------------------------------------------ the study's sessions
 @dataclass
 class SessionStatus:
+    """One session considered for a study: where it is, its session file, whether it names
+    the study, whether it is included and if not why, notes on it, its condition windows
+    (``units``: condition -> ``(start, end, first seq)``) and its rows."""
+
     record: str
     root: Path
     info: Dict[str, Any]
@@ -721,18 +766,23 @@ class SessionStatus:
 
     @property
     def id(self) -> str:
+        """The session's id."""
         return str(self.info["id"])
 
     @property
     def key(self) -> str:
+        """The session's id, prefixed by its record's label when it is not the life's own
+        record."""
         return f"{self.record}:{self.id}" if self.record != "research" else self.id
 
     @property
     def started(self) -> float:
+        """When the session began (seconds since the epoch; 0 if not known)."""
         return float(self.info.get("started") or 0.0)
 
     @property
     def protocol(self) -> str:
+        """The protocol the session ran (``name@version``), or ``""``."""
         return str(self.info.get("protocol") or "")
 
 
@@ -767,11 +817,15 @@ class Result:
     ci_level: float = 0.95
 
     def as_dict(self) -> Dict[str, Any]:
+        """The result as plain JSON-ready values, the hypothesis as the plan writes it."""
         out = {k: v for k, v in self.__dict__.items() if k != "hypothesis"}
         out["hypothesis"] = self.hypothesis.as_dict()
         return _plain(out)
 
     def describe(self) -> str:
+        """The result in one line: the verdict, the difference and the effect size each with
+        its confidence interval, the p-value (and corrected p), alpha, and the
+        smallest-effect reading."""
         h = self.hypothesis
         if self.verdict == "not tested":
             return f"{h.id} NOT TESTED: {'; '.join(self.problems) or 'no data'}"
@@ -815,6 +869,11 @@ def _plain(value: Any) -> Any:
 
 @dataclass
 class Reliability:
+    """Agreement between coders on one code of a scheme: how many segments two or more
+    coded, raw agreement, the statistic the plan chose with its bootstrap interval,
+    Krippendorff's alpha with its interval (and Cohen's or Fleiss' kappa where they apply),
+    and how many disagreements were left unresolved."""
+
     scheme: str
     code: str
     coders: List[str]
@@ -855,21 +914,26 @@ class StudyCheck:
 
     @property
     def included(self) -> List[SessionStatus]:
+        """The sessions the analysis uses."""
         return [s for s in self.sessions if s.included]
 
     @property
     def excluded(self) -> List[SessionStatus]:
+        """The sessions left out, each with why."""
         return [s for s in self.sessions if not s.included]
 
     @property
     def amendments(self) -> List[Registration]:
+        """Every registration other than the one in effect."""
         reg = self.registration
         return [r for r in self.registrations if reg is None or r.seq != reg.seq]
 
     def ok(self) -> bool:
+        """Whether the study could be checked and nothing deviates from its plan."""
         return not self.fatal and not self.deviations
 
     def as_dict(self) -> Dict[str, Any]:
+        """Everything found, as plain JSON-ready values (``--json``)."""
         reg = self.registration
         return _plain({
             "study": self.plan.study if self.plan else None, "title": self.plan.title if self.plan else None,
@@ -956,6 +1020,9 @@ def study_sessions(study: str, records: Union[PathLike, rg.Records] = DEFAULT_RO
 
 
 def _exclude(plan: Plan, status: SessionStatus, compared: Sequence[str]) -> List[str]:
+    """Why ``status`` is excluded by the plan's rules: one reason per rule it meets (none:
+    it is included). ``compared`` is the conditions the hypotheses compare, which
+    ``missing_condition`` checks when its own list is not given."""
     reasons = []
     info, rows = status.info, status.rows
     for rule in plan.exclusions:
@@ -994,6 +1061,8 @@ def _sign_flip(d: np.ndarray, permutations: int, seed: int, direction: str) -> T
             return int(np.sum(stats <= observed + 1e-12))
         return int(np.sum(np.abs(stats) >= abs(observed) - 1e-12))
 
+    # Every sign pattern when there are few enough (at most 2^16 rows of signs in memory);
+    # otherwise random ones, in chunks of 20,000.
     if n <= 16 and 2 ** n <= permutations:
         signs = np.array(list(itertools.product((1.0, -1.0), repeat=n)))
         return extreme(signs @ d / n) / len(signs), True
@@ -1020,6 +1089,9 @@ def dz(d: np.ndarray) -> float:
 
 
 def _minimum_check(h: Hypothesis, estimate: float, ci: Tuple[float, float]) -> str:
+    """What the confidence interval ``ci`` of the effect says about the smallest effect of
+    interest, in words, read in the predicted direction: at least it, short of it, within it
+    both ways (equivalence), or undecided."""
     stat, size = h.minimum
     low, high = ci
     if not all(math.isfinite(v) for v in (estimate, low, high)):
@@ -1042,6 +1114,9 @@ def _minimum_check(h: Hypothesis, estimate: float, ci: Tuple[float, float]) -> s
 
 def _bootstrap_two(a: np.ndarray, b: np.ndarray, stat: Callable[[np.ndarray, np.ndarray], float], draws: int,
                    seed: int, level: float) -> Tuple[float, float]:
+    """Percentile bootstrap interval at ``level`` of ``stat(a, b)``, resampling each group
+    independently ``draws`` times. ``(nan, nan)`` with fewer than two values in a group, or
+    when fewer than half the resamples give a finite value."""
     if len(a) < 2 or len(b) < 2:
         return float("nan"), float("nan")
     rng = np.random.default_rng(seed)
@@ -1435,6 +1510,7 @@ def _coding_for(plan: Plan, reg: Registration, records: rg.Records, included: Se
 
 # ------------------------------------------------------------------ the command
 def describe(check: StudyCheck) -> List[str]:
+    """The study check (``check_study``) as lines for a person, as ``check`` prints it."""
     lines = []
     plan, reg = check.plan, check.registration
     if plan is not None:
@@ -1479,6 +1555,7 @@ def _records(args) -> rg.Records:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The command line (the module docstring): validate, register, show or check."""
     parser = argparse.ArgumentParser(prog="python -m brain.research.prereg",
                                      description="Preregistration: register a study's plan, show it, check the study.")
     sub = parser.add_subparsers(dest="command", required=True)

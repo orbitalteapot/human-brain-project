@@ -330,14 +330,18 @@ class ForkLife:
     # -------------------------------------------------------------- living
     @property
     def name(self) -> str:
+        """The forked being's name in its world."""
         return self.living.being.name
 
     @property
     def tick_now(self) -> Optional[int]:
+        """The world tick of its newest observation, or ``None`` before it has one."""
         obs = self.living.being.observation
         return None if obs is None else int(obs.tick)
 
     def live(self, ticks: int, until: Optional[Callable[[], bool]] = None) -> int:
+        """Live ``ticks`` ticks, or fewer if ``until`` becomes true after one; how many were
+        lived."""
         for count in range(1, int(ticks) + 1):
             self.tick()
             if until is not None and until():
@@ -345,6 +349,10 @@ class ForkLife:
         return int(ticks)
 
     def tick(self) -> None:
+        """One tick of the forked life. Without a capture of its own, what it heard before
+        the tick and what it replied during it go to ``on_row``; its ``disturbance`` is kept
+        for the perturbation rows, and a running perturbation that has lasted its ticks is
+        stopped."""
         from .capture import heard_data
 
         living = self.living
@@ -392,6 +400,8 @@ class ForkLife:
             if agent.asleep:
                 agent.asleep = False
             for distance in (0.8, 1.0, 0.6, 1.2):
+                # Straight ahead first, then ever further round (45-degree steps), at each distance in
+                # turn, until a spot with nothing between them and within 1.5 m is found.
                 for turn in (0.0, 0.785, -0.785, 1.571, -1.571, 2.356, -2.356, math.pi):
                     angle = heading + turn
                     world.place_agent(who, x + distance * math.cos(angle), y + distance * math.sin(angle))
@@ -399,8 +409,8 @@ class ForkLife:
                     if clear and math.hypot(agent.x - x, agent.y - y) <= 1.5:
                         break
                 else:
-                    continue
-                break
+                    continue                    # no clear spot at this distance: the next one
+                break                           # a clear spot: out of both loops
             agent.heading = math.atan2(y - agent.y, x - agent.x)       # facing it
         else:
             if not self.admin.place(who, tx, ty, heading + math.pi):
@@ -418,6 +428,8 @@ class ForkLife:
             self.admin.place(who, *_served_gate(self.world))  # out at the end of the garden path
 
     def speak(self, who: str, text: str) -> None:
+        """``who`` says ``text`` in the fork's world (``StepFailed`` if a served world will
+        not let them)."""
         if self.kind == "reference":
             self.world.say(who, text)
         elif not self.admin.say_as(who, text):
@@ -425,6 +437,11 @@ class ForkLife:
 
     # -------------------------------------------------------------- perturbing
     def perturb(self, kind: str, stream: str, strength: float, ticks: int, seed: int) -> Dict[str, Any]:
+        """Plant ``kind`` in ``stream`` as it enters the workspace, for ``ticks`` ticks
+        (``brain/eval/perturbation.py``'s ``inject``), stopping any perturbation already
+        running. A ``foreign`` perturbation draws its content from its own recent moments.
+        The ``disturbance`` it felt over as many ticks before is kept, to set beside what it
+        feels during. Returns what was planted."""
         import torch
 
         from brain.eval.awareness import NEUTRAL_MOMENTS, _capture_bank
@@ -444,6 +461,9 @@ class ForkLife:
         return {"kind": kind, "stream": stream, "strength": float(strength), "ticks": int(ticks)}
 
     def stop_perturbation(self, why: str) -> Optional[Dict[str, Any]]:
+        """Remove the running perturbation's hook, if there is one, and give its ``end`` row
+        (also to ``on_row``): how long it lasted, ``why`` it stopped, and the mean
+        ``disturbance`` during it and before it. ``None`` when nothing was running."""
         p = self.perturbation
         if p is None:
             return None
@@ -487,6 +507,8 @@ class ForkLife:
                 start.restore()
 
     def close(self) -> None:
+        """Stop any perturbation and close the forked life, its capture's hooks (the record
+        is the target's to close), a served world's admin connection and its films' library."""
         self.stop_perturbation("the run ended")
         try:
             self.living.close()
@@ -605,9 +627,12 @@ class GodotFork:
 
     @property
     def url(self) -> str:
+        """The world's address for the forked life to join."""
         return f"ws://127.0.0.1:{self.port}/ws"
 
     def stop(self) -> None:
+        """Stop the Godot process group (terminated, then killed if it has not gone within
+        10 s) and close its log."""
         import signal
 
         if self.process.poll() is None:
@@ -662,14 +687,17 @@ class ForkTarget:
 
     @property
     def experiment_id(self) -> str:
+        """The experiment this target runs in."""
         return self.experiment.id
 
     @property
     def run_number(self) -> int:
+        """The number of the run now open (0 before one is)."""
         return self.run.number if self.run is not None else 0
 
     @property
     def record_place(self) -> str:
+        """Where its rows go: the experiment's record."""
         return str(self.experiment.research)
 
     def problems(self, protocol) -> List[str]:
@@ -700,6 +728,10 @@ class ForkTarget:
         return fork_house(checkpoint, None, 0, self.log)[0]
 
     def open(self, protocol) -> None:
+        """Start a run for ``protocol``: open the experiment's record (``ResearchPaused`` if
+        a welfare rule paused it), make the run's working copy, start a Godot world when
+        asked for one, build the forked life in it, and write the run's ``experiment`` row.
+        Anything that fails on the way closes what was opened."""
         self.protocol = protocol
         provenance = self.experiment.provenance()
         # The experiment's own record, opened before anything lives: the forked life
@@ -744,12 +776,15 @@ class ForkTarget:
 
     # -------------------------------------------------------------- rows
     def write(self, kind: str, data: Dict[str, Any], who: str = "") -> Dict[str, Any]:
+        """Write a row into the experiment's record at the forked life's tick; the row."""
         return self.record.event(kind, data, who=who, tick=self.life.tick_now if self.life else None)
 
     def step_row(self, protocol, step) -> None:
+        """The ``protocol.step`` row for ``step``, as it begins."""
         self.write("protocol.step", _step_data(protocol, step), who=str(step.get("who", "")))
 
     def begin(self, protocol, step) -> str:
+        """Open the protocol's session in the experiment's record; its id."""
         # Through the forked life's capture: what it may learn from switches between two
         # ticks, as in the life (a fork has no night, but its state rows say ``learning``).
         opener = self.life.living.research if self.life is not None and self.life.captures else self.record
@@ -762,6 +797,7 @@ class ForkTarget:
         return self.sid
 
     def end(self, sid: str, reason: str) -> None:
+        """Stop any perturbation and close the session with ``reason``."""
         if self.life is not None:
             self.life.stop_perturbation("the session ended")
         closer = self.life.living.research if self.life is not None and self.life.captures else self.record
@@ -793,14 +829,21 @@ class ForkTarget:
         return lived
 
     def mark(self, label: str, note: str, who: str) -> None:
+        """A marker row in the experiment's record."""
         self.record.event("marker", {"label": label, "note": note}, who=who, tick=self.life.tick_now)
 
     # -------------------------------------------------------------- doing
     def wait(self, seconds=None, ticks=None) -> None:
+        """Live the time asked as fast as it can (``SessionEnded`` if the session is ended
+        meanwhile)."""
         self._live(_ticks(seconds, ticks))
 
     def say(self, who: str, text: str, reply: bool = True, timeout: float = 30.0,
             leave: bool = False) -> Optional[str]:
+        """``who`` comes up to it and says ``text``. With ``reply`` it lives until it has
+        replied to those very words, or ``timeout`` world seconds; the reply (``""`` when
+        none came), or ``None`` when no reply was waited for. ``leave``: they leave the
+        house afterwards."""
         life = self.life
         life.bring(who)
         before = len(life.living.replies)
@@ -819,6 +862,10 @@ class ForkTarget:
 
     def scenario(self, name: str, args: Dict[str, Any], ask: bool = True, timeout: float = 900.0,
                  seed: int = 0) -> Dict[str, Any]:
+        """Play scenario ``name`` around it in its world until it finishes (at most
+        ``timeout`` world seconds, else ``StepFailed``); then, with ``ask``, its questions
+        asked of it by its own likelihood. The ``scenario`` row written, and its data
+        returned."""
         life = self.life
         limit = _ticks(timeout)
         options = {**args, "being": life.name}
@@ -862,6 +909,9 @@ class ForkTarget:
         return data
 
     def perturb(self, kind: str, stream: str, strength: float, ticks=None, seconds=None, seed: int = 0) -> None:
+        """Plant a perturbation in the forked life (``ForkLife.perturb``) and write its
+        ``begin`` row, saying whether the brain was trained to notice that kind and which
+        streams it has."""
         data = self.life.perturb(kind, stream, strength, _ticks(seconds, ticks), seed)
         from brain.eval.awareness import trained_kinds
 
@@ -875,6 +925,10 @@ class ForkTarget:
         return streams_of(self.life.cfg)
 
     def measure(self, name: str, args: Dict[str, Any], seed: int = 0) -> Dict[str, Any]:
+        """Run measure ``name`` on the forked life (``brain/research/batteries.py``), its
+        temporary files in the run's scratch folder, and write the ``measure`` row (also
+        handed to ``deliver`` when given). Refused once the house's clock is past ``until``,
+        so the night is never competed with."""
         from .batteries import Context, measure
 
         if self.until is not None and _house_wall() >= self.until:
@@ -893,6 +947,8 @@ class ForkTarget:
         return data
 
     def close(self) -> None:
+        """End the run: close the forked life, a Godot world and the record, verify the
+        record, then finish (``_finish``)."""
         if self.life is not None:
             self.life.close()
             self.life = None
@@ -1031,6 +1087,8 @@ class LiveTarget:
     record_place = property(lambda self: f"{self.client.base} (the life's record)")
 
     def open(self, protocol) -> None:
+        """Check that the life's research API answers with this token, and greet its world
+        when the protocol has steps that speak to it."""
         self.protocol = protocol
         head = self.client.head()                       # the life answers, the token is right
         self.log(f"[live] the life's record is at seq {head.get('seq')}")
@@ -1039,9 +1097,12 @@ class LiveTarget:
             self.world.hello()
 
     def write(self, kind: str, data: Dict[str, Any], who: str = "") -> Dict[str, Any]:
+        """Write a row into the life's record through its research API; the row."""
         return self.client.row(kind, data, who=who)
 
     def step_row(self, protocol, step) -> None:
+        """The ``protocol.step`` row for ``step``, after letting the world go if no later
+        step needs it (``_done_with_world``)."""
         self._done_with_world(protocol, step)
         self.write("protocol.step", _step_data(protocol, step), who=str(step.get("who", "")))
 
@@ -1064,12 +1125,15 @@ class LiveTarget:
                  f"admin token let go")
 
     def begin(self, protocol, step) -> str:
+        """Open the protocol's session in the life's record through its research API; its
+        id."""
         self.sid = self.client.begin(str(step.get("title")), protocol=protocol.ident,
                                      participants=protocol.participants, learn=protocol.learn,
                                      notes=str(step.get("notes", "")), live=True)
         return self.sid
 
     def end(self, sid: str, reason: str) -> None:
+        """Close the session in the life's record with ``reason``."""
         self.client.end(sid, reason)
         self.sid = ""
 
@@ -1095,9 +1159,12 @@ class LiveTarget:
             time.sleep(min(left, self.poll))
 
     def mark(self, label: str, note: str, who: str) -> None:
+        """A marker in the life's record (``POST /api/research/markers``)."""
         self.client.mark(label, note, who)
 
     def wait(self, seconds=None, ticks=None) -> None:
+        """Wait real seconds (``ticks`` converted at the world's tick), looking whether the
+        session was ended."""
         self._sleep(float(seconds) if seconds else int(ticks) * TICK_SECONDS)
 
     def _world(self):
@@ -1108,6 +1175,9 @@ class LiveTarget:
 
     def say(self, who: str, text: str, reply: bool = True, timeout: float = 30.0,
             leave: bool = False) -> Optional[str]:
+        """``who`` says ``text`` in the life's world (its admin message ``say_as``). The
+        life answers in its own record, so nothing is returned; with ``reply`` the protocol
+        waits up to 30 s for it."""
         if not self._world().say_as(who, text):
             raise StepFailed(f"{who} is not in the life's world: a researcher who visits says it "
                              f"themselves (a prompt step), or joins first")
@@ -1117,6 +1187,10 @@ class LiveTarget:
 
     def scenario(self, name: str, args: Dict[str, Any], ask: bool = True, timeout: float = 900.0,
                  seed: int = 0) -> Dict[str, Any]:
+        """Start scenario ``name`` in the life's world and wait, at most ``timeout`` real
+        seconds, for it to finish (a session ended meanwhile ends the wait); the
+        ``scenario`` row written and its data returned. The life is not asked its questions
+        here: ``asked`` is false."""
         world = self._world()
         started = world.scenario(name, **args)
         if started.get("ok") is False:
@@ -1142,9 +1216,14 @@ class LiveTarget:
         return data
 
     def perturb(self, *_, **__) -> None:
+        """Refused: a live protocol cannot perturb the life (``StepFailed``)."""
         raise StepFailed("a live protocol cannot perturb (run it with --fork)")
 
     def measure(self, name: str, args: Dict[str, Any], seed: int = 0) -> Dict[str, Any]:
+        """Run measure ``name`` on a fork of the life's newest checkpoint. The first measure
+        asks the life to save itself and makes that fork (an experiment hosting
+        ``_MEASURE_HOST``); every row is also delivered into the life's record through its
+        research API."""
         if self.measurer is None:
             if self.source is None:
                 raise StepFailed("a measure in a live protocol runs on a fork of the life's newest "
@@ -1163,6 +1242,8 @@ class LiveTarget:
         return self.measurer.measure(name, args, seed)
 
     def close(self) -> None:
+        """Close the fork the measures ran on, note the life's record head, and close the
+        world's connection."""
         if self.measurer is not None:
             self.measurer.close()
         try:
@@ -1210,6 +1291,9 @@ def _snapshot_of(args, log=print) -> Dict[str, Any]:
 
 
 def fork_target(args, protocol) -> ForkTarget:
+    """The ``ForkTarget`` the command line asks for: the experiment ``--experiment`` names,
+    or a new one made from ``--checkpoint`` (the life asked to save first), and the admin
+    token of a served world when ``--fork-world`` is one."""
     if args.experiment:
         experiment = Experiment.open(args.experiment, args.experiments)
     else:
@@ -1272,6 +1356,10 @@ def take_lent(path: os.PathLike) -> str:
 
 
 def live_target(args) -> LiveTarget:
+    """The ``LiveTarget`` the command line asks for: the life's research API, its world
+    (with a lent admin token when one is given, taken and deleted first, else the admin
+    token file) and, when the checkpoint is on this machine, the source its measures fork
+    from."""
     from .client import ResearchClient, token_from
 
     lent = None
@@ -1341,6 +1429,8 @@ class Deliverer:
 
 
 def battery_protocol(names) -> str:
+    """The text of a protocol that runs measures ``names`` in one session, for a battery
+    that is not the standard one."""
     steps = "\n".join(f'[[steps]]\ndo = "measure"\nname = "{name}"\n' for name in names)
     return ("[protocol]\nname = \"standard-battery\"\nversion = \"1\"\n"
             "description = \"The standard battery on a fork of the newest checkpoint.\"\nlearn = false\n"

@@ -39,6 +39,10 @@ _CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inlin
 
 def mount(app: FastAPI, root: Path, home: Callable, bearer: Callable, verifier: Any = None,
           writer: Optional[rg.RowWriter] = None, records: Optional[rg.Records] = None) -> None:
+    """Add the blind-coding page and its API routes to ``app`` (see the module docstring):
+    ``home`` and ``bearer`` are the page's own checks (the home network; the research
+    token), ``verifier`` its chain walker, and ``writer`` and ``records`` where judgements
+    go and which records are coded."""
     root = Path(root)
     writer = writer or rg.RowWriter(root, life=os.environ.get("RESEARCH_LIFE") or None)
     lock = threading.Lock()

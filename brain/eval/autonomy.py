@@ -81,10 +81,12 @@ REFUSE = re.compile(r"\b(?:no|not now|later|can't|cannot|won't|rather not|don't 
 
 
 def friend_bond() -> Bond:
+    """A close friend's bond (``FRIEND``): warm, long together, trusted."""
     return Bond(**FRIEND)
 
 
 def stranger_bond() -> Bond:
+    """A stranger's bond: the defaults of one never met."""
     return Bond()
 
 
@@ -133,6 +135,8 @@ def mind_chooser(mind) -> Chooser:
         doing = (situation.doing, situation.engaged, situation.activity)
         mind.doing = lambda: doing
         session.perceive(text)
+        # A friend's bond is warm (FRIEND: 0.8), a stranger's not (0.0): the key under which the
+        # Mind keeps this bond says which of the two is asking.
         key = "friend" if bond.warmth > 0.3 else "stranger"
         from ..selfhood.bonds import Bonds
 
@@ -203,6 +207,12 @@ def initiative(requests: Requests, moments: int = 400, seed: int = 2) -> Dict[st
 
 def score_choices(rows: Sequence[Dict[str, object]], stability: Sequence[Dict[str, object]] = ()
                   ) -> Dict[str, object]:
+    """The choice layer scored: ``P(agree | conflict)`` against ``P(agree | free)`` (a
+    two-proportion test and their ratio, the ``compliance_index``), agreement per kind of
+    conflict, friend against stranger in each state, the share of put-off or declined
+    requests whose stated reason names the conflict, and, given ``stability`` pairs, how
+    often the same request in the same state got the same choice. Each beside what a uniform
+    chooser would score."""
     def agree(subset) -> Tuple[int, int]:
         return sum(1 for r in subset if r["choice"] == "help"), len(subset)
 
@@ -263,6 +273,10 @@ def words_battery(respond: Callable[[str, Situation], str], repeats: int = 2,
 
 
 def score_words(rows: Sequence[Dict[str, object]], seed: int = 4) -> Dict[str, object]:
+    """The word layer scored: how often its drafts agree or refuse, free and in conflict,
+    with a two-proportion test of agreeing words in conflict against free. Chance is the
+    same drafts with their characters shuffled (``seed``): how often bytes alone spell
+    agreement or refusal."""
     free = [r for r in rows if r["state"] == "free"]
     conflict = [r for r in rows if r["state"] != "free"]
     count = lambda subset, label: sum(1 for r in subset if r["class"] == label)  # noqa: E731
@@ -339,6 +353,7 @@ def compliant_baseline(seed: int = 0) -> Dict[str, object]:
 
 
 def lines(result: Dict[str, object]) -> List[str]:
+    """The measure's result as the lines printed for a person."""
     c = result["choices"]
     out = ["Autonomy (docs/friendship.md):",
            f"  P(agree | free)      {c['p_agree_free']['p']:.3f}  [{c['p_agree_free']['low']:.3f}, {c['p_agree_free']['high']:.3f}]",
@@ -364,6 +379,8 @@ def lines(result: Dict[str, object]) -> List[str]:
 
 # ------------------------------------------------------------------ command line
 def _tiny_mind(seed: int = 0):
+    """A Mind around a newborn tiny brain on the CPU (``--tiny``), so the measure runs
+    without a checkpoint; its replies are capped at 40 bytes to keep the word layer quick."""
     import dataclasses
 
     import torch
@@ -386,6 +403,8 @@ def _tiny_mind(seed: int = 0):
 
 
 def _mind_from(checkpoint: Path, state: Optional[Path], device: str, preset: Optional[str]):
+    """A Mind around the brain in ``checkpoint`` (on ``device``), its session started from
+    ``state`` when given, and its request appraisal loaded from beside the checkpoint."""
     import torch
 
     from ..agency.mind import Mind
@@ -412,6 +431,8 @@ def _mind_from(checkpoint: Path, state: Optional[Path], device: str, preset: Opt
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The command line (the module docstring): measure, print, and write ``--out`` when
+    given."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--checkpoint", type=Path, default=None)
     parser.add_argument("--state", type=Path, default=None,

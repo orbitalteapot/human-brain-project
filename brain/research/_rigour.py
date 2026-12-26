@@ -40,6 +40,7 @@ PROTOCOLS = Path(__file__).resolve().parents[2] / "protocols"
 
 
 def sha256(data: Union[bytes, str]) -> str:
+    """The SHA-256 of ``data`` (text as UTF-8), in hexadecimal."""
     return hashlib.sha256(data.encode("utf-8") if isinstance(data, str) else data).hexdigest()
 
 
@@ -65,6 +66,9 @@ class RowWriter:
         self.log = log
 
     def write(self, kind: str, data: Dict[str, Any], who: str = "") -> Dict[str, Any]:
+        """Write one row: directly, through the writer process or this process's own writer,
+        when this account may; else through the life's research API (``_through_life``). The
+        row as written."""
         from .recorder import RecorderUnavailable, open_writer
 
         try:
@@ -102,6 +106,9 @@ class RowWriter:
         return json.loads(text) if text.strip() else {}
 
     def _through_life(self, kind: str, data: Dict[str, Any], who: str) -> Dict[str, Any]:
+        """Write the row through the life's research API. A life that does not take this
+        kind yet (400, 404 or 405) gets it as a note holding the row's JSON, which
+        ``tagged`` reads back; any other refusal, or no answer, is ``WriteRefused``."""
         where = self.life or LIFE
         try:
             return self._post("/api/research/rows", {"kind": kind, "data": data, "who": who, "tick": None})
@@ -201,9 +208,12 @@ class Records:
 
     @property
     def roots(self) -> List[Path]:
+        """Every record: the life's first, then the others."""
         return [self.main] + list(self.extra)
 
     def label(self, root: Path) -> str:
+        """A record's name: its path relative to the folder holding the life's record
+        (``research``, ``experiments/<id>/research``)."""
         base = self.main.resolve().parent
         try:
             return Path(root).resolve().relative_to(base).as_posix()
@@ -211,6 +221,7 @@ class Records:
             return Path(root).as_posix()
 
     def by_label(self) -> Dict[str, Path]:
+        """Each record by its name."""
         return {self.label(root): root for root in self.roots}
 
 
@@ -232,6 +243,7 @@ def get_path(data: Any, path: str) -> Any:
 
 
 def missing(value: Any) -> bool:
+    """Whether ``get_path`` found nothing there."""
     return value is _MISSING
 
 
@@ -258,6 +270,9 @@ class Match:
 
     @classmethod
     def parse(cls, value: Any, where: str, problems: List[str]) -> Optional["Match"]:
+        """A match given as a kind alone or as a table (``kind``, ``where``, ``who``),
+        checked; every problem added to ``problems``, and ``None`` when it cannot be read at
+        all."""
         if isinstance(value, str):
             return cls(value)
         if not isinstance(value, dict) or not isinstance(value.get("kind"), str) or not value.get("kind"):
@@ -292,10 +307,12 @@ class Match:
         return True
 
     def describe(self) -> str:
+        """The match in words: the kind and the values it asks for."""
         parts = [f"{k} = {v!r}" for k, v in self.where.items()]
         return self.kind + (f" with {', '.join(parts)}" if parts else "")
 
     def as_dict(self) -> Dict[str, Any]:
+        """The match as a plan writes it."""
         out: Dict[str, Any] = {"kind": self.kind}
         if self.where:
             out["where"] = self.where
@@ -305,6 +322,7 @@ class Match:
 
 
 def in_session(row: Dict[str, Any], sid: str) -> bool:
+    """Whether ``row`` was written while session ``sid`` was open (alone or with others)."""
     value = row.get("session")
     return value == sid or (isinstance(value, list) and sid in value)
 
@@ -323,6 +341,7 @@ def session_rows(root: PathLike, info: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def sessions_of(root: PathLike) -> List[Dict[str, Any]]:
+    """The record's session files that have an id, in the order the sessions began."""
     return [info for info in list_sessions(root) if info.get("id")]
 
 
@@ -341,6 +360,9 @@ class Window:
 
     @classmethod
     def parse(cls, table: Dict[str, Any], where: str, problems: List[str]) -> "Window":
+        """A window read from a plan's or scheme's table (``anchor``, ``start``, ``end``,
+        ``until``, ``max``), checked for a window that has an anchor and an end; every
+        problem added to ``problems``."""
         anchor = Match.parse(table["anchor"], f"{where}.anchor", problems) if "anchor" in table else None
         until = Match.parse(table["until"], f"{where}.until", problems) if "until" in table else None
         numbers = {}
@@ -386,6 +408,7 @@ class Window:
         return out
 
     def as_dict(self) -> Dict[str, Any]:
+        """The window as a plan writes it (only the fields it uses)."""
         out: Dict[str, Any] = {}
         if self.anchor is not None:
             out["anchor"] = self.anchor.as_dict()
@@ -399,6 +422,7 @@ class Window:
         return out
 
     def describe(self) -> str:
+        """The window in words."""
         if self.anchor is None:
             return "the whole session"
         start = f"{self.start:+g} s from" if self.start else "from"
@@ -447,6 +471,7 @@ class ProtocolInfo:
 
     @property
     def ident(self) -> str:
+        """``name@version``."""
         return f"{self.name}@{self.version}"
 
 

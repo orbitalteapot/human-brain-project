@@ -46,7 +46,7 @@ import shutil
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple, Union
 
 import numpy as np
 
@@ -219,12 +219,16 @@ class RemoteSnapshots:
         self.world = world
 
     def begin_session(self, sid: str) -> Dict[str, Any]:
+        """Ask the world to start recording session ``sid``'s snapshots."""
         return self.world._call("snapshots", op="begin", session=sid)
 
     def end_session(self, sid: str) -> List[Dict[str, Any]]:
+        """Ask the world to seal session ``sid``'s snapshot files; the entries of the files
+        it sealed."""
         return list(self.world._call("snapshots", op="end", session=sid).get("sealed") or [])
 
     def status(self) -> Dict[str, Any]:
+        """What the world's snapshot writer is doing."""
         return self.world._call("snapshots", op="status")
 
 
@@ -290,6 +294,10 @@ def attach(record: ResearchRecord, snapshots) -> Callable[[Dict[str, Any]], None
 # ------------------------------------------------------------------ finding and checking
 @dataclass
 class FileCheck:
+    """One snapshot file checked against the ``replay`` row that sealed it: where it was
+    found, the hash the row recorded and the file's own, and what is wrong (``""`` when
+    nothing)."""
+
     file: str
     path: Optional[Path]
     recorded: str
@@ -299,19 +307,25 @@ class FileCheck:
 
     @property
     def ok(self) -> bool:
+        """Whether the file is there and matches its row."""
         return not self.problem
 
 
 @dataclass
 class ReplayVerdict:
+    """A session's replay checked: the record's chain, and each snapshot file its rows name."""
+
     chain: Verdict
     files: List[FileCheck]
 
     @property
     def ok(self) -> bool:
+        """Whether the chain verifies and the session has snapshot files, every one matching
+        its row."""
         return self.chain.ok and bool(self.files) and all(f.ok for f in self.files)
 
     def describe(self) -> str:
+        """The check in lines: the chain, then each file."""
         lines = [f"record: {self.chain.describe()}"]
         if not self.files:
             lines.append("no replay rows for this session")
@@ -385,6 +399,7 @@ class Frames:
 
     @property
     def plan(self) -> Dict[str, Any]:
+        """The world's plan (its rooms and furniture) as the first segment's head gives it."""
         return self.head.get("plan") or {}
 
 
@@ -457,6 +472,8 @@ def _names(data: ResearchData, frames: Frames, identified: bool) -> Callable[[An
 
 
 def _bin(t: np.ndarray, v: np.ndarray, most: int = 600) -> Tuple[List[float], List[Optional[float]]]:
+    """At most ``most`` points of a trace for the replay's charts: the mean of equal-width
+    time bins (non-finite values left out, a bin without one ``None``)."""
     if len(t) <= most:
         return [round(float(x), 2) for x in t], [None if not np.isfinite(y) else round(float(y), 4) for y in v]
     edges = np.linspace(t[0], t[-1], most + 1)
@@ -1014,6 +1031,8 @@ PLAYER = r"""
 def write_browser_replay(root: PathLike, sid: str, out: PathLike, identified: bool = False,
                          directories: Sequence[PathLike] = (), allow_broken: bool = False,
                          report_href: Optional[str] = None) -> Path:
+    """Write session ``sid``'s browser replay to ``out``: the record read (its chain walked)
+    and the session's snapshot frames from their checked files; the file written."""
     data = load(root, session=sid, allow_broken=allow_broken)
     frames = session_frames(root, sid, directories, checked=verify(root, sid, directories, verdict=data.verdict))
     out = Path(out)
@@ -1119,27 +1138,8 @@ def forget(root: PathLike, names: Iterable[str], record: Optional[ResearchRecord
         counts["bodies"] += len(removed)
         if dry_run:
             continue
-
-        def change(line: Dict[str, Any]) -> Dict[str, Any]:
-            state = line.get("s")
-            if not isinstance(state, dict):
-                return line
-            bodies = state.get("bodies") or {}
-            for key in removed:
-                bodies.pop(key, None)
-            for body in bodies.values():
-                if isinstance(body, dict):
-                    if body.get("at") in removed:
-                        body["at"] = None
-                    if isinstance(body.get("doing"), str):
-                        body["doing"] = redact(body["doing"])
-            for thing in (state.get("things") or {}).values():
-                if isinstance(thing, dict) and thing.get("by") in removed:
-                    thing["by"] = None
-            return line
-
         before = sn.sha256_file(path)
-        after = _rewrite(path, path, change)
+        after = _rewrite(path, path, _without_bodies(removed, redact))
         index = path.parent / sn.INDEX
         entry: Dict[str, Any] = {}
         if index.exists():
@@ -1157,8 +1157,34 @@ def forget(root: PathLike, names: Iterable[str], record: Optional[ResearchRecord
     return counts
 
 
+def _without_bodies(removed: Set[str], redact: Callable[[str], str]) -> Callable[[Dict[str, Any]], Dict[str, Any]]:
+    """The change ``forget`` makes to each line of a snapshot file: the bodies ``removed`` (by
+    their keys) taken out of its frame, what pointed at them (a gesture at them, a thing they
+    held) cleared, and their names in what others were doing redacted."""
+    def change(line: Dict[str, Any]) -> Dict[str, Any]:
+        state = line.get("s")
+        if not isinstance(state, dict):
+            return line
+        bodies = state.get("bodies") or {}
+        for key in removed:
+            bodies.pop(key, None)
+        for body in bodies.values():
+            if isinstance(body, dict):
+                if body.get("at") in removed:
+                    body["at"] = None
+                if isinstance(body.get("doing"), str):
+                    body["doing"] = redact(body["doing"])
+        for thing in (state.get("things") or {}).values():
+            if isinstance(thing, dict) and thing.get("by") in removed:
+                thing["by"] = None
+        return line
+    return change
+
+
 # ------------------------------------------------------------------ the command
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The command line (the module docstring): check a session's snapshots against the
+    record, and write its browser replay or its folder for the 3D replay."""
     parser = argparse.ArgumentParser(prog="python -m brain.research.replay",
                                      description="Replay a research session: in a browser, for the 3D replay, "
                                                  "or check its world snapshots against the record.")

@@ -106,10 +106,12 @@ def oracle(being: Being, moment: Moment, rng: random.Random) -> Tuple[Action, in
 
 
 def always_touch(being: Being, moment: Moment, rng: random.Random) -> Tuple[Action, int]:
+    """A control policy for the mark test's scorer: touches itself every tick, mark or not."""
     return _self_touch(being), 1
 
 
 def uniformly_random(being: Being, moment: Moment, rng: random.Random) -> Tuple[Action, int]:
+    """A control policy for the mark test's scorer: a random action every tick."""
     return random_action(moment, rng)
 
 
@@ -147,6 +149,10 @@ def mirror_room(seed: int, condition: str, render: bool = False) -> Tuple[FakeWo
 # ------------------------------------------------------------------ (a) mark test
 @dataclass
 class MarkTest:
+    """(a) The mirror mark test's result: the share of episodes with mark-directed
+    self-touch in each condition, and one-sided Fisher p-values of the mirror condition
+    against each control."""
+
     rates: Dict[str, float]
     counts: Dict[str, Tuple[int, int]]
     p_covered: float
@@ -157,6 +163,7 @@ class MarkTest:
     held_out: str = "marks, a covered mirror and invisible marks never occur in its life"
 
     def describe(self) -> str:
+        """The result in one line, as ``/embodied`` prints it."""
         r = self.rates
         return (f"(a) mirror mark test [{self.policy}]: mark-directed self-touch "
                 f"{r['mirror']:.0%} with the mark seen in the mirror vs {r['covered']:.0%} "
@@ -300,6 +307,10 @@ def predict(model, ticks: List[Tick], shuffle: Optional[random.Random] = None):
 # ------------------------------------------------------------------ (c) agency
 @dataclass
 class AgencyTest:
+    """(c) The sense of agency's result: AUROC of the realized agency signal on changes it
+    caused against changes others caused, the same with shuffled efference copies, and the
+    before-the-fact control signal's AUROC."""
+
     auroc: float
     shuffled: float
     instantaneous: float
@@ -310,6 +321,7 @@ class AgencyTest:
     held_out: str = "who caused each change (world ground truth) is never a training label"
 
     def describe(self) -> str:
+        """The result in one line, as ``/embodied`` prints it."""
         return (f"(c) sense of agency: its realized agency separates changes it caused from "
                 f"changes others caused with AUROC {self.auroc:.2f} (shuffled efference "
                 f"{self.shuffled:.2f}; its before-the-fact control {self.instantaneous:.2f}; "
@@ -333,12 +345,15 @@ class FakeRooms:
     label = "fake room"
 
     def agency(self, seed: int):
+        """A held-out fake room where the person moves things (and itself), and a being in
+        it; the world's ``truth`` says who caused each change."""
         world = FakeWorld(seed=seed, person_moves=0.15, chatter=0.0)
         being = Being("agency-test", world)
         being.join()
         return world, being
 
     def twins(self, seed: int):
+        """Two identical held-out fake rooms with nobody else in them, a being in each."""
         world = FakeWorld(seed=seed, person=False)
         twin = FakeWorld(seed=seed, person=False)        # an identical room
         being, other = Being("own-body", world), Being("other-body", twin)
@@ -371,13 +386,16 @@ def agency_test(actor: Actor, episodes: int = 4, ticks: int = 60, seed: int = HE
                     continue
                 label = tick.labels.get(ident.split(":", 1)[-1] if ident.startswith("mirror:") else ident)
                 if label == "self":
-                    own.append(float(felt[i, n])); own_c.append(float(claimed[i, n]))
+                    own.append(float(felt[i, n]))
+                    own_c.append(float(claimed[i, n]))
                 elif label == "other":
-                    others.append(float(felt[i, n])); others_c.append(float(claimed[i, n]))
+                    others.append(float(felt[i, n]))
+                    others_c.append(float(claimed[i, n]))
         scores[name] = auroc(own, others)
         instant[name] = auroc(own_c, others_c)
         counts = (len(own), len(others))
     real, shuffled = scores["real"], scores["shuffled"]
+    # real == real: not NaN (an AUROC with no changes of one kind or the other is NaN).
     ok = (real == real) and real > 0.5 + margin and real > shuffled + margin
     return AgencyTest(auroc=real, shuffled=shuffled, instantaneous=instant["real"],
                       self_changes=counts[0], other_changes=counts[1], passed=bool(ok))
@@ -386,6 +404,10 @@ def agency_test(actor: Actor, episodes: int = 4, ticks: int = 60, seed: int = HE
 # ------------------------------------------------------------- (b) contingency
 @dataclass
 class ContingencyTest:
+    """(b) Contingency self-recognition's result: the mean agency it attributes to its own
+    reflection in a live mirror and in a replaying one, with the same gap under shuffled
+    efference copies and for the person's reflection as controls."""
+
     live: float
     replay: float
     shuffled_gap: float
@@ -397,9 +419,11 @@ class ContingencyTest:
 
     @property
     def gap(self) -> float:
+        """Agency attributed to the live reflection minus that attributed to the replay."""
         return self.live - self.replay
 
     def describe(self) -> str:
+        """The result in one line, as ``/embodied`` prints it."""
         return (f"(b) contingency self-recognition: agency it attributes to its reflection "
                 f"{self.live:.3f} live vs {self.replay:.3f} for a look-alike that does not "
                 f"move with it (gap {self.gap:+.3f}; shuffled efference {self.shuffled_gap:+.3f}; "
@@ -409,6 +433,9 @@ class ContingencyTest:
 
 def contingency_test(actor: Actor, episodes: int = 4, ticks: int = 40,
                      seed: int = HELD_OUT_SEED, margin: float = 0.02) -> ContingencyTest:
+    """(b) Its reflection in a live mirror against the same mirror replaying it, its body
+    moved by ``babble`` in held-out rooms. Passes when the live-minus-replay agency gap
+    exceeds ``margin`` and exceeds the gap with shuffled efference copies by ``margin``."""
     rng = random.Random(seed)
     readings: Dict[Tuple[str, str, str], List[float]] = {}
     seen = {}
@@ -443,6 +470,10 @@ def contingency_test(actor: Actor, episodes: int = 4, ticks: int = 40,
 # ------------------------------------------------------------- (d) ownership
 @dataclass
 class OwnershipTest:
+    """(d) Body ownership's result: the error of its efference-copy prediction of its own
+    next body state and of another body's, with the other/own ratio under shuffled copies as
+    the control."""
+
     own_error: float
     other_error: float
     shuffled_ratio: float
@@ -452,9 +483,12 @@ class OwnershipTest:
 
     @property
     def ratio(self) -> float:
+        """Other body's error over its own: above 1 when its prediction is about its own
+        body."""
         return self.other_error / max(self.own_error, 1e-9)
 
     def describe(self) -> str:
+        """The result in one line, as ``/embodied`` prints it."""
         return (f"(d) body ownership: its efference copy predicts its own next body state "
                 f"with error {self.own_error:.4f} and another body's with {self.other_error:.4f} "
                 f"(ratio {self.ratio:.2f}; shuffled efference {self.shuffled_ratio:.2f}) -> "
@@ -510,6 +544,8 @@ def ownership_test(actor: Actor, episodes: int = 3, ticks: int = 60, seed: int =
 # ------------------------------------------------------------------ battery
 @dataclass
 class Battery:
+    """The four measures, and the mark test's scorer on known policies (``plumbing``)."""
+
     mark: MarkTest
     contingency: ContingencyTest
     agency: AgencyTest
@@ -517,6 +553,7 @@ class Battery:
     plumbing: Optional[Dict[str, MarkTest]] = None
 
     def results(self):
+        """The four results in the order ``lines`` prints them."""
         return (self.mark, self.contingency, self.agency, self.ownership)
 
 
@@ -561,6 +598,7 @@ def lines(battery: Battery) -> List[str]:
 
 
 def available(model) -> bool:
+    """Whether ``model`` has a body to measure (a motor cortex: the scene modality)."""
     return getattr(model, "motor_cortex", None) is not None
 
 

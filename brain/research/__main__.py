@@ -16,6 +16,8 @@ from .record import DEFAULT_ROOT, list_sessions, verify
 
 
 def main(argv=None) -> int:
+    """The command line (the module docstring): the record's own commands here, a
+    researcher's in ``client.py``."""
     parser = argparse.ArgumentParser(prog="python -m brain.research")
     parser.add_argument("--root", type=Path, default=None, help="the record's folder (default research/)")
     sub = parser.add_subparsers(dest="command", required=True)

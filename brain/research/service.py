@@ -88,13 +88,15 @@ async def _body(request: Request) -> Dict[str, Any]:
     try:
         body = await request.json()
     except ValueError:
-        raise _Bad("the body is not JSON")
+        raise _Bad("the body is not JSON") from None
     if not isinstance(body, dict):
         raise _Bad("send a JSON object")
     return body
 
 
 class _Bad(ValueError):
+    """A request the research API refuses as malformed (a 400)."""
+
     pass
 
 
@@ -202,7 +204,7 @@ def mount(app, capture, token: Optional[str] = None) -> None:
         try:
             count = int(request.query_params.get("n", "20"))
         except ValueError:
-            raise _Bad('"n" must be a whole number')
+            raise _Bad('"n" must be a whole number') from None
         count = min(max(count, 0), 500)
         found = await run_in_threadpool(lambda: capture.alerts(count))
         return 200, {"alerts": found, "paused": capture.paused}

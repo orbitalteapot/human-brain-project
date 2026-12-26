@@ -92,6 +92,8 @@ class RegressionAlarm:
         }
 
     def save(self, path: Union[str, Path]) -> None:
+        """Write the best values and the history to ``path`` as JSON, through a temporary
+        file so a crash mid-write leaves the old file whole."""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
@@ -107,6 +109,7 @@ class RegressionAlarm:
 
     @classmethod
     def load(cls, path: Union[str, Path]) -> "RegressionAlarm":
+        """The alarm saved at ``path``, or a fresh one when there is none yet."""
         alarm = cls()
         path = Path(path)
         if not path.exists():

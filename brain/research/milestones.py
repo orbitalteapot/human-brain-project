@@ -180,6 +180,7 @@ class Spec:
 
     @property
     def label(self) -> str:
+        """Its short name if it has one, else its title."""
         return self.short or self.title
 
     def criterion(self) -> str:
@@ -219,6 +220,10 @@ class Spec:
 
 @dataclass
 class TrajectorySpec:
+    """One trajectory to draw (``[[trajectory]]`` in ``milestones.toml``): a measure's value
+    at a dotted ``path`` of its result, or a speech statistic (``source = "speech"``), with
+    an optional chance line and the milestone it belongs beside."""
+
     label: str
     measure: str = ""
     path: str = ""
@@ -230,11 +235,16 @@ class TrajectorySpec:
 
     @property
     def key(self) -> str:
+        """The trajectory's key: ``speech:<field>`` or ``<measure>:<path>``."""
         return f"speech:{self.field}" if self.source == "speech" else f"{self.measure}:{self.path}"
 
 
 @dataclass
 class Definitions:
+    """Everything ``milestones.toml`` defines: the milestones, the trajectories and their
+    settings, the development periods, and what it says about the life (its first day, its
+    name, its owner)."""
+
     milestones: List[Spec]
     trajectories: List[TrajectorySpec]
     settings: Dict[str, Any]           # [trajectories]
@@ -244,6 +254,7 @@ class Definitions:
     path: Optional[Path] = None
 
     def spec(self, ident: str) -> Spec:
+        """The milestone with id ``ident`` (``KeyError`` if there is none)."""
         for spec in self.milestones:
             if spec.id == ident:
                 return spec
@@ -258,6 +269,9 @@ _SPEECH_FIELDS = ("utterances", "mlu", "words", "vocabulary", "questions")
 
 
 def _spec_value(name: str, value: Any, where: str) -> Any:
+    """A milestone's value for field ``name``, checked against the type of that field's
+    default (a text given for a list becomes a one-item tuple); ``ValueError`` naming
+    ``where`` otherwise."""
     default = _SPEC_FIELDS[name].default
     if isinstance(default, tuple):
         if isinstance(value, str):
@@ -398,17 +412,24 @@ class Life:
     owners: List[str]
 
     def age(self, day: Any) -> int:
+        """Its age on ``day``, in whole days since its first day."""
         return (_day(day) - self.first_day).days
 
     @property
     def span(self) -> int:
+        """Its age on the last day in the data."""
         return self.age(self.last_day)
 
     def date(self, age: int) -> dt.date:
+        """The date on which it was ``age`` days old."""
         return self.first_day + dt.timedelta(days=int(age))
 
 
 def life_of(data: ResearchData, rows: Sequence[Dict[str, Any]], definitions: Definitions) -> Optional[Life]:
+    """Its life as the record and ``[life]`` say it: the first day (``[life] first_day``,
+    else the first ``life.start`` row, else the first day with rows), the last day, the
+    active days, its names and the owner's (with their aliases, from the registry). ``None``
+    for an empty record."""
     days = sorted({_day(d) for d in data.events["day"].dropna().unique()}) if not data.events.empty else []
     if not days:
         return None
@@ -432,6 +453,9 @@ def life_of(data: ResearchData, rows: Sequence[Dict[str, Any]], definitions: Def
 
 @dataclass
 class Heard:
+    """Something heard near an utterance: when, from whom, whether from a film or media, and
+    its words."""
+
     t: float
     speaker: str
     media: bool
@@ -457,6 +481,8 @@ class Utterance:
     ground: frozenset
 
     def heard_within(self, seconds: float, people_only: bool = False) -> List[Heard]:
+        """What it heard in the ``seconds`` before this utterance; with ``people_only``,
+        only what people said (not media)."""
         return [h for h in self.recent if self.t - seconds <= h.t <= self.t and not (people_only and h.media)]
 
 
@@ -519,6 +545,8 @@ def speech(rows: Sequence[Dict[str, Any]], context: float = CONTEXT_SECONDS) -> 
 
 
 def is_question(utterance: Utterance) -> bool:
+    """Whether an utterance is a question: it ends with ``?``, or opens with a question
+    word, or with an auxiliary followed by a pronoun ("can you ...")."""
     w = utterance.words
     if utterance.text.rstrip().endswith("?") and w:
         return True
@@ -562,9 +590,11 @@ class Result:
     daily: List[Dict[str, Any]] = field(default_factory=list)
 
     def as_dict(self) -> Dict[str, Any]:
+        """The result as plain values (for JSON)."""
         return dataclasses.asdict(self)
 
     def describe(self) -> str:
+        """The result in one sentence, as the command's table and the report say it."""
         if self.status == REACHED:
             lost = "; lost " + ", ".join(f"day {a}–{'' if b is None else b}" for a, b in self.lost) if self.lost else ""
             return (f"{self.title}: reached at day {self.reached_age} ({self.reached}), confirmed day "
@@ -687,6 +717,11 @@ def fisher(ps: Iterable[float]) -> Optional[float]:
 
 # ------------------------------------------------------------------ the criteria
 def _utterances(spec: Spec, said: Sequence[Utterance], life: Life) -> Tuple[Optional[List[Utterance]], str]:
+    """The utterances that meet an utterance milestone's criterion: its voices, known words,
+    question, naming itself or its owner, speaking of its past (grounded in an earlier day),
+    the owner present, quiet before it, and not an echo of what it just heard. ``None`` with
+    the reason when the record lacks what the criterion needs (its name, or who the owner
+    is)."""
     names: List[Tuple[str, ...]] = []
     if spec.mentions == "self":
         if not life.names:
@@ -735,6 +770,10 @@ def _utterances(spec: Spec, said: Sequence[Utterance], life: Life) -> Tuple[Opti
 
 def _events_result(spec: Spec, life: Life, hits: Dict[dt.date, List[int]], quotes: Dict[int, str],
                    note: str = "", statistic_label: str = "qualifying days in the window") -> Result:
+    """The result of an event milestone from its qualifying events per day (``hits``): not
+    yet, glimpsed (seen, never ``days`` within ``window``), or reached, with the run that
+    reached it, its evidence and quotes, the periods it held and was lost, and how steadily
+    it held afterwards."""
     robust = _recurrence(hits, life, spec)
     qualifying = robust["qualifying"]
     daily = [{"day": d.isoformat(), "age": life.age(d), "count": len(hits[d]), "seqs": hits[d][:20]}
@@ -784,6 +823,9 @@ def _utterance(spec: Spec, said: Sequence[Utterance], life: Life, forgotten: int
 
 
 def _request(spec: Spec, rows: Sequence[Dict[str, Any]], life: Life) -> Result:
+    """A request milestone: the days on which it made a choice among ``values`` (declining,
+    by default) and gave a reason; a choice without a reason does not count. Not computable
+    when the record has no request rows."""
     asked = [r for r in rows if r["kind"] == spec.row_kind]
     if not asked:
         return _result(spec, NOT_COMPUTABLE,
@@ -823,6 +865,7 @@ def resolve(result: Any, path: str) -> List[Any]:
 
 
 def value_at(result: Any, path: str) -> Any:
+    """The first value at a dotted path in a nested result (``resolve``), or ``None``."""
     found = resolve(result, path)
     return found[0] if found else None
 
@@ -894,6 +937,10 @@ def judge(result: Any, spec: Spec) -> Dict[str, Any]:
 
 
 def _measure(spec: Spec, rows: Sequence[Dict[str, Any]], life: Life) -> Result:
+    """A measure milestone: each day's measurements of ``spec.measure`` judged against its
+    test and controls (a day passes when most of its measurements do), then reached at the
+    first run of ``consecutive`` passing measured days (``_streaks``). The run's p is
+    Fisher's combination of its days' p-values."""
     measured = [r for r in rows if r["kind"] == "measure" and r["data"].get("name") == spec.measure]
     if not measured:
         return _result(spec, NOT_COMPUTABLE,
@@ -918,6 +965,7 @@ def _measure(spec: Spec, rows: Sequence[Dict[str, Any]], life: Life) -> Result:
         stats = [v["statistic"] for _, v in entries if v["statistic"] is not None]
         chances = [v["chance"] for _, v in entries if v["chance"] is not None]
         ps = [v["p"] for _, v in entries if v["p"] is not None]
+        # A day passes when more than half its measurements passed (a tie does not).
         daily.append({"day": day.isoformat(), "age": life.age(day), "passed": passes * 2 > len(entries),
                       "n": len(entries), "statistic": sum(stats) / len(stats) if stats else None,
                       "chance": sum(chances) / len(chances) if chances else None, "p": max(ps) if ps else None,
@@ -965,6 +1013,9 @@ def _measure(spec: Spec, rows: Sequence[Dict[str, Any]], life: Life) -> Result:
 
 
 def _selfchange(spec: Spec, rows: Sequence[Dict[str, Any]], life: Life) -> Result:
+    """A self-change milestone: reached on the day a change to its own code was applied and
+    not undone within ``keep_days`` (confirmed ``keep_days`` later); lost when that change
+    was undone, held again from the next change that was kept."""
     changes = [r for r in rows if r["kind"] == "selfchange"]
     if not changes:
         return _result(spec, NOT_YET, "no selfchange rows: it has proposed no change to its own code (or the gate "
@@ -1022,6 +1073,8 @@ def _selfchange(spec: Spec, rows: Sequence[Dict[str, Any]], life: Life) -> Resul
 
 
 def _tool(spec: Spec, rows: Sequence[Dict[str, Any]], life: Life) -> Result:
+    """A tool milestone: the days on which a tool it wrote itself was used successfully
+    after it was written, judged as a recurring event."""
     tools = [r for r in rows if r["kind"] == "tool"]
     if not tools:
         return _result(spec, NOT_YET, "no tool rows: it has written and used no tool yet")
@@ -1097,9 +1150,12 @@ class Assessment:
     definitions: Definitions
 
     def by_status(self) -> Dict[str, List[Result]]:
+        """The milestones grouped by status, every status present (an empty list where
+        none)."""
         return {status: [r for r in self.milestones if r.status == status] for status in STATUSES}
 
     def as_dict(self) -> Dict[str, Any]:
+        """The whole assessment as plain values (``--json``)."""
         life = self.life
         return {"definitions": str(self.definitions.path) if self.definitions.path else None,
                 "version": self.definitions.version,
@@ -1126,6 +1182,8 @@ def assess(data: ResearchData, definitions: Optional[Definitions] = None, seed: 
 
 # ------------------------------------------------------------------ the command
 def main(argv=None) -> int:
+    """The command line (the module docstring): read the record, print the milestones as a
+    table, and write the JSON and the HTML report when asked."""
     parser = argparse.ArgumentParser(prog="python -m brain.research.milestones",
                                      description="Developmental milestones and trajectories over the research record.")
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT, help="the record's folder (or a fork's)")
