@@ -578,6 +578,9 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
         "HBP_MEDIA": gpu.get("media") or str(DEPLOY / "container" / "empty"),
         "HBP_LIFE_SHM": "16g" if var == "gpu" else "1g",
         "HBP_BIND": cfg.get("bind") or "0.0.0.0",
+        # The speech recogniser's published port: the loopback address where its one user is the world
+        # beside it (on their own network), else where the other machines reach it.
+        "HBP_ASR_BIND": "127.0.0.1" if asr_local_only(cfg) else (cfg.get("bind") or "0.0.0.0"),
         "HBP_DOOR_HEALTH": DOOR_HEALTH,
         "HBP_ANCHOR_RELAY": ANCHOR_RELAY,
         "HBP_LIFE_CDI_DEVICE": CDI_DEVICE,
@@ -599,6 +602,13 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
         "HBP_CODE_WRITER_PORT": CODE_WRITER_PORT,
         "HBP_GATEWAY_FROM": ",".join(cfg["gateway"].get("from") or []) if gateway_mode(cfg) == "remote" else "",
     }
+
+
+def asr_local_only(cfg: dict) -> bool:
+    """Whether the speech recogniser here serves only the world beside it (``world_args``: the world on
+    this machine asks ``asr:8300`` on their own network), so nothing on the home network needs its port."""
+    return ("world" in roles_of(cfg) and "gpu" in roles_of(cfg) and "asr" in gpu_hosts(cfg)
+            and not (cfg["world"].get("asr") or "").strip())
 
 
 def world_args(cfg: dict) -> str:

@@ -665,3 +665,20 @@ def test_an_agents_assignment_carries_when_its_plan_was_written(tmp_path):
     door = AG.Door(tmp_path, record=lambda step, data: "")
     sent = door.assignment_for("xeon")
     assert sent["seq"] and sent["seq"] == P.load(tmp_path)["written"]
+
+
+def test_the_speech_recogniser_is_published_only_where_its_users_are(tmp_path, monkeypatch):
+    """The speech recogniser's port (8300) was published on every address of the machine. On one machine
+    its one user is the world beside it, which reaches it on their own network (``asr:8300``): the home
+    network had a port to it for nothing. It is published on the loopback address there, and on the home
+    network only where a world on another machine uses it (a GPU PC of its own)."""
+    pytest.importorskip("yaml")
+    import test_wiring
+    from test_hbp import _cfg
+
+    cfg = _set_up_the_pc(tmp_path, monkeypatch)
+    services = test_wiring.render(cfg, tmp_path / "hbp")["services"]
+    assert services["asr"]["ports"] == ["127.0.0.1:8300:8300"]
+    assert "--asr http://asr:8300/v1" in services["world"]["environment"]["WORLD_ARGS"]
+    gpu_pc = _cfg("gpu", gpu={"card": "12gb", "hosts": "asr"})               # the world on a PC of its own
+    assert test_wiring.render(gpu_pc, tmp_path / "gpupc")["services"]["asr"]["ports"] == ["0.0.0.0:8300:8300"]

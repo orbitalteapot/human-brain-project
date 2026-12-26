@@ -285,6 +285,8 @@ MACHINES = {
                                     gateway={"code_writer": {"enabled": True, "model": "test-model"}}),
     "all, cpu, tiny": _cfg("all", "anchors", variant="cpu", spark={"preset": "cpu", "modalities": "text,scene"},
                            anchors={"key": "ssh-ed25519 AAAA test"}),
+    # The nightly backup on one machine: the world's volumes beside the life's (compose.backup-world.yaml).
+    "all, with the nightly backup": _cfg("all", gpu=dict(JOINS), backup={"to": "kari@nas.lan:/backups/hbp"}),
     # Its advisor beside the life, on this machine's CPU (docs/advisor.md: the placement plan's role).
     "all, with its advisor": dict(_cfg("all", gpu=dict(JOINS)), placement={"roles": {"advisor": {
         "machine": "this", "card": "cpu", "threads": 6}}}),

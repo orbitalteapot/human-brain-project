@@ -699,7 +699,9 @@ services:
     networks:
       world:
         aliases: [asr]
-    ports: ["${HBP_BIND:-0.0.0.0}:8300:8300"]
+    # Where its users are (./hbp writes it): the home network for a world on another machine; the loopback
+    # address where its one user is the world beside it, which reaches it on their network (asr:8300).
+    ports: ["${HBP_ASR_BIND:-0.0.0.0}:8300:8300"]
     healthcheck:
       test: ["CMD", "python", "/opt/hbp/code/deploy/container/health.py", "tcp", "127.0.0.1:8300"]
       interval: 60s
