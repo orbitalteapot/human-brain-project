@@ -59,6 +59,9 @@ def poisson_binomial(k: int, chances: Sequence[float]) -> Dict[str, float]:
 
 
 def accuracy_test(correct: Sequence[float], chances: Sequence[float]) -> Dict[str, object]:
+    """Accuracy against chance for items whose chances differ: an exact one-sided
+    Poisson-binomial test of at least this many right (``p``), and of at most this many for
+    a verdict below chance. Fewer than ``MIN_ITEMS`` items is reported as insufficient."""
     n = len(correct)
     if n < MIN_ITEMS:
         return {"n": n, "verdict": INSUFFICIENT, "accuracy": (sum(correct) / n) if n else 0.0,
@@ -295,6 +298,9 @@ def _row(label: str, entry: Dict[str, object]) -> str:
 
 
 def section_lines(result: Dict[str, object], title: str) -> List[str]:
+    """One section of the battery (held-out or practised) as lines: each family, then each
+    false-belief structure with its false- and true-belief accuracies, then the
+    self-predictions."""
     lines = [title]
     for family, entry in (result.get("families") or {}).items():
         lines.append(_row(family, entry))
@@ -338,6 +344,7 @@ def selfother_lines(result: Dict[str, object], trained: bool = True) -> List[str
 
 
 def write_result(path: Union[str, Path], result: Dict[str, object]) -> Path:
+    """Append ``result`` to the JSON-lines file at ``path`` (made if missing); the path."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as handle:

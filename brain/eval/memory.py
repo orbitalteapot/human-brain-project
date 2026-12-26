@@ -76,6 +76,9 @@ CHATTER = ("the weather is turning", "did you see the birds this morning", "the 
 
 
 class Clock:
+    """The simulated clock a test life runs on: ``t`` seconds since the epoch, moved forward
+    by the test, read by ``LifeMemory`` as its ``clock``."""
+
     def __init__(self, start: float = START):
         self.t = float(start)
 
@@ -154,6 +157,14 @@ def _chatter(life: LifeMemory, clock: Clock, rng: np.random.Generator, until: fl
 def forgetting(delays: Sequence[float] = (60, 3600, DAY, 7 * DAY, 30 * DAY), facts_per_delay: int = 8,
                per_day: float = 600, window: int = 200, seed: int = 0,
                root: Optional[Path] = None) -> Dict[str, object]:
+    """The forgetting curve. Facts its owner tells it are scheduled at each delay before the
+    end of a simulated life, each followed within a minute by someone else saying a
+    near-identical decoy, and buried in ``per_day`` rows of other talk and moments. At the
+    end each fact's question is asked as the owner, and the top recall scores only if it is
+    exactly the owner's sentence. Per delay: the share recalled by its memory, by a recent
+    transcript only (the last ``window`` utterances), by meaning only, and with no memory (0
+    by construction). The life is built under ``root`` (a temporary directory by default)
+    and the directory is removed afterwards."""
     rng = np.random.default_rng(seed)
     root = Path(root or tempfile.mkdtemp(prefix="forgetting-"))
     clock = Clock()
@@ -166,6 +177,8 @@ def forgetting(delays: Sequence[float] = (60, 3600, DAY, 7 * DAY, 30 * DAY), fac
     for i, delay in enumerate(delays):
         for j in range(facts_per_delay):
             fact = facts[i * facts_per_delay + j]
+            # Told up to half its delay (at most 5 minutes) earlier than the delay says, so facts of
+            # one delay are not told all at one moment.
             schedule.append((end - delay - float(rng.uniform(0, min(delay, 600) * 0.5)), fact, delay))
     schedule.sort(key=lambda item: item[0])
     others = [p for p in PEOPLE]
@@ -182,6 +195,7 @@ def forgetting(delays: Sequence[float] = (60, 3600, DAY, 7 * DAY, 30 * DAY), fac
     curve: Dict[str, Dict[str, float]] = {}
     for delay in delays:
         mine = [f for _, f, d in schedule if d == delay]
+        # No memory recalls nothing: that control is 0 by construction, kept for the table.
         scores = {"hybrid": 0, "recent_only": 0, "meaning_only": 0, "no_memory": 0}
         for fact in mine:
             for name, options in (("hybrid", {}), ("recent_only", {"within": recent}),
@@ -691,6 +705,8 @@ def run_battery(quick: bool = True, seed: int = 0, log=print,
 
 
 def battery_lines(report: Dict[str, object]) -> List[str]:
+    """The battery's report as lines for a person: each measure that ran, beside its
+    controls."""
     lines = []
     forgetting_ = report.get("forgetting")
     if forgetting_:
@@ -815,6 +831,8 @@ def diary_command(life, prefix, argument: str = "", voice=None) -> List[str]:
 
 
 def main(argv=None) -> int:
+    """The command line (the module docstring): the battery, or with ``--latency`` the large
+    lifelogs; the report written to ``--out`` as JSON when given."""
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--quick", action="store_true")

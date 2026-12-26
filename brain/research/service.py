@@ -95,6 +95,8 @@ async def _body(request: Request) -> Dict[str, Any]:
 
 
 class _Bad(ValueError):
+    """A request the research API refuses as malformed (a 400)."""
+
     pass
 
 

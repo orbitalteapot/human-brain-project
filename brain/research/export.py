@@ -70,11 +70,14 @@ class Pseudonymiser:
                                    re.IGNORECASE) if names else None
 
     def text(self, value: Any) -> Any:
+        """``value`` with every known name in it replaced by its pseudonym (anything that is
+        not text as it is)."""
         if not isinstance(value, str) or self._pattern is None or value == FORGOTTEN:
             return value
         return self._pattern.sub(lambda m: self.mapping[m.group(1).casefold()], value)
 
     def frame(self, frame: pd.DataFrame) -> pd.DataFrame:
+        """A table with every text cell, and every column name, pseudonymised."""
         frame = frame.copy()
         for column in frame.columns:
             series = frame[column]
@@ -245,6 +248,9 @@ _TABLE_NOTES = {
 
 
 def describe_column(column: str, table: Optional[str] = None) -> str:
+    """What a column of an exported table holds, in words: from the contract's descriptions
+    for that table, for the column, or for its prefix, else a note that it is as the life
+    wrote it."""
     if (table, column) in _IN_TABLE:
         return _IN_TABLE[(table, column)]
     if column in _KNOWN:
@@ -256,6 +262,8 @@ def describe_column(column: str, table: Optional[str] = None) -> str:
 
 
 def data_dictionary(tables: Dict[str, pd.DataFrame]) -> pd.DataFrame:
+    """Every column of every table: its type, how many cells hold a value, and what it is
+    (``data_dictionary.csv``)."""
     rows = []
     for table, frame in tables.items():
         for column in frame.columns:
@@ -291,10 +299,14 @@ def _parquet_ready(frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def parquet_available() -> bool:
+    """Whether Parquet can be written here (pyarrow is installed)."""
     return importlib.util.find_spec("pyarrow") is not None
 
 
 def manifest(data: ResearchData, files: Dict[str, str], parquet: bool, notes: Sequence[str] = ()) -> Dict[str, Any]:
+    """What an export holds, for ``manifest.json``: when and by which code it was made, the
+    record's chain verdict and head, the time range and filters, the provenance, whether it
+    is pseudonymised, each table's size and columns, and each file's SHA-256."""
     first, last = data.time_range()
     commits = sorted({c for c in data.provenance.get("commit", pd.Series(dtype=object)).dropna()})
     prints = sorted({c for c in data.provenance.get("checkpoint_fingerprint", pd.Series(dtype=object)).dropna()})
@@ -345,6 +357,10 @@ def export_zip(data: ResearchData, pseudonymised: bool = True, parquet: Optional
 
 
 def write_files(data: ResearchData, put, pseudonymised: bool = True, parquet: Optional[bool] = None) -> Dict[str, str]:
+    """Write the export through ``put(name, bytes)``: every table as CSV (and Parquet when
+    asked and possible), the data dictionary and the manifest (pseudonymised first unless
+    asked otherwise). Returns each file's SHA-256 (the manifest's own is left empty: it
+    cannot hold its own hash)."""
     if pseudonymised:
         data = pseudonymise(data)
     parquet = parquet_available() if parquet is None else bool(parquet and parquet_available())
@@ -376,6 +392,7 @@ def write_files(data: ResearchData, put, pseudonymised: bool = True, parquet: Op
     body = manifest(data, dict(files), parquet, notes)
     put("manifest.json", json.dumps(_finite(body), indent=1, ensure_ascii=False, allow_nan=False,
                                     default=_plain).encode("utf-8"))
+    # The manifest lists every file's SHA-256 but its own, which it cannot hold.
     files["manifest.json"] = ""
     return files
 
@@ -406,6 +423,8 @@ def _plain(value: Any) -> Any:
 
 
 def main(argv=None) -> int:
+    """The command line: export the record (or some sessions, or a time window) into a
+    folder."""
     parser = argparse.ArgumentParser(prog="python -m brain.research.export",
                                      description="Export the research record as CSV (and Parquet), pseudonymised.")
     parser.add_argument("out", type=Path, help="the folder to write (made if missing)")

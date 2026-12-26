@@ -138,6 +138,7 @@ def research_token(root, create: bool = True) -> str:
 
 
 def token_matches(given: str, token: str) -> bool:
+    """Whether ``given`` is the token, compared in constant time; never with an empty token."""
     return bool(token) and hmac.compare_digest(given.encode("utf-8"), token.encode("utf-8"))
 
 
@@ -301,16 +302,19 @@ class RegionSampler:
         def hook(_module, _inputs, output) -> None:
             if self.armed:
                 value = self._mean_abs(output)
+                # value == value: not NaN (a region whose output held a NaN is not sampled).
                 if value == value:
                     self.values[name] = value
         return hook
 
     def arm(self) -> None:
+        """Start a sample: the next forward passes' activity is kept, region by region."""
         self.values = {}
         self.armed = True
         self._attach()
 
     def take(self) -> Dict[str, Optional[float]]:
+        """Finish the sample: each region's activity (rounded), and the hooks off again."""
         self.armed = False
         self._detach()
         values, self.values = self.values, {}
@@ -322,6 +326,7 @@ class RegionSampler:
         self._handles = []
 
     def remove(self) -> None:
+        """Take the hooks off for good."""
         self._detach()
         self._parts = []
 
@@ -384,6 +389,7 @@ class Capture:
 
     @property
     def root(self) -> Path:
+        """The record's folder."""
         return self.record.root
 
     # -------------------------------------------------------------- writing
@@ -405,10 +411,12 @@ class Capture:
             return None
 
     def life_start(self, checkpoint=None, **data) -> Optional[Dict[str, Any]]:
+        """The ``life.start`` row, with the provenance of the code and of ``checkpoint``."""
         data["provenance"] = provenance(checkpoint=checkpoint)
         return self.write("life.start", data)
 
     def life_stop(self, **data) -> Optional[Dict[str, Any]]:
+        """The ``life.stop`` row, with how many rows could not be written, by kind."""
         data.setdefault("failures", self.failures)
         if self.lost:
             data.setdefault("lost", dict(self.lost))
@@ -435,6 +443,8 @@ class Capture:
 
     def said(self, text: str, kind: str = "speech", to: Optional[str] = None,
              tick: Optional[int] = None, **extra) -> Optional[Dict[str, Any]]:
+        """What it said (``kind``: speech, reply, draft, thought ...), and to whom, as a
+        ``said`` row."""
         data = {"text": text, "kind": kind, **extra}
         if to:
             data["to"] = to
@@ -546,6 +556,8 @@ class Capture:
 
     # ------------------------------------------------------------- sessions
     def learning(self) -> bool:
+        """Whether what happens now may be learned from at night (no open session asked not
+        to be)."""
         return self.record.learning()
 
     def _locked(self):
@@ -564,6 +576,8 @@ class Capture:
     def begin(self, title: str, protocol: str = "", participants: Sequence[Dict[str, str]] = (),
               learn: bool = True, notes: str = "", live: bool = True, who: str = "",
               meta: Optional[Dict[str, Any]] = None) -> str:
+        """Open a research session (``ResearchRecord.begin``) under the life's lock, then
+        tell ``on_learning`` whether learning is on; the session's id."""
         with self._locked():
             sid = self.record.begin(title, protocol=protocol, participants=participants,
                                     learn=learn, notes=notes, live=live, who=who, meta=meta)
@@ -571,6 +585,7 @@ class Capture:
         return sid
 
     def end(self, sid: str, reason: str = "", who: str = "") -> Dict[str, Any]:
+        """Close session ``sid`` under the life's lock, then tell ``on_learning``; its info."""
         with self._locked():
             info = self.record.end(sid, reason=reason, who=who)
             self._changed()
@@ -684,17 +699,22 @@ class Capture:
         return read_alerts(self.root, count)
 
     def mark(self, label: str, note: str = "", who: str = "") -> Optional[Dict[str, Any]]:
+        """A researcher's marker row."""
         return self.record.mark(label, note=note, who=who)
 
     def note(self, text: str, who: str = "") -> Optional[Dict[str, Any]]:
+        """A note row."""
         return self.record.note(text, who=who)
 
     def sessions(self) -> List[Dict[str, Any]]:
+        """Every session's file: read here, or asked of the writer process when it writes
+        the record."""
         if self.remote:
             return self.record.sessions()
         return list_sessions(self.root)
 
     def head(self) -> Dict[str, Any]:
+        """The record's head now: seq, hash, day, and the wall clock's time."""
         record = self.record
         with record._lock:
             return {"seq": record.seq - 1, "hash": record.prev, "day": record._day,
@@ -713,6 +733,8 @@ class Capture:
 
     # ------------------------------------------------------------- nights, measures
     def night(self, phase: str, **data) -> Optional[Dict[str, Any]]:
+        """A ``night`` row for one phase of its night (``report`` among them), written as
+        the entity's."""
         return self.write("night", {"phase": phase, **data}, who="entity")
 
     def measure(self, name: str, result: Any = None, version: str = "", fork=None,
@@ -830,6 +852,8 @@ class Capture:
                 record._sync(force=True)
 
     def close(self) -> None:
+        """Take the region hooks off and close the record when this capture opened it.
+        Closing twice does nothing."""
         if self.closed:
             return
         self.closed = True
@@ -886,4 +910,5 @@ def open_capture(root, state_hz: float = STATE_HZ, log: Callable[[str], None] = 
 
 
 def spans_contain(spans: Iterable[Tuple[float, float]], t: float) -> bool:
+    """Whether Unix time ``t`` lies in any of ``spans`` (ends included)."""
     return any(start <= t <= end for start, end in spans)

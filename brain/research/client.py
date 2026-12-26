@@ -99,6 +99,10 @@ class ResearchClient:
     # ---------------------------------------------------------------- the wire
     def _call(self, method: str, path: str, body: Optional[Dict[str, Any]] = None,
               timeout: Optional[float] = None) -> Any:
+        """One request to the life's API with the research token; the answer's JSON
+        (``None`` for an empty answer). A refusal is ``ResearchAPIError`` with its status
+        and what the life said; no answer at all (unreachable, too slow) is one with status
+        0."""
         data = None if body is None else json.dumps(body).encode("utf-8")
         request = urllib.request.Request(self.base + path, data=data, method=method,
                                          headers={"Authorization": f"Bearer {self.token}",
@@ -123,9 +127,11 @@ class ResearchClient:
 
     # ---------------------------------------------------------------- contract §3
     def head(self) -> Dict[str, Any]:
+        """The record's head: seq, hash and day (``GET /api/research/head``)."""
         return self._call("GET", "/api/research/head")
 
     def sessions(self) -> List[Dict[str, Any]]:
+        """Every session's info (``GET /api/research/sessions``)."""
         return self._call("GET", "/api/research/sessions")
 
     def session(self, sid: str) -> Optional[Dict[str, Any]]:
@@ -133,6 +139,7 @@ class ResearchClient:
         return next((info for info in self.sessions() or [] if info.get("id") == sid), None)
 
     def state(self) -> Dict[str, Any]:
+        """The life's newest state as the record has it (``GET /api/research/state``)."""
         return self._call("GET", "/api/research/state") or {}
 
     def alerts(self) -> Dict[str, Any]:
@@ -142,6 +149,7 @@ class ResearchClient:
     def begin(self, title: str, protocol: str = "", participants: Sequence[Dict[str, str]] = (),
               learn: bool = True, notes: str = "", live: bool = True, who: str = "",
               meta: Optional[Dict[str, Any]] = None) -> str:
+        """Open a research session (``POST /api/research/sessions``); its id."""
         body: Dict[str, Any] = {"title": title, "protocol": protocol,
                                 "participants": [dict(p) for p in participants], "learn": bool(learn),
                                 "notes": notes, "live": bool(live), "who": who}
@@ -150,12 +158,15 @@ class ResearchClient:
         return str(self._call("POST", "/api/research/sessions", body)["id"])
 
     def end(self, sid: str, reason: str = "", who: str = "") -> Dict[str, Any]:
+        """Close session ``sid`` (``POST /api/research/sessions/<id>/end``); its info."""
         return self._call("POST", f"/api/research/sessions/{sid}/end", {"reason": reason, "who": who})
 
     def mark(self, label: str, note: str = "", who: str = "") -> Dict[str, Any]:
+        """A marker (``POST /api/research/markers``); the row."""
         return self._call("POST", "/api/research/markers", {"label": label, "note": note, "who": who})
 
     def note(self, text: str, who: str = "") -> Dict[str, Any]:
+        """A note (``POST /api/research/notes``); the row."""
         return self._call("POST", "/api/research/notes", {"text": text, "who": who})
 
     def row(self, kind: str, data: Dict[str, Any], who: str = "", tick: Optional[int] = None) -> Dict[str, Any]:
@@ -266,6 +277,7 @@ def run_command(args) -> int:
 
 
 def _remote(args, payload) -> int:
+    """Carry out the command through the life's research API (``--life``); the exit status."""
     try:
         token = token_from(args.token_file, root=args.root)
         if not token:
@@ -315,6 +327,10 @@ def _print_alerts(alerts, paused, count: int) -> None:
 
 
 def _local(args, payload) -> int:
+    """Carry out the command on the record itself, when no life holds it: through the
+    record's writer process when ``$HBP_RECORD_SOCKET`` names one, else opening the record
+    here. Refuses, with what to do, where that would write the wrong record. The exit
+    status."""
     root = Path(args.root or DEFAULT_ROOT)
     if args.command == "state":
         print("state comes from a living entity: give --life")

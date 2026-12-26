@@ -130,6 +130,9 @@ class Source:
 
     @classmethod
     def of(cls, checkpoint="checkpoints/life.pt", state=None, journal=None, workspace=None) -> "Source":
+        """The life's files from the command line's paths: the mind state defaults to
+        ``world.state`` beside the checkpoint, the journal and workspace to the life's usual
+        places."""
         checkpoint = Path(checkpoint)
         return cls(checkpoint=checkpoint,
                    state=Path(state) if state else checkpoint.parent / "world.state",
@@ -172,6 +175,7 @@ class Source:
         return out
 
     def describe(self) -> Dict[str, str]:
+        """The four paths as text, for ``experiment.json``."""
         return {k: str(getattr(self, k)) for k in ("checkpoint", "state", "journal", "workspace")}
 
 
@@ -275,27 +279,34 @@ class Run:
     root: Path
 
     def path(self, kind: str) -> Path:
+        """Where file ``kind`` (``checkpoint``, ``state``, ``journal``) is in this run's
+        copy, by the experiment's layout."""
         info = self.experiment.info["layout"]
         return self.root / info[kind]
 
     @property
     def checkpoint(self) -> Path:
+        """The run's copy of the checkpoint."""
         return self.path("checkpoint")
 
     @property
     def state(self) -> Path:
+        """The run's copy of the mind state."""
         return self.path("state")
 
     @property
     def journal(self) -> Path:
+        """The run's copy of the journal."""
         return self.path("journal")
 
     @property
     def workspace(self) -> Path:
+        """The run's workspace (its tools)."""
         return self.root / "workspace"
 
     @property
     def scratch(self) -> Path:
+        """The run's folder for temporary files (made when first asked for)."""
         path = self.root / "tmp"
         path.mkdir(parents=True, exist_ok=True)
         return path
@@ -310,18 +321,22 @@ class Experiment:
 
     @property
     def id(self) -> str:
+        """The experiment's id."""
         return self.info["id"]
 
     @property
     def fork(self) -> Path:
+        """The folder holding its copy of the life (``fork/``)."""
         return self.root / "fork"
 
     @property
     def research(self) -> Path:
+        """The experiment's own record (``research/``)."""
         return self.root / "research"
 
     @property
     def source_fingerprint(self) -> Optional[str]:
+        """The fingerprint of the checkpoint it was forked from."""
         return self.info["source"].get("checkpoint_fingerprint")
 
     def provenance(self) -> Dict[str, Any]:
@@ -409,6 +424,8 @@ class Experiment:
 
     @classmethod
     def open(cls, ident: str, root: Optional[os.PathLike] = None) -> "Experiment":
+        """The experiment ``ident`` in ``root`` (default the experiments' folder);
+        ``FileNotFoundError`` if there is none."""
         root = default_experiments() if root is None else root
         home = Path(root) / ident
         if not (home / "experiment.json").exists():
@@ -493,9 +510,12 @@ class Experiment:
     # ------------------------------------------------------------ after a run
     @property
     def summary_path(self) -> Path:
+        """Its ``summary.json``: what each run was and where its record went."""
         return self.root / "summary.json"
 
     def summary(self) -> Dict[str, Any]:
+        """Its ``summary.json`` as a dict (empty but for its id when there is none or it
+        does not parse)."""
         try:
             out = json.loads(self.summary_path.read_text())
         except (OSError, ValueError):
@@ -563,6 +583,8 @@ class Experiment:
 
 
 def list_experiments(root: Optional[os.PathLike] = None) -> List[Dict[str, Any]]:
+    """Every experiment's ``experiment.json`` in ``root``, in id order (unreadable ones
+    skipped)."""
     root = default_experiments() if root is None else root
     out = []
     for path in sorted(Path(root).glob("*/experiment.json")):
@@ -708,6 +730,7 @@ def _alive(pid: int) -> bool:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The command line: ``list``, ``deposit`` or ``prune`` the life's forks."""
     parser = argparse.ArgumentParser(prog="python -m brain.research.fork",
                                      description="The life's forks: list them, send a record to the "
                                                  "research side, free the copies of the life.")

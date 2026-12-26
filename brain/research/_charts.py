@@ -31,14 +31,17 @@ MAX_POINTS = 600                          # a line is binned to at most this man
 
 
 def esc(value: Any) -> str:
+    """``value`` as text safe in HTML (``None`` as nothing), quotes escaped too."""
     return html.escape("" if value is None else str(value), quote=True)
 
 
 def script_json(value: Any) -> str:
+    """``value`` as JSON safe inside a ``<script>`` element: every ``<`` escaped."""
     return json.dumps(value, ensure_ascii=False, allow_nan=False, default=str).replace("<", "\\u003c")
 
 
 def finite(value: Any) -> Optional[float]:
+    """``value`` as a finite float, or ``None`` when it is not a number or not finite."""
     try:
         number = float(value)
     except (TypeError, ValueError):
@@ -47,6 +50,9 @@ def finite(value: Any) -> Optional[float]:
 
 
 def fmt(value: Any, digits: int = 3) -> str:
+    """A number for a table or an axis: whole numbers with thousands separators, others to
+    ``digits`` significant figures (large ones rounded); a missing value as ``–``, and
+    anything that is not a number as its text."""
     number = finite(value)
     if number is None:
         return "–" if value is None or (isinstance(value, float) and math.isnan(value)) else str(value)
@@ -56,6 +62,8 @@ def fmt(value: Any, digits: int = 3) -> str:
 
 
 def clock(t: Optional[float], seconds: bool = True) -> str:
+    """The UTC time of day of ``t`` (seconds since the epoch), with or without seconds;
+    ``""`` for ``None``."""
     if t is None:
         return ""
     stamp = dt.datetime.fromtimestamp(float(t), dt.timezone.utc)
@@ -63,12 +71,14 @@ def clock(t: Optional[float], seconds: bool = True) -> str:
 
 
 def when(t: Optional[float]) -> str:
+    """The UTC date and time of ``t`` (seconds since the epoch); ``""`` for ``None``."""
     if t is None:
         return ""
     return dt.datetime.fromtimestamp(float(t), dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def duration(seconds: Optional[float]) -> str:
+    """A length of time in words: seconds, minutes and seconds, or hours and minutes."""
     if seconds is None or not math.isfinite(seconds):
         return "–"
     seconds = int(round(seconds))
@@ -259,6 +269,7 @@ SCRIPT = r"""
 
 
 def page(title: str, body: str) -> str:
+    """A whole report page: ``body`` in the page chrome, with every style and script inline."""
     return ("<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             "<meta name=\"color-scheme\" content=\"light dark\">"
@@ -267,11 +278,13 @@ def page(title: str, body: str) -> str:
 
 
 def badge(text: str, status: str = "info", icon: str = "i") -> str:
+    """A small status badge: an icon (coloured by ``status``) and ``text``."""
     return (f'<span class="badge"><span class="icon {esc(status)}" aria-hidden="true">{esc(icon)}</span>'
             f'{esc(text)}</span>')
 
 
 def tiles(items: Sequence[Tuple[str, str, str]]) -> str:
+    """A row of summary tiles, each ``(label, value, note)``."""
     out = "".join(f'<div class="tile"><div class="label">{esc(label)}</div><div class="value">{esc(value)}</div>'
                   f'<div class="note">{esc(note)}</div></div>' for label, value, note in items)
     return f'<div class="tiles">{out}</div>'
@@ -280,6 +293,9 @@ def tiles(items: Sequence[Tuple[str, str, str]]) -> str:
 def table(columns: Sequence[str], rows: Iterable[Sequence[Any]], numeric: Sequence[int] = (),
           time_columns: Sequence[int] = (), row_classes: Optional[Sequence[str]] = None, scroll: bool = False,
           empty: str = "Nothing recorded.") -> str:
+    """An HTML table of ``rows`` under ``columns``: ``numeric`` columns right-aligned and
+    formatted (``fmt``), ``time_columns`` styled as times, an optional class per row, and an
+    ``empty`` sentence when there are no rows; with ``scroll``, in a scrolling box."""
     rows = list(rows)
     if not rows:
         return f'<p class="empty">{esc(empty)}</p>'
@@ -299,6 +315,7 @@ def table(columns: Sequence[str], rows: Iterable[Sequence[Any]], numeric: Sequen
 
 
 def table_view(columns: Sequence[str], rows: Iterable[Sequence[Any]], numeric: Sequence[int] = ()) -> str:
+    """A chart's data as a table, folded under a ``Table view`` summary."""
     return (f'<details class="table-view"><summary>Table view</summary>'
             f'{table(columns, rows, numeric=numeric, scroll=True)}</details>')
 
@@ -314,11 +331,14 @@ def legend(entries: Sequence[Tuple[str, str]], kind: str = "key", refs: str = ""
 
 
 def slot(i: int) -> str:
+    """The CSS colour of categorical slot ``i`` (four slots, repeating)."""
     return f"var(--s{i % 4 + 1})"
 
 
 # ------------------------------------------------------------------ scales
 def nice_ticks(lo: float, hi: float, count: int = 5) -> List[float]:
+    """About ``count`` round tick values covering ``lo`` to ``hi`` (steps of 1, 2, 2.5 or 5
+    times a power of ten); a span of nothing is widened by half a unit each way."""
     if not math.isfinite(lo) or not math.isfinite(hi):
         return [0.0, 1.0]
     if hi - lo < 1e-12:
@@ -342,6 +362,9 @@ _TIME_STEPS = (1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10
 
 
 def time_ticks(lo: float, hi: float, count: int = 7, days: bool = False) -> List[Tuple[float, str]]:
+    """``(time, label)`` ticks from ``lo`` to ``hi`` (seconds since the epoch) at the
+    smallest step in ``_TIME_STEPS`` that gives at most ``count`` of them (whole days only
+    with ``days``), labelled as clock times, or as dates for steps of a day or more."""
     span = max(hi - lo, 1e-9)
     steps = [s for s in _TIME_STEPS if s >= _DAY] if days else _TIME_STEPS
     step = next((s for s in steps if span / s <= count), steps[-1])
@@ -377,30 +400,40 @@ class Frame:
 
     @property
     def plot_left(self) -> float:
+        """The drawing area's left edge, in viewBox units."""
         return float(self.left)
 
     @property
     def plot_right(self) -> float:
+        """The drawing area's right edge, in viewBox units."""
         return float(self.width - self.right)
 
     @property
     def plot_top(self) -> float:
+        """The drawing area's top edge, in viewBox units."""
         return float(self.top)
 
     @property
     def plot_bottom(self) -> float:
+        """The drawing area's bottom edge, in viewBox units."""
         return float(self.height - self.bottom)
 
     def x(self, value: float) -> float:
+        """Where ``value`` falls across the drawing area (``x0`` at the left edge, ``x1`` at
+        the right)."""
         span = self.x1 - self.x0 or 1.0
         return self.plot_left + (value - self.x0) / span * (self.plot_right - self.plot_left)
 
     def y(self, value: float) -> float:
+        """Where ``value`` falls up the drawing area (``y0`` at the bottom, ``y1`` at the
+        top)."""
         span = self.y1 - self.y0 or 1.0
         return self.plot_bottom - (value - self.y0) / span * (self.plot_bottom - self.plot_top)
 
 
 def _x_axis(frame: Frame, kind: str) -> str:
+    """The x axis: its line and tick labels, as seconds from an anchor (``offset``), dates
+    (``day``) or clock times; labels at the edges are anchored inward so they are not cut."""
     parts = [f'<line class="axisline" x1="{frame.plot_left:.1f}" x2="{frame.plot_right:.1f}" '
              f'y1="{frame.plot_bottom:.1f}" y2="{frame.plot_bottom:.1f}"/>']
     count = max(5 if kind == "offset" else 3, round(7 * frame.width / W))
@@ -586,6 +619,9 @@ def bar_chart(title: str, subtitle: str, items: Sequence[Tuple[str, float]], uni
 
 @dataclass
 class Lane:
+    """One row of a timeline: its name and its marks (each ``{t, color, shape, tip,
+    text}``)."""
+
     name: str
     marks: List[Dict[str, Any]] = field(default_factory=list)    # {t, color, shape, tip, text}
 

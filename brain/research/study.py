@@ -155,6 +155,9 @@ def values_chart(result: Result) -> str:
 
 # ------------------------------------------------------------------ sections
 def _result_card(result: Result) -> str:
+    """One hypothesis's card: its verdict, whether it is confirmatory or exploratory, the
+    prediction, measure and design, the values, the difference and effect size with their
+    intervals, the test and its p, the smallest effect of interest, and its two charts."""
     h = result.hypothesis
     status, icon = VERDICT.get(result.verdict, ("info", "i"))
     label = c.badge(result.verdict, status, icon)
@@ -189,6 +192,9 @@ def _result_card(result: Result) -> str:
 
 
 def _registration(check: StudyCheck) -> str:
+    """The registration card: when and by whom the plan was sealed, where in the record, its
+    SHA-256 and whether the file still matches, the protocols' and coding schemes' digests,
+    the amendments, and the registered plan word for word."""
     reg, plan = check.registration, check.plan
     rows = [["study", plan.study], ["registered", f"{reg.when} by {reg.who or '–'}"],
             ["in the record", f"{reg.record}, seq {reg.seq}, row hash {reg.hash}"],
@@ -215,6 +221,9 @@ def _registration(check: StudyCheck) -> str:
 
 
 def _sessions(check: StudyCheck) -> str:
+    """The sessions card: every session considered, whether it named the study, its
+    condition windows, and whether it was included (and if not why), with the exclusion
+    rules as registered."""
     plan = check.plan
     conditions = list(plan.conditions)
     rows, classes = [], []
@@ -237,6 +246,8 @@ def _sessions(check: StudyCheck) -> str:
 
 
 def _reliability(check: StudyCheck) -> str:
+    """The card on the blind coding's reliability: each code's planned statistic, alpha and
+    kappa, against what the plan asks."""
     if not check.reliability:
         return ""
     least = check.plan.coding.min_reliability
@@ -269,6 +280,8 @@ def _deviations(check: StudyCheck) -> str:
 
 
 def _provenance(check: StudyCheck) -> str:
+    """The record card of the session report (``report._record_card``) for the study's
+    sessions in the life's record (pseudonymised), with the verdicts of the forks' records."""
     from .analysis import BrokenRecord, load
     from .export import pseudonymise
     from .report import _record_card
@@ -288,6 +301,8 @@ def _provenance(check: StudyCheck) -> str:
 
 
 def _header(check: StudyCheck) -> str:
+    """The report's header: the study's title, and badges for the chain, registration before
+    every session, the plan file, and deviations."""
     plan, reg = check.plan, check.registration
     intact = all(v.ok for v in check.verdicts.values())
     badges = [c.badge("Chain intact" if intact else "Chain BROKEN", "good" if intact else "critical", "✓" if intact else "✕")]
@@ -362,6 +377,7 @@ def html_report(check: StudyCheck) -> str:
 
 
 def rg_provenance():
+    """The analysis code's provenance (``record.provenance``), for the report's footer."""
     from .record import provenance
 
     return provenance()
@@ -412,6 +428,8 @@ def markdown_report(check: StudyCheck) -> str:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The command line: check the study (``prereg.check_study``) and write its report as
+    HTML and markdown."""
     parser = argparse.ArgumentParser(prog="python -m brain.research.study",
                                      description="The report of a preregistered study (offline HTML, and markdown).")
     parser.add_argument("plan", help="the plan file, or the study's id")

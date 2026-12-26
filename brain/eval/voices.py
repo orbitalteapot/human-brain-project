@@ -32,6 +32,8 @@ VOWELS = np.array([
 
 @dataclass(frozen=True)
 class Speaker:
+    """One synthetic voice: everything that stays the same across its utterances."""
+
     f0: float                     # Hz, typical pitch
     scale: float                  # formant scale (shorter tract -> higher formants)
     tilt: float                   # source roll-off exponent
@@ -44,6 +46,8 @@ class Speaker:
 
 
 def random_speaker(rng: np.random.Generator) -> Speaker:
+    """A new random voice: female or male with equal chance, which sets the ranges of pitch
+    and vocal tract scale; the rest drawn the same for both."""
     female = rng.random() < 0.5
     f0 = float(rng.uniform(165, 250) if female else rng.uniform(85, 150))
     scale = float(rng.uniform(1.05, 1.22) if female else rng.uniform(0.86, 1.04))
@@ -99,6 +103,7 @@ def utterance(speaker: Speaker, rng: np.random.Generator, seconds: Optional[floa
     wobble = np.convolve(rng.normal(0, speaker.jitter, frames), np.ones(3) / 3, mode="same")
     f0 = speaker.f0 * mood * contour * (1.0 + wobble)
 
+    # Harmonics up to 7.6 kHz, below the 8 kHz Nyquist limit of 16 kHz sound.
     harmonics = int(7600 / max(f0.min(), 40.0))
     k = np.arange(1, harmonics + 1, dtype=np.float32)[:, None]
     freq = k * f0[None, :]
@@ -154,6 +159,7 @@ def equal_error_point(genuine: np.ndarray, impostor: np.ndarray):
 
 
 def equal_error_rate(genuine: np.ndarray, impostor: np.ndarray) -> float:
+    """The equal-error rate alone (``equal_error_point`` without its threshold)."""
     return equal_error_point(genuine, impostor)[0]
 
 

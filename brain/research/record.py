@@ -284,6 +284,8 @@ def _dumps(value: Any) -> str:
 
 
 def personal_keys(row: Dict[str, Any]) -> List[str]:
+    """The personal fields of a row: its data fields that are ``PERSONAL`` or were salted
+    when it was sealed, ``who`` when it names someone, and every field already erased."""
     salted = row.get("salt") or {}
     keys = [k for k in (row.get("data") or {}) if k in PERSONAL or k in salted]
     if row.get("who") or WHO in (row.get("erased") or {}):
@@ -313,6 +315,7 @@ def canonical(row: Dict[str, Any]) -> bytes:
 
 
 def row_hash(row: Dict[str, Any]) -> str:
+    """The row's hash: SHA-256 of its canonical bytes (``canonical``)."""
     return hashlib.sha256(canonical(row)).hexdigest()
 
 
@@ -425,6 +428,8 @@ def private_folder(path: PathLike) -> Path:
 
 
 def utc_day(t: float) -> str:
+    """The UTC day of Unix time ``t``, as ``YYYY-MM-DD``: the name of the day file it goes
+    in."""
     return dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%Y-%m-%d")
 
 
@@ -453,6 +458,8 @@ def provenance(repo: Optional[PathLike] = None, checkpoint: Optional[PathLike] =
 
 
 def fingerprint(path: PathLike, edge: int = 1 << 20) -> Optional[str]:
+    """A quick fingerprint of a large file (a checkpoint): its size, modification time and
+    first and last ``edge`` bytes, hashed; ``None`` when there is no such file."""
     path = Path(path)
     if not path.is_file():
         return None
@@ -506,6 +513,7 @@ class HouseNight:
 
     @property
     def zone(self) -> str:
+        """The house's time zone's name."""
         return str(self.locale.timezone)
 
     def wall(self, t: float) -> dt.datetime:
@@ -588,6 +596,9 @@ class ResearchRecord:
         return 0, GENESIS
 
     def _file_for(self, day: str):
+        """The open day file for ``day``, switching to it when the day changed (the old one
+        synced and closed); a new day file begins with a ``day.begin`` row naming the day
+        before."""
         if day != self._day:
             previous = self._day
             if self._handle is not None:
@@ -604,6 +615,9 @@ class ResearchRecord:
 
     def _append(self, kind: str, data: Optional[Dict[str, Any]], who: str,
                 tick: Optional[int], t: Optional[float], request: Optional[str] = None) -> Dict[str, Any]:
+        """Write one row: number it, link it to the previous row, seal it (salts and hash),
+        append it to today's file and sync as due. A row that pauses research or lifts the
+        pause changes ``paused``. Returns the row."""
         t = float(self.clock() if t is None else t)
         row: Dict[str, Any] = {"seq": self.seq, "t": round(t, 6), "day": self._day, "kind": str(kind),
                                "who": str(who or ""), "tick": None if tick is None else int(tick),
@@ -703,9 +717,11 @@ class ResearchRecord:
                                     f"its night, or the owner lifts it."})
 
     def mark(self, label: str, note: str = "", who: str = "", request: Optional[str] = None) -> Dict[str, Any]:
+        """A researcher's marker row (``label``, ``note``); the row."""
         return self.event("marker", {"label": label, "note": note}, who=who, request=request)
 
     def note(self, text: str, who: str = "", request: Optional[str] = None) -> Dict[str, Any]:
+        """A note row; the row."""
         return self.event("note", {"text": text}, who=who, request=request)
 
     def begin(self, title: str, protocol: str = "", participants: Sequence[Dict[str, str]] = (),
@@ -754,6 +770,8 @@ class ResearchRecord:
                                        "rule": pause.get("rule")}, who=who)
 
     def end(self, sid: str, reason: str = "", who: str = "") -> Dict[str, Any]:
+        """Close open session ``sid`` with ``reason``: its ``session.end`` row, and its file
+        updated; its info."""
         with self._lock:
             info = self.open_sessions.get(sid)
             if info is None:
@@ -861,6 +879,8 @@ class ResearchRecord:
         return said
 
     def close(self) -> None:
+        """Sync and close the day file, and let the writer's lock go. Closing twice does
+        nothing."""
         with self._lock:
             if self.closed:
                 return
@@ -904,6 +924,8 @@ def _pausing(row: Dict[str, Any]) -> Optional[bool]:
 
 
 def _pause(row: Dict[str, Any]) -> Dict[str, Any]:
+    """The pause a pausing row puts in force: its row, time, rule and sessions, with the
+    message a refused ``begin`` gives (saying how the owner can lift it)."""
     data = row.get("data") or {}
     when = time.strftime("%Y-%m-%d %H:%M", time.gmtime(float(row.get("t") or 0.0)))
     said = f" ({data['message']})" if data.get("message") else ""
@@ -1047,6 +1069,7 @@ def _write_json(path: Path, value: Dict[str, Any]) -> None:
 
 # ------------------------------------------------------------------ reading
 def day_files(root: PathLike = DEFAULT_ROOT) -> List[Path]:
+    """The record's day files, oldest first."""
     return sorted((Path(root) / "days").glob("*.jsonl"))
 
 
@@ -1082,6 +1105,8 @@ def _in_session(row: Dict[str, Any], sid: str) -> bool:
 
 
 def list_sessions(root: PathLike = DEFAULT_ROOT) -> List[Dict[str, Any]]:
+    """Every session file of the record, in the order the sessions began (unreadable ones
+    skipped)."""
     out = []
     for path in sorted((Path(root) / "sessions").glob("*.json")):
         try:
@@ -1092,6 +1117,7 @@ def list_sessions(root: PathLike = DEFAULT_ROOT) -> List[Dict[str, Any]]:
 
 
 def session_info(root: PathLike, sid: str) -> Dict[str, Any]:
+    """Session ``sid``'s file (``KeyError`` if there is none)."""
     path = Path(root) / "sessions" / f"{sid}.json"
     if not path.exists():
         raise KeyError(f"no session {sid} in {root}")
@@ -1109,6 +1135,9 @@ def session_rows(root: PathLike, sid: str, kinds: Optional[Sequence[str]] = None
 # ------------------------------------------------------------------ checking
 @dataclass
 class Verdict:
+    """What a walk of the chain found: whether it is intact, how many good rows it walked,
+    the head hash it reached, and the first problem."""
+
     ok: bool
     rows: int
     head: str
@@ -1118,6 +1147,7 @@ class Verdict:
     how: str = ""
 
     def describe(self) -> str:
+        """The verdict in one line."""
         if self.ok:
             return f"intact: {self.rows} rows, head {self.head[:16]}" + (f" ({self.how})" if self.how else "")
         return f"BROKEN after {self.rows} good rows: {self.problem}"
@@ -1262,6 +1292,8 @@ class _Walk:
             self.seen.add(head)
 
     def broken(self, problem: str) -> Verdict:
+        """The verdict that the chain breaks here, with ``problem``, after the rows walked
+        so far."""
         return Verdict(False, self.count, self.prev, problem)
 
     def finish(self) -> Verdict:

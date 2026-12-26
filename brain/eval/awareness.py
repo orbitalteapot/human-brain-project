@@ -113,6 +113,9 @@ def _verdict(observed: float, null: Sequence[float], higher_is_better: bool = Tr
 # ---------------------------------------------------------------- injection
 @dataclass
 class InjectionTrial:
+    """One planted perturbation: where, what and how strong, and the self-state at that
+    moment with and without it (the pair the grounding test compares)."""
+
     stream: str
     kind: str
     strength: float
@@ -147,6 +150,7 @@ class _Snapshot:
         }
 
     def restore(self) -> None:
+        """Put the session and brain back as they were when the snapshot was taken."""
         s, brain, it = self.session, self.session.model, self.items
         with torch.no_grad():
             for name, b in brain.named_buffers():
@@ -584,6 +588,8 @@ def knowledge_attribution(session, top_k: int = 3) -> Dict[str, object]:
 
 # ------------------------------------------------------------------- report
 def awareness_lines(results: Dict[str, Dict[str, object]]) -> List[str]:
+    """The four tests' results as lines for a person, each beside its control; a test that
+    could not run says what it was missing."""
     lines = ["Functional self-awareness — each against a control (experience itself cannot be tested)"]
     inj = results.get("injection")
     if inj:

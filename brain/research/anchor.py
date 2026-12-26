@@ -108,6 +108,8 @@ class AnchorError(RuntimeError):
 
 # ------------------------------------------------------------------ anchors
 def anchor_line(anchor: Dict[str, Any]) -> str:
+    """An anchor as the one line its logs keep: its day, hash, seq and time (and its
+    re-baseline reason and verified prefix when it has them), as canonical JSON."""
     line = {"day": anchor["day"], "hash": anchor["hash"], "seq": int(anchor["seq"]),
             "t": round(float(anchor["t"]), 3)}
     if anchor.get("rebase"):
@@ -129,6 +131,7 @@ def plain_reason(text: str) -> str:
 
 
 def is_rebase(anchor: Dict[str, Any]) -> bool:
+    """Whether the anchor is a re-baseline (it carries a reason for one)."""
     return bool(anchor.get("rebase"))
 
 
@@ -238,6 +241,8 @@ def append_line(path: PathLike, line: str) -> None:
 
 
 def read_text(path: PathLike) -> str:
+    """The text of the file at ``path`` (``""`` when there is none), never read through a
+    link."""
     path = Path(path)
     if not path.exists():
         return ""
@@ -253,12 +258,15 @@ class Folder:
 
     @property
     def name(self) -> str:
+        """Where its anchors are, for messages."""
         return str(Path(self.folder) / LOG_NAME)
 
     def append(self, line: str) -> None:
+        """Append one anchor line to the folder's log."""
         append_line(Path(self.folder) / LOG_NAME, line)
 
     def read(self) -> str:
+        """The folder's anchor log, as text."""
         return read_text(Path(self.folder) / LOG_NAME)
 
 
@@ -273,6 +281,7 @@ class SSH:
 
     @property
     def name(self) -> str:
+        """Where its anchors are, for messages."""
         return f"ssh {self.destination}"
 
     def _command(self, verb: str) -> List[str]:
@@ -283,6 +292,8 @@ class SSH:
         return command + list(self.options) + [self.destination, verb]
 
     def append(self, line: str) -> None:
+        """Send one anchor line to the other machine (``AnchorError`` unless it answers
+        ``ok``)."""
         done = self.run(self._command("append"), input=line + "\n", capture_output=True, text=True,
                         timeout=SSH_TIMEOUT)
         if done.returncode != 0 or "ok" not in (done.stdout or ""):
@@ -293,6 +304,7 @@ class SSH:
             raise AnchorError(f"{self.name} did not take the anchor: {said}")
 
     def read(self) -> str:
+        """The other machine's anchor log, as text (``AnchorError`` if it does not give it)."""
         done = self.run(self._command("read"), capture_output=True, text=True, timeout=SSH_TIMEOUT)
         if done.returncode != 0:
             raise AnchorError(f"{self.name} did not give its anchors: {(done.stderr or '').strip()[:300]}")
@@ -302,6 +314,9 @@ class SSH:
 # ------------------------------------------------------------------ checking
 @dataclass
 class Finding:
+    """What checking the anchors found: whether the chain holds through them, how many there
+    are, the newest, the lines that say it, and the walk behind it."""
+
     ok: bool
     anchors: int = 0
     newest: Optional[Dict[str, Any]] = None
@@ -310,11 +325,13 @@ class Finding:
     walk: Optional[Any] = None
 
     def age_hours(self, now: Optional[float] = None) -> Optional[float]:
+        """How old the newest anchor is, in hours (``None`` without one)."""
         if self.newest is None:
             return None
         return ((time.time() if now is None else now) - float(self.newest["t"])) / 3600.0
 
     def describe(self) -> str:
+        """The finding, as lines of text."""
         return "\n".join(self.lines)
 
 
@@ -628,6 +645,7 @@ def _owns_record(root: Path) -> bool:
 
 
 def default_local(root: PathLike) -> Path:
+    """The local copy of the anchors: ``anchors.jsonl`` in the record's folder."""
     return Path(root) / LOG_NAME
 
 
@@ -641,6 +659,8 @@ def _targets(args) -> List[Any]:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The command line: ``push`` the newest hash, ``check`` the chain against the anchors,
+    or ``rebase``."""
     parser = argparse.ArgumentParser(prog="python -m brain.research.anchor",
                                      description="The record's newest hash, kept on another machine.")
     parser.add_argument("command", choices=("push", "check", "rebase"))

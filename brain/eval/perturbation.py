@@ -167,6 +167,11 @@ class Planting:
         return self.perturbed & torch.tensor([k == "foreign" for k in self.kinds], dtype=torch.bool)
 
     def hook(self, _module, args, kwargs):
+        """The forward pre-hook on the workspace. For each planted row of the rows now
+        entering (``_cursor`` says where they sit in the batch) it picks a stream that
+        carries something for that row (and, for ``foreign``, one where another row has
+        content to borrow), perturbs that row of it, and records the stream in ``stream``.
+        Returns the changed arguments, or ``None`` when nothing changed."""
         values = {s: kwargs.get(STREAM_ARGUMENT[s]) for s in self.streams}
         reference = next((v for v in values.values() if torch.is_tensor(v) and v.numel()), None)
         if reference is None:

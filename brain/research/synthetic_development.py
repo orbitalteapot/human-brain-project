@@ -82,6 +82,7 @@ REGISTRY = {
 
 
 def topic(day: int) -> str:
+    """What the household talks about on day ``day`` (``TOPICS`` in turn)."""
     return TOPICS[day % len(TOPICS)]
 
 
@@ -95,6 +96,9 @@ def _verdict(passed: bool) -> str:
 
 # ------------------------------------------------------------------ the battery
 def _awareness(day: int, rng: np.random.Generator) -> Dict[str, Any]:
+    """A made-up awareness result for ``day``: injection detection passing once reached
+    (``PLANTED``) except while ``LOST``, and on its one lucky day before; privileged
+    self-knowledge passing only on its ``GLIMPSES`` days."""
     lost = any(a <= day <= b for a, b in LOST["injection_detection"])
     reached = day >= PLANTED["injection_detection"] and not lost
     lucky = day == FIRST_SEEN["injection_detection"]
@@ -137,6 +141,8 @@ def _belief(accuracy: float, chance: float, n: int, above: bool) -> Dict[str, An
 
 
 def _selfother(day: int, rng: np.random.Generator) -> Dict[str, Any]:
+    """A made-up self/other result for ``day``: false belief above chance from day 60, the
+    true-belief control only from its planted day, so the family passes only from then."""
     false_above = day >= 60
     true_above = day >= PLANTED["false_belief"]
     structures = {}
@@ -163,6 +169,8 @@ def _selfother(day: int, rng: np.random.Generator) -> Dict[str, Any]:
 
 
 def _embodied(day: int, rng: np.random.Generator) -> Dict[str, Any]:
+    """A made-up embodied result for ``day``: the mirror mark test passing from its planted
+    day and on its one lucky day before."""
     passed = day >= PLANTED["mirror_mark"] or day == FIRST_SEEN["mirror_mark"]
     mirror = (0.7 if day >= PLANTED["mirror_mark"] else 0.55 if passed else 0.15) + rng.normal(0, 0.03)
     covered, invisible = 0.1 + rng.normal(0, 0.02), 0.08 + rng.normal(0, 0.02)

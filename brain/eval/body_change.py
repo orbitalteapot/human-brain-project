@@ -33,6 +33,8 @@ import torch
 
 @dataclass
 class Check:
+    """One check's outcome: its name, whether it passed, and what it found."""
+
     name: str
     passed: bool
     detail: str
@@ -40,15 +42,20 @@ class Check:
 
 @dataclass
 class Report:
+    """Every check after a change of body, with what dropped at the change and what adapting
+    brought back (informational: they do not decide ``passed``)."""
+
     checks: List[Check] = field(default_factory=list)
     dropped: List[str] = field(default_factory=list)
     recovered: List[str] = field(default_factory=list)
 
     @property
     def passed(self) -> bool:
+        """Whether every check passed."""
         return all(c.passed for c in self.checks)
 
     def check(self, name: str) -> Optional[Check]:
+        """The check called ``name``, or ``None`` when it was not run."""
         return next((c for c in self.checks if c.name == name), None)
 
 
@@ -88,6 +95,8 @@ def carried(before: dict, after: dict) -> Check:
 
 # ------------------------------------------------------------------ identity
 def autobiography(before: dict, after: dict) -> Check:
+    """Every episode its autobiography held is still there, in order, and exactly one new
+    ``body`` episode at the end tells of the new body."""
     old = list((before.get("self_model") or {}).get("autobiography") or [])
     new = list((after.get("self_model") or {}).get("autobiography") or [])
     kept = new[:len(old)] == old
@@ -248,6 +257,10 @@ def continuity(before: dict, after: dict, before_brain=None, after_brain=None,
                target: Optional[Path] = None, memory: Optional[Path] = None,
                memory_before: Optional[str] = None, curve: Sequence[Dict[str, float]] = ()
                ) -> Report:
+    """Every check, on the checkpoint payloads ``before`` and ``after``: tensors carried,
+    autobiography, name, life memory (against its fingerprint ``memory_before``),
+    self-predictions when both brains are given, and the drop and recovery read from the
+    adaptation ``curve``."""
     report = Report()
     report.checks.append(carried(before, after))
     report.checks.append(autobiography(before, after))
@@ -260,6 +273,7 @@ def continuity(before: dict, after: dict, before_brain=None, after_brain=None,
 
 
 def lines(report: Report) -> List[str]:
+    """The report as lines for a person: each check, then what dropped and what came back."""
     out = ["Continuity after the change of body:"]
     for check in report.checks:
         out.append(f"  {'ok ' if check.passed else 'NO '} {check.name}: {check.detail}")

@@ -65,6 +65,9 @@ def _header(kind: str, title: str, meta: str, data: ResearchData) -> str:
 
 
 def _record_card(data: ResearchData, extra: str = "") -> str:
+    """The card on the record itself: the chain's verdict (and how many rows are
+    unverified), its head, and the provenance rows (code commit, checkpoint and its
+    fingerprint) in order."""
     verdict = data.verdict
     status = ("The whole chain was walked before this report was made: every row's hash, every link, "
               "every seq in order." if verdict.ok else
@@ -182,6 +185,9 @@ def session_report(data: ResearchData, sid: str, identified: bool = False, repla
 
 
 def _participants(data: ResearchData, info: pd.Series, talk: pd.DataFrame) -> str:
+    """The participants card: everyone the session listed and everyone who spoke or was
+    spoken to, with their role, whether they withdrew, how much was said each way, and how
+    quickly it answered them."""
     names = [n for n in _s(info["participant_names"]).split(";") if n]
     roles = _s(info["participant_roles"]).split(";")
     listed = {name: roles[i] if i < len(roles) else "" for i, name in enumerate(names)}
@@ -221,6 +227,9 @@ def _speaker_colors(data: ResearchData) -> Dict[str, str]:
 
 
 def _timeline(data: ResearchData, t0: float, t1: float, refs, markers: pd.DataFrame) -> str:
+    """The timeline card: lanes for what it heard from people and from films, what it said
+    or thought, its actions (at most 2000 drawn) and the scenarios and welfare rules, with
+    the markers as numbered dashed lines and their table below."""
     colors = _speaker_colors(data)
     utter = data.utterances
     heard, films, said, acts, other = (c.Lane("Heard: people"), c.Lane("Heard: films"), c.Lane("Said"),
@@ -272,6 +281,8 @@ def _timeline(data: ResearchData, t0: float, t1: float, refs, markers: pd.DataFr
 
 
 def _transcript(data: ResearchData, t0: float, markers: pd.DataFrame) -> str:
+    """The transcript card: every line heard and said, the markers and the scenarios, in
+    order."""
     utter = data.utterances
     items: List[Tuple[float, int, List[Any], str]] = []
     for row in utter.itertuples() if not utter.empty else []:
@@ -298,6 +309,8 @@ def _transcript(data: ResearchData, t0: float, markers: pd.DataFrame) -> str:
 
 
 def _traces(data: ResearchData, refs, t0: float, t1: float) -> str:
+    """The card on its inside: affect, confidence and disturbance, then needs and
+    interoception (in groups of at most four lines), each over the session with the markers."""
     groups = trace_columns(data)
     states = data.states.sort_values("t") if not data.states.empty else data.states
     if states.empty:
@@ -372,6 +385,8 @@ def _locked(data: ResearchData, before: float = 30.0, after: float = 60.0) -> st
 
 
 def _behaviour(data: ResearchData) -> str:
+    """The card on what it did: the ethogram, the time in each place, and whom and what it
+    acted toward."""
     gram = ethogram(data)
     places = time_in_place(data)
     toward = attention(data)
@@ -455,6 +470,8 @@ def _day_t(day: str) -> float:
 
 
 def _measure_trajectories(data: ResearchData) -> str:
+    """Each measure's numeric result fields across days: one chart per field, one line per
+    instrument version (at most three drawn), and the whole table below."""
     values = measure_values(data)
     if values.empty:
         return ('<section class="card"><h2>Measures across days</h2><p class="empty">No measures recorded.</p>'
@@ -489,6 +506,8 @@ DAILY = (("day", "day"), ("rows", "rows"), ("heard_people", "heard (people)"), (
 
 
 def _daily_section(data: ResearchData, days: pd.DataFrame) -> str:
+    """The day-by-day card: mean affect per day, median response latency per day, and the
+    daily table."""
     parts = ['<section class="card"><h2>Day by day</h2>']
     if not days.empty and "mean_valence" in days:
         x = [_day_t(day) for day in days["day"]]
@@ -534,12 +553,16 @@ def _nights_table(data: ResearchData) -> str:
 # ------------------------------------------------------------------ the command
 def write_session_report(root: Path, sid: str, out: Path, identified: bool = False,
                          allow_broken: bool = False) -> Path:
+    """Write session ``sid``'s report to ``out`` (the record read, its chain walked first);
+    the file."""
     data = load(root, session=sid, allow_broken=allow_broken)
     out.write_text(session_report(data, sid, identified=identified), encoding="utf-8")
     return out
 
 
 def main(argv=None) -> int:
+    """The command line (the module docstring): a session's report, the development report
+    or the milestones."""
     parser = argparse.ArgumentParser(prog="python -m brain.research.report",
                                      description="A self-contained HTML report of a research session, or across days.")
     parser.add_argument("session", nargs="?", help="the session's id (python -m brain.research sessions lists them)")

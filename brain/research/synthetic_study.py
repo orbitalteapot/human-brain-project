@@ -48,6 +48,9 @@ REGISTRY = {
 
 
 class Clock:
+    """The simulated clock the made-up study is written on: ``t``, moved forward by the
+    writer."""
+
     def __init__(self, t: float):
         self.t = float(t)
 

@@ -40,6 +40,9 @@ def _prefix(old: torch.Tensor, new: torch.Tensor) -> bool:
 
 
 def carried(before: dict, after: dict) -> Check:
+    """Every tensor it had is still there in the model and slow copy: equal, or widened with
+    every old value in its leading slice; any new tensor belongs to a grown part
+    (``GROWN``)."""
     kept = widened = 0
     changed, missing, added = [], [], []
     for part in ("model", "target"):
@@ -73,6 +76,8 @@ def carried(before: dict, after: dict) -> Check:
 
 
 def autobiography(before: dict, after: dict) -> Check:
+    """Every episode its autobiography held is still there, in order, and at least one new
+    ``growth`` episode tells of the growth."""
     old = list((before.get("self_model") or {}).get("autobiography") or [])
     new = list((after.get("self_model") or {}).get("autobiography") or [])
     kept = new[:len(old)] == old
@@ -105,6 +110,9 @@ def memory(before_store, after_store) -> Check:
 def continuity(before: dict, after: dict, before_brain=None, after_brain=None, cfg_before=None,
                cfg_after=None, checkpoint: Optional[Path] = None, store_before=None,
                store_after=None, tolerance: float = TOLERANCE) -> Report:
+    """Every check after growth, on the checkpoint payloads ``before`` and ``after``:
+    tensors carried, autobiography, name, episodic memory when both stores are given, and
+    self-predictions within ``tolerance`` when both brains are given."""
     report = Report()
     report.checks.append(carried(before, after))
     report.checks.append(autobiography(before, after))
@@ -117,6 +125,7 @@ def continuity(before: dict, after: dict, before_brain=None, after_brain=None, c
 
 
 def lines(report: Report):
+    """The report as lines for a person, one per check."""
     out = ["Continuity after growth:"]
     for check in report.checks:
         out.append(f"  {'ok ' if check.passed else 'NO '} {check.name}: {check.detail}")

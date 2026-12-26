@@ -105,10 +105,12 @@ _HEX = frozenset("0123456789abcdef")
 
 
 def log_path(root: PathLike = DEFAULT_ROOT) -> Path:
+    """The verified prefix's log in the record at ``root``: ``verified.jsonl``."""
     return Path(root) / LOG_NAME
 
 
 def entry_hash(entry: Dict[str, Any]) -> str:
+    """An entry's hash: SHA-256 of its canonical JSON without its own ``hash``."""
     return hashlib.sha256(_dumps({k: v for k, v in entry.items() if k != "hash"}).encode("utf-8")).hexdigest()
 
 
@@ -149,10 +151,14 @@ class Prefix:
     size: int = 0
 
     def newest_full(self) -> Optional[Dict[str, Any]]:
+        """The newest ``full`` entry (a walk of the whole chain), or ``None``."""
         return next((e for e in reversed(self.entries) if e.get("kind") == "full"), None)
 
 
 def _parse(data: bytes) -> Prefix:
+    """The log's bytes read as a prefix: each entry that links to the one before and has its
+    own hash is kept; a line that does not chain is counted as junk and skipped; what
+    follows the last newline is unfinished and not read."""
     prefix = Prefix(size=len(data))
     lines = data.split(b"\n")
     for raw in lines[:-1]:                     # what follows the last newline is unfinished
@@ -301,6 +307,8 @@ class DigestCache:
 
     @staticmethod
     def identity(path: Path) -> Tuple[int, ...]:
+        """What says a file is unchanged: its device, inode, size, and modification and
+        change times."""
         st = os.stat(path)
         return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
 
@@ -328,6 +336,7 @@ class _Counted:
         self.hasher, self.size = hashlib.sha256(), 0
 
     def update(self, data: bytes) -> None:
+        """Hash ``data`` and count its bytes."""
         self.hasher.update(data)
         self.size += len(data)
 
@@ -357,9 +366,12 @@ class Walk:
 
     @property
     def ok(self) -> bool:
+        """Whether the chain verifies and the prefix still passes through every anchor."""
         return self.verdict.ok and not self.problem
 
     def how(self) -> str:
+        """How the chain was checked, in words: walked whole, or closed days confirmed by
+        their digest and the rest walked."""
         if self.full or not self.digested:
             return f"walked whole: {self.walked} day file(s), {self.seconds:.1f} s"
         return (f"{self.digested} closed day(s) confirmed by their digest, {self.walked} day file(s) "
