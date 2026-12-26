@@ -17,10 +17,23 @@ bad step away from destroying a fortnight of work: if a NaN appears and the next
 succeeds, the last good state is gone. So saves are validated before they are written,
 several generations are kept, milestones are copied somewhere they will never be
 rotated away, and loading falls back through the generations until one loads.
+
+**A durable history** (``HISTORY_ENV``, docs/data.md). The generations are the last few
+saves only. Every save is also kept in ``<folder>/history/<name>/<when>.pt``, as a hard link
+to the file just written (no copy: it costs disk only once the checkpoint is replaced), and
+the history keeps, by default, the newest save of each of the last 7 days it saved on, of
+each of the last 52 weeks, and of every month for good (``HBP_CHECKPOINT_HISTORY="7,52,all"``;
+``off``: the generations alone, as before). That policy is the only thing that deletes a
+saved state: the rotation never deletes the only copy of one (a generation it would drop
+that the history does not hold is put in the history first, for the policy to decide), and
+the history never deletes its newest entry. Loading falls back through the history too,
+newest first, after the generations.
 """
 
 from __future__ import annotations
 
+import datetime as dt
+import os
 import pickle
 import shutil
 import types
@@ -359,10 +372,15 @@ def find_corruption(state_dict: Dict[str, torch.Tensor], limit: int = 5) -> List
     return bad
 
 
-def rotate(path: Path, keep: int) -> None:
-    """Shift ``brain.pt`` -> ``brain.pt.1`` -> ``brain.pt.2`` …, dropping the oldest."""
+def rotate(path: Path, keep: int, history: Optional["Policy"] = None) -> None:
+    """Shift ``brain.pt`` -> ``brain.pt.1`` -> ``brain.pt.2`` …, dropping the oldest name. With a
+    ``history`` policy, the oldest generation is first kept in the history when nothing else
+    holds it (it is then the only copy of that save), and the history's policy decides."""
     if keep < 1 or not path.exists():
         return
+    oldest = path.with_suffix(path.suffix + f".{keep}")
+    if history is not None and oldest.exists() and oldest.stat().st_nlink == 1:
+        keep_in_history(path, oldest)
     for generation in range(keep - 1, 0, -1):
         older, newer = path.with_suffix(path.suffix + f".{generation + 1}"), path.with_suffix(
             path.suffix + f".{generation}"
@@ -370,6 +388,125 @@ def rotate(path: Path, keep: int) -> None:
         if newer.exists():
             newer.replace(older)
     path.replace(path.with_suffix(path.suffix + ".1"))
+
+
+# ------------------------------------------------------------- the history
+#: The history's policy: ``DAYS,WEEKS,MONTHS`` (``all`` for every one), or ``off``.
+HISTORY_ENV = "HBP_CHECKPOINT_HISTORY"
+HISTORY_DEFAULT = "7,52,all"
+#: The history beside a checkpoint: ``<folder>/history/<checkpoint's name>/``.
+HISTORY_DIR = "history"
+_STAMP = "%Y-%m-%dT%H-%M-%S"
+
+#: The newest save of each of the last ``days`` days, ``weeks`` ISO weeks and ``months`` months
+#: (None: every one) that have a save.
+Policy = Tuple[int, int, Optional[int]]
+
+
+def history_policy(text: Optional[str] = None) -> Optional[Policy]:
+    """The history's policy from ``text`` (default ``$HBP_CHECKPOINT_HISTORY``, else
+    ``HISTORY_DEFAULT``): ``"DAYS,WEEKS,MONTHS"``, each a count or ``all``; None for ``off``
+    (no history: the generations alone). ValueError for anything else."""
+    text = (os.environ.get(HISTORY_ENV, HISTORY_DEFAULT) if text is None else text).strip().lower()
+    if text in ("off", "none", "no", "0,0,0"):
+        return None
+    parts = [p.strip() for p in text.split(",")]
+    if len(parts) != 3:
+        raise ValueError(f"{HISTORY_ENV}={text!r}: DAYS,WEEKS,MONTHS (each a count or 'all'), or 'off'")
+    big = 10 ** 9
+    days, weeks, months = (None if p == "all" else int(p) for p in parts)
+    if any(v is not None and v < 0 for v in (days, weeks, months)):
+        raise ValueError(f"{HISTORY_ENV}={text!r}: no count below 0")
+    return (big if days is None else days, big if weeks is None else weeks, months)
+
+
+def history_folder(path: Union[str, Path]) -> Path:
+    """Where the history of the checkpoint at ``path`` is kept."""
+    path = Path(path)
+    return path.parent / HISTORY_DIR / path.name
+
+
+def _when(entry: Path) -> Optional[dt.datetime]:
+    """The time a history entry's name says it was saved (None: not one of its names)."""
+    try:
+        return dt.datetime.strptime(entry.name.split(".", 1)[0][:19], _STAMP)
+    except ValueError:
+        return None
+
+
+def _order(entry: Path) -> Tuple[dt.datetime, int]:
+    """A history entry's place in time: when it was saved, then its number among those saved in
+    the same second (``<when>.<n>.pt``)."""
+    middle = entry.name.split(".")[1:-1]
+    return _when(entry), int(middle[0]) if middle and middle[0].isdigit() else 0
+
+
+def history(path: Union[str, Path]) -> List[Path]:
+    """The history of the checkpoint at ``path``, newest first."""
+    folder = history_folder(path)
+    if not folder.is_dir():
+        return []
+    found = [p for p in folder.iterdir() if p.is_file() and not p.name.endswith(".tmp") and _when(p) is not None]
+    return sorted(found, key=_order, reverse=True)
+
+
+def keep_in_history(path: Union[str, Path], source: Optional[Union[str, Path]] = None) -> Path:
+    """Keep ``source`` (default the checkpoint at ``path`` itself) in ``path``'s history, named by
+    when it was written: a hard link (the same file, no second copy), or a copy where the disk
+    cannot link. Returns the entry."""
+    path = Path(path)
+    source = Path(source) if source is not None else path
+    folder = history_folder(path)
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = dt.datetime.fromtimestamp(source.stat().st_mtime).strftime(_STAMP)
+    same = [p for p in folder.glob(f"{stamp}*.pt") if _when(p) is not None]
+    for found in same:
+        if found.stat().st_ino == source.stat().st_ino:
+            return found                                    # already kept
+    # Saved in the same second as another: numbered after every one of them (never a number
+    # an older, since removed, entry had: the order in time must hold).
+    n = 1 + max((_order(p)[1] for p in same), default=-1)
+    entry = folder / (f"{stamp}.pt" if n == 0 else f"{stamp}.{n}.pt")
+    try:
+        os.link(source, entry)
+    except OSError:
+        temporary = entry.with_name(entry.name + ".tmp")
+        shutil.copy2(source, temporary)
+        temporary.replace(entry)
+    return entry
+
+
+def history_kept(entries: List[Path], policy: Policy) -> List[Path]:
+    """Which of ``entries`` (a history, newest first) ``policy`` keeps: the newest save of each of
+    its last days, weeks and months that have one, and always the newest of all."""
+    days, weeks, months = policy
+    kept: List[Path] = entries[:1]
+    for key, count in ((lambda t: t.date(), days), (lambda t: t.isocalendar()[:2], weeks),
+                       (lambda t: (t.year, t.month), months)):
+        seen: List[object] = []
+        for entry in entries:
+            bucket = key(_when(entry))
+            if bucket in seen:
+                continue
+            if count is not None and len(seen) >= count:
+                break
+            seen.append(bucket)
+            if entry not in kept:
+                kept.append(entry)
+    return kept
+
+
+def prune_history(path: Union[str, Path], policy: Policy) -> List[Path]:
+    """Remove the entries of ``path``'s history its ``policy`` does not keep (``history_kept``);
+    the newest is never removed. Returns those removed."""
+    entries = history(path)
+    keep = set(history_kept(entries, policy))
+    removed = []
+    for entry in entries[1:]:
+        if entry not in keep:
+            entry.unlink()
+            removed.append(entry)
+    return removed
 
 
 def generations(path: Path) -> List[Path]:
@@ -398,14 +535,21 @@ def safe_save(
     keep: int = 3,
     milestone: Optional[Union[str, Path]] = None,
     model_key: str = "model",
+    history_policy_text: Optional[str] = None,
 ) -> dict:
-    """Validate, rotate, then write atomically.
+    """Validate, rotate, then write atomically, and keep it in the history.
 
     Refuses to overwrite a good checkpoint with a corrupt one — the single most
-    valuable thing this function does over a run measured in weeks.
+    valuable thing this function does over a run measured in weeks. ``history_policy_text``:
+    the history's policy (``history_policy``; default ``$HBP_CHECKPOINT_HISTORY``).
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        policy = history_policy(history_policy_text)
+    except ValueError as error:                 # a mistyped setting never costs a save, nor the history
+        print(f"  {error}; keeping the history as {HISTORY_DEFAULT}")
+        policy = history_policy(HISTORY_DEFAULT)
 
     corrupt = find_corruption(payload.get(model_key, {}))
     if corrupt:
@@ -432,10 +576,14 @@ def safe_save(
 
     temporary = path.with_suffix(path.suffix + ".tmp")
     torch.save(payload, temporary)
-    rotate(path, keep)
+    rotate(path, keep, history=policy)
     temporary.replace(path)
 
     result = {"saved": True, "path": str(path), "generations": len(generations(path))}
+    if policy is not None:
+        keep_in_history(path)
+        result["history_removed"] = [p.name for p in prune_history(path, policy)]
+        result["history"] = len(history(path))
     if milestone is not None:
         # Milestones live outside the rotation, so finishing a stage is permanent
         # however many times the rotating checkpoints turn over afterwards.
@@ -520,14 +668,23 @@ def load_payload(path: Union[str, Path], map_location="cpu", mmap: bool = False)
 
 def load_newest_valid(path: Union[str, Path], map_location="cpu",
                       mmap: bool = False) -> Tuple[Optional[dict], Path]:
-    """Load the newest generation that actually loads, falling back through them.
+    """Load the newest generation that actually loads, falling back through them, then through
+    the history (newest first).
 
     A truncated or corrupt newest file costs one generation rather than the run.
     ``mmap``: its tensors mapped from the file, read as they are used. Moments written by
     an optimizer backend this machine lacks are read as their parts (``load_payload``).
     """
     path = Path(path)
-    for candidate in generations(path):
+    seen = set()
+    for candidate in generations(path) + history(path):
+        try:
+            inode = candidate.stat().st_ino
+        except OSError:
+            continue
+        if inode in seen:                                      # a generation the history also holds
+            continue
+        seen.add(inode)
         try:
             payload = load_payload(candidate, map_location=map_location, mmap=mmap)
             if find_corruption(payload.get("model", {})):

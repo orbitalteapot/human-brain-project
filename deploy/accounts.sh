@@ -15,7 +15,8 @@
 #                 below), and in it its own checkpoints/, workspace/, corpora/, research/ (the
 #                 research API's token and the page's token only) and experiments/;
 #                 ~/.config/hbp (the world's being token: what it joins its world with; never
-#                 the admin token), ~/.brain (its devices), ~/.cache.
+#                 the admin token), ~/.brain (its devices), ~/.cache, ~/day-frames (what it
+#                 saw, kept for good: docs/data.md).
 #                 It cannot read the owner's home, the record, the anchors' key, or the
 #                 world's admin token.
 #   hbp-selfchange  the self-change gate's own process (brain/guard/gatekeeper.py,
@@ -163,7 +164,7 @@ run install -d -o hbp-record -g hbp-research -m 0700 "$RECORD_HOME/.ssh"
 # code above all); the gate's account may pass through it to that clone, and no further. Its own
 # folders there are its own.
 run install -d -o root -g hbp-life -m 0751 "$LIFE_HOME"
-for own in .config .brain .cache; do
+for own in .config .brain .cache day-frames; do
     run install -d -o hbp-life -g hbp-life -m 0700 "$LIFE_HOME/$own"
 done
 run install -d -o hbp-selfchange -g hbp-selfchange -m 0700 "$GATE_HOME"

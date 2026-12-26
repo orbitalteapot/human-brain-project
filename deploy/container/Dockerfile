@@ -55,10 +55,10 @@ ENV DEBIAN_FRONTEND=noninteractive \
     TZ=Europe/Oslo
 
 # What the roles need besides Python: git (the life's own clone, its self-changes), ssh (the
-# daily anchor), nftables and setpriv (the web gateway's second wall), tzdata (the house's
-# clock), procps (status), ca-certificates.
+# daily anchor), rsync (the nightly backup, brain/backup.py), nftables and setpriv (the web
+# gateway's second wall), tzdata (the house's clock), procps (status), ca-certificates.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git openssh-client nftables util-linux procps tzdata \
+ && apt-get install -y --no-install-recommends git openssh-client rsync nftables util-linux procps tzdata \
         ca-certificates libgomp1 \
  && rm -rf /var/lib/apt/lists/*
 

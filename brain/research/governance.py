@@ -26,10 +26,15 @@ themselves), and then, store by store:
   facts and relationships that name them.
 * **the diary** (``<checkpoint>.diary.jsonl`` and ``.md``), **the Mind's transcripts**
   (``*.state``: their turns removed, their name taken out of the rest), **the episodic
-  stores** (``*.episodes``: every episode that names or quotes them, vector and all),
+  stores** (``*.episodes``: every episode that names or quotes them, vector and all, in the
+  ring and in what it let go of to its archive),
   **the entity store** (``*.entities``: the named face views), **the household's
   memories** (``world/.people``), **the journal** its nights learn from, and any other
   text, JSON or small torch file beside the checkpoint or in the record's folder.
+* **what it saw while they were there** (the day's frames it keeps for good,
+  ``brain/embodiment/day_frames.py``): the stretches lived during their visits (from the
+  lifelog's rows that are theirs, to them or with them, before it forgets them) are taken
+  out of the archive, the rest encoded again.
 * **its bond with them** (``memory/people/bonds.json``, ``brain/selfhood/bonds.py``):
   how warm it felt toward them, how far it trusted them, all of it, removed.
 * **the registry**: ``withdrawn`` set, the entry re-keyed ``[forgotten] R01``, and a
@@ -1422,7 +1427,8 @@ def _transcripts(stores: Stores, person: _Person, dry_run: bool) -> Dict[str, in
 
 def _episodic(stores: Stores, person: _Person, dry_run: bool) -> Dict[str, int]:
     """Remove every episode that names or quotes them, vector and all, from each episodic
-    store beside the checkpoint (an unpickled file, ``_loadable``); counts."""
+    store beside the checkpoint (an unpickled file, ``_loadable``) and from the episodes it let
+    go of to its archive; counts."""
     counts = {"episodes_removed": 0, "files": 0}
     paths = sorted(stores.folder.glob("*.episodes")) if stores.folder and stores.folder.is_dir() else []
     if not paths:
@@ -1435,12 +1441,10 @@ def _episodic(stores: Stores, person: _Person, dry_run: bool) -> Dict[str, int]:
 
     for path in paths:
         store = EpisodicStore.load(_loadable(path))
-        if dry_run:
-            removed = sum(1 for e in store.episodes if e is not None and drop(e))
-        else:
-            removed = store.forget(drop)
-            if removed:
-                store.save(path)
+        # The ring, and the episodes it let go of to its archive (``<store>.archive/``).
+        removed = store.forget(drop, dry_run=dry_run)
+        if removed and not dry_run:
+            store.save(path)
         if removed:
             counts["episodes_removed"] += removed
             counts["files"] += 1
@@ -1586,6 +1590,8 @@ def _life_handled(stores: Stores) -> Tuple[List[Path], List[Path]]:
         for pattern in ("*.diary.jsonl", "*.diary.md", "*.state", "*.state.learnable", "*.episodes",
                         "*.entities"):
             files += list(stores.folder.glob(pattern))
+        # An episodic store's archive is forgotten through the store (``_episodic``), vector and all.
+        folders += list(stores.folder.glob("*.episodes.archive"))
     return folders, files
 
 
@@ -1737,6 +1743,53 @@ def _check_lifelog(stores: Stores, person: _Person) -> Optional[str]:
 LIFE_STORES: List[Tuple[str, Callable[[Stores, _Person, bool], Dict[str, int]]]] = [
     ("diary", _diary), ("transcripts", _transcripts), ("episodic", _episodic), ("entities", _entities),
     ("household_memories", _household), ("journal", _journal), ("bonds", _bonds)]
+
+
+#: Around each moment the lifelog says they were there (theirs, to them, with them): the frames of
+#: the day kept within this many seconds of it are theirs too, and moments closer together than
+#: ``PRESENCE_GAP`` are one visit (people.MEETING_GAP: the whole of it goes).
+PRESENCE_MARGIN, PRESENCE_GAP = 60.0, 600.0
+
+
+def _presence(stores: Stores, person: _Person, lifelog=None) -> List[Tuple[float, float]]:
+    """When they were there, as ``(start, end)`` spans in Unix seconds: from the lifelog's rows that
+    are theirs, said to them or lived with them (read before the lifelog forgets them), each widened
+    by ``PRESENCE_MARGIN`` and joined where less than ``PRESENCE_GAP`` apart."""
+    root = stores.memory / "lifelog" if stores.memory is not None else None
+    if lifelog is None and (root is None or not (root / "meta.json").exists()):
+        return []
+    log = lifelog
+    if log is None:
+        from brain.memory.lifelog import LifeLog
+
+        log = LifeLog(root, writable=False)
+    try:
+        times = sorted(float(row["t"]) for row in log.iter_rows()
+                       if isinstance(row.get("t"), (int, float)) and (
+                           row.get("who") in person.pids or row.get("to") in person.pids
+                           or any(p in person.pids for p in (row.get("with") or []) if isinstance(p, str))))
+    finally:
+        if lifelog is None:
+            log.close()
+    spans: List[Tuple[float, float]] = []
+    for t in times:
+        if spans and t - PRESENCE_MARGIN - spans[-1][1] < PRESENCE_GAP:
+            spans[-1] = (spans[-1][0], t + PRESENCE_MARGIN)
+        else:
+            spans.append((t - PRESENCE_MARGIN, t + PRESENCE_MARGIN))
+    return spans
+
+
+def _day_frames(spans: Sequence[Tuple[float, float]], dry_run: bool) -> Dict[str, int]:
+    """Take what it saw while they were there (``spans``) out of the day's frames it keeps for good
+    (``brain/embodiment/day_frames.py``: the archive of the account running the pass, the life's);
+    counted only, with ``dry_run``."""
+    from brain.embodiment import day_frames
+
+    root = day_frames.archive_root()
+    if root is None or not spans:
+        return {"stretches": 0, "frames": 0, "segments": 0}
+    return day_frames.forget(root, spans, dry_run=dry_run)
 
 
 def _uid() -> Optional[int]:
@@ -2119,6 +2172,10 @@ def life_pass(plan: Plan, stores: Stores, *, dry_run: bool = False, lifelog=None
         try:
             if people is None:
                 people = _load_people(stores)
+            # What it saw while they were there: found from the lifelog before it forgets them.
+            at[0] = "the day's frames"
+            result.stores["day_frames"] = _day_frames(_presence(stores, person, lifelog), dry_run)
+            at[0] = "the people memory"
             _life_stores_pass(stores, person, dry_run, lifelog, people, [stores.folder, *stores.sweep],
                               rewrite_limit, result.stores, at)
             at[0] = "forks"

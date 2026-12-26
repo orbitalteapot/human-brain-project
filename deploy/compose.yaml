@@ -476,6 +476,44 @@ services:
     networks: [record]
     extra_hosts: ["anchors:${HBP_RECORD_GW:-10.231.3.1}"]
 
+  backup:
+    # The nightly backup (brain/backup.py, docs/data.md): by the house's clock, after the night,
+    # everything ./hbp backup covers (the life's home, the record and its home, the gateway's
+    # state and settings, the owner's settings) to the home machine the owner chose (./hbp backup
+    # --schedule nightly --to USER@HOST:PATH), over ssh through the door's relay: its own internal
+    # network, whose one way out is that machine's ssh port. Root, to read every account's files,
+    # with every volume mounted read-only; it writes only its folder in the owner's settings
+    # (~/.config/hbp/backup: its key, the outcome ./hbp status shows), and a note in the record as
+    # the owner when a backup fails (SETUID/SETGID, to the owner's uid for that one row).
+    <<: *service
+    profiles: [backup]
+    user: "0:0"
+    cap_add: [DAC_READ_SEARCH, DAC_OVERRIDE, CHOWN, FOWNER, SETUID, SETGID]
+    command: ["clock",
+              "--at", "${HBP_BACKUP_AT:-05:20}", "--nice", "10", "--name", "backup", "--",
+              "python", "-m", "brain.backup", "nightly", "--sources", "/srv/hbp/backup-sources",
+              "--state", "/srv/hbp/backup-state"]
+    environment:
+      TZ: Europe/Oslo
+      HOME: /srv/hbp/backup-state
+      HBP_BACKUP_TO: ${HBP_BACKUP_TO:-}
+      HBP_BACKUP_KEEP: ${HBP_BACKUP_KEEP:-30}
+      HBP_BACKUP_VIA: ${HBP_BACKUP_VIA:-}
+      HBP_OWNER_UID: ${HBP_OWNER_UID:?the owner's uid}
+      HBP_OWNER_GID: "10100"
+      HBP_RECORD_SOCKET: /run/hbp-record/record.sock
+    volumes:
+      - life-home:/srv/hbp/backup-sources/life-home:ro
+      - record:/srv/hbp/backup-sources/record:ro
+      - record-home:/srv/hbp/backup-sources/record-home:ro
+      - web-state:/srv/hbp/backup-sources/web-state:ro
+      - web-config:/srv/hbp/backup-sources/web-config:ro
+      - ${HBP_CONFIG}:/srv/hbp/backup-sources/settings:ro
+      - ${HBP_CONFIG}/backup:/srv/hbp/backup-state
+      - record-sock:/run/hbp-record:ro
+    networks: [backup]
+    extra_hosts: ["backup-host:${HBP_BACKUP_GW:-10.231.7.1}"]
+
   # ------------------------------------------------------------------ the world PC
   world:
     <<: *service
@@ -800,6 +838,12 @@ networks:
     internal: true
     ipam:
       config: [{subnet: "${HBP_NET_RELAY:-10.231.6.0/24}", gateway: "${HBP_RELAY_GW:-10.231.6.1}"}]
+  backup:
+    # The nightly backup's (no route out): the door listens on its gateway address for the backup
+    # machine's ssh.
+    internal: true
+    ipam:
+      config: [{subnet: "${HBP_NET_BACKUP:-10.231.7.0/24}", gateway: "${HBP_BACKUP_GW:-10.231.7.1}"}]
   web:
     ipam:
       config: [{subnet: "${HBP_NET_WEB:-10.231.4.0/24}"}]

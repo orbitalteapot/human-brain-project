@@ -426,6 +426,7 @@ Four separate protections, because a fortnight is a long time for one file to su
 |---|---|
 | **Refused bad saves** | A checkpoint containing NaN or infinity is **not written**. The last good one stays intact and the run halts loudly, rather than a single bad step silently destroying two weeks of work. |
 | **Rotating generations** | `brain.pt`, `.pt.1`, `.pt.2`, `.pt.3` — loading walks back through them until one is readable, so a power cut mid-write costs one generation, not the run. |
+| **A durable history** | Every save is also kept in `checkpoints/history/` (a hard link, no copy): the newest of each of the last 7 days, 52 weeks and every month for good (`HBP_CHECKPOINT_HISTORY`, [data.md](data.md)). The rotation never deletes the only copy of a save, and loading falls back through the history too. |
 | **Milestones** | Finishing a stage copies its checkpoint to `checkpoints/milestones/`, outside the rotation, where nothing later can overwrite it. |
 | **Disk guard** | A save is refused if the free space could only hold part of it. Half a checkpoint is a corrupt checkpoint. |
 

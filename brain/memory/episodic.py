@@ -11,16 +11,27 @@ said rather than merely behave as though it knew.
 
 Scale is comfortable: one episode per event means roughly 225k entries for a thousand
 hours, which is a few hundred megabytes and a single matmul to search.
+
+**Nothing it remembered is lost when the ring is full.** Past ``capacity`` the ring
+overwrites its oldest row, as before, but the episode it held (its vector, its visual
+signature and its text) is kept first: it waits in memory until the store is next saved
+and is then written to the store's archive beside its file (``<store>.archive/``,
+``EpisodeArchive``), for good. So is an episode let go by ``prune`` or ``shrink_capacity``.
+The archive is reached by ``search(..., deep=True)`` (the session's recall, when the life
+memory finds nothing) and by ``archived_search``; a person who withdraws is forgotten there
+too (``forget``), and that is the only way an episode leaves it.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Union
+from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
+import numpy as np
 import torch
 
 
@@ -35,6 +46,132 @@ class Episode:
     text: str = ""
     source: str = ""
     metadata: Dict[str, object] = field(default_factory=dict)
+
+
+#: What an archived episode is: its vector, its visual signature, whether it has one, and its
+#: record (``Episode`` as a dict).
+Archived = Tuple[np.ndarray, np.ndarray, bool, Dict[str, object]]
+
+
+class EpisodeArchive:
+    """The episodes a store's ring let go of, kept for good beside the store's file:
+    ``<store>.archive/NNNNNN.npz``, one segment for each save that had some to keep, each a
+    single file (written to a temporary name and renamed, so a segment is whole or absent)
+    holding their vectors and visual signatures (float16), which of them have one, and their
+    records as JSON. The store's file says how many segments it counted when it was written
+    (``archived_segments``): a segment past that was written by a save that never finished, and
+    its episodes are still in that file's ring, so it is removed as the store loads (``trim``)
+    rather than kept twice."""
+
+    def __init__(self, folder: Union[str, Path]):
+        self.folder = Path(folder)
+
+    def segments(self) -> List[Path]:
+        """The segments, oldest first."""
+        if not self.folder.is_dir():
+            return []
+        return sorted(p for p in self.folder.glob("*.npz") if p.stem.isdigit())
+
+    def __len__(self) -> int:
+        return sum(len(self._records(p)) for p in self.segments())
+
+    @staticmethod
+    def _load(path: Path) -> Dict[str, np.ndarray]:
+        with np.load(path, allow_pickle=False) as data:
+            return {key: data[key] for key in data.files}
+
+    def _records(self, path: Path) -> List[Dict[str, object]]:
+        with np.load(path, allow_pickle=False) as data:
+            return json.loads(bytes(data["records"]).decode("utf-8"))
+
+    def _write(self, path: Path, rows: Sequence[Archived], widths: Tuple[int, int] = (0, 0)) -> None:
+        """One segment holding ``rows``, through a temporary file and a rename (``widths``: the
+        vector's and the visual signature's, for a segment left with none)."""
+        self.folder.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(path.name + ".tmp")
+        records = json.dumps([row[3] for row in rows], default=str).encode("utf-8")
+
+        def column(k: int) -> np.ndarray:
+            if rows:
+                return np.stack([row[k] for row in rows]).astype(np.float16)
+            return np.zeros((0, widths[k]), np.float16)
+
+        with open(temporary, "wb") as handle:
+            np.savez(handle, vectors=column(0), visual=column(1),
+                     has_visual=np.array([bool(row[2]) for row in rows], dtype=bool),
+                     records=np.frombuffer(records, dtype=np.uint8))
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+
+    def append(self, rows: Sequence[Archived]) -> int:
+        """Keep ``rows`` as the next segment. Returns how many segments there are now."""
+        found = self.segments()
+        if rows:
+            number = int(found[-1].stem) + 1 if found else 1
+            self._write(self.folder / f"{number:06d}.npz", rows)
+            return len(found) + 1
+        return len(found)
+
+    def trim(self, count: int) -> int:
+        """Remove the segments past the first ``count`` (written by a save whose store file never
+        followed: their episodes are in its ring still), and any temporary file. Returns how many
+        segments were removed."""
+        removed = 0
+        for path in self.segments()[max(int(count), 0):]:
+            path.unlink()
+            removed += 1
+        for stale in self.folder.glob("*.tmp") if self.folder.is_dir() else ():
+            stale.unlink()
+        return removed
+
+    def rows(self) -> List[Archived]:
+        """Every archived episode, oldest segment first (for tests and exports: the search reads
+        one segment at a time)."""
+        out: List[Archived] = []
+        for path in self.segments():
+            data = self._load(path)
+            records = json.loads(bytes(data["records"]).decode("utf-8"))
+            out += [(data["vectors"][i], data["visual"][i], bool(data["has_visual"][i]), records[i])
+                    for i in range(len(records))]
+        return out
+
+    def search(self, query: torch.Tensor, top_k: int = 8) -> List[Tuple[float, Episode]]:
+        """The ``top_k`` archived episodes most like ``query`` (cosine), as ``(score, Episode)``,
+        best first; one segment in memory at a time."""
+        best: List[Tuple[float, Dict[str, object]]] = []
+        q = query.detach().reshape(-1).float().cpu().numpy()
+        q = q / max(float(np.linalg.norm(q)), 1e-12)
+        for path in self.segments():
+            data = self._load(path)
+            keys = data["vectors"].astype(np.float32)
+            if keys.shape[1] != q.shape[0]:
+                continue
+            scores = keys @ q / np.maximum(np.linalg.norm(keys, axis=1), 1e-12)
+            records = json.loads(bytes(data["records"]).decode("utf-8"))
+            for i in np.argsort(-scores)[:top_k]:
+                best.append((float(scores[i]), records[int(i)]))
+            best = sorted(best, key=lambda pair: -pair[0])[:top_k]
+        return [(score, Episode(**{**record, "index": -1})) for score, record in best]
+
+    def forget(self, drop: Callable[[Episode], bool], dry_run: bool = False) -> int:
+        """Remove every archived episode ``drop`` chooses, vector and all (a person who withdrew),
+        each segment written again without them (or removed, left empty). Returns how many (only
+        counted with ``dry_run``)."""
+        removed = 0
+        for path in self.segments():
+            data = self._load(path)
+            records = json.loads(bytes(data["records"]).decode("utf-8"))
+            keep = [i for i, record in enumerate(records) if not drop(Episode(**{**record, "index": -1}))]
+            if len(keep) == len(records):
+                continue
+            removed += len(records) - len(keep)
+            if dry_run:
+                continue
+            # A segment left empty stays, holding none: the store's count of segments still holds.
+            self._write(path, [(data["vectors"][i], data["visual"][i], bool(data["has_visual"][i]), records[i])
+                               for i in keep], widths=(data["vectors"].shape[1], data["visual"].shape[1]))
+        return removed
 
 
 class EpisodicStore:
@@ -77,6 +214,10 @@ class EpisodicStore:
         self.episodes: List[Optional[Episode]] = [None] * rows
         self.pointer = 0
         self.count = 0
+        #: Where the episodes it lets go of are kept (set by ``load`` and ``save``), and those
+        #: let go of since it was last saved, waiting to be written there.
+        self.archive: Optional[EpisodeArchive] = None
+        self._let_go: List[Archived] = []
 
     @property
     def allocated(self) -> int:
@@ -128,7 +269,7 @@ class EpisodicStore:
 
     def shrink_capacity(self, capacity: int) -> None:
         """Back to ``capacity`` (undoing ``grow_capacity``): what it holds beyond that, the
-        oldest, is let go."""
+        oldest, goes to the archive (``EpisodeArchive``) with the next save."""
         capacity = int(capacity)
         if capacity >= self.capacity:
             return
@@ -155,7 +296,8 @@ class EpisodicStore:
         timestamp: Optional[float] = None,
         visual: Optional[torch.Tensor] = None,
     ) -> Episode:
-        """Append one episode, overwriting the oldest when full."""
+        """Append one episode, overwriting the oldest when full (which is kept first: it goes to
+        the archive with the next save)."""
         vector = vector.detach().reshape(-1).float()
         if vector.numel() != self.dim:
             raise ValueError(f"expected a {self.dim}-d episode vector, got {vector.numel()}")
@@ -163,6 +305,8 @@ class EpisodicStore:
         slot = self.pointer
         if slot >= self.allocated:
             self.reserve(slot + 1)
+        if self.episodes[slot] is not None:
+            self._let_go.append(self._row(slot))
         self.vectors[slot] = vector.to(self.vectors.dtype).to(self.device)
         self.has_visual[slot] = visual is not None
         if visual is not None:
@@ -191,15 +335,49 @@ class EpisodicStore:
             return self.vectors[: self.count]
         return self.vectors
 
-    def search(self, query: torch.Tensor, top_k: int = 8) -> List[Episode]:
-        """Most similar episodes to ``query``, nearest first."""
+    def search(self, query: torch.Tensor, top_k: int = 8, deep: bool = False) -> List[Episode]:
+        """Most similar episodes to ``query``, nearest first: in the ring, and with ``deep`` also
+        among those it let go of (waiting to be saved, and in its archive)."""
+        found = self._scored(query, top_k)
+        if deep:
+            found += self.archived_search(query, top_k)
+            found = sorted(found, key=lambda pair: -pair[0])[:top_k]
+        return [episode for _, episode in found]
+
+    def _scored(self, query: torch.Tensor, top_k: int) -> List[Tuple[float, Episode]]:
+        """The ring's ``top_k`` nearest to ``query``, as ``(cosine, Episode)``, best first."""
         if self.count == 0:
             return []
         query = torch.nn.functional.normalize(query.detach().reshape(1, -1).float(), dim=-1)
         keys = torch.nn.functional.normalize(self.active().float(), dim=-1)
         scores = (query.to(keys.device) @ keys.T).squeeze(0)
-        _, indices = scores.topk(min(top_k, scores.numel()))
-        return [self.episodes[int(i)] for i in indices if self.episodes[int(i)] is not None]
+        values, indices = scores.topk(min(top_k, scores.numel()))
+        return [(float(v), self.episodes[int(i)]) for v, i in zip(values, indices) if self.episodes[int(i)] is not None]
+
+    def archived_search(self, query: torch.Tensor, top_k: int = 8) -> List[Tuple[float, Episode]]:
+        """The ``top_k`` nearest to ``query`` among the episodes the ring let go of (those waiting
+        for the next save, then the archive), as ``(cosine, Episode)``, best first."""
+        found: List[Tuple[float, Episode]] = []
+        if self._let_go:
+            q = query.detach().reshape(-1).float().cpu().numpy()
+            q = q / max(float(np.linalg.norm(q)), 1e-12)
+            for vector, _, _, record in self._let_go:
+                v = vector.astype(np.float32)
+                found.append((float(v @ q / max(float(np.linalg.norm(v)), 1e-12)), Episode(**{**record, "index": -1})))
+        if self.archive is not None:
+            found += self.archive.search(query, top_k)
+        return sorted(found, key=lambda pair: -pair[0])[:top_k]
+
+    @property
+    def archived(self) -> int:
+        """How many episodes it has let go of to its archive (those not yet saved included)."""
+        return len(self._let_go) + (len(self.archive) if self.archive is not None else 0)
+
+    def _row(self, slot: int) -> Archived:
+        """Row ``slot`` as the archive keeps it (a copy, on the CPU)."""
+        return (self.vectors[slot].detach().cpu().numpy().astype(np.float16).copy(),
+                self.visual[slot].detach().cpu().numpy().astype(np.float16).copy(),
+                bool(self.has_visual[slot]), asdict(self.episodes[slot]))
 
     def recognize(self, visual: torch.Tensor, top_k: int = 5) -> Dict[str, object]:
         """Have I seen this before? Returns familiarity and the closest episodes.
@@ -240,11 +418,12 @@ class EpisodicStore:
         return stored[max(len(stored) - int(limit), 0):]                 # not [-limit:]: 0 is all
 
     def prune(self, keep: int) -> int:
-        """Drop the least salient episodes after consolidation.
+        """Keep only the ``keep`` most salient episodes in the ring after consolidation; the rest
+        go to the archive with the next save (out of the ring, not lost).
 
         Once an episode has been replayed into cortical weights, its trace has served
-        its purpose; keeping every one forever would grow the store without bound and
-        starve replay of the material that still has something to teach.
+        its purpose in the ring; holding every one there would grow the ring without bound
+        and starve replay of the material that still has something to teach.
         """
         stored = [e for e in self.episodes if e is not None]
         if len(stored) <= keep:
@@ -255,21 +434,33 @@ class EpisodicStore:
         self._keep_only(survivors)
         return dropped
 
-    def forget(self, drop: Callable[[Episode], bool]) -> int:
+    def forget(self, drop: Callable[[Episode], bool], dry_run: bool = False) -> int:
         """Remove every episode ``drop`` chooses — its text, its vector and its visual
-        signature — and close the gaps (for forgetting a person on their request,
+        signature — from the ring, from those waiting to be archived and from the archive,
+        and close the gaps (for forgetting a person on their request,
         ``brain/research/governance.py``). The rest keep their order in time. Returns
-        how many were removed."""
+        how many were removed (only counted, with ``dry_run``)."""
         stored = [e for e in self.episodes if e is not None]
         survivors = [e for e in stored if not drop(e)]
-        if len(survivors) == len(stored):
-            return 0
-        self._keep_only(survivors)
-        return len(stored) - len(survivors)
+        waiting = [row for row in self._let_go if not drop(Episode(**{**row[3], "index": -1}))]
+        removed = len(stored) - len(survivors) + len(self._let_go) - len(waiting)
+        if self.archive is not None:
+            removed += self.archive.forget(drop, dry_run=dry_run)
+        if dry_run:
+            return removed
+        self._let_go = waiting
+        if len(survivors) != len(stored):
+            self._keep_only(survivors, archive_rest=False)
+        return removed
 
-    def _keep_only(self, survivors: List[Episode]) -> None:
+    def _keep_only(self, survivors: List[Episode], archive_rest: bool = True) -> None:
         """The ring rebuilt from ``survivors``, in their order in time, from row 0; held
-        at the size they need (it grows again as it is written)."""
+        at the size they need (it grows again as it is written). The others go to the archive
+        with the next save, unless ``archive_rest`` is False (a forgetting)."""
+        if archive_rest:
+            kept = {id(e) for e in survivors}
+            self._let_go += [self._row(e.index) for e in sorted((e for e in self.episodes if e is not None
+                                                                 and id(e) not in kept), key=lambda e: e.timestamp)]
         size = min(self.capacity, max(self.FIRST, len(survivors)))
         vectors = torch.zeros((size,) + tuple(self.vectors.shape[1:]), dtype=self.vectors.dtype,
                               device=self.vectors.device)
@@ -288,10 +479,20 @@ class EpisodicStore:
         self.count, self.pointer = len(survivors), len(survivors) % self.capacity
 
     # ------------------------------------------------------------- persistence
+    @staticmethod
+    def archive_of(path: Union[str, Path]) -> Path:
+        """Where the store saved at ``path`` keeps the episodes it let go of."""
+        path = Path(path)
+        return path.with_name(path.name + ".archive")
+
     def save(self, path: Union[str, Path]) -> None:
-        """Write atomically — a crash mid-save must not destroy a lifetime of memory."""
+        """Write atomically — a crash mid-save must not destroy a lifetime of memory. The
+        episodes it let go of since the last save are written to its archive first, as one
+        segment; the store's file, written after, counts the segments it vouches for."""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
+        archive = EpisodeArchive(self.archive_of(path))
+        segments = archive.append(self._let_go)
         # A slice of a tensor on the CPU is a view of the whole ring, and torch.save writes
         # a view's whole storage: without the copy, ten episodes cost the file the full
         # capacity (250k x (dim + identity_dim) x 2 bytes).
@@ -306,10 +507,13 @@ class EpisodicStore:
             "has_visual": (self.has_visual[: self.count] if self.count < self.capacity
                            else self.has_visual).cpu().clone(),
             "episodes": [asdict(e) for e in self.episodes if e is not None],
+            "archived_segments": segments,
         }
         temporary = path.with_suffix(path.suffix + ".tmp")
         torch.save(payload, temporary)
         temporary.replace(path)
+        self._let_go = []
+        self.archive = archive if segments else self.archive
 
     @classmethod
     def load(
@@ -334,6 +538,12 @@ class EpisodicStore:
         for record in payload["episodes"]:
             store.episodes[record["index"]] = Episode(**record)
         store.count, store.pointer = payload["count"], payload["pointer"]
+        archive = EpisodeArchive(cls.archive_of(path))
+        if archive.folder.is_dir():
+            # A segment past the file's count is from a save that never wrote the file: its
+            # episodes are in this ring still.
+            archive.trim(payload.get("archived_segments", len(archive.segments())))
+            store.archive = archive
         if capacity is not None and int(capacity) > store.capacity:
             store.grow_capacity(int(capacity))
         return store

@@ -19,8 +19,8 @@ life)
     # from this image's code as the self-change gate's account. It cannot write it: only the gate's
     # own process (service selfchange) commits its self-changes there, and the owner's later
     # changes come in as merges (./hbp update). The folders in it that it writes (checkpoints,
-    # workspace, corpora, research, experiments) are its own; so are .config, .brain and .cache in
-    # its home, which is root's. Its research record goes to the writer's socket.
+    # workspace, corpora, research, experiments) are its own; so are .config, .brain, .cache,
+    # day-frames and logs in its home, which is root's. Its research record goes to the writer's socket.
     umask 077
     home=/srv/hbp/life
     repo="$home/human-brain-project"
@@ -39,13 +39,17 @@ life)
     # on a fork of the newest checkpoint, on the CPU at the lowest priority, its rows into the
     # record through the life's research API (docs/research/protocols.md). It runs beside the
     # life, in the life's own container, as hbp-battery.timer ran it beside hbp-life.
+    # Both keep their output for good (deploy/container/keep_log.py: a file a day in
+    # $home/logs, compressed once the day is over), beside Docker's capped log.
+    keep="python $CODE/deploy/container/keep_log.py --to $home/logs"
     if [ "${HBP_BATTERY:-on}" != off ]; then
-        OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 python "$CODE/deploy/container/clock.py" --at "${HBP_BATTERY_AT:-05:30}" \
+        # shellcheck disable=SC2086 # keep is words
+        OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 $keep --name battery -- python "$CODE/deploy/container/clock.py" --at "${HBP_BATTERY_AT:-05:30}" \
             --nice 19 --idle-io --name battery -- \
             sh -c 'exec python -m brain.research.protocol battery --checkpoint "${CHECKPOINT:-checkpoints/life.pt}" --corpora "${CORPORA:-corpora}" --device cpu --threads 4 --until 00:30 $BATTERY_ARGS' &
     fi
-    # shellcheck disable=SC2086 # LIFE_ARGS is words, as in life.env
-    exec python run_life.py --world "${WORLD:?WORLD: the world server}" --checkpoint "${CHECKPOINT:-checkpoints/life.pt}" $LIFE_ARGS
+    # shellcheck disable=SC2086 # LIFE_ARGS is words, as in life.env; keep is words
+    exec $keep --name life -- python run_life.py --world "${WORLD:?WORLD: the world server}" --checkpoint "${CHECKPOINT:-checkpoints/life.pt}" $LIFE_ARGS
     ;;
 as-life)
     # A command as the life, in a fresh container of the life's own (./hbp as-life, when the
