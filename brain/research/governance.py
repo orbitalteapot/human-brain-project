@@ -909,8 +909,10 @@ def _mind_states(stores: Stores) -> List[Path]:
 def resolve(who: str, root: PathLike, *, also: Sequence[str] = (), role: str = "guest",
             today: Optional[str] = None, case_sensitive: Optional[bool] = None) -> Plan:
     """The plan's start, from the registry in the record's folder: their key, pseudonym
-    and role (a new pseudonym of ``role`` for someone never registered). Raises
-    ``AlreadyWithdrawn`` for someone forgotten before."""
+    and role (a new pseudonym of ``role`` for someone never registered), and every name
+    the registry knows them by (their key, the nicknames their entry lists in ``aliases``,
+    which exports replace as theirs) with ``also``. Raises ``AlreadyWithdrawn`` for
+    someone forgotten before."""
     registry = Registry.at(root)
     try:
         key, entry = registry.find(who)
@@ -926,7 +928,8 @@ def resolve(who: str, root: PathLike, *, also: Sequence[str] = (), role: str = "
     role = entry["role"] if entry is not None else role
     pseudonym = entry["pseudonym"] if entry is not None else registry.next_pseudonym(role)
     plan = Plan(key, pseudonym, role, entry is not None, today or today_utc(), case_sensitive=case_sensitive)
-    return plan.add([key, *[a for a in also if a]])
+    nicknames = [str(a).strip() for a in (entry or {}).get("aliases") or [] if str(a).strip()]
+    return plan.add([key, *nicknames, *[a for a in also if a]])
 
 
 def expand(plan: Plan, people) -> Plan:

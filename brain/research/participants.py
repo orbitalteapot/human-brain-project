@@ -435,13 +435,17 @@ class Registry:
 
     def withdraw(self, key: str, date: Optional[str] = None) -> str:
         """Mark ``key`` withdrawn on ``date`` and re-key it without the name, keeping only
-        the digest of the name (``keep_withdrawn``) apart from the entry. Returns the new
-        key."""
+        the digest of the name (``keep_withdrawn``) apart from the entry. The nicknames the
+        entry lists (``aliases``) are names too: they leave the entry, and their digests are
+        kept beside the name's, so a session naming them by one is refused as well.
+        Returns the new key."""
         entry = self.people.pop(key)
         entry["withdrawn"] = date or today_utc()
+        nicknames = [str(a) for a in entry.pop("aliases", None) or []]
         new = forgotten_key(entry["pseudonym"])
         self.people[new] = entry
-        self.keep_withdrawn(key)
+        for name in [key, *nicknames]:
+            self.keep_withdrawn(name)
         return new
 
     def save(self) -> None:

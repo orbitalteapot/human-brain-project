@@ -62,3 +62,38 @@ def test_a_pseudonymised_export_hides_a_name_known_only_from_its_bonds(tmp_path)
     states = pd.read_csv(out / "states.csv")
     assert any(c.startswith("bonds.U01") for c in states.columns)
     assert body["registry"]["unregistered_names_replaced"] == 1
+
+
+# ------------------------------------------------------------------ withdrawal
+def test_withdrawing_forgets_the_nicknames_the_registry_lists(tmp_path):
+    """A registry entry may list ``aliases`` (nicknames: ``export.Pseudonymiser`` replaces
+    them as the person's names). Withdrawing forgets the person by every name they were
+    known by: rows that name them by a nickname are forgotten too, the nickname is kept
+    nowhere in clear in the registry, and a session that names them by it is refused."""
+    import time
+
+    from brain.research import governance as gov
+    from brain.research import participants as parts
+
+    root = tmp_path / "research"
+    registry = parts.Registry.at(root)
+    registry.add("Anna", "researcher", consent_date="2027-01-04", text_version="2")
+    registry.people["Anna"]["aliases"] = ["Annie"]
+    registry.save()
+    clock = Clock(time.time() - 3600)
+    with rec.ResearchRecord(root, clock=clock, provenance_of={"commit": "test"}) as record:
+        clock.t += 1
+        record.event("heard", {"text": "it is me, Annie, back with my blue umbrella from Bergen",
+                               "speaker": "Annie"}, who="Annie")
+        clock.t += 1
+        record.event("said", {"text": "hello Annie", "to": "Annie", "kind": "reply"}, who="entity")
+    report = gov.forget_person("Anna", gov.Stores(record=root, checkpoint=None, household=None, journal=None),
+                               log=lambda line: None)
+    assert report.finished
+    for path in sorted((root / "days").glob("*.jsonl")):
+        assert "Annie" not in path.read_text(encoding="utf-8"), path.name
+        assert "umbrella" not in path.read_text(encoding="utf-8"), path.name
+    assert "Annie" not in (root / "participants.json").read_text(encoding="utf-8")
+    assert rec.verify(root).ok
+    with pytest.raises(rec.ParticipantRefused):
+        rec.check_participants(root, [{"name": "Annie", "role": "researcher"}])
