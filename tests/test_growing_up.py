@@ -70,13 +70,22 @@ def test_it_grows_up_accelerated_then_lives_in_real_time_with_everything_carried
     import run_life
     from brain.embodiment.growing import LifeSchedule
 
+    from brain.agency.night import NightLedger, Window, house_clock
+
     cfg = tiny("text,scene")
     args = _args(tmp_path)
     own = SimpleNamespace(accelerated_night_minutes=0.15)
     schedule = LifeSchedule.load(args.checkpoint, accelerated_days=2, day_steps=2)
+    # Tonight's real night already ran (a restart inside the window): its infancy's
+    # compressed nights are not the house's, and are lived all the same (docs/night.md).
+    ran = NightLedger.beside(args.checkpoint)
+    ran.began(house_clock(), Window())
+    ran.ended(now=house_clock())
+    before = ran.read()
     torch.manual_seed(0)
     said = []
     assert run_life.grow_now(args, own, cfg, torch.device("cpu"), schedule, log=said.append)
+    assert NightLedger.beside(args.checkpoint).read() == before
     assert schedule.days_done == 2 and schedule.stage == "realtime" and not schedule.growing
     kept = json.loads(Path(f"{args.checkpoint}.life.json").read_text())
     assert kept["days_done"] == 2 and len(kept["history"]) == 2

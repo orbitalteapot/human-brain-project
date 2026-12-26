@@ -17,7 +17,7 @@ settled, after which the stages are cut again (a layer moves to the Spark).
   both machines, as it was; a practice night (it answers through the pipeline, then learns)
   that forgot is undone on both;
 * a shard killed in the middle of a night abandons it: nothing is saved, the report says
-  why; the next night, with the shard gone, trains on the Spark alone (the brain fits), or
+  why, once and plainly; the next night, with the shard gone, trains on the Spark alone (the brain fits), or
   waits and says so (the owner's limit says it does not).
 
 What this cannot show: NCCL, a real link's speed, a real Spark's memory, how a large brain
@@ -124,10 +124,10 @@ def test_practice_runs_across_the_shard_and_is_undone_there_too(report):
 def test_a_shard_lost_mid_night_abandons_it_and_saves_nothing(report):
     lost = report["lost"]
     assert lost["abandoned"] == "consolidate" and not lost["changed"]
-    assert "core1" in lost["lost"] and "stopped answering" in lost["lost"]
-    assert "nothing of tonight is saved" in lost["describe"]
+    assert lost["lost"].startswith("core1 was lost during consolidate: it stopped answering")
+    assert "nothing of tonight is saved" in lost["describe"] and lost["describe"].count(lost["lost"]) == 1
     later = [summary for phase, summary in lost["phases"] if phase in ("connect", "tune")]
-    assert later and all(s.startswith("skipped: the night was abandoned in consolidate") for s in later)
+    assert later and all(s == "skipped: the night was abandoned in consolidate" for s in later)
     assert report["checkpoint_untouched"]
 
 

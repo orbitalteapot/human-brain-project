@@ -118,6 +118,9 @@ def test_the_nights_grow_it_in_steps_as_it_was_asked(grown_up, journal, text_dir
         shapes.append((now.layers, now.hidden))
         if result.get("growth"):
             assert "as its owner asked" in result["summary"]
+            # Kept whatever the round did, so the night saves it (it was lost before when
+            # nothing else that night kept anything).
+            assert result["kept"] is True
             after_state = {"model": trainer.model.state_dict(), "target": trainer.target.state_dict(),
                            "self_model": trainer.self_model.state()}
             report = continuity.continuity(before_state, after_state, probe, trainer.model,

@@ -648,6 +648,49 @@ def status_of(name: str, root: Path, shards: int = DEFAULT_MODERN_SHARDS) -> Cor
     )
 
 
+# ------------------------------------------------------------------------ its nights' books
+#: The text a night reads (``brain/data/text.py``'s ``SUPPORTED``).
+BOOK_SUFFIXES = (".txt", ".text", ".md")
+#: Where the journal lives under the text corpus (``corpora/text/learned/journal.txt``): what
+#: it was told, which the nights consolidate, never the ordinary text they replay.
+JOURNAL_FOLDER = "learned"
+#: What a night without books means: said by ``--books`` (and ``./hbp fetch``, ``./hbp check``).
+NO_BOOKS_MEANS = (
+    "Without books its nights cannot consolidate: consolidation, practice and tuning replay what it "
+    "already knew and measure on ordinary text whether it forgot, and stop when there is none, so "
+    "what it is told by day never reaches its weights (and an owner's growth step waits).")
+
+
+def books(root: Path) -> Dict[str, object]:
+    """The ordinary text its nights read under ``root`` (``corpora``: its ``text`` folder, as
+    ``brain/agency/sleep.py``'s ``text_root`` takes it): files and bytes, the journal's
+    folder aside."""
+    root = Path(root)
+    text = root / "text" if (root / "text").is_dir() else root
+    files = size = 0
+    if text.is_dir():
+        for path in text.rglob("*"):
+            if path.suffix.lower() not in BOOK_SUFFIXES or path.relative_to(text).parts[0] == JOURNAL_FOLDER:
+                continue
+            try:
+                if path.is_file():
+                    files, size = files + 1, size + path.stat().st_size
+            except OSError:
+                continue
+    return {"root": str(text), "files": files, "bytes": size}
+
+
+def books_line(found: Dict[str, object]) -> str:
+    """``books``' answer in words, with the fix where there are none."""
+    if found["files"]:
+        return (f"{found['files']:,} files of ordinary text ({int(found['bytes']) / 1e9:.2f} GB) in "
+                f"{found['root']}: its nights replay them and measure on them whether it forgot")
+    return (f"NO BOOKS: its nights have no ordinary text to read in {found['root']} (its journal aside). "
+            f"{NO_BOOKS_MEANS} Fix: python scripts/fetch_corpora.py --text --root "
+            f"{Path(str(found['root'])).parent if Path(str(found['root'])).name == 'text' else found['root']} "
+            f"(Project Gutenberg, ~15 GiB), or put plain-text books (UTF-8 .txt) under {found['root']}.")
+
+
 # ------------------------------------------------------------------------ fetching
 def fetch(name: str, root: Path, keep_archive: bool = False, *,
           shards: int = DEFAULT_MODERN_SHARDS, opener=None,
@@ -761,6 +804,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="keep the downloaded archives after extraction")
     parser.add_argument("--attempts", type=int, default=ATTEMPTS,
                         help="tries per URL before moving to a mirror")
+    parser.add_argument("--books", action="store_true",
+                        help="fetch nothing: say whether its nights have ordinary text to read under "
+                             "--root (exit 3 when there is none, and what that means)")
+    parser.add_argument("--json", action="store_true", help="with --books: the answer as JSON")
     # Not a real option: it exists so that asking for it gets an explanation rather
     # than argparse's "unrecognized arguments".
     parser.add_argument("--video", action="store_true", help=argparse.SUPPRESS)
@@ -786,6 +833,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "video is the one corpus you supply yourself. Put your footage in "
             f"{args.root / 'video'} and run: python transcribe.py {args.root / 'video'}"
         )
+    if args.books:
+        found = books(args.root)
+        print(json.dumps(found) if args.json else books_line(found))
+        return 0 if found["files"] else 3
 
     wanted = chosen(args)
     if not wanted:

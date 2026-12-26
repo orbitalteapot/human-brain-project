@@ -160,6 +160,9 @@ def test_adding_a_core_shard_on_the_spark_gives_the_life_the_core_link(tmp_path,
     out = capsys.readouterr().out
     shard_line = next(l for l in out.splitlines() if "--roles core --core-spark" in l)
     assert "--core-spark 192.168.100.11" in shard_line
+    # One line to run on it, the one with the core link's options (the rehearsal printed a
+    # first one without them, which fails there).
+    assert out.count("./hbp add --join") == 1
     assert "--core-address 192.168.100.12" in out            # a free address on the link, suggested
     machines = json.loads((tmp_path / "hbp" / "machines.json").read_text())
     assert machines["spark2"]["core_address"] == "192.168.100.12"
@@ -168,8 +171,12 @@ def test_adding_a_core_shard_on_the_spark_gives_the_life_the_core_link(tmp_path,
     words = ran[-1]
     assert code == 0 and words[words.index("brain.growth"):][:3] == ["brain.growth", "grow", "--plan"]
     assert words[words.index("--core-shard") + 1] == "spark2" and "192.168.100.0/24" in words
-    # A second shard joins the same link; the first keeps its address.
-    _run(tmp_path, monkeypatch, "--dry-run", "add", "pc32", "--roles", "core")
+    # A second shard joins the same link; the first keeps its address. With other roles too,
+    # still one line, every role in it.
+    capsys.readouterr()
+    _run(tmp_path, monkeypatch, "--dry-run", "add", "pc32", "--roles", "core,encoders")
+    out = capsys.readouterr().out
+    assert out.count("./hbp add --join") == 1 and "--roles core,encoders --core-spark 192.168.100.11" in out
     cfg = hbp.load(tmp_path / "hbp")
     assert cfg["spark"]["core_shards"] == ["spark2", "pc32"]
     assert json.loads((tmp_path / "hbp" / "machines.json").read_text())["pc32"]["core_address"] == "192.168.100.13"
@@ -452,3 +459,46 @@ def test_status_does_not_call_a_core_shard_not_connected():
     line, = [l for l in hbp.machines_lines([{"name": "shard1", "connected": False, "revoked": False}],
                                             {"shard1": {"roles": ["core"]}}) if "shard1" in l]
     assert "not connected" not in line and "on the core link" in line
+
+
+# ------------------------------------------------------------------ a phone, on one machine
+def _paired_address(ran) -> str:
+    words = next(c for c in reversed(ran) if "brain.distributed" in c and "pair" in c)
+    return words[words.index("--address") + 1]
+
+
+def test_a_phone_paired_on_one_machine_gets_an_address_it_can_reach(tmp_path, monkeypatch, capsys):
+    """The two-machine rehearsal: ./hbp pair phone on one machine put the life's own address
+    (inside Docker) into the join code, which a phone on the home network cannot reach. Now
+    the GPU role's hosts beside the life keep that address; a phone (any other device) gets
+    this machine's address on the home network — setup's, else the one its default route
+    leaves from — or is refused, with the reason and the --address to give."""
+    _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--owner-name", "Kari", "--no-build", "--cpu",
+         "--owner-uid", "1000", "--address", "hbp-box")
+    cfg = hbp.load(tmp_path / "hbp")
+    inside = hbp.net_hosts(cfg["nets"]["life"])[1]
+    resolves = {"hbp-box": ["127.0.1.1"]}                     # Debian's /etc/hosts: the hostname is loopback
+    monkeypatch.setattr(hbp, "addresses_of_quietly", lambda text: [
+        a for a in resolves.get(text, [text]) if not a.startswith("127.")] if text else [])
+    monkeypatch.setattr(hbp, "source_address", lambda host, port=0: "192.168.77.10")
+    _, ran = _run(tmp_path, monkeypatch, "--dry-run", "pair", "phone")
+    assert _paired_address(ran) == "192.168.77.10:47475"
+    out = capsys.readouterr().out
+    assert "phone's join code carries 192.168.77.10" in out and "default route" in out
+    _, ran = _run(tmp_path, monkeypatch, "--dry-run", "pair", "gpu-pc")     # the GPU role, beside the life
+    assert _paired_address(ran) == f"{inside}:47475"
+    _, ran = _run(tmp_path, monkeypatch, "--dry-run", "pair", "phone", "--address", "10.0.0.5")
+    assert _paired_address(ran) == "10.0.0.5:47475"
+    # Setup's address, when it is one, is the one it gives.
+    resolves["hbp-box"] = ["192.168.77.23"]
+    _, ran = _run(tmp_path, monkeypatch, "--dry-run", "pair", "phone")
+    assert _paired_address(ran) == "192.168.77.23:47475"
+    # Nothing usable: no default route, and setup's name is loopback (or Docker's) here.
+    resolves["hbp-box"] = ["127.0.1.1"]
+    monkeypatch.setattr(hbp, "source_address", lambda host, port=0: inside)
+    with pytest.raises(SystemExit, match=r"inside Docker, where phone cannot reach it.*--address"):
+        _run(tmp_path, monkeypatch, "--dry-run", "pair", "phone")
+    # Another machine added on a one-machine Spark is elsewhere too.
+    monkeypatch.setattr(hbp, "source_address", lambda host, port=0: "192.168.77.10")
+    _, ran = _run(tmp_path, monkeypatch, "--dry-run", "add", "gpu-pc", "--roles", "teacher")
+    assert _paired_address(ran) == "192.168.77.10:47475"

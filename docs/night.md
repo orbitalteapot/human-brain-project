@@ -52,6 +52,61 @@ What was cut short is in the night's report beside the phase (`cut short: ...`),
 `night` row in the research record (`cut_short`), and in the night's `report` row
 (`cut_short`: the phases; `abandoned`: the phase left behind).
 
+## One night a night: a restart inside the window
+
+A night is one set of phases, at most one of the owner's growth steps, and one report. So a
+life (or `night.py`) started again between 01:00 and 05:00 — by `./hbp update`, `./hbp
+backup`, `./hbp restore`, a crash and its restart — does not sleep that night again.
+
+**What it knows, and from where.** Every night writes beside the checkpoint
+(`<checkpoint>.night.json`, `brain/agency/night.py`'s `NightLedger`) as it begins, as each
+phase starts and when it ends. The night is named by the house's date twelve hours earlier,
+as the code writer counts its budget (`world/code_writer.py`): 01:00–05:00 on the 6th is the
+night of the 5th. The research record confirms it where the ledger says nothing: its writer
+keeps the newest night a real night's `report` arrived in, by its own clock (`lived_night`;
+an accelerated day's report does not count), and a life rests on that too.
+
+**The rule**, as the life goes to bed:
+
+| Tonight's entry | What it does |
+|---|---|
+| none (or another night's) | it sleeps its night |
+| **ended**: finished, abandoned (a shard lost), left behind, failed | it goes to bed and **rests** until the window closes: no phase runs, nothing trains or grows, no second report (`[night] bedtime: the night of 2027-01-05 ran 01:00-04:45 ... it rests in bed until 05:00`; the record's `night` rows say `bedtime`, `resting`, `waking`, `awake`) |
+| **interrupted**: begun, a phase started, never ended (the process stopped in the middle) | it rests until the window closes too, and the next night takes up what this one did not keep |
+| begun, **no phase started** (stopped while its phases were being made: the shards awaited, the trainer loaded) | nothing of it happened, so it begins again |
+
+**Why an interrupted night is not resumed.** A night saves only in the morning, so nothing
+of an interrupted night was kept: resuming "the remaining phases" would train the later
+phases on a brain without the earlier ones, and running all of them again would be a full
+night in what is left of the window. Some of what a night does is kept at once outside the
+checkpoint — the day's diary entry, the helpers and code changes improve wrote, the code
+writer's budget for the night, the research record's rows — and running those phases again
+would be a second set. Nothing is lost by waiting: the journal's marker did not move, so the
+next night consolidates what this one did not; the owner's growth step waits a night (the
+plan steps by the brain's shape, so the step not kept is the one taken next); and the day's
+relived stretches went with the process anyway. A night stopped before any phase began left
+nothing behind, so that one begins again.
+
+**Told once.** The life that starts after an interrupted night says so in its log, and, with
+a research record, writes that night's one `report` row (`interrupted: true`, `saved: false`,
+`abandoned`: the phase it was in) unless the record already has one; the ledger then marks
+it `interrupted`, so a second restart says nothing more. A night that finished wrote its
+report; a restart writes none, so the welfare pause is not lifted again (the writer also
+counts only a night's first report: [research/capture.md](research/capture.md)).
+
+`night.py` follows the same rule: run again inside the window after tonight's night ended or
+was interrupted, it says so (`Not sleeping again: ...`) and exits 0.
+
+**What it does not touch.** The accelerated infancy's compressed nights (`run_life.py`,
+`brain/embodiment/growing.py`) are not the house's nights: they neither read nor write the
+ledger, and its record rows carry `accelerated`. With `--grow-when night` the accelerated
+days are lived in the `grow` phase of a real night, which the rule covers like any phase.
+
+A shard lost in the middle of a night is said once, plainly, in the report and the record
+(`shard1 was lost during relive: it stopped answering (Connection closed by peer ...)`); the
+phases after it say only `skipped: the night was abandoned in relive`, and the error in full
+is in the log once.
+
 ## Practice
 
 Practice is the main training for the self (`brain/agency/practice.py`). Every question
@@ -140,8 +195,10 @@ memory raises it by itself. Its summary ends with the figure, e.g. `room to grow
   the phase takes the plan's next step before it chooses — one layer, a quarter more width
   or more memory, as the plan orders them — and the round (`steady`) trains what it added
   on its moments, as above. No lesion judges it and the guard may undo the round's weights,
-  never the growth: the owner asked, and a grown part at birth computes nothing new. A step
-  that no longer fits waits and says so.
+  never the growth: the owner asked, and a grown part at birth computes nothing new. The step
+  counts as a change, so the night saves it even when nothing else that night was kept (such
+  a step was lost before, and taken again the next night). A step that no longer fits waits
+  and says so.
 * **Told as growth.** A kept growth is a `growth` episode in its autobiography ("I grew in
   the night: its workspace grew from 24 to 25 layers." / "I grew, as my owner asked: …"),
   and in a life with a research record a `night` row with phase `growth` (who asked, what,
@@ -187,10 +244,13 @@ the brain still fits (the owner's next growth step waits, and says so), or it wa
 
 **A shard lost in the middle ends the night.** The brain is then half-changed across the
 machines, so the night is abandoned as when a phase is left behind: nothing of it is saved,
-the living brain keeps the brain it had, and the report says why (`abandoned in tune: core
-shard spark2 (rank 1) stopped answering: …`; the research record's `report` row has
-`abandoned` and `lost`). The next night decides again. An accelerated run
-(`run_life.py`) stops at its last saved day and decides again when it starts.
+the living brain keeps the brain it had, and the report says why, once and plainly (`tune
+abandoned: spark2 was lost during tune: it stopped answering (Connection closed by peer …)`;
+the phases after it: `skipped: the night was abandoned in tune`; the research record's
+`report` row has `abandoned` and `lost`), with the error in full in the log once. The next
+night decides again; a restart inside the same window does not (it rests: "One night a
+night", above). An accelerated run (`run_life.py`) stops at its last saved day and decides
+again when it starts.
 
 **In the morning** the brain is saved whole by parameter name (the shards' stages come
 through files on disk, never all into the Spark's memory) and the living brain takes its

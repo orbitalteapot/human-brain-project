@@ -597,6 +597,7 @@ class Living:
             with self.lock:                       # a session left open asked not to learn,
                 self._close_stale(at_start=True)  # unless a night or too long has passed
                 self._learning_changed(self.research.learning())
+        self._interrupted_night()                 # a night its last run stopped in the middle of
 
     def _replay(self):                                                # research: replay
         """Wire the world's snapshots to the record (``replay.wire``): the reference world
@@ -795,8 +796,60 @@ class Living:
         if schedule is not None and schedule.growing and schedule.grow_when == "night":
             order = (("relive", 0.15), ("grow", 0.35)) + tuple(
                 (name, share * 0.5) for name, share in DEFAULT_PHASES)
+        # One night a night (docs/night.md): its ledger beside the checkpoint says whether
+        # tonight's ran before this start; the research record confirms it.
+        from brain.agency.night import NightLedger
+
         return Night(Window.parse(self.args.window), self._phases, after=self._woke, order=order,
-                     compress_to=float(getattr(self.args, "night_minutes", 0) or 0))  # life
+                     compress_to=float(getattr(self.args, "night_minutes", 0) or 0),  # life
+                     ledger=NightLedger.beside(self.args.checkpoint), confirm=self._record_says_slept)
+
+    def _record_says_slept(self, now) -> bool:
+        """Whether the research record has a real night's report from the night ``now`` is
+        in (its writer's own rows: ``lived_night``; an accelerated day's does not count)."""
+        lived = getattr(self.research, "lived_night", None) if self.research is not None else None
+        if not lived:
+            return False
+        from brain.agency.night import Window
+
+        return lived == Window.parse(self.args.window).opened_on(now)
+
+    def _interrupted_night(self) -> None:
+        """A night its last run began and never ended (it stopped in the middle: ``./hbp
+        update``, ``backup``, ``restore``, a crash): said once, as this life starts — in the log
+        and, with a research record, as that night's ``report`` (unless the record has one) —
+        and settled in the ledger, so that a start inside the same window rests rather than
+        sleeping it again (docs/night.md, "One night a night")."""
+        import datetime as dt
+
+        from brain.agency.night import NightLedger
+
+        ledger = getattr(self.night, "ledger", None)
+        entry = ledger.unfinished() if ledger is not None else None
+        if entry is None:
+            return
+        words = NightLedger.describe(entry)
+        print(f"[night] {words}. One night a night: it is not slept again; the next night takes up "
+              f"what it did not keep")
+        ledger.settle(entry, now=self.night.clock())
+        if self.research is None:
+            return
+        try:
+            began = dt.datetime.fromisoformat(str(entry.get("began")))
+        except ValueError:
+            began = None
+        if began is not None and self._record_says_slept(began):
+            return                                   # its report arrived before it stopped
+        phases = [str(p) for p in entry.get("phases") or []]
+        where = str(entry.get("phase") or (phases[-1] if phases else "the night"))
+        self._night_reported = True
+        self.research.night("report", summary=f"{words}: the life stopped in the middle of it, and it "
+                                              f"was not slept again (one night a night)",
+                            kept=False, saved=False, interrupted=True,
+                            began=str(entry.get("began") or "")[11:16] or None,
+                            began_at=str(entry.get("began") or "") or None, abandoned=where,
+                            cut_short=[where], phases=[{"phase": name, "summary": "begun; nothing of it saved"}
+                                                       for name in phases])
 
     def _phases(self) -> Dict[str, object]:
         """The night's phases on a trainer holding this brain's current weights."""
@@ -1052,8 +1105,8 @@ class Living:
             print(f"[night] {report.abandoned} was left behind still running when the night had "
                   f"to end: nothing of tonight is taken; the living brain stays as it was"
                   if not getattr(report, "lost", "") else
-                  f"[night] abandoned in {report.abandoned}: {report.lost}; nothing of tonight is "
-                  f"taken; the living brain stays as it was")
+                  f"[night] the night was abandoned in {report.abandoned} (its report says why): nothing "
+                  f"of tonight is taken; the living brain stays as it was")
             if self.mind is not None:
                 remember_night(self.mind.self_model, report)
             self.trainer = None

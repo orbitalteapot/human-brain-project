@@ -109,9 +109,32 @@ class ShardLost(PipelineError):
     """A core shard stopped answering in the middle of something (its process ended, its
     machine went down, the link broke). Whatever was in flight is half done on some
     stages and not on others, so the night that was using it is over: nothing of it is
-    saved (``brain/agency/night.py`` reads ``abandons_night``)."""
+    saved (``brain/agency/night.py`` reads ``abandons_night``).
+
+    ``shard``: its name (``shard1``); ``cause``: what broke, in the transport's own words
+    without where in its source (``Connection closed by peer [192.168.100.2]:41532``);
+    ``detail``: the error in full, for the log, once. ``during(phase)`` says it plainly."""
 
     abandons_night = True
+
+    def __init__(self, message: str, shard: str = "", cause: str = "", detail: str = ""):
+        super().__init__(message)
+        self.shard, self.cause, self.detail = shard, cause, detail or message
+
+    def during(self, phase: str) -> str:
+        """``shard1 was lost during relive: it stopped answering (Connection closed by peer ...)``."""
+        why = f"it stopped answering ({self.cause})" if self.cause else "it stopped answering"
+        return f"{self.shard or 'a core shard'} was lost during {phase}: {why}"
+
+
+def plain_cause(error: BaseException) -> str:
+    """What broke, in the transport's words: the first line of ``error`` without gloo's
+    ``[.../gloo/transport/tcp/pair.cc:534]`` (or NCCL's) prefix of where in its source."""
+    import re
+
+    text = str(error).strip()
+    first = text.splitlines()[0] if text else type(error).__name__
+    return re.sub(r"^(\[[^\]]*\]\s*)+", "", first).strip()[:160] or type(error).__name__
 
 
 # ------------------------------------------------------------------ partition
@@ -281,8 +304,11 @@ class Link:
         except (RuntimeError, OSError, ConnectionError) as error:
             self.pending = []
             who = self.who(rank) if rank is not None else "a core shard"
+            name = (self.names.get(rank) if self.rank == 0 else None) if rank is not None else None
             raise ShardLost(f"{who} stopped answering: {type(error).__name__}: "
-                            f"{str(error).splitlines()[0][:200] if str(error) else ''}") from error
+                            f"{str(error).splitlines()[0][:200] if str(error) else ''}",
+                            shard=name or who, cause=plain_cause(error),
+                            detail=f"{who} stopped answering: {type(error).__name__}: {error}") from error
 
     def send(self, tensor: torch.Tensor, dst: int, tag: int = 2) -> None:
         tensor = tensor.detach().contiguous().to(self.device)
