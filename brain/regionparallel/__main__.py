@@ -91,8 +91,8 @@ def check(argv) -> int:
 
 
 def status(argv) -> int:
-    """``status``: what the Spark's last night across machines decided, its cut and
-    its shards."""
+    """``status``: what the Spark's last night decided — across machines, its cut and its
+    shards; and what it trained when not the whole brain."""
     parser = argparse.ArgumentParser(prog="python -m brain.regionparallel status")
     parser.add_argument("--status", type=Path, default=None)
     parser.add_argument("--json", action="store_true")
@@ -108,6 +108,8 @@ def status(argv) -> int:
         print("core: no night across machines yet")
         return 0
     print(f"core, last night: {night.get('decision')} — {night.get('why')}")
+    if night.get("trained"):                     # part of the brain, or nothing (brain/growth/partial.py)
+        print(f"  {night['trained']}")
     for stage in night.get("stages") or []:
         print(f"  layers {stage['layers']} on {stage['where']}")
     for shard in night.get("shards") or []:

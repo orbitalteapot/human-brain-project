@@ -19,8 +19,16 @@ budget is measured from what came (``brain.growth.budget.CoreBudget``), and:
   Spark — and every phase of the night trains through the pipeline;
 * **on this Spark alone** when no shard came (or none can hold a layer) and the brain fits
   the Spark: as every night did before shards; growth only within the Spark's room;
-* **it waits** when neither: nothing trains tonight, every training phase says why
+* **part of it, on this Spark alone** when even the shards that came cannot hold it all but
+  some workspace layers can train on the Spark beside the rest of the brain: those train
+  tonight, the others are frozen, and the next nights train them in turn
+  (``brain/growth/partial.py``: the owner's "keep it whole, train less"); no growth tonight;
+* **it waits** when not even that: nothing trains tonight, every training phase says why
   (``waiting``), and the research record's ``core`` night row too.
+
+The decision is ``partial.plan_night``'s on the machines' budget, the same that decides a
+night without shards on one machine (``night_plan``), and every night says it in the core's
+status file (``./hbp status``).
 
 A shard that came but is not needed is let go. One that is lost in the middle of the night
 ends it (``pipeline.ShardLost``: ``brain/agency/night.py`` abandons the night, nothing of it
@@ -66,6 +74,33 @@ TRAINING_PHASES = ("relive", "consolidate", "practice", "connect", "tune", "impr
 def status_path() -> Path:
     """Where the Spark's side says what its core found (``./hbp status``, ``./hbp check``)."""
     return Path(os.environ.get("HBP_CORE_STATUS") or (Path.home() / ".cache" / "hbp" / "core.json"))
+
+
+def write_night_status(entry: Dict[str, object], path: Optional[Path] = None) -> None:
+    """Write what tonight decided (``entry``, with the time) as the status file's ``night``,
+    keeping what else it holds; atomically, and silently skipped when it cannot be written."""
+    path = Path(path or status_path())
+    try:
+        data = json.loads(path.read_text()) if path.exists() else {}
+    except (OSError, ValueError):
+        data = {}
+    data.update({"night": {**entry, "at": time.time()}})
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(data, indent=1, default=str))
+        os.replace(temporary, path)
+    except OSError:
+        pass
+
+
+def waiting(why: str, names: Optional[Sequence[str]] = None) -> Dict[str, Callable[[float], Dict[str, object]]]:
+    """Phases that say why they do not train tonight (``waits: <why>``), one for each of
+    ``names`` (the training phases by default)."""
+    def phase(minutes: float) -> Dict[str, object]:
+        return {"summary": f"waits: {why}", "kept": False}
+
+    return {name: phase for name in (TRAINING_PHASES if names is None else names)}
 
 
 @dataclass
@@ -127,9 +162,14 @@ class NightCore:
     """What a night's start found and decided."""
 
     settings: CoreSettings
-    decision: str                            # "pipeline" | "spark" | "wait"
+    decision: str                            # "pipeline" | "spark" | "partial" | "wait"
     why: str
     budget: object = None                    # the machines' budget at the start
+    #: How tonight trains (``brain/growth/partial.py``): across, whole, partial or rest.
+    plan: object = None
+    #: The checkpoint tonight's brain is loaded from: where the rotation of partial nights
+    #: stands (``partial.Rotation``).
+    checkpoint: Optional[Path] = None
     admitted: List[object] = field(default_factory=list)
     missing: List[str] = field(default_factory=list)
     bounds: Optional[List[int]] = None
@@ -145,16 +185,25 @@ class NightCore:
 
     @property
     def waits(self) -> bool:
-        """Whether tonight trains nothing (the brain fits neither the machines that came nor
-        the Spark alone)."""
+        """Whether tonight trains nothing (not even one workspace layer fits beside the rest
+        of the brain, on the machines that came or on the Spark alone)."""
         return self.decision == "wait"
+
+    @property
+    def partial(self) -> bool:
+        """Whether tonight trains only some workspace layers, on the Spark alone (the brain
+        fits neither the machines that came nor the Spark whole)."""
+        return self.decision == "partial"
 
     # -------------------------------------------------------------- the trainer
     def trainer(self, make: Callable[[object], object]):
         """The night's trainer: ``make(model)`` builds it from a brain this builds. Across
         machines the brain keeps only the Spark's stage before the trainer exists, and the
-        shards build theirs; ``trainer.load`` then gives each its part by name."""
+        shards build theirs; ``trainer.load`` then gives each its part by name. On a partial
+        night the layers that rest tonight are frozen before it loads
+        (``brain/growth/frozen.py``)."""
         from ..brain import Brain
+        from ..growth.frozen import freeze
         from .pipeline import cut_workspace
 
         model = Brain(self.cfg)
@@ -165,6 +214,8 @@ class NightCore:
             self.pipe.attach(made, self.bounds)
             self.pipe.shares = list(self.shares or [])
             made.core_missing = list(self.missing)
+        elif self.partial:
+            freeze(made, self.plan, self.checkpoint, log=self.log)
         return made
 
     def record(self) -> Dict[str, object]:
@@ -178,34 +229,21 @@ class NightCore:
         if self.bounds:
             out["stages"] = [{"where": names[i] if i < len(names) else f"rank {i}",
                               "layers": f"{a}-{b - 1}"} for i, (a, b) in enumerate(zip(self.bounds, self.bounds[1:]))]
+        if self.plan is not None:
+            # How tonight trains (whole, across, partial or rest) and its report line.
+            out["plan"] = self.plan.as_dict()
+            out["trained"] = self.plan.line()
         return out
 
     def write_status(self, path: Optional[Path] = None, **extra) -> None:
         """Write what tonight decided (``record``, with the time and ``extra``) into the
         core's status file, keeping what else it holds; atomically, and silently skipped
         when it cannot be written."""
-        path = Path(path or self.settings.status or status_path())
-        try:
-            data = json.loads(path.read_text()) if path.exists() else {}
-        except (OSError, ValueError):
-            data = {}
-        data.update({"night": {**self.record(), "at": time.time(), **extra}})
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            temporary = path.with_suffix(".tmp")
-            temporary.write_text(json.dumps(data, indent=1, default=str))
-            os.replace(temporary, path)
-        except OSError:
-            pass
+        write_night_status({**self.record(), **extra}, path or self.settings.status)
 
     def waiting(self, names: Sequence[str] = TRAINING_PHASES) -> Dict[str, Callable[[float], Dict[str, object]]]:
         """Phases that say why they do not train tonight."""
-        why = self.why
-
-        def phase(minutes: float) -> Dict[str, object]:
-            return {"summary": f"waits: {why}", "kept": False}
-
-        return {name: phase for name in names}
+        return waiting(self.why, names)
 
     # -------------------------------------------------------------- the morning
     def living_takes(self, model, checkpoint: Path, cfg, stores: Sequence = ()) -> List[str]:
@@ -248,12 +286,15 @@ def _shape(cfg) -> Dict[str, int]:
 
 def open_night(settings: CoreSettings, cfg, device, *, life_copy: bool = True, batch: int = 4,
                cap_gb: Optional[float] = None, log: Callable[[str], None] = print,
-               timeout: Optional[float] = None) -> NightCore:
-    """The night's start: admit what comes, measure, decide (the module's docstring)."""
+               timeout: Optional[float] = None, checkpoint: Optional[Path] = None) -> NightCore:
+    """The night's start: admit what comes, measure, decide (the module's docstring).
+    ``checkpoint``: the brain tonight loads, beside which the rotation of partial nights
+    stands (``brain/growth/partial.py``); without it a partial night starts at layer 0."""
     import torch
 
     from ..distributed.devices import Registry
-    from ..growth.budget import GB, StageRoom, core_budget, device_memory, measure_config
+    from ..growth.budget import StageRoom, core_budget, device_memory, measure_config
+    from ..growth.partial import ACROSS, PARTIAL, REST, NightPlan, Rotation, plan_night
     from . import corelink
     from .pipeline import CorePipeline
 
@@ -261,9 +302,11 @@ def open_night(settings: CoreSettings, cfg, device, *, life_copy: bool = True, b
 
     if dist.is_available() and dist.is_initialized():
         # The last night's core is still held: a phase it left behind still runs on it.
-        night = NightCore(settings=settings, decision="wait", cfg=cfg, log=log,
-                          why="the last night's core is still held by a phase it left behind: "
-                              "nothing trains tonight (it ends with the life's next start)")
+        why = ("the last night's core is still held by a phase it left behind: nothing trains "
+               "tonight (it ends with the life's next start)")
+        night = NightCore(settings=settings, decision="wait", cfg=cfg, log=log, why=why,
+                          plan=NightPlan(REST, (), int(cfg.transformer_layers), why),
+                          checkpoint=checkpoint)
         log(f"[core] {night.why}")
         night.write_status()
         return night
@@ -280,7 +323,7 @@ def open_night(settings: CoreSettings, cfg, device, *, life_copy: bool = True, b
                              allow_loopback=settings.allow_loopback, log=log).open()
     log(f"[core] tonight's core shards: {', '.join(settings.shards)}; waiting up to "
         f"{settings.wait:.0f} s on {door.host}:{door.port}")
-    night = NightCore(settings=settings, decision="wait", why="", cfg=cfg, log=log)
+    night = NightCore(settings=settings, decision="wait", why="", cfg=cfg, log=log, checkpoint=checkpoint)
     try:
         admitted = door.admit(settings.wait, partial=True)
         night.missing = door.missing()
@@ -292,11 +335,14 @@ def open_night(settings: CoreSettings, cfg, device, *, life_copy: bool = True, b
         budget = core_budget(alone, rooms, layers, hidden, dim, cfg=cfg, memory=device_memory(device),
                              cap_gb=cap_gb)
         night.budget = budget
-        able, why = budget.fits(layers, hidden)
-        used = budget.stages_used() if able else []
-        alone_fits = alone.state <= alone.for_state and (cap_gb is None or alone.state <= cap_gb * GB)
         absent = f"{', '.join(night.missing)} did not come" if night.missing else ""
-        if able and used:
+        start = Rotation.beside(checkpoint).start(layers) if checkpoint is not None else 0
+        # Across the machines when the brain fits them; otherwise on this Spark alone: whole
+        # when it holds the brain, part of it when it holds some layers, or nothing tonight.
+        night.plan = plan = plan_night(budget, start=start, absent=absent)
+        night.why = plan.reason
+        if plan.mode == ACROSS:
+            used = budget.stages_used()
             names = [s.name for s in used]
             night.decision = "pipeline"
             night.bounds = budget.bounds()
@@ -310,21 +356,9 @@ def open_night(settings: CoreSettings, cfg, device, *, life_copy: bool = True, b
             night.pipe = CorePipeline(micro_batches=settings.micro_batches, log=log,
                                       names={rank: name for rank, name in enumerate(names, start=1)})
             night.pipe.spool = settings.spool_folder()
-            night.why = (f"across this Spark and {', '.join(names)}: {budget.describe_cut()}"
-                         + (f" ({absent})" if absent else ""))
-        elif alone_fits:
-            night.decision = "spark"
-            reason = absent or ("no core shard came" if not admitted else
-                                "no core shard that came can hold a layer")
-            night.why = f"{reason}: tonight it trains on this Spark alone, which holds it"
         else:
-            night.decision = "wait"
-            reason = absent or ("no core shard came" if not admitted else why)
-            holds = alone.for_state if cap_gb is None else min(alone.for_state, cap_gb * GB)
-            night.why = (f"its training state needs {alone.state / GB:.2f} GB and this Spark holds "
-                         f"{holds / GB:.2f} GB" + (" (your limit)" if cap_gb is not None and
-                                                   cap_gb * GB < alone.for_state else "")
-                         + f"; {reason}: nothing trains tonight")
+            # The shards that came are let go (the door closes): the Spark trains alone.
+            night.decision = {PARTIAL: "partial", REST: "wait"}.get(plan.mode, "spark")
     finally:
         door.close()
     log(f"[core] {night.why}")
@@ -332,24 +366,65 @@ def open_night(settings: CoreSettings, cfg, device, *, life_copy: bool = True, b
     return night
 
 
-def make_trainer(core: Optional[NightCore], cfg, make: Callable[[object], object]):
-    """The night's trainer, across machines or not (``NightCore.trainer``)."""
+def make_trainer(core: Optional[NightCore], cfg, make: Callable[[object], object], *, plan=None,
+                 checkpoint: Optional[Path] = None, log: Callable[[str], None] = print):
+    """The night's trainer, across machines or not (``NightCore.trainer``). Without core
+    shards, ``plan`` (``night_plan``) says whether some workspace layers are frozen tonight
+    (``brain/growth/frozen.py``: before the trainer loads ``checkpoint``)."""
     if core is not None:
         return core.trainer(make)
     from ..brain import Brain
+    from ..growth.frozen import freeze
 
-    return make(Brain(cfg))
+    made = make(Brain(cfg))
+    freeze(made, plan, checkpoint, log=log)
+    return made
 
 
 def night_for(args, cfg, device, *, life_copy: bool = True, batch: int = 4,
-              log: Callable[[str], None] = print) -> Optional[NightCore]:
+              log: Callable[[str], None] = print, checkpoint: Optional[Path] = None) -> Optional[NightCore]:
     """The night's core from a command line's ``--core-*`` options (None without
-    ``--core-shard``): ``night.py``, ``live_in_world.py`` and ``run_life.py`` share it."""
+    ``--core-shard``): ``night.py``, ``live_in_world.py`` and ``run_life.py`` share it.
+    ``checkpoint``: where the rotation of partial nights stands (``open_night``)."""
     settings = settings_from(args)
     if settings is None:
         return None
     return open_night(settings, cfg, device, life_copy=life_copy, batch=batch,
-                      cap_gb=getattr(args, "memory_budget_gb", None), log=log)
+                      cap_gb=getattr(args, "memory_budget_gb", None), log=log, checkpoint=checkpoint)
+
+
+def night_plan(core: Optional[NightCore], args, cfg, device, *, life_copy: bool = True, batch: int = 4,
+               checkpoint: Optional[Path] = None, log: Callable[[str], None] = print,
+               status: Optional[Path] = None):
+    """How tonight trains (``brain/growth/partial.py``'s ``NightPlan``): the core's decision
+    when the owner named core shards (``night_for``), otherwise this machine's alone, from the
+    budget counted from ``cfg`` (``frozen.plan_tonight``) with the owner's limit
+    (``--memory-budget-gb``). A night without shards that does not train the whole brain says
+    so in the core's status file for ``./hbp status`` (a whole one too, once that file says
+    anything). A budget that cannot be counted is said and the night trains the whole brain,
+    as every night did before plans."""
+    from ..growth.frozen import plan_tonight
+    from ..growth.partial import WHOLE, NightPlan
+
+    if core is not None:
+        return core.plan or NightPlan(WHOLE, tuple(range(int(cfg.transformer_layers))),
+                                      int(cfg.transformer_layers), core.why)
+    try:
+        plan = plan_tonight(cfg, device, checkpoint, life_copy=life_copy, batch=batch,
+                            cap_gb=getattr(args, "memory_budget_gb", None))
+    except Exception as error:  # noqa: BLE001 — not knowing the budget never costs the night
+        layers = int(cfg.transformer_layers)
+        why = (f"its budget could not be counted ({type(error).__name__}: {error}): it trains the "
+               f"whole brain, as every night did before plans")
+        log(f"[night] {why}")
+        return NightPlan(WHOLE, tuple(range(layers)), layers, why)
+    path = Path(status or status_path())
+    if plan.mode != WHOLE or path.exists():
+        write_night_status({"decision": plan.mode, "why": plan.reason, "plan": plan.as_dict(),
+                            "trained": plan.line(), "missing": [], "shards": [], "bounds": None}, path)
+    if plan.mode != WHOLE:
+        log(f"[night] {plan.reason}")
+    return plan
 
 
 # ------------------------------------------------------------------ ./hbp check, ./hbp status
