@@ -232,9 +232,15 @@ class ForkLife:
                  device: str = "cpu", library: Optional[Path] = None, admin_token: str = "",
                  record: Optional[ResearchRecord] = None, on_row: Optional[Callable[..., None]] = None,
                  owner: str = "Owner", log: Callable[[str], None] = print,
-                 being_token_file: Optional[Path] = None, house: Optional[Dict[str, Any]] = None):
+                 being_token_file: Optional[Path] = None, house: Optional[Dict[str, Any]] = None,
+                 day_learning: str = "frozen"):
         """``house``: the house of the fork's own world (``{"home", "vary", "vary_seed",
         "vary_level"}``); by default the one the life lives in (``fork_house``).
+
+        ``day_learning``: ``frozen`` (a fork has no night: what the life learned today is in its
+        weights, and nothing new is learned, so a run is the same each time) or ``on`` (its
+        protocol asked to learn by day: ``day_learning = true``; bounded as the life's, never
+        folded in, since a fork has no night).
 
         ``being_token_file``: the served world's being token, which the forked life
         joins with, as the life does (the admin token stays with the runner, ``admin``);
@@ -261,6 +267,7 @@ class ForkLife:
         args.fast, args.seed, args.device = True, int(seed), device
         args.voice, args.consult, args.port, args.no_mind = "", [], 0, False
         args.self_change, args.self_approve_tools = "off", "off"
+        args.fork_day_learning = "on" if day_learning == "on" else "frozen"    # brain/day_learning.py
         # What it sees: spilled in its own run and kept nowhere (a fork has no night: its frames go
         # as they leave its sample), never in the life's spill or its archive of what it saw.
         args.day_frames = {"spill": run.root / "day-frames", "archive": None}
@@ -771,7 +778,8 @@ class ForkTarget:
             self.life = ForkLife(self.run, seed=protocol.seed, start=protocol.start, world=world,
                                  device=self.device, library=self.library, admin_token=self.admin_token,
                                  record=self.record, on_row=self._row, owner=self.owner, log=self.log,
-                                 being_token_file=self.godot.being_token_file if self.godot else None)
+                                 being_token_file=self.godot.being_token_file if self.godot else None,
+                                 day_learning="on" if protocol.day_learning is True else "frozen")
         except BaseException:
             self.close()
             raise
@@ -810,7 +818,8 @@ class ForkTarget:
                                 notes=str(step.get("notes", "")), live=False,
                                 meta={"experiment": self.experiment.id, "run": self.run.number,
                                       "fork": True, "seed": protocol.seed, "digest": protocol.digest,
-                                      "checkpoint_fingerprint": self.experiment.source_fingerprint})
+                                      "checkpoint_fingerprint": self.experiment.source_fingerprint,
+                                      "day_learning": protocol.day_learning is True})
         return self.sid
 
     def end(self, sid: str, reason: str) -> None:
@@ -1158,9 +1167,12 @@ class LiveTarget:
     def begin(self, protocol, step) -> str:
         """Open the protocol's session in the life's record through its research API; its
         id."""
+        # A protocol that froze day learning says so in its session's meta: the life holds its day
+        # learning still while the session is open (live_in_world.py, brain/day_learning.py).
+        frozen = {"day_learning": False} if protocol.day_learning is False else None
         self.sid = self.client.begin(str(step.get("title")), protocol=protocol.ident,
                                      participants=protocol.participants, learn=protocol.learn,
-                                     notes=str(step.get("notes", "")), live=True)
+                                     notes=str(step.get("notes", "")), live=True, meta=frozen)
         return self.sid
 
     def end(self, sid: str, reason: str) -> None:
