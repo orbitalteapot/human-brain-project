@@ -1656,7 +1656,8 @@ def test_the_life_reaches_the_gateway_pc_through_the_relay_and_the_door_alone():
     upstreams = set(re.findall(r"proxy_pass (?:http://)?([^;]+);", conf))
     assert upstreams == {f"{life_ip}:8080", f"{page_ip}:8090", f"{life_ip}:47475", f"{life_ip}:47476",
                          "worldpc:8800", "nas.lan:2222", "gpupc:47480",  # the world PC, the anchors, the gateway PC
-                         "gpupc:47481"}                                  # and its code writer (docs/self-change.md)
+                         "gpupc:47481",                                  # and its code writer (docs/self-change.md)
+                         "127.0.0.1:47470"}                              # the owner's console, on the host's loopback
     assert f"listen {relay_gw}:47481; allow {nets['relay']}; deny all;" in conf
     assert hbp.gateway_target(_cfg("spark", spark={"gateway": "gpupc:5000"})) == "gpupc:5000"
     assert hbp.gateway_target(_cfg("spark", spark={"gateway": "fd00::5"})) == "[fd00::5]:47480"

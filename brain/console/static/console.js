@@ -598,7 +598,7 @@ function addMachine() {
                h("label", { text: "Its card's plan (optional)" }), cardPlan,
                h("label", { text: "What it may run (optional: it suggests and asks when it joins)" }), h("div", { class: "row" }, ...boxes),
                h("h3", { text: "On the new machine, once" }),
-               h("pre", { text: bootstrap("CODE") }),
+               h("pre", { text: bootstrap() }),
                h("div", { class: "actions" }, h("button", { onclick: close, text: "Cancel" }),
                  h("button", { class: "primary", text: "Pair it", onclick: () => {
                    const chosen = boxes.map((b) => b.firstChild).filter((c) => c.checked).map((c) => c.value);
@@ -608,13 +608,9 @@ function addMachine() {
                  } })));
   });
 }
-function bootstrap(code) {
-  const repo = (state.info && state.info.repository) || "<this repository>";
-  return ["# Docker with Compose v2, and on a machine with an NVIDIA card its driver and the toolkit:",
-          "curl -fsSL https://get.docker.com | sh && sudo usermod -aG docker $USER   # then log in again",
-          "sudo apt install -y nvidia-driver-580 nvidia-container-toolkit && sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker",
-          `git clone ${repo} ~/human-brain-project && cd ~/human-brain-project`,
-          `./hbp add --join ${code}`].join("\n");
+function bootstrap() {
+  // What a new machine runs once, as the manager says it (its repository's address included).
+  return ((state.info && state.info.bootstrap) || []).join("\n");
 }
 
 // ---------------------------------------------------------------- Scale

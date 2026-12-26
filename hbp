@@ -14,7 +14,8 @@ default, ./hbp setup gpu gateway --card 32gb --join CODE), anchors (the anchors'
 another machine), all (one GPU machine for spark, world, gpu and gateway).
 
 The rest: down, status, logs, check, offline, enrol, body, participants, visitors, visit, pair, add,
-grow, fit, resume, as-life, owner, record, update, backup, restore, trip, build, config, compose. `./hbp
+grow, fit, place, console, resume, as-life, owner, record, update, backup, restore, trip, build, config,
+compose. `./hbp
 COMMAND --help`. `./hbp trip out --host USER@HOST` sends the whole life to a rented machine for a
 training stretch, through the gateway PC (the Spark never goes out itself), and `./hbp trip home`
 brings it back (docs/trips.md). `./hbp offline` says how to cut this machine off the internet once `./hbp
@@ -703,6 +704,7 @@ http {{
   map $http_upgrade $connection_upgrade {{ default upgrade; '' close; }}
 {page(8080, f"{life_ip}:8080", "The life's page and its research API (brain/interface/server.py).")}
 {page(8090, f"{page_ip}:8090", "The research page (brain/research/page.py).")}
+{console_module("commands").door_rule(cfg.get('bind') or '0.0.0.0', rules) if cfg.get("console", True) else ""}
 
   # The container's own health check.
   server {{
@@ -938,6 +940,9 @@ def compose_files(cfg: dict) -> List[Path]:
             files.append(DEPLOY / "compose.core-shard-gpu.yaml")
     if lives_in_robot(cfg):
         files.append(DEPLOY / "compose.robot.yaml")
+    cards = console_module("commands").overlay(hbp_home())      # the placement plan's cards (./hbp place)
+    if cards is not None:
+        files.append(cards)
     return files
 
 
@@ -2318,6 +2323,7 @@ def cmd_up(args) -> int:
                 *(["--wait"] if args.wait else [])])
     say_after_up(cfg, home)
     say_visit(cfg, home)
+    console_module("commands").console_up(sys.modules[__name__], cfg, home, docker)    # the owner's console
     print("Starting takes a minute or two: then ./hbp status names anything that keeps failing, and why.")
     return 0
 
@@ -2367,6 +2373,9 @@ def cmd_status(args) -> int:
     writer's use tonight, a note when the images are behind the checkout; then each service that keeps
     failing, with its last words. Returns 1 when any is not well."""
     cfg, home, docker = prepared(args)
+    if getattr(args, "json", False):                     # for the console (brain/console/commands.py)
+        print(json.dumps(console_module("commands").status_json(sys.modules[__name__], cfg, home, docker), default=str))
+        return 0
     if away(home):                                       # away on a training trip: stopped here
         print(f"The life is away on a training trip to {away(home).get('host')}: ./hbp trip status\n")
     docker.run([*compose(cfg, home, role_profiles(cfg)), "ps", "-a"])
@@ -6460,6 +6469,26 @@ def cmd_build(args) -> int:
 
 
 # ------------------------------------------------------------------ the command line
+# ------------------------------------------------------------------ the owner's console
+def console_module(name: str):
+    """brain/console/NAME.py (the console's commands, its placement plan): standard library only."""
+    if str(REPO) not in sys.path:
+        sys.path.insert(0, str(REPO))
+    import importlib
+
+    return importlib.import_module(f"brain.console.{name}")
+
+
+def cmd_place(args) -> int:
+    """./hbp place: the placement plan, shown or changed (brain/console/commands.py, place)."""
+    return console_module("commands").place(sys.modules[__name__], args)
+
+
+def cmd_console(args) -> int:
+    """./hbp console serve | install | token | url (brain/console/commands.py, console)."""
+    return console_module("commands").console(sys.modules[__name__], args)
+
+
 def parser() -> argparse.ArgumentParser:
     """./hbp's command line: every command, its options and their help."""
     top = argparse.ArgumentParser(prog="./hbp", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -6592,7 +6621,27 @@ def parser() -> argparse.ArgumentParser:
     u.add_argument("--ca-file", default=None)
     u.set_defaults(func=cmd_up)
     common(sub.add_parser("down", help="stop them (the volumes are kept)")).set_defaults(func=cmd_down)
-    common(sub.add_parser("status", help="what runs, and its health")).set_defaults(func=cmd_status)
+    st = common(sub.add_parser("status", help="what runs, and its health"))
+    st.add_argument("--json", action="store_true", help="every machine, the placement, the backups and the disk, as "
+                                                        "JSON (the console reads it)")
+    st.set_defaults(func=cmd_status)
+    pl = common(sub.add_parser("place", help="where each part runs (the placement plan): shown, or one part moved to "
+                                             "a machine and card"))
+    pl.add_argument("role", nargs="?", default="", choices=["", "life", "teacher", "senses", "world", "asr", "people",
+                                                             "gateway"], help="the part")
+    pl.add_argument("target", nargs="?", default="", help="MACHINE, MACHINE:CARD (its index) or MACHINE:cpu")
+    pl.add_argument("--mode", choices=["resident", "offload", "cpu"], default="",
+                    help="life: how the brain is held (resident on the card, offload, or the CPU alone)")
+    pl.add_argument("--auto", action="store_true", help="every part where ./hbp fit places it")
+    pl.add_argument("--yes", action="store_true", help="save and apply without asking")
+    pl.add_argument("--no-apply", action="store_true", help="save it; apply it later (./hbp up)")
+    pl.add_argument("--json", action="store_true", help="show the plan as JSON")
+    pl.add_argument("--by", default="", help=argparse.SUPPRESS)
+    pl.set_defaults(func=cmd_place)
+    cs = common(sub.add_parser("console", help="the owner's console in the browser: its manager (serve, install), its "
+                                               "token, where it is (url)"))
+    cs.add_argument("action", choices=["serve", "install", "token", "url"], nargs="?", default="url")
+    cs.set_defaults(func=cmd_console)
     lg = common(sub.add_parser("logs", help="their logs (capped in size)"))
     lg.add_argument("services", nargs="*")
     lg.add_argument("-f", "--follow", action="store_true")

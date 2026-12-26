@@ -301,6 +301,19 @@ class Backend:
             return False
 
 
+def bootstrap(repository: str) -> List[str]:
+    """What a new machine runs once before it joins (docs/setup.md, "What every machine needs"): Docker
+    with Compose v2, on a machine with an NVIDIA card its driver and the container toolkit, this
+    repository, then ``./hbp add --join`` with the code the console shows."""
+    return ["# Docker with Compose v2 (docs/setup.md), and your account in its group; then log in again:",
+            "sudo apt install -y docker.io docker-compose-v2 git python3 && sudo usermod -aG docker $USER",
+            "# With an NVIDIA card: its driver (580 for a GTX 10xx) and the NVIDIA Container Toolkit:",
+            "sudo apt install -y nvidia-driver-580 nvidia-container-toolkit && sudo nvidia-ctk runtime configure "
+            "--runtime=docker && sudo systemctl restart docker",
+            f"git clone {repository or '<this repository>'} ~/human-brain-project && cd ~/human-brain-project",
+            "./hbp add --join CODE        # the code the console shows once, after Pair it"]
+
+
 # ------------------------------------------------------------------ the manager
 class Manager:
     """The API (the module docstring) over a ``Backend``: reads, proposals, confirmations, jobs."""
@@ -330,7 +343,7 @@ class Manager:
         status = self.backend.status()
         return {"machine": (status.get("this") or {}).get("name"), "roles": (status.get("this") or {}).get("roles"),
                 "life_port": self.life_port, "research_port": self.research_port, "demo": self.backend.demo,
-                "actions": A.describe(), "unable": self.unable(), "repository": self.backend.repository(),
+                "actions": A.describe(), "unable": self.unable(), "bootstrap": bootstrap(self.backend.repository()),
                 "budget": V.BUDGET, "tick": V.TICK}
 
     def machines(self) -> Dict[str, object]:
@@ -434,7 +447,7 @@ class Manager:
             job.recorded.append("asked: in the record" if not why else f"asked: NOT in the record ({why})")
         else:
             job.recorded.append("asked: not in the record (the life and its record are away on a trip)")
-        self.log.write("recorded", id=job.id, step="asked", result=job.recorded[-1])
+        self.log.write("recorded", id=job.id, of="asked", result=job.recorded[-1])
         try:
             job.code = self.backend.run(proposal.words, job.lines.append)
         except Exception as error:  # noqa: BLE001 — the page and the log must hear of it, whatever it was
@@ -450,7 +463,7 @@ class Manager:
             job.recorded.append("done: in the record" if not why else f"done: NOT in the record ({why})")
         else:
             job.recorded.append("done: not in the record (the life and its record are away on a trip)")
-        self.log.write("recorded", id=job.id, step="done", result=job.recorded[-1])
+        self.log.write("recorded", id=job.id, of="done", result=job.recorded[-1])
 
     def job_status(self, query: Dict[str, List[str]]) -> Dict[str, object]:
         """A job by ``id`` (default: the newest), or ``{}``."""
