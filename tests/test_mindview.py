@@ -147,3 +147,83 @@ def test_the_page_draws_the_body_with_its_status_conventions():
     assert "drawDevices" not in page                       # the bare list is replaced
     assert 'icon: "●", color: "--good", label: "available"' in page
     assert 'icon: "○", color: "--text-secondary", label: "not connected"' in page
+
+
+# ------------------------------------------------------------------ what a region's reading means
+def test_a_region_reads_by_how_much_it_changed_against_its_usual_change():
+    """Normalised to each region's own recent peak, nearly every region read close to 100%
+    all the time. Read instead as its change since the last moment against its usual change
+    (a running mean and variance, the z-score squashed to 0..1): a region that holds steady
+    reads low, one that suddenly changes reads high, and regions differ."""
+    import math
+
+    import torch
+    from torch import nn
+
+    from brain.instrumentation import BrainProbe, squash
+    from brain.interface.mindview import RegionProbe
+
+    class Toy(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.thalamus = nn.Linear(8, 8)        # steady: the same input every moment
+            self.hippocampus = nn.Linear(8, 8)     # small changes, then a sudden large one
+            self.cerebellum = nn.Linear(8, 8)      # busy: a new input every moment, as usual
+
+    torch.manual_seed(0)
+    toy = Toy()
+    probe = RegionProbe(toy, regions={"thalamus": {}, "hippocampus": {}, "cerebellum": {}})
+    brain_probe = BrainProbe(toy)
+    still = torch.ones(1, 8)
+
+    def moment(t, jolt=0.0):
+        toy.thalamus(still)
+        toy.hippocampus(still * (1 + 0.02 * math.sin(t)) + jolt)
+        toy.cerebellum(torch.randn(1, 8))
+
+    for t in range(60):
+        moment(t)
+        if t % 7 == 0:
+            probe.snapshot()                       # the page asks now and then, not every moment
+    read = probe.snapshot()
+    assert read["thalamus"] == pytest.approx(squash(0.0)) and read["thalamus"] < 0.15     # steady: low
+    assert read["hippocampus"] < 0.6 and read["cerebellum"] < 0.9
+    moment(60, jolt=4.0)                           # something happens to one region
+    read = probe.snapshot()
+    assert read["hippocampus"] > 0.95 and read["thalamus"] < 0.15
+    assert len({round(value, 3) for value in read.values()}) == 3                     # they differ
+    seen = brain_probe.snapshot()                  # the dashboard's probe reads the same way
+    assert seen["hippocampus"] > 0.95 and seen["thalamus"] < 0.15 and seen["visual_cortex"] == 0.0
+    assert brain_probe.cause()["dominant"] == "thalamus"        # the only sense of the toy's that ran
+    # A region that never ran is not on the map's reading at all (absent, not idle).
+    assert set(probe.snapshot()) == {"thalamus", "hippocampus", "cerebellum"}
+    probe.remove()
+    brain_probe.remove()
+
+
+def test_the_regions_are_read_from_the_map_so_a_new_one_appears_by_itself(mind):
+    """The probe reads the regions the map has (``regions_of``): a region another change adds
+    there is measured with no change to the probe."""
+    from torch import nn
+
+    from brain.interface import mindview
+
+    brain = mind.session.model
+    brain.insula = nn.Linear(4, 4)                  # a region the map is given later
+    try:
+        regions = {**mindview.regions_of(brain), "insula": {"label": "Insula", "x": 0.5, "y": 0.5, "group": "self"}}
+        probe = mindview.RegionProbe(brain, regions=regions)
+        import torch
+
+        brain.insula(torch.ones(1, 4))
+        brain.insula(torch.ones(1, 4) * 2)
+        assert "insula" in probe.snapshot()
+        probe.remove()
+    finally:
+        del brain.insula
+
+
+def test_the_page_says_what_its_regions_reading_is():
+    page = STATIC.read_text()
+    assert "against its own recent peak" not in page and "recent peak" not in page
+    assert "changed this moment, against how much it usually changes" in page

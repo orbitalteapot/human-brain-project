@@ -14,6 +14,9 @@ extends CharacterBody3D
 
 const C = preload("res://scripts/consts.gd")
 const Being = preload("res://scripts/being.gd")
+# How far along a lying figure its middle is, as a share of its height (its feet at 0, the top
+# of its head at about 0.95): what is put over where it lies.
+const LYING_MIDDLE := 0.47
 
 var agent_id = ""
 var display_name = ""
@@ -444,8 +447,13 @@ func _animate(delta: float) -> void:
 				"spine": Vector3(-0.08, 0, 0), "shoulder_l": Vector3(0.5, 0, -0.1), "shoulder_r": Vector3(0.5, 0, 0.1),
 				"elbow_l": Vector3(0.6, 0, 0), "elbow_r": Vector3(0.6, 0, 0)}
 		"lying", "fallen":
+			# Laid along its heading, head first: its feet at the figure's origin and the top
+			# of its head about 0.95 h along. Its middle (0.47 h along) is put over where it
+			# lies, the bed's lying spot or where it fell, so the whole figure is on the bed
+			# and not half a body past its head end (through the wall a bed stands against).
 			visual_basis = Basis(Vector3.UP, PI) * Basis(Vector3.RIGHT, PI / 2.0)
-			visual_pos = Vector3(0, 0.1 * h * 0.6, -h * 0.5) if posture == "lying" else Vector3(0, 0.08, -h * 0.5)
+			visual_pos = Vector3(0, 0.1 * h * 0.6, LYING_MIDDLE * h) if posture == "lying" \
+				else Vector3(0, 0.08, LYING_MIDDLE * h)
 			pose = {"shoulder_l": Vector3(0, 0, -0.15), "shoulder_r": Vector3(0, 0, 0.15),
 				"hip_l": Vector3(0.05, 0, -0.03), "hip_r": Vector3(0.05, 0, 0.03),
 				"knee_l": Vector3(-0.1, 0, 0), "knee_r": Vector3(-0.1, 0, 0)}

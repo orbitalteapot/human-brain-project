@@ -459,20 +459,24 @@ class DnsResolver:
     def _ask(self, name: str, qtype: int, deadline: float) -> Tuple[int, List[Tuple[str, int, str]]]:
         """Ask each server in turn for ``name``'s records of ``qtype`` (a fresh random id each
         time), over UDP and again over TCP when the answer was cut, until one answers or
-        ``deadline`` passes. Returns ``(rcode, records)`` for an answer or "no such name";
+        ``deadline`` passes; each server waits its share of the time left. Returns ``(rcode, records)`` for an answer or "no such name";
         raises the last failure when no server gave either."""
         wire = _dns_name(name)
         last: Exception = socket.gaierror(f"{name}: no DNS server answered")
-        for family, where in self.servers:
-            if time.monotonic() >= deadline:
+        for turn, (family, where) in enumerate(self.servers):
+            now = time.monotonic()
+            if now >= deadline:
                 break
+            # Each server waits its share of the time left, not all of it: a server that is up but
+            # silent would otherwise use the whole look-up, and the next would never be asked.
+            share = now + (deadline - now) / (len(self.servers) - turn)
             ident = secrets.randbits(16)
             # Flags 0x0100: a standard query, recursion desired; one question, no other records.
             query = _DNS_HEADER.pack(ident, 0x0100, 1, 0, 0, 0) + wire + struct.pack(">HH", qtype, 1)
             try:
-                rcode, truncated, records = self._udp(family, where, query, ident, wire, qtype, deadline)
+                rcode, truncated, records = self._udp(family, where, query, ident, wire, qtype, share)
                 if truncated:
-                    rcode, _, records = self._tcp(family, where, query, ident, wire, qtype, deadline)
+                    rcode, _, records = self._tcp(family, where, query, ident, wire, qtype, share)
             except (OSError, ValueError) as error:
                 last = error if isinstance(error, OSError) else socket.gaierror(f"{name}: {error}")
                 continue

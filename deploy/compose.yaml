@@ -9,7 +9,7 @@
 # code-writer (beside the gateway: the writer of its code changes, with the owner's API key),
 # code-relay (on the Spark: the night's narrow way to the code writer), advisor (beside the life
 # where the placement plan puts it: the being's advisor, llama.cpp's server: docs/advisor.md), world
-# (the Godot world server; people, library), gpu (features, teacher, asr), anchors (the
+# (the Godot world server and the household's voices; people, library), gpu (features, teacher, asr), anchors (the
 # anchors' log on another machine), tools (the owner's commands, run one at a time) and the
 # provision-* services ./hbp runs before `up` (folders, owners, modes, tokens, keys).
 # deploy/compose.gateway.yaml opens the gateway PC's one port to the Spark;
@@ -94,6 +94,9 @@ services:
       # Its code changes go to the self-change gate's own process (brain/guard/gatekeeper.py),
       # which alone may write its code; this process only asks it, and reads back the verdict.
       HBP_SELFCHANGE_SOCKET: /run/hbp-selfchange/selfchange.sock
+      # The household's voices for its infancy's reference house (world/voices.py): the voices
+      # service, where it is beside it on one machine; empty elsewhere (the household's words alone).
+      HBP_VOICES_URL: ${HBP_VOICES_URL:-}
       # No Python of its own beside the image's: a .pth or usercustomize.py in a user site would run
       # at every start, a change kept without the gate.
       PYTHONNOUSERSITE: "1"
@@ -557,6 +560,35 @@ services:
       interval: 30s
       timeout: 10s
       start_period: 5m
+
+  voices:
+    # The household's voices (world/voices.py, docs/voices.md): Piper on the CPU, its runtime and
+    # voices from the models volume (./hbp fetch made them, every file checked), read-only, as its
+    # own account. On the world's network alone (on one machine the life's too, as the world is:
+    # compose.all.yaml), where it answers the world, which never waits for it. A quarter of the
+    # CPU weight and two cores a line: the brain's moments keep their share. Until ./hbp fetch has
+    # made its voices it waits rather than failing (deploy/container/entry.sh).
+    <<: *service
+    profiles: [world]
+    user: "10015:10015"
+    command: ["voices"]
+    cpu_shares: 256
+    tmpfs: ["/tmp:size=64m"]
+    environment:
+      TZ: Europe/Oslo
+      HOME: /tmp
+      HBP_VOICES_THREADS: ${HBP_VOICES_THREADS:-2}
+    volumes:
+      - models:/srv/hbp/models:ro
+    networks:
+      world:
+        aliases: [voices]
+    stop_grace_period: 10s
+    healthcheck:
+      test: ["CMD", "python", "/opt/hbp/code/deploy/container/health.py", "tcp", "127.0.0.1:8320"]
+      interval: 60s
+      timeout: 10s
+      start_period: 2m
 
   people:
     <<: *service

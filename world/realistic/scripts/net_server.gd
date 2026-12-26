@@ -26,6 +26,7 @@
 #             millimetres (0 = no reading); join with "sensors": name or section -> its body's
 #             sensors (scripts/sensors.gd: camera model, depth, acoustics, touch, battery)
 #   being     join with "audio": true -> {"type": "audio", speaker, rate, loudness, bearing} + binary PCM16
+#             (the owner's voice; with --voices the people's too: scripts/voices.gd)
 #             join with "unnamed": true: a being with no name yet (its name is a handle no one calls it by)
 #             -> {"type": "rename", "name": "Nova"} <- {"type": "renamed", "name": "Nova"}: it was given a name
 #   admin     {"type": "scenario"|"scenario_result"|"ask"|"advance"|"snapshot"|"set_time"|"log"|
@@ -1045,6 +1046,7 @@ func _admin(s, t: String, m: Dictionary) -> void:
 			reply["engine"] = Engine.get_version_info().get("string", "")
 			reply["household_modes"] = People.household_status(world)
 			reply["asr"] = asr_state
+			reply["voices"] = world.voices.status() if world.voices != null else {"state": "off"}
 			reply["house"] = House.info(world)      # which house, and today's variation (docs/houses.md)
 		"house":
 			reply["house"] = House.info(world)

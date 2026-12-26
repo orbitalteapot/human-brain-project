@@ -131,8 +131,8 @@
   <div class="grid" id="main">
     <section class="card c8" aria-labelledby="h-brain">
       <h2 id="h-brain">The brain</h2>
-      <p class="sub" id="brain-sub">How strongly each region is active, against its own recent peak.</p>
-      <svg id="brain" viewBox="0 0 1000 520" role="img" aria-label="Brain regions and their activity"></svg>
+      <p class="sub" id="brain-sub">How much each region's output changed this moment, against how much it usually changes.</p>
+      <svg id="brain" viewBox="0 0 1000 520" role="img" aria-label="Brain regions and how much each changed this moment"></svg>
     </section>
 
     <section class="card c4" aria-labelledby="h-self">
@@ -356,8 +356,8 @@ function hoverable(node, value, label) {
 // ---------------------------------------------------------------- the brain
 function drawBrain(snap) {
   const svg = $("brain"); clear(svg);
-  $("brain-sub").textContent = "How strongly each region is active, against its own recent peak. "
-    + (isDark() ? "Brighter is more active." : "Darker is more active.");
+  $("brain-sub").textContent = "How much each region's output changed this moment, against how much it usually changes: "
+    + "steady is low, a sudden change is high. " + (isDark() ? "Brighter changed more." : "Darker changed more.");
   const W = 1000, H = 520, pad = 50;
   const pos = (r) => [pad + r.x * (W - 2 * pad), pad + r.y * (H - 2 * pad)];
   const regions = snap.map.regions, activity = snap.activity || {};
@@ -417,12 +417,12 @@ function drawBrain(snap) {
       const note = el("text", { x, y: y + 60, "text-anchor": "middle", class: "secondary", style: "font-size:10px" }, g);
       note.textContent = "not running now";
     }
-    if (name === top && a !== undefined) {   // label only the most active region's value
+    if (name === top && a !== undefined) {   // label only the most changed region's value
       const v = el("text", { x, y: y + 4, "text-anchor": "middle", fill: inkOn(fill), style: `fill:${inkOn(fill)}` }, g);
       v.textContent = fmt(a);
     }
     hoverable(g, () => measured ? fmt(a) : "not running now",
-              () => measured ? `${r.label} · activity against its recent peak`
+              () => measured ? `${r.label} · its change this moment against its usual change`
                              : `${r.label} · does its work only in training, not in conversation`);
   }
 }
@@ -736,7 +736,7 @@ function drawTables(snap) {
     wrap.appendChild(t); box.appendChild(wrap);
   };
   const regions = snap.map.regions;
-  table("Region activity", Object.keys(regions).map((k) => [regions[k].label, (snap.map.absent || {})[k] !== undefined ? "absent" : fmt((snap.activity || {})[k])]));
+  table("Region change, against its usual", Object.keys(regions).map((k) => [regions[k].label, (snap.map.absent || {})[k] !== undefined ? "absent" : fmt((snap.activity || {})[k])]));
   if (snap.connections) table(`Connections it formed (${snap.connections.formed.length} of at most ${snap.connections.max})`,
     snap.connections.formed.length ? snap.connections.formed.map((c) => [`${c.name} (since step ${c.born})`, fmt(c.contribution, 4)])
                                    : [["none yet", ""]]);
