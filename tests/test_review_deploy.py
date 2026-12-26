@@ -409,3 +409,30 @@ def test_a_change_of_the_doors_rules_makes_up_start_the_door_again(tmp_path, mon
     after = door()
     assert "47423" in (home / "door.conf").read_text()               # the backup's relay, in the rules
     assert after != before, "the door's configuration is the same: docker compose up leaves it running as it was"
+
+
+def test_the_nightly_backup_holds_every_volume_of_the_life_that_a_backup_keeps(tmp_path, monkeypatch):
+    """The nightly backup (the backup service, brain/backup.py) copies what is mounted under its
+    sources; ./hbp backup DIR, ./hbp restore and a move of the life all keep the self-change gate's state
+    (``selfchange-state``: its record of the changes to the life's code, what waits for you, what was
+    undone) as part of the life, but the backup service never mounted it: a lost disk lost it with every
+    nightly backup intact. Every volume ./hbp backup keeps for the life is in the nightly backup."""
+    pytest.importorskip("yaml")
+    import test_wiring
+
+    _owner_machine(monkeypatch)
+    _run(tmp_path, monkeypatch, "setup", "all", "--gpu", "--preset", "small-donor", "--owner-name", "Kari",
+         "--address", "owner", "--anchors", "", "--yes", "--no-build", "--owner-uid", "1000")
+    home = tmp_path / "hbp"
+    cfg = hbp.load(home)
+    cfg["backup"]["to"] = "kari@nas:/backups/hbp"
+    hbp.save(cfg, home)
+    cfg = hbp.load(home)
+    cfg["_home"] = str(home)
+    backup = test_wiring.render(cfg, home)["services"]["backup"]
+    sources = {mount["source"] for where, mount in backup["volumes"].items()
+               if where.startswith("/srv/hbp/backup-sources/") and mount["read_only"]}
+    from brain.console import move as MV
+
+    assert set(hbp.BACKUP_VOLUMES["spark"]) <= sources, sorted(set(hbp.BACKUP_VOLUMES["spark"]) - sources)
+    assert set(MV.VOLUMES["brain"]) <= sources
