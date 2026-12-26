@@ -326,7 +326,8 @@ def bootstrap(repository: str) -> List[str]:
             "sudo apt install -y nvidia-driver-580 nvidia-container-toolkit && sudo nvidia-ctk runtime configure "
             "--runtime=docker && sudo systemctl restart docker",
             f"git clone {repository or '<this repository>'} ~/human-brain-project && cd ~/human-brain-project",
-            "./hbp add --join CODE        # the code the console shows once, after Pair it"]
+            "./hbp add --join CODE        # the two lines the console shows once, after Pair it:",
+            "./hbp agent join AGENTCODE   # its agent, through which parts are moved onto it"]
 
 
 # ------------------------------------------------------------------ the manager

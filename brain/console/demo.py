@@ -356,6 +356,7 @@ class DemoBackend(Backend):
             line(f"Enrolled {words[1]}. On it, as its owner, in its copy of this repository, run:")
             line("")
             line("  ./hbp add --join hbpj1.DEMO-NOT-A-REAL-CODE-7f3a9c")
+            line("  ./hbp agent join hbpagent1.DEMO-NOT-A-REAL-KEY.0c1d")
             line("")
             line("It reads what it has (GPU, memory, cores), suggests what it can run, and asks you.")
         else:

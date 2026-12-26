@@ -171,7 +171,7 @@ function dialog(title, build) {
 }
 
 // ---------------------------------------------------------------- actions: propose, confirm, follow
-async function act(action, args, intro) {
+async function act(action, args, intro, title) {
   let proposal;
   try {
     proposal = await api("/api/propose", { action, args });
@@ -181,7 +181,8 @@ async function act(action, args, intro) {
     });
     return;
   }
-  dialog(proposal.words.replace(/ \(\.\/hbp.*\)$/, ""), (box, close) => {
+  const words = proposal.words.replace(/ \(\.\/hbp.*\)$/, "");
+  dialog(title || words.charAt(0).toUpperCase() + words.slice(1), (box, close) => {
     if (intro) box.append(intro(proposal));
     box.append(h("h3", { text: "The command the manager runs, as you" }), h("pre", { text: proposal.command }));
     if (proposal.takes_back) box.append(h("p", { class: "secondary", text: proposal.takes_back }));
@@ -300,7 +301,8 @@ function laneNode(machine, index, cardInfo, blocks) {
   }
   lane.append(head);
   const parts = isCpu ? (machine.cpu_parts_gb || []) : (cardInfo.parts_gb || []);
-  if (!isCpu && cardInfo.usable_gb) {
+  if (isCpu && machine.ram_gb && parts.some((p) => +p.gb > 0)) cardInfo = { usable_gb: machine.ram_gb * 0.9 };
+  if (cardInfo && cardInfo.usable_gb) {
     const used = parts.reduce((a, p) => a + (+p.gb || 0), 0);
     const total = Math.max(cardInfo.usable_gb, used);
     const seg = h("div", { class: "seg", role: "img",
@@ -309,20 +311,20 @@ function laneNode(machine, index, cardInfo, blocks) {
       if (!(+p.gb > 0)) continue;
       const span = h("span", { class: `part r-${p.role}` });
       span.style.flexGrow = String(p.gb / total);
-      hoverable(span, () => gb(p.gb), () => `${ROLE_NAME[p.role]} on card ${index} (an estimate)`);
+      hoverable(span, () => gb(p.gb), () => `${ROLE_NAME[p.role]} on ${isCpu ? "its RAM" : "card " + index} (an estimate)`);
       seg.append(span);
     }
     const free = cardInfo.usable_gb - used;
     if (free > 0.05) {
       const span = h("span", { class: "free" });
       span.style.flexGrow = String(free / total);
-      hoverable(span, () => gb(free), () => `free of ${gb(cardInfo.usable_gb)} usable on card ${index}`);
+      hoverable(span, () => gb(free), () => `free of ${gb(cardInfo.usable_gb)} usable on ${isCpu ? "its RAM" : "card " + index}`);
       seg.append(span);
     }
     lane.append(seg);
     const now = cardInfo.used_gb !== null && cardInfo.used_gb !== undefined
       ? ` · now ${gb(cardInfo.used_gb)} in use${cardInfo.busy !== null && cardInfo.busy !== undefined ? `, ${pct(cardInfo.busy)} busy` : ""}` : "";
-    lane.append(h("div", { class: "lmeta", text: `${used.toFixed(1)} of ${cardInfo.usable_gb.toFixed(1)} GB usable by estimate${now}` }));
+    lane.append(h("div", { class: "lmeta", text: `${used.toFixed(1)} of ${cardInfo.usable_gb.toFixed(1)} GB ${isCpu ? "of its RAM " : ""}usable by estimate${now}` }));
   }
   const holder = h("div", { class: "blocks" });
   for (const b of blocks) holder.append(blockButton(b));
@@ -382,8 +384,8 @@ function drawMachines(view) {
   const plan = view.plan || {};
   const top = h("div", { class: "row" });
   const online = view.machines.filter((m) => m.online && m.counted).length;
-  top.append(h("span", { class: "secondary", text: `${view.machines.length} machine${view.machines.length === 1 ? "" : "s"} · ${online} reporting` }),
-             h("span", { class: "secondary", text: plan.saved ? `· placement saved ${when(plan.updated)} by ${plan.by}` : "· placement: what ./hbp fit places (not saved as your plan yet)" }),
+  top.append(h("span", { class: "secondary", text: `${view.machines.length} machine${view.machines.length === 1 ? "" : "s"}, ${online} reporting. ` +
+                         (plan.saved ? `The placement was saved ${when(plan.updated)} by ${plan.by}.` : "The placement shown is what ./hbp fit places: not saved as your plan yet.") }),
              h("span", { class: "spacer" }));
   if (!plan.saved) top.append(h("button", { text: "Keep this placement", onclick: () => act("place_auto", {}) }));
   top.append(h("button", { class: "primary", text: "Add a machine", onclick: addMachine }));
@@ -399,7 +401,7 @@ function drawMachines(view) {
       tray.append(blockButton({ role: u.role, words: u.words, machine: null, card: null }),
                   h("span", { class: "secondary", text: u.why || "no machine here runs it yet" }));
     }
-    body.append(h("div", { class: "grid" }, card("c12", "Not placed", "Parts that run nowhere now. Drag one onto a card to place it.", tray)));
+    body.append(h("div", { class: "grid" }, card("c12", "Not on a machine here", "Parts no machine of these runs now. Drag one onto a card to place it.", tray)));
   }
 }
 
@@ -503,12 +505,12 @@ function memoryBar(memory, role) {
   add(`part r-${role}`, memory.need_gb, `${ROLE_NAME[role]}, moving here`, gb(memory.need_gb, 1));
   const free = memory.usable_gb - memory.holds_gb - memory.need_gb;
   if (free > 0) add("free", free, "left free", "");
-  else if (free < 0) add("over", -free, "over what is usable", "");
+  else if (free < 0) add("over", -free, "over what is usable", gb(-free));
   const legend = h("div", { class: "legend" },
                    ...parts.map((p) => h("span", {}, swatch(p.role), `${ROLE_NAME[p.role]} (there)`)),
                    h("span", {}, swatch(role), `${ROLE_NAME[role]} (moving)`),
-                   h("span", {}, h("span", { class: "sw", style: null }), "free"));
-  legend.lastChild.firstChild.style.background = css("--grid");
+                   h("span", {}, h("span", { class: "sw" }), free >= 0 ? "free" : `over what is usable by ${gb(-free)}`));
+  legend.lastChild.firstChild.style.background = free >= 0 ? css("--grid") : css("--critical");
   return [seg, legend];
 }
 function speedChart(preferred, chosen, budget) {
@@ -516,7 +518,9 @@ function speedChart(preferred, chosen, budget) {
   const rows = preferred || [];
   const known = rows.map((r) => r.speed && r.speed.moment).filter((v) => v !== null && v !== undefined);
   const max = Math.max(budget * 1.25, ...known, 0.1) * 1.08;
-  const W = 600, L = 150, R = 70, row = 34, H = rows.length * row + 26;
+  // Drawn at the width it is shown at (a phone's dialog is narrow), so its words stay their size.
+  const W = Math.round(Math.min(600, Math.max(300, window.innerWidth - 90))), L = W < 460 ? 118 : 150, R = 62;
+  const row = 34, H = rows.length * row + 26;
   const svgNode = s("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Seconds a moment, by how the brain is held" });
   svgNode.style.width = "100%";
   const X = (v) => L + v / max * (W - L - R);
@@ -524,19 +528,23 @@ function speedChart(preferred, chosen, budget) {
   rows.forEach((r, i) => {
     const y = 6 + i * row;
     const t = s("text", { x: 0, y: y + 15, fill: css("--text-primary"), "font-size": 12.5, "font-weight": r.mode === chosen ? 700 : 400 }, svgNode);
-    t.textContent = `${i + 1}. ${r.mode}${r.mode === chosen ? " (this move)" : ""}`;
+    t.textContent = `${i + 1}. ${r.mode}${r.mode === chosen ? (W < 460 ? " (this)" : " (this move)") : ""}`;
     const g = s("g", { class: "bar" }, svgNode);
     s("rect", { x: L, y: y - 4, width: W - L, height: row, class: "hit" }, g);
     const v = r.speed && r.speed.moment;
     if (v === null || v === undefined) {
-      const n = s("text", { x: L + 6, y: y + 15, fill: css("--text-secondary"), "font-size": 12 }, g);
-      n.textContent = "not counted by fit for this path";
+      const bx = X(budget);                                   // the words clear of the budget's line
+      const n = s("text", { x: bx - L < 90 ? bx + 6 : L + 6, y: y + 15, fill: css("--text-secondary"), "font-size": 12 }, g);
+      n.textContent = "not counted";
     } else {
       const x1 = X(v), hgt = 18;
       const rr = Math.min(4, x1 - L, hgt / 2);
       s("path", { d: `M${L},${y} H${x1 - rr} Q${x1},${y} ${x1},${y + rr} V${y + hgt - rr} Q${x1},${y + hgt} ${x1 - rr},${y + hgt} H${L} Z`,
                   fill: css("--s1"), opacity: r.mode === chosen ? 1 : 0.55 }, g);
-      const n = s("text", { x: x1 + 6, y: y + 14, fill: css("--text-primary"), "font-size": 12, class: "num" }, g);
+      // The value past the bar's end, and past the budget's line where the two are close.
+      const bx = X(budget);
+      const n = s("text", { x: (Math.abs(x1 - bx) < 44 ? Math.max(x1, bx) : x1) + 6, y: y + 14, fill: css("--text-primary"),
+                            "font-size": 12, class: "num" }, g);
       n.textContent = secs(v);
     }
     hoverable(g, () => v === null || v === undefined ? "not counted" : secs(v),
@@ -553,7 +561,7 @@ function moveIntro(p) {
   out.append(h("p", { class: "secondary", text: `From ${placeWords(p.from)} to ${placeWords(p.to)}${p.to.mode ? ", " + MODE_WORDS[p.to.mode] : ""}.` }));
   if (p.memory) {
     out.append(h("h3", { text: `Memory on ${p.memory.on}` }), ...memoryBar(p.memory, p.role),
-               h("p", { class: "secondary", text: `It needs ${gb(p.memory.need_gb)}; what is there holds ${gb(p.memory.holds_gb)}; ${gb(p.memory.usable_gb)} is usable (the card less its headroom). ` +
+               h("p", { class: "secondary", text: `It needs ${gb(p.memory.need_gb)}; what is there holds ${gb(p.memory.holds_gb)}; ${gb(p.memory.usable_gb)} is usable (all of it less its headroom). ` +
                         (p.memory.brain_card_streams ? "On the offload path the card computes the heaviest layers from RAM: the brain's memory is the machine's RAM." : "") }));
   }
   if (p.speed) {
@@ -592,7 +600,8 @@ async function openMove(block, machine, card, mode = "") {
   }
   const crossing = p.stateful && p.from && p.from.machine && p.from.machine !== machine;
   act(crossing ? "move" : "place", { role: block.role, machine, card, ...(p.to.mode ? { mode: p.to.mode } : {}) },
-      (proposal) => moveIntro(proposal.preview || p));
+      (proposal) => moveIntro(proposal.preview || p),
+      `Move ${ROLE_NAME[block.role] || block.role} to ${placeWords({ machine, card })}${crossing ? ", with all it keeps" : ""}`);
 }
 function addMachine() {
   const roles = ["encoders", "teacher", "asr", "people", "aux", "gateway", "core"];
@@ -600,11 +609,11 @@ function addMachine() {
     const name = h("input", { type: "text", placeholder: "laptop", autocomplete: "off", "aria-label": "Its name" });
     const cardPlan = h("select", { "aria-label": "Its card" }, h("option", { value: "", text: "it reads its own card when it joins" }),
                        ...["32gb", "16gb", "12gb", "8gb-pascal"].map((c) => h("option", { value: c, text: c })));
-    const boxes = roles.map((r) => h("label", { class: "row" }, h("input", { type: "checkbox", value: r }), r));
+    const boxes = roles.map((r) => h("label", { class: "check" }, h("input", { type: "checkbox", value: r }), r));
     box.append(h("p", { class: "secondary", text: "The main machine pairs it: a join code is shown once, with the line to run on the new machine. Once it has joined it appears here, and its parts can be moved onto it." }),
                h("label", { text: "Its name on the home network" }), name,
                h("label", { text: "Its card's plan (optional)" }), cardPlan,
-               h("label", { text: "What it may run (optional: it suggests and asks when it joins)" }), h("div", { class: "row" }, ...boxes),
+               h("label", { text: "What it may run (optional: it suggests and asks when it joins)" }), h("div", { class: "checks" }, ...boxes),
                h("h3", { text: "On the new machine, once" }),
                h("pre", { text: bootstrap() }),
                h("div", { class: "actions" }, h("button", { onclick: close, text: "Cancel" }),
@@ -760,15 +769,15 @@ function sizesTable(rows, sized, brain) {
     if (r.preset === sized.recommended) marks.push("recommended");
     if (r.preset === sized.largest) marks.push("largest that fits");
     const tr = h("tr", { class: marks.length ? "mark" : "" });
-    tr.append(h("td", { "data-label": "Size" }, h("div", { class: "pname", text: r.preset }),
+    tr.append(h("td", {}, h("div", { class: "pname", text: r.preset }),
                 h("div", { class: "pmeta", text: `${r.trainable_b.toFixed(2)}B · ${r.language ? "language" : "no language"}${r.path && r.path !== "spark" && r.path !== "card" ? " · " + r.path : ""}` }),
                 marks.length ? h("div", { class: "marks" }, ...marks.map((m) => h("span", { class: "badge", text: m }))) : null));
-    tr.append(h("td", { "data-label": "Memory by day and by night, against what it has" }, memBars(r, memMax)));
+    tr.append(h("td", { "data-label": "Memory by day and by night, against what it has (GB)" }, memBars(r, memMax)));
     const fit = r.fits ? status("good", "fits") : r.lives ? status("warn", "by day only") : status("bad", "no");
-    tr.append(h("td", { "data-label": "Fits" }, fit));
-    tr.append(h("td", { "data-label": `A moment, against the ${budget} s budget` }, speedBar(r, spdMax, budget)));
+    tr.append(h("td", {}, fit));
+    tr.append(h("td", { "data-label": `A moment (budget ${budget} s)` }, speedBar(r, spdMax, budget)));
     const nightWords = nightsWords(r);
-    tr.append(h("td", { class: "nightw", "data-label": "Its nights", text: nightWords }));
+    tr.append(h("td", { class: "nightw", text: nightWords }));
     if (!brain) {
       const born = h("button", { class: "quiet", text: "Born as this", disabled: r.fits ? null : true,
                                  onclick: () => act("fit_apply", { preset: r.preset }) });

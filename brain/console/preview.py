@@ -170,7 +170,8 @@ def restarts(plan: Dict[str, object], role: str, to_machine: str, card: Optional
         out.append({"machine": to_machine, "what": "lands the data, checks it whole, then starts", "services": services})
         return out
     if same:
-        what = ("restarts on its new card" if before.get("card") != card else
+        what = ("restarts on its CPU alone" if card is None and before.get("card") is not None else
+                f"restarts on card {card}" if before.get("card") != card else
                 f"restarts holding the brain {PATH_WORDS.get(mode, mode)}")
         if role == "life":
             what += ": a save first, then about two minutes without its moments"

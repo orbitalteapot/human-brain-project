@@ -104,7 +104,8 @@ main { padding: 16px; max-width: 1480px; margin: 0 auto; }
 .c12 { grid-column: span 12; } .c8 { grid-column: span 8; } .c6 { grid-column: span 6; } .c4 { grid-column: span 4; }
 .c3 { grid-column: span 3; }
 @media (max-width: 1100px) { .c8, .c6, .c4 { grid-column: span 12; } .c3 { grid-column: span 6; } }
-@media (max-width: 560px) { .c3 { grid-column: span 12; } }
+@media (max-width: 340px) { .c3 { grid-column: span 12; } }
+@media (max-width: 560px) { .tile .value { font-size: 22px; } .card { padding: 12px; } }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .spacer { flex: 1; }
 .empty { color: var(--text-secondary); }
@@ -137,7 +138,7 @@ main { padding: 16px; max-width: 1480px; margin: 0 auto; }
 .seg.tall { height: 28px; border-radius: 4px; }
 .seg.tall > span { border-radius: 4px; position: relative; display: flex; align-items: center; padding: 0 6px;
                    font-size: 12px; font-weight: 600; white-space: nowrap; overflow: visible; }
-.seg > span.over { background: repeating-linear-gradient(135deg, var(--critical) 0 4px, transparent 4px 7px); }
+.seg > span.over { background: var(--critical); }
 
 /* the parts' identity: a swatch beside the words */
 .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; flex: none; }
@@ -173,7 +174,7 @@ main { padding: 16px; max-width: 1480px; margin: 0 auto; }
 .block .mode { color: var(--text-secondary); font-size: 11.5px; }
 .block.ghost { position: fixed; z-index: 60; pointer-events: none; box-shadow: var(--shadow); opacity: 0.95; }
 .tray { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12.5px; color: var(--text-secondary); }
+.legend { display: flex; gap: 4px 12px; flex-wrap: wrap; font-size: 12.5px; color: var(--text-secondary); margin-top: 4px; }
 .legend span { display: inline-flex; gap: 5px; align-items: center; }
 
 /* ---------------------------------------------------------------- the scale chart */
@@ -205,11 +206,17 @@ main { padding: 16px; max-width: 1480px; margin: 0 auto; }
 .marks { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 2px; }
 .marks .badge { color: var(--text-primary); border-color: var(--axis); }
 @media (max-width: 860px) {
-  .sizes thead { display: none; }
-  .sizes, .sizes tbody, .sizes tr, .sizes td { display: block; width: 100%; }
-  .sizes tr { border-bottom: 1px solid var(--grid); padding: 8px 0; }
-  .sizes td { border: 0; padding: 3px 0; }
+  .sizes thead, .sizes colgroup { display: none; }
+  .sizes, .sizes tbody { display: block; width: 100%; }
+  .sizes tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 2px 12px; align-items: center;
+              border-bottom: 1px solid var(--grid); padding: 10px 6px; }
+  .sizes tr.mark { background: color-mix(in srgb, var(--s1) 7%, transparent); }
+  .sizes tr.mark td { background: transparent; }
+  .sizes td { display: block; border: 0; padding: 2px 0; min-width: 0; }
+  .sizes td:nth-child(1), .sizes td:nth-child(2), .sizes td:nth-child(5) { grid-column: 1 / -1; }
   .sizes td[data-label]::before { content: attr(data-label); display: block; font-size: 11.5px; color: var(--text-secondary); }
+  .sizes tr:not(:nth-child(2)) td[data-label]::before { display: none; }      /* said once, on the first size */
+  .sizes .nightw { max-width: none; }
   .sizes tr.axisrow { display: none; }
 }
 .hit { fill: transparent; }
@@ -281,3 +288,7 @@ table.plain td.n { text-align: right; font-variant-numeric: tabular-nums; white-
 .card pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--page); border-radius: 8px; padding: 8px 10px;
             margin: 8px 0; max-height: 260px; overflow-y: auto; }
 .card h2.gap { margin-top: 18px; }
+input[type=checkbox] { width: auto; min-height: 0; margin: 0; accent-color: var(--action); }
+.dialog label.check { display: inline-flex; gap: 6px; align-items: center; margin: 4px 14px 4px 0; color: var(--text-primary); }
+.dialog .checks { display: flex; flex-wrap: wrap; }
+.choices { margin-top: 12px; }

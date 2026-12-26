@@ -194,14 +194,19 @@ def machines_view(status: Dict[str, object], now: Optional[float] = None) -> Dic
                     "agent": None if machine.get("source") == "here" else
                     {"connected": bool(report.get("connected")), "applied": report.get("applied") or {}},
                     "cpu_roles": [r for r, w in roles.items() if w.get("machine") == name and w.get("card") is None],
-                    "cpu_parts_gb": _estimates([r for r, w in roles.items() if w.get("machine") == name
-                                                and w.get("card") is None], None, roles, status)["parts_gb"],
+                    "cpu_parts_gb": _estimates([r for r, w in roles.items() if w.get("machine") == name and (
+                        w.get("card") is None or (r == "life" and w.get("mode") == "offload"))], None, roles,
+                        status)["parts_gb"],
                     "problems": [f"{s.get('service')}: {s.get('state')}{' (' + str(s.get('health')) + ')' if s.get('health') else ''}"
                                  for s in problems]})
     blocks = [{"role": role, "words": P.ROLE_WORDS[role], "machine": w.get("machine"), "card": w.get("card"),
                "mode": w.get("mode"), "stateful": role in P.STATEFUL, "services": list(P.SERVICES.get(role, ()))}
               for role, w in roles.items()]
-    unplaced = [{"role": r, "words": P.ROLE_WORDS[r], "why": (status.get("fit_placement") or {}).get("unplaced", {}).get(r, "")}
+    fitted = status.get("fit_placement") or {}
+    unplaced = [{"role": r, "words": P.ROLE_WORDS[r],
+                 "why": (fitted.get("unplaced") or {}).get(r) or
+                 ("on the phones: each person's model under llama-server (docs/setup.md, phones and small PCs); a card "
+                  "here can take them instead" if r in (fitted.get("phones") or []) else "")}
                 for r in P.ROLES if r not in roles]
     return {"machines": out, "blocks": blocks, "unplaced": unplaced, "shards": plan.get("shards") or [],
             "plan": {k: plan.get(k) for k in ("updated", "by", "saved")}, "here": here,

@@ -293,7 +293,7 @@ def test_the_sections_json_has_the_shapes_the_page_draws(served):
     port, _, _, _ = served
     info = _ask(port, "GET", "/api/info")[1]
     assert info["demo"] is True and info["budget"] == V.BUDGET and {a["name"] for a in info["actions"]} == set(A.ACTIONS)
-    assert info["bootstrap"][-1].startswith("./hbp add --join")
+    assert info["bootstrap"][-2].startswith("./hbp add --join") and info["bootstrap"][-1].startswith("./hbp agent join")
     machines = _ask(port, "GET", "/api/machines")[1]
     xeon = next(m for m in machines["machines"] if m["name"] == "xeon")
     assert xeon["here"] and xeon["ram_gb"] == 128.0 and [c["name"] for c in xeon["cards"]] == ["GeForce GTX 1080",
@@ -325,7 +325,7 @@ def test_a_move_preview_says_what_it_needs_how_fast_it_thinks_and_what_restarts(
     senses = V.preview(result, plan, "senses", "xeon", 1, "")
     assert not senses["allowed"] and "1.7 GB free" in senses["why"]                   # beside the world on the 1070
     world = V.preview(result, plan, "world", "xeon", 0, "")
-    assert world["stateful"] and world["restarts"][0]["what"].startswith("restarts on its new card")
+    assert world["stateful"] and world["restarts"][0]["what"] == "restarts on card 0"
     life = V.preview(result, plan, "life", "xeon", None, "")
     assert life["allowed"] and life["to"]["mode"] == "cpu" and life["speed"]["rank"] == 3
     assert [p["mode"] for p in life["preferred"]] == ["resident", "offload", "cpu"]
