@@ -409,7 +409,12 @@ def collate(ticks: Sequence[Sequence[TickRecord]], bootstrap: torch.Tensor, cfg,
     if "hearing" in cfg.modalities:
         batch["audio"] = torch.zeros(count, length, cfg.audio_samples)
     if "vision" in cfg.modalities:
-        batch["video"] = torch.stack([torch.stack([t.video for t in row]) for row in ticks])
+        if any(t.video is None for row in ticks for t in row):
+            # Borrowed senses carrying the features it perceived with (``Life.rollout``): no
+            # frames, as a media batch whose features came from the hosts has none.
+            batch["video"] = torch.zeros(count, length, 0)
+        else:
+            batch["video"] = torch.stack([torch.stack([t.video for t in row]) for row in ticks])
     return batch
 
 
@@ -424,10 +429,12 @@ class Recorder:
     keeps its place in the day, so memory is carried between stretches that were lived
     one after the other and starts fresh across a gap."""
 
-    def __init__(self, cfg, pad_id: int, name: str, limit: int = 20_000, seed: int = 0):
+    def __init__(self, cfg, pad_id: int, name: str, limit: Optional[int] = None, seed: int = 0):
         self.cfg, self.pad_id, self.name = cfg, pad_id, name
+        from ..hardware import DAY_TICKS_KEPT       # what the life's memory plan counts
+
         self.length = int(cfg.sequence_length)
-        self.limit = max(int(limit), self.length)
+        self.limit = max(int(DAY_TICKS_KEPT if limit is None else limit), self.length)
         self.stretches: List[Tuple[int, List[TickRecord], float]] = []
         self.open: List[TickRecord] = []
         self.lived = 0                     # stretches closed today
@@ -632,9 +639,14 @@ class Life:
             drives = (drives + 0.01 * outputs["drive_delta"].float()).clamp(0.0, 1.0)
             actions, chosen = decide(model, outputs, moments, trainer.tokenizer,
                                      say_max=self.say_max)
+            # The frames are kept only when the step needs them: with the features it
+            # perceived with (borrowed senses), it does not — at 448 px a stretch's windows
+            # of frames were 1.2 GB for 4 beings, twice over once collated.
+            seen = features is not None and "vision" in features
             steps.append({"records": self._live(moments, actions, chosen, guidance, outputs),
                           "world": {k: v.cpu() for k, v in world.items()}, "text": tokens.cpu(),
-                          "video": inputs["video"].cpu() if inputs["video"] is not None else None,
+                          "video": inputs["video"].cpu() if inputs["video"] is not None and not seen
+                          else None,
                           "features": None if features is None else {
                               m: {k: v.cpu() for k, v in part.items()}
                               for m, part in features.items()}})

@@ -578,6 +578,17 @@ NESTED_SNAPSHOTS = 2
 LIFE_ROWS = 4
 #: The night's text batches: sleep, practice, tune and connect read 4 rows of one window.
 NIGHT_TEXT_TOKENS = 4 * 256
+#: Ticks of a day the life keeps for its night (``brain.embodiment.life.Recorder``'s limit),
+#: each with its newest frame as bytes (image_size x image_size x 3): 3.0 GB at 224 px, 12.0
+#: at 448. Held from the day into the night, until the night has relived them.
+DAY_TICKS_KEPT = 20_000
+
+
+def day_frames_gb(cfg) -> float:
+    """The day's frames the life keeps for its night, in GB (none for a brain without sight)."""
+    if "vision" not in (getattr(cfg, "modalities", None) or ()):
+        return 0.0
+    return DAY_TICKS_KEPT * int(cfg.image_size) ** 2 * 3 / 1e9
 
 
 def unified_snapshots() -> str:
@@ -598,13 +609,15 @@ def life_plan(cfg, *, eight_bit: bool = True, snapshots: str = "disk", forks: in
     the preset's capacity, and the headroom ``brain.machines`` keeps. Phases:
 
     * ``day``: the living brain (bf16, no gradient), its working memory, the session's
-      episodic store, a fork for the daily battery or a protocol (its weights, its copy
-      of the store, and the checkpoint it is loading), the gate container at its limit;
+      episodic store, the day's frames kept for its night (``DAY_TICKS_KEPT``), a fork for
+      the daily battery or a protocol (its weights, its copy of the store, and the
+      checkpoint it is loading), the gate container at its limit;
     * ``infancy``: the accelerated days, a trainer stepping ``rows`` beings x
       ``sequence_length`` and its compressed nights (no living copy beside it);
     * ``night``: the living brain kept for the page, the night's trainer (weights,
-      gradients, moments, EMA target), a relived step's activations, both stores, and the
-      undo snapshots (none in memory where they go to ``disk``);
+      gradients, moments, EMA target), a relived step's activations, both stores, the
+      day's frames it relives, and the undo snapshots (none in memory where they go to
+      ``disk``);
     * ``night, self-change``: the same at rest, with the gate container running a change's
       test suite at its limit;
     * ``night, start``: the trainer loading the checkpoint beside the living brain;
@@ -653,9 +666,10 @@ def life_plan(cfg, *, eight_bit: bool = True, snapshots: str = "disk", forks: in
             out[name] = value
         return {"parts": out, "total": sum(out.values())}
 
+    kept = day_frames_gb(cfg)
     phases = {
         "day": phase({"living brain": weights, "its working memory": INFERENCE_GB,
-                      "episodic store": store,
+                      "episodic store": store, "the day's frames": kept,
                       "a fork (battery or protocol)": forks * (weights + store),
                       "the fork's checkpoint, loading": forks * weights}, True),
         "infancy": phase({"training state": state,
@@ -666,13 +680,16 @@ def life_plan(cfg, *, eight_bit: bool = True, snapshots: str = "disk", forks: in
                         f"activations ({rows} x {cfg.sequence_length})":
                             max(act_life, act_text) / gb,
                         "undo snapshots": held, "episodic stores (2)": 2 * store,
+                        "the day's frames": kept,
                         "features in flight": features * windows / gb}, False),
         "night, self-change": phase({"living brain": weights, "training state": state,
-                                     "episodic stores (2)": 2 * store}, True),
+                                     "episodic stores (2)": 2 * store,
+                                     "the day's frames": kept}, True),
         "night, start": phase({"living brain": weights,
                                "trainer (weights, EMA)": (P + M) * w / gb,
                                "checkpoint loading": (P * (w + moments) + M * w) / gb,
-                               "episodic stores (2)": 2 * store}, False),
+                               "episodic stores (2)": 2 * store,
+                               "the day's frames": kept}, False),
     }
     pipeline = phase({"training state": state,
                       f"activations ({batch} x {cfg.sequence_length})": act_pipe / gb,
