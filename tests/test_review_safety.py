@@ -318,3 +318,128 @@ def test_two_archivers_of_one_day_never_lose_each_others_frames(tmp_path, monkey
     assert day.check() == [], "every segment the index names is there, whole"
     sources = sorted(s["source"] for e in day.entries() for s in e["stretches"])
     assert sources == ["fork-bbbb/0-0", "fork-bbbb/0-1", "life-aaaa/0-0", "life-aaaa/0-1"]
+
+
+# ------------------------------------------------------------------ a trip's hold-back: every store
+def _identity_life(life: Path, record: Path) -> None:
+    """A life's home with people memories, an entity store (with a fork's copy) and an episodic
+    store whose ring let some go to its archive; and a record whose registry has the owner, Anna
+    (registered without a consent record) and Bo (who consented)."""
+    import numpy as np
+
+    from brain import trip
+    from brain.memory.entities import EntityStore
+    from brain.memory.episodic import EpisodicStore
+    from brain.memory.people import PeopleMemory
+    from brain.research.participants import Registry
+
+    rng = np.random.default_rng(0)
+    checkpoints = life / trip.CLONE / "checkpoints"
+    people = PeopleMemory(checkpoints / "memory" / "people")
+
+    def voice():
+        return [(rng.standard_normal(16000 * 5).astype(np.float32) * 0.1, 16000)]
+
+    def embed(piece, rate):
+        return "speaker:abc", rng.standard_normal(192).astype(np.float32)
+
+    for name in ("Kari", "Anna", "Bo"):
+        face = [("face:fp1", rng.standard_normal(64).astype(np.float32))]
+        (people.enrol_owner if name == "Kari" else people.enrol)(name, voice(), embed=embed, faces=face)
+    people.save()
+    for folder in (checkpoints, life / trip.CLONE / "experiments" / "fork1" / "checkpoints"):
+        entities = EntityStore(8)
+        for k, name in enumerate(("Kari", "Anna", "Bo", "Ola", "")):  # Ola: told her name, never registered
+            entity, _, _ = entities.observe(torch.eye(8)[k], create=True)
+            entities.observe(torch.eye(8)[k] + 0.01 * torch.eye(8)[7], create=False)   # a second view
+            if name:
+                entities.name(entity.identifier, name)
+        entities.save(folder / "world.entities")
+    episodic = EpisodicStore(8, capacity=4, identity_dim=4)
+    for i, text in enumerate(["Anna waved", "Bo waved", "a red ball", "Anna laughed", "Ola came by", "rain"]):
+        episodic.write(torch.randn(8), text=text, source="live", timestamp=1000.0 + i, visual=torch.randn(4) + 2)
+    episodic.save(checkpoints / "world.episodes")                    # two let go: in its archive
+    registry = Registry.at(record)
+    registry.add("Kari", "owner")
+    registry.add("Anna", "researcher", text_version="1")
+    registry.people["Anna"]["consent"] = None
+    registry.add("Bo", "researcher", text_version="1")
+    registry.save()
+
+
+def _entity_views(path: Path) -> dict:
+    payload = torch.load(path, weights_only=True)
+    return {e["name"]: int(payload["filled"][e["identifier"]]) for e in payload["entities"]}
+
+
+def _signatures(path: Path) -> dict:
+    from brain.memory.episodic import EpisodicStore
+
+    store = EpisodicStore.load(path)
+    out = {e.text: bool(store.has_visual[e.index]) for e in store.episodes if e is not None}
+    for _vector, visual, has, record in (store.archive.rows() if store.archive is not None else []):
+        out[record["text"]] = bool(has) and bool(abs(visual.astype("float32")).sum() > 0)
+    return out
+
+
+def test_a_trip_holds_back_every_store_of_who_someone_is_not_only_the_people_memories(tmp_path):
+    """Whose consent does not cover a trip keeps every store of what identifies them at home: the
+    face exemplars an entity store keeps under their name (and under a name of no one registered),
+    in the life's own store and each fork's copy, and the visual signature of every episode that
+    names them, in the ring and in its archive. Their words go. They are counted, put back byte
+    for byte when the trip did not change a store, and merged back when it did."""
+    import json
+
+    from brain import trip
+    from brain.memory.entities import EntityStore
+    from brain.memory.episodic import EpisodicStore
+
+    life, record = tmp_path / "home" / "life", tmp_path / "home" / "record"
+    _identity_life(life, record)
+    before = {p.relative_to(life).as_posix(): p.read_bytes() for p in life.rglob("*") if p.is_file() and (
+        p.name.endswith((".entities", ".episodes")) or p.parent.name.endswith(".episodes.archive"))}
+    assert len(before) == 4                                        # two entity stores, a ring, a segment
+    plan = trip.plan(life, record)
+    out, held = tmp_path / "out", tmp_path / "held"
+    trip.pack(life, record, out, plan, held=held, volumes=["life"])
+    there = tmp_path / "there"
+    trip.land(out, "life", there)
+    for rel in ("checkpoints/world.entities", "experiments/fork1/checkpoints/world.entities"):
+        assert _entity_views(there / trip.CLONE / rel) == {"Kari": 2, "Anna": 0, "Bo": 2, "Ola": 0, "": 2}
+    went = _signatures(there / trip.CLONE / "checkpoints" / "world.episodes")
+    assert went == {"Anna waved": False, "Bo waved": True, "a red ball": True, "Anna laughed": False,
+                    "Ola came by": False, "rain": True}, went
+    assert not (out / ".stripped").exists()
+    anna = next(p for p in plan["unconsented"] if p["name"] == "Anna")["views"]
+    assert anna["face_exemplars"] == 4 and anna["visual_signatures"] == 2, anna  # two stores, two episodes
+    assert plan["unregistered"]["views"]["face_exemplars"] == 4                    # Ola, in both stores
+    assert plan["unregistered"]["views"]["visual_signatures"] == 1
+    assert "Anna" not in json.dumps(trip.public(plan)) and trip.public(plan)["held_unregistered"]
+    assert "Anna laughed" in went and "Anna waved" in went, "their words go all the same"
+
+    # Unchanged on the trip: every store back byte for byte.
+    back = tmp_path / "back-same"
+    shutil_copy(there, back)
+    assert trip.put_back(held, back)["restored"] >= 4
+    for rel, data in before.items():
+        assert (back / rel).read_bytes() == data, rel
+
+    # Changed on the trip: what was held back merged into what came back.
+    store = EntityStore.load(there / trip.CLONE / "checkpoints" / "world.entities")
+    store.observe(torch.randn(8), create=True)                                   # something new seen
+    store.save(there / trip.CLONE / "checkpoints" / "world.entities")
+    ring = EpisodicStore.load(there / trip.CLONE / "checkpoints" / "world.episodes")
+    for i in range(3):                                                           # the ring lets more go
+        ring.write(torch.randn(8), text=f"the trip {i}", source="night", timestamp=2000.0 + i)
+    ring.save(there / trip.CLONE / "checkpoints" / "world.episodes")
+    counts = trip.put_back(held, there)
+    assert counts["identity_views"] == 2 + 2 + 2, counts     # Anna's, Ola's exemplars; the ring's two signatures
+    assert _entity_views(there / trip.CLONE / "checkpoints" / "world.entities")["Anna"] == 2
+    home = _signatures(there / trip.CLONE / "checkpoints" / "world.episodes")
+    assert home["Anna waved"] and home["Anna laughed"] and home["Ola came by"] and home["Bo waved"], home
+
+
+def shutil_copy(source: Path, target: Path) -> None:
+    import shutil
+
+    shutil.copytree(source, target, symlinks=True)

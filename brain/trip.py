@@ -43,11 +43,14 @@ household (the house's AI roles) and the researchers and guests who consented
 anyone registered without a consent record, by pseudonym, and the unregistered (a stranger, a
 guest never registered, someone met before their name was known), as counts. Every view of their
 voice (its signature), their voice prints and the scores kept for them, and every face view, in
-each people memory the life keeps (its own and its forks'), are taken out of the copy that goes,
-kept at home (``--held``), and put back when it returns (``put_back``: byte for byte when the
-people memory did not change on the trip). Their words go all the same: they run through the
-life memory, the journal and the record. With ``--include-all-biometrics`` the owner sends
-everyone's, and the record says so.
+each people memory the life keeps (its own and its forks'), are taken out of the copy that goes;
+so are the other stores of what identifies them by sight (``identity_stores``): the face
+exemplars each entity store keeps under their name (or under a name of no one registered), and
+the visual signature of every episode in each episodic store, its ring and its archive, that
+names them. What is taken out is kept at home (``--held``) and put back when it returns
+(``put_back``: byte for byte when the store did not change on the trip, merged in when it did).
+Their words go all the same: they run through the life memory, the episodes, the journal and the
+record. With ``--include-all-biometrics`` the owner sends everyone's, and the record says so.
 
 **How the record continues.** The writer at home writes ``trip.out`` (it pauses research for
 as long as the life is away) and stops; the record goes as it is. On the rented machine the
@@ -116,6 +119,10 @@ PEOPLE_JSON, VIEWS = "people.json", "views.npz"
 #: A people memory's views of a person that are biometric (``docs/research/consent.md``): their
 #: voice's signature, their voice prints (``print=``, ``printn=``) and their face views (``face:``).
 BIOMETRIC = ("voice", "face:", "print=", "printn=")
+#: The other stores of what identifies someone by sight: an entity store (``brain/memory/entities.py``:
+#: the face exemplars of whoever it was told the name of), and an episodic store's ring and the
+#: segments of its archive (``brain/memory/episodic.py``: each episode's visual signature).
+ENTITIES, EPISODES, ARCHIVE = ".entities", ".episodes", ".episodes.archive"
 #: The training stretch: a round is a night's length at most, ends this many minutes before
 #: the house's night opens, and is not started with less than ``ROUND_MIN`` minutes to go.
 ROUND_HOURS, NIGHT_GAP, ROUND_MIN = 4.0, 5.0, 30.0
@@ -333,6 +340,148 @@ def strip_people(folder: Path, pids: Sequence[str]) -> Tuple[Optional[bytes], Op
     return new_json, new_views, counts
 
 
+# ------------------------------------------------------------------ the other stores of who someone is
+def identity_stores(life: Path) -> List[Tuple[str, str, str]]:
+    """Every entity store and episodic store in the life's home that goes (its own, beside its
+    checkpoint, and each fork's copy), as ``(kind, rel, store)``: kind ``entities``, ``episodes``
+    (an episodic store's ring) or ``segment`` (a segment of its archive), and ``store`` the ring
+    the file belongs to (for an entity store, itself)."""
+    found = []
+    for rel, path in walk("life", Path(life)):
+        if not path.is_file() or path.is_symlink():
+            continue
+        if path.name.endswith(ENTITIES):
+            found.append(("entities", rel, rel))
+        elif path.name.endswith(EPISODES):
+            found.append(("episodes", rel, rel))
+        elif path.parent.name.endswith(ARCHIVE) and path.suffix == ".npz" and path.stem.isdigit():
+            found.append(("segment", rel, rel.rsplit("/", 1)[0][: -len(".archive")]))
+    return sorted(found, key=lambda item: item[1])
+
+
+def _torch_data(path: Path) -> Dict[str, Any]:
+    """A store's file written by ``torch.save`` (an entity store, an episodic ring), read as data
+    only (``weights_only``: tensors, numbers, text, lists and dicts; nothing in it is run: this
+    runs as root on what the life, or the rented machine, wrote); mapped, not read whole.
+    ``TripError`` when it cannot be read so."""
+    import torch
+
+    try:
+        payload = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
+    except Exception as error:  # noqa: BLE001 — a store that cannot be read as data is not packed as it is
+        raise TripError(f"{path} cannot be read as data only ({type(error).__name__}: {error}): nothing of "
+                        f"whose it holds could be held back from it") from None
+    if not isinstance(payload, dict):
+        raise TripError(f"{path} is not a store")
+    return payload
+
+
+def _torch_bytes(payload: Dict[str, Any], path: Path) -> None:
+    """``payload`` written to ``path`` with ``torch.save``, through a temporary file synced and
+    renamed (a store as it is written by its own code)."""
+    import torch
+
+    temporary = path.with_name(path.name + ".tmp")
+    torch.save(payload, temporary)
+    with open(temporary, "rb") as handle:
+        os.fsync(handle.fileno())
+    os.replace(temporary, path)
+
+
+def mentions(names: Sequence[str]) -> Callable[[Dict[str, Any]], Optional[str]]:
+    """Which of ``names`` (any letter case, a whole word) an episode's record says: in its text,
+    its source or its metadata; the first one, or None."""
+    import re
+
+    patterns = [(name, re.compile(r"(?<!\w)" + re.escape(name) + r"(?!\w)", re.IGNORECASE))
+                for name in sorted({str(n).strip() for n in names if str(n).strip()}, key=len, reverse=True)]
+
+    def said(record: Dict[str, Any]) -> Optional[str]:
+        text = " ".join(str(record.get(k) or "") for k in ("text", "source")) + " " + json.dumps(
+            record.get("metadata") or {}, default=str, ensure_ascii=False)
+        return next((name for name, pattern in patterns if pattern.search(text)), None)
+
+    return said
+
+
+def _held_entities(payload: Dict[str, Any], holds: Callable[[str], bool]) -> List[Tuple[int, str, int]]:
+    """The entities of an entity store's ``payload`` whose name ``holds`` says stay home and
+    that have face exemplars, as ``(identifier, name, exemplars)``."""
+    filled = payload.get("filled")
+    out = []
+    for record in payload.get("entities") or []:
+        index, name = int(record.get("identifier", -1)), str(record.get("name") or "")
+        if name and 0 <= index < (len(filled) if filled is not None else 0) and int(filled[index]) > 0 \
+                and holds(name):
+            out.append((index, name, int(filled[index])))
+    return out
+
+
+def _episodes_of(kind: str, path: Path, every: bool = False) -> Tuple[Dict[str, Any], List[Tuple[int, Dict[str, Any]]]]:
+    """An episodic ring's payload (``torch``) or an archive segment's arrays (``.npz``, no pickle),
+    and its episodes that have a visual signature (``every``: all of them), as ``(row, record)``."""
+    if kind == "episodes":
+        payload = _torch_data(path)
+        flags = payload.get("has_visual")
+        rows = [(int(r.get("index", -1)), r) for r in payload.get("episodes") or [] if isinstance(r, dict)]
+    else:
+        import numpy as np
+
+        with np.load(path, allow_pickle=False) as data:
+            payload = {key: data[key] for key in data.files}
+        flags = payload.get("has_visual")
+        rows = list(enumerate(json.loads(bytes(payload["records"]).decode("utf-8"))))
+    count = len(flags) if flags is not None else 0
+    return payload, [(row, record) for row, record in rows if 0 <= row < count and (every or bool(flags[row]))]
+
+
+def _episode_key(record: Dict[str, Any]) -> str:
+    """Which episode a record is, across a ring and its archive: when, from where, what."""
+    return json.dumps([record.get("timestamp"), record.get("source"), record.get("text")], default=str)
+
+
+def strip_store(kind: str, path: Path, names: Sequence[str], scratch: Path) -> Tuple[Optional[Path], int]:
+    """The store's file at ``path`` without the identifying views of the people ``names`` names:
+    for an entity store, the face exemplars of the entities called so; for an episodic ring or an
+    archive segment, the visual signature of every episode that names one of them (its words, its
+    memory vector and its text go, as everyone's words go). Written to a file in ``scratch``; None
+    when nothing in it changes. Returns it and how many views were taken."""
+    import numpy as np
+
+    scratch.mkdir(parents=True, exist_ok=True)
+    target = scratch / (hashlib.sha256(str(path).encode()).hexdigest()[:16] + path.name)
+    if kind == "entities":
+        held = {n.casefold() for n in names}
+        payload = _torch_data(path)
+        taken = _held_entities(payload, lambda name: name.strip().casefold() in held)
+        if not taken:
+            return None, 0
+        bank, filled = payload["bank"].clone(), payload["filled"].clone()
+        for index, _, _ in taken:
+            bank[index].zero_()
+            filled[index] = 0
+        _torch_bytes({**payload, "bank": bank, "filled": filled}, target)
+        return target, sum(count for _, _, count in taken)
+    said = mentions(names)
+    payload, rows = _episodes_of(kind, path)
+    taken = [row for row, record in rows if said(record)]
+    if not taken:
+        return None, 0
+    if kind == "episodes":
+        visual, flags = payload["visual"].clone(), payload["has_visual"].clone()
+        for row in taken:
+            visual[row].zero_()
+            flags[row] = False
+        _torch_bytes({**payload, "visual": visual, "has_visual": flags}, target)
+    else:
+        visual, flags = np.array(payload["visual"]), np.array(payload["has_visual"])
+        visual[taken] = 0
+        flags[taken] = False
+        with open(target, "wb") as handle:
+            np.savez(handle, **{**payload, "visual": visual, "has_visual": flags})
+    return target, len(taken)
+
+
 def household_names(registry: Dict[str, Any], path: Path = HOUSEHOLD) -> set:
     """The household's names, any letter case: the house's small models (AI roles, not people),
     from ``world/household.json`` and from the registry's ``household`` entries."""
@@ -346,8 +495,11 @@ def household_names(registry: Dict[str, Any], path: Path = HOUSEHOLD) -> set:
 
 
 def _views() -> Dict[str, int]:
-    """Counts of what is held back of someone: views of their voice and face, prints, scores."""
-    return {"voice_views": 0, "face_views": 0, "voice_prints": 0, "scores": 0}
+    """Counts of what is held back of someone: views of their voice and face, prints, scores (in
+    the people memories), the face exemplars an entity store keeps under their name, and the
+    visual signatures of the episodes that name them."""
+    return {"voice_views": 0, "face_views": 0, "voice_prints": 0, "scores": 0, "face_exemplars": 0,
+            "visual_signatures": 0}
 
 
 def plan(life: Path, record: Path, include_all: bool = False, household: Path = HOUSEHOLD) -> Dict[str, Any]:
@@ -359,7 +511,14 @@ def plan(life: Path, record: Path, include_all: bool = False, household: Path = 
     at all, or withdrew, or whose name it never learned (``unregistered``: how many records and
     how much of them; they never consented to anything). ``held_pids`` is what ``pack`` takes
     out: nothing when ``include_all`` (the owner sends everyone's). Names are kept only under
-    ``"name"`` of ``unconsented``, for the copy at home: ``public`` leaves them out."""
+    ``"name"`` of ``unconsented``, for the copy at home: ``public`` leaves them out.
+
+    The other stores of who someone is are held back the same way (``identity_stores``,
+    ``held_stores``: what ``pack`` takes out of each, by name): in each entity store, the face
+    exemplars of every entity called by the name of someone held back, or of no one registered
+    at all (a name it was told of someone who never registered); in each episodic store, the
+    visual signature of every episode that names someone held back. Their counts are in each
+    group's ``views`` (``face_exemplars``, ``visual_signatures``)."""
     from brain.research.participants import trip_consent
 
     registry = _registry(record)
@@ -373,6 +532,8 @@ def plan(life: Path, record: Path, include_all: bool = False, household: Path = 
             unconsented[name] = {"name": key, "pseudonym": entry.get("pseudonym", "?"), "role": entry.get("role"),
                                  "pids": {}, "views": _views()}
     unregistered: Dict[str, Any] = {"records": 0, "pids": {}, "views": _views()}
+    named: Dict[str, Dict[str, Any]] = {n: group for n, group in unconsented.items()}   # a name -> its group
+    going: set = set()                                    # names of the people-memory records that go
     for rel in people_folders(life):
         records = json.loads((Path(life) / rel / PEOPLE_JSON).read_text(encoding="utf-8")).get("people") or []
         for person in records:
@@ -380,19 +541,55 @@ def plan(life: Path, record: Path, include_all: bool = False, household: Path = 
             names = {str(n).strip().casefold() for n in [person.get("name") or "", *(person.get("aliases") or [])]
                      if str(n).strip()}
             if not pid or person.get("owner") or names & owners or names & house:
-                continue                                          # the owner's, and the house's models'
+                going |= names                                    # the owner's, and the house's models'
+                continue
             known = [entries[n] for n in sorted(names) if n in entries]
             if known and all(trip_consent(entry) for _, entry in known):
+                going |= names
                 continue                                          # they consented
             group = next((unconsented[n] for n in sorted(names) if n in unconsented), None)
             if group is None:
                 group = unregistered
                 unregistered["records"] += 1
             group["pids"].setdefault(rel, []).append(pid)
+            for n in names:
+                named.setdefault(n, group)
     for group in [*unconsented.values(), unregistered]:
         for rel, pids in group["pids"].items():
             for name, value in strip_people(Path(life) / rel, pids)[2].items():
                 group["views"][name] += value
+
+    def holder(name: str) -> Optional[Dict[str, Any]]:
+        """Whose group a name it knows someone by is in (None: theirs goes)."""
+        n = str(name).strip().casefold()
+        if not n or n in owners or n in house:
+            return None
+        if n in named:
+            return named[n]
+        if n in going or (n in entries and trip_consent(entries[n][1])):
+            return None
+        return unregistered                               # a name of no one registered (or one who withdrew)
+
+    held_stores: Dict[str, Dict[str, Any]] = {}
+    stores = identity_stores(life)
+    for kind, rel, store in stores:                       # the entity stores first: their names count too
+        if kind != "entities":
+            continue
+        taken = _held_entities(_torch_data(Path(life) / rel), lambda name: holder(name) is not None)
+        for _, name, count in taken:
+            holder(name)["views"]["face_exemplars"] += count
+            named.setdefault(name.strip().casefold(), holder(name))
+        if taken:
+            held_stores[rel] = {"kind": kind, "store": store, "names": sorted({n for _, n, _ in taken})}
+    said = mentions(list(named))
+    for kind, rel, store in stores:
+        if kind == "entities":
+            continue
+        taken = [said(record) for _, record in _episodes_of(kind, Path(life) / rel)[1]]
+        for name in filter(None, taken):
+            named[name.casefold()]["views"]["visual_signatures"] += 1
+        if any(taken):
+            held_stores[rel] = {"kind": kind, "store": store, "names": sorted(named)}
     held_pids: Dict[str, List[str]] = {}
     if not include_all:
         for group in [*unconsented.values(), unregistered]:
@@ -400,6 +597,7 @@ def plan(life: Path, record: Path, include_all: bool = False, household: Path = 
                 held_pids[rel] = sorted(set(held_pids.get(rel, [])) | set(pids))
     return {"include_all_biometrics": bool(include_all),
             "unconsented": list(unconsented.values()), "unregistered": unregistered, "held_pids": held_pids,
+            "held_stores": {} if include_all else held_stores,
             "held": [] if include_all else [p["pseudonym"] for p in unconsented.values()]}
 
 
@@ -414,7 +612,8 @@ def public(the_plan: Dict[str, Any]) -> Dict[str, Any]:
                             for p in the_plan.get("unconsented") or []],
             "unregistered": {"records": int(unregistered.get("records") or 0),
                              "views": dict(unregistered.get("views") or _views())},
-            "held_unregistered": bool(unregistered.get("records")) and not include}
+            "held_unregistered": (bool(unregistered.get("records"))
+                                  or any((unregistered.get("views") or {}).values())) and not include}
 
 
 # ------------------------------------------------------------------ packing
@@ -455,14 +654,21 @@ def pack(life: Path, record: Path, out: Path, the_plan: Dict[str, Any], held: Op
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     roots = {"life": Path(life), "record": Path(record)}
-    stripped: Dict[str, bytes] = {}
-    kept: Dict[str, Any] = {"folders": {}, "files": {}}
+    stripped: Dict[str, Any] = {}                       # what goes in a file's place: bytes, or a file
+    kept: Dict[str, Any] = {"folders": {}, "files": {}, "stores": {}}
     for rel, pids in _held_pids(the_plan).items():
         new_json, new_views, counts = strip_people(roots["life"] / rel, pids)
         for name, data in ((PEOPLE_JSON, new_json), (VIEWS, new_views)):
             if data is not None:
                 stripped[f"{rel}/{name}"] = data
         kept["folders"][rel] = {"pids": pids, "views": counts}
+    scratch = out / ".stripped"
+    for rel, spec in sorted((the_plan.get("held_stores") or {}).items()):
+        data, count = strip_store(spec["kind"], roots["life"] / rel, spec["names"], scratch)
+        if data is not None:
+            stripped[rel] = data
+            kept["stores"][rel] = {"kind": spec["kind"], "store": spec["store"], "names": list(spec["names"]),
+                                   "views": count}
     info: Dict[str, Any] = {"version": VERSION, "packed": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
                             "manifest": {}, "plan": public(the_plan), **(about or {})}
     for volume in volumes:
@@ -476,9 +682,11 @@ def pack(life: Path, record: Path, out: Path, the_plan: Dict[str, Any], held: Op
                 key = rel if volume == "life" else None
                 if key in stripped:
                     data = stripped[key]
-                    member.size = len(data)
-                    tar.addfile(member, io.BytesIO(data))
-                    files[rel] = hashlib.sha256(data).hexdigest()
+                    with (open(data, "rb") if isinstance(data, Path) else io.BytesIO(data)) as handle:
+                        member.size = data.stat().st_size if isinstance(data, Path) else len(data)
+                        reader = _Hashing(handle)
+                        tar.addfile(member, reader)
+                    files[rel] = reader.digest.hexdigest()
                     kept["files"][rel] = {"original": sha256_of(path), "stripped": files[rel]}
                     if held is not None:
                         copy = Path(held) / "life" / rel
@@ -495,6 +703,7 @@ def pack(life: Path, record: Path, out: Path, the_plan: Dict[str, Any], held: Op
                         files[rel] = "link:" + member.linkname
         _owned(target, owner)
         info["manifest"][volume] = files
+    shutil.rmtree(scratch, ignore_errors=True)
     if "record" in volumes:
         info["head"] = record_head(roots["record"])
         info["anchors"] = anchors_of(roots["record"])
@@ -646,23 +855,35 @@ def swap_in(volume: str, staged: Path, root: Path) -> int:
 
 
 def put_back(held: Path, life: Path) -> Dict[str, int]:
-    """Put the biometric data held at home back into the life's people memories: a file the trip
-    did not change gets its bytes from before the trip, byte for byte; one it changed gets the
-    held views, prints and scores added back for every person still in it. Counts of files
-    ``restored`` whole and ``merged``, and of people held back who are ``gone`` from it since."""
+    """Put the biometric data held at home back into the life's people memories, entity stores and
+    episodic stores: a file the trip did not change gets its bytes from before the trip, byte for
+    byte; one it changed gets the held views, prints and scores added back for every person still
+    in it, the face exemplars for every entity still called so, and the visual signatures for
+    every episode still there (in the ring, or in a segment its archive wrote on the trip). Counts
+    of files ``restored`` whole and ``merged``, of people held back who are ``gone`` from a people
+    memory since, and of the exemplars and signatures merged back (``identity_views``)."""
     held, life = Path(held), Path(life)
     index = held / "held.json"
-    counts = {"restored": 0, "merged": 0, "gone": 0}
+    counts = {"restored": 0, "merged": 0, "gone": 0, "identity_views": 0}
     if not index.exists():
         return counts
     kept = json.loads(index.read_text(encoding="utf-8"))
+    stores = kept.get("stores") or {}
+    restored = set()
     for rel, sums in sorted((kept.get("files") or {}).items()):
         here, before = life / rel, held / "life" / rel
         if not before.exists() or not here.parent.exists():
             continue
         if here.exists() and sha256_of(here) == sums.get("stripped"):
             shutil.copyfile(before, here)              # unchanged on the trip: as it was, byte for byte
+            restored.add(rel)
             counts["restored"] += 1
+            continue
+        if rel in stores:                              # an entity store here; an episodic store's files below
+            if stores[rel].get("kind") == "entities" and here.exists():
+                views = _merge_entities(before, here, stores[rel].get("names") or [])
+                counts["merged"] += bool(views)
+                counts["identity_views"] += views
             continue
         folder = rel.rsplit("/", 1)[0]
         pids = (kept.get("folders") or {}).get(folder, {}).get("pids") or []
@@ -676,7 +897,98 @@ def put_back(held: Path, life: Path) -> Dict[str, int]:
         elif here.exists():
             _merge_scores(before, here, alive)
         counts["merged"] += 1
+    # An episodic store's signatures, put back into every file of it that came back changed or new
+    # (an episode the ring let go of on the trip is in a segment written there).
+    by_store: Dict[str, List[str]] = {}
+    for rel, spec in stores.items():
+        if spec.get("kind") in ("episodes", "segment"):
+            by_store.setdefault(str(spec.get("store") or rel), []).append(rel)
+    for store, rels in sorted(by_store.items()):
+        said = mentions(sorted({n for rel in rels for n in stores[rel].get("names") or []}))
+        signatures: Dict[str, Any] = {}
+        for rel in rels:
+            if (held / "life" / rel).exists():
+                payload, rows = _episodes_of(stores[rel]["kind"], held / "life" / rel)
+                for row, record in rows:
+                    if said(record):
+                        signatures[_episode_key(record)] = _row_of(payload["visual"], row)
+        targets = [("episodes", store)] + [("segment", p.relative_to(life).as_posix())
+                                          for p in sorted((life / (store + ".archive")).glob("*.npz"))]
+        for kind, rel in targets:
+            if rel not in restored and (life / rel).is_file():
+                views = _merge_signatures(kind, life / rel, signatures)
+                counts["merged"] += bool(views)
+                counts["identity_views"] += views
     return counts
+
+
+def _row_of(visual: Any, row: int) -> Any:
+    """One episode's visual signature, as a NumPy array of its own (from a tensor or an array)."""
+    import numpy as np
+
+    value = visual[row]
+    return np.array(value.numpy() if hasattr(value, "numpy") else value)
+
+
+def _merge_entities(before: Path, here: Path, names: Sequence[str]) -> int:
+    """``here``'s entity store with the face exemplars held back of the entities ``names`` names
+    put back from ``before`` (an entity is the same by its identifier and its name, and gets them
+    back only where it has none of its own now). Returns how many exemplars."""
+    import torch
+
+    held = {str(n).strip().casefold() for n in names}
+    old, now = _torch_data(before), _torch_data(here)
+    old_names = {int(r.get("identifier", -1)): str(r.get("name") or "").strip().casefold()
+                 for r in old.get("entities") or []}
+    bank, filled, put = now["bank"].clone(), now["filled"].clone(), 0
+    for record in now.get("entities") or []:
+        index, name = int(record.get("identifier", -1)), str(record.get("name") or "").strip().casefold()
+        if name not in held or old_names.get(index) != name or not 0 <= index < min(len(filled), len(old["filled"])):
+            continue
+        if int(filled[index]) == 0 and int(old["filled"][index]) > 0 and bank.shape[1:] == old["bank"].shape[1:]:
+            bank[index] = torch.as_tensor(old["bank"][index]).to(bank.dtype)
+            filled[index] = int(old["filled"][index])
+            put += int(filled[index])
+    if put:
+        _torch_bytes({**now, "bank": bank, "filled": filled}, here)
+    return put
+
+
+def _merge_signatures(kind: str, path: Path, signatures: Dict[str, Any]) -> int:
+    """An episodic ring's or archive segment's file at ``path`` with the visual signatures held
+    back put back (``signatures``: by ``_episode_key``) into each episode that has none now.
+    Returns how many."""
+    import numpy as np
+
+    if not signatures:
+        return 0
+    payload, rows = _episodes_of(kind, path, every=True)
+    flags = payload["has_visual"]
+    found = [(row, signatures[_episode_key(record)]) for row, record in rows
+             if not bool(flags[row]) and _episode_key(record) in signatures
+             and tuple(np.shape(signatures[_episode_key(record)])) == tuple(payload["visual"].shape[1:])]
+    if not found:
+        return 0
+    if kind == "episodes":
+        import torch
+
+        visual, flags = payload["visual"].clone(), payload["has_visual"].clone()
+        for row, value in found:
+            visual[row] = torch.from_numpy(np.asarray(value)).to(visual.dtype)
+            flags[row] = True
+        _torch_bytes({**payload, "visual": visual, "has_visual": flags}, path)
+    else:
+        visual, flags = np.array(payload["visual"]), np.array(payload["has_visual"])
+        for row, value in found:
+            visual[row] = value
+            flags[row] = True
+        temporary = path.with_name(path.name + ".tmp")
+        with open(temporary, "wb") as handle:
+            np.savez(handle, **{**payload, "visual": visual, "has_visual": flags})
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    return len(found)
 
 
 def _merge_views(before: Path, here: Path, pids: Sequence[str]) -> None:

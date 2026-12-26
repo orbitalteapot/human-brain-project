@@ -5665,19 +5665,20 @@ def say_held(plan: dict, include: bool) -> List[str]:
 
     def counts(views: dict) -> str:
         return (f"{views.get('voice_views', 0)} voice views, {views.get('face_views', 0)} face views, "
-                f"{views.get('voice_prints', 0)} voice prints")
+                f"{views.get('voice_prints', 0)} voice prints, {views.get('face_exemplars', 0)} face exemplars "
+                f"under their name, {views.get('visual_signatures', 0)} visual signatures of episodes naming them")
 
-    if not unconsented and not unregistered.get("records"):
+    if not unconsented and not unregistered.get("records") and not any((unregistered.get("views") or {}).values()):
         return ["Everyone it knows by voice or face is the owner, the household, or consented (the consent text "
                 "includes training trips): all of it goes."]
     lines = ["Not covered by a consent (the consent text includes training trips):"]
     for person in unconsented:
         lines.append(f"  {person.get('pseudonym')} ({person.get('role')}, registered without a consent record): "
                      f"{counts(person.get('views') or {})}")
-    if unregistered.get("records"):
+    if unregistered.get("records") or any((unregistered.get("views") or {}).values()):
         lines.append(f"  {unregistered['records']} people-memory record(s) of people it met who are not registered (a "
-                     f"stranger, a guest, someone met before their name was known; forks' copies included): "
-                     f"{counts(unregistered.get('views') or {})}")
+                     f"stranger, a guest, someone met before their name was known; forks' copies included), and "
+                     f"names it was told of no one registered: {counts(unregistered.get('views') or {})}")
     if include:
         lines.append("--include-all-biometrics: their voice prints and face views GO too, on your decision; the "
                      "record says so.")
