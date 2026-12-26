@@ -16,16 +16,31 @@ it (``Seen.state["look"]``), and in the owner's view, the snapshots and the repl
 The file names the look in words, and gives each word its colour, so the owner chooses
 "fair" and "blond", not numbers. The look is the human body's: a body whose file says
 ``"look": "robot"`` (``optimus_like``) keeps its robot look, a white shell and a black face
-plate (``docs/body.md``; ``ROBOT_SHELL``, ``ROBOT_FACE``), in both worlds' eyes. The people of the house keep their own looks; nothing here
-changes them. The look-alike of the ``lookalike`` scenario copies the being's.
+plate (``docs/body.md``; ``ROBOT_SHELL``, ``ROBOT_FACE``), in both worlds' eyes. The look-alike of the
+``lookalike`` scenario copies the being's.
+
+**Everyone else** is drawn from the same palette (``Looks``): each person of the house in
+a look of their own, the words their card's ``"look"`` chooses in ``world/household.json``
+(no two of them alike, and none the being's), and anyone without one, a visitor, by their
+name (``named``: a skin, a hair and eyes by a mixed hash of the name, never with the skin
+and hair of the being or of one of the household). The realistic world draws them the same way
+(``being.gd`` ``drawn``; ``tests/looks.json`` holds both worlds to it). Those looks are how
+people are drawn, not something said of them: only the being's look, and its look-alike's,
+is in what is seen of a body (``shown``).
+
+    from world.being import Looks
+    looks = Looks.load()             # world/being.json and world/household.json
+    looks.person("Ingrid").words()   # {'skin': 'brown', 'hair': 'grey', 'eyes': 'brown'}
+    looks.named("Lena")              # a visitor's, by her name
 """
 
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Optional, Tuple, Union
+from typing import Dict, Mapping, Optional, Tuple, Union
 
 BEING_FILE = Path(__file__).with_name("being.json")
 PARTS = ("skin", "hair", "eyes")
@@ -69,6 +84,40 @@ def _rgb(value, what: str) -> RGB:
     return rgb  # type: ignore[return-value]
 
 
+Palette = Dict[str, Dict[str, RGB]]
+
+
+def load_palette(path: Union[str, Path, None] = None) -> Palette:
+    """The colour the being file (default ``world/being.json``) gives each word, part by part
+    (``"colors"``), in the file's order: the one palette everyone is drawn from. Without a
+    file, only the default look's own three words."""
+    path = Path(path) if path is not None else BEING_FILE
+    if not path.exists():
+        default = Look()
+        return {part: {getattr(default, part): default.colors()[part]} for part in PARTS}
+    palette = json.loads(path.read_text()).get("colors") or {}
+    return {part: {str(word): _rgb(rgb, f"{path}: {part} {word!r}")
+                   for word, rgb in (palette.get(part) or {}).items() if word != "about"}
+            for part in PARTS}
+
+
+def in_words(words: Mapping[str, object], palette: Palette, who: str, where: str = "'colors'",
+             default: Optional["Look"] = None) -> "Look":
+    """The look ``words`` (``{"skin", "hair", "eyes"}``) chooses, in the colours ``palette``
+    gives them. A word it does not give is an error, said with ``who`` and ``where``; a part
+    not chosen is ``default``'s (none: an error too)."""
+    chosen, colors = {}, {}
+    for part in PARTS:
+        word = words.get(part, getattr(default, part, None))
+        known = palette.get(part) or {}
+        if word is None or str(word) not in known:
+            raise ValueError(f"{who}'s {part} is {word!r}, which {where} does not give "
+                             f"(it gives {', '.join(sorted(known)) or 'none'})")
+        chosen[part] = str(word)
+        colors[part] = known[str(word)]
+    return Look(chosen["skin"], chosen["hair"], chosen["eyes"], colors["skin"], colors["hair"], colors["eyes"])
+
+
 def load_look(path: Union[str, Path, None] = None) -> Look:
     """The being's look in ``path`` (default ``world/being.json``); fair, blond and blue if
     there is no file. A file that cannot be read, or a word it gives no colour, is an
@@ -76,19 +125,8 @@ def load_look(path: Union[str, Path, None] = None) -> Look:
     path = Path(path) if path is not None else BEING_FILE
     if not path.exists():
         return Look()
-    data = json.loads(path.read_text())
-    chosen = data.get("look") or {}
-    palette = data.get("colors") or {}
-    words, colors = {}, {}
-    for part in PARTS:
-        word = str(chosen.get(part, getattr(Look, part)))
-        known = palette.get(part) or {}
-        if word not in known:
-            raise ValueError(f"{path}: the being's {part} is {word!r}, which 'colors' does not give "
-                             f"(it gives {', '.join(sorted(k for k in known if k != 'about')) or 'none'})")
-        words[part] = word
-        colors[part] = _rgb(known[word], f"{path}: {part} {word!r}")
-    return Look(words["skin"], words["hair"], words["eyes"], colors["skin"], colors["hair"], colors["eyes"])
+    chosen = json.loads(path.read_text()).get("look") or {}
+    return in_words(chosen, load_palette(path), f"{path}: the being", default=Look())
 
 
 def robot(agent) -> bool:
@@ -96,14 +134,6 @@ def robot(agent) -> bool:
     robot's shell and face plate, whatever the being's own look is."""
     spec = getattr(agent, "spec", None)
     return spec is not None and getattr(spec, "look", "human") == "robot"
-
-
-#: Anyone else's skin and hair (the people of the house, visitors), one of four each by
-#: their name, and their eyes: as the realistic world gives them (``humanoid.gd``
-#: ``_colors``, from Godot's hash of the name), so a face looks the same in either world.
-NAMED_SKINS: Tuple[RGB, ...] = ((0.87, 0.7, 0.58), (0.72, 0.53, 0.4), (0.55, 0.38, 0.27), (0.93, 0.78, 0.67))
-NAMED_HAIRS: Tuple[RGB, ...] = ((0.22, 0.15, 0.1), (0.55, 0.4, 0.22), (0.12, 0.1, 0.09), (0.62, 0.6, 0.58))
-NAMED_IRIS: RGB = (0.18, 0.13, 0.1)
 
 
 def name_hash(text: str) -> int:
@@ -114,25 +144,139 @@ def name_hash(text: str) -> int:
     return value
 
 
+def mixed_hash(text: str) -> int:
+    """``name_hash`` with its bits mixed (MurmurHash3's finaliser), so that every part of a
+    look drawn from it depends on the whole name: djb2's low bits are little more than the
+    sum of the characters. ``being.gd`` ``mixed_hash`` is the same, in 32 bits."""
+    value = name_hash(text)
+    value ^= value >> 16
+    value = (value * 0x85EBCA6B) & 0xFFFFFFFF
+    value ^= value >> 13
+    value = (value * 0xC2B2AE35) & 0xFFFFFFFF
+    return value ^ (value >> 16)
+
+
+class Looks:
+    """How everyone is drawn, in both worlds alike: a being by its look (``shown``), each
+    person of the house by their own (``person``: their card's ``"look"`` in the household
+    file), anyone else by their name (``named``). All in the being file's palette."""
+
+    def __init__(self, being: Optional[Look] = None, palette: Optional[Palette] = None,
+                 people: Optional[Mapping[str, Look]] = None):
+        self.being = being if being is not None else Look()
+        self.palette = palette if palette is not None else load_palette()
+        self.people: Dict[str, Look] = dict(people or {})
+        # Nobody without a look of their own has the face (skin and hair) of the being or of
+        # one of the house.
+        self.taken = {_face(self.being)} | {_face(look) for look in self.people.values()}
+        self._named: Dict[str, Look] = {}
+
+    @classmethod
+    def load(cls, being: Union[str, Path, Look, None] = None, household=None) -> "Looks":
+        """The looks a world draws: the being file ``being`` (a path; default
+        ``world/being.json``; a ``Look`` is the being's look, the palette the default
+        file's) and the household ``household`` (the file's data, or its path; default
+        ``world/household.json``)."""
+        from .people import HOUSEHOLD_FILE, load_household         # world/people.py imports the world
+
+        where = HOUSEHOLD_FILE
+        if household is None or isinstance(household, (str, os.PathLike)):
+            where = Path(household) if household is not None else HOUSEHOLD_FILE
+            household = load_household(where)
+        path = None if isinstance(being, Look) else being
+        palette = load_palette(path)
+        look = being if isinstance(being, Look) else load_look(path)
+        return cls(look, palette, household_looks(household, palette, where, path or BEING_FILE))
+
+    def person(self, name: str) -> Optional[Look]:
+        """A person of the house's own look, or None for anyone without one."""
+        return self.people.get(name)
+
+    def named(self, name: str) -> Look:
+        """The look of someone without one of their own, by their name: a skin, a hair and
+        eyes from the palette, chosen by ``mixed_hash`` (the skin by its remainder by the
+        number of skins, then the hair by what is left, then the eyes). A face is its skin
+        and hair (the eyes are a few pixels), so where those two are the being's or one of
+        the household's, the next hair is taken, until they are no one's."""
+        look = self._named.get(name)
+        if look is None:
+            look = self._named[name] = self._pick(name)
+        return look
+
+    def _pick(self, name: str) -> Look:
+        skins, hairs, eyes = (list(self.palette.get(part) or {}) for part in PARTS)
+        if not (skins and hairs and eyes):
+            raise ValueError("the being file's 'colors' gives no skin, hair or eyes to draw people in")
+        tint = mixed_hash(name)
+        skin, tint = tint % len(skins), tint // len(skins)
+        hair, tint = tint % len(hairs), tint // len(hairs)
+        eye = tint % len(eyes)
+        for step in range(len(hairs)):
+            if (skins[skin], hairs[(hair + step) % len(hairs)]) not in self.taken:
+                hair = (hair + step) % len(hairs)
+                break
+        return in_words({"skin": skins[skin], "hair": hairs[hair], "eyes": eyes[eye]}, self.palette, name)
+
+    def of(self, name: str) -> Look:
+        """How ``name`` is drawn without a look shown: their own, else their name's."""
+        return self.person(name) or self.named(name)
+
+    def drawn(self, agent) -> Optional[Look]:
+        """How a human body's head is drawn: its look (``shown``), else its own (a person of
+        the house), else its name's; None for a robot body (its shell and face plate)."""
+        if robot(agent):
+            return None
+        return shown(agent) or self.of(getattr(agent, "name", "") or getattr(agent, "id", ""))
+
+
+def _face(look: Look) -> Tuple[str, str]:
+    return look.skin, look.hair
+
+
+def household_looks(household: Mapping[str, object], palette: Palette,
+                    where: Union[str, Path] = "the household file",
+                    palette_file: Union[str, Path] = "the being file") -> Dict[str, Look]:
+    """Each person of the house's own look, by name: their card's ``"look"`` in words, in
+    ``palette``'s colours. A word it does not give is an error: the owner chose it."""
+    out: Dict[str, Look] = {}
+    for card in household.get("household", []) or []:
+        words = card.get("look") if isinstance(card, Mapping) else None
+        if words:
+            out[str(card["name"])] = in_words(words, palette, f"{where}: {card['name']}",
+                                              f"{palette_file}'s 'colors'")
+    return out
+
+
+_DEFAULT: Dict[str, object] = {}
+
+
+def default_looks() -> Looks:
+    """The looks of the default files (``world/being.json``, ``world/household.json``),
+    read again when either changes."""
+    from .people import HOUSEHOLD_FILE
+
+    stamp = tuple(p.stat().st_mtime if p.exists() else None for p in (BEING_FILE, HOUSEHOLD_FILE))
+    if _DEFAULT.get("stamp") != stamp:
+        _DEFAULT.update(stamp=stamp, looks=Looks.load())
+    return _DEFAULT["looks"]  # type: ignore[return-value]
+
+
 def named(name: str) -> Look:
-    """The face of someone without a look of their own, by their name (``NAMED_SKINS``):
-    no words, only how they are drawn."""
-    tint = name_hash(name)
-    return Look("", "", "", NAMED_SKINS[tint % 4], NAMED_HAIRS[(tint // 4) % 4], NAMED_IRIS)
+    """The face of someone without a look of their own, by their name (``Looks.named``, the
+    default files')."""
+    return default_looks().named(name)
 
 
-def drawn(agent) -> Optional[Look]:
-    """How a human body's head is drawn: its look (``shown``), else its name's (``named``);
-    None for a robot body (its shell and face plate)."""
-    if robot(agent):
-        return None
-    return shown(agent) or named(getattr(agent, "name", "") or getattr(agent, "id", ""))
+def drawn(agent, looks: Optional[Looks] = None) -> Optional[Look]:
+    """How a human body's head is drawn (``Looks.drawn``; ``looks``, a world's, default
+    the default files'); None for a robot body (its shell and face plate)."""
+    return (looks or default_looks()).drawn(agent)
 
 
 def shown(agent) -> Optional[Look]:
     """The look a body shows: its look (a being's, or a look-alike's copy of it), unless it
-    lives in a robot body, which keeps its robot look. None for anyone without one (the
-    people of the house, visitors)."""
+    lives in a robot body, which keeps its robot look. None for anyone else (the people of
+    the house, visitors): their looks are how they are drawn (``Looks``), not shown."""
     look = getattr(agent, "look", None)
     if look is None or robot(agent):
         return None

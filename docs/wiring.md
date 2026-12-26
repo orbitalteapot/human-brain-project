@@ -151,7 +151,7 @@ Paths are `file:line`. `hbp` is the `./hbp` script; `compose` is `deploy/compose
 | `./hbp add`, `./hbp status` | `hbp:1946`, `hbp:1606`: the devices from the life's registry and the status its own coordinator writes | **Wired, but only unit-tested** |
 | Backup and restore | `hbp:2737` `cmd_backup`, `hbp:2786` `cmd_restore` | **Wired, but only unit-tested** |
 | One machine for everything (`./hbp setup all`) | `deploy/compose.all.yaml`: the world and the GPU hosts on the life's network | **Wired and tested on the deployed path** |
-| The core across machines: core shards at night (`./hbp add NAME --roles core`) | `deploy/compose.core-shard.yaml` (the `core-shard` service: the GPU, one macvlan network on the cable, no port) → `entry: core-shard` `brain.regionparallel shard --forever`; `deploy/compose.core-life.yaml` (the life on the same link) → the life's `--core-shard/--core-link/--core-address` (`hbp` `life_env`) → `brain/regionparallel/lifecore.py` `night_for` in `live_in_world.py`, `night.py`, `run_life.py` | **Wired and tested on the deployed path** (`test_wiring`: the shard service and the core-link binding only, its process and the life's command line parsed); the night itself across two gloo processes (`test_core_night`); NCCL and the macvlan link only on real machines |
+| The core across machines: core shards at night (`./hbp add NAME --roles core`) | `deploy/compose.core-shard.yaml` (the `core-shard` service: the GPU, one macvlan network on the cable, no port) → `entry: core-shard` `brain.regionparallel shard --forever`; `deploy/compose.core-life.yaml` (the life on the same link) → the life's `--core-shard/--core-link/--core-address` (`hbp` `life_env`) → `brain/regionparallel/lifecore.py` `night_for` in `live_in_world.py`, `night.py`, `run_life.py` | **Wired and tested on the deployed path** (`test_wiring`: the shard service and the core-link binding only, its process and the life's command line parsed); the night itself across two gloo processes (`test_core_night`); run as a whole stack on two simulated machines in containers, the macvlan link on a veth pair ([rehearsal.md](rehearsal.md#two-machines-and-a-core-shard-in-containers-2526-december-2026)); NCCL and a real cable only on real machines |
 
 ### Measures of its self
 
@@ -174,7 +174,9 @@ What is left, and what it would take:
   (the door's relay and an authenticated socket), which is not built.
 * **The feature hosts are not checked while the life runs.** `system_check.py` cannot
   open the feature port the life holds, so `./hbp check` says to read the life's log
-  ("Senses: ..."). A status file written by the life's feature pool would let it check.
+  ("Senses: ..."). The life's feature pool now writes which hosts serve it, and what
+  (`features.json` beside the registry), and `./hbp status` shows it ("gpu-pc connected,
+  feature host: serves hearing, speaker, vision"); `./hbp check` could read the same file.
 * **The battery during its infancy.** The 05:30 battery writes through the life's page,
   which opens only when it moves into real time; a battery due during the first hours
   finds nothing to write to and tries again the next day.

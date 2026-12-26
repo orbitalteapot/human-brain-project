@@ -480,7 +480,9 @@ it: a seen body's `state["look"]` is `{"skin": "fair", "hair": "blond", "eyes": 
 directly and in the mirror; the eyes draw its skin, a cap of blond hair and, when it faces
 the eye, blue eyes; the owner's view and the snapshots carry `look` (the words and their
 colours) beside `color`. Its clothes and `color` are as before. The look-alike copies it.
-The people of the house keep their own looks (no `look`), and a being in a robot body
+The people of the house have looks of their own, drawn alike in both worlds (each card's
+`look` in `world/household.json`; a visitor's by their name: `world/being.py` `Looks`) but
+not in what is seen of them (no `look`), and a being in a robot body
 (`"look": "robot"` in its body file) keeps the robot's look: no `look`, and the eyes draw
 it as the realistic world does, a white shell with a black face plate.
 `tests/test_being_look.py` checks both worlds read the same file and agree.
@@ -595,10 +597,11 @@ beliefs · `world/minds.py` how they talk · `world/nature.py` what they say abo
 `world/hosting.py`, `world/people_host.py` people played by small models · `world/home_network.py`
 nothing leaves the house ·
 `world/scenarios.py` the scenarios · `world/eyes.py` the rendered view ·
-`world/being.json`, `world/being.py` how the being looks ·
+`world/being.json`, `world/being.py` how the being looks, and everyone else ·
 `world/bodies.py`, `world/bodies/` the bodies · `world/skills.py` skills over time ·
 `world/server.py`, `world/client.py`, `world/static/index.html` the socket and the
 owner's page · `tests/test_world.py`, `tests/test_world_people.py`,
 `tests/test_world_server.py`, `tests/world_visit.js`, `tests/test_activities.py`,
 `tests/test_people_host.py`, `tests/test_body_skills.py`, `tests/test_being_look.py`,
-`tests/test_locale.py`, `tests/test_seasons.py`, `tests/test_lamps.py` (with `tests/lamps.json`).
+`tests/test_locale.py`, `tests/test_seasons.py`, `tests/test_lamps.py` (with `tests/lamps.json`),
+`tests/test_faces.py` (with `tests/looks.json`: how people are drawn).

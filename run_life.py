@@ -29,6 +29,15 @@ asleep, the day's diary, relive, consolidate, practice, connect, tune, improve),
 owner's visits, its name
 (none until ``--name`` or its owner gives one in the world).
 
+**One night a night.** A real night is kept in ``<checkpoint>.night.json``
+(``brain/agency/night.py``'s ``NightLedger``): started again inside its window (``./hbp
+update``, ``backup``, ``restore``, a crash) after tonight's night ran, or after one stopped
+in the middle of its phases, it rests in bed until the window closes — no second set of
+phases, growth step or report (docs/night.md). Its infancy's accelerated days and their
+compressed nights are not the house's nights: they neither read nor write it, so a start
+inside the window lives them as ever; with ``--grow-when night`` its days are lived in the
+``grow`` phase of its real nights, which the rule covers.
+
 **The checkpoint carries everything**: ``<checkpoint>`` (weights: its body, the
 connections it formed, the optimizer, its age), ``.self.json`` (its autobiography),
 ``.tuning.json`` (what it learned about training itself), ``.practice.jsonl`` (practice
@@ -143,10 +152,11 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
         voice = load_instrument(args.voice, str(device))
     from brain.regionparallel.pipeline import ShardLost
 
-    def lost(where: str, why: str) -> bool:
+    def lost(where: str, why: str, said: bool = False) -> bool:
         """A core shard lost: nothing since the last saved day is kept; the next start
-        decides again (this Spark alone if the brain fits it, or it waits)."""
-        log(f"[grow] {where}: {why}; nothing since the last saved day is kept")
+        decides again (this Spark alone if the brain fits it, or it waits). ``said``: the
+        night's report above already says why (once, plainly)."""
+        log(f"[grow] {where}: {'abandoned' if said else why}; nothing since the last saved day is kept")
         if research is not None:
             research.night("report", summary=f"{where}: {why}", kept=False, saved=False,
                            accelerated=True, day=schedule.days_done + 1, abandoned=where, lost=why)
@@ -163,7 +173,8 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
         try:
             metrics = live_day(life, schedule, log=log, log_every=max(args.log_every, 1))
         except ShardLost as error:
-            return lost("the accelerated day", str(error))
+            log(f"[grow] the error, in full: {error.detail}")
+            return lost("the accelerated day", error.during("the accelerated day"))
         phases = night_phases(trainer, args.checkpoint, args.corpora, args.journal, tuner,
                               state=args.state, measure=budget,
                               record=(lambda row: research.night("growth", accelerated=True, **row))
@@ -177,7 +188,7 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
         report = compressed_night(trainer, phases, own.accelerated_night_minutes, log=log)
         log(report.describe())
         if getattr(report, "lost", ""):
-            return lost(f"its night ({report.abandoned})", report.lost)
+            return lost(f"its night ({report.abandoned})", report.lost, said=True)
         saved = save_everything(trainer, args.checkpoint, tuner)
         if research is not None:                                        # research
             from brain.research.record import provenance
@@ -240,8 +251,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                                    days=schedule.days_done)
             if not grown:
                 return 1
+            print(schedule.describe())         # "living in real time (...)": the line the docs name
         if own.only_grow:
-            print(schedule.describe())
+            if not schedule.days_done or schedule.growing:
+                print(schedule.describe())
             return 0
         args.grow_schedule = schedule            # grows at night, if that is the schedule
         return live(args, cfg, device, research=research)

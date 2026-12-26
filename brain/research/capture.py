@@ -666,6 +666,12 @@ class Capture:
         night), or None."""
         return self.record.paused
 
+    @property
+    def lived_night(self) -> Optional[str]:
+        """The newest night (``HouseNight.night_of``: the date its window opened) whose real
+        night's report arrived inside it, by the writer's clock; None if none."""
+        return getattr(self.record, "lived_night", None)
+
     def alerts(self, count: int = 20) -> List[Dict[str, Any]]:
         """The newest welfare alerts, newest last: the monitor's, else those kept in
         ``<root>/alerts.jsonl``."""

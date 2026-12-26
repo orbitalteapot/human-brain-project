@@ -342,8 +342,9 @@ life already borrows** (DINOv2, frozen, on the GPU PC): no new model, no new dow
   camera (`world.gd` `face_box`); a robot from its detector's face box, mapped into the
   view's crop and checked against the aligned depth (a face whose depth is half a metre
   nearer than the person is hidden: `world/robot/perception.py` `face_in_view`). The
-  reference world now draws the household's faces as Godot does (skin and hair by the
-  name, by Godot's own hash: `world/being.py` `named`), so a face is the same in both.
+  reference world draws everyone's face as Godot does: the household in their own looks
+  (`world/household.json`), anyone else by their name, by Godot's own hash, mixed
+  (`world/being.py` `Looks`; `tests/looks.json`), so a face is the same in both.
 * **The crop and its features.** The life memory (`LifeMemory.observe`) crops the eye's
   own frame there — the view at its full resolution (448 px at the presets that borrow
   vision), or, on a robot whose camera is sharper than the view, the camera's own square
@@ -373,16 +374,18 @@ machine):
 
 | encoder | hit (faces drawn differently) | wrong | not sure | strangers accepted | pair EER |
 |---|---|---|---|---|---|
-| the crop's mean colours, 4x4 (the floor any encoder should beat) | 57% | 0% | 43% | 42% | 0.39 |
-| tiny random stand-in (plumbing only) | 0% | 0% | 100% | 0% | 0.43 |
+| the crop's mean colours, 4x4 (the floor any encoder should beat) | 57% | 6% | 37% | 79% | 0.37 |
+| tiny random stand-in (plumbing only) | 2% | 0% | 98% | 0% | 0.45 |
 
 What that shows: at a 224-pixel view and 90-degree eye a face is small (about 25 pixels
 across at 1 m, 10 at 2.5 m; at the presets' 448 now 49 and 20, and 12 at 4 m where 224
-gave 6, too small to look at), and the room's light and what is behind the head
-weigh as much as the face; and **Marit and Ingrid have the same face** in both worlds
-(the same skin and hair by their names: no encoder can tell them apart; the measure says
-so and does not count it against the encoder). A random encoder names no one: the memory
-stays "not sure".
+gave 6, too small to look at), and the room's light and what is behind the head weigh as
+much as the face. Each person of the house has a look of their own now
+(`world/household.json`; before, Marit and Ingrid's names gave them the same face and the
+measure left them out), so all four count. The mean colours still take Ingrid, whose skin
+is Marit's and whose hair is grey, for Marit at times (15 of her views), and accept most
+visitors as someone they met: the floor, not a face encoder. A random encoder names
+almost no one: the memory stays "not sure".
 
 **The choice, and what decides it.** DINOv2 stays the face encoder: the owner's rule
 prefers it (no new model), and nothing here shows it failing — it could not be measured.

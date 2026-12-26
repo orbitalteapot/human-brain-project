@@ -27,6 +27,11 @@ night ends on time, saves nothing (what that phase was changing may be half chan
 so and exits 1, without waiting for it. A night outside the window does nothing (use
 ``--wait`` to wait for it).
 
+**One night a night** (``brain/agency/night.py``'s ``NightLedger``, ``<checkpoint>.night.json``):
+run again inside the window after tonight's night ended, or after one that was stopped in
+the middle of its phases, it does not sleep again: it says so and exits 0. Only a night
+stopped before any phase began runs again.
+
 Run it from cron or a systemd timer (docs/night.md):
 
     0 1 * * *  cd /path/to/human-brain-project && python night.py --checkpoint ... --corpora ...
@@ -58,8 +63,8 @@ from typing import Optional, Sequence
 from brain import Brain
 from brain.agency.build import load_tuner, save_tuner
 from brain.agency.night import (
-    Window, connect_phase, consolidate_phase, remember_night, run_night, tonight, tune_phase,
-    wait_for,
+    NightLedger, Window, connect_phase, consolidate_phase, house_clock, remember_night, run_night,
+    tonight, tune_phase, wait_for,
 )
 from brain.agency.practice import practice_phase
 from brain.agency.sleep import TRAINING_TOTAL_STEPS, text_root, training_on
@@ -109,6 +114,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     window = Window.parse(args.window)
     if args.wait:
         wait_for(window)
+    # One night a night: tonight's ran already, or was stopped in the middle of its phases.
+    ledger = NightLedger.beside(args.checkpoint)
+    started = house_clock()
+    if window.contains(started):
+        unfinished = ledger.unfinished()
+        if unfinished is not None:
+            ledger.settle(unfinished, now=started)
+        entry = ledger.tonight(started)
+        if NightLedger.rule(entry) in ("ended", "interrupted"):
+            print(f"Not sleeping again: {NightLedger.describe(entry)}. One night a night: the next "
+                  f"night is at {window.opens(started).strftime('%H:%M')} tomorrow.")
+            return 0
+        if NightLedger.rule(entry) == "again":
+            print(f"{NightLedger.describe(entry)} when it stopped: nothing of it happened, so it begins again.")
     journal = args.journal or args.corpora / "text" / "learned" / "journal.txt"
     busy = training_on(args.checkpoint)
     if busy is not None:
@@ -193,6 +212,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         acquire(args.checkpoint.parent, stage="night", device=str(device),
                 checkpoint=str(args.checkpoint))
     try:
+        if window.contains(house_clock()):
+            ledger.began(house_clock(), window)
+            phases = ledger.marking(phases)
         report = run_night(phases, window)
         print(report.describe())
         if report.abandoned and not report.lost:
@@ -200,14 +222,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if report.abandoned:
             # The night ended on time without that phase, which may still be changing the
             # brain, its autobiography and the tuner: none of them is saved tonight.
-            print(f"Nothing of tonight is saved: {report.abandoned} was still running when the night "
-                  f"had to end (it is left behind, and stops as this process ends).")
+            ledger.ended(report)
+            print("Nothing of tonight is saved: " + (
+                f"the night was abandoned in {report.abandoned}." if report.lost else
+                f"{report.abandoned} was still running when the night had to end (it is left behind, "
+                f"and stops as this process ends)."))
             return 1
         remember_night(trainer.self_model, report,
                        age_years=float(getattr(trainer, "age_years", 0.0) or 0.0))
         if report.changed:
             saved = trainer.save(args.checkpoint)
             if not saved.get("saved"):
+                ledger.ended(report, saved=False)
                 return 1
             if episodic is not None:
                 episodic.save(episodes)
@@ -215,6 +241,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         else:
             trainer.self_model.save(args.checkpoint.with_suffix(args.checkpoint.suffix + ".self.json"))
         save_tuner(tuner, args.checkpoint)
+        ledger.ended(report, saved=bool(report.changed))
     finally:
         if core is not None:
             core.close()

@@ -160,6 +160,9 @@ def test_adding_a_core_shard_on_the_spark_gives_the_life_the_core_link(tmp_path,
     out = capsys.readouterr().out
     shard_line = next(l for l in out.splitlines() if "--roles core --core-spark" in l)
     assert "--core-spark 192.168.100.11" in shard_line
+    # One line to run on it, the one with the core link's options (the rehearsal printed a
+    # first one without them, which fails there).
+    assert out.count("./hbp add --join") == 1
     assert "--core-address 192.168.100.12" in out            # a free address on the link, suggested
     machines = json.loads((tmp_path / "hbp" / "machines.json").read_text())
     assert machines["spark2"]["core_address"] == "192.168.100.12"
@@ -168,8 +171,12 @@ def test_adding_a_core_shard_on_the_spark_gives_the_life_the_core_link(tmp_path,
     words = ran[-1]
     assert code == 0 and words[words.index("brain.growth"):][:3] == ["brain.growth", "grow", "--plan"]
     assert words[words.index("--core-shard") + 1] == "spark2" and "192.168.100.0/24" in words
-    # A second shard joins the same link; the first keeps its address.
-    _run(tmp_path, monkeypatch, "--dry-run", "add", "pc32", "--roles", "core")
+    # A second shard joins the same link; the first keeps its address. With other roles too,
+    # still one line, every role in it.
+    capsys.readouterr()
+    _run(tmp_path, monkeypatch, "--dry-run", "add", "pc32", "--roles", "core,encoders")
+    out = capsys.readouterr().out
+    assert out.count("./hbp add --join") == 1 and "--roles core,encoders --core-spark 192.168.100.11" in out
     cfg = hbp.load(tmp_path / "hbp")
     assert cfg["spark"]["core_shards"] == ["spark2", "pc32"]
     assert json.loads((tmp_path / "hbp" / "machines.json").read_text())["pc32"]["core_address"] == "192.168.100.13"
@@ -208,6 +215,55 @@ def test_add_on_a_shard_sets_up_the_core_shard_service_alone(tmp_path, monkeypat
     with pytest.raises(SystemExit, match="--core-spark"):
         _run(tmp_path / "again", monkeypatch, "--dry-run", "add", "--join", join, "--roles", "core", "--yes",
              "--no-build")
+
+
+def test_add_on_a_shard_passes_the_build_options_on_and_cpu_images_ask_for_no_gpu(tmp_path, monkeypatch, capsys):
+    """Found in the two-machine rehearsal: ./hbp add --join builds the images (it runs ./hbp
+    setup gpu), and a failed build says to give --ca-file, which ./hbp add did not take; and a
+    shard with CPU images asked Docker for an NVIDIA device all the same ("could not select
+    device driver nvidia")."""
+    from brain.distributed.devices import Registry
+
+    registry = Registry(tmp_path / "devices.json")
+    join = registry.join_code(registry.add("shard1"), "spark.lan:47475")
+    monkeypatch.setattr(hbp, "machine_resources", lambda: dict(SPARK, host="shard1"))
+    seen = []
+    real = hbp.main
+
+    def main(argv=None):
+        seen.append(list(argv or []))
+        return real([*argv, "--cpu"] if argv and argv[0] == "setup" else argv)
+
+    monkeypatch.setattr(hbp, "main", main)
+    code, _ = _run(tmp_path, monkeypatch, "--dry-run", "add", "--join", join, "--roles", "core", "--yes",
+                   "--no-build", "--core-spark", "192.168.100.11", "--core-link", "192.168.100.0/24",
+                   "--core-iface", "cable0", "--core-address", "192.168.100.12",
+                   "--ca-file", "/home/kari/proxy-ca.pem", "--torch-index", "pypi", "--base", "my-base:1")
+    assert code == 0
+    setup = next(argv for argv in seen if argv and argv[0] == "setup")
+    for flag, value in (("--ca-file", "/home/kari/proxy-ca.pem"), ("--torch-index", "pypi"), ("--base", "my-base:1")):
+        assert setup[setup.index(flag) + 1] == value
+    cfg = hbp.load(tmp_path / "hbp")
+    assert cfg["variant"] == "cpu" and cfg["torch_index"] == "pypi" and cfg["base"] == "my-base:1"
+    names = [p.name for p in hbp.compose_files(cfg)]
+    assert "compose.core-shard.yaml" in names and "compose.core-shard-gpu.yaml" not in names
+    cfg["variant"] = "gpu"
+    assert "compose.core-shard-gpu.yaml" in [p.name for p in hbp.compose_files(cfg)]
+
+
+def test_check_counts_the_core_link_as_the_life_s_own_internal_network():
+    """Found in the two-machine rehearsal: with a core shard the life is on the core link
+    too, and ./hbp check said its networks were NOT internal (the macvlan had a gateway)."""
+    cfg = hbp.defaults()
+    cfg["roles"] = ["spark"]
+    assert hbp.life_network_row(cfg, ["hbp_life"], True)[0]
+    assert not hbp.life_network_row(cfg, ["hbp_core", "hbp_life"], True)[0]      # no shard: not its own
+    cfg["spark"].update(core_shards=["shard1"], core_link="192.168.100.0/24", core_iface="eth1",
+                        core_address="192.168.100.11")
+    ok, words = hbp.life_network_row(cfg, ["hbp_core", "hbp_life"], True)
+    assert ok and "the core link" in words
+    assert not hbp.life_network_row(cfg, ["hbp_core", "hbp_life"], False)[0]     # one with a way out
+    assert not hbp.life_network_row(cfg, ["hbp_core", "hbp_life", "hbp_web"], True)[0]
 
 
 def test_enrolling_the_gpu_pc_offers_the_spark_the_preset_its_card_serves(tmp_path, monkeypatch, capsys):
@@ -274,6 +330,29 @@ def test_check_says_reachable_authenticated_and_speed_and_warns_when_slow(tmp_pa
     assert seen["core link to gone"][0] == "FAIL" and "not reachable" in seen["core link to gone"][1]
 
 
+def test_a_shard_not_admitted_yet_is_not_red_on_its_own_side(tmp_path, monkeypatch):
+    """Found in the two-machine rehearsal: ./hbp check on the shard before the Spark's said
+    FAIL "reachable / not authenticated": it is waiting at the Spark's door, and only the
+    Spark's check (or a night) admits it."""
+    cfg = hbp.defaults()
+    cfg.update(roles=["gpu"], variant="cpu")
+    cfg["gpu"].update(hosts="none", core_join="brain1.x", core_spark="192.168.100.11",
+                      core_link="192.168.100.0/24", core_iface="cable0", core_address="192.168.100.12")
+    waiting = {"spark": "192.168.100.11", "link": "192.168.100.12", "reachable": True, "authenticated": False,
+               "door": "closed (it opens at night, or for ./hbp check there)", "state": "waiting at the Spark's door"}
+    monkeypatch.setattr(hbp, "core_check_rows", lambda cfg, home, docker: [waiting])
+    report = hbp.Report()
+    hbp.check_core(cfg, tmp_path, hbp.Docker(dry=True), report)
+    (_, state, detail), = report.rows
+    assert state == "note" and "./hbp check on the Spark admits it" in detail
+    # Unreachable is red still.
+    monkeypatch.setattr(hbp, "core_check_rows", lambda cfg, home, docker: [
+        dict(waiting, reachable=False, detail="OSError: No route to host")])
+    report = hbp.Report()
+    hbp.check_core(cfg, tmp_path, hbp.Docker(dry=True), report)
+    assert report.rows[0][1] == "FAIL"
+
+
 def test_status_shows_each_core_shards_stage_and_memory(tmp_path, monkeypatch, capsys):
     cfg = hbp.defaults()
     cfg.update(roles=["spark"], variant="cpu")
@@ -291,3 +370,135 @@ def test_status_shows_each_core_shards_stage_and_memory(tmp_path, monkeypatch, c
     text = "\n".join(lines)
     assert "this Spark          workspace layers 0-3" in text
     assert "spark2             workspace layers 4-27, 128.0 GB unified GPU" in text
+
+
+def test_a_machine_without_the_life_is_not_told_of_the_life_s_clone(monkeypatch):
+    """Found in the two-machine rehearsal: on a core shard ./hbp up and ./hbp update spoke of
+    "the life's clone", which only the Spark has."""
+    cfg = hbp.defaults()
+    cfg.update(roles=["gpu"], variant="cpu")
+    docker = hbp.Docker()
+    monkeypatch.setattr(docker, "output", lambda command, check=True: "0123456789abcdef0123\n")
+    note = hbp.images_behind(cfg, docker)
+    assert note.startswith("NOTE: the images hold commit 0123456789ab") and "life" not in note
+    cfg["roles"] = ["spark"]
+    assert "and the life's clone" in hbp.images_behind(cfg, docker)
+
+
+def test_down_on_a_machine_without_the_life_does_not_speak_of_it(tmp_path, monkeypatch, capsys):
+    cfg = hbp.defaults()
+    cfg.update(roles=["gpu"], variant="cpu")
+    cfg["nets"] = hbp.choose_nets([])
+    hbp.save(cfg, tmp_path / "hbp")
+    monkeypatch.setenv("HBP_HOME", str(tmp_path / "hbp"))
+    assert hbp.main(["--dry-run", "down"]) == 0
+    out = capsys.readouterr().out
+    assert "Stopped." in out and "the life" not in out.split("Stopped.")[1]
+
+
+def test_status_shows_a_feature_host_that_serves_the_life_as_connected():
+    """Found in the two-machine rehearsal: the GPU PC's feature host served the life's every
+    sense on the feature port, and ./hbp status said "gpu-pc  not connected  nothing yet"."""
+    row = {"name": "gpu-pc", "connected": True, "revoked": False, "feature_host": ["hearing", "speaker", "vision"]}
+    line, = [l for l in hbp.machines_lines([row], {}) if "gpu-pc" in l]
+    assert "connected" in line and "not connected" not in line
+    assert "feature host: serves hearing, speaker, vision" in line
+
+
+
+def test_pairing_in_the_life_s_container_names_the_owner_s_commands(tmp_path, monkeypatch, capsys):
+    """Found in the two-machine rehearsal: ./hbp pair gpu-pc printed "python -m
+    brain.distributed worker --join CODE" and a bare `revoke`, which a containers owner does
+    not run; the GPU PC joins with ./hbp setup gpu --join CODE."""
+    from brain.distributed.cli import main as devices
+
+    monkeypatch.setenv("HBP_CONTAINER", "1")
+    assert devices(["--devices", str(tmp_path / "devices.json"), "pair", "--name", "gpu-pc",
+                    "--address", "spark:47475"]) == 0
+    out = capsys.readouterr().out
+    assert "./hbp setup gpu --join brain1." in out and "./hbp as-life python -m brain.distributed revoke gpu-pc" in out
+    monkeypatch.delenv("HBP_CONTAINER")
+    assert devices(["--devices", str(tmp_path / "devices.json"), "pair", "--name", "phone"]) == 0
+    assert "python -m brain.distributed worker --join brain1." in capsys.readouterr().out
+
+
+
+def test_check_says_plainly_that_the_code_writer_is_off():
+    """With the code writer off (no key, no model) ./hbp check on one machine said nothing of
+    it: found when the two-machine rehearsal took the code writer's merge."""
+    cfg = hbp.defaults()
+    cfg["roles"] = ["all"]
+    assert hbp.code_writer_off(cfg).startswith("off: its nights change no code")
+    assert "./hbp setup all --code-writer-key-file" in hbp.code_writer_off(cfg)
+    cfg["roles"] = ["gpu", "gateway"]
+    assert "./hbp setup gateway --code-writer-key-file" in hbp.code_writer_off(cfg)
+    cfg["gateway"]["code_writer"].update(enabled=True, model="a-model")
+    assert hbp.code_writer_off(cfg) == ""                       # on: its own rows say the rest
+    cfg = hbp.defaults()
+    cfg["roles"] = ["spark"]
+    cfg["spark"]["gateway"] = "gpupc"
+    assert hbp.code_writer_off(cfg) == ""                       # the relay's rows say it, from the gateway PC
+
+
+
+def test_a_core_shard_alone_has_no_gpu_plan_row(monkeypatch):
+    """On the rehearsal's shard (--hosts none) ./hbp check said "GPU plan (32gb): : ~0 GB
+    estimated": a plan of no hosts. Its night measures its card itself."""
+    cfg = hbp.defaults()
+    cfg["roles"] = ["gpu"]
+    cfg["gpu"].update(card="32gb", hosts="none")
+    report = hbp.Report()
+    hbp.check_card(cfg, report)
+    assert report.rows == []
+
+
+
+def test_status_does_not_call_a_core_shard_not_connected():
+    """A core shard waits at the Spark's core door, never at the coordinator: ./hbp status said
+    "shard1  not connected" above the core section that showed its stage."""
+    line, = [l for l in hbp.machines_lines([{"name": "shard1", "connected": False, "revoked": False}],
+                                            {"shard1": {"roles": ["core"]}}) if "shard1" in l]
+    assert "not connected" not in line and "on the core link" in line
+
+
+# ------------------------------------------------------------------ a phone, on one machine
+def _paired_address(ran) -> str:
+    words = next(c for c in reversed(ran) if "brain.distributed" in c and "pair" in c)
+    return words[words.index("--address") + 1]
+
+
+def test_a_phone_paired_on_one_machine_gets_an_address_it_can_reach(tmp_path, monkeypatch, capsys):
+    """The two-machine rehearsal: ./hbp pair phone on one machine put the life's own address
+    (inside Docker) into the join code, which a phone on the home network cannot reach. Now
+    the GPU role's hosts beside the life keep that address; a phone (any other device) gets
+    this machine's address on the home network — setup's, else the one its default route
+    leaves from — or is refused, with the reason and the --address to give."""
+    _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--owner-name", "Kari", "--no-build", "--cpu",
+         "--owner-uid", "1000", "--address", "hbp-box")
+    cfg = hbp.load(tmp_path / "hbp")
+    inside = hbp.net_hosts(cfg["nets"]["life"])[1]
+    resolves = {"hbp-box": ["127.0.1.1"]}                     # Debian's /etc/hosts: the hostname is loopback
+    monkeypatch.setattr(hbp, "addresses_of_quietly", lambda text: [
+        a for a in resolves.get(text, [text]) if not a.startswith("127.")] if text else [])
+    monkeypatch.setattr(hbp, "source_address", lambda host, port=0: "192.168.77.10")
+    _, ran = _run(tmp_path, monkeypatch, "--dry-run", "pair", "phone")
+    assert _paired_address(ran) == "192.168.77.10:47475"
+    out = capsys.readouterr().out
+    assert "phone's join code carries 192.168.77.10" in out and "default route" in out
+    _, ran = _run(tmp_path, monkeypatch, "--dry-run", "pair", "gpu-pc")     # the GPU role, beside the life
+    assert _paired_address(ran) == f"{inside}:47475"
+    _, ran = _run(tmp_path, monkeypatch, "--dry-run", "pair", "phone", "--address", "10.0.0.5")
+    assert _paired_address(ran) == "10.0.0.5:47475"
+    # Setup's address, when it is one, is the one it gives.
+    resolves["hbp-box"] = ["192.168.77.23"]
+    _, ran = _run(tmp_path, monkeypatch, "--dry-run", "pair", "phone")
+    assert _paired_address(ran) == "192.168.77.23:47475"
+    # Nothing usable: no default route, and setup's name is loopback (or Docker's) here.
+    resolves["hbp-box"] = ["127.0.1.1"]
+    monkeypatch.setattr(hbp, "source_address", lambda host, port=0: inside)
+    with pytest.raises(SystemExit, match=r"inside Docker, where phone cannot reach it.*--address"):
+        _run(tmp_path, monkeypatch, "--dry-run", "pair", "phone")
+    # Another machine added on a one-machine Spark is elsewhere too.
+    monkeypatch.setattr(hbp, "source_address", lambda host, port=0: "192.168.77.10")
+    _, ran = _run(tmp_path, monkeypatch, "--dry-run", "add", "gpu-pc", "--roles", "teacher")
+    assert _paired_address(ran) == "192.168.77.10:47475"

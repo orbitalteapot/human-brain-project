@@ -70,13 +70,22 @@ def test_it_grows_up_accelerated_then_lives_in_real_time_with_everything_carried
     import run_life
     from brain.embodiment.growing import LifeSchedule
 
+    from brain.agency.night import NightLedger, Window, house_clock
+
     cfg = tiny("text,scene")
     args = _args(tmp_path)
     own = SimpleNamespace(accelerated_night_minutes=0.15)
     schedule = LifeSchedule.load(args.checkpoint, accelerated_days=2, day_steps=2)
+    # Tonight's real night already ran (a restart inside the window): its infancy's
+    # compressed nights are not the house's, and are lived all the same (docs/night.md).
+    ran = NightLedger.beside(args.checkpoint)
+    ran.began(house_clock(), Window())
+    ran.ended(now=house_clock())
+    before = ran.read()
     torch.manual_seed(0)
     said = []
     assert run_life.grow_now(args, own, cfg, torch.device("cpu"), schedule, log=said.append)
+    assert NightLedger.beside(args.checkpoint).read() == before
     assert schedule.days_done == 2 and schedule.stage == "realtime" and not schedule.growing
     kept = json.loads(Path(f"{args.checkpoint}.life.json").read_text())
     assert kept["days_done"] == 2 and len(kept["history"]) == 2
@@ -130,3 +139,26 @@ def test_run_life_takes_every_option_of_live_in_world():
     with pytest.raises(SystemExit) as stop:
         run_life.main(["--help"])
     assert stop.value.code == 0
+
+
+def test_the_log_says_it_lives_in_real_time_when_its_infancy_ends(tmp_path, monkeypatch, capsys):
+    """README and setup.md say to wait for "living in real time (N accelerated day(s) behind
+    it)"; found in the two-machine rehearsal: when the infancy ended in the same run, the life
+    went on into real time without that line (it came only after a restart)."""
+    import run_life
+
+    def grown(args, own, cfg, device, schedule, research=None, log=print):
+        while schedule.growing:
+            schedule.days_done += 1
+            schedule.save()
+        return True
+
+    lived = []
+    monkeypatch.setattr(run_life, "grow_now", grown)
+    monkeypatch.setattr(run_life, "live", lambda args, cfg, device, research=None: lived.append(True) or 0)
+    code = run_life.main(["--checkpoint", str(tmp_path / "life.pt"), "--preset", "cpu", "--no-research",
+                          "--accelerated-days", "1", "--day-steps", "1", "--world", "reference"])
+    out = capsys.readouterr().out
+    assert code == 0 and lived
+    assert "growing up: accelerated day 1 of 1" in out
+    assert "living in real time (1 accelerated day(s) behind it)" in out

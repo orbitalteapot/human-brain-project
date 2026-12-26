@@ -94,7 +94,9 @@ made a welfare rule fire brings back the ``welfare`` row and the ``session.end``
 in order and without their salts (salts never leave the record). ``view`` is what the
 life needs to stay current without a call of its own: ``{"seq"`` (the next row's),
 ``"prev"`` (the last row's hash), ``"day"``, ``"paused"`` (the welfare pause or null),
-``"open"`` (the open sessions, id -> info), ``"learning"}``.
+``"open"`` (the open sessions, id -> info), ``"learning"``, ``"lived_night"`` (the newest
+night a real night's report arrived in, by the writer's clock: a life started again inside
+its window does not sleep that night twice)``}``.
 
 **Never a row twice.** The writer answers a request only after its rows are written (to
 the day file, synced with the rest within ``sync_seconds``), so a connection that breaks
@@ -746,7 +748,8 @@ class Recorder:
         with record._lock:
             return {"seq": record.seq, "prev": record.prev, "day": record._day,
                     "paused": record.paused, "learning": record.learning(),
-                    "open": {sid: dict(info) for sid, info in record.open_sessions.items()}}
+                    "open": {sid: dict(info) for sid, info in record.open_sessions.items()},
+                    "lived_night": record.lived_night}
 
     def handle(self, peer: Peer, request: Any) -> Dict[str, Any]:
         """One request from ``peer``, answered (never raises for what a client sent)."""
@@ -1235,6 +1238,8 @@ class RemoteRecord:
         self.listeners: List[Callable[[Dict[str, Any]], None]] = []
         self.closed = False
         self.paused: Optional[Dict[str, Any]] = None
+        #: The newest night a real night's report arrived in, as the writer last said.
+        self.lived_night: Optional[str] = None
         self.open_sessions: Dict[str, Dict[str, Any]] = {}
         self.seq, self.prev, self._day, self._learning = 0, GENESIS, "", True
         self._provenance = provenance_of if provenance_of is not None else provenance()
@@ -1333,6 +1338,7 @@ class RemoteRecord:
         self.prev = str(view.get("prev", self.prev))
         self._day = str(view.get("day", self._day) or "")
         self.paused = view.get("paused")
+        self.lived_night = view.get("lived_night", self.lived_night)
         self._learning = bool(view.get("learning", True))
         if isinstance(view.get("open"), dict):
             self.open_sessions = {str(k): v for k, v in view["open"].items()}

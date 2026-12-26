@@ -233,9 +233,13 @@ says where that face is in its view (`Seen.face`); the life crops its view there
 GPU PC's borrowed vision encoder (DINOv2) gives the crop's features, which it keeps beside
 everything else it knows of them (`brain/memory/faces.py`; [region-parallel.md](region-parallel.md),
 "Faces"). From behind there is no face to see, and none is used. Both worlds draw each
-person's face the same way, with the skin and hair their name gives them; Marit and
-Ingrid's names give them the same, so by face alone it cannot tell those two apart (by
-voice, name and height it can).
+person's face the same way, in their own look: skin, hair and eyes, the words their card's
+`look` chooses in `world/household.json` (below). No two of the household look alike, nor
+like the being: Marit has brown skin, brown hair and brown eyes; Tobias light skin,
+light brown hair and blue eyes; Ingrid brown skin, grey hair and brown eyes; Nora olive
+skin, light brown hair and green eyes. Anyone without a look of their own, a visitor, is
+drawn by their name, never with the skin and hair of the being or of one of the house
+(`world/being.py` `Looks`; `tests/looks.json` holds both worlds to it).
 
 How large a face is in its eyes, measured in the reference world (a face turned towards
 it, square 90-degree eye; `Seen.face`'s box):
@@ -478,8 +482,14 @@ Godot, runner) uses another file.
   how they relate to the young one who lives here and to the others. Do not mention
   models or AI here; the rule is added to every prompt by itself. `{where}` is said as
   the place and the country (`world/locale.json`).
-- `description` (one line), `small_talk` (the templates' lines), `height`, `color`,
-  `speed`.
+- `description` (one line), `small_talk` (the templates' lines), `height`, `color` (their
+  clothes), `speed`.
+- `look`: how they are drawn in both worlds, `{"skin", "hair", "eyes"}` in words from
+  `world/being.json`'s `colors` (add a word there to use a new shade). Keep each person's
+  face (skin and hair) unlike the others' and the being's: the being's face recognition
+  can only tell apart faces that are drawn apart. A person without one is drawn by their
+  name. It is how they look, not something the being is told: only the being's own look is
+  in what it sees of a body.
 - `schedule`: `[hour, plan]` pairs, in order through the day; `plans` say what each part of
   the day is (`doing` is how they would describe it; `present` whether they are in the
   house; `steps` what they do). `holiday`: their day on a public holiday or a weekend (no work, no school), if it differs.

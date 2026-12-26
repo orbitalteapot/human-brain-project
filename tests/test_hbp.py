@@ -1371,13 +1371,73 @@ def test_fetch_downloads_models_but_nothing_for_the_house(tmp_path, monkeypatch,
     # The books its nights replay come with the models (consolidation stops without ordinary
     # text, brain/agency/sleep.py), as the life's account into its own clone; --corpora adds
     # the speech, --no-corpora fetches neither.
-    books = [line for line in said if "scripts/fetch_corpora.py" in line]
+    books = [line for line in said if "scripts/fetch_corpora.py" in line and "--books" not in line]
     assert books == [line for line in books if f"--user {hbp.LIFE_UID}:{hbp.LIFE_UID}" in line] and len(books) == 1
     assert books[0].endswith(f"--root {hbp.LIFE_REPO}/corpora --text")
     for flag, wanted in (("--corpora", ["--all"]), ("--no-corpora", [])):
         _, ran = _run(tmp_path, monkeypatch, "fetch", flag)
         assert [line.rsplit(" ", 1)[-1:] for line in (" ".join(w) for w in ran)
-                if "scripts/fetch_corpora.py" in line] == ([wanted] if wanted else [])
+                if "scripts/fetch_corpora.py" in line and "--books" not in line] == ([wanted] if wanted else [])
+        # And then, whatever was fetched, whether its nights have books (said in words).
+        assert sum("--books" in " ".join(w) for w in ran) == 1
+
+
+def test_fetch_and_check_say_plainly_when_its_nights_have_no_books(tmp_path, monkeypatch, capsys):
+    """The two-machine rehearsal: Gutenberg did not answer ("Failed: text"), and nothing said
+    that without books (the --text corpus) its nights cannot consolidate. ./hbp fetch and
+    ./hbp check on the Spark now look in the life's corpora (fetch_corpora.py --books, as the
+    life, with the image's code) and say what it means and how to fix it."""
+    fetch_corpora = _load("fetch_corpora_books", REPO / "scripts" / "fetch_corpora.py")
+    corpora = tmp_path / "corpora"
+    (corpora / "text" / "learned").mkdir(parents=True)
+    (corpora / "text" / "learned" / "journal.txt").write_text("What it was told.\n")
+    assert fetch_corpora.books(corpora) == {"root": str(corpora / "text"), "files": 0, "bytes": 0}
+    assert fetch_corpora.main(["--root", str(corpora), "--books"]) == 3
+    said = capsys.readouterr().out
+    assert "NO BOOKS" in said and "cannot consolidate" in said and "--text" in said
+    (corpora / "text" / "book.txt").write_text("the quick brown fox. " * 100)
+    assert fetch_corpora.main(["--root", str(corpora), "--books", "--json"]) == 0
+    found = json.loads(capsys.readouterr().out)
+    assert found["files"] == 1 and found["bytes"] == 2100
+
+    _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--owner-name", "Kari", "--no-build", "--cpu",
+         "--owner-uid", "1000")
+    dry, answers, asked = hbp.Docker.run, {"files": 0, "bytes": 0}, []
+
+    def run(self, command, check=True, **kwargs):              # the books, as the life's corpora hold them
+        command = list(command)
+        if "--books" not in command:
+            return dry(self, command, check=check, **kwargs)
+        asked.append(command)
+        return subprocess.CompletedProcess(command, 0, json.dumps({"root": "x", **answers}), "")
+
+    monkeypatch.setattr(hbp.Docker, "run", run)
+    capsys.readouterr()
+    code, _ = _run(tmp_path, monkeypatch, "fetch")
+    out = capsys.readouterr().out
+    assert code == 0 and "WARNING: its nights have no books" in out and "cannot consolidate" in out
+    assert "./hbp fetch again" in out and "./hbp as-life sh -c" in out
+    words = asked[-1]
+    assert f"{hbp.LIFE_UID}:{hbp.LIFE_UID}" in words and words[-5:] == [
+        "scripts/fetch_corpora.py", "--root", f"{hbp.LIFE_REPO}/corpora", "--books", "--json"]
+    answers.update(files=74213, bytes=14_900_000_000)
+    _run(tmp_path, monkeypatch, "fetch", "--no-corpora")
+    out = capsys.readouterr().out
+    assert "Its nights' books: 74,213 files of ordinary text (14.90 GB)" in out and "WARNING" not in out
+
+    # ./hbp check on the Spark: a red line with the same words, its fix under it.
+    cfg, home = hbp.load(tmp_path / "hbp"), tmp_path / "hbp"
+    answers.update(files=0, bytes=0)
+    monkeypatch.setattr(hbp, "inspect", lambda docker, cfg, home, service: None)
+    report = hbp.Report()
+    hbp.check_spark(cfg, home, hbp.Docker(dry=True), report)
+    state, detail = _rows(report)["its nights' books"]
+    assert state == "FAIL" and "cannot consolidate" in detail and "./hbp fetch again" in detail
+    assert "/opt/hbp/code/scripts/fetch_corpora.py" in asked[-1]           # the image's code, not its clone's
+    answers.update(files=3, bytes=1_000_000)
+    report = hbp.Report()
+    hbp.check_spark(cfg, home, hbp.Docker(dry=True), report)
+    assert _rows(report)["its nights' books"][0] == "ok"
 
 
 def test_fetch_with_the_cpu_preset_has_nothing_to_fetch_and_says_so(tmp_path, monkeypatch, capsys):

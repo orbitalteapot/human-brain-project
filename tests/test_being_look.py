@@ -20,14 +20,14 @@ import numpy as np
 import pytest
 
 from world import World
-from world.being import BEING_FILE, Look, load_look
+from world.being import BEING_FILE, Look, Looks, in_words, load_look, load_palette
 from world.scenarios import SCENARIOS
 from world.snapshots import state_of
 
 ROOT = Path(__file__).resolve().parents[1]
 ROBOT = {"skin": [0.07, 0.07, 0.08], "shirt": [0.9, 0.9, 0.88], "trousers": [0.8, 0.8, 0.79],
          "hair": [0.9, 0.9, 0.88], "eyes": [0.18, 0.13, 0.1]}        # humanoid.gd's robot, as it was
-NAMED_SKINS = [[0.87, 0.7, 0.58], [0.72, 0.53, 0.4], [0.55, 0.38, 0.27], [0.93, 0.78, 0.67]]
+LOOKS = json.loads((ROOT / "tests" / "looks.json").read_text(encoding="utf-8"))     # how people are drawn
 
 
 def other_look(tmp_path: Path) -> Path:
@@ -134,8 +134,11 @@ def test_the_mirror_shows_its_reflection_with_its_look():
     world.join("Ada")
     world.place_agent("Ada", 6.0, 6.75, math.pi / 2)                    # facing the hall mirror
     with_look = _view(world)
-    world.agent("Ada").look = None                                      # drawn as anyone else
-    plain = _view(world)
+    me = world.agent("Ada")
+    me.look = None                                                      # drawn as anyone else: by its name
+    assert world.looks.drawn(me) == world.looks.named("Ada")
+    me.look = in_words({"skin": "brown", "hair": "black", "eyes": "brown"}, load_palette(), "another")
+    plain = _view(world)                                                # in a look unlike its own in every part
     changed = np.abs(with_look - plain).sum(axis=2) > 0
     assert 50 < changed.sum() < 2000                                    # its head, and only that
     rows = np.nonzero(changed.any(axis=1))[0]
@@ -213,8 +216,18 @@ def _parity(out: dict, look: Look, being_file=None) -> None:
     _colors(out["Ada"], want)
     _colors(out["Lumen"], want)                                         # the look-alike: its look
     assert out["Lumen_look"] == want and out["Lumen"]["shirt"] == out["Ada"]["shirt"]
-    assert out["Marit"]["look"] == {}                                    # the household: their own
-    assert out["Marit"]["skin"] in [pytest.approx(s, abs=1e-6) for s in NAMED_SKINS]
+    assert out["Marit"]["look"] == {}                                    # the household: their own,
+    looks = Looks.load(being_file)                                      # drawn, not shown
+    assert out["palette"] == {part: {w: list(rgb) for w, rgb in words.items()}
+                              for part, words in load_palette(being_file).items()}
+    for name, drawn in out["drawn"].items():                            # everyone, drawn alike
+        assert drawn == looks.of(name).to_dict(), name
+        if being_file is None:
+            assert drawn == {**LOOKS["household"], **LOOKS["visitors"]}[name], name
+    assert out["hash"] == LOOKS["hash"] and out["mixed"] == LOOKS["mixed"]
+    for name, figure in out["figures"].items():                         # and so are their figures
+        _colors(figure, looks.of(name).to_dict())
+    _colors(out["Marit"], looks.person("Marit").to_dict())
     for robot in (out["Robo"], out["Ada_robot"]):                       # a robot body: as it was
         for key, rgb in ROBOT.items():
             assert robot[key] == pytest.approx(rgb, abs=1e-6), key

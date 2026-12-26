@@ -274,6 +274,8 @@ MACHINES = {
     "spark, with a core shard": _cfg("spark", spark={"gateway": "gpupc", "preset": "spark-max", **CORE_SPARK}),
     "GPU PC (32 GB), hosts and a core shard": _cfg("gpu", gpu={"card": "32gb", **JOINS, **CORE_SHARD}),
     "second Spark, a core shard alone": _cfg("gpu", gpu={"hosts": "none", **CORE_SHARD}),
+    # The two-machine rehearsal's shard: CPU images (Docker without the NVIDIA runtime).
+    "a core shard on CPU images": _cfg("gpu", variant="cpu", gpu={"hosts": "none", **CORE_SHARD}),
     "all": _cfg("all", gpu=dict(JOINS), world={"library": "/srv/library", "people": True}),
     "all, with a code writer": _cfg("all", gpu=dict(JOINS),
                                     gateway={"code_writer": {"enabled": True, "model": "test-model"}}),
@@ -470,8 +472,11 @@ def test_every_machine_is_wired_as_its_capabilities_need(machine, tmp_path, monk
         assert not shard.get("ports") and "network_mode" not in shard
         assert _core_network(cfg, "compose.core-shard.yaml", env) == {
             "driver": "macvlan", "parent": gpu["core_iface"], "subnet": gpu["core_link"]}
-        devices = shard["deploy"]["resources"]["reservations"]["devices"]
-        assert devices[0]["driver"] == "nvidia" and "gpu" in devices[0]["capabilities"]
+        if hbp.variant(cfg) == "gpu":
+            devices = shard["deploy"]["resources"]["reservations"]["devices"]
+            assert devices[0]["driver"] == "nvidia" and "gpu" in devices[0]["capabilities"]
+        else:                         # CPU images: no NVIDIA device asked of a daemon without one
+            assert "deploy" not in shard
         assert shard["command"] == ["core-shard"] and shard["user"] == f"{provision.HOST}:{provision.HOST}"
         assert shard["volumes"]["/srv/hbp/host"]["source"] == "host-home"
         assert shard["environment"]["HBP_CORE_JOIN"] == gpu["core_join"]
@@ -698,6 +703,7 @@ def _core_network(cfg: dict, name: str, env: Dict[str, str]) -> dict:
     """The core link's network as Compose would make it from ``name``."""
     data = interpolate(yaml.safe_load((ROOT / "deploy" / name).read_text(encoding="utf-8")), env)
     net = data["networks"]["core"]
+    assert net.get("internal") is True, "the core link gives no route out (no gateway)"
     return {"driver": net["driver"], "parent": net["driver_opts"]["parent"],
             "subnet": net["ipam"]["config"][0]["subnet"]}
 
@@ -750,6 +756,11 @@ def test_the_life_s_device_checks_run_where_its_devices_are():
     its registry and its coordinator's status are: anywhere else they read nothing."""
     command = hbp.life_device_check(_cfg("spark"))
     assert command[command.index("--only") + 1] == hbp.DEVICE_CHECKS
+    # The life's own --set (borrowed senses, say) reach them too: found in the two-machine
+    # rehearsal, where they said "senses are grown here" of a life whose senses were borrowed.
+    life = _cfg("spark", spark={"life_args": "--window 23:30-04:00 --set senses=pretrained --set=image_size=56"})
+    command = hbp.life_device_check(life)
+    assert [command[i + 1] for i, w in enumerate(command) if w == "--set"] == ["senses=pretrained", "image_size=56"]
     names = set(hbp.DEVICE_CHECKS.split(","))
     source = (ROOT / "system_check.py").read_text()
     assert all(f'_guard(checklist, "{n}"' in source for n in names)
