@@ -107,9 +107,8 @@ def scan(root: Path, say=print) -> dict:
     return manifest
 
 
-#: What ``--from`` clears in ``--dir`` before it copies: these folders, the manifest, and what
-#: an earlier version of the project downloaded there (the house no longer uses any of it).
-CLEARED = FOLDERS + ("hdri", "manifest.json", "LICENSES.md")
+#: What ``--from`` clears in ``--dir`` before it copies: these folders and the manifest.
+CLEARED = FOLDERS + ("manifest.json",)
 
 
 def copy_from(source: Path, root: Path) -> None:
