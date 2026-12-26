@@ -35,10 +35,12 @@ work for which kind of weakness:
 * **code** — a change to its own code for the target, written by the owner's code writer
   where there is one (``code_writer``: the Claude model the owner chose, asked at night through
   ``world/code_relay.py``), else by its voice (``Mind.write_change``), and the gate decides (the
-  whole test suite, contained). A
+  whole test suite, contained). The gate is a process of its own, as another account
+  (``brain/guard/gatekeeper.py``): this side only sends the diff and reads the verdict, and
+  cannot write its code itself. A
   change kept in ``auto`` mode runs from the next start, so its effect is measured the
   following night, against the same control, and a change that made things worse is
-  undone with the gate's undo;
+  undone with the gate's undo, asked of the same process;
 * **tune** — its core trained on the target's material the way the Tuner has learned
   works for it (``tuning.py``), growth included, under sleep's guard.
 
@@ -1004,8 +1006,14 @@ def feasibility(ctx: Context, improver: Improver, target: str, minutes_left: flo
         out["helper"] = ""
     out["tune"] = "" if core and ctx.tuner is not None else "no core or tuner here"
     writer = _writer(ctx) if ctx.gate is not None else None
+    # The gate is the gate's own process (brain/guard/gatekeeper.py): it may not answer, or
+    # self-change may be off here because it cannot be made safe; either says why.
+    unavailable = getattr(ctx.gate, "unavailable", None)
+    closed = unavailable() if callable(unavailable) else ""
     if ctx.gate is None:
         out["code"] = "no gate to change its code through"
+    elif closed:
+        out["code"] = closed
     elif ctx.voice is None and writer is None:
         given = getattr(ctx, "code_writer", None)
         out["code"] = given.unavailable() if given is not None else "no voice to write code with"
@@ -1038,6 +1046,10 @@ def settle(ctx: Context, improver: Improver, measure, deadline: Optional[float] 
     waiting = improver.awaiting
     if not waiting or ctx.gate is None:
         return None
+    unavailable = getattr(ctx.gate, "unavailable", None)
+    closed = unavailable() if callable(unavailable) else ""
+    if closed:                         # the gate's own process does not answer tonight: it waits
+        return {"settled": "waiting", "detail": f"change {waiting['change']} cannot be looked at tonight: {closed}"}
     change = ctx.gate.changes.get(str(waiting["change"]))
     if change is None:
         improver.awaiting = None
@@ -1412,8 +1424,9 @@ def improve_phase(trainer, journal, corpus, episodic=None, self_model=None, *, c
     ``voice``: a borrowed model its helpers and code changes may be written with (none:
     it writes helpers from what it knows, and cannot change its code). ``code_writer``: the
     owner's writer of its code changes (``world/code_relay.py``'s client), which writes them
-    in the voice's place. ``gate``: the
-    owner's ``SelfChange``. ``self_approval`` and ``hidden`` are the owner's settings
+    in the voice's place. ``gate``: the owner's self-change gate as the life reaches it
+    (``brain/guard/gatekeeper.connect``: the gate's own process, or off and why).
+    ``self_approval`` and ``hidden`` are the owner's settings
     for helpers, as in ``talk.py``. Other keywords set :class:`ImproveConfig` fields.
     """
     config = config or ImproveConfig(**{k: v for k, v in options.items()

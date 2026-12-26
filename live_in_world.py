@@ -269,15 +269,16 @@ def improve_night(args, trainer, journal, corpus, tuner, voice=None, episodic=No
     drawn from (default ``--state``; the life passes one without what was lived in
     research sessions that asked not to be learned from)."""
     from brain.agency.improve import improve_phase
-    from brain.guard.selfchange import SelfChange
+    from brain.guard.gatekeeper import connect
 
     if voice is None and getattr(args, "voice", ""):
         from brain.agency.build import load_instrument
 
         voice = load_instrument(args.voice, str(trainer.device))
     repo = Path(__file__).resolve().parent
-    gate = (SelfChange(repo, mode=self_change_mode(args))
-            if (repo / ".git").exists() else None)
+    # Its code changes go to the gate's own process, as another account, which alone may write
+    # its code (brain/guard/gatekeeper.py); without one, self-change is off and says why.
+    gate = connect(repo, mode=self_change_mode(args), log=log)
     if research is not None:                                            # research
         research.watch_gate(gate)
     approval, hidden = helper_settings(args)
@@ -351,35 +352,30 @@ def self_change_mode(args) -> str:
 
 
 def say_self_change(args, log: Callable[[str], None] = print) -> str:
-    """At the start, the gate's own probe of its sandbox (``containment.choose()``, the answer
-    every later change is weighed with): where a change to its code is tested (here, or in the
-    gate container beside the life), what becomes of it and of a helper it approves itself,
-    and why. Returns the mode the gate will act in."""
+    """At the start: what becomes of a change to its code (the gate's own process decides it:
+    where its tests run, or that self-change is off here and why, ``gatekeeper.connect``), and of
+    a helper it approves itself (its own containment, ``containment.available()``). Returns the
+    mode its changes are decided in."""
     from brain.guard import containment
+    from brain.guard.gatekeeper import connect
 
     mode = self_change_mode(args)
     approval = (getattr(args, "self_approve_tools", "on") or "on") == "on"
-    if mode != "auto" and not approval:
-        log(f"[self-change] {mode}, as the owner set it; its helpers wait for the owner too")
-        return mode
-    where = containment.choose()
-    if where.place == containment.HERE:
-        log(f"[self-change] containment holds ({where.why}): "
-            + ("a change to its code that passes the whole suite, run contained, is kept (auto)"
-               if mode == "auto" else f"changes to its code: {mode}, as the owner set it")
-            + ("; its helpers run contained" if approval else ""))
-        return mode
-    if where.place == containment.GATE:
-        log(f"[self-change] containment holds in the gate container, not here ({where.why}): "
-            + ("a change to its code that passes the whole suite, run contained there, is kept (auto)"
-               if mode == "auto" else f"changes to its code: {mode}, as the owner set it")
-            + ("; a helper it writes waits for the owner (helpers run only in its own containment)"
-               if approval else ""))
-        return mode
-    log(f"[self-change] containment does NOT hold here ({where.why}): a change to its code waits for "
-        f"the owner (propose, not {mode})" + (" and so does a helper it writes" if approval else "")
-        + " (docs/self-change.md)")
-    return "propose" if mode == "auto" else mode
+    gate = connect(Path(__file__).resolve().parent, mode=mode, log=log)
+    status = gate.status() if not gate.unavailable() else {"effective": "off", "where": ""}
+    acting, where = str(status.get("effective") or "off"), str(status.get("where") or "")
+    if acting == "auto":
+        log("[self-change] a change to its code that passes the whole suite, run contained "
+            + ("in the gate container" if where == containment.GATE else "by the gate's own process")
+            + ", is kept by the gate (auto)")
+    elif acting == "propose":
+        log("[self-change] a change to its code waits for the owner (propose"
+            + (f": {status.get('why')}" if status.get("why") else ", as the owner set it") + ")")
+    if approval:
+        held, why = containment.available()
+        log(f"[self-change] its helpers: containment {'holds' if held else 'does NOT hold'} here ({why}): "
+            + ("a helper it approves itself runs contained" if held else "a helper it writes waits for the owner"))
+    return acting
 
 
 # ------------------------------------------------------------------ accelerated

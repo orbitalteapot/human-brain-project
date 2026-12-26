@@ -22,13 +22,20 @@ UMask=0077
 Environment=HOME=/srv/hbp/life
 WorkingDirectory=/srv/hbp/life/human-brain-project
 Environment=PYTHONUNBUFFERED=1
+# No Python of its own beside the .venv's: a user site's .pth would run at every start.
+Environment=PYTHONNOUSERSITE=1
+# Where the caches of the libraries it loads go: its own ~/.cache (deploy/caches.env; its home is root's).
+EnvironmentFile=/etc/hbp/caches.env
 ExecStart=/srv/hbp/code/.venv/bin/python -m brain.distributed coordinator
 Restart=always
 RestartSec=15
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
-ReadWritePaths=/srv/hbp/life
+# Its code is the self-change gate's (hbp-selfchange.service), not its own to write: read-only here
+# as well; the folders in it that it writes are its own (docs/self-change.md).
+ReadWritePaths=/srv/hbp/life -/srv/hbp/life/human-brain-project/checkpoints -/srv/hbp/life/human-brain-project/workspace -/srv/hbp/life/human-brain-project/corpora -/srv/hbp/life/human-brain-project/research -/srv/hbp/life/human-brain-project/experiments
+ReadOnlyPaths=/srv/hbp/life/human-brain-project
 InaccessiblePaths=-/srv/hbp/research -/srv/hbp/record -/etc/hbp/record.env
 PrivateTmp=yes
 IPAddressDeny=any

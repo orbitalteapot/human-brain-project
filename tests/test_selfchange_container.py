@@ -13,10 +13,13 @@ default), in a fresh container of its own (`./hbp as-life`), the CPU image:
 * with the sandbox off (--no-self-change-sandbox, Docker's defaults), the probe fails and the
   same change waits for the owner (propose), with the reason;
 * the gate container: with a file over the life's /proc/meminfo standing in for NVIDIA's
-  mount over /proc/driver/nvidia, the life's own sandbox does not hold, the change is tested
-  in the gate container and kept by itself; what Docker's default refuses stays refused in
-  both; the box in the gate container cannot unmount or reach anything; it answers the life's
-  account alone; ./hbp check reads its boundaries; without it the change waits for the owner;
+  mount over /proc/driver/nvidia, the life's own sandbox does not hold (its helpers wait); a
+  change put to the self-change gate's own process (service selfchange, brain/guard/gatekeeper.py:
+  its own account, no sandbox exception of its own) is tested in the gate container and kept by
+  itself; what Docker's default refuses stays refused in both; the box in the gate container
+  cannot unmount or reach anything; it answers the gate's own account alone (not the life, which
+  does not even reach its socket); ./hbp check reads its boundaries; without it the change waits
+  for the owner;
 * the life's GPU through CDI (only with HBP_DOCKER_CDI_DIR, the daemon's own CDI folder, which
   the test writes specs into): a stand-in for NVIDIA's spec (shaped like `nvidia-ctk cdi
   generate`'s, a file over /proc/meminfo standing in for its /proc/driver/nvidia mounts, and
@@ -216,7 +219,9 @@ def _covered(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def gate(life):
-    life.hbp("compose", "up", "-d", "--no-deps", "--wait", "gate", timeout=600)
+    hbp = _load_hbp()
+    hbp.provision(hbp.load(life.home), life.home, hbp.Docker())       # the life's home and code, the gate's state
+    life.hbp("compose", "up", "-d", "--no-deps", "--wait", "gate", "selfchange", timeout=600)
     yield life
     life.hbp("compose", "up", "-d", "--no-deps", "gate", check=False, timeout=600)
 
@@ -226,13 +231,21 @@ def _life_covered(life: Life, meminfo: Path, *command, extra=()) -> subprocess.C
                     "as-life", "--cwd", "/opt/hbp/code", *command, check=False)
 
 
+def _as_gate(life: Life, *command, extra=()) -> subprocess.CompletedProcess:
+    """``command`` as the self-change gate's own account, in a fresh container of its service (its
+    volumes, the gate container's stage and socket, no network), from this image's code."""
+    return life.hbp("compose", "run", "--rm", "--no-deps", "-T", *extra, "selfchange", "run", *command, check=False)
+
+
 def test_where_the_lifes_own_sandbox_does_not_hold_the_gate_container_tests_the_change(gate, tmp_path):
     meminfo = _covered(tmp_path)
     verdict = gate.last_json(_life_covered(gate, meminfo, "python", "-m", "brain.guard.containment", "--json"))
     assert verdict["held"] is False and "/proc/meminfo is mounted over it" in verdict["why"], verdict
     assert verdict["over_proc"] == ["/proc/meminfo"], verdict
+    assert verdict["where"] == "", verdict          # the life has no gate container: it asks the gate's own process
+    verdict = gate.last_json(_as_gate(gate, "python", "-m", "brain.guard.containment", "--json"))
     assert verdict["where"] == "gate container" and verdict["gate"]["held"] is True, verdict
-    done = _life_covered(gate, meminfo, "python", TRIAL)
+    done = _as_gate(gate, "python", TRIAL)
     result = gate.last_json(done)
     assert done.returncode == 0 and result["mode"] == "auto" and result["status"] == "applied", result
     assert "passed the whole test suite, contained in the gate container" in result["detail"], result
@@ -285,11 +298,10 @@ def test_the_box_in_the_gate_container_cannot_unmount_or_reach_anything(gate, tm
     """H3 (docs/security-review.md), in the gate container: no capabilities in the box, so
     nothing that hides things can be unmounted and nothing mounted; the stage (every job the
     life staged), this image's code and the gate's own socket are not there; no network, no GPU."""
-    meminfo = _covered(tmp_path)
     script = tmp_path / "h3.py"
     script.write_text(H3_IN_THE_GATE)
     script.chmod(0o644)
-    found = gate.last_json(_life_covered(gate, meminfo, "python", "/tmp/h3.py", extra=["-v", f"{script}:/tmp/h3.py:ro"]))
+    found = gate.last_json(_as_gate(gate, "python", "/tmp/h3.py", extra=["-v", f"{script}:/tmp/h3.py:ro"]))
     assert found["where"] == "gate container" and found["returncode"] == 0, found
     box = found["box"]
     assert not [k for k, v in box.items() if k.startswith("umount") and v != "refused"], box
@@ -298,12 +310,14 @@ def test_the_box_in_the_gate_container_cannot_unmount_or_reach_anything(gate, tm
     assert box["caps"] == "0000000000000000", box
 
 
-def test_the_gate_container_answers_the_life_alone_and_keeps_its_boundaries(gate):
+def test_the_gate_container_answers_the_gates_own_process_alone_and_keeps_its_boundaries(gate):
     hbp = _load_hbp()
     ask = ["python", "-m", "brain.guard.sidecar", "probe"]
-    life_said = gate.last_json(gate.as_life(*ask))
-    assert life_said["held"] is True, life_said
-    for user in ("10005:10005", "10002:10100", "0:0"):           # its own account, the record's, root
+    gate_said = gate.last_json(_as_gate(gate, *ask))
+    assert gate_said["held"] is True, gate_said
+    life_said = gate.last_json(gate.as_life(*ask))                # the life does not even reach its socket
+    assert life_said["held"] is False and "does not answer" in life_said["why"], life_said
+    for user in ("10005:10005", "10002:10100", "10001:10001", "0:0"):   # its own account, the record's, the life's, root
         other = gate.last_json(gate.hbp("compose", "exec", "-T", "-u", user, "gate", *ask, check=False))
         uid = user.split(":")[0]
         assert other["held"] is False and f"uid {uid} may not ask the gate container" in other["why"], (user, other)
@@ -318,9 +332,8 @@ def test_the_gate_container_answers_the_life_alone_and_keeps_its_boundaries(gate
 
 
 def test_without_the_gate_container_the_change_waits_for_the_owner(gate, tmp_path):
-    meminfo = _covered(tmp_path)
     gate.hbp("compose", "stop", "gate", timeout=300)
-    done = _life_covered(gate, meminfo, "python", TRIAL)
+    done = _as_gate(gate, "python", TRIAL)
     result = gate.last_json(done)
     assert done.returncode == 1 and result["mode"] == "propose" and result["status"] == "new", result
     assert "the gate container does not answer" in result["detail"], result

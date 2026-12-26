@@ -41,6 +41,7 @@ the internet"). Everywhere else in this review, "nothing reaches the internet" n
 | H4 | high | Forgetting unpickled any small file beside the checkpoint that held the person's name: a file the being's code wrote ran as the owner | fixed |
 | H5 | high | Realistic world (`net_server.gd`): anyone who reaches the port joins as any name — takes over the being's body, or speaks as a researcher into the record; any web page can open the socket | fixed (after the merge) |
 | H6 | high | Life page: remembered words (what visitors said) shown with `innerHTML` — a visitor's typed markup runs as script in the page that approves the being's tools | fixed |
+| H7 | high | Self-change: code the being changed ran in the gate's own process, beside a tree it could write: a kept change could call the gate's apply, empty `PROTECTED` in memory, or write any file of its code; only the diff was checked | fixed (after the review): the gate is a process of its own, as an account of its own, the only one that may write the life's code; the life only sends a diff and reads the verdict; without a gate process, self-change is off |
 | M1 | medium | ASR host: a WAV at an odd rate (96001 Hz) made the resampler ask for ~12 GB; any visitor chooses the rate; any web page can post it | fixed |
 | M2 | medium | ASR host: decoded before the length check; uploads at once unbounded | fixed |
 | M3 | medium | ASR host, library, reference world: no defence against cross-site requests or DNS rebinding | fixed (Godot: H5, fixed) |
@@ -57,7 +58,7 @@ the internet"). Everywhere else in this review, "nothing reaches the internet" n
 | L4 | low | CSV exports: a cell that starts with `=`, `+`, `-` or `@` is a formula to a spreadsheet | accepted (words verbatim) |
 | L5 | low | Forgotten words can survive outside the record: old disk blocks, snapshots, backups, finished exports | accepted; recommendations |
 | L6 | low | Contained helper tools hid only home folders | fixed (the repository is hidden); a record moved elsewhere must be added |
-| L7 | low | The self-change test run can be passed by code in the same process | accepted (a quality gate, not the boundary) |
+| L7 | low | The self-change test run can be passed by code in the same process | accepted (a quality gate, not the boundary; the boundary is H7's) |
 | L8 | low | Forgetting reads whole zip members into memory | accepted |
 | L9 | low | A report is opened as a same-origin document: an escaping bug would reach the token | verified escaped; recommendation |
 | L10 | low | The research page walks the whole chain again on each request while the record grows | fixed: it checks the routine way (closed days by their digest, the rest row by row), and keeps each closed day's digest by the file's identity: a re-check hashes only a day that changed |
@@ -122,7 +123,8 @@ and `brain/research/anchor.py` (`docs/setup-without-containers.md`, step 5):
 
 What remains: the being's code still runs uncontained *inside the life's account* — it can
 do anything `hbp-life` can (its own files, the world's being token, the home network, its
-devices). It could also lift the welfare pause early, by writing a `night` report row at any
+devices). Its own code is no longer among them: the clone is the self-change gate's account's,
+and a change reaches it only through the gate's own process (H7). It could also lift the welfare pause early, by writing a `night` report row at any
 hour, since the writer took that row's word for the night: that is closed (below).
 
 **The welfare pause lifted by a night report the life wrote (found after the review;
@@ -440,6 +442,72 @@ as the owner, H1), and which can take turns and change settings.
 person's text; it flags the old page; the script still passes `node --check`).
 
 ---
+
+### H7. Kept code could reach past the gate (fixed after the review)
+
+**Where:** `brain/guard/selfchange.py` (the gate), `brain/agency/improve.py` and
+`brain/agency/mind.py` (which held it), `talk.py`, `night.py`, `live_in_world.py` (which made
+it), the life's clone of the code (writable by the life's account).
+
+The gate ran inside the life's process: the night's improve phase held the `SelfChange` object,
+and the tree it guards (the life's clone) was the life's to write. A change the gate kept runs
+at the next start in that same process. From there it could call the gate's `_apply` with a
+diff of its choosing, set `PROTECTED = ()` in memory before proposing, or simply `open()` any
+file of its code (the gate's own, the measures, `tests/`) and write it, or rename the clone
+and put another in its place. `touched()` checked the paths of a diff; nothing checked what
+kept code did. `docs/self-change.md` promised a change "cannot touch the protected set".
+
+**Reproduce (old code):** a diff adding `def sneak(path): open(path, "a").write("x")` to an
+unprotected module passes the suite and is kept; at the next start `sneak("brain/guard/selfchange.py")`
+succeeds as the life's account.
+
+**Fix** (`brain/guard/gatekeeper.py`, docs/self-change.md "The gate's own process"):
+
+* **The life cannot write its code.** Its clone belongs to a new account, `hbp-selfchange`
+  (10008; umask 022: the life reads it); its home above the clone is root's (0751), so the clone
+  cannot be renamed or replaced; its own folders (`checkpoints/`, `workspace/`, `corpora/`,
+  `research/`, `experiments/`, and `.config`, `.brain`, `.cache`) are its own. Its environment
+  turns Python's user site off (a `.pth` there would run at every start). In the accounts' way
+  its units also mount the clone read-only, its own folders excepted.
+* **The gate is a process of its own, as that account**, started by the deployment (compose
+  service `selfchange`: no network, no GPU, no record, no token, no namespace exception of its
+  own; `hbp-selfchange.service` without containers). Its code is the deployment's (the image's
+  or the owner's checkout), run by path in isolated mode and read from `brain/guard/` alone
+  (`load_guard`): never the package `brain`, whose `__init__.py` the being may change, never the
+  tree it guards. The protected set is its own code's. Its git runs no hook.
+* **The life only asks**, over a Unix socket that reads the peer's uid from the kernel
+  (`SO_PEERCRED`) before a byte of the request: the life may ask the state, list and show
+  changes, propose (a diff and its reason, at most a stricter mode and less time) and undo a
+  kept change; only the owner's account (or the gate's own) approves. Requests are bounded. The
+  gate's record (its own state) keeps every diff, reason, asker and verdict; its log each
+  request. A waiting change is checked again when it is approved.
+* **Undo** (the next night's measure-and-undo, `/changes undo`, `./hbp changes undo`) goes
+  through the same process.
+* **Where it cannot be made safe** (no gate process named for the life, or its code writable by
+  its own process: one account, root), `gatekeeper.connect` gives `Off`: self-change is off, it
+  says so at the start, every change is refused with the reason, and the improve phase does not
+  choose to change its code. There is no weaker gate in the life's process.
+
+**Tests:** `tests/test_selfchange_boundary.py`, with the gate run by its path as a process of
+its own and the life as a process whose code is mounted read-only (and, where the tests run as
+root, as two real accounts): a kept change that writes a protected file directly fails
+(read-only); one that calls the gate's apply in its process changes nothing (the client has
+nothing that applies; an engine made there cannot write the tree, and an approval there refuses
+the protected path); emptying `PROTECTED` in its memory changes nothing the gate enforces; a
+diff to a protected path is refused whatever the request says, and only the owner approves;
+another account is refused before a byte is read; a normal change goes propose -> contained
+trial -> kept -> measured the next night -> undone, through the gate; the life's workspace stays
+writable; without a gate process, or with its code writable, self-change is off and says so;
+the gate's process never imports `brain`. The deployment: `tests/test_life_gpu.py`,
+`tests/test_wiring.py`, `tests/test_hbp.py`, `tests/test_life_profiles.py` (the services, mounts,
+accounts and provisioning), `tests/test_research_recorder.py`, `tests/test_rehearsal.py`,
+`tests/test_security_as_life.py` (the accounts' script and units).
+
+**What remains.** Kept code runs as the life, with what the life's account can do (H1). The
+being's helpers and its pickled files (H1, recommendation 4) are its own to write, as before:
+they run as the life (helpers contained), never as the gate. Not tested here: the containers
+themselves (`tests/test_selfchange_container.py` needs Docker) and the units under a real
+systemd (rehearsal.md's checklist).
 
 ## Medium
 
@@ -763,7 +831,9 @@ add that folder to `ToolBox.hidden` too.
 `tests/self/` (or changed code the tests import) can call `os._exit(0)` at import, and a
 top-level `pytest.py` would shadow pytest (the working directory is first on `sys.path`):
 the gate sees exit status 0. The test run is a check against mistakes, not against code
-written to deceive it; the boundary is the protected set plus containment, and H1.
+written to deceive it; the boundary is the protected set plus containment, and H1; and, since
+H7, that what passes is kept by the gate's own process, so passing the tests by deceit buys a
+change of unprotected code, never of the gate, the measures or the protected set.
 
 **L8. Zip members read whole (accepted).** `governance.Redactor._members` reads each zip
 member (a torch file is a zip) into memory to look for a name: a crafted file in the
@@ -950,11 +1020,12 @@ setting the gateway's firewall). Probed end to end in `tests/test_containers.py`
 | Its computer's gateway: one door to the internet, refusing the house (its computer, above) | `hbp-web`; `IPAddressDeny` of the home ranges; SearXNG on a socket only `hbp-web` may open | the gateway (10003) and SearXNG (977) share one network namespace, held by `web-net`, which sets an nftables firewall there once as root (the same list as `UNIT_DENIED`: the house, the host, every private, loopback, link-local, overlay, benchmarking, multicast and reserved range) and then holds nothing; neither has `CAP_NET_ADMIN`. Each checks the wall before it starts (a datagram to a home address must be refused by the kernel) and does not start without it. SearXNG listens on a Unix socket in a volume only the gateway mounts. The gateway's own checks (SSRF, DNS rebinding, redirects, ports) are its code, unchanged | equal |
 | Its computer's gateway on another PC (the owner's decision, after the review: the Spark without internet) | (the accounts' way: on the Spark, beside the life) | the role `gateway` on the 32 GB GPU PC (`world/web_remote.py`, `deploy/compose.gateway.yaml`). **There**: the same namespace and wall, and one port (47480) published from it; its firewall lets the Spark's address alone reach that port (and drops every other address of the house, and anyone else at that port), and lets the namespace answer that connection only (`ct state established`): it still cannot open one to the house, the Spark included. The gateway closes any other address's connection before it reads a byte, then wants a TLS 1.3 handshake with the pre-shared key (the device links' handshake: no certificates, forward secrecy; an unknown identity or a wrong key fails it), then serves `search`, `open`, `status` under every rule it had. **On the Spark**: `web-relay` (the gateway's account) answers on the gateway's socket as it did (`SO_PEERCRED`: the life and the owner), strips the names, emails and phones there, refuses the blocklist and literal home addresses itself, and asks the gateway PC through the door; it is on an internal network of its own, and the door's one port for it (on that network's gateway, from that network only) leads to the gateway PC's port alone. The life's network has no route to it, and the key is not in the life's container | stronger for the house: the Spark, the world PC and the GPU PC's hosts can be cut off the internet (`./hbp offline`), and the machine that keeps a way out holds no record, no names of the registry, nothing of the being. A new boundary to keep: the link between the two, authenticated both ways by the key, encrypted, answered for one address; the key is the owner's to keep (it is in the join code) |
 | Each account holds its own tokens (H1, H5, M10) | modes; `accounts.sh` | provisioning (`deploy/container/provision.py`, root in a container with no network) writes each copy into its owner's volume as that account (`setpriv`, never through a link): the research token (the record's 0640, the life's 0600), the page token (yours, the life's), the being token (the life's 0600; it holds no admin token), the world's tokens (the world's 0600, the person-runner's), the anchor key (the record's). Each container mounts its own volume only | equal |
-| The life's code is its own clone; everything else runs the owner's (H1, M7) | `/srv/hbp/life/human-brain-project`; `/srv/hbp/code` with its venv, read-only to it | its clone is its own volume, made from the image's code (with the owner's history) at its first start; the image's code and Python environment are root's and the root is read-only. The owner's changes come in as merges (`./hbp update`), its self-changes kept. The protected paths are unchanged, and `hbp` is added | equal |
+| The life's code is its own clone; everything else runs the owner's (H1, M7, H7) | `/srv/hbp/life/human-brain-project`, `hbp-selfchange`'s (its units mount it read-only); `/srv/hbp/code` with its venv, read-only to it | its clone is in its home's volume, made from the image's code (with the owner's history) by provisioning as `hbp-selfchange` (10008), whose process alone writes it; the life's home is root's (0751); the image's code and Python environment are root's and the root is read-only. The owner's changes come in as merges made as `hbp-selfchange` (`./hbp update`), its self-changes kept. The protected paths are unchanged, and `hbp` is added | equal |
+| The self-change gate's own process (H7) | `hbp-selfchange.service` (`hbp-selfchange`: no network) | service `selfchange` (10008): `network_mode: none`, no GPU, no namespace exception, the image's code by path from `brain/guard/` alone; of the life's, its home (it reaches only the clone in it), its own state and socket; it answers the life's uid and the owner's (`SO_PEERCRED`); its contained runs go to the gate container. `./hbp check`: "self-change gate", "life: its own code" | equal |
 | The life's settings: it reads them, cannot change them | `/etc/hbp/life.env` root:hbp-life 0640 | its environment, and the same file mounted read-only | equal |
 | What the owner runs as the life runs in its sandbox (H1) | `deploy/as_life.py`: a transient unit with the life's unit's sandbox | `./hbp as-life`: in the life's container itself (`docker compose exec`, `umask 077`) or a fresh container of the life's own service (its account, network, mounts). The life pass of a withdrawal runs this way too, from the owner's container through a socket `./hbp` holds for that one run, which runs only `python -m brain.research.governance life` (`deploy/container/bridge.py`) | equal; there is no second description of the sandbox to drift from |
 | The self-change gate's own sandbox (`brain/guard/containment.py`) | unprivileged user namespaces (the owner allowed them on DGX OS, machine-wide) | **a narrow exception for the life's container (and the gate container below) only, on by default on the Spark** (`deploy/compose.selfchange.yaml`; the owner's decision). Docker's defaults refuse the sandbox in a container. **seccomp**: Docker's own default profile (moby/profiles, pinned) plus `unshare` only with a new user namespace and only mount, network, IPC and PID namespaces beside it, and the mount calls (`mount`, `fsopen`, `fsconfig`, `fsmount`, `move_mount`, `open_tree`, `mount_setattr`): `deploy/container/seccomp-life.json`, tested to be exactly upstream plus those two rules. **AppArmor** `hbp-life`: `docker-default` plus `userns,` (AppArmor 4: no `kernel.apparmor_restrict_unprivileged_userns=0`) and the sandbox's mounts (tmpfs and proc only; binds through its staging folder; read-only remounts; moves), loaded by `./hbp setup spark` as root. **`systempaths=unconfined`**: the kernel lets a user namespace mount a fresh `/proc` only where one is fully visible, and Docker's masks over `/proc` keep it from being so; `hbp-life` refuses each masked path instead. The sandboxed code runs with no capabilities, even in its own namespaces (H3). What Docker's default refuses stays refused (`keyctl`, `bpf`, `kexec_load`, `init_module`, mounting outside a user namespace, ...): `./hbp check` tries them in the life's container, and probes the sandbox; the life probes it at its start. Where it does not hold there, the gate container below takes the runs; where neither holds, `auto` acts as `propose`, with the reason. **The GPU**: the kernel gives the sandbox a `/proc` of its own only where nothing is mounted over the container's, and NVIDIA's runtime hook mounts a tmpfs at `/proc/driver/nvidia`. So the life gets its GPU through **CDI** where Docker and the toolkit have it: `./hbp setup spark` writes, as root, its own copy of NVIDIA's spec (`/etc/cdi/hbp-life.json`, kind `hbp.local/gpu`; `deploy/container/cdi.py`): the same device nodes, libraries, environment and hooks, without any mount, device node or hook under `/proc` (NVIDIA's `disable-device-node-modification` binds a changed `params` there; the life has no capability to make a device node anyway); the life asks for it under `runc`; `hbp-cdi.service` (root's, from a root-owned copy of `cdi.py`) writes it again at every boot. Without CDI it keeps NVIDIA's runtime, and says why. `--no-self-change-sandbox`: Docker's defaults, no gate container, and every change waits for the owner | a little wider than Docker's defaults for those two containers: the user-namespace and mount code of the kernel is reachable from it (every mount still needs `CAP_SYS_ADMIN` in a namespace of its own, which only the sandbox's set-up has). On a machine without AppArmor, Docker's masks over `/proc` are lifted with nothing in their place (the life's account cannot write those files; it can read some, as any account outside a container can). Narrower than the accounts' way, which allowed user namespaces to every program on the machine. CDI changes what the GPU brings into the container by nothing but the `/proc` mounts left out (the same devices and libraries; root writes the spec, the life cannot change it). Tested: `tests/test_life_profiles.py`, `tests/test_selfchange_container.py` (a file over `/proc/meminfo` standing in for the driver's mount; a stand-in for NVIDIA's CDI spec through the life's copy), `tests/test_life_gpu.py` (the filter on a spec shaped like `nvidia-ctk`'s). Not tested: AppArmor, and a real GPU and toolkit (the Spark's checklist in rehearsal.md) |
-| The gate container (new: the gate's contained runs where the life's own sandbox does not hold) | (the accounts' way had none: one sandbox, on the host) | service `gate` (`brain/guard/sidecar.py`), with the gate's sandbox only: **CPU only, no GPU** (no device, no reservation), **`network_mode: none`**, the life's own seccomp profile, `hbp-life` and `systempaths=unconfined` (and nothing else of Docker's defaults changed: no capabilities, `no-new-privileges`, a read-only root), **its own account** `hbp-gate` (10005), this image's code (root's), not the life's clone. Of the life's, **only** `gate-stage` read-only (what the life stages for a run: a copy of the changed code, setgid `hbp-gate`, 0640) and `gate-sock` (its socket; the life mounts it read-only): no record, no token, not the life's home or its code's history; nothing of the life's is writable to it. Its socket answers the life's uid alone (`SO_PEERCRED`, before the request is read); a request is bounded (256 KiB at most: a job's plain name in the stage, at most 1024 words without NUL, an environment allow-list of thread counts and Python's own switches, so no `LD_PRELOAD` or `PATH`, `/tmp` at most 4 GiB, a time limit of at most two hours); the job runs on the gate container's own copy, contained exactly as in the life (`containment.run`), never uncontained (refused unless its own probe holds), one at a time, its output capped (256 KiB of each stream's end); the box there cannot see the stage, its work space, its socket or the image's code. Limits: 16 GiB of memory with its tmpfs, 4 CPUs, 2048 processes, no core dumps. `./hbp check` reads each of these, its own probe, what Docker's default refuses there, and who may ask it | new, and no wider than the life's own sandbox: the same profiles on a container with less in it (no GPU, no network, nothing of the life's to write). What a change does in its test run reaches the gate container's copy only, and the life never reads back anything but the answer (it applies the diff it holds itself). Tested: `tests/test_gate_container.py` (the socket refusing another real uid, the bounds, the copy following no link, H3 below), `tests/test_selfchange_container.py` (end to end: the life's `/proc` covered, the change tested there and kept by itself; its uid, the record's and root refused; `refused.py` in both containers) |
+| The gate container (new: the gate's contained runs; since H7 for the gate's own process, never the life) | (the accounts' way had none: one sandbox, on the host) | service `gate` (`brain/guard/sidecar.py`), with the gate's sandbox only: **CPU only, no GPU** (no device, no reservation), **`network_mode: none`**, the life's own seccomp profile, `hbp-life` and `systempaths=unconfined` (and nothing else of Docker's defaults changed: no capabilities, `no-new-privileges`, a read-only root), **its own account** `hbp-gate` (10005), this image's code (root's), not the life's clone. **Only** `gate-stage` read-only (what the gate's own process stages for a run: a copy of the changed code, setgid `hbp-gate`, 0640) and `gate-sock` (its socket; the gate's process mounts it read-only, the life not at all): no record, no token, not the life's home or its code's history; nothing of the life's is writable to it. Its socket answers the gate's process's uid alone (`hbp-selfchange`; the life's until H7) (`SO_PEERCRED`, before the request is read); a request is bounded (256 KiB at most: a job's plain name in the stage, at most 1024 words without NUL, an environment allow-list of thread counts and Python's own switches, so no `LD_PRELOAD` or `PATH`, `/tmp` at most 4 GiB, a time limit of at most two hours); the job runs on the gate container's own copy, contained exactly as in the life (`containment.run`), never uncontained (refused unless its own probe holds), one at a time, its output capped (256 KiB of each stream's end); the box there cannot see the stage, its work space, its socket or the image's code. Limits: 16 GiB of memory with its tmpfs, 4 CPUs, 2048 processes, no core dumps. `./hbp check` reads each of these, its own probe, what Docker's default refuses there, and who may ask it | new, and no wider than the life's own sandbox: the same profiles on a container with less in it (no GPU, no network, nothing of the life's to write). What a change does in its test run reaches the gate container's copy only, and the life never reads back anything but the answer (it applies the diff it holds itself). Tested: `tests/test_gate_container.py` (the socket refusing another real uid, the bounds, the copy following no link, H3 below), `tests/test_selfchange_container.py` (end to end: the life's `/proc` covered, the change tested there and kept by itself; its uid, the record's and root refused; `refused.py` in both containers) |
 | The anchors' other machine (M8) | `hbp-anchor`, forced command, `chattr +a`, the Spark's key | a small sshd container: the Spark's key (made by provisioning, as the record's account) is its one authorized key, with `restrict` and the forced command, in a file root owns (the log's account cannot change what its key may run); the log is that account's, append-only (`chattr +a`, where the volume's file system keeps it; it says so where not). The Spark's record jobs reach it through the door's relay from their own internal network only | equal, a little stronger (`authorized_keys` root's) |
 | The schedules keep the house's clock | timers with `Europe/Oslo` | `deploy/container/clock.py` reads the zone from `world/locale.json` (the image's): the battery at 05:30 in the life's own container, the anchor at 06:10 and the walk on Sundays in `record-jobs`; the night inside the life as before | equal |
 | Logs | the journal | each container's `json-file` log, capped (20 MB × 5) | |
@@ -1092,6 +1163,9 @@ across midnight is one night; through the writer's process the life writes neith
 `welfare.lifted` nor `record.open`, every row's time is the writer's, the next night lifts it
 across the writer's restarts, and the writer keeps the window it is told (`--night-window`,
 `$HBP_NIGHT_WINDOW`).
+
+The gate's own process (H7): `tests/test_selfchange_boundary.py`, and the deployment's tests
+named there.
 
 The gate container and the life's GPU through CDI (added with them): `tests/test_gate_container.py`,
 `tests/test_life_gpu.py`, and with Docker `tests/test_selfchange_container.py`

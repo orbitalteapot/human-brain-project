@@ -1,10 +1,11 @@
-# The self-change gate's own sandbox inside the life's container: on by default on the Spark
-# (./hbp setup spark; --no-self-change-sandbox leaves this file out, and then every change it
-# makes to its code waits for you). brain/guard/containment.py runs the code the being wrote
-# in user, mount, network, IPC and PID namespaces of its own (`unshare`), where it reaches
-# nothing of yours. Docker's defaults refuse that inside a container; this file allows what
-# the sandbox needs, for the life's container and the gate container only, and nothing else
-# (deploy/container/README.md):
+# The self-change gate's sandbox: on by default on the Spark (./hbp setup spark;
+# --no-self-change-sandbox leaves this file out, and then every change it makes to its code waits
+# for you, and so does every helper it writes). brain/guard/containment.py runs the code the being
+# wrote in user, mount, network, IPC and PID namespaces of its own (`unshare`), where it reaches
+# nothing of yours: a change's whole test suite in the gate container, and the helpers it approves
+# itself in the life's own container. Docker's defaults refuse that inside a container; this file
+# allows what the sandbox needs, for the life's container and the gate container only, and nothing
+# else (deploy/container/README.md):
 #
 # * seccomp: Docker's own default profile plus unshare (a new user namespace, with mount,
 #   network, IPC and PID namespaces) and the mount calls (container/seccomp-life.json, made
@@ -17,15 +18,16 @@
 #   Docker's masks over /proc keep it from being so. hbp-life refuses those paths instead.
 #
 # Everything else stays: its own account, no capabilities, no-new-privileges, a read-only
-# root, its internal network and its volumes. The gate probes its sandbox at the life's
-# start and before every change (./hbp check probes it too).
+# root, its internal network and its volumes. The gate probes its sandbox before every change,
+# and the life its own for its helpers (./hbp check probes both).
 #
-# The gate container (service gate, deploy/compose.yaml): where the life's own sandbox does not
-# hold (a GPU driver's hook mounted over part of its /proc), the gate's contained runs go
-# there: no GPU, no network, the same profiles, an account of its own. The life stages a run
-# in gate-stage (its to write, the gate container's to read) and asks through gate-sock (the
-# gate container's to answer, the life's to connect to, read-only). Where neither holds, the
-# gate asks you instead of deciding itself.
+# The gate container (service gate, deploy/compose.yaml) runs the gate's contained runs: no GPU
+# (so nothing covers its /proc), no network, the same profiles, an account of its own. The gate's
+# own process (service selfchange, which may write the life's code and so gets no exception of
+# its own) stages a change's copy in gate-stage (its to write, the gate container's to read) and
+# asks through gate-sock (the gate container's to answer, the gate's to connect to, read-only).
+# The life has neither: it asks the gate's own process, and cannot write its code. Where the gate
+# container does not hold, the gate asks you instead of deciding itself.
 #
 # no-new-privileges:true is not repeated here: compose.yaml gives it to every service, and
 # Compose adds a later file's list to the earlier one's. A Compose that does not then drop the
@@ -39,6 +41,7 @@ x-sandbox: &sandbox
 services:
   life:
     security_opt: *sandbox
+  selfchange:
     environment:
       HBP_GATE_SOCKET: /run/hbp-gate/gate.sock
       HBP_GATE_STAGE: /srv/hbp/gate-stage

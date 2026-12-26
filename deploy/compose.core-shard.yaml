@@ -26,6 +26,8 @@ services:
       options: {max-size: "${HBP_LOG_SIZE:-20m}", max-file: "${HBP_LOG_FILES:-5}"}
     profiles: [core]
     user: "10011:10011"
+    # Where torch's, CUDA's and Triton's caches go: in its home's volume (deploy/caches.env).
+    env_file: ["${HBP_CONFIG}/caches-host.env"]
     command: ["core-shard"]
     environment:
       TZ: Europe/Oslo

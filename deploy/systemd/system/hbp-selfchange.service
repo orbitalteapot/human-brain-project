@@ -1,0 +1,52 @@
+# The self-change gate's own process (DGX Spark), as its own account hbp-selfchange
+# (docs/self-change.md, "The gate's own process"; brain/guard/gatekeeper.py): the one place a
+# change to the life's code is judged, tested contained, committed or not, and undone. It owns the
+# life's clone of the code (/srv/hbp/life/human-brain-project), which the life reads and cannot
+# write. It runs the owner's checkout (/srv/hbp/code) by path, from brain/guard/ alone: never the
+# package brain, never the life's clone. It answers the life's account and the owner's (HBP_OWNER
+# in /etc/hbp/record.env) on /run/hbp-selfchange/selfchange.sock, read from the socket itself
+# (SO_PEERCRED); the life sends a diff and its reason, and reads back the verdict.
+# Installed by: sudo deploy/accounts.sh --owner $USER --install-units
+[Unit]
+Description=Human Brain Project: the self-change gate's own process, as hbp-selfchange
+Before=hbp-life.service hbp-night.service
+
+[Service]
+Type=simple
+User=hbp-selfchange
+Group=hbp-selfchange
+# What it commits stays readable to the life.
+UMask=0022
+EnvironmentFile=/etc/hbp/record.env
+# The owner's mode: auto (a change that passes the whole suite, run contained, is kept), propose
+# (every change waits for the owner) or off. The life can only ask for a stricter one.
+Environment=HBP_SELF_CHANGE=auto
+Environment=PYTHONDONTWRITEBYTECODE=1 HOME=/var/lib/hbp-selfchange
+WorkingDirectory=/var/lib/hbp-selfchange
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/srv/hbp/code/.venv/bin/python -I /srv/hbp/code/brain/guard/gatekeeper.py serve --repo /srv/hbp/life/human-brain-project --state /var/lib/hbp-selfchange --socket /run/hbp-selfchange/selfchange.sock --life-uid hbp-life --owner-uid ${HBP_OWNER} --mode ${HBP_SELF_CHANGE}
+StateDirectory=hbp-selfchange
+StateDirectoryMode=0700
+RuntimeDirectory=hbp-selfchange
+RuntimeDirectoryMode=0755
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+# What it may touch: the life's clone of the code and its own state; not the life's folders in it
+# (theirs, 0700), the record, or the anchors' key. No network at all. Nothing is mounted over /proc
+# (no ProtectKernelTunables or ProtectKernelLogs): the sandbox a change's tests run in mounts a /proc
+# of its own, which the kernel allows only where /proc is fully visible (brain/guard/containment.py).
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/hbp/life/human-brain-project
+InaccessiblePaths=-/srv/hbp/research -/srv/hbp/record -/srv/hbp/life/.config -/srv/hbp/life/.brain
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectKernelModules=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

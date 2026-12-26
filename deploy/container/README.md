@@ -22,7 +22,7 @@ and the gate asks you (`propose`). The life's start, `./hbp check` and
 | `seccomp_life.py` | the two rules (`ADDITIONS`), and the commands that write the profile, check it, and refresh upstream |
 | `apparmor-hbp-life` | the life's AppArmor profile `hbp-life`: Docker's `docker-default` (moby/profiles `apparmor/template.go` at `apparmor/v0.3.1`, as Docker renders it), changed only on the lines marked `hbp:` |
 | `refused.py` | tries, in the life's container, what Docker's default refuses (`keyctl`, `bpf`, `kexec_load`, `init_module`, mounting outside a user namespace, ...); `./hbp check` runs it |
-| `selfchange_trial.py` | a trial of the gate in the life's container: a one-line change in a throwaway repository, tested contained (here or in the gate container) and kept by itself, or not (the rehearsal's check on the Spark) |
+| `selfchange_trial.py` | a trial of the gate where it runs (the self-change gate's own service, `selfchange`): a one-line change in a throwaway repository, tested contained in the gate container and kept by itself, or not (the rehearsal's check on the Spark) |
 | `cdi.py` | the life's GPU through CDI: NVIDIA's spec (`nvidia-ctk cdi generate`) without what it mounts under `/proc`, under the life's own kind `hbp.local/gpu` (below, "The GPU"); `write` (as root), `filter`, `check` |
 | `hbp-cdi.service` | writes NVIDIA's spec and the life's copy again at every boot, before Docker starts the life (`./hbp setup spark` installs it with a root-owned copy of `cdi.py` in `/usr/local/lib/hbp/`) |
 | `LICENSE.moby-profiles` | the Apache License 2.0, under which moby/profiles is published (Copyright The Moby Authors); it covers `seccomp-default.json`, `seccomp-life.json` (a modified copy) and `apparmor-hbp-life` (made from Docker's template) |
@@ -165,12 +165,13 @@ itself needs the life's own sandbox, and waits for you without it.
 sudo aa-status | grep hbp-life                     # loaded, enforce
 ls -l /etc/cdi/hbp-life.json /usr/local/lib/hbp/cdi.py; systemctl is-enabled hbp-cdi   # CDI: written, enabled
 ./hbp check                                        # life's seccomp, life's AppArmor, life's /proc, life's GPU,
-                                                   # life: the gate's sandbox, self-change: where it is tested,
+                                                   # life: its own code, life: its helpers' sandbox,
+                                                   # self-change: where it is tested, self-change gate,
                                                    # life: what Docker's default refuses, gate container,
                                                    # gate: its sandbox, ... refuses, gate: who may ask
-./hbp logs life | grep self-change                 # [self-change] containment holds (...): ... (auto)
+./hbp logs life | grep self-change                 # [self-change] ... in the gate container, is kept by the gate (auto)
 ./hbp as-life grep ' /proc/' /proc/self/mountinfo  # through CDI: nothing of NVIDIA's (no /proc/driver/nvidia)
-./hbp as-life --cwd /opt/hbp/code python deploy/container/selfchange_trial.py   # Kept by itself
+./hbp compose run --rm --no-deps -T selfchange run python /opt/hbp/code/deploy/container/selfchange_trial.py  # Kept by itself
 ./hbp as-life python /opt/hbp/code/deploy/container/refused.py                  # all refused
 ./hbp compose exec -T gate python /opt/hbp/code/deploy/container/refused.py     # all refused
 sudo journalctl -k -b | grep 'apparmor="DENIED"' | grep hbp-life                # nothing

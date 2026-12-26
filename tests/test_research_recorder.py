@@ -872,17 +872,31 @@ def test_the_accounts_script_is_sound_and_says_what_it_would_do(tmp_path):
                      "useradd --system --gid hbp-research --home-dir " + str(where / "record"),
                      "usermod -a -G hbp-research someone",
                      f"install -d -o hbp-record -g hbp-research -m 2750 {where / 'research'}",
-                     f"install -d -o hbp-life -g hbp-life -m 0750 {where / 'life'}",
+                     # Its home is root's; its clone of the code the self-change gate's account's.
+                     f"install -d -o root -g hbp-life -m 0751 {where / 'life'}",
+                     "useradd --system --user-group --home-dir /var/lib/hbp-selfchange",
+                     f"install -d -o hbp-selfchange -g hbp-selfchange -m 0755 {where / 'life' / 'human-brain-project'}",
+                     "runuser -u hbp-selfchange -- env HOME=/var/lib/hbp-selfchange sh -c umask 022; exec git clone",
+                     f"install -d -o hbp-life -g hbp-life -m 0700 {where / 'life' / 'human-brain-project' / 'checkpoints'}",
+                     "install /etc/systemd/system/hbp-selfchange.service",
                      "chown -R -h hbp-record:hbp-research",
                      "(as hbp-record) write " + str(where / "research" / ".token") + ", mode 0640",
                      "(as hbp-life) write " + str(where / "life" / "human-brain-project" / "research" / ".token")
                      + ", mode 0600",
                      "ssh-keygen", "install /etc/systemd/system/hbp-life.service"):
         assert expected in out, expected
-    # What is inside the life's folders is never touched as root.
+    # What is inside the life's own folders is never touched as root: root makes only the folders
+    # of its root-owned home and those in the gate's clone, each by its name (never through a link
+    # the life could have planted); the clone is written as the gate's account.
+    made = {where / "life" / own for own in (".config", ".brain", ".cache", "human-brain-project")} | {
+        where / "life" / "human-brain-project" / part
+        for part in ("checkpoints", "workspace", "corpora", "research", "experiments")}
     for line in out.splitlines():
         if str(where / "life") + "/" in line and line.startswith("+ ") and "chown -R -h" not in line:
-            assert line.startswith(("+ runuser -u hbp-life", "+ (as hbp-life)")), line
+            if line.startswith("+ install -d -o "):
+                assert Path(line.split()[-1]) in made, line
+            else:
+                assert line.startswith(("+ runuser -u hbp-life", "+ (as hbp-life)", "+ runuser -u hbp-selfchange")), line
     for owner in ("root", "hbp-life", ""):
         refused = subprocess.run(["bash", str(script), "--owner", owner, "--dry-run"], capture_output=True,
                                  text=True, env={**os.environ, "SUDO_USER": ""})
@@ -911,7 +925,20 @@ def test_the_system_units_confine_each_account(tmp_path):
             assert unit.get(key) == [value], (path.name, key)
         assert "User" in unit or unit.get("DynamicUser") == ["yes"], path.name
     life = _unit(folder / "hbp-life.service")
-    assert life["User"] == ["hbp-life"] and life["ReadWritePaths"] == ["/srv/hbp/life"]
+    assert life["User"] == ["hbp-life"] and life["ReadWritePaths"][0].split()[0] == "/srv/hbp/life"
+    # Its code is the self-change gate's: read-only to every unit of the life's account (its own
+    # folders in it excepted), and asked of the gate's own process (hbp-selfchange.service).
+    for name in ("hbp-life", "hbp-night", "hbp-battery", "hbp-coordinator"):
+        unit = _unit(folder / f"{name}.service")
+        assert unit["ReadOnlyPaths"] == ["/srv/hbp/life/human-brain-project"], name
+        assert all(p.startswith("-/srv/hbp/life/human-brain-project/") for p in unit["ReadWritePaths"][0].split()[1:])
+        assert any("PYTHONNOUSERSITE=1" in e for e in unit["Environment"]), name
+    assert any("HBP_SELFCHANGE_SOCKET=/run/hbp-selfchange/selfchange.sock" in e for e in life["Environment"])
+    gate = _unit(folder / "hbp-selfchange.service")
+    assert gate["User"] == ["hbp-selfchange"] and gate["ReadWritePaths"] == ["/srv/hbp/life/human-brain-project"]
+    assert gate["PrivateNetwork"] == ["yes"] and "ProtectKernelTunables" not in gate     # /proc stays whole for the sandbox
+    assert gate["ExecStart"][0].startswith("/srv/hbp/code/.venv/bin/python -I /srv/hbp/code/brain/guard/gatekeeper.py serve")
+    assert "--life-uid hbp-life --owner-uid ${HBP_OWNER}" in gate["ExecStart"][0]
     assert "/srv/hbp/research" in life["InaccessiblePaths"][0] and "/srv/hbp/record" in life["InaccessiblePaths"][0]
     assert any("HBP_RECORD_SOCKET=/run/hbp-record/record.sock" in e for e in life["Environment"])
     assert "hbp-record.service" in life["Wants"][0] and "hbp-record.service" in life["After"][0]

@@ -1050,7 +1050,8 @@ def memory(theme: str) -> str:
 def self_change(theme: str) -> str:
     """How it changes itself: the night's improve (aim, choose, keep or undo); a change to its
     code from the night through the code relay and the code writer to the Anthropic API and
-    back to the gate; what the gate decides; what it cannot change."""
+    back to the gate, a process of its own (the life only asks it); what the gate decides; what
+    it cannot change."""
     s = Svg(960, 776, theme, "How it changes itself",
             "Diagram. Every night the improve phase surveys it and aims at its weakest measured skill, chooses a "
             "means (practise it, write a helper, change its code, or tune its core: untried first, then what "
@@ -1060,11 +1061,14 @@ def self_change(theme: str) -> str:
             "numbers and refuses a request carrying a participant's name; through the door, over TLS with a "
             "pre-shared key, the code writer on the gateway PC, holding the owner's API key, checks the request "
             "again and asks the Anthropic Messages API with the model the owner chose; the whole files come back "
-            "and go to the gate, which refuses a protected path and runs the whole test suite on a copy, "
-            "contained. A change that passes is committed as Self-change, runs from the next start and is never "
-            "pushed; it is measured the next night and undone if it made things worse. Every exchange is a "
+            "and the night sends them, as a diff, to the gate: a process of its own, under an account of its own, "
+            "the only one that may write its code (the life cannot write it, and only asks). The gate refuses a "
+            "protected path by its own list and runs the whole test suite on a copy, contained. A change that "
+            "passes is committed by the gate as Self-change, runs from the next start and is never pushed; it is "
+            "measured the next night and undone, by the gate, if it made things worse. Every exchange is a "
             "sealed row in the research record. It cannot change the gate and the sandbox, how it is measured, "
-            "its world and rewards, the code relay and writer, the keys to other machines, or the record.")
+            "its world and rewards, the code relay and writer, the keys to other machines, or the record, nor "
+            "write a file of its code but through the gate.")
     s.card()
     s.heading("How it changes itself",
               "At night, for the weakness it measured. Every change tested, kept only if it helps, and undoable.")
@@ -1110,14 +1114,14 @@ def self_change(theme: str) -> str:
     # 3: the gate
     y3 = 528
     s.path(f"M134,{y2 + 186} L134,{y3 - 2}", arrow=True)
-    s.text(142, y2 + 214, "the files", size=12, fill=s["ink2"])
-    s.tbox(24, y3, 320, "violet", "The gate",
-           "The files as a diff; a protected path refused. The whole test suite runs on a copy, contained: no "
-           "network, your files hidden. Refused: with its reason, on the record.", h=124)
-    s.tbox(396, y3, 250, "green", "Kept", "committed as Self-change; it runs from the next start; never pushed",
-           h=124)
-    s.tbox(680, y3, 256, None, "The next night", "measured; undone if it made things worse (or /changes undo ID)",
-           h=124, mark=s.night_mark())
+    s.text(142, y2 + 214, "the files, as a diff, over its socket", size=12, fill=s["ink2"])
+    s.tbox(24, y3, 320, "violet", "The gate's own process",
+           "Its own account, the only one that may write its code; the life only asks. A protected path refused "
+           "by its own list; the whole suite run on a copy, contained.", h=124)
+    s.tbox(396, y3, 250, "green", "Kept", "committed by the gate as Self-change; it runs from the next start; "
+           "never pushed", h=124)
+    s.tbox(680, y3, 256, None, "The next night", "measured; undone by the gate if it made things worse (or "
+           "/changes undo ID)", h=124, mark=s.night_mark())
     s.line(344, y3 + 62, 394, y3 + 62, arrow=True)
     s.line(646, y3 + 62, 678, y3 + 62, arrow=True)
     s.text(369, y3 + 54, "all pass", size=12, fill=s["ink2"], anchor="middle")
@@ -1125,7 +1129,8 @@ def self_change(theme: str) -> str:
     y4 = 682
     s.text(32, y4 + 18, "Out of its reach:", size=14, weight=650)
     s.chips(168, y4, ["the gate and the sandbox", "how it is measured", "its world and its rewards",
-                      "the code relay and writer", "the keys to your machines", "the record"], "violet", 936)
+                      "the code relay and writer", "the keys to your machines", "the record",
+                      "a file of its code, but through the gate"], "violet", 936)
     return s.render()
 
 

@@ -1,32 +1,37 @@
 #!/bin/sh
 # What each container runs (deploy/compose.yaml names the role as its command). Every role
 # but `provision` and `web-net` starts as its own account (compose's `user:`); nothing here
-# changes who it is. The life runs its own clone of the code; everything else runs this
-# image's code (/opt/hbp/code), which no role can change.
+# changes who it is. The life runs its own clone of the code (the self-change gate's account's
+# to write, not the life's); everything else runs this image's code (/opt/hbp/code), which no
+# role can change.
 set -eu
 CODE=/opt/hbp/code
 role="${1:-help}"
 [ $# -gt 0 ] && shift
 
 say() { printf '%s\n' "$*" >&2; }
+# The folders of the caches its environment names (deploy/caches.env): torch, CUDA, Triton, ...
+. "$CODE/deploy/container/caches.sh"
 
 case "$role" in
 life)
-    # The life (docs/security-review.md, H1): its own clone, made from this image's code at
-    # its first start, which its self-changes commit to; the owner's later changes come in
-    # as merges (./hbp update). Its research record goes to the writer's socket.
+    # The life (docs/security-review.md, H1): its own clone of the code, which provisioning made
+    # from this image's code as the self-change gate's account. It cannot write it: only the gate's
+    # own process (service selfchange) commits its self-changes there, and the owner's later
+    # changes come in as merges (./hbp update). The folders in it that it writes (checkpoints,
+    # workspace, corpora, research, experiments) are its own; so are .config, .brain and .cache in
+    # its home, which is root's. Its research record goes to the writer's socket.
     umask 077
     home=/srv/hbp/life
     repo="$home/human-brain-project"
-    if [ ! -d "$repo/.git" ]; then
-        say "[life] its own clone of the code: $repo (from this image's $(cat /opt/hbp/source 2>/dev/null || echo code))"
-        git clone --quiet --no-local "$CODE" "$repo"
-        git -C "$repo" remote set-url origin "$CODE"
-    fi
-    for part in checkpoints workspace corpora research experiments; do mkdir -p "$repo/$part"; done
-    chmod 0700 "$repo/research" "$repo/checkpoints" "$repo/workspace"
-    mkdir -p "$home/.config/hbp" "$home/.brain"
-    chmod 0700 "$home/.config" "$home/.config/hbp" "$home/.brain"
+    for need in "$repo/.git" "$repo/checkpoints" "$repo/workspace" "$repo/corpora" "$repo/research" \
+                "$repo/experiments" "$home/.config/hbp" "$home/.brain"; do
+        if [ ! -d "$need" ]; then
+            say "[life] $need is not there: ./hbp up provisions the life's home and its code"
+            exit 1
+        fi
+    done
+    caches
     cd "$repo"
     if [ "${1:-}" = "--" ]; then shift; fi
     if [ $# -gt 0 ]; then exec "$@"; fi
@@ -74,13 +79,25 @@ robot)
     exec python -m world.robot.serve --config /etc/hbp/robot/robot.toml --socket /run/hbp-robot/robot.sock \
         --status /run/hbp-robot/status.json --allow-uid "${HBP_ROBOT_LIFE_UID:-10001}" "$@"
     ;;
+selfchange)
+    # The self-change gate's own process (brain/guard/gatekeeper.py): the one account that may
+    # write the life's clone of the code. Run by its path, isolated, from this image's code:
+    # brain/guard/ alone, never the package brain and never the tree it guards. It answers the
+    # life's account and the owner's (SO_PEERCRED); a change's tests run in the gate container.
+    # umask 022: what it commits stays readable to the life.
+    umask 022
+    exec python -I "$CODE/brain/guard/gatekeeper.py" serve --repo /srv/hbp/life/human-brain-project \
+        --state /var/lib/hbp-selfchange --socket /run/hbp-selfchange/selfchange.sock \
+        --life-uid "${HBP_SELFCHANGE_LIFE_UID:-10001}" --owner-uid "${HBP_OWNER_UID:?the owner's uid}" \
+        --mode "${HBP_SELF_CHANGE:-auto}" "$@"
+    ;;
 gate)
-    # The gate container (brain/guard/sidecar.py): the self-change gate's contained runs where
-    # the life's own sandbox does not hold. This image's code (root's, read-only), its own
-    # account, no network; it answers the life's account alone.
+    # The gate container (brain/guard/sidecar.py): the self-change gate's contained runs (no GPU
+    # here, so its sandbox holds). This image's code (root's, read-only), its own account, no
+    # network; it answers the self-change gate's own account alone (hbp-selfchange).
     umask 077
     exec python -m brain.guard.sidecar serve --socket /run/hbp-gate/gate.sock --stage /srv/hbp/gate-stage \
-        --work /srv/hbp/gate/work --allow-uid "${HBP_GATE_LIFE_UID:-10001}" "$@"
+        --work /srv/hbp/gate/work --allow-uid "${HBP_GATE_CLIENT_UID:-10008}" "$@"
     ;;
 page)
     # The research page: reads the record (its group), writes nothing.
@@ -145,12 +162,14 @@ provision)
     exec python "$CODE/deploy/container/provision.py" "$@"
     ;;
 features)
+    caches
     # Its copy of the video corpus, if ./hbp setup gpu --media DIR gave one (read-only).
     if [ -n "$(ls -A /srv/hbp/media 2>/dev/null | grep -v '^.keep$')" ]; then set -- --media /srv/hbp/media "$@"; fi
     exec python -m brain.regionparallel host --join "${HBP_FEATURES_JOIN:?the feature host's join code (./hbp setup gpu)}" \
         --device "${HBP_DEVICE:-cuda}" "$@"
     ;;
 core-shard)
+    caches
     # A core shard (deploy/compose.core-shard.yaml): it waits at the Spark's core door on the
     # core link, serves its nights there and waits again (brain/regionparallel/lifecore.py);
     # its status for ./hbp check, and its stage on the way into the Spark's checkpoint, pass
@@ -162,11 +181,13 @@ core-shard)
         --forever --status /srv/hbp/host/core/status.json --spool /srv/hbp/host/core/spool "$@"
     ;;
 teacher)
+    caches
     # shellcheck disable=SC2086
     exec python -m brain.distributed worker --join "${HBP_TEACHER_JOIN:?the teacher host's join code (./hbp setup gpu)}" \
         ${HBP_TEACHER_ARGS:---gpu --models Qwen/Qwen3.5-9B --cpu 0.5} "$@"
     ;;
 asr)
+    caches
     # shellcheck disable=SC2086 # HBP_ASR_ARGS is words
     exec python -m world.asr_host --host 0.0.0.0 --port 8300 --device "${HBP_DEVICE:-cuda}" ${HBP_ASR_ARGS:-} "$@"
     ;;
@@ -200,7 +221,7 @@ run)
     ;;
 help|*)
     cat <<EOF
-This image is run by ./hbp (deploy/compose.yaml); its roles: life, as-life, gate, writer, page,
+This image is run by ./hbp (deploy/compose.yaml); its roles: life, as-life, selfchange, gate, writer, page,
 web-net, gateway, web-relay, web-names, code-writer, code-relay, clock, provision, features,
 teacher, asr, library, people, reference-world, world, core-shard, run COMMAND. See docs/setup.md.
 EOF

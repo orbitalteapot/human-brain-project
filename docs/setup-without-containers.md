@@ -354,7 +354,8 @@ hash is copied to another machine:
 
 | Account | Runs | Owns | Cannot |
 |---|---|---|---|
-| `hbp-life` | the life, its nights, the battery, the device coordinator (system units, `User=hbp-life`) | `/srv/hbp/life`: its own clone of the code (self-change commits there), `checkpoints/`, `workspace/`, `corpora/`, `research/.token` (the research API's), `~/.config/hbp` (the world's being token, never its admin token), `~/.brain` (its devices) | read your home (`ProtectHome=yes`), the record's files, the anchor key, or `/etc/hbp/record.env`; change its settings (`/etc/hbp/life.env` is root's); reach the internet (home addresses only: its computer's look-ups go through the gateway's socket) |
+| `hbp-life` | the life, its nights, the battery, the device coordinator (system units, `User=hbp-life`) | in `/srv/hbp/life` (root's, 0751): the folders of its clone it writes, `checkpoints/`, `workspace/`, `corpora/`, `research/` (`.token`, the research API's), `experiments/`; `~/.config/hbp` (the world's being token, never its admin token), `~/.brain` (its devices), `~/.cache` (every library's cache: its units read `/etc/hbp/caches.env`, which `accounts.sh` writes from `deploy/caches.env`) | write its own code (the clone is `hbp-selfchange`'s, and its units mount it read-only), rename it away (its home is root's), or approve a change; read your home (`ProtectHome=yes`), the record's files, the anchor key, or `/etc/hbp/record.env`; change its settings (`/etc/hbp/life.env` is root's); reach the internet (home addresses only: its computer's look-ups go through the gateway's socket) |
+| `hbp-selfchange` | the self-change gate's own process (`brain/guard/gatekeeper.py`, `hbp-selfchange.service`; `docs/self-change.md`, "The gate's own process") | the life's clone of the code, `/srv/hbp/life/human-brain-project` (umask 022: the life reads it); its record and candidates (`/var/lib/hbp-selfchange`) | read the life's folders (0700), the record or the anchor key; reach any network (`PrivateNetwork=yes`); be asked by anyone but the life's account and yours (it reads the peer's account from its socket, `/run/hbp-selfchange/selfchange.sock`) |
 | `hbp-record` | the record's writer (`brain/research/recorder.py`) and the daily anchor | `/srv/hbp/research` (folders 2750, files 0640) and the anchor key | be written to by anyone but the life's account (rows) and yours (`resume`): it reads the peer's account from the socket itself |
 | group `hbp-research` | you and the research page (its own account each start) | — | write the record |
 | `hbp-web` | its computer's read-only web gateway (`world/web_gateway.py`, step 6) | its audit log (`/var/lib/hbp-web`) | see the record, the life's folders or your home; reach any home address (it refuses them, and its unit denies them) |
@@ -374,12 +375,14 @@ sudoedit /etc/hbp/life.env                                 # WORLD, LIFE_ARGS (a
 sudoedit /etc/hbp/record.env                               # ANCHOR_TARGETS: where the daily anchor goes
 systemctl --user disable --now hbp-life.service hbp-research-page.service hbp-battery.timer \
     hbp-night.timer hbp-coordinator.service                # your own units, if step 4 started them
-sudo systemctl enable --now hbp-record.service hbp-life.service \
+sudo systemctl enable --now hbp-record.service hbp-selfchange.service hbp-life.service \
     hbp-research-page.service hbp-battery.timer hbp-anchor.timer hbp-verify.timer
 ```
 
 `accounts.sh` (idempotent; `--dry-run` says what it would do) makes the accounts and the
-group, the folders and their owners, the life's clone of `/srv/hbp/code`, copies
+group, the folders and their owners, the life's clone of `/srv/hbp/code` (as `hbp-selfchange`,
+whose process alone commits a change there: the life sends it the diff and reads the verdict,
+and with the gate's process not running, self-change is off and says so), copies
 `--from`'s checkpoints, workspace, corpora and record into the empty new places, gives the
 life one copy of the research token and the record another (the same token), does the same
 for the owner's page token (the life's copy in its `research/.page-token`, yours in
@@ -396,15 +399,16 @@ once: you joined `hbp-research`.
 `/srv/hbp/life`, `umask 077`, its environment), in its clone, your terminal its input and
 output (`docs/operations.md`, "Three shorthands"; `docs/security-review.md`, H1). Without
 systemd it refuses; `--no-sandbox` then runs it through `sudo -u` as before, said and
-logged. The life's code changes only in its own clone; you bring your changes to it with
-`/srv/hbp/code/deploy/as_life.py git -C /srv/hbp/life/human-brain-project -c
-user.name=Owner -c user.email=owner@localhost pull --no-rebase --no-edit` (once the life
-has commits of its own, git makes a merge commit and needs a name for it), and read its
-own with `/srv/hbp/code/deploy/as_life.py git -C ... --no-pager log` (never run git in its
-clone as yourself, nor through `sudo -u`: its `.git`, hooks and config, is the life's to
-write). git reads `/srv/hbp/code`, which is yours, for the life only because `accounts.sh`
-lists it as trusted in the life's own `~/.gitconfig` (`safe.directory`; a `-c
-safe.directory=...` on the command line does not reach a local clone or pull).
+logged. The life's code changes only in its own clone, and only through the gate's own
+process (`hbp-selfchange`); you bring your changes to it as that account, with `sudo -u
+hbp-selfchange git -C /srv/hbp/life/human-brain-project -c user.name=Owner -c
+user.email=owner@localhost pull --no-rebase --no-edit` (once the life has commits of its own,
+git makes a merge commit and needs a name for it; stop `hbp-selfchange.service` meanwhile), and
+read its own with `git -C ... --no-pager log` as that account. Its changes: `/srv/hbp/code/.venv/bin/python
+-I /srv/hbp/code/brain/guard/gatekeeper.py list` (as yourself: you are its owner; `show ID`,
+`approve ID`, `undo ID`). git reads `/srv/hbp/code`, which is yours, for the gate's account only
+because `accounts.sh` lists it as trusted in that account's own `~/.gitconfig` (`safe.directory`;
+a `-c safe.directory=...` on the command line does not reach a local clone or pull).
 
 **The anchors' other machine** (any Linux box but the Spark: the GPU PC, a NAS): an
 account that keeps an append-only log, and the Spark's key, which may only append to it
