@@ -5,6 +5,9 @@ published SHA-512), into world/realistic/bin/.
     python world/realistic/get_godot.py --version 4.4.1    # a given version (no API call; checksum required)
     python world/realistic/get_godot.py --platform windows # for another machine
     python world/realistic/get_godot.py --print            # just say where it is / would be
+    python world/realistic/get_godot.py --allow-unchecked  # take a release that publishes no checksum
+
+A release whose SHA-512 is not published is not installed unless --allow-unchecked says so.
 
 Godot is MIT-licensed (https://godotengine.org/license). The world needs Godot 4.4 or
 newer (Jolt physics is built in from 4.4; 4.3 also runs, with Godot Physics). No export
@@ -91,11 +94,14 @@ def find_binary(root: Path = BIN, version: Optional[str] = None) -> Optional[Pat
 
 def main(argv=None) -> int:
     """The command line (the module docstring): download the release, check it against the published
-    SHA-512 and unpack it into ``bin/``. Returns 1 when nothing was installed."""
+    SHA-512 (one with none is refused unless ``--allow-unchecked``) and unpack it into ``bin/``.
+    Returns 1 when nothing was installed."""
     parser = argparse.ArgumentParser(description="Download Godot for the realistic world.")
     parser.add_argument("--version", default="latest", help="e.g. 4.4.1 (default: latest stable)")
     parser.add_argument("--platform", default=this_platform(), choices=("linux", "windows", "macos"))
     parser.add_argument("--print", action="store_true", help="only print the installed binary")
+    parser.add_argument("--allow-unchecked", action="store_true",
+                        help="install a release that publishes no SHA-512 (it cannot be checked)")
     args = parser.parse_args(argv)
     found = find_binary()
     if args.print:
@@ -126,8 +132,9 @@ def main(argv=None) -> int:
             parts = line.split()
             if len(parts) == 2:
                 sums[parts[1]] = parts[0]
-    if args.version != "latest" and name not in sums:
-        print(f"no published checksum for {name} in {version}: not installed", file=sys.stderr)
+    if name not in sums and not args.allow_unchecked:
+        print(f"no published checksum for {name} in {version}: not installed (--allow-unchecked takes it unchecked)",
+              file=sys.stderr)
         return 1
     print(f"Downloading {name} ...")
     blob = _get(assets[name])

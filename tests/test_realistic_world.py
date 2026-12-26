@@ -330,6 +330,35 @@ def test_get_godot_finds_the_newest_godot_it_fetched(tmp_path):
     assert get_godot.find_binary(tmp_path, "4.2") is None
 
 
+def test_get_godot_refuses_a_release_without_a_checksum_unless_told(tmp_path, monkeypatch, capsys):
+    """The latest release is installed only checked against its published SHA-512: one
+    that publishes none was installed unchecked (only "not published" said after), as a
+    given version's never is. --allow-unchecked takes it."""
+    import io
+    import zipfile
+
+    sys.path.insert(0, str(PROJECT))
+    try:
+        import get_godot
+    finally:
+        sys.path.remove(str(PROJECT))
+    name = get_godot.asset_name("4.9.1", get_godot.this_platform())
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as z:
+        z.writestr(name.removesuffix(".zip"), b"\x7fELF")
+    release = {"tag_name": "4.9.1-stable", "assets": [{"name": name, "browser_download_url": "https://x/" + name}]}
+
+    def fake_get(url):
+        return json.dumps(release).encode() if url.endswith("/latest") else packed.getvalue()
+
+    monkeypatch.setattr(get_godot, "_get", fake_get)
+    monkeypatch.setattr(get_godot, "BIN", tmp_path / "bin")
+    assert get_godot.main(["--platform", get_godot.this_platform()]) == 1
+    assert "no published checksum" in capsys.readouterr().err and not (tmp_path / "bin").exists()
+    assert get_godot.main(["--platform", get_godot.this_platform(), "--allow-unchecked"]) == 0
+    assert "checksum not published" in capsys.readouterr().out
+
+
 def test_own_assets_registers_the_owners_files(tmp_path):
     sys.path.insert(0, str(PROJECT))
     try:
