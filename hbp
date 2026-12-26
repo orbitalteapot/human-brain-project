@@ -2906,16 +2906,12 @@ def add_here(args) -> int:
         if card and "teacher" in gpu:
             say_card(card, args.join)
     if "gateway" in chosen:
-        if "gateway" in ROLES:
-            # Its own key, not this machine's join code: the Spark's web relay and the gateway
-            # speak TLS with a pre-shared key of their own (./hbp pair gateway).
-            print("\nIts computer's gateway: on the Spark, ./hbp setup spark --gateway THIS_MACHINE, then "
-                  "./hbp pair gateway prints its code; here, ./hbp setup gateway --join THAT_CODE "
-                  "(with gpu if this machine also hosts the encoders or the teacher), then ./hbp up "
-                  "(docs/computer.md).")
-        else:
-            print("\nIts computer's gateway runs on the Spark in this version (docs/computer.md); "
-                  "nothing to set up here.")
+        # Its own key, not this machine's join code: the Spark's web relay and the gateway
+        # speak TLS with a pre-shared key of their own (./hbp pair gateway).
+        print("\nIts computer's gateway: on the Spark, ./hbp setup spark --gateway THIS_MACHINE, then "
+              "./hbp pair gateway prints its code; here, ./hbp setup gateway --join THAT_CODE "
+              "(with gpu if this machine also hosts the encoders or the teacher), then ./hbp up "
+              "(docs/computer.md).")
     if "aux" in chosen:
         print("\nAn aux brain: start llama.cpp's server or Ollama on this machine's loopback address, "
               "then, in this repository:\n\n"
