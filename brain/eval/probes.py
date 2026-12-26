@@ -9,8 +9,11 @@ the way the survey does, looking at it before every item (``brain/eval/improveme
                       of ``brain/eval/embodied.py`` in held-out fake rooms, one paired item
                       per room seed: 1 when it touched the mark it saw in the mirror and in
                       neither control (the mirror covered, the mark invisible), 0 when it
-                      touched only in a control, 0.5 otherwise. Chance 0.5: a policy that
-                      always or never touches, or touches at random, scores it on average.
+                      touched only in a control, 0.5 otherwise. Chance is what a policy blind
+                      to the mirror scores, touching as often as this one did
+                      (``mirror_blind_chance``): 0.5 when it always or never touches, less
+                      in between (0.375 when it touches half the time), since a control
+                      then catches a touch twice as often as the mirror does.
 ``memory:who_said``   its life memory (one beside its mind state: ``<state dir>/memory``):
                       the memory battery's attribution measure (``brain/eval/memory.py``) on
                       a simulated life written through the same hooks, one item per
@@ -38,6 +41,16 @@ BODY_ITEMS = 8
 MEMORY_ITEMS = 12
 
 
+def mirror_blind_chance(rate: float) -> float:
+    """The mirror mark item's expected score (1 for a touch with the mirror alone, 0 for one
+    in a control alone, 0.5 otherwise) for a policy blind to the mirror that touches in any
+    episode with probability ``rate``: P(mirror, no control) + 0.5 P(both or neither), the
+    control being either of two episodes. 0.5 at a rate of 0 or 1; 0.375 at 0.5."""
+    rate = min(max(float(rate), 0.0), 1.0)
+    control = 1.0 - (1.0 - rate) ** 2
+    return rate * (1.0 - control) + 0.5 * (rate * control + (1.0 - rate) * (1.0 - control))
+
+
 def _due(deadline: Optional[float]) -> bool:
     return deadline is not None and time.monotonic() >= deadline
 
@@ -59,6 +72,7 @@ def body_probe(ctx, deadline: Optional[float] = None, limit: Optional[int] = Non
     was_training = model.training
     outcomes: List[float] = []
     keys: List[str] = []
+    touched = 0                                   # episodes it touched in, of three per item
     try:
         actor = Actor(model, trainer.cfg, age_years=age)
         for i in range(planned):
@@ -67,14 +81,17 @@ def body_probe(ctx, deadline: Optional[float] = None, limit: Optional[int] = Non
             counts = mark_test(actor, episodes=1, ticks=ticks, seed=HELD_OUT_SEED + i).counts
             seen = counts["mirror"][0] > 0
             control = counts["covered"][0] > 0 or counts["invisible"][0] > 0
+            touched += int(seen) + int(counts["covered"][0] > 0) + int(counts["invisible"][0] > 0)
             outcomes.append(1.0 if seen and not control else 0.0 if control and not seen else 0.5)
             keys.append(f"mark:{i}")
     finally:
         model.train(was_training)
     if not outcomes:
         return None
-    return Score(BODY, sum(outcomes) / len(outcomes), 0.5, len(outcomes), True, outcomes, items=keys,
-                 note="the mirror mark test, against the covered mirror and the invisible mark")
+    chance = mirror_blind_chance(touched / (3 * len(outcomes)))
+    return Score(BODY, sum(outcomes) / len(outcomes), chance, len(outcomes), True, outcomes, items=keys,
+                 note="the mirror mark test, against the covered mirror and the invisible mark (chance: a "
+                      "policy blind to the mirror touching as often)")
 
 
 def has_life_memory(state) -> bool:

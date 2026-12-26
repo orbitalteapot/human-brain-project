@@ -548,3 +548,31 @@ def test_the_registry_is_never_written_through_a_link_and_session_files_are_sync
         sid = record.begin("mirror", participants=[])
     at = calls.index(f"replace {sid}.json")
     assert "fsync" in calls[:at]
+
+
+def test_the_mirror_mark_probe_states_the_chance_a_mirror_blind_policy_has(monkeypatch):
+    """``body:mirror_mark`` scored a policy blind to the mirror against a chance of 0.5,
+    saying such a policy scores it on average; one that touches half the time scores 0.375
+    (a control catches a touch twice as often as the mirror does), so it read as worse than
+    chance and the night's survey took its body for its weakest domain. Chance is what a
+    mirror-blind policy touching as often scores."""
+    from types import SimpleNamespace
+
+    from brain.eval import embodied, probes
+    from brain.embodiment import life
+
+    # A blind policy touching in every second episode, whatever it sees.
+    pattern = iter([1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1] * 8)
+
+    def mark_test(actor, episodes, ticks, seed):
+        return SimpleNamespace(counts={k: [next(pattern)] for k in ("mirror", "covered", "invisible")})
+
+    monkeypatch.setattr(embodied, "available", lambda model: True)
+    monkeypatch.setattr(embodied, "mark_test", mark_test)
+    monkeypatch.setattr(life, "Actor", lambda *a, **k: None)
+    model = SimpleNamespace(training=False, train=lambda mode=True: None, eval=lambda: None)
+    ctx = SimpleNamespace(trainer=SimpleNamespace(model=model, cfg=None, curriculum=None))
+    score = probes.body_probe(ctx, items=8)
+    # by hand: touching at 0.5, the mirror alone 0.5 * 0.25, both or neither 0.5 * (0.375 + 0.125)
+    assert score.chance == 0.375 and score.value < 0.5
+    assert probes.mirror_blind_chance(0.0) == probes.mirror_blind_chance(1.0) == 0.5
