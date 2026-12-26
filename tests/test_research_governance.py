@@ -1163,10 +1163,11 @@ def test_system_check_finds_a_withdrawal_that_did_not_finish(life, tmp_path, mon
 def test_someone_who_agreed_to_an_older_consent_text_agrees_again_before_taking_part(tmp_path, capsys):
     """Version 2 of the consent text says a salted digest of a withdrawn person's name is
     kept. Someone who agreed to version 1 is refused a session, saying so, until the owner
-    records that they read version 2 and agreed: same pseudonym, the old consent kept in
-    their history, what they agreed may be recorded kept unless changed. ``add`` takes
-    only the text as it is now."""
-    assert parts.CONSENT_VERSION == "2"
+    records that they read a text they take part under and agreed: same pseudonym, the old
+    consent kept in their history, what they agreed may be recorded kept unless changed.
+    ``add`` takes only those texts: version 3 (now), or version 2, which is it without the
+    training trips (docs/trips.md)."""
+    assert parts.CONSENT_VERSION == "3" and parts.AGREEABLE == ("2", "3")
     registry = parts.Registry.at(tmp_path)
     with pytest.raises(parts.RegistryError, match="not the consent text as it is now"):
         registry.add("Cleo", "researcher", text_version="1")
@@ -1176,7 +1177,7 @@ def test_someone_who_agreed_to_an_older_consent_text_agrees_again_before_taking_
     registry.save()
 
     session = [{"name": "Anna", "role": "researcher"}, {"name": "Marit", "role": "household"}]
-    with pytest.raises(rec.ParticipantRefused, match="version 1 of the consent text; it is now version 2"):
+    with pytest.raises(rec.ParticipantRefused, match="version 1 of the consent text; it is now version 3"):
         rec.check_participants(tmp_path, session)
     allowed, why = parts.Registry.at(tmp_path).allows("Anna")
     assert not allowed and "participants consent" in why
