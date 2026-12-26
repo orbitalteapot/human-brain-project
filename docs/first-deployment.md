@@ -230,6 +230,13 @@ blank senses, and its nights wait for them before training on sight and sound). 
 it away, put the senses back on the PC: `./hbp fit --without laptop --apply --yes && ./hbp up`
 (the CPU, slower). The 1070 cannot take them beside the world (6.0 + 6.0 GB of 8).
 
+**The household's models** (optional): the people in the house talk with templates until a
+model answers for them. On the PC's CPU, one llama.cpp server for the four of them, as
+[setup.md](setup.md#phones-and-small-pcs-the-peoples-models) says for a small PC (`llama-server
+-m qwen3-1.7b-q4_k_m.gguf --host 0.0.0.0 --port 8081 -c 16384 -np 4 -t 4`: four of the twelve
+cores; ~3.4 GB of RAM), its address (`http://<the PC's address>:8081/v1`) on each person's card
+in `~/.config/hbp/household.json`, then `./hbp up`.
+
 ## 9. Training trips to a rented GPU
 
 Home trains a little each night; a trip trains a lot: the whole life goes to a rented machine
