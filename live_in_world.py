@@ -195,7 +195,13 @@ def embodied_config(args):
               f"in a world it needs a body. It is given one: --modalities {made} (the core "
               f"is kept; the scene and motor cortices start untrained).")
         cfg = dataclasses.replace(cfg, modalities=made)
-    return cfg
+    from brain import compute                            # the CPU and offload paths' dtype and optimizer
+
+    path = compute.parse(getattr(args, "compute", "auto"))["path"]
+    adapted = compute.adapt(cfg, path)
+    if adapted is not cfg:
+        print(f"Computing on {compute.PATH_WORDS[path]}: weights in {adapted.param_dtype}, plain AdamW.")
+    return adapted
 
 
 def feature_source(args, cfg, device):
@@ -472,6 +478,13 @@ class Living:
             print(f"Loaded {loaded} tensors from {args.checkpoint} ({len(missing)} new).")
         model.eval()
         self.model = model
+        # The offload path (brain/offload.py): its heaviest layers computed on a card.
+        from brain import compute
+
+        self.offload = compute.offload_for(compute.parse(getattr(args, "compute", "auto")))
+        if self.offload is not None:
+            self.offload.attach(model)
+            print(f"[compute] {self.offload.describe()}")
         # >>> life: its name (none written in: --name, or given by its owner in the world),
         # and its senses' frozen encoders on the feature hosts (borrowed senses)
         from brain.embodiment.identity import Identity
@@ -919,6 +932,8 @@ class Living:
             phases = {"relive": relive_phase(trainer, self.recorder)}
         # <<< core
         self.trainer = trainer
+        if trainer is not None:
+            self._offload_to(trainer.model)               # the night's layers on the card first
         # >>> life memory: the day's diary entry, first thing at night (brain/memory/diary.py)
         life = getattr(self.session, "life", None)
         if life is not None:
@@ -1151,6 +1166,7 @@ class Living:
             if self.mind is not None:
                 remember_night(self.mind.self_model, report)
             self.trainer = None
+            self._offload_to(self.model)
             self._night_report(report, saved=False)                     # research
             return
         remember_night(trainer.self_model, report)
@@ -1190,6 +1206,7 @@ class Living:
         if core is not None:
             core.close()
         self.trainer = None
+        self._offload_to(self.model)
         self._night_report(report, saved=None if saved is None else bool(saved.get("saved")))  # research
 
     # ------------------------------------------------------------- each tick
@@ -1537,6 +1554,17 @@ class Living:
         finally:
             self.timing["world_seconds"] += time.perf_counter() - began
 
+    def _offload_to(self, model) -> None:
+        """On the offload path, ``model``'s layers resident on the card first (the night's
+        trainer by night, the living brain by day), the other's streamed; else nothing."""
+        offload = getattr(self, "offload", None)
+        if offload is None:
+            return
+        offload.detach()
+        offload.attach(model)
+        if model is not self.model:
+            offload.attach(self.model)
+
     def _timed(self, began: float, world_before: float) -> None:
         spent = time.perf_counter() - began
         world = self.timing["world_seconds"] - world_before
@@ -1596,7 +1624,8 @@ class Living:
     # ---------------------------------------------------------------- running
     def run(self, ticks: Optional[int] = None) -> None:
         """Lives tick after tick until stopped (/quit) or ``ticks`` are lived, each tick paced to the
-        world's ``TICK_SECONDS`` unless --fast or the world is served elsewhere (it paces the ticks then)."""
+        world's ``TICK_SECONDS`` unless --fast or the world is served elsewhere (it paces the ticks then);
+        a world in lockstep (``--lockstep``) is paced here too: at most one tick a ``TICK_SECONDS``."""
         from world.api import TICK_SECONDS
 
         count = 0
@@ -1604,7 +1633,8 @@ class Living:
             began = time.monotonic()
             self.tick()
             count += 1
-            if not self.args.fast and not self.paced:
+            # A world that waits for it (lockstep) is paced here: never a tick faster than the clock.
+            if not self.args.fast and (not self.paced or getattr(self.args, "lockstep", False)):
                 time.sleep(max(TICK_SECONDS - (time.monotonic() - began), 0.0))
 
     def until(self, predicate, ticks: int) -> int:                     # life: tests, scripts
@@ -1910,6 +1940,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--vary-seed", type=int, default=None, help="its seed (default --seed)")
     parser.add_argument("--vary-level", type=float, default=0.5, help="0 (as drawn) .. 1 (the full ranges)")
     parser.add_argument("--device", default="auto")
+    parser.add_argument("--compute", default="auto",
+                        help="where the brain computes (brain/compute.py): auto (--device decides), cpu (RAM "
+                             "and the CPU, fp32 or the CPU's bf16, plain AdamW), offload or offload:cuda:N (the "
+                             "CPU and RAM, its heaviest layers computed on an old card: brain/offload.py)")
+    parser.add_argument("--lockstep", action="store_true",
+                        help="its world runs in lockstep (it waits for each act): the life paces itself to at most "
+                             "one tick a TICK_SECONDS, so the world never runs ahead of the house's clock")
     parser.add_argument("--preset", default=None)
     parser.add_argument("--teacher", default="auto",
                         help="a new life's teacher: auto (its preset's, brain/teachers.py), none, "
