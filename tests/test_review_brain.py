@@ -255,3 +255,51 @@ def test_what_was_worth_remembering_survives_a_restart(tiny, text_dir, tmp_path)
     before = len(revived.episodic)
     revived._remember_reading(batch["text"].reshape(2, -1), surprise=4.0)
     assert len(revived.episodic) == before
+
+
+# --------------------------------------------------------- inquiry under CUDA autocast
+@pytest.mark.parametrize("senses", [("text", "hearing", "vision"), ("text", "hearing")])
+def test_inquiry_is_scored_where_autocast_refuses_binary_cross_entropy(tiny, video_file,
+                                                                       monkeypatch, senses):
+    """A media step computes its losses inside ``torch.autocast`` on a GPU, and CUDA's
+    autocast refuses ``binary_cross_entropy`` outright, whatever the dtype (asserted
+    below on its own kernel). The inquiry objective was a ``binary_cross_entropy`` on the
+    sigmoid of the worth head — with sight and without — so every media step on a GPU
+    raised. It is scored on the worth head's logit, which autocast allows. Here the
+    trainer's autocast region refuses the op the same way CUDA's does."""
+    import contextlib
+    import math
+
+    import torch.nn.functional as F
+
+    with pytest.raises(RuntimeError, match="unsafe to autocast"):
+        torch.ops.aten.binary_cross_entropy.default.redispatch(
+            torch._C.DispatchKeySet(torch._C.DispatchKey.AutocastCUDA),
+            torch.rand(2), torch.rand(2), None, 1)
+
+    inside = []
+
+    @contextlib.contextmanager
+    def autocast():
+        inside.append(True)
+        try:
+            yield
+        finally:
+            inside.pop()
+
+    real = F.binary_cross_entropy
+
+    def refused(*args, **kwargs):
+        if inside:
+            raise RuntimeError("binary_cross_entropy is unsafe to autocast")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(F, "binary_cross_entropy", refused)
+    cfg = dataclasses.replace(tiny, modalities=senses)
+    trainer = LifespanTrainer(Brain(cfg), cfg, torch.device("cpu"), total_steps=10,
+                              curriculum=Curriculum(cfg))
+    trainer._autocast = autocast
+    batch = next(iter(DataLoader(MediaWindowDataset(video_file, cfg, sequence_length=2),
+                                 batch_size=2)))
+    metrics = trainer.step("media", batch)
+    assert math.isfinite(metrics["inquiry"]) and metrics["inquiry"] > 0.0

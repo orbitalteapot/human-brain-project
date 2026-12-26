@@ -47,13 +47,15 @@ class InquiryCortex(nn.Module):
         """The question to ask about an uncertain ``entity`` ``(batch, dim)`` of ``kind`` (one of
         ``KINDS``) in cognitive ``state`` ``(batch, dim)``: ``prompt`` ``(batch, dim)``, the vector
         Broca's area speaks the question from, and ``worth`` ``(batch,)`` in [0, 1], how worth asking it
-        is."""
+        is, with ``worth_logit``, its logit: what the objective scores (a cross-entropy on the logit,
+        which autocast allows on a GPU, where it refuses one on the probability)."""
         if kind not in KINDS:
             raise ValueError(f"kind must be one of {KINDS}")
         tag = self.kind_embedding[KINDS.index(kind)].to(entity.dtype)
         encoded = self.entity_proj(entity) + tag
         prompt = self.fuse(torch.cat([state, encoded], dim=-1))
-        return {"prompt": prompt, "worth": self.worth_head(prompt).squeeze(-1).sigmoid()}
+        logit = self.worth_head(prompt).squeeze(-1)
+        return {"prompt": prompt, "worth": logit.sigmoid(), "worth_logit": logit}
 
     @staticmethod
     def most_uncertain_slot(
@@ -80,3 +82,13 @@ class InquiryCortex(nn.Module):
         index = instability.argmax(dim=-1)
         chosen = slots_mean[torch.arange(slots_mean.shape[0], device=slots_mean.device), index]
         return chosen, index
+
+
+def worth_loss(question: Dict[str, torch.Tensor], resolved: torch.Tensor) -> torch.Tensor:
+    """Inquiry's objective for one moment: the cross-entropy of how worth asking it judged the
+    question (``question["worth_logit"]``) against the fraction of the uncertainty that did resolve
+    (``resolved``, in [0, 1]). On the logit: ``binary_cross_entropy`` on the probability is refused
+    inside ``torch.autocast`` on a GPU, where a media step computes its losses."""
+    import torch.nn.functional as F
+
+    return F.binary_cross_entropy_with_logits(question["worth_logit"].float(), resolved.float())

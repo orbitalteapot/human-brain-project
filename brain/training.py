@@ -56,6 +56,7 @@ from .eval.perturbation import Planting, streams_of
 from .regions import senses as sense_tokens
 from .regions import sources
 from .regions.basal_ganglia import mask_actions
+from .regions.inquiry import worth_loss
 from .regions.senses import HEARING, VISION
 from .memory.episodic import familiarity
 from .teacher import LanguageTeacher, TeacherSpec, reading_losses
@@ -1576,9 +1577,7 @@ class LifespanTrainer:
                     / before[rows, chosen].clamp_min(1e-6)
                 ).clamp(0.0, 1.0)
 
-            total = total + F.binary_cross_entropy(
-                question["worth"].float().clamp(1e-6, 1 - 1e-6), resolved
-            )
+            total = total + worth_loss(question, resolved)
         return total / max(len(states) - 1, 1)
 
     def _self_losses(self, observations, states):
