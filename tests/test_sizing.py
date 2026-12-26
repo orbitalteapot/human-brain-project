@@ -106,7 +106,7 @@ def test_a_donor_not_here_is_counted_by_its_recorded_shape():
     cfg = dataclasses.replace(cfg, tokenizer="hf:Qwen/Qwen3.5-27B", model_dim=2048)
     with sized(cfg) as (counted, notes):
         assert counted.model_dim == 2560 and counted.donor_shape
-        assert any("recalled" in note for note in notes)
+        assert any("its published shape" in note for note in notes)     # checked against config.json
     assert cfg.donor_shape == ""                     # the caller's config is not touched
 
 
