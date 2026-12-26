@@ -37,14 +37,16 @@ world/realistic/            the Godot project (runs from this folder; no export 
   scripts/library.gd        the owner's library over the home network (the Python library service)
   scripts/visit_media.gd    the owner's side: the film on the TV with its sound, subtitles, the radio, a page, the remote
   scripts/humanoid.gd       bodies: CharacterBody3D, a posed figure, two-bone IK, marks
-  scripts/being.gd          how the being looks: world/being.json (the reference world reads the same file)
+  scripts/being.gd          how the being looks: world/being.json (the reference world reads the same file),
+                            and how everyone else is drawn from its palette (tests/looks.json checks both)
   scripts/eyes.gd           a being's eyes (224x224 RGB) and planar mirror reflections
   scripts/seasons.gd        the year where the house is (world/seasons.py's sun, cold, snow, showers, flag,
                             and the house's clock), read from world/locale.json; calendar.gd its calendar
   scripts/builder.gd, props.gd, sky.gd, assets.gd, layout.gd, model.gd, consts.gd, main.gd
   own_assets.py             registers your own files in assets/ (textures, models, figures); downloads nothing
   get_godot.py              downloads the official Godot build on the world PC (SHA-512 checked)
-world/being.json            how the being looks, the owner's choice: fair skin, blond hair, blue eyes
+world/being.json            how the being looks, the owner's choice: fair skin, blond hair, blue eyes; the
+                            palette everyone is drawn from
 world/realistic_client.py   RealisticWorld: the WorldClient contract over the socket (reconnects, timeouts)
 world/household.json        the people, defined once for both worlds (docs/people.md)
 tests/test_realistic_world.py, tests/test_people_host.py
@@ -137,8 +139,11 @@ another file). The being's mannequin is drawn in it: its skin, its hair (a cap o
 crown) and its irises. So is the look-alike's, and the owner's visit client and the 3D replay
 draw it from the `look` the world sends and records. What the being sees of itself in the
 mirror, and of the look-alike, has `state["look"]`: `{"skin": "fair", "hair": "blond",
-"eyes": "blue"}`. The people keep their own looks: their skin and hair come from their
-names, as before. A robot body keeps its robot look (`docs/body.md`). A `being` figure of
+"eyes": "blue"}`. The people of the house have looks of their own, in words from the same
+palette: each card's `look` in `world/household.json` (`docs/people.md`), drawn by
+`scripts/being.gd` `drawn` as the reference world draws them; anyone else, a visitor, is
+drawn by their name (a mixed hash of it), never with the skin and hair of the being or of
+one of the house. A robot body keeps its robot look (`docs/body.md`). A `being` figure of
 your own replaces the jointed figure with its own textures, so make it fair, blond and
 blue-eyed too.
 

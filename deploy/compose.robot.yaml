@@ -1,0 +1,55 @@
+# The robot role (./hbp setup spark --world robot, or ./hbp body robot; docs/robot.md, "The
+# robot role"): the life lives in a robot body instead of the house. The body's bridge and its
+# hard safety layer run here, in a container of their own beside the life, not in the life's
+# process (world/robot/serve.py):
+#
+# * the owner's: it runs as the owner's account, from this image's code (no self-change reaches
+#   it), with the owner's driver configuration and safety file read-only from the owner's
+#   settings (~/.config/hbp/robot/, copied there by ./hbp setup: outside the repository);
+# * refused without a configured emergency stop ([estop] source in the driver configuration);
+# * the safety layer starts (the owner's limits sent to the driver, its watchdog on the
+#   heartbeat and the e-stop) before its socket opens; the life starts only once it is healthy;
+# * the life reaches it by one Unix socket (robot-sock, read-only in the life, which answers the
+#   life's account alone: SO_PEERCRED) and nothing else; when the life goes quiet the heartbeat
+#   lapses and the body stops;
+# * the host's network, for the robot's own (ROS 2 discovery, a maker's interface): nothing
+#   listens on it; the simulated body needs none.
+services:
+  robot:
+    image: ${HBP_IMAGE:-hbp:cpu}
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pull_policy: never
+    tmpfs: ["/tmp:size=1g"]
+    profiles: [robot]
+    user: "${HBP_OWNER_UID}:${HBP_OWNER_GID}"
+    command: ["robot"]
+    network_mode: host
+    environment:
+      TZ: Europe/Oslo
+      HOME: /tmp
+      HBP_ROBOT_LIFE_UID: "10001"
+    volumes:
+      - robot-sock:/run/hbp-robot
+      - ${HBP_CONFIG}/robot:/etc/hbp/robot:ro
+    healthcheck:
+      test: ["CMD", "python", "/opt/hbp/code/deploy/container/robot_health.py", "/run/hbp-robot/status.json"]
+      interval: 15s
+      timeout: 10s
+      start_period: 60s
+  life:
+    environment:
+      HBP_ROBOT_SOCKET: /run/hbp-robot/robot.sock
+    volumes:
+      - robot-sock:/run/hbp-robot:ro
+    depends_on:
+      robot: {condition: service_healthy}
+  provision-spark:
+    volumes:
+      - robot-sock:/run/hbp-robot
+
+volumes:
+  robot-sock:

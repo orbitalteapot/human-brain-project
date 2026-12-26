@@ -4,7 +4,9 @@
 # world/being.json); a being joins and the look-alike scenario starts; a robot joins; the
 # being moves into the robot body and back. Prints one line, "CHECKS <json>": the look read,
 # each figure's colours as drawn, what the being sees of itself in the mirror and of the
-# look-alike, and the looks in the owner's view and the recorded snapshots.
+# look-alike, and the looks in the owner's view and the recorded snapshots. Then how the
+# people are drawn (tests/looks.json's names: scripts/being.gd drawn, its hashes, and the
+# figures of the household and of a few visitors who join).
 extends SceneTree
 
 const WorldScript = preload("res://scripts/world.gd")
@@ -97,5 +99,23 @@ func _main() -> void:
 	out["seen_robot"] = _seen_people(world, "Ada")
 	world.join("Ada", "being", 0, false, "human_adult")        # and back
 	out["Ada_back"] = _figure(world.agent("Ada").body)
+	# How the people are drawn: tests/looks.json's names, the household and visitors.
+	var vectors = JSON.parse_string(FileAccess.get_file_as_string(
+		ProjectSettings.globalize_path("res://").path_join("../../tests/looks.json").simplify_path()))
+	var names: Array = vectors["household"].keys() + vectors["visitors"].keys()
+	out["palette"] = Being.palette()
+	out["hash"] = {}
+	out["mixed"] = {}
+	out["drawn"] = {}
+	for n in names:
+		out["hash"][n] = n.hash()
+		out["mixed"][n] = Being.mixed_hash(n)
+		out["drawn"][n] = Being.drawn(n)
+	out["figures"] = {}
+	for n in vectors["household"]:
+		out["figures"][n] = _figure(world.agent(n).body)
+	for n in ["Lena", "Bjørn", "Astrid"]:
+		world.join(n, "visitor", 0)
+		out["figures"][n] = _figure(world.agent(n).body)
 	print("CHECKS " + JSON.stringify(out))
 	quit(0)

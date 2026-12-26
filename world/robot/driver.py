@@ -142,6 +142,10 @@ class Detection:
     state: Dict[str, object] = field(default_factory=dict)
     reflection: bool = False
     marks: List[str] = field(default_factory=list)
+    # A person's face in the frame, when the detector found one (left, top, right, bottom
+    # in 0..1 of the colour frame): only a face turned towards the camera has one. The
+    # people memory looks there (``Seen.face``, ``brain/memory/faces.py``).
+    face: Optional[Tuple[float, float, float, float]] = None
 
 
 @dataclass

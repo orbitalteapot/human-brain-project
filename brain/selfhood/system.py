@@ -451,13 +451,13 @@ class SelfSystem(nn.Module):
 def neutral_tokens(
     system: SelfSystem, batch: int, device: torch.device, dtype: torch.dtype
 ) -> torch.Tensor:
-    """Workspace tokens for a default self-state: the control an ablation would use.
+    """Workspace tokens for a default self-state: the ablation's control.
 
-    Running the identical input once with the real self-state and once with these
-    tokens, and scoring the pair with ``brain/eval/selfhood.causal_efficacy``, would say
-    whether the interoceptive channel changes behaviour at all. Nothing runs that
-    ablation on a brain yet: ``causal_efficacy`` is tested on given numbers only, and no
-    measure calls this function (docs/wiring.md, "Open"). If behaviour did not change
-    between this and the real state, the channel would be carrying nothing.
+    ``brain/eval/selfstate.py`` runs the identical moments once with the real self-state
+    and once with these tokens (and once with another moment's own), and compares its
+    policy's choices — a permutation test on draws, a threshold fixed beforehand, and
+    ``causal_efficacy``'s paired score beside it — in ``selfcheck.py`` and the daily
+    battery. If its choices did not change between this and the real state, the channel
+    would be carrying nothing it acts on.
     """
     return system.tokens(InteroceptiveState().to_tensor(batch, device, dtype))

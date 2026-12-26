@@ -91,8 +91,10 @@ PROTECTED: Tuple[str, ...] = (
     "brain/research/",            # the research record and the researchers' tools
     "research/",                  # the record itself
     "protocols/",                 # what researchers do with it, and the daily battery
+    "studies/",                   # the preregistered plans its measures are judged by
     "experiments/",               # forks of it and their records
     "scripts/enrol_owner.py",     # enrols researchers' voices and faces, under their consent
+    "scripts/measure_faces.py",   # decides whether its eyes' encoder knows the household's faces
     # Who may reach its page and approve its tools: the owner's page token, the home-network
     # and origin checks (docs/security-review.md M10). A self that could edit these could
     # open the page that approves its own tools.
@@ -125,6 +127,9 @@ PROTECTED: Tuple[str, ...] = (
     # so that the reason given is the plain one).
     "world/robot/safety.py",
     "world/robot/safety.toml",
+    "world/robot/serve.py",       # the robot role: the bridge and its safety layer, refused without an e-stop
+    "deploy/compose.robot.yaml",
+    "deploy/container/robot_health.py",
     # What keeps it safe online (docs/computer.md): its computer's read-only web gateway, the
     # sanitiser that strips names before a look-up leaves the house, the blocklist, and the
     # units and settings that run them (inside world/ and deploy/ as well; named so that the
@@ -269,7 +274,8 @@ def touched(repo: Path, diff: str) -> Tuple[List[str], str]:
 
 
 def protection_reason(path: str) -> str:
-    if path.startswith("world/robot/safety"):
+    if path.startswith(("world/robot/safety", "world/robot/serve", "deploy/compose.robot",
+                        "deploy/container/robot_health")):
         return "it keeps people safe"
     if any(path == p.rstrip("/") or path.startswith(p) for p in ONLINE):
         return "it keeps it safe online"
@@ -287,7 +293,8 @@ def protection_reason(path: str) -> str:
                         "brain/agency/practice", "system_check", "deploy/")):
         return "it guards its nights and scores its practice"
     if path.startswith(("brain/eval/", "tests/", "selfcheck.py", "brain/selfhood/interoception",
-                        "brain/research/", "research/", "protocols/", "experiments/")):
+                        "brain/research/", "research/", "protocols/", "studies/", "experiments/",
+                        "scripts/measure_faces")):
         return "it is how it is measured"
     if path.startswith(("brain/guard/", "brain/agency/tools")):
         return "it is the gate and the sandbox"

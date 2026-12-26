@@ -276,17 +276,28 @@ class RobotWorld(WorldClient):
         self.safety.record = record
 
     # ------------------------------------------------------------------ WorldClient
+    def start(self, name: str = "robot") -> None:
+        """Connect the body and start the safety layer (its limits sent, its watchdog on the
+        heartbeat and the e-stop), before any being joins: the robot role does this before it
+        accepts one (``serve.py``). ``join`` does it itself when nothing has."""
+        if self.joined:
+            return
+        connect = self.driver.connect
+        if "name" in inspect.signature(connect).parameters:
+            connect(name=name)
+        else:
+            connect()
+        self.safety.start()
+        self.joined = True
+        self.name = name
+
     def join(self, name: str, kind: str = "being", unnamed: bool = False) -> Observation:
         if kind != "being":
             raise ValueError("a robot body is a being's, not a visitor's")
         if not self.joined:
-            connect = self.driver.connect
-            if "name" in inspect.signature(connect).parameters:
-                connect(name=name)
-            else:
-                connect()
-            self.safety.start()
-            self.joined = True
+            self.start(name)
+        elif self.name and self.name != name:
+            self.rename(self.name, name)          # the body, started before it came, is its now
         self.name = name
         sensing = self.safety.sense()
         self._take(sensing)

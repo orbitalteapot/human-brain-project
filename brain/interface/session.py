@@ -70,6 +70,7 @@ class InteractionSession:
 
             self.life = beside(self.state_path)
             self.life.voices.attach(model)      # voiceprint: its hosts' speaker model
+            self.life.faces.attach(model)       # faces: its hosts' vision encoder, on a face
         # <<< life memory
         self.tokenizer = tokenizer_for(cfg)
         self.segmenter = EventSegmenter(

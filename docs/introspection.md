@@ -471,6 +471,63 @@ python scripts/measure_awareness_at_scale.py record runs/scale/seed-0.json runs/
 python -m brain.research.prereg check studies/awareness-at-scale/plan.toml --root runs/scale/record
 ```
 
+## Does its self-state drive its choices?
+
+Its self-system puts tokens of how it is into the workspace its policy chooses from
+(`SelfSystem.tokens`). That they are there does not say it acts on them: a channel can be
+present and carry nothing anyone uses. `brain/eval/selfstate.py` runs the ablation that
+asks.
+
+**How.** It lives 24 fixed moments (short things said to it) through its own session, as a
+conversation perceives them, keeping each moment's inputs to the brain; its self-state
+changes from moment to moment as it lives them. Each moment's policy (the basal ganglia's
+choice over attend, ask, consult, use a tool, read, replay, report, think; temperature 1)
+is then computed again, identically, with three self-states: the **real** one; a
+**neutral** one (`neutral_tokens`, `brain/selfhood/system.py`); and another moment's own
+(**shuffled**, a fixed derangement). Per moment it reports the total variation between the
+real and the ablated policy (the share of its choices the ablation changes when both draw
+with the same luck: the **effect size**), how often the most likely action changes, and the
+Jensen-Shannon divergence; and `causal_efficacy`'s paired score of the favoured action's
+probability. Whether beyond chance is judged on **draws**, since a choice is a draw: 32
+choices from each arm's policy at each moment, the statistic the mean total variation
+between the two arms' draw counts, the null the same with the arms' labels permuted within
+each moment (1000 times). The session is left as it was, and nothing goes into its
+episodic memory. Seeded: the same seed gives the same result, to the last digit.
+
+**The threshold, fixed before it was run on any life**: its self-state *drives its
+choices* when, against the neutral control, **p < 0.05 and at least 5% of its choices
+change** (fewer than 8 moments whose self-state reached the workspace: not enough data).
+The shuffled control is judged by the same rule: above chance there means it acts on
+*which* state it is in, not only on an unusual one. Preregistered across sessions in
+`studies/self-state/plan.toml` (its protocol: `protocols/self-state.toml`, one arm per
+step, the real policy drawn twice as the chance arm; paired sign-flip tests, Holm, smallest
+effect dz 0.5).
+
+**Where it runs.** `selfcheck.py` loads the brain from the checkpoint and prints it
+(`--no-self-state` skips it; `--device`); the daily battery runs it at 05:30 on a fork
+(`selfstate`, `brain/research/batteries.py`; `protocols/standard-battery.toml`); the
+record's milestones count it (`self_state_drives`: the neutral test with the shuffled one
+as its control, on three measured days in a row) and chart it (its effect size against
+no effect).
+
+**What it showed on test brains** (`tests/test_selfstate.py`; `tiny("text")`, 24 moments):
+
+| brain | neutral: choices changed | p | shuffled: changed | p | verdict |
+|---|---|---|---|---|---|
+| untrained, seed 0 | 0.46% | 0.61 | 0.13% | 0.79 | at chance |
+| untrained, seed 1 | 0.18% | 0.75 | 0.07% | 0.74 | at chance |
+| untrained, seed 2 | 0.18% | 0.74 | 0.04% | 0.87 | at chance |
+| a policy built to read its self tokens (seed 0) | 96% | 0.003 | 46% | 0.003 | above chance, acts on which state it is in |
+
+An untrained brain's policy moves a fraction of a percent when its self tokens are
+neutralised — real, numerically, and nothing a choice shows. A policy wired to read them
+fails the null at once. What a trained life does sits somewhere between, and is what the
+daily battery will say.
+
+**What it does not cover**: the self-state also sets the policy's temperature (through the
+self-observation) and the senses' gain; those routes are the same in every arm, so this
+measures the route through the workspace's self tokens alone.
+
 ## What only a real training run can show
 
 Partly answered at 40M parameters (the section above). The trained sense is learned

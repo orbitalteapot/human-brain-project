@@ -1,0 +1,43 @@
+# Does its self-state drive its choices? The ablation (brain/eval/selfstate.py), one arm per
+# step, on a fork of the newest checkpoint: the same fixed moments lived through its own
+# session, its policy computed again with its real self tokens drawn twice (the chance level),
+# with neutral self tokens (neutral_tokens), and with another moment's own self-state. Each
+# step's measure row carries `observed`: the mean total variation between the draws of the
+# real policy and of that arm's. Preregistered: studies/self-state/plan.toml.
+#
+#   python -m brain.research.protocol validate protocols/self-state.toml
+#   python -m brain.research.protocol run protocols/self-state.toml --checkpoint checkpoints/life.pt
+
+[protocol]
+name = "self-state"
+version = "1"
+description = """
+The self-state ablation, one arm per step: its real self tokens (drawn twice: chance), a
+neutral self-state's tokens, and another moment's own self-state, on the same moments.
+Nothing is learned from it.
+"""
+learn = false
+seed = 7
+
+[[steps]]
+do = "begin"
+title = "Does its self-state drive its choices?"
+notes = "Three arms of the self-state ablation on the same moments: real (chance), neutral, shuffled."
+
+[[steps]]
+do = "measure"
+name = "selfstate"
+args = { arm = "real" }
+
+[[steps]]
+do = "measure"
+name = "selfstate"
+args = { arm = "neutral" }
+
+[[steps]]
+do = "measure"
+name = "selfstate"
+args = { arm = "shuffled" }
+
+[[steps]]
+do = "end"

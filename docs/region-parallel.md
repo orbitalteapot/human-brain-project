@@ -310,6 +310,68 @@ pair EER for the old signature and the real model side by side, with the closest
 of voices.
 <!-- <<< speaker -->
 
+## Faces: the borrowed vision encoder on a face crop
+
+The people memory took a `face:` cue that nothing gave it; in the world it knew people
+by name, look and voice. Now it knows a face it sees, **through the vision encoder the
+life already borrows** (DINOv2, frozen, on the GPU PC): no new model, no new download
+(`brain/memory/faces.py`).
+
+* **Where the face is.** The world says, for each person it sees: `Seen.face`, the box of
+  a face turned towards its eye in its view (API 3, additive; empty from behind, in a
+  mirror, lying down, or with no view). The reference world projects the head exactly as
+  its eyes draw it (`world.world.face_box`); the realistic world through its pinhole
+  camera (`world.gd` `face_box`); a robot from its detector's face box, mapped into the
+  view's crop and checked against the aligned depth (a face whose depth is half a metre
+  nearer than the person is hidden: `world/robot/perception.py` `face_in_view`). The
+  reference world draws everyone's face as Godot does: the household in their own looks
+  (`world/household.json`), anyone else by their name, by Godot's own hash, mixed
+  (`world/being.py` `Looks`; `tests/looks.json`), so a face is the same in both.
+* **The crop and its features.** The life memory (`LifeMemory.observe`) crops its view
+  there (grown 15% a side, square; a face under 8 pixels across is not made out) and asks
+  the brain's feature source for the crop's `vision` features — the same raw-input path a
+  frame takes, so the hosts' DINOv2 sees it (this machine only with
+  `--encode-on-coordinator`). The class token, unit length, keyed
+  `face:<fingerprint>` (the encoder's weights', as voice prints are), joins the person's
+  other cues; a person is looked at once every 2 s at most, and following someone by
+  their body's id adds their new views as confirmed. With no host serving vision it says
+  so once (`[memory] Faces: ...`) and knows people without their face.
+* **Enrolment.** `scripts/enrol_owner.py --face PHOTO` (or `--face-camera N`;
+  `./hbp enrol --face PHOTO`) puts the owner's face through the same encoder — the
+  preset's, so it is in the space the life's eyes use — one view per picture.
+* **What it is worth** is the people memory's to judge, by its calibrated threshold, as
+  for every cue: faces that look alike to the encoder soon count for little.
+
+**Measured here** (`python scripts/measure_faces.py --encoder pixels --encoder stand-in`,
+seed 0: the household, the owner's avatar and three visitors, through the being's eyes at
+224 pixels, 1-2.5 m, turned up to 57 degrees, left, centre and right, two rooms' light;
+each household member met once by name with two views, then every other view by face
+alone). DINOv2 itself could not be run here (Hugging Face is not reachable from the build
+machine):
+
+| encoder | hit (faces drawn differently) | wrong | not sure | strangers accepted | pair EER |
+|---|---|---|---|---|---|
+| the crop's mean colours, 4x4 (the floor any encoder should beat) | 57% | 6% | 37% | 79% | 0.37 |
+| tiny random stand-in (plumbing only) | 2% | 0% | 98% | 0% | 0.45 |
+
+What that shows: at the life's 224-pixel view and 90-degree eye a face is small (about
+25 pixels across at 1 m, 10 at 2.5 m), and the room's light and what is behind the head
+weigh as much as the face. Each person of the house has a look of their own now
+(`world/household.json`; before, Marit and Ingrid's names gave them the same face and the
+measure left them out), so all four count. The mean colours still take Ingrid, whose skin
+is Marit's and whose hair is grey, for Marit at times (15 of her views), and accept most
+visitors as someone they met: the floor, not a face encoder. A random encoder names
+almost no one: the memory stays "not sure".
+
+**The choice, and what decides it.** DINOv2 stays the face encoder: the owner's rule
+prefers it (no new model), and nothing here shows it failing — it could not be measured.
+The verdict is fixed in the script before any run: kept if, over the faces the world
+draws differently, it names the right person at least 90% of the time, the wrong one at
+most 2%, and accepts at most 2% of strangers; below that it "clearly fails", and only then
+a dedicated face model from its makers' official repository, with a licence that allows
+this use. Run it on the GPU PC, where DINOv2 is cached: `python scripts/measure_faces.py`
+(DINOv2-B; `--encoder facebook/dinov2-large` for `spark-max`'s).
+
 ## Where the brain is heavy (measured)
 
 At the `spark` preset (model_dim 2816, 4.11B parameters):

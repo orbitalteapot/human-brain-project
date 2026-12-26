@@ -17,6 +17,12 @@ or to `--out`), prints what carried, what adapts and what was reset, the adaptat
 against chance, and the continuity checks. Exit code 0: every check passed; 2: one did
 not (said which).
 
+In containers, `./hbp body robot` (or `./hbp setup spark --world robot`) and `./hbp body
+house` run it for you on the life's checkpoint, as the life with it stopped, when the life
+moves between the house and the robot role ([robot.md](robot.md), "The robot role"): to the
+robot's body file, or back to the house's (`human_adult`, or your `--body`), with its memory
+checked and its journal told. If the checks do not pass, the life stays where it was.
+
 | Piece | Where |
 |---|---|
 | The body descriptor | `brain/embodiment/bodies.py` |

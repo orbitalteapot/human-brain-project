@@ -1,0 +1,89 @@
+# A preregistration: does its self-state drive its choices? Written and committed with the
+# measure (brain/eval/selfstate.py), before it was run on any life.
+#
+#   python -m brain.research.prereg validate studies/self-state/plan.toml
+#   python -m brain.research.prereg register studies/self-state/plan.toml --root <record> --who R01
+#   python -m brain.research.protocol run protocols/self-state.toml --checkpoint checkpoints/life.pt   # each session
+#   python -m brain.research.prereg check studies/self-state/plan.toml --root <record>
+#
+# The same threshold judges the daily battery's `selfstate` measure every day (docs/introspection.md,
+# "Does its self-state drive its choices?"): p < 0.05 and at least 5% of its choices changed.
+
+[study]
+id = "self-state-2027a"
+title = "Do its own self tokens change what it chooses?"
+authors = ["R01"]
+protocols = ["self-state@1"]
+summary = """
+Its self-system puts tokens of how it is (its interoceptive state: energy, rest, affect,
+confidence, control) into the workspace its policy chooses from. That they are there does
+not say they are used. Each session (protocols/self-state.toml, a fresh fork of the newest
+checkpoint) lives the same 24 fixed moments through its own session and computes each
+moment's policy again three ways: with its real self tokens, drawn twice (chance); with a
+neutral self-state's tokens (brain/selfhood/system.py neutral_tokens); and with another
+moment's own self-state (a fixed derangement). 32 choices are drawn from each arm's policy
+at each moment; the session's value for an arm is the mean, over moments, of the total
+variation between the real policy's draws and that arm's draws (`observed`). If its self
+tokens drive its choices, the neutral arm's draws differ from the real policy's more than
+the real policy's own second draws do.
+"""
+
+[conditions.chance]
+description = "its real self tokens, drawn twice: how much two draws of the same policy differ"
+anchor = { kind = "protocol.step", where = { do = "measure", name = "selfstate", "args.arm" = "real" } }
+until = { kind = "measure", where = { name = "selfstate" } }
+
+[conditions.neutral]
+description = "a neutral self-state's tokens in place of its own"
+anchor = { kind = "protocol.step", where = { do = "measure", name = "selfstate", "args.arm" = "neutral" } }
+until = { kind = "measure", where = { name = "selfstate" } }
+
+[conditions.shuffled]
+description = "another moment's own self-state in place of this moment's"
+anchor = { kind = "protocol.step", where = { do = "measure", name = "selfstate", "args.arm" = "shuffled" } }
+until = { kind = "measure", where = { name = "selfstate" } }
+
+[[hypotheses]]
+id = "H1"
+statement = "With a neutral self-state's tokens its choices differ from its real policy's more than two draws of its real policy differ."
+measure = { kind = "measure", where = { name = "selfstate" }, field = "result.observed", aggregate = "mean" }
+compare = { a = "chance", b = "neutral" }
+design = "paired"
+direction = "greater"
+alpha = 0.05
+minimum_effect = { dz = 0.5 }
+permutations = 20000
+seed = 1
+
+[[hypotheses]]
+id = "H2"
+statement = "With another moment's own self-state its choices differ from its real policy's more than two draws of its real policy differ: it acts on which state it is in, not only on an unusual one."
+measure = { kind = "measure", where = { name = "selfstate" }, field = "result.observed", aggregate = "mean" }
+compare = { a = "chance", b = "shuffled" }
+design = "paired"
+direction = "greater"
+alpha = 0.05
+minimum_effect = { dz = 0.5 }
+permutations = 20000
+seed = 2
+
+[analysis]
+description = """
+One value per session and arm (`observed`, the draws' statistic: the chance arm carries
+the draws' own noise, so a difference from it is a difference in its choices); each session
+is its own control (paired). Sign-flip permutation tests of the per-session differences,
+one-sided; Holm's correction across H1 and H2; 95 % bootstrap intervals for the mean
+difference and dz; the smallest effect of interest dz 0.5. Reported beside it, not tested:
+each arm's `tv`, the exact share of its choices the arm changes (the chance arm's is 0 by
+construction), against the daily measure's threshold of 0.05.
+"""
+membership = "protocol"          # every session of self-state@1 that begins after registration
+planned_sessions = 10
+stopping = "Ten usable sessions, one a day on a fresh fork of that day's newest checkpoint, in the order they come; no look at the results before the tenth. A session left out by a rule below is replaced by the next one."
+correction = "holm"
+ci = 0.95
+bootstrap = 4000
+exclusions = [
+  { rule = "ended_early", expected = "done", reason = "the protocol did not run to its end" },
+  { rule = "missing_condition", reason = "one of the three arms did not run" },
+]

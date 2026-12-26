@@ -41,13 +41,19 @@ Of the 49 capabilities below, before this pass: 32 were wired, **11 were reached
 configured wrong**, **5 were built but not reached when deployed** (one of them, the robot,
 by design), and **1 was documented but missing**.
 
-Now: **29 are wired and tested on the deployed path**, 17 wired and unit-tested, 2 built
+After that pass: 28 wired and tested on the deployed path, 18 wired and unit-tested, 2 built
 but not reached (knowing a face from its camera; the robot, by design), and 1 documented
-but missing (the ablation that would show its self-state changes what it does, now said
-plainly in the docs). Nothing is left configured wrong. What is left is under
-[Open](#open). Since: changing its own code at night, which needed a voice it did not have,
-is written by the Claude model the owner chose, through the code writer on the gateway PC
-(below).
+but missing (the ablation that would show its self-state changes what it does). Since then,
+changing its own code at night, which needed a voice it did not have, is written by the
+Claude model the owner chose, through the code writer on the gateway PC (below): 29 wired
+and tested, 17 wired and unit-tested.
+
+Now, with the three left built: **31 are wired and tested on the deployed path** (knowing a
+face from its camera, and the robot as the robot role, join them), **18 wired and
+unit-tested** (the self-state ablation joins them: in `selfcheck.py` and the daily battery,
+its deployed path the battery's, which no test follows into the containers), and none is
+built but not reached, documented but missing, or configured wrong. What is left is under
+[Open](#open).
 
 What was wrong, how it is fixed, and the test that follows the deployment to it:
 
@@ -65,7 +71,7 @@ What was wrong, how it is fixed, and the test that follows the deployment to it:
 | **The world's token refusals were checked four ways.** The same check was written inline in the two clients, the visitor and the server. | one function, `world.join_tokens.refused_for_token` (and `token_refusal` to make one) | `test_wiring::test_every_client_and_the_server_ask_one_function_whether_a_token_was_refused` |
 | **Its weaknesses survey never read its body or its memory** (built, not reached). `register_probe` had no caller. | the night's improve phase registers the mirror mark test and who-said-what (`brain/eval/probes.py`), each only for a brain that has a body or a life memory, each looking at the survey's deadline before every item | `test_improve` (two tests) |
 | **`live.py --autonomous` did nothing** (built, not reached; documented as working). It set `session.autonomy`, which nothing read. | its loop runs while nobody speaks, on the page server's own loop (`brain/autonomy/loop.py` `unprompted`, `drive`); an awake-time consolidator nothing ever ran is gone, and the docs say its learning is the night's | `tests/test_autonomy.py` |
-| **`neutral_tokens` said the selfhood evaluation used it** (documented, missing). Nothing did. | its docstring and `docs/architecture.md` say what is and is not run | (Open) |
+| **`neutral_tokens` said the selfhood evaluation used it** (documented, missing). Nothing did. | the self-state ablation runs it on the brain: `brain/eval/selfstate.py`, in `selfcheck.py` and the daily battery, with a preregistered threshold | `tests/test_selfstate.py`, `test_research_protocols` |
 | **Its nights could never change its code** (wired, but never reached: the `code` means needs a writer, and by default it had no voice). | The owner's decision: the Claude model they chose writes the change, at night only, through the code writer on the gateway PC (`world/code_writer.py`) and the Spark's code relay (`world/code_relay.py`); `./hbp` gives the life `--code-writer` and starts the relay, and the gateway PC's code writer with `--code-writer-key-file` and `--code-writer-model` ([self-change.md](self-change.md#who-writes-its-code-changes)) | `test_wiring` (the life's `--code-writer`, the relay's socket, record and window, the door's port, the code writer's settings, port and firewall, the key only in its volume); `tests/test_code_writer.py` (a tiny brain's night keeps a change through the gate) |
 
 ## The capabilities, one by one
@@ -83,7 +89,7 @@ Paths are `file:line`. `hbp` is the `./hbp` script; `compose` is `deploy/compose
 | Your voice print, enrolled | `hbp:2295` `./hbp enrol` (the door started first) → `compose run life as-life scripts/enrol_owner.py` → `scripts/enrol_owner.py:126` `speaker_source` → the feature host's speaker model through the door (47476) | **Wired and tested on the deployed path** (was configured wrong: no door before the first `up`). It needs the GPU PC up: enrolled before it, you are known by your voice's signature until you enrol again (`docs/setup.md`, step 7) |
 | Knowing you by your voice, at the life | `liw:457` its feature source → `brain/interface/session.py:72` `life.voices.attach(model)` → the people memory | **Wired and tested on the deployed path** (was configured wrong: no feature source after the infancy) |
 | Knowing you in the world by name and look | the world names a visitor; `scripts/enrol_owner.py --avatar --look` → `brain/memory/people.py` | **Wired, but only unit-tested** |
-| Knowing a face from its camera | `brain/memory/people.py:21` takes a `face:<width>` cue; nothing in the life supplies one | **Built but not reached when deployed** (Open) |
+| Knowing a face from its camera | the world's observation: `Seen.face` (`world/world.py` `face_box`, `world.gd` `face_box`, a robot's detector through `world/robot/perception.py` `face_in_view`) → `liw` `tick` → `brain/memory/recollection.py` `observe` → `brain/memory/faces.py` `FaceListener` (attached to the brain in `brain/interface/session.py`) → the life's feature source (`liw` `feature_source`, port 47476) → the GPU PC's DINOv2 → `brain/memory/people.py` `face:<fingerprint>`; enrolment: `./hbp enrol --face` → `scripts/enrol_owner.py --face` | **Wired and tested on the deployed path** (was built but not reached: nothing supplied the cue). `test_wiring::test_the_life_knows_a_face_from_its_own_eyes_through_its_hosts_vision_encoder` (the life's own `Living` on the reference world); `tests/test_faces.py` (both worlds, the robot's perception, enrolment) |
 | Its teacher (its infancy, its days' learning, every night) | `brain/teachers.py:65` (`spark-donor`: `remote:auto:Qwen/Qwen3.5-9B`; `:76` `spark-max`: 27B) → `brain/teacher.py:239` `_load_remote` → `brain/remote.py:80` `shared_coordinator` (port 47475, in the life's process) ← door (47475 → the life) ← `compose:442` teacher → `entry:124` `brain.distributed worker --join ... --models` (the card's model, `brain/machines.py`) | **Wired and tested on the deployed path** (was configured wrong: the coordinator container held 47475). The Spark's preset must match the GPU PC's card (`spark-max` with the 32 GB card); `./hbp check` now says, as the life, when no device hosts its teacher |
 | Aux brains on phones, and hosted models, as consultants | `liw:473` `embody()` → `brain/remote.py:682` → `brain/selfhood/body.py` offers → `brain/agency/build.py:85` `build_mind(body=...)` → `brain/agency/mind.py:706` `Mind.embody` takes them up | **Wired and tested on the deployed path** (was built but not reached) |
 | The donor's language (Qwen3.5-2B-Base, 4B with `spark-max`) | preset `language_init` → `./hbp fetch` (`hbp:2640`, `scripts/fetch_models.py --role spark --preset`) into the models volume (read-only at `/srv/hbp/models`, `HF_HOME`) | **Wired, but only unit-tested** |
@@ -140,7 +146,7 @@ Paths are `file:line`. `hbp` is the `./hbp` script; `compose` is `deploy/compose
 | Norway: the house's time, sun and seasons | `TZ: Europe/Oslo` on every container (`compose:54` and each service); `world/locale.json` read by both worlds | **Wired and tested on the deployed path** |
 | The household (Marit, Tobias, Ingrid, Nora) | `world/household.json`; your copy `~/.config/hbp/household.json` → `provision.py:268` → `world.sh --household` | **Wired, but only unit-tested** |
 | The people's own models (the person-runner) | `./hbp setup world --people` → `compose:392` people → `entry:136` `world.people_host --world ws://world:8800/ws` | **Wired and tested on the deployed path** |
-| The robot bridge | `liw:88` `--world robot:...`; no role starts it | **Built but not reached when deployed**, by design: the robot is for later ([robot.md](robot.md)) |
+| The robot bridge, as the robot role | `./hbp setup spark --world robot` / `./hbp body robot` (`hbp` `switch_body`: the owner's configuration and safety file into `~/.config/hbp/robot/`, refused without `[estop] source`; the body change through `brain.embodiment.change_body`, continuity checked by `brain/eval/body_change.py`) → `hbp` `life_env` (`WORLD=robot:/run/hbp-robot/robot.sock`, `--body` the robot's) → `deploy/compose.robot.yaml` (profile `robot`; the life `depends_on` it healthy; `robot-sock` read-only in the life) → `entry: robot` `world.robot.serve` (the configuration checked, the safety layer started, then the socket opened, the life's account alone) ← `liw` `world_factory` `RemoteRobot` (`world/robot/remote.py`); `./hbp check`: `check_robot` | **Wired and tested on the deployed path** (was built but not reached): `test_wiring[spark-in-the-robot-body]`; `tests/test_robot_role.py` (a short life through the simulated robot). On the Spark only: a robot wired to another machine has no bridge yet |
 | `./hbp check` | `hbp:3561` `cmd_check`: from the host, then `system_check.py` in your container, then its devices as the life (`hbp:3632`) | **Wired and tested on the deployed path** (was configured wrong: its device checks saw nothing) |
 | `./hbp add`, `./hbp status` | `hbp:1946`, `hbp:1606`: the devices from the life's registry and the status its own coordinator writes | **Wired, but only unit-tested** |
 | Backup and restore | `hbp:2737` `cmd_backup`, `hbp:2786` `cmd_restore` | **Wired, but only unit-tested** |
@@ -151,7 +157,7 @@ Paths are `file:line`. `hbp` is the `./hbp` script; `compose` is `deploy/compose
 
 | Capability | Deployed path | Status |
 |---|---|---|
-| Whether its self-state changes what it does (the ablation, "causal efficacy") | `brain/eval/selfhood.py` `causal_efficacy` scores given numbers; `brain/selfhood/system.py` `neutral_tokens` is the control; nothing runs the ablation on a brain | **Documented but missing** (now said so in `docs/architecture.md`; Open) |
+| Whether its self-state changes what it does (the ablation, "causal efficacy") | `entry` battery (`clock.py --at 05:30` → `brain.research.protocol battery`, the standard measures) → `brain/research/batteries.py` `selfstate` → `brain/eval/selfstate.py` `measure` (`neutral_tokens` and another moment's self-state on the same moments; the policy's draws, a permutation test, p < 0.05 and at least 5% of its choices changed) → its `measure` row → `brain/research/milestones.toml` `self_state_drives` and its trajectory; `selfcheck.py` loads the brain and runs it; preregistered: `studies/self-state/plan.toml`, `protocols/self-state.toml` | **Wired, but only unit-tested** (was documented but missing): `tests/test_selfstate.py` (untrained brains at chance, a policy built to read its self tokens above it, deterministic under a seed, `selfcheck.py`, its milestone), `test_research_protocols` (the battery's row in the record, the protocol's three arms on a fork) |
 
 ## Open
 
@@ -163,15 +169,9 @@ What is left, and what it would take:
   learns without its teacher. `./hbp check` now says so on the Spark. Setting it by itself
   would take `./hbp pair` or `./hbp add` reading the GPU PC's card and writing the
   Spark's preset (that part of `./hbp` is being changed by other work).
-* **Knowing a face from its camera.** The people memory takes a `face:<width>` cue, and
-  nothing gives it one: in the world it knows people by name, look and voice. It would
-  take a face crop of a person it sees (the world knows where each is) through a frozen
-  face encoder on the feature host, passed as that cue.
-* **The ablation.** Running the same moments with the real self-state and with
-  `neutral_tokens`, scoring the policy's choices with `causal_efficacy`, as a measure in
-  `selfcheck.py` (it would need the brain loaded, which `selfcheck.py` does not do now).
-* **The robot.** No role runs `--world robot:...`; a `robot` role would start the bridge
-  and its safety layer beside the life ([robot.md](robot.md)).
+* **A robot wired to another machine.** The robot role runs on the Spark, beside the life;
+  a robot reachable only from another PC would need the bridge there and a link to the life
+  (the door's relay and an authenticated socket), which is not built.
 * **The feature hosts are not checked while the life runs.** `system_check.py` cannot
   open the feature port the life holds, so `./hbp check` says to read the life's log
   ("Senses: ..."). The life's feature pool now writes which hosts serve it, and what

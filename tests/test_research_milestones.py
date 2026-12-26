@@ -253,7 +253,7 @@ def test_pseudonymised_data_gives_the_same_milestones(life):
 def test_the_definitions_are_checked(tmp_path):
     text = ms.DEFINITIONS.read_text()
     definitions = ms.load_definitions()
-    assert len(definitions.milestones) == 14 and len({s.id for s in definitions.milestones}) == 14
+    assert len(definitions.milestones) == 15 and len({s.id for s in definitions.milestones}) == 15
     assert all(s.criterion() for s in definitions.milestones)
     for broken, message in ((text.replace('min_known_words = 3\n', 'min_known_word = 3\n', 1), "unknown keys"),
                             (text.replace('type = "selfchange"', 'type = "feeling"'), "type must be"),
@@ -368,7 +368,7 @@ def test_the_command_writes_the_results_as_json(life, tmp_path):
     assert ms.main(["--root", str(life[0]), "--json", str(out)]) == 0
     saved = json.loads(out.read_text())
     assert [m["id"] for m in saved["milestones"]] == list(sd.PLANTED)
-    assert saved["life"]["first_day"] == sd.day_of(0) and len(saved["trajectories"]) == 9
+    assert saved["life"]["first_day"] == sd.day_of(0) and len(saved["trajectories"]) == 10
     reached = {m["id"]: m["reached_age"] for m in saved["milestones"] if m["status"] == "reached"}
     assert reached == {k: v for k, v in sd.PLANTED.items() if v is not None}
 

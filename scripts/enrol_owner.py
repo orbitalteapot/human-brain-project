@@ -1,9 +1,11 @@
-"""Its person, known before it is born: your name, your voice, your face in the world.
+"""Its person, known before it is born: your name, your voice, your face.
 
     python scripts/enrol_owner.py --name Alex --voice me.wav
     python scripts/enrol_owner.py --name Alex --record 15          # from the microphone
     python scripts/enrol_owner.py --name Alex --avatar Alex --voice a.wav --voice b.wav
     python scripts/enrol_owner.py --name Alex --voice me.wav --encode-on-coordinator
+    python scripts/enrol_owner.py --name Alex --face me.jpg --face me-side.jpg
+    python scripts/enrol_owner.py --name Alex --face-camera 8      # 8 views from the camera
 
 A newborn knows its mother's voice from the womb, and turns to it over a stranger's in
 its first days. This gives the being the same start: before its first moment it holds a
@@ -29,6 +31,16 @@ a voice print (512 numbers), not as audio.
 
 Speak naturally for 10–30 seconds — reading anything aloud is fine; more, in different
 moods, is better. Enrolling again adds to what it knows of your voice.
+
+**Your face** (``brain/memory/faces.py``): a photo of you (``--face``, repeatable: a few,
+in different light, are better than one) or views from a camera on this machine
+(``--face-camera N``), each cropped to your face (``--face-box``, else the picture's
+middle square: a photo cropped to your face, or you sitting facing the camera), go
+through the borrowed vision encoder the life sees with (DINOv2 on your feature hosts; the
+preset's, ``--preset``, so the views are in the same space as what its eyes will see),
+and each is kept as one view of your face. A robot's camera knows you by them from its
+first moment; in the house it learns your avatar's face the first time it meets you.
+The pictures stay as numbers (one vector each), not as images.
 
 **A researcher or a guest** (``--role researcher`` / ``--role guest``) is enrolled the
 same way, so the being knows them by voice and name from their first visit, but is not
@@ -123,22 +135,84 @@ def held_out_check(memory: PeopleMemory, samples: List[Tuple[np.ndarray, int]],
             f"{found.evidence:+.1f}): record more, in a quiet room")
 
 
-def speaker_source(args, log=print):
-    """``(embed, stop, where)``: the speaker model the conversation will use, reached
-    the way a conversation reaches it — your feature hosts, or this machine only with
-    ``--encode-on-coordinator`` — or ``(None, stop, why not)``."""
-    from brain.regions.frozen import SPEAKER, speaker_spec
+def read_image(path: Path) -> np.ndarray:
+    """An RGB picture as ``[h, w, 3]`` uint8 (anything Pillow reads)."""
+    from PIL import Image
 
+    with Image.open(path) as picture:
+        return np.asarray(picture.convert("RGB"), dtype=np.uint8).copy()
+
+
+def camera_views(count: int, device: str = "/dev/video0", every: int = 10) -> List[np.ndarray]:
+    """``count`` pictures from a camera on this machine, ``every`` frames apart (PyAV)."""
+    try:
+        import av
+    except ImportError as error:
+        raise SystemExit("--face-camera needs PyAV (pip install av); or take a photo and pass "
+                         "--face FILE") from error
+    print(f"Taking {count} views from {device} — look at the camera, turn a little between them...")
+    container = av.open(device, format="v4l2" if device.startswith("/dev/") else None)
+    views: List[np.ndarray] = []
+    try:
+        for index, frame in enumerate(container.decode(video=0)):
+            if index % max(int(every), 1) == every - 1:
+                views.append(frame.to_ndarray(format="rgb24"))
+                if len(views) >= count:
+                    break
+    finally:
+        container.close()
+    print("Done.")
+    return views
+
+
+def face_crop(image: np.ndarray, box: str = ""):
+    """The face in a picture: ``box`` (``LEFT,TOP,RIGHT,BOTTOM`` in 0..1 of the picture),
+    else the picture's middle square — as a crop the vision encoder is given."""
+    from brain.memory.faces import crop
+
+    height, width = image.shape[:2]
+    if box:
+        values = [float(v) for v in box.split(",")]
+        if len(values) != 4:
+            raise SystemExit("--face-box is LEFT,TOP,RIGHT,BOTTOM, each 0..1 of the picture")
+    else:
+        side = min(height, width)
+        values = [(width - side) / 2 / width, (height - side) / 2 / height,
+                  (width + side) / 2 / width, (height + side) / 2 / height]
+    return crop(image, values, margin=0.0, min_pixels=8)
+
+
+def vision_spec(args):
+    """The vision encoder the life sees with: ``--vision-model`` (a name, ``stand-in``,
+    or a JSON spec), else the life's own (its checkpoint's architecture, or the preset's)."""
+    import dataclasses
+    from brain.config import Config
+    from brain.regions.frozen import VISION, specs_for
+
+    cfg = Config()
+    if getattr(args, "preset", None) or getattr(args, "checkpoint", None):
+        from brain.cli import load_config
+
+        checkpoint = args.checkpoint if args.checkpoint is not None else None
+        cfg = load_config(checkpoint, [], args.preset)
+    if args.vision_model:
+        cfg = dataclasses.replace(cfg, vision_encoder=args.vision_model)
+    cfg = dataclasses.replace(cfg, modalities="text,vision")
+    return specs_for(cfg)[VISION]
+
+
+def encoder_source(args, specs, probe, log=print):
+    """``(source, stop, where)``: the frozen encoders in ``specs``, reached the way the
+    life reaches them — your feature hosts, or this machine only with
+    ``--encode-on-coordinator`` — or ``(None, stop, why not)``. ``probe(source)`` builds or
+    reaches each now, not mid-enrolment."""
     def nothing():
         return None
 
-    spec = speaker_spec(args.voice_model)
-    if spec is None:
-        return None, nothing, "no speaker model (--voice-model off)"
     if args.encode_on_coordinator:
         from brain.regions.sources import LocalFeatures
 
-        source, server, where = LocalFeatures({SPEAKER: spec}, "cpu"), None, "this machine"
+        source, server, where = LocalFeatures(specs, "cpu"), None, "this machine"
     else:
         from brain.distributed.devices import Registry
 
@@ -158,10 +232,11 @@ def speaker_source(args, log=print):
         from brain.regionparallel.launch import start_features
 
         source, server = start_features(args, Config(), torch.device("cpu"), None, log=log,
-                                        raw_only=True, specs={SPEAKER: spec})
+                                        raw_only=True, specs=specs)
         where = "your feature hosts"
         deadline = time.monotonic() + float(args.feature_wait)
-        while source is not None and not source.available(SPEAKER) and time.monotonic() < deadline:
+        while source is not None and not all(source.available(n) for n in specs) \
+                and time.monotonic() < deadline:
             time.sleep(0.2)
 
     def stop():
@@ -171,22 +246,71 @@ def speaker_source(args, log=print):
         if server is not None:
             server.stop()
 
-    name = spec.get("name") or "the stand-in"
-    if source is None or not source.available(SPEAKER):
+    names = ", ".join(spec.get("name") or "the stand-in" for spec in specs.values())
+    if source is None or not all(source.available(n) for n in specs):
         stop()
-        return None, nothing, f"no machine served {name} within {args.feature_wait:.0f} s"
+        return None, nothing, f"no machine served {names} within {args.feature_wait:.0f} s"
     try:                                     # built (or reached) now, not mid-enrolment
-        import torch
-
-        tone = 0.1 * np.sin(np.arange(voices.RATE, dtype=np.float32) * 0.07)
-        if not source.encode(SPEAKER, torch.from_numpy(tone).reshape(1, -1), wait=False):
-            raise RuntimeError("no embedding came back")
+        probe(source)
     except Exception as error:
         stop()
-        return None, nothing, f"{name} could not be used ({type(error).__name__}: {str(error)[:300]})"
-    listener = voiceprint.VoiceListener(log=log)
-    listener.attach(source)
-    return listener.embed, stop, where
+        return None, nothing, f"{names} could not be used ({type(error).__name__}: {str(error)[:300]})"
+    return source, stop, where
+
+
+def speaker_source(args, log=print):
+    """``(embed, stop, where)``: the speaker model the conversation will use, reached
+    the way a conversation reaches it — your feature hosts, or this machine only with
+    ``--encode-on-coordinator`` — or ``(None, stop, why not)``."""
+    embed, _, stop, where = sources(args, voice=True, face=False, log=log)
+    return embed, stop, where
+
+
+def sources(args, voice: bool, face: bool, log=print):
+    """``(embed voice, embed face, stop, where)``: the speaker model and the vision encoder
+    the life will use, from one source (one feature port); each None when not asked for,
+    not configured, or not served (``where`` says why)."""
+    import torch
+
+    from brain.memory.faces import FaceListener
+    from brain.regions.frozen import SPEAKER, VISION, speaker_spec
+
+    def nothing():
+        return None
+
+    specs = {}
+    spec = speaker_spec(args.voice_model) if voice else None
+    if voice and spec is None and not face:
+        return None, None, nothing, "no speaker model (--voice-model off)"
+    if spec is not None:
+        specs[SPEAKER] = spec
+    if face:
+        specs[VISION] = vision_spec(args)
+    if not specs:
+        return None, None, nothing, ""
+
+    def probe(source):
+        if SPEAKER in specs:
+            tone = 0.1 * np.sin(np.arange(voices.RATE, dtype=np.float32) * 0.07)
+            if not source.encode(SPEAKER, torch.from_numpy(tone).reshape(1, -1), wait=False):
+                raise RuntimeError("no embedding came back")
+        if VISION in specs:
+            if not source.encode(VISION, torch.full((1, 1, 3, 32, 32), 0.5), wait=False):
+                raise RuntimeError("no features came back")
+
+    source, stop, where = encoder_source(args, specs, probe, log=log)
+    if source is None:
+        return None, None, stop, where
+    voice_embed = face_embed = None
+    if SPEAKER in specs:
+        listener = voiceprint.VoiceListener(log=log)
+        listener.attach(source)
+        voice_embed = listener.embed
+    if VISION in specs:
+        looker = FaceListener(log=log)
+        looker.attach(source)
+        face_embed = looker.embed
+    return voice_embed, face_embed, stop, where
 
 
 def main(argv=None) -> int:
@@ -200,6 +324,21 @@ def main(argv=None) -> int:
     parser.add_argument("--avatar", default="", help="your visitor name in the world (default: --name)")
     parser.add_argument("--look", default="", metavar="R,G,B,HEIGHT",
                         help="your avatar's colour (0..1) and height (m), if the world shows it")
+    parser.add_argument("--face", type=Path, action="append", default=[],
+                        help="a photo of your face (any picture Pillow reads); repeatable")
+    parser.add_argument("--face-camera", type=int, default=0, metavar="N",
+                        help="take N views of your face from a camera on this machine instead")
+    parser.add_argument("--camera-device", default="/dev/video0",
+                        help="the camera for --face-camera (default %(default)s)")
+    parser.add_argument("--face-box", default="", metavar="LEFT,TOP,RIGHT,BOTTOM",
+                        help="where your face is in each picture, 0..1 (default: its middle square)")
+    parser.add_argument("--preset", default=None,
+                        help="the life's preset: its vision encoder makes your face's views "
+                             "(default: the checkpoint's, else the default brain's)")
+    parser.add_argument("--checkpoint", type=Path, default=None,
+                        help="the life's checkpoint, whose vision encoder makes your face's views")
+    parser.add_argument("--vision-model", default="",
+                        help="the vision encoder for your face instead (a model name, or stand-in)")
     parser.add_argument("--state", type=Path, default=Path("checkpoints/mind.state"),
                         help="the mind state it lives beside (memory goes to <its dir>/memory)")
     parser.add_argument("--role", choices=("owner", "researcher", "guest"), default="owner",
@@ -225,9 +364,12 @@ def main(argv=None) -> int:
         from brain.research.participants import Registry
 
         voiced = bool(args.voice) or args.record > 0
+        faced = bool(args.face) or args.face_camera > 0
         registry = (Registry.from_text(sys.stdin.read()) if str(args.registry) == "-"
                     else Registry(args.registry))
         allowed, why = registry.allows(args.name, "voice" if voiced else None)
+        if allowed and faced:
+            allowed, why = registry.allows(args.name, "face")
         if not allowed:
             print(f"Not enrolled: {why}. Register them with their consent first: "
                   f"python -m brain.research.participants add {args.name} --role {args.role} ...")
@@ -242,22 +384,34 @@ def main(argv=None) -> int:
             raise SystemExit("--look is R,G,B,HEIGHT")
         look = np.asarray(values[:3] + [values[3] / 2.0, 0.0], dtype=np.float32)
 
+    pictures = [read_image(path) for path in args.face]
+    if args.face_camera > 0:
+        pictures += camera_views(args.face_camera, args.camera_device)
+    crops = [c for c in (face_crop(p, args.face_box) for p in pictures) if c is not None]
+    if pictures and not crops:
+        raise SystemExit("no face to keep: each picture (or its --face-box) is smaller than 8 pixels")
+
     root = args.state.parent / "memory" / "people"
     memory = PeopleMemory.load(root)
-    embed, stop, where = (speaker_source(args) if samples else (None, lambda: None, ""))
+    if samples or crops:
+        embed, face_embed, stop, where = sources(args, voice=bool(samples), face=bool(crops))
+    else:
+        embed, face_embed, stop, where = None, None, (lambda: None), ""
     try:
         made_up = []
         if embed is not None:
             from brain.eval.voices import made_up_voices
 
             made_up = [(m, voices.RATE) for m in made_up_voices()]
+        faces = [f for f in (face_embed(c) for c in crops) if f is not None] if face_embed else []
         if args.role == "owner":
             owner = memory.enrol_owner(args.name, samples, avatar=args.avatar or args.name,
-                                       appearance_vector=look, embed=embed, made_up=made_up)
+                                       appearance_vector=look, embed=embed, made_up=made_up,
+                                       faces=faces)
         else:
             owner = memory.enrol(args.name, samples, avatar=args.avatar or args.name,
                                  appearance_vector=look, embed=embed, made_up=made_up,
-                                 relation=args.relation)
+                                 relation=args.relation, faces=faces)
         memory.save(root)
         if args.role == "owner":
             # Friendship (docs/friendship.md): its bond with its person starts warm, as a
@@ -284,6 +438,13 @@ def main(argv=None) -> int:
         if samples and not prints:
             print(f"  voice print: none — {where}. It knows your voice by its signature "
                   f"until a machine serves the speaker model; enrol again then.")
+        kept = {c: len(b) for c, b in memory.banks.get(owner.pid, {}).items() if c.startswith("face:")}
+        for cue, count in kept.items():
+            print(f"  face: {count} view{'s' if count != 1 else ''} of your face through the vision "
+                  f"encoder ({cue}) on {where}")
+        if crops and not faces:
+            print(f"  face: none — {where}. It learns your face when it first meets you; enrol "
+                  f"again when a machine serves the vision encoder.")
         print(f"  in the world: known as {', '.join([owner.name] + owner.aliases)}")
         if look is not None:
             print("  avatar: appearance stored")

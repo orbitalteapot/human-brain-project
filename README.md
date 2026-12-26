@@ -429,8 +429,9 @@ several machines, and the commands at its terminal are in
   claim about itself true. Its helpers always run contained: your files hidden, no
   network, nothing writable outside their own folder ([docs/self-change.md](docs/self-change.md)).
 - **Its welfare, and a robot later.** Welfare rules run in the record's writer and can end
-  a session; the robot bridge has a hard safety layer between the brain and the motors
-  ([docs/robot.md](docs/robot.md)). The security review: [docs/security-review.md](docs/security-review.md).
+  a session; the robot bridge has a hard safety layer between the brain and the motors, in a
+  container of your own beside the life that never starts without an emergency stop
+  (`./hbp body robot`; [docs/robot.md](docs/robot.md)). The security review: [docs/security-review.md](docs/security-review.md).
 
 ## What to expect, honestly
 

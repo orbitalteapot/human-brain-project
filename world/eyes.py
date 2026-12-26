@@ -16,7 +16,10 @@ glass is therefore the same geometry the world's ``Seen(reflection=True)`` descr
 **Bodies** are clothes below and a head on top. A body with a look (the being's,
 ``world/being.py``: fair skin, blond hair, blue eyes by the owner's choice; or the
 look-alike's copy of it) has its skin, a cap of its hair, and its eyes when it faces the
-eye, as the realistic world draws it; anyone else's head is plain skin, as it always was.
+eye, as the realistic world draws it. So does everyone else's, in their own look: each
+person of the house's from the household file, anyone else's by their name
+(``being.Looks``: the same palette and the same mixed hash of the name as Godot's), so
+everyone has the same face in both worlds (``tests/looks.json``).
 A robot body (its body file's ``"look": "robot"``) is its white shell, over the crown and
 the back of the head too, with its black face plate towards whoever faces it, as the
 realistic world draws it (``humanoid.gd``).
@@ -30,11 +33,11 @@ from typing import List, Optional, Tuple
 import numpy as np
 
 from .being import ROBOT_FACE, ROBOT_SHELL
+from .being import drawn as drawn_look
 from .being import robot as robot_body
-from .being import shown as shown_look
 from .place import DOOR_HEIGHT, WALL_HEIGHT
 
-SKIN = (0.86, 0.7, 0.56)                      # anyone without a look of their own
+SKIN = (0.86, 0.7, 0.56)                      # a head with no look (every human body has one now)
 CEILING = (0.93, 0.92, 0.88)
 SNOW = (0.96, 0.975, 1.0)          # snow lying in the garden (world/seasons.py); Godot's is the same
 SNOW_COVER_CM = 5.0                # it covers the ground at this depth, in patches below it
@@ -353,6 +356,7 @@ class Eyes:
 
     def _sprites(self, image, depth, eye, yaw, flip, f, horizon, near, columns, skip) -> None:
         world = self.world
+        looks = getattr(world, "looks", None)            # how everyone is drawn (world/being.py)
         size = image.shape[0]
         ex, ey, ez = eye
         items = []
@@ -375,7 +379,7 @@ class Eyes:
             if not agent.present or agent.id == skip:
                 continue
             # Hair (or a robot's shell) stands a little above the head (world/being.py).
-            capped = shown_look(agent) is not None or robot_body(agent)
+            capped = drawn_look(agent, looks) is not None or robot_body(agent)
             top = agent.eye_z + (0.16 if capped else 0.12)
             color = ROBOT_SHELL if robot_body(agent) else agent.color
             items.append((agent.x, agent.y, agent._seat_z, top, 0.46, color, False, agent))
@@ -435,7 +439,7 @@ class Eyes:
             depth[r0:r1, c0:c1][body_mask] = perp
             head_r = 0.11 * f / perp
             head_row = horizon - f * (head_z - ez) / perp
-            look = shown_look(agent)
+            look = drawn_look(agent, looks)           # its look, its own, or its name's
             shell = robot_body(agent)
             head = mask & ((((rr[:, None] + 0.5 - head_row) ** 2) + ((cs[None, :] + 0.5 - column) ** 2))
                            <= head_r ** 2)

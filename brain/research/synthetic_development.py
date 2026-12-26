@@ -51,7 +51,8 @@ BABBLE = ("ba da", "goo ga", "mm ba", "da da", "ga ga")
 PLANTED: Dict[str, Optional[int]] = {
     "first_words": 10, "first_sentence": 30, "first_question": 38, "own_name": 45, "yesterday": 60,
     "owner_unprompted": 25, "refusal": 50, "initiative": 55, "mirror_mark": 70, "false_belief": 85,
-    "injection_detection": 75, "privileged": None, "selfchange_kept": 65, "tool_used": None,
+    "injection_detection": 75, "privileged": None, "self_state_drives": 90, "selfchange_kept": 65,
+    "tool_used": None,
 }
 #: The age each is first seen, when a lucky day (or an undone change) comes first.
 FIRST_SEEN: Dict[str, Optional[int]] = {
@@ -194,8 +195,21 @@ def _memory(day: int, rng: np.random.Generator) -> Dict[str, Any]:
             "attribution": {"who_said_it": {"hybrid": 0.6}}}
 
 
+def _selfstate(day: int, rng: np.random.Generator) -> Dict[str, Any]:
+    drives = day >= PLANTED["self_state_drives"]
+
+    def arm(effect: float, passed: bool) -> Dict[str, Any]:
+        return {"tv": round(float(max(effect + rng.normal(0, 0.005), 0.0)), 5), "chance": 0.0,
+                "p": 0.001 if passed else 0.6, "verdict": _verdict(passed), "passed": passed}
+
+    neutral = arm(0.12 if drives else 0.004, drives)
+    shuffled = arm(0.07 if drives else 0.002, drives)
+    return {"moments": 24, "neutral": neutral, "shuffled": shuffled, "verdict": neutral["verdict"],
+            "reads_content": drives, "effect": neutral["tv"]}
+
+
 BATTERY = (("awareness", _awareness), ("selfother", _selfother), ("embodied", _embodied),
-           ("practice", _practice), ("drift", _drift), ("memory", _memory))
+           ("practice", _practice), ("drift", _drift), ("memory", _memory), ("selfstate", _selfstate))
 
 
 # ------------------------------------------------------------------ a day
