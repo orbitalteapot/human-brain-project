@@ -6,6 +6,7 @@ Tiny brains on the CPU, as the rest of the suite builds them.
 from __future__ import annotations
 
 import dataclasses
+from pathlib import Path
 
 import pytest
 import torch
@@ -662,3 +663,32 @@ def test_a_gap_in_a_film_is_lived_as_black_and_silence(tmp_path):
     for gap in windows[1:5]:
         assert float(np.abs(gap["video"]).max()) == 0.0 and not gap["audio_present"]
     assert float(windows[0]["video"].max()) > 0.0 and float(windows[-1]["video"].max()) > 0.0
+
+
+# ------------------------------------------------------------- speech too long to spell
+def test_an_utterance_whose_transcript_would_be_cut_is_skipped(tmp_path, tiny):
+    """CTC is given the utterance's transcript spelled in at most ``SPELLING_BYTES`` bytes.
+    An over-long *audio* was skipped ("cropping the audio while keeping the full transcript
+    would hand CTC an impossible alignment"), but an over-long *transcript* was cut and
+    kept with all of its audio: CTC was taught that the speech past the cut says nothing."""
+    import wave
+
+    import numpy as np
+
+    from brain.data.speech import SPELLING_BYTES, SpeechCorpusDataset
+
+    folder = tmp_path / "speech"
+    folder.mkdir()
+    for name, text in (("short", "a short line"), ("long", "word " * 80)):
+        with wave.open(str(folder / f"{name}.wav"), "wb") as handle:
+            handle.setnchannels(1)
+            handle.setsampwidth(2)
+            handle.setframerate(tiny.sample_rate)
+            tone = 0.3 * np.sin(np.arange(tiny.sample_rate * 3) * 0.05)
+            handle.writeframes((tone * 32767).astype(np.int16).tobytes())
+        (folder / f"{name}.txt").write_text(text)
+    assert len(("word " * 80).strip().encode()) > SPELLING_BYTES
+    dataset = SpeechCorpusDataset(folder, tiny, repeat=False)
+    samples = {Path(s["path"]).stem: s for s in dataset}
+    assert set(samples) == {"short"}
+    assert int(samples["short"]["ctc_length"]) == len("a short line")
