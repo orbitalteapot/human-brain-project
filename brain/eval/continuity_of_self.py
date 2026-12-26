@@ -109,8 +109,20 @@ RECALL_TOP = 5
 #: Views of one person, per cue, left out in turn at most.
 PEOPLE_VIEWS = 4
 
-#: How many times the most an ordinary night changed a measure the threshold is.
+#: How many times the most an ordinary night changed a measure the threshold is, by default; the
+#: owner's setting (``continuity_margin`` in ./hbp's settings: ``HBP_CONTINUITY_MARGIN``) wins.
 MARGIN = 2.0
+MARGIN_ENV = "HBP_CONTINUITY_MARGIN"
+
+
+def margin() -> float:
+    """The owner's margin (``HBP_CONTINUITY_MARGIN``), or ``MARGIN``; a value that is not a positive
+    number is not taken, and the default holds."""
+    try:
+        value = float(os.environ.get(MARGIN_ENV, "") or MARGIN)
+    except ValueError:
+        return MARGIN
+    return value if value > 0 else MARGIN
 #: The ordinary nights a threshold is taken from (the newest).
 WINDOW = 14
 #: Ordinary nights measured before there are thresholds.
@@ -615,7 +627,7 @@ class Verdict:
         """The verdict in one sentence for the owner."""
         if self.passed:
             return "it is still itself: every measure within what an ordinary night changes"
-        parts = list(self.lost) + [f"{m} changed {v:.4g}, past its threshold {t:.4g} ({MARGIN:g} times the "
+        parts = list(self.lost) + [f"{m} changed {v:.4g}, past its threshold {t:.4g} ({margin():g} times the "
                                    f"most an ordinary night changed it, never under {FLOOR:g})"
                                    for m, v, t in self.broken]
         return self.reason or ("it did not stay itself: " + "; ".join(parts))
@@ -682,9 +694,11 @@ class NightLog:
         return nights[-window:]
 
     def thresholds(self, window: int = WINDOW, minimum: int = MIN_NIGHTS,
-                   margin: float = MARGIN) -> Optional[Dict[str, float]]:
-        """Each measure's threshold: ``margin`` times the most the newest ``window`` ordinary nights
-        changed it, never under ``FLOOR``; None until ``minimum`` ordinary nights are measured."""
+                   margin: Optional[float] = None) -> Optional[Dict[str, float]]:
+        """Each measure's threshold: ``margin`` (the owner's, ``margin()``, by default) times the most
+        the newest ``window`` ordinary nights changed it, never under ``FLOOR``; None until
+        ``minimum`` ordinary nights are measured."""
+        margin = globals()["margin"]() if margin is None else float(margin)
         nights = self.ordinary(window)
         if len(nights) < minimum:
             return None

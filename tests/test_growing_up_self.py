@@ -193,3 +193,14 @@ def test_the_battery_its_script_and_its_nights_are_out_of_its_reach():
         assert is_protected(path) and protection_reason(path) == "it is how it is measured", path
     assert is_protected("checkpoints/life.pt.continuity.jsonl")
     assert is_protected("brain/growth/owner.py")
+
+
+def test_the_owner_sets_the_margin_and_twice_is_the_default(tmp_path, monkeypatch):
+    log = battery.NightLog.beside(tmp_path / "life.pt")
+    for value in (0.01, 0.03, 0.02):
+        log.add({"kind": "night", "ordinary": True, "drift": {"changes": {"choices": value}}})
+    assert battery.margin() == 2.0 and log.thresholds()["choices"] == pytest.approx(0.06)
+    monkeypatch.setenv(battery.MARGIN_ENV, "3")
+    assert log.thresholds()["choices"] == pytest.approx(0.09)
+    monkeypatch.setenv(battery.MARGIN_ENV, "nonsense")
+    assert battery.margin() == 2.0

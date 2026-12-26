@@ -161,7 +161,10 @@ def defaults() -> dict:
                   # What it keeps (docs/data.md): the brain's history ("DAYS,WEEKS,MONTHS", "off";
                   # "" = 7,52,all), its frames ("all" or "sample"; "" = all), and the free space (GB)
                   # under which it pauses ("" = 10). Set here, then ./hbp up.
-                  "checkpoint_history": "", "day_frames_keep": "", "disk_floor_gb": ""},
+                  "checkpoint_history": "", "day_frames_keep": "", "disk_floor_gb": "",
+                  # How far a growth step, a move or new senses may change who it is: this many times
+                  # the most an ordinary night changes it ("" = 2; docs/growing-up.md).
+                  "continuity_margin": ""},
         "world": {"kind": "godot", "render": "", "asr": "", "library": "", "people": False, "display": "",
                   "args": ""},
         # The GPU PC's card ("32gb", "16gb", "12gb", "8gb-pascal": brain/machines.py GPU_PCS, what
@@ -793,7 +796,8 @@ def life_env(cfg: dict) -> Dict[str, object]:
         # What it keeps, where the owner chose other than the defaults (docs/data.md).
         **{name: str(spark[key]) for key, name in (("checkpoint_history", "HBP_CHECKPOINT_HISTORY"),
                                                     ("day_frames_keep", "HBP_DAY_FRAMES_KEEP"),
-                                                    ("disk_floor_gb", "HBP_DISK_FLOOR_GB")) if spark.get(key)},
+                                                    ("disk_floor_gb", "HBP_DISK_FLOOR_GB"),
+                                                    ("continuity_margin", "HBP_CONTINUITY_MARGIN")) if spark.get(key)},
         # What the parts beside a brain held in this machine's RAM need (brain/placement.py).
         **placement_module().life_memory_env(cfg.get("placement") or {}, here_names(cfg)),
     }
