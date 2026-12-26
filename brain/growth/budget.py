@@ -293,6 +293,8 @@ class Budget:
     measured_at: float = field(default_factory=time.time)
     notes: List[str] = field(default_factory=list)
     hidden: int = 0                     # the workspace feed-forward's units, as measured (0: unknown)
+    layers: int = 0                     # the workspace's layers, as measured (0: unknown)
+    weight_bytes: float = 2.0           # one weight in the weights' dtype (bf16: 2; fp32: 4)
 
     # ---------------------------------------------------------------- figures
     @property
@@ -469,7 +471,7 @@ def _build(cfg, memory: Dict[str, object], *, trainable: int, optimizer: str, sh
         unit_activation=unit_activation(cfg, windows, shape["layers"]),
         episode_bytes=float(stores or 1) * episode_bytes(cfg),
         free=None if memory.get("free") is None else float(memory["free"]),
-        notes=notes, hidden=int(hidden or 0))
+        notes=notes, hidden=int(hidden or 0), layers=int(shape["layers"]), weight_bytes=weights)
     return budget.with_cap(cap_gb)
 
 

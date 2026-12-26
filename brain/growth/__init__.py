@@ -18,6 +18,12 @@ while it grows. ``docs/hardware.md`` ("Growing the main brain") is the long vers
 ``owner``   growth the owner asks for (``./hbp grow``): the largest brain the current
             resources allow, reached over the next nights in steps, never shrinking,
             recorded as growth in the research record and its autobiography.
+``partial`` how a night trains when the brain no longer fits (a machine removed, or a
+            smaller one): whole, across the core shards, only some workspace layers in
+            turn, or not at all — plain arithmetic on the budget (``plan_night``), the
+            owner's "keep it whole, train less".
+``frozen``  such a night on the trainer: the layers that rest tonight frozen, their
+            optimizer moments kept on disk and given back by name in the morning.
 
 **Who may grow it.** The night (``brain/agency/night.py``'s tune phase, choosing among
 the ways to grow with the credit it uses for every other plan) and the owner. The being
