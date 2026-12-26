@@ -651,3 +651,17 @@ def test_a_landing_takes_only_the_volumes_a_move_carries(tmp_path, monkeypatch):
         assert not said["ok"] and "not a volume a move carries" in said["why"], (step, said)
     assert not ran and not (tmp_path / "escaped.manifest.json").exists()
     assert landing.step("discard", {"volumes": list(MV.VOLUMES["brain"]), "staging_only": True})["ok"]
+
+
+def test_an_agents_assignment_carries_when_its_plan_was_written(tmp_path):
+    """The manager tells each agent its part with a ``seq`` (the agent says it back with what it applied,
+    and ./hbp status shows which plan a machine runs), taken from the plan's ``updated``, which nothing
+    ever writes: every assignment said None. It is the plan's ``written`` (``placement.save``), which
+    changes with every plan saved."""
+    from brain import placement as P
+    from brain.console import agent as AG
+
+    P.save(tmp_path, {"brain": {"machine": "xeon", "mode": "offload", "card": "0"}, "roles": {}, "shards": []})
+    door = AG.Door(tmp_path, record=lambda step, data: "")
+    sent = door.assignment_for("xeon")
+    assert sent["seq"] and sent["seq"] == P.load(tmp_path)["written"]
