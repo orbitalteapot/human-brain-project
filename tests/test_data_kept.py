@@ -821,3 +821,18 @@ def test_a_mode_changed_while_it_was_copied_is_said_as_such_not_as_a_broken_file
     assert backup._itemized(".f...p..... a/b\n>f.st...... a/c\n.f..t...... a/d\n") == [
         ("a/b", True), ("a/c", False), ("a/d", True)]
 
+
+def test_the_backups_kept_are_counted_as_nights_not_as_runs(tmp_path, standins):
+    """``keep`` is how many nights the backup machine holds. A second backup of a night (./hbp
+    backup --now, a night tried again: ``YYYY-MM-DD.1``) was counted as a night more, so a few of
+    them pushed whole nights out early; they now go with their night."""
+    import datetime as dt
+
+    nas = tmp_path / "nas" / "hbp"
+    runs = ["2027-01-01", "2027-01-02", "2027-01-03", "2027-01-03.1", "2027-01-03.2", "2027-01-04"]
+    for name in runs:
+        (nas / name).mkdir(parents=True)
+    job = _job(tmp_path, lambda: dt.datetime(2027, 1, 5, 5, 20).timestamp(), keep=3)
+    assert job.prune(runs, "2027-01-04") == ["2027-01-01"]
+    assert sorted(p.name for p in nas.iterdir()) == runs[1:], "three nights, every backup of each"
+

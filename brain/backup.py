@@ -206,7 +206,8 @@ def describe_status(status: Dict[str, object], now: Optional[float] = None,
     if good:
         when = dt.datetime.fromtimestamp(float(good["t"])).strftime("%Y-%m-%d %H:%M")
         line = (f"last good backup: {when}, {size_words(float(good.get('bytes', 0)))} (the night of {good.get('night')}, "
-                f"{size_words(float(good.get('sent', 0)))} new; {len(status.get('nights') or [])} nights kept "
+                f"{size_words(float(good.get('sent', 0)))} new; {len({str(n).split('.')[0] for n in status.get('nights') or []})} "
+                f"nights kept "
                 f"at {status.get('to', '?')})")
         age = (now - float(good["t"])) / 3600.0
     else:
@@ -411,9 +412,12 @@ class Job:
         return {"record": verdict.describe(), "record_days_fetched": len(differ)}
 
     def prune(self, kept: List[str], made: str) -> List[str]:
-        """Remove the whole nights past the newest ``keep`` (never the one just made), and nights
-        begun but never finished before it. Returns the names removed."""
-        old = [n for n in kept[:-self.keep] if n != made] if self.keep > 0 else []
+        """Remove the whole nights past the newest ``keep`` nights (counted as nights: a second
+        backup of a night, ``YYYY-MM-DD.1``, is not a night more, and goes with its night; never the
+        one just made), and nights begun but never finished before it. Returns the names removed."""
+        days = sorted({n.split(".")[0] for n in kept})
+        newest = set(days[-self.keep:]) if self.keep > 0 else set(days)
+        old = [n for n in kept if n.split(".")[0] not in newest and n != made]
         listing = self.target.run(f"ls -1A {shlex.quote(self.target.path)}").stdout.split()
         stale = [n for n in listing if n.startswith(PARTIAL) and n != PARTIAL + made]
         for name in old + stale:
