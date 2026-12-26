@@ -38,9 +38,15 @@ the code, is [brain-map.md](brain-map.md); the regions' list is its table
   world, the brain map's trace, speed's measurement and the evaluators. A test hooks every
   region's parameters and fails if any region in the table does not run on the deployed
   path (`tests/test_anatomy.py`).
+- **The self has consequences** ([below](#what-the-lesion-study-asked-of-it)). The lesion
+  study (docs/lesions.md) found the old self did no measurable work. Now the body's state
+  reaches the workspace through the insula, not beside it; in a new brain the default mode
+  writes into the self tokens, the choice and speech from birth; the hypothalamus's drives
+  and the body's needs pull on choosing and acting; the parietal cortex does felt agency's
+  comparison.
 - **An existing life computes exactly what it did.** Everything new that writes into
-  what already worked starts at zero or a gain of one; the self's tensors are carried to
-  their regions' names when a checkpoint is read, and a life's self cortex begins as its
+  what already worked starts at zero or a gain of one for it; the self's tensors are carried
+  to their regions' names when a checkpoint is read, and a life's self cortex begins as its
   own workspace's layers. A brain the old code made, loaded into this one, gives the old
   code's numbers to the last bit on two moments (`tests/old_brain_before_anatomy.pt.xz`).
 
@@ -59,7 +65,7 @@ departure that mattered, and what was done.
 | `language_cortex` | Wernicke's area | reads words through the lexicon | tokens → word tokens to the workspace | A1/STG → Wernicke → arcuate → Broca | fine |
 | `scene_cortex` | dorsal stream, body schema | things, voices, its body, its last action as tokens | the world → the workspace | parietal and dorsal stream | fine |
 | `social` | OFC/vmPFC: the value of a person | adds each person's bond to their token | bonds → the scene's tokens | OFC/vmPFC, amygdala, striatum | **two jobs lumped**: it also read how people feel (the TPJ's job); moved |
-| `thalamus` | thalamus (relay, VMpo, pulvinar) | relays the felt state as a token; gain on the senses | the felt state; context; **now** the last choice and acetylcholine | every sense but smell; VMpo → posterior insula; BG and cerebellum → VA/VL/MD; reticular nucleus gates | **loop missing**: the basal ganglia's output did not reach it; added |
+| `thalamus` | thalamus (relay, VMpo, pulvinar) | relays the felt state; gain on the senses | the felt state → **now** the insula; context; **now** the last choice and acetylcholine | every sense but smell; VMpo → posterior insula; BG and cerebellum → VA/VL/MD; reticular nucleus gates | **relay went around the insula** (a copy straight into the workspace: the lesion study found the self redundant because of it); **loop missing**: the basal ganglia's output did not reach it; both fixed |
 | `brainstem` | brainstem | telemetry, drives, age as a token | → workspace | reticular formation, nuclei | fine |
 | `vta` | VTA, substantia nigra (dopamine) | the reward prediction error | the felt state → valence's anchor, the striatum's gain | striatum, PFC, hippocampus (Schultz et al. 1997) | **missing**; added |
 | `locus_coeruleus` | locus coeruleus (noradrenaline) | surprise against a baseline; exploration | the felt state, surprise, the amygdala → arousal's anchor, workspace gain, temperature | whole cortex; input from ACC, OFC, amygdala (Aston-Jones & Cohen 2005) | **missing**; added; exploration moved here from the amygdala |
@@ -68,14 +74,14 @@ departure that mattered, and what was done.
 | `insula` | insula, posterior → anterior | the felt state: measured, as tokens, felt | its measured state → the self tokens; the felt vector → cingulate, TPJ, self cortex | VMpo → posterior → anterior insula; AI ↔ ACC, amygdala, OFC (Craig 2002, 2009) | **part of one lumped self**; split out |
 | `amygdala` | amygdala | fast salience of percepts; appraisal into affect | workspace percepts (fast); memory and appraisals (slow) → salience to memory, gain to the senses, valence/arousal | sensory thalamus and cortex in; hippocampus, sensory cortex, LC, hypothalamus out (LeDoux 2000; McGaugh 2004; Vuilleumier 2005) | lumped in the self; it also set exploration (LC's job); split; the fast route added |
 | `anterior_cingulate` | dorsal ACC | confidence, the sense that something is off, conflict; control | memory, its answer, the workspace, the feeling, the last choice → control to the striatum and the workspace | AI, amygdala in; lateral PFC, striatum, LC out (Botvinick et al. 2001; Shenhav et al. 2013) | lumped in the self; **its control pathways were missing**; added |
-| `parietal` | posterior parietal, IPL | agency: what its own choice changes; the body schema | memory and the choice → control; the felt body, the last choice, the efference copy → a token | cerebellum (via thalamus), premotor, somatosensory (Frith et al. 2000) | lumped in the self; split |
+| `parietal` | posterior parietal, IPL | agency: what its own choice changes; felt agency, the comparator; the body schema | memory and the choice → control; the cerebellum's predictions and what was felt → felt agency; the felt body, the last choice, the efference copy → a token | cerebellum (via thalamus), premotor, somatosensory (Frith et al. 2000) | lumped in the self; **felt agency's comparison sat outside any region** (the map said the self did it, the study found the cerebellum); split, and the comparison is the parietal cortex's |
 | `temporoparietal` | temporoparietal junction, pSTS | self and other; reading how someone feels | the feeling, the workspace's others → a token; a person's token, words, cues → their valence | STS, PCC, mPFC (Saxe & Kanwisher 2003) | **missing** as a region (the reading of feelings sat in `social`); added |
 | `self_cortex` | the default-mode and salience networks' cortex | the self's association cortex | the workspace, memory, the narrative, five regions' tokens → the default mode | DMN: mPFC, PCC/precuneus, angular gyrus, MTL; salience: AI, dACC (Buckner et al. 2008; Seeley et al. 2007) | **the self had no cortex of its own**; added |
 | `default_mode` | mPFC and PCC | the self-model; writes back | the self cortex → its predicted felt state; the self tokens, choice, speech | hubs of the DMN; mPFC ↔ hippocampus, striatum | **missing**; added |
 | `hippocampus` | hippocampus | the trace; recall; the episode at a boundary | the workspace → memory; the store → recalled tokens | entorhinal cortex in and out; ↔ mPFC; amygdala in | fine; the amygdala's tag on what it keeps was there (salience weights the episode written and kept) |
 | `narrative` | (no single structure) a slow timescale | where it is in a longer arc | events → a state → the workspace, the senses' context, the self cortex | DMN and hippocampus over minutes | not anatomical: kept as a timescale |
 | `cerebellum` | cerebellum | predicts the next moment; the efference model | memory → prediction; surprise → curiosity, boundaries, the LC | cortico-ponto-cerebellar loop, back via the thalamus | its surprise reached the self as a number; now also the locus coeruleus |
-| `hypothalamus` | hypothalamus | drives: curiosity, boredom, sleep pressure | memory → drive changes, expected progress | reads the body; LH → VTA | it predicts progress, a second critic beside the striatum's: [kept](#what-is-not-made-more-human-like-and-why) |
+| `hypothalamus` | hypothalamus | drives: curiosity, boredom, sleep pressure; **now** a pull on choosing and acting | memory → drive changes, expected progress; **now** drives and felt needs → the striatum, the motor state | reads the body; LH → VTA → ventral striatum | **its drives steered nothing** (the lesion study: hunger did not steer aim); fixed. It predicts progress, a second critic beside the striatum's: [kept](#what-is-not-made-more-human-like-and-why) |
 | `association` | association cortex | which word is about which object | slots and words → a binding | multimodal association cortex | a training objective; nothing in a moment reads it back (brain-map.md says why) |
 | `inquiry` | (no single area) asking | a question about the most uncertain thing | memory, an entity → a question | PFC, ACC | not anatomical: kept |
 | `basal_ganglia` | striatum and its output | the policy over eight actions, and its critic | memory, **now** with the cingulate's control, the default mode and dopamine → a choice | cortex → striatum → GPi/SNr → thalamus → cortex (Alexander et al. 1986) | **the loop through the thalamus was missing; cortex → striatum from ACC and mPFC missing**; added |
@@ -117,6 +123,9 @@ it (`self_system.metacognition`, `.monitor` ...) reaches the region it is in now
 
 | Pathway | In the code | Basis |
 |---|---|---|
+| **Thalamus → insula → cortex (interoception)** | the relayed body state reaches the workspace's `sensor` token through `insula.receive`, not beside the insula | Craig 2002: VMpo → posterior insula; the lesion study's redundancy |
+| **Hypothalamus → striatum, and the motor loop** | drives and the felt needs (energy, rest, warmth, pain, health) through `motivation` into the striatum's input and `to_motor` into the motor cortex's state | Berridge 2004; Kandel ch. 41 (LH → VTA → ventral striatum) |
+| **Cerebellum → parietal (felt agency)** | the efference model's predictions with and without the action, compared with what was felt, by `parietal.felt_agency` | Frith, Blakemore & Wolpert 2000; Blakemore, Wolpert & Frith 2002 |
 | **Cortico-basal ganglia-thalamo-cortical loop** | the last choice's probabilities, through `thalamus.gate` (zero at first), set a gain on each relayed stream next moment | Alexander, DeLong & Strick 1986; the striatum's output disinhibits the thalamic nuclei of the channel it selects |
 | **ACC → striatum** | the cingulate's control, through `to_choice` (zero), added to the striatum's input now | Haber & Knutson 2010 (cortico-striatal projections from ACC); Shenhav et al. 2013 |
 | **ACC → prefrontal control** | the control of the last moment as a gain and shift per channel on the workspace's input (`to_workspace`, the identity at first) | Botvinick et al. 2001; Shenhav et al. 2013: the ACC signals the need for control and lateral PFC exerts it |
@@ -156,10 +165,12 @@ outputs go to the default mode, which predicts its own coming felt state (all 24
 channels, the label arriving at the end of the same moment: its own signal,
 `self_prediction`, weighted 0.10) and writes back:
 
-- into the next moment's self tokens (`to_workspace`, zero at first);
-- into the striatum's input now (`to_choice`, zero);
-- into the state speech's prefix is made from (`to_speech`, zero), so it speaks from its
-  self;
+- into the next moment's self tokens (`to_workspace`);
+- into the striatum's input now (`to_choice`);
+- into the state speech's prefix is made from (`to_speech`), so it speaks from its self;
+- each live from birth in a new brain (a linear layer's own initialisation, halved), so the
+  self cortex is what the basal ganglia and Broca read about the self; at zero for a life
+  that gains it (`checkpoint.QUIET_FOR_A_LIFE`), which then computes what it did;
 - **most active at rest and in thought**: at full strength when no words and no world reach
   it, or when it chose `think` the moment before; at half strength while it is engaged
   (Fox et al. 2005). A fixed prior, not learned.
@@ -258,6 +269,45 @@ offloaded (its units no longer fit the card's 8 GB and stream).
 | `vta`, `locus_coeruleus` | what valence and arousal are anchored to (`affect_meaning`), curiosity's reward, exploration |
 | `basal_forebrain` | trusting the senses more when it knows it is unsure |
 
+### What the lesion study asked of it
+
+The lesion study (docs/lesions.md, `scripts/lesion_study.py`) silenced each region of a
+briefly trained tiny brain and asked what it lost. Its answer for the old self was "no
+deficit": the self did no measurable work. Three reasons, each fixed here:
+
+- **The felt state went around the self.** The thalamus relayed the body's state straight
+  into the workspace, a copy beside the self's own tokens, so silencing the self left the
+  workspace knowing how it felt. Now the relay reaches the workspace through the insula, as
+  interoception reaches cortex through the posterior insula (Craig 2002), and every region
+  that reads the felt state (the three nuclei, the cingulate, the parietal cortex, the
+  hypothalamus's felt needs) reads it as the insula holds it (`Insula.carry`).
+- **Nothing downstream read the self.** The default mode's writes into the self tokens, the
+  choice and speech started at zero, so a new brain's choices did not depend on its self
+  cortex until training happened to open them. Now they start live in a new brain (a linear
+  layer's own initialisation, halved): what the basal ganglia choose from and what Broca's
+  area speaks from carry the self cortex's reading from the first moment.
+- **Drives steered nothing.** The hypothalamus predicted progress and changed drives but did
+  not reach choosing or acting (the `drive` probe: hunger did not steer aim). Now drives and
+  the felt needs (energy, rest, warmth, pain, health) pull on the striatum's input and on
+  the state the motor cortex acts from (Berridge 2004).
+
+The felt agency the map gave the self was found in the cerebellum, whose forward model
+predicts the consequences. The comparison of predicted with felt consequences is now the
+parietal cortex's (`Parietal.felt_agency`; Frith, Blakemore & Wolpert 2000), so the
+prediction stays the cerebellum's and the comparison is a region's.
+
+`tests/test_anatomy.py` checks the consequence with the study's own harness, on a brain
+trained a few rounds with the study's own training: the same moments in two felt states
+give different choices and speech; silencing the insula makes them identical (the felt
+state reaches nothing but through it); silencing the self cortex changes what it chooses and
+what it would say. On a brain trained 60 rounds the study's probes find the insula's job:
+with the insula silenced the `feel` probe falls from 0.97 to chance (0.06; deficit 1.0,
+p = 0.005) and `choose` from 1.0 to 0.94 (not significant), while silencing the self
+cortex, the default mode or the cingulate leaves `feel` whole. Silencing the cingulate takes
+`monitor` from 0.67 to chance (0.5). What the self cortex changes is how far a choice or a
+word leans, not yet which one wins: at 60 rounds no probe's argmax moves with it. Whether
+it does after a longer life is for the lesion study, rerun on this wiring, to say.
+
 ### For the day learning to come
 
 The owner chose that a few small parts also learn by day: the cerebellum from its
@@ -311,7 +361,9 @@ forms before a night).
   out by position (no `optimizer_names`) has its moments restart rather than be handed to
   the wrong parameter.
 - **The self cortex** of a life from before it is as deep as its workspace
-  (`config_from_stored`) and begins as its own workspace's layers (`seed_self_cortex`).
+  (`config_from_stored`) and begins as its own workspace's layers (`seed_self_cortex`). What
+  a new brain starts live — the default mode's projections, the hypothalamus's pull — a life
+  that gains them gets at zero (`QUIET_FOR_A_LIFE`).
 - **Its first moment is the same.** Every projection from the new parts into what worked
   starts at zero, every gain at one, so the life computes exactly what it did: the fixture
   test loads a brain the old code made and compares two moments' outputs bit for bit.
@@ -324,8 +376,9 @@ forms before a night).
 - **The workspace is a stack of transformer layers**, the donor's, attending over token
   streams, not a sheet of prefrontal and parietal cortex. It is what a global workspace
   needs functionally (every stream broadcast to every reader) and what a pretrained model
-  gives. So the thalamic relay's token enters "the cortex" here, which includes the insula;
-  in a brain it reaches the posterior insula first.
+  gives. The thalamic relay reaches it through the insula (`insula.receive`), which passes
+  the relayed vector on as it is: the insula's own work on it is its feeling tokens and felt
+  vector, beside it, not a transformation of the relay.
 - **The self cortex is a separate stack**, not areas inside the workspace's sheet, and it
   runs after the workspace each moment, so what it makes of the moment reaches the
   workspace one moment later. Running the workspace twice a moment to close the loop within
@@ -360,6 +413,10 @@ forms before a night).
 
 - Kandel ER, Koester JD, Mack SH, Siegelbaum SA (eds) (2021) *Principles of Neural Science*,
   6th ed. McGraw Hill.
+- Berridge KC (2004) Motivation concepts in behavioral neuroscience. *Physiol Behav*
+  81:179-209.
+- Blakemore S-J, Wolpert DM, Frith CD (2002) Abnormalities in the awareness of action.
+  *Trends Cogn Sci* 6:237-242.
 - Alexander GE, DeLong MR, Strick PL (1986) Parallel organization of functionally
   segregated circuits linking basal ganglia and cortex. *Annu Rev Neurosci* 9:357-381.
 - Amaral DG, Price JL, Pitkänen A, Carmichael ST (1992) Anatomical organization of the
