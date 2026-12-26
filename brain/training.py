@@ -1105,6 +1105,9 @@ class LifespanTrainer:
         # <<< connectome
         # Which (row, window) had a stream disturbed on its way into the workspace.
         disturbed = torch.zeros(batch_size, length, dtype=torch.bool)
+        # The drives each window is perceived under (regulated window by window below): the
+        # world model's target for a window is computed under that window's own.
+        window_drives = []
 
         def accumulate(name: str, value: torch.Tensor) -> None:
             totals[name] = totals.get(name, 0.0) + value
@@ -1123,6 +1126,7 @@ class LifespanTrainer:
                 planting = self._planting(batch_size, index)
                 planted_in = (planting.planted_in(self.model.prefrontal_cortex)
                               if planting is not None else nullcontext())
+                window_drives.append(drives.detach())
                 with planted_in:
                     current = perceive(
                         video=None if video is None else video[:, index].to(dtype),
@@ -1324,7 +1328,7 @@ class LifespanTrainer:
                     text=text[:, index + 1],
                     sensors=sensors[:, index + 1].to(dtype),
                     telemetry=telemetry.to(dtype),
-                    drives=drives.to(dtype),
+                    drives=window_drives[index + 1].to(dtype),
                     age_fraction=age.to(dtype),
                     language_gate=torch.full((batch_size, 1), perceive_text, device=self.device, dtype=dtype),
                     features=sources.window(features, index + 1),
@@ -1469,9 +1473,9 @@ class LifespanTrainer:
             self._last_self_state = self_state.detach().cpu()
             self._last_surprise = float(surprise[:, :-1].mean()) if surprise.shape[1] > 1 else 0.0
             self._remember_streams(batch, memory, narrative, length)
-            self.drives = (
-                self.drives + 0.01 * states[-1]["drive_delta"].detach().float()
-            ).clamp(0.0, 1.0)
+            # Where the last window's regulation left them: every window's change, as the
+            # windows of this step were perceived (not only the last one's).
+            self.drives = drives.detach().float()
             # Flatten batch and sequence together before measuring spread. Taking the
             # standard deviation across the batch axis alone yields NaN at batch size 1
             # (Bessel's correction divides by n-1), which would silently blind the one

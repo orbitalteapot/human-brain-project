@@ -476,3 +476,39 @@ def test_rotary_frequencies_stay_float32_in_a_bf16_brain(tiny):
     brain = Brain(tiny).to(torch.bfloat16)
     tables = [m for m in brain.modules() if isinstance(m, Rotary)]
     assert tables and all(m.inverse_frequency.dtype == torch.float32 for m in tables)
+
+
+# --------------------------------------------------------------------------- drives
+def test_drives_carry_every_windows_regulation(tiny, video_file):
+    """The hypothalamus moves the drives each window; the next step must begin where the
+    last window left them (it began from the step's start plus the last window's change
+    alone), and the world model's target for a window is computed under the drives that
+    window was perceived under (it used the step's final drives for every window)."""
+    torch.manual_seed(0)
+    trainer = LifespanTrainer(Brain(tiny), tiny, torch.device("cpu"), total_steps=10,
+                              curriculum=Curriculum(tiny))
+    perceived, targeted = [], []
+    encode, target = trainer.model.encode, trainer._target_workspace
+
+    def watching_encode(*args, **kwargs):
+        out = encode(*args, **kwargs)
+        perceived.append((kwargs["drives"].detach().float().clone(),
+                          out["drive_delta"].detach().float().clone()))
+        return out
+
+    def watching_target(*args, **kwargs):
+        targeted.append(kwargs["drives"].detach().float().clone())
+        return target(*args, **kwargs)
+
+    trainer.model.encode = watching_encode
+    trainer._target_workspace = watching_target
+    batch = next(iter(DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=3),
+                                 batch_size=2)))
+    trainer.step("media", batch)
+    drives = perceived[0][0]
+    for seen, delta in perceived:
+        assert torch.allclose(seen, drives, atol=1e-6)
+        drives = (drives + 0.01 * delta).clamp(0.0, 1.0)
+    assert torch.allclose(trainer.drives.float(), drives, atol=1e-6)
+    for window, used in enumerate(targeted, start=1):
+        assert torch.allclose(used, perceived[window][0], atol=1e-6)
