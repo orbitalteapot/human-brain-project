@@ -426,7 +426,7 @@ class Body:
                     continue                  # enrolled, never seen: nothing measured
                 after[name] = new
                 events.extend(self._compare(old, new))
-            for name, old in before.items():   # gone from the registry altogether
+            for name in before:                # gone from the registry altogether
                 if name not in seen:
                     events.append(self._event(name, "removed",
                                               f"{name} was removed by its owner"))

@@ -524,9 +524,9 @@ class SubVocabTokenizer:
             )
         if not subvocab.matches(inner):
             raise ValueError(
-                f"the sub-vocabulary's tokens differ from this tokenizer's at the same "
-                f"ids (fingerprint mismatch) — it was cut from a different tokenizer of "
-                f"the same size. Rebuild it with scripts/build_vocabulary.py."
+                "the sub-vocabulary's tokens differ from this tokenizer's at the same "
+                "ids (fingerprint mismatch) — it was cut from a different tokenizer of "
+                "the same size. Rebuild it with scripts/build_vocabulary.py."
             )
         required = always_kept(inner)
         cut = [i for i in required["bytes"] + required["special"] if not subvocab.is_kept(i)]

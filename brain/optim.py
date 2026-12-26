@@ -23,7 +23,7 @@ import torch.nn as nn
 def parameter_groups(model: nn.Module, weight_decay: float) -> List[dict]:
     """Split into decayed matrices and undecayed 1-D parameters."""
     decayed, spared = [], []
-    for name, param in model.named_parameters():
+    for param in model.parameters():
         if not param.requires_grad:
             continue
         # Anything one-dimensional is a gain, bias, or learned prior — never a weight

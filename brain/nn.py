@@ -36,7 +36,8 @@ and conflating them would quietly lose the second dimension.
 
 from __future__ import annotations
 
-from typing import Optional, Tuple
+from dataclasses import asdict, dataclass
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import torch
 import torch.nn as nn
@@ -363,9 +364,6 @@ class CorticalEncoder(nn.Module):
 #
 # Both mixers are causal by construction (the recurrence has no future to read), and
 # both can carry a cache, so speech generates one token at a time without recomputing.
-
-from dataclasses import asdict, dataclass
-from typing import Dict, List, Sequence
 
 
 @dataclass

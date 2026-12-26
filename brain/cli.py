@@ -159,7 +159,7 @@ def load_config(
         try:
             cfg = donor.resolve(cfg)
         except donor.DonorError as error:
-            raise SystemExit(f"--language-init {cfg.language_init}: {error}")
+            raise SystemExit(f"--language-init {cfg.language_init}: {error}") from None
         if cfg.tokenizer == "byte":
             raise SystemExit("A brain that inherits language speaks its teacher's vocabulary: "
                              "name a teacher (--teacher, or a preset) or --set tokenizer=hf:<model>.")

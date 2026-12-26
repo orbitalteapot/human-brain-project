@@ -103,21 +103,23 @@ def locate(name: str, download: bool = False) -> Path:
     try:
         from huggingface_hub import snapshot_download
     except Exception as error:      # pragma: no cover - huggingface_hub ships with transformers
-        raise DonorError(f"{name} is not a folder and huggingface_hub does not import ({error})")
+        raise DonorError(f"{name} is not a folder and huggingface_hub does not import "
+                         f"({error})") from error
     patterns = ["*.json", "*.safetensors", "tokenizer*", "*.txt", "*.model"]
     from ..hub import fetch_command, offline
 
     try:
         with offline():
             return Path(snapshot_download(name, allow_patterns=patterns, local_files_only=True))
-    except Exception:
+    except Exception as error:
         if not download:
             raise DonorError(f"{name} is not in the local Hugging Face cache; fetch it once "
-                             f"with `{fetch_command(name)}`")
+                             f"with `{fetch_command(name)}`") from error
     try:
         return Path(snapshot_download(name, allow_patterns=patterns))
     except Exception as error:
-        raise DonorError(f"{name} could not be had here ({type(error).__name__}: {error})")
+        raise DonorError(f"{name} could not be had here "
+                         f"({type(error).__name__}: {error})") from error
 
 
 def read_config(name: str) -> Dict[str, object]:
@@ -588,7 +590,7 @@ def parameter_table(model) -> List[Tuple[str, int, int]]:
         if region is None:
             continue
         total = inherited = 0
-        for module_name, module in region.named_modules():
+        for module in region.modules():
             if isinstance(module, HybridStack):
                 inherited += sum(p.numel() for n, p in module.named_parameters()
                                  if not n.startswith("entry"))

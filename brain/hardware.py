@@ -698,11 +698,9 @@ def life_plan(cfg, *, eight_bit: bool = True, snapshots: str = "disk", forks: in
                                      + EPISODE_PYTHON_BYTES) / gb
     weights = P * w / gb
     state = (P * (2 * w + moments) + M * w) / gb
-    grads = P * w / gb
     snapshot = (P + M) * w / gb
     held = NESTED_SNAPSHOTS * snapshot if snapshots == "memory" else 0.0
     gate = machines.GATE_GB if gate_gb is None else float(gate_gb)
-    fixed = machines.spark_headroom_gb()
 
     def phase(parts: Dict[str, float], gate_here: bool) -> dict:
         tensors = sum(parts.values())
