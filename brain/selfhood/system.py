@@ -356,6 +356,7 @@ class SelfSystem(nn.Module):
         prosody: Optional[torch.Tensor] = None,
         perturbed: Optional[torch.Tensor] = None,
         perturbed_stream: Optional[torch.Tensor] = None,
+        labelled: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, Dict[str, float]]:
         """Every self-objective that has a label available this step.
 
@@ -367,19 +368,33 @@ class SelfSystem(nn.Module):
         this moment had a stream disturbed, and which (``brain/eval/perturbation.py``).
         Training always gives them — all False when nothing was planted, so the head
         learns from clean moments too.
+
+        ``labelled`` (``[B]`` bool) names the rows whose ``correct``/``actual_error`` are
+        real labels; the others (a window with no words to describe) are left out of the
+        confidence and error-forecast losses, and with no labelled row both are skipped.
+        None: every row is labelled.
         """
         device = observation["affect"]["valence"].device
         total = torch.zeros((), device=device)
         metrics: Dict[str, float] = {}
 
         meta = observation["metacognition"]
+        logit = expected = None
         if meta is not None and correct is not None:
-            value = confidence_loss(meta["logit"], correct)
+            logit, expected = meta["logit"], meta["expected_error"]
+            if labelled is not None:
+                keep = labelled.reshape(-1).to(logit.device, torch.bool)
+                logit, expected = logit[keep], expected[keep]
+                correct = correct.reshape(-1).to(logit.device)[keep]
+                if actual_error is not None:
+                    actual_error = actual_error.reshape(-1).to(logit.device)[keep]
+        if logit is not None and logit.numel():
+            value = confidence_loss(logit, correct)
             total = total + self.weights.confidence * value
             metrics["self_confidence"] = float(value.detach())
 
             if actual_error is not None:
-                value = error_forecast_loss(meta["expected_error"], actual_error)
+                value = error_forecast_loss(expected, actual_error)
                 total = total + self.weights.error_forecast * value
                 metrics["self_error_forecast"] = float(value.detach())
 

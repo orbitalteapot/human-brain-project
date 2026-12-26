@@ -1171,7 +1171,7 @@ class LifespanTrainer:
                 # and kept whole for every window of the sequence, which under a
                 # teacher's vocabulary at full size is ~25 GB of logits per step.
                 described = None
-                own_correct = own_evidence = None
+                own_correct = own_evidence = labelled = None
                 if grounding_gate > 0.0:
                     described = self.model.language_production.describe_terms(
                         current.get("production_state", current["memory_latent"]),  # connectome
@@ -1179,8 +1179,13 @@ class LifespanTrainer:
                         context=current["workspace_tokens"],
                     )
                     # Whether that answer was actually right — the label that turns a
-                    # confidence number into self-knowledge.
-                    own_correct = described["correct"]
+                    # confidence number into self-knowledge. Only where there were words
+                    # to describe: a silent window (or one shown another row's words) is
+                    # not a wrong answer, and labelling it so would teach confidence "no
+                    # words, so wrong" — difficulty, not self-knowledge.
+                    labelled = described["checkable"]
+                    if bool(labelled.any()):
+                        own_correct = described["correct"]
                     own_evidence = described["evidence"]
 
                 observation = self.model.self_system.observe(
@@ -1211,20 +1216,18 @@ class LifespanTrainer:
                 # being a number nudged onto a detached buffer.
                 drives = (drives + 0.01 * current["drive_delta"]).clamp(0.0, 1.0)
                 observation["correct"] = own_correct
+                observation["labelled"] = labelled
                 # Keep the running record the calibration measures are read from.
                 # Computing correctness for the loss and never storing it left the
                 # headline self-modelling number — does confidence predict its own
-                # errors — with nothing to be computed from.
+                # errors — with nothing to be computed from. The labelled rows only.
                 if own_correct is not None and observation["metacognition"] is not None:
-                    self.correctness.record(
-                        observation["metacognition"]["confidence"].detach(), own_correct
-                    )
+                    confidence = observation["metacognition"]["confidence"].detach()[labelled]
+                    self.correctness.record(confidence, own_correct[labelled])
                     self.self_model.observe_outcome(
                         "grounded_production",
-                        correct=float(own_correct.mean()),
-                        confidence=float(
-                            observation["metacognition"]["confidence"].detach().float().mean()
-                        ),
+                        correct=float(own_correct[labelled].mean()),
+                        confidence=float(confidence.float().mean()),
                     )
                 # How wrong, not merely whether. A model that can forecast the size of
                 # its error knows more about itself than one that can only forecast
@@ -1599,6 +1602,7 @@ class LifespanTrainer:
                 prosody=states[index].get("prosody"),
                 perturbed=observation.get("perturbed"),
                 perturbed_stream=observation.get("perturbed_stream"),
+                labelled=observation.get("labelled"),
             )
             total = total + value
             merged = metrics
