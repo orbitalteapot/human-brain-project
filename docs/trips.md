@@ -9,7 +9,8 @@ Your decision, as owner: **everything goes, with no encryption at rest.** It tra
 (encrypted on its way), and it lies unencrypted on the rented machine while it is there; when it
 comes home, the copy there is deleted. The people who take part were told so in the consent text
 (version 3, [research/consent.md](research/consent.md#training-trips-away-from-the-house-for-a-while));
-those who agreed to an older version keep their voice and face at home (below).
+everyone else, those who agreed to an older version and the people it met who never registered,
+keeps their voice and face at home (below).
 
 ```bash
 ./hbp trip out --host me@gpu.rented.example --hours 72   # on the Spark, by day
@@ -68,7 +69,7 @@ before it stops anything.
 | **The life's home** (its volume) | its own clone of the code; its checkpoint and every sidecar beside it (the night's ledger, the tuner, its schedule, its practice logs, its autobiography); every memory folder (people, life memory, episodes, diary, activities, addressee, computer); its journal (`corpora/text/learned`) and your own books (`corpora/text/own`); its workspace; its forks | its world's being token, the enrolled devices' keys, the research and page tokens (the rented machine is given its own); the books `./hbp fetch` fetches again there (`corpora/`) |
 | **The record** (its volume) | every day file of the chain, the sessions, the participants registry, the anchors' local copy, the verified prefix, alerts, replays | the research token, the visitors' join tokens |
 | **Settings** | the Spark's, with its night window and welfare rules (`welfare.toml`); no world, gateway, anchors, core shards, robot or battery there | the join codes and keys to your other machines, your API key |
-| **People** | everyone's words; the voice prints and face views of the owner and of everyone who agreed to consent version 3 | the voice prints, voice views and face views (and the scores kept for their prints) of researchers and guests whose consent is older, unless `--include-older-consent` |
+| **People** | everyone's words; the voice prints and face views of the owner, of the household (the house's AI roles) and of everyone who agreed to consent version 3 | the voice prints, voice views and face views (and the scores kept for their prints) of everyone else: researchers and guests whose consent is older, and people it met who are not registered, unless `--include-all-biometrics` |
 
 `brain/trip.py` holds these rules (`stays_home`), and nothing that stays home is overwritten when
 the life comes back.
@@ -82,15 +83,24 @@ agree again to keep taking part; `./hbp participants list` marks such a consent 
 when they have read version 3 you record it with `./hbp participants consent R01
 --consent-version 3`.
 
-On `./hbp trip out`, everyone whose recorded consent predates version 3 is listed, by pseudonym,
-with how many voice views, face views and voice prints the life keeps of them, and by default
-**their biometric data stays at home**: it is taken out of every people memory that goes (its own
-and its forks'), kept in `~/.config/hbp/trip/held`, and put back when the life returns, byte for
-byte when the people memory did not change there. **Their words go all the same** (in its life
-memory, its journal and the record: they run through all of it), as you decided, and the output
-says so. `--include-older-consent` sends their voice prints and face views too: the output says
-it in capitals, and the `trip.out` row in the record says it (`include_older_consent`), with the
-pseudonyms concerned.
+Only three kinds of people's voice and face go: yours, the household's (AI roles, not people)
+and those of researchers and guests who agreed to version 3. On `./hbp trip out` everyone else is
+listed, and by default **their biometric data stays at home**:
+
+- researchers and guests whose recorded consent predates version 3, by pseudonym, each with how
+  many voice views, face views and voice prints the life keeps of them;
+- people it met who are not registered at all (a stranger, a guest never registered, someone it
+  met before it learned their name, someone who withdrew), as one count of people-memory records
+  and of their views: they never consented to anything. Never by name.
+
+Their biometric data is taken out of every people memory that goes (its own and its forks'), kept
+in `~/.config/hbp/trip/held`, and put back when the life returns, byte for byte when the people
+memory did not change there. **Their words go all the same** (in its life memory, its journal and
+the record: they run through all of it), as you decided, and the output says so.
+`--include-all-biometrics` (the old name `--include-older-consent` still works) sends everyone's
+voice prints and face views: the output says it in capitals, and the `trip.out` row in the record
+says it (`include_all_biometrics`). The row carries the same counts (`held_back` by pseudonym,
+`held_back_unregistered` as numbers), never a name.
 
 A withdrawal asked for while the life is away is carried out once it is home again
 (`./hbp participants withdraw`, as always): the forgetting runs on the life that came back.
@@ -185,7 +195,8 @@ train what fits.
 
 `tests/test_trip.py`: a round trip on folders where nothing trained comes back byte for byte,
 its record's chain continuous through the row it left with; the voice and face data of a
-version 2 consent stays home and is put back, and goes with `--include-older-consent`; what
+version 2 consent, and of people it met who never registered, stays home and is put back, and goes
+with `--include-all-biometrics`; what
 trained there comes home with what was held back merged in; a lost file and a rewritten row are
 refused; a trip does not leave inside the house's night; every connection to the rented machine
 jumps through the gateway PC, and nothing touches a route or the offline rules; `trip.out` and

@@ -601,8 +601,9 @@ research record) to a machine you rent with more GPUs, and bring it home after
 It goes through the gateway PC (ssh's ProxyJump), so the Spark never gets a way to the
 internet; it is encrypted on its way and, as you decided, not at rest there, and the copy there
 is deleted when it comes home (`--keep-remote` keeps it). The voice prints and face views of
-researchers and guests whose consent predates trips (consent text version 3) stay at home
-unless you pass `--include-older-consent`; their words go with it. Research is paused while it
+everyone but you, the household and those who agreed to trips (consent text version 3) stay at
+home, researchers and guests with an older consent and people it met who never registered alike,
+unless you pass `--include-all-biometrics`; their words go with it. Research is paused while it
 is away, and the record says why, and when it returned. There it trains as its nights do, at
 that machine's size, by day in rounds and by night under the house's clock; a brain that grew
 there beyond the Spark comes home all the same.

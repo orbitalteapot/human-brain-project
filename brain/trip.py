@@ -10,8 +10,8 @@ it on its way). ``./hbp`` does the moving; this module is what runs inside the c
 either side, with the standard library alone at import (``./hbp`` and its tests load it as a
 file too), and NumPy or torch only where a check needs them:
 
-    python -m brain.trip plan    --life L --record R [--include-older-consent]
-    python -m brain.trip pack    --life L --record R --out PACK [--held HELD] [--include-older-consent]
+    python -m brain.trip plan    --life L --record R [--include-all-biometrics]
+    python -m brain.trip pack    --life L --record R --out PACK [--held HELD] [--include-all-biometrics]
     python -m brain.trip land    --pack PACK --life L --record R
     python -m brain.trip verify  --pack PACK --life L --record R --before trip.json
     python -m brain.trip put-back --held HELD --life L
@@ -32,16 +32,20 @@ fetch`` fetches again where the internet is (``corpora/``, but for its journal a
 own books, ``corpora/text/learned`` and ``corpora/text/own``, which go). Coming home, what
 stays home is never overwritten.
 
-**What is held back, and why** (``plan``, ``strip_people``): researchers and guests consented
-to their voices and faces staying in the house. Consent text version 3 says the life, their
-data with it, may be trained on a rented machine outside it; anyone whose recorded consent is
-older (``brain.research.participants.trip_consent``) keeps their biometric data at home by
-default: every view of their voice (its signature), their voice prints and the scores kept
-for them, and every face view, in each people memory the life keeps (its own and its forks').
-Those are taken out of the copy that goes, kept at home (``--held``), and put back when it
-returns (``put_back``: byte for byte when the people memory did not change on the trip). Their
-words go all the same: they run through the life memory, the journal and the record. With
-``--include-older-consent`` the owner sends theirs too, and the record says so.
+**What is held back, and why** (``plan``, ``strip_people``): the people who take part consented
+to their voices and faces staying in the house, and the people it met who never registered
+consented to nothing at all. Consent text version 3 says the life, their data with it, may be
+trained on a rented machine outside the house. So everyone but the owner, the household (the
+house's AI roles) and those who agreed to version 3 (``brain.research.participants.
+trip_consent``) keeps their biometric data at home by default: the registered whose consent is
+older, by pseudonym, and the unregistered (a stranger, a guest never registered, someone met
+before their name was known), as counts. Every view of their voice (its signature), their voice
+prints and the scores kept for them, and every face view, in each people memory the life keeps
+(its own and its forks'), are taken out of the copy that goes, kept at home (``--held``), and put
+back when it returns (``put_back``: byte for byte when the people memory did not change on the
+trip). Their words go all the same: they run through the life memory, the journal and the record.
+With ``--include-all-biometrics`` (``--include-older-consent``) the owner sends everyone's, and
+the record says so.
 
 **How the record continues.** The writer at home writes ``trip.out`` (it pauses research for
 as long as the life is away) and stops; the record goes as it is. On the rented machine the
@@ -108,6 +112,8 @@ BIOMETRIC = ("voice", "face:", "print=", "printn=")
 #: The training stretch: a round is a night's length at most, ends this many minutes before
 #: the house's night opens, and is not started with less than ``ROUND_MIN`` minutes to go.
 ROUND_HOURS, NIGHT_GAP, ROUND_MIN = 4.0, 5.0, 30.0
+#: The household's role cards (their names: AI roles, not people), beside this code.
+HOUSEHOLD = Path(__file__).resolve().parents[1] / "world" / "household.json"
 
 
 class TripError(RuntimeError):
@@ -240,26 +246,6 @@ def people_folders(life: Path) -> List[str]:
     return sorted(found)
 
 
-def pids_of(records: Sequence[Dict[str, Any]], names: Sequence[str]) -> List[str]:
-    """The people memory's ids for everyone called by any of ``names`` (a name or an alias, any
-    letter case), grown through the aliases those records have, as the forgetting finds them
-    (``brain/research/governance.py``, ``expand``)."""
-    wanted = {str(n).strip().casefold() for n in names if str(n).strip()}
-    pids: set = set()
-    grown = True
-    while grown:
-        grown = False
-        for record in records:
-            pid = str(record.get("pid") or "")
-            called = {str(n).strip().casefold() for n in [record.get("name") or "", *(record.get("aliases") or [])]
-                      if str(n).strip()}
-            if pid and pid not in pids and called & wanted:
-                pids.add(pid)
-                wanted |= called
-                grown = True
-    return sorted(pids)
-
-
 def _biometric(member: str, pids: Sequence[str]) -> bool:
     """Whether a ``views.npz`` member (``<pid>__<cue>.npy``) is a biometric view of one of ``pids``."""
     pid, _, cue = member[:-4].partition("__") if member.endswith(".npy") else ("", "", "")
@@ -325,43 +311,89 @@ def strip_people(folder: Path, pids: Sequence[str]) -> Tuple[Optional[bytes], Op
     return new_json, new_views, counts
 
 
-def plan(life: Path, record: Path, include_older: bool = False) -> Dict[str, Any]:
-    """Who is held back on this trip, and what of them: every researcher and guest who has not
-    withdrawn and whose consent is to a text older than the one that allows trips
-    (``trip_consent``), with their ids in each people memory and how many of their voice and
-    face views and voice prints there are. ``held`` is empty when ``include_older`` (the owner
-    sends theirs too). Names are kept only under ``"name"`` of ``older``, for the copy at home:
-    ``public`` leaves them out."""
+def household_names(registry: Dict[str, Any], path: Path = HOUSEHOLD) -> set:
+    """The household's names, any letter case: the house's small models (AI roles, not people),
+    from ``world/household.json`` and from the registry's ``household`` entries."""
+    names = {key.casefold() for key, entry in (registry.get("people") or {}).items()
+             if entry.get("role") == "household"}
+    try:
+        cards = json.loads(Path(path).read_text(encoding="utf-8")).get("household") or []
+    except (OSError, ValueError):
+        cards = []
+    return names | {str(card.get("name") or "").casefold() for card in cards if card.get("name")}
+
+
+def _views() -> Dict[str, int]:
+    """Counts of what is held back of someone: views of their voice and face, prints, scores."""
+    return {"voice_views": 0, "face_views": 0, "voice_prints": 0, "scores": 0}
+
+
+def plan(life: Path, record: Path, include_all: bool = False, household: Path = HOUSEHOLD) -> Dict[str, Any]:
+    """Whose biometric data stays home on this trip: everyone in the life's people memories (its
+    own and its forks') but the owner, the household (AI roles) and the researchers and guests
+    who agreed to a consent text that allows trips (``trip_consent``). That is the registered
+    whose consent is older (``older``, one entry each, by pseudonym, with their ids in each
+    people memory and how much of them there is) and everyone it met who is not registered at
+    all, or withdrew, or whose name it never learned (``unregistered``: how many records and how
+    much of them; they never consented to anything). ``held_pids`` is what ``pack`` takes out:
+    nothing when ``include_all`` (the owner sends everyone's). Names are kept only under
+    ``"name"`` of ``older``, for the copy at home: ``public`` leaves them out."""
     from brain.research.participants import TRIP_CONSENT_VERSION, trip_consent
 
     registry = _registry(record)
-    folders = people_folders(life)
-    memories = {rel: json.loads((Path(life) / rel / PEOPLE_JSON).read_text(encoding="utf-8")).get("people") or []
-                for rel in folders}
-    older = []
-    for key, entry in sorted((registry.get("people") or {}).items(), key=lambda item: item[1].get("pseudonym", "")):
-        if entry.get("withdrawn") or trip_consent(entry):
-            continue
-        pids = {rel: pids_of(records, [key]) for rel, records in memories.items()}
-        counts = {"voice_views": 0, "face_views": 0, "voice_prints": 0, "scores": 0}
-        for rel, found in pids.items():
-            for name, value in strip_people(Path(life) / rel, found)[2].items():
-                counts[name] += value
-        older.append({"name": key, "pseudonym": entry.get("pseudonym", "?"), "role": entry.get("role"),
-                      "consent_version": str((entry.get("consent") or {}).get("text_version", "")),
-                      "pids": {rel: found for rel, found in pids.items() if found}, "views": counts})
-    return {"trip_consent_version": TRIP_CONSENT_VERSION, "include_older_consent": bool(include_older),
-            "older": older, "held": [] if include_older else [p["pseudonym"] for p in older]}
+    entries = {key.casefold(): (key, entry) for key, entry in (registry.get("people") or {}).items()
+               if not entry.get("withdrawn")}
+    house = household_names(registry, household)
+    owners = {name for name, (_, entry) in entries.items() if entry.get("role") == "owner"}
+    older: Dict[str, Dict[str, Any]] = {}
+    for name, (key, entry) in sorted(entries.items(), key=lambda item: item[1][1].get("pseudonym", "")):
+        if not trip_consent(entry):
+            older[name] = {"name": key, "pseudonym": entry.get("pseudonym", "?"), "role": entry.get("role"),
+                           "consent_version": str((entry.get("consent") or {}).get("text_version", "")),
+                           "pids": {}, "views": _views()}
+    unregistered: Dict[str, Any] = {"records": 0, "pids": {}, "views": _views()}
+    for rel in people_folders(life):
+        records = json.loads((Path(life) / rel / PEOPLE_JSON).read_text(encoding="utf-8")).get("people") or []
+        for person in records:
+            pid = str(person.get("pid") or "")
+            names = {str(n).strip().casefold() for n in [person.get("name") or "", *(person.get("aliases") or [])]
+                     if str(n).strip()}
+            if not pid or person.get("owner") or names & owners or names & house:
+                continue                                          # the owner's, and the house's models'
+            known = [entries[n] for n in sorted(names) if n in entries]
+            if known and all(trip_consent(entry) for _, entry in known):
+                continue                                          # they agreed to trips
+            group = next((older[n] for n in sorted(names) if n in older), None)
+            if group is None:
+                group = unregistered
+                unregistered["records"] += 1
+            group["pids"].setdefault(rel, []).append(pid)
+    for group in [*older.values(), unregistered]:
+        for rel, pids in group["pids"].items():
+            for name, value in strip_people(Path(life) / rel, pids)[2].items():
+                group["views"][name] += value
+    held_pids: Dict[str, List[str]] = {}
+    if not include_all:
+        for group in [*older.values(), unregistered]:
+            for rel, pids in group["pids"].items():
+                held_pids[rel] = sorted(set(held_pids.get(rel, [])) | set(pids))
+    return {"trip_consent_version": TRIP_CONSENT_VERSION, "include_all_biometrics": bool(include_all),
+            "older": list(older.values()), "unregistered": unregistered, "held_pids": held_pids,
+            "held": [] if include_all else [p["pseudonym"] for p in older.values()]}
 
 
 def public(the_plan: Dict[str, Any]) -> Dict[str, Any]:
-    """The plan without names or memory ids: what the record row and the pack may say (by
-    pseudonym)."""
-    return {"trip_consent_version": the_plan.get("trip_consent_version"),
-            "include_older_consent": bool(the_plan.get("include_older_consent")),
+    """The plan without names or memory ids: what the record row and the pack may say (the
+    registered by pseudonym, the unregistered as counts)."""
+    unregistered = the_plan.get("unregistered") or {}
+    include = bool(the_plan.get("include_all_biometrics"))
+    return {"trip_consent_version": the_plan.get("trip_consent_version"), "include_all_biometrics": include,
             "held": list(the_plan.get("held") or []),
             "older": [{k: p.get(k) for k in ("pseudonym", "role", "consent_version", "views")}
-                      for p in the_plan.get("older") or []]}
+                      for p in the_plan.get("older") or []],
+            "unregistered": {"records": int(unregistered.get("records") or 0),
+                             "views": dict(unregistered.get("views") or _views())},
+            "held_unregistered": bool(unregistered.get("records")) and not include}
 
 
 # ------------------------------------------------------------------ packing
@@ -386,15 +418,8 @@ def _owned(path: Path, owner: Optional[Tuple[int, int]]) -> None:
 
 
 def _held_pids(the_plan: Dict[str, Any]) -> Dict[str, List[str]]:
-    """Each people memory's ids of the people held back, by its folder."""
-    held = set(the_plan.get("held") or [])
-    out: Dict[str, List[str]] = {}
-    for person in the_plan.get("older") or []:
-        if person.get("pseudonym") in held:
-            for rel, pids in (person.get("pids") or {}).items():
-                out.setdefault(rel, [])
-                out[rel] = sorted(set(out[rel]) | set(pids))
-    return out
+    """Each people memory's ids of the people held back, by its folder (``plan``'s ``held_pids``)."""
+    return {rel: list(pids) for rel, pids in (the_plan.get("held_pids") or {}).items()}
 
 
 def pack(life: Path, record: Path, out: Path, the_plan: Dict[str, Any], held: Optional[Path] = None,
@@ -788,7 +813,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         step.add_argument("--record", type=Path, default=None)
         step.add_argument("--owner", default="", help="UID:GID: whose the files it writes are")
         if name in ("plan", "pack"):
-            step.add_argument("--include-older-consent", action="store_true")
+            step.add_argument("--include-all-biometrics", "--include-older-consent", dest="include_all",
+                              action="store_true", help="hold nobody's voice and face back (the owner's word)")
         if name == "pack":
             step.add_argument("--coming-home", action="store_true",
                               help="the way home: nothing is held back (what was held back never left)")
@@ -815,10 +841,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.step == "plan":
-            print(json.dumps(public(plan(args.life, args.record, args.include_older_consent))))
+            print(json.dumps(public(plan(args.life, args.record, args.include_all))))
         elif args.step == "pack":
             the_plan = ({"held": [], "older": []} if args.coming_home
-                        else plan(args.life, args.record, args.include_older_consent))
+                        else plan(args.life, args.record, args.include_all))
             info = pack(args.life, args.record, args.out, the_plan, held=args.held, owner=_owner(args.owner),
                         about=json.loads(args.about) if args.about else None,
                         volumes=[v for v in args.volumes.split(",") if v])

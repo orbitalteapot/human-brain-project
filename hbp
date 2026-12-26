@@ -4155,26 +4155,34 @@ def plan_words(done: subprocess.CompletedProcess) -> dict:
 
 
 def say_held(plan: dict, include: bool) -> List[str]:
-    """Who is held back on this trip, in words: by pseudonym, what of them stays home, and that
-    their words go all the same."""
-    older = plan.get("older") or []
-    if not older:
-        return ["Everyone taking part has agreed to training trips (consent text version 3, or they need no "
-                "consent): all of it goes."]
-    lines = [f"Agreed to an older consent text than version {plan.get('trip_consent_version', '3')}, which allows "
-             f"trips:"]
+    """Whose voice and face stay home on this trip, in words: the registered whose consent
+    predates trips by pseudonym, the unregistered as counts (never a name), and that everyone's
+    words go all the same."""
+    older, unregistered = plan.get("older") or [], plan.get("unregistered") or {}
+
+    def counts(views: dict) -> str:
+        return (f"{views.get('voice_views', 0)} voice views, {views.get('face_views', 0)} face views, "
+                f"{views.get('voice_prints', 0)} voice prints")
+
+    if not older and not unregistered.get("records"):
+        return ["Everyone it knows by voice or face is the owner, the household, or agreed to training trips "
+                "(consent text version 3): all of it goes."]
+    lines = ["Not covered by a consent to training trips (consent text version "
+             f"{plan.get('trip_consent_version', '3')}):"]
     for person in older:
-        views = person.get("views") or {}
         lines.append(f"  {person.get('pseudonym')} ({person.get('role')}, version {person.get('consent_version')}): "
-                     f"{views.get('voice_views', 0)} voice views, {views.get('face_views', 0)} face views, "
-                     f"{views.get('voice_prints', 0)} voice prints")
+                     f"{counts(person.get('views') or {})}")
+    if unregistered.get("records"):
+        lines.append(f"  {unregistered['records']} people-memory record(s) of people it met who are not registered (a "
+                     f"stranger, a guest, someone met before their name was known; forks' copies included): "
+                     f"{counts(unregistered.get('views') or {})}")
     if include:
-        lines.append("--include-older-consent: their voice prints and face views GO too, on your decision; the record "
-                     "says so.")
+        lines.append("--include-all-biometrics: their voice prints and face views GO too, on your decision; the "
+                     "record says so.")
     else:
         lines.append("Their voice prints and face views stay at home (put back when it returns); their WORDS go with "
                      "it all the same (in its life memory, its journal and the record), as you decided. "
-                     "--include-older-consent sends the rest too.")
+                     "--include-all-biometrics sends the rest too.")
     return lines
 
 
@@ -4188,7 +4196,8 @@ def cmd_trip(args) -> int:
 def trip_out(args) -> int:
     """./hbp trip out --host USER@HOST: at a quiet moment (never in the house's night), the life
     paused (the record says why), packed whole but for what stays home and the biometric data of
-    people whose consent predates trips (unless --include-older-consent), sent through the gateway
+    everyone whose consent does not cover trips, registered or not (unless --include-all-biometrics:
+    the owner and the household's AI roles always go), sent through the gateway
     PC to the rented machine, and started there: the same image built, the models and books fetched,
     its record's writer continuing the chain, the training stretch running."""
     cfg, home, docker = prepared(args)
@@ -4239,10 +4248,10 @@ def trip_out(args) -> int:
                              check=False).split()
     # 1. The life stops (it saves as it stops); who is held back is read from what it left.
     docker.run([*compose(cfg, home, role_profiles(cfg)), "stop", "life"], check=False)
-    include = bool(args.include_older_consent)
+    include = bool(args.include_all_biometrics)
     plan = plan_words(docker.run(trip_container(cfg, image, volume_mounts(cfg, True),
                                                 ["plan", "--life", "/v/life", "--record", "/v/record",
-                                                 *(["--include-older-consent"] if include else [])]),
+                                                 *(["--include-all-biometrics"] if include else [])]),
                                  capture=True))
     for line in say_held(plan, include):
         print(line)
@@ -4254,7 +4263,9 @@ def trip_out(args) -> int:
     row_data = {**{k: about[k] for k in ("path", "until", "via")}, "goes": goes, "held_back": [
         {k: p.get(k) for k in ("pseudonym", "role", "consent_version", "views")} for p in plan.get("older") or []
         if p.get("pseudonym") in (plan.get("held") or [])],
-        "include_older_consent": include, "older_consent": [p.get("pseudonym") for p in plan.get("older") or []],
+        "held_back_unregistered": (plan.get("unregistered") or {}) if plan.get("held_unregistered") else {},
+        "include_all_biometrics": include, "older_consent": [p.get("pseudonym") for p in plan.get("older") or []],
+        "unregistered_records": (plan.get("unregistered") or {}).get("records", 0),
         "words_go": "their words go with it, in its life memory, its journal and the record"}
     # 2. The record says why (it pauses research until the life is back); then everything stops.
     said = docker.run(owner_command(cfg, home, ["python", "-m", "brain.research.recorder", "trip", "out", "--host",
@@ -4271,7 +4282,7 @@ def trip_out(args) -> int:
                                                       (str(held), "/held", False)],
                                          ["pack", "--life", "/v/life", "--record", "/v/record", "--out", "/pack",
                                           "--held", "/held", "--owner", f"{uid}:{gid}", "--about", json.dumps(about),
-                                          *(["--include-older-consent"] if include else [])]), capture=True)
+                                          *(["--include-all-biometrics"] if include else [])]), capture=True)
         packed = plan_words(done)
         if not remote.dry:
             bundle(REPO, out / "code.bundle")
@@ -4312,7 +4323,7 @@ def trip_out(args) -> int:
     save_trip_state(home, {"where": "away", "host": args.host, "path": path, "via": " ".join(remote.jump[1:]),
                            "jump": remote.jump, "left": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
                            "left_house": about["left_house"], "until": about["until"],
-                           "head": packed.get("head"), "plan": plan, "include_older_consent": include,
+                           "head": packed.get("head"), "plan": plan, "include_all_biometrics": include,
                            "history": trip_state(home).get("history") or []})
     for name in out.glob("*.tar"):
         name.unlink()                   # sent: the volumes here hold the life as it left
@@ -4417,7 +4428,7 @@ def trip_status(args) -> int:
     print(f"The life is away on a training trip to {trip['host']} (its folder there: {trip['path']}), since "
           f"{trip.get('left_house')}, through {trip.get('via') or 'this machine'}.")
     print(f"It trains until {trip['until']}." if trip.get("until") else "It trains until you bring it home.")
-    for line in say_held(trip.get("plan") or {}, bool(trip.get("include_older_consent"))):
+    for line in say_held(trip.get("plan") or {}, bool(trip.get("include_all_biometrics"))):
         print(line)
     print("Research is paused while it is away. ./hbp trip home brings it back.")
     if args.remote:
@@ -5848,8 +5859,9 @@ the Spark, the world PC, the anchors' machine; not the gateway PC."""))
                                                   "(08:00, 2027-01-10 08:00); default: until ./hbp trip home")
     tr.add_argument("--via", default="", help="the machine with the internet to go through (default: the gateway PC, "
                                               "./hbp setup spark --gateway); the Spark never goes out itself")
-    tr.add_argument("--include-older-consent", action="store_true",
-                    help="out: send the voice prints and face views of people whose consent predates trips too")
+    tr.add_argument("--include-all-biometrics", "--include-older-consent", dest="include_all_biometrics",
+                    action="store_true", help="out: send everyone's voice prints and face views too, also of people "
+                                              "whose consent predates trips or who never registered")
     tr.add_argument("--keep-remote", action="store_true", help="home: keep the copy on the rented machine")
     tr.add_argument("--force", action="store_true", help="home: take it as it came back though a check failed")
     tr.add_argument("--now", action="store_true", help="home: even inside its night (that night there is cut short)")
