@@ -400,6 +400,27 @@ def test_fit_puts_the_advisor_on_the_pcs_cpu_and_the_whole_machine_fits():
     assert not spark.advisor and "holds only what is trained" in spark.unplaced["advisor"]
 
 
+def test_the_plan_keeps_the_advisor_beside_the_brain():
+    from brain import placement as P
+    from brain.console.preview import part_gb
+
+    owner, laptop = fit.parse_spec(OWNER), fit.parse_spec("laptop=2060")
+    plan = P.from_fit({"machines": [owner.as_dict(), laptop.as_dict()],
+                       "placement": fit.place([owner, laptop]).as_dict()}, "small-donor")
+    assert "advisor" in P.PARTS and P.SERVICES["advisor"] == ("advisor",) and not P.check(plan)
+    assert P.check(dict(plan, roles=dict(plan["roles"], advisor={"machine": "owner", "card": "cpu", "threads": 0})))
+    # Only the life reaches it, on their own network: it runs where the brain is held, never on a Spark.
+    with pytest.raises(P.PlanError, match="where the brain is held"):
+        P.assign(plan, "advisor", laptop.as_dict(), None)
+    with pytest.raises(P.PlanError, match="only what is trained"):
+        P.assign(plan, "advisor", dict(fit.parse_spec("spark").as_dict(), name="owner"), None)
+    moved = P.assign(plan, "advisor", owner.as_dict(), 1)              # the 1070, beside the world: said possible
+    assert moved["roles"]["advisor"]["card"] == "1" and P.card_pins(moved, {"owner"})["advisor"] == "1"
+    assert "advisor" not in P.card_pins(plan, {"owner"})                 # on the CPU: nothing to pin
+    # The console's machines section counts what it holds: whole in RAM, or its layers on a card.
+    assert part_gb("advisor", None) == 22.4 and 3.0 < part_gb("advisor", {"memory": 8e9, "capability": "6.1"}) < 3.6
+
+
 def test_a_card_with_room_takes_its_layers_and_leaves_its_experts_in_ram():
     # The brain on one 1080 Ti, the world on the other with room to spare, a helper on each 1080.
     roomy = fit.parse_spec("pc=cpu:128gb+1080ti+1080ti+1080+1080+1080:12x2.7avx2")

@@ -809,8 +809,8 @@ def advisor_place(core: Machine, out: Placement, taken: Optional[Dict[Tuple[str,
         used = taken.get((core.name, index), 0.0)
         usable = card.memory / GB * (1.0 - plans.CARD_HEADROOM)
         need = plans.advisor_card_gb()
-        # llama.cpp's CUDA 12 image: the cards the household's models may use (Maxwell and newer).
-        if math.isinf(used) or plans.refusal("people", card.capability) or used + need > usable:
+        # llama.cpp's CUDA 12 image: Maxwell and newer (brain/machines.py ROLE_NEEDS).
+        if math.isinf(used) or plans.refusal("advisor", card.capability) or used + need > usable:
             continue
         if best is None or usable - used > best[0]:
             best = (usable - used, index, need)

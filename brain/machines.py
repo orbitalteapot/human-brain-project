@@ -409,6 +409,7 @@ ROLE_NEEDS: Dict[str, Tuple[Capability, str]] = {
     "features": ((5, 0), "the oldest the images' PyTorch runs on"),
     "asr": ((5, 0), "the oldest the images' PyTorch runs on"),
     "people": ((5, 0), "llama.cpp's CUDA 12 server image carries code for 5.0 and newer"),
+    "advisor": ((5, 0), "llama.cpp's CUDA 12 server image carries code for 5.0 and newer"),
     "teacher": ((7, 5), "it runs from the main image, whose PyTorch (CUDA 13.2) has code for 7.5 and newer only"),
     "train": ((7, 5), "training runs from the main image, whose PyTorch (CUDA 13.2) has code for 7.5 and newer only"),
     "core": ((8, 0), "it trains the brain's layers in bf16, which needs Ampere (8.0) or newer"),
@@ -418,7 +419,8 @@ ROLE_NEEDS: Dict[str, Tuple[Capability, str]] = {
 ROLE_ALIASES = {"encoders": "features"}
 #: Each role in words, for a refusal.
 ROLE_WORDS = {"features": "a feature host (the frozen senses)", "asr": "the speech recogniser",
-              "people": "a server of the household's models", "teacher": "the teacher", "core": "a core shard",
+              "people": "a server of the household's models", "advisor": "the advisor's layers",
+              "teacher": "the teacher", "core": "a core shard",
               "life": "the life", "train": "training a sense"}
 #: The roles a card serves inference only for: what a card that cannot train is for.
 HELPER_ROLES = ("features", "asr", "people")
@@ -504,7 +506,7 @@ def refusal(role: str, capability: Optional[Capability]) -> str:
     need, why = ROLE_NEEDS[role]
     if role in ("features", "asr"):
         able = bool(image_for(capability))
-    elif role == "people":
+    elif role in ("people", "advisor"):
         able = capability >= need
     else:                       # the teacher, training, the core and the life: the main image
         able = runs("gpu", capability) and capability >= need

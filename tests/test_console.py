@@ -308,7 +308,8 @@ def test_the_sections_json_has_the_shapes_the_page_draws(served):
     gtx = xeon["cards"][0]
     assert gtx["capability"] == "6.1" and gtx["architecture"] == "Pascal" and gtx["image"] == "pascal"
     assert gtx["roles"] == ["brain"] and gtx["parts_gb"][0]["role"] == "brain" and gtx["usable_gb"] > 7
-    assert {b["role"] for b in machines["blocks"]} == {"brain", "world", "asr", "people", "gateway", "senses"}
+    assert {b["role"] for b in machines["blocks"]} == {"brain", "world", "asr", "people", "advisor", "gateway", "senses"}
+    assert "advisor" in xeon["cpu_roles"] and any(p["role"] == "advisor" and p["gb"] == 22.4 for p in xeon["cpu_parts_gb"])
     assert [u["role"] for u in machines["unplaced"]] == ["teacher"] and "Turing" in machines["unplaced"][0]["why"]
     scale = _ask(port, "GET", "/api/scale?with=xeon%3Dcpu%3A256gb%2B1080%2B1070%3A12x2.7avx")[1]
     assert scale["state"] == "done" and scale["result"]["sizes"]["recommended"] == "small-donor"

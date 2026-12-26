@@ -10,6 +10,7 @@
         "senses":  {"machine": "laptop", "card": "0",   "image": "gpu"},
         "asr":     {"machine": "xeon",   "card": "cpu"},
         "people":  {"machine": "xeon",   "card": "cpu"},
+        "advisor": {"machine": "xeon",   "card": "cpu", "threads": 6},
         "gateway": {"machine": "xeon"},
         "teacher": null
       },
@@ -26,7 +27,9 @@
   infancy all its ``cards`` (``brain/offload.py``), and the ``image`` that card runs.
 * ``roles``: each other part (``PARTS``) on its machine and ``card`` (an index, ``cpu``, or none
   said: the machine's own default), with its card's ``image`` (``gpu``, ``pascal``); ``null``: no
-  machine here runs it (``./hbp fit`` says why).
+  machine here runs it (``./hbp fit`` says why). The ``advisor`` (docs/advisor.md: a large open model
+  the being may consult, under llama.cpp's server) runs on the brain's machine, where only the life
+  reaches it, with ``threads`` of its CPU; on a card, its layers there and its experts in RAM.
 * ``shards``: the core shards, by machine. ``preset``, ``pace`` (``realtime``, or ``lockstep``
   where the brain thinks a moment slower than a tick), ``tuning`` (``./hbp fit --measure``'s): what
   ``./hbp fit --apply`` chose. ``written`` and ``by``: when it last changed, and what changed it.
@@ -55,16 +58,16 @@ VERSION = 1
 #: The compose file ``./hbp`` writes beside the settings from the plan's cards (``cards_overlay``).
 CARDS_FILE = "compose.cards.yaml"
 #: The parts a plan places, in the order they are shown.
-PARTS = ("brain", "teacher", "senses", "world", "asr", "people", "gateway")
+PARTS = ("brain", "teacher", "senses", "world", "asr", "people", "advisor", "gateway")
 #: Each part's own container on its machine ("" for one that is not a service of this project:
 #: the household's models run under llama.cpp's server).
 PLACED = {"brain": "life", "world": "world", "senses": "features", "asr": "asr", "teacher": "teacher",
-          "people": "", "gateway": "gateway"}
+          "people": "", "gateway": "gateway", "advisor": "advisor"}
 #: Every container a part runs as (deploy/compose.yaml's services): what stops and starts with it.
 SERVICES = {
     "brain": ("life", "writer", "selfchange", "gate", "page", "door", "web-relay", "code-relay", "record-jobs"),
     "teacher": ("teacher",), "senses": ("features",), "world": ("world", "people", "library"), "asr": ("asr",),
-    "people": (), "gateway": ("web-net", "gateway", "searxng", "code-writer"),
+    "people": (), "gateway": ("web-net", "gateway", "searxng", "code-writer"), "advisor": ("advisor",),
 }
 #: The parts that keep what the life lived: they move with their data (brain/console/move.py),
 #: never by a stop and a start.
@@ -73,11 +76,13 @@ STATEFUL = ("brain", "world")
 MODES = ("resident", "offload", "cpu")
 WORDS = {"brain": "the life and its brain", "teacher": "the teacher", "senses": "the senses' frozen encoders",
          "world": "the world (Godot)", "asr": "the speech recogniser", "people": "the household's models",
-         "gateway": "its computer's web gateway", "shard": "a core shard"}
+         "gateway": "its computer's web gateway", "shard": "a core shard",
+         "advisor": "the advisor (a large open model the being may consult)"}
 #: ``./hbp setup gpu --hosts``' names for the parts a GPU machine runs as GPU hosts.
 HOSTS = {"senses": "features", "teacher": "teacher", "asr": "asr"}
 #: What each part asks of its card, as ``brain.machines.refusal`` names it.
-NEEDS = {"teacher": "teacher", "senses": "features", "asr": "asr", "people": "people", "brain": "life"}
+NEEDS = {"teacher": "teacher", "senses": "features", "asr": "asr", "people": "people", "brain": "life",
+         "advisor": "advisor"}
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
 MAX_CARDS = 16
 
@@ -172,6 +177,9 @@ def check(plan: object) -> List[str]:
             out.append(f"brain: mode is one of {', '.join(MODES)}")
         elif part == "gateway" and str(entry.get("card", "cpu")) != "cpu":
             out.append("gateway: it needs no card")
+        elif part == "advisor" and entry.get("threads") is not None and not (
+                isinstance(entry["threads"], int) and 0 < entry["threads"] <= 256):
+            out.append("advisor: threads is a whole number of threads (1 or more)")
     shards = plan.get("shards", [])
     if not isinstance(shards, list) or not all(isinstance(s, str) and NAME.match(s) for s in shards):
         out.append("shards is a list of machine names")
@@ -268,6 +276,8 @@ def card_pins(plan: dict, names: Set[str]) -> Dict[str, str]:
         service = PLACED.get(part)
         if not service or service == "gateway" or (part == "brain" and entry.get("mode") != "offload"):
             continue
+        if part == "advisor" and str(entry.get("card", "cpu")) == "cpu":
+            continue                          # on the CPU: compose.yaml's own advisor, nothing to pin
         out[service] = ",".join(brain_cards(entry)) if part == "brain" else str(entry.get("card", "cpu"))
     return out
 
@@ -293,6 +303,11 @@ def cards_overlay(plan: dict, names: Set[str], helper: str) -> Optional[dict]:
         if service in ("features", "asr", "teacher"):
             entry["image"] = f"hbp:{helper}"
             entry["environment"] = {"HBP_DEVICE": "cuda"}
+        if service == "advisor":
+            # llama.cpp's CUDA 12 server (code for Pascal), every layer on the card but the routed
+            # experts, which stay in RAM (--cpu-moe): docs/advisor.md.
+            entry["image"] = _plans().ADVISOR_RUNTIME["images"]["server-cuda"]
+            entry["environment"] = {"LLAMA_ARG_N_GPU_LAYERS": "999", "LLAMA_ARG_CPU_MOE": "1"}
         if service == "life":
             # Its cards in PCI order inside, as nvidia-smi numbers them outside (not fastest first).
             entry["environment"] = {"NVIDIA_DRIVER_CAPABILITIES": "compute,utility", "CUDA_DEVICE_ORDER": "PCI_BUS_ID"}
@@ -353,6 +368,9 @@ def from_fit(result: dict, chosen: str, mode: str = "") -> dict:
                 roles[part] = {"machine": machine}
     for part in placement.get("unplaced") or {}:
         roles[part] = None
+    advisor = placement.get("advisor") or {}
+    if roles.get("advisor") and advisor.get("threads"):
+        roles["advisor"]["threads"] = int(advisor["threads"])          # its share of the CPU
     host = brain["mode"] in ("offload", "cpu")
     plan = {"brain": brain, "roles": roles, "shards": list(placement.get("shards") or []),
             "preset": chosen, "pace": "lockstep" if host else "realtime"}
@@ -402,6 +420,18 @@ def refusal(part: str, machine: dict, card: Optional[int], mode: str = "") -> st
     return plans.refusal(NEEDS[part], plans.parse_capability(cards[card].get("capability") or None))
 
 
+def _advisor_refusal(plan: dict, machine: dict) -> str:
+    """Why the advisor cannot run on ``machine`` under ``plan``, "" when it can: it runs where the
+    brain is held (only the life reaches it, on their own network), never on a Spark."""
+    if machine.get("kind") == "spark":
+        return "the Spark holds only what is trained (docs/advisor.md)"
+    brain = entries(plan).get("brain") or {}
+    if brain.get("machine") and brain["machine"] != machine.get("name"):
+        return (f"it runs where the brain is held ({brain['machine']}): only the life reaches it, on their own "
+                f"network (docs/advisor.md)")
+    return ""
+
+
 def assign(plan: dict, part: str, machine: dict, card: Optional[int], mode: str = "") -> dict:
     """``plan`` with ``part`` on ``machine`` (fit's form) at ``card`` (None: its CPU); for the brain
     its ``mode`` (kept where it can be, else chosen from the card: resident where it trains, offload
@@ -417,7 +447,7 @@ def assign(plan: dict, part: str, machine: dict, card: Optional[int], mode: str 
         mode = "cpu" if card is None else (kept or "resident")
         if card is not None and refusal(part, machine, card, mode):
             mode = "offload"
-    why = refusal(part, machine, card, mode)
+    why = refusal(part, machine, card, mode) or (_advisor_refusal(plan, machine) if part == "advisor" else "")
     if why:
         raise PlanError(f"{WORDS[part]} cannot run on {target_words({'machine': machine['name'], 'card': card_word(card)})}: "
                         f"{why}")
