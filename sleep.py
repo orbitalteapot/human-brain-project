@@ -45,6 +45,11 @@ from brain.training import LifespanTrainer
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """One sleep (``argv``, default the command line): refused while a training run writes the
+    checkpoint; the trainer loaded as train.py loads it; the part of the journal no sleep has
+    consolidated trained in with replay; the checkpoint saved only when the sleep was kept (an undone one
+    saves the self-model alone, which remembers that it tried). Returns 1 when it could not sleep or its
+    save failed, else 0."""
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )

@@ -77,6 +77,11 @@ from brain.training import LifespanTrainer
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """One night (``argv``, default the command line). With --wait it waits for the window; it
+    refuses a second night in the same window, and a night while a training run writes the checkpoint.
+    Then the diary and the phases (consolidate, practice, connect, tune, improve) run within the window,
+    and what changed is saved. Returns 0, or 1 when the night was abandoned (nothing saved) or its save
+    failed."""
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--checkpoint", type=Path, default=Path("checkpoints/brain.pt"))

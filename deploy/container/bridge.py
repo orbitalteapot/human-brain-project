@@ -35,11 +35,14 @@ MODULE = "brain.research.governance"
 
 
 def send(conn: socket.socket, message: dict) -> None:
+    """Sends ``message`` as one frame: the length of its UTF-8 JSON (4 bytes, big-endian), then the JSON."""
     data = json.dumps(message, ensure_ascii=False).encode("utf-8")
     conn.sendall(_HEADER.pack(len(data)) + data)
 
 
 def receive(conn: socket.socket) -> Optional[dict]:
+    """The next frame's message, or None when the peer closed before one began. A frame over
+    ``MAX`` bytes, or one cut short, raises ValueError."""
     header = b""
     while len(header) < _HEADER.size:
         part = conn.recv(_HEADER.size - len(header))
@@ -120,6 +123,10 @@ def ask(path: str, argv: Sequence[str], stdin_text: str) -> Tuple[int, str, str]
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """``bridge.py ask SOCKET [--account A] [--cwd DIR] -- COMMAND...``, in the owner's container: the
+    life pass asked for through ./hbp's socket, the plan from standard input, its answer written to
+    standard output. Returns the pass's exit code; 3 when it could not be asked for, 2 for a call it
+    does not understand. --account and --cwd are taken and not used: ./hbp's life container sets both."""
     words = list(sys.argv[1:] if argv is None else argv)
     if len(words) < 2 or words[0] != "ask":
         print(__doc__, file=sys.stderr)

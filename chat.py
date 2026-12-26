@@ -39,6 +39,10 @@ from brain.memory import EpisodicStore, MindState
 
 
 def main() -> None:
+    """The chat at the terminal: the brain and its checkpoint (an untrained one babbles), its mind
+    state and episodes, the session and the self over them (its voice, its consultants, its body: this
+    machine and the enrolled devices), then turns typed until quit. 'recall' shows what it remembers,
+    'body' what it is made of. Its state and the self are saved on the way out, whatever ended it."""
     parser = argparse.ArgumentParser(description="Chat with the being via text.")
     parser.add_argument("--checkpoint", type=Path, default=Path("checkpoints/brain.pt"))
     parser.add_argument("--state", type=Path, default=Path("checkpoints/mind.state"))

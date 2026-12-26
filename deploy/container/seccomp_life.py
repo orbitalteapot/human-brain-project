@@ -92,6 +92,7 @@ def render(upstream: dict) -> dict:
 
 
 def text(profile: dict) -> str:
+    """A profile as seccomp-life.json holds it: JSON indented with tabs, as upstream's is."""
     return json.dumps(profile, indent="\t") + "\n"
 
 
@@ -125,6 +126,9 @@ def fetch(ref: str) -> str:
 
 
 def main(argv=None) -> int:
+    """Writes seccomp-life.json from the vendored upstream plus ``ADDITIONS`` (refused when the
+    upstream is not the pinned one); --fetch REF downloads upstream first, --check only says whether
+    the file is as it should be (exit 1 when not)."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--check", action="store_true", help="exit 1 unless seccomp-life.json is upstream + ADDITIONS")
     parser.add_argument("--fetch", metavar="REF", help="replace seccomp-default.json with moby/profiles at REF first")

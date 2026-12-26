@@ -34,11 +34,14 @@ _PIN = loader_settings()["pin_memory"]
 
 
 def main() -> None:
+    """Trains the auditory cortex and its CTC head on ``corpus`` (``brain.modular.run_module``)."""
     parser = argparse.ArgumentParser(description="Train the auditory cortex and CTC head.")
     parser.add_argument("corpus", type=Path, help="LibriSpeech folder or JSONL manifest")
     common_arguments(parser, "checkpoints/hearing.pt")
     args = parser.parse_args()
 
+    # Nothing fills this yet: until a held-out batch is put here, ``evaluate`` returns no
+    # scores and no word error rate is reported.
     holdout = {"batch": None}
 
     def loader_factory(cfg):

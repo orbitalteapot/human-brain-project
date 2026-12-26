@@ -30,12 +30,16 @@ _PIN = loader_settings()["pin_memory"]
 
 
 def main() -> None:
+    """Trains the visual cortex and the regions that learn with it on ``corpus``, a folder of video
+    (``brain.modular.run_module``)."""
     parser = argparse.ArgumentParser(description="Train the visual cortex on video.")
     parser.add_argument("corpus", type=Path, help="folder of video files")
     common_arguments(parser, "checkpoints/vision.pt")
     args = parser.parse_args()
 
     def evaluate(trainer):
+        # The trainer does not keep its last media outputs under this name in this version,
+        # so this returns no scores until it does.
         outputs = getattr(trainer, "_last_media_outputs", None)
         if outputs is None:
             return {}

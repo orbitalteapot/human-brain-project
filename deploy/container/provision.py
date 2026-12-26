@@ -38,10 +38,12 @@ RECORD_HOME = Path("/srv/hbp/record")
 
 
 def say(text: str) -> None:
+    """One line of provisioning's log."""
     print(f"[provision] {text}", flush=True)
 
 
 def new_token() -> str:
+    """A new random token: 48 hexadecimal characters (24 bytes)."""
     return secrets.token_hex(24)
 
 
@@ -65,6 +67,8 @@ def write_as(uid: int, gid: int, path: Path, text: str, mode: int) -> None:
 
 
 def read_as(uid: int, gid: int, path: Path) -> str:
+    """``path``'s text as that account reads it (so root never follows a link the account
+    planted), or "" when it cannot."""
     done = subprocess.run(["setpriv", f"--reuid={uid}", f"--regid={gid}", "--clear-groups", "--inh-caps=-all",
                            "--", "cat", str(path)], capture_output=True, text=True)
     return done.stdout if done.returncode == 0 else ""
@@ -91,15 +95,18 @@ def root_file(path: Path, text: str, uid: int, gid: int, mode: int) -> None:
 
 
 def token_in(text: str) -> str:
+    """The token a file's text holds (one line of 32 characters or more), else ""."""
     value = (text or "").strip()
     return value if len(value) >= 32 and "\n" not in value else ""
 
 
 def owner_file(name: str) -> Path:
+    """``name`` in the owner's settings folder as mounted here (``CONFIG``)."""
     return CONFIG / name
 
 
 def read_owner(name: str) -> str:
+    """The owner's copy of ``name`` (never through a link), or "" when there is none."""
     path = owner_file(name)
     if path.is_symlink() or not path.is_file():
         return ""
@@ -116,6 +123,11 @@ def write_owner(name: str, text: str, mode: int = 0o600) -> None:
 
 # ------------------------------------------------------------------ the Spark
 def spark() -> None:
+    """The Spark's volumes. The life's home and its own clone of the code (made as the life); an
+    earlier checkout's data, copied only into empty places; the record's owners and modes; the research
+    and page tokens (each kept, else made) with the owner's and the life's copies; the world-being
+    token given to the life (an admin token there taken back); the record's anchor key and its ssh
+    settings for the door's relay; its computer's gateway (or relay) settings and the code relay's."""
     # The volumes' own folders.
     root_dir(LIFE_HOME, LIFE, LIFE, 0o750)
     root_dir(RECORD_ROOT, RECORD, RESEARCH, 0o2750)
@@ -152,7 +164,8 @@ def spark() -> None:
     as_user(LIFE, LIFE, ["chmod", "0700", str(LIFE_HOME / ".config"), str(LIFE_HOME / ".config/hbp"),
                          str(LIFE_HOME / ".brain")])
 
-    # An earlier checkout's data (./hbp import DIR): copied only into empty places.
+    # An earlier checkout's data, when a folder is mounted at /hbp-from (by hand: no ./hbp
+    # command mounts one): copied only into empty places.
     source = Path("/hbp-from")
     if source.is_dir():
         for part, target, who in (("checkpoints", LIFE_REPO / "checkpoints", (LIFE, LIFE)),
@@ -234,12 +247,16 @@ WEB_FILES = ("web-gateway.toml", "web-names.txt", "web-blocklist.txt", "gateway.
 
 
 def web_folders() -> None:
+    """The gateway's (or the web relay's) folders: its socket's, its audit log's (its own), and
+    its settings' (root's, its group's to read)."""
     root_dir(Path("/run/hbp-web"), WEB, WEB, 0o755)
     root_dir(Path("/var/lib/hbp-web"), WEB, WEB, 0o750)
     root_dir(Path("/etc/hbp-web"), 0, WEB, 0o750)
 
 
 def web_files() -> None:
+    """The gateway's settings from the owner's copies (``WEB_FILES``), root's and its group's to
+    read; without a gateway key from the owner, none here either."""
     for name in WEB_FILES:
         path = Path("/etc/hbp-web") / name
         text = read_owner(name)
@@ -315,6 +332,9 @@ def code_writer() -> None:
 
 # ------------------------------------------------------------------ the world PC
 def world() -> None:
+    """The world PC's volumes: the world's home and the assets' and the person-runner's folders;
+    its admin and being tokens (each kept, else made) with the owner's copies; the admin token for the
+    person-runner; the visitors file and the household from the owner's settings."""
     home = Path("/srv/hbp/world")
     root_dir(home, WORLD, WORLD, 0o750)
     root_dir(Path("/srv/hbp/world-assets"), 0, 0, 0o755)
@@ -340,12 +360,14 @@ def world() -> None:
 
 # ------------------------------------------------------------------ the GPU PC
 def gpu() -> None:
+    """The GPU PC's volumes: the hosts' home (theirs alone) and the models' folder."""
     root_dir(Path("/srv/hbp/host"), HOST, HOST, 0o700)
     root_dir(Path("/srv/hbp/models"), 0, 0, 0o755)
     say("gpu: done")
 
 
 def main(argv: List[str]) -> int:
+    """Provisions each role named in ``argv``, in order; the usage and 2 without one."""
     roles = argv or []
     if not roles:
         print(__doc__)

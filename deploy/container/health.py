@@ -20,6 +20,7 @@ from pathlib import Path
 
 
 def tcp(where: str) -> bool:
+    """Whether ``HOST:PORT`` accepts a TCP connection within 5 seconds."""
     host, _, port = where.rpartition(":")
     try:
         with socket.create_connection((host, int(port)), timeout=5):
@@ -83,6 +84,7 @@ def life() -> bool:
 
 
 def main(argv) -> int:
+    """``health.py CHECK [ARG]``: 0 healthy, 1 not; the usage and 2 for a check it does not know."""
     if argv[:1] == ["life"]:
         return 0 if life() else 1
     if argv[:1] == ["socket"] and len(argv) == 2:

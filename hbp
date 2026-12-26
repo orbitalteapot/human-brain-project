@@ -13,7 +13,7 @@ gateway and the house's SearXNG, the one part with the internet: the 32 GB GPU P
 default, ./hbp setup gpu gateway --card 32gb --join CODE), anchors (the anchors' log on
 another machine), all (one GPU machine for spark, world, gpu and gateway).
 
-The rest: down, status, logs, check, offline, enrol, participants, visitors, visit, pair, add,
+The rest: down, status, logs, check, offline, enrol, body, participants, visitors, visit, pair, add,
 grow, resume, as-life, owner, record, update, backup, restore, build, config, compose. `./hbp
 COMMAND --help`. `./hbp offline` says how to cut this machine off the internet once `./hbp
 fetch` and `./hbp up` have run (all but the gateway's own way out). `./hbp add` adds a machine
@@ -97,6 +97,7 @@ BACKUP_VOLUMES = {"spark": ("life-home", "record", "record-home", "web-state", "
 
 # ------------------------------------------------------------------ settings
 def hbp_home() -> Path:
+    """The owner's settings folder: ``HBP_HOME``, else ~/.config/hbp."""
     return Path(os.environ.get("HBP_HOME") or (Path.home() / ".config" / "hbp")).expanduser()
 
 
@@ -109,6 +110,8 @@ def owner_ids() -> Tuple[int, int]:
 
 
 def defaults() -> dict:
+    """The settings a machine starts from before ./hbp setup fills them in: every key hbp.json
+    can hold, with what each means. The owner's uid and gid are whoever runs ./hbp (``owner_ids``)."""
     uid, gid = owner_ids()
     return {
         "version": SETTINGS_VERSION,
@@ -180,6 +183,8 @@ def migrate(given: dict) -> dict:
 
 
 def merge(base: dict, given: dict) -> dict:
+    """``given`` laid over ``base``, nested dicts merged key by key, so a setting a later version
+    added keeps its default under an older hbp.json. Returns a new dict; neither argument is changed."""
     out = dict(base)
     for key, value in given.items():
         if isinstance(value, dict) and isinstance(out.get(key), dict):
@@ -190,6 +195,9 @@ def merge(base: dict, given: dict) -> dict:
 
 
 def load(home: Optional[Path] = None, required: bool = True) -> dict:
+    """The settings in ``home``'s hbp.json, migrated to this version and laid over ``defaults``.
+    Without the file: the defaults when ``required`` is false, else ./hbp stops and says to run
+    ./hbp setup first."""
     home = home or hbp_home()
     path = home / "hbp.json"
     if not path.exists():
@@ -200,6 +208,8 @@ def load(home: Optional[Path] = None, required: bool = True) -> dict:
 
 
 def save(cfg: dict, home: Optional[Path] = None) -> Path:
+    """Writes ``cfg`` to ``home``'s hbp.json, owner-only (the folder 0700, the file 0600), and
+    returns the file's path."""
     home = home or hbp_home()
     home.mkdir(parents=True, exist_ok=True)
     os.chmod(home, 0o700)
@@ -228,10 +238,12 @@ def roles_of(cfg: dict) -> List[str]:
 
 
 def single(cfg: dict) -> bool:
+    """Whether this one machine runs every role (``all``)."""
     return "all" in (cfg.get("roles") or [])
 
 
 def variant(cfg: dict) -> str:
+    """The images this machine runs: ``gpu`` or ``cpu`` (``cpu`` when setup chose neither)."""
     return cfg.get("variant") or "cpu"
 
 
@@ -305,8 +317,10 @@ def host_networks() -> List[ipaddress.IPv4Network]:
         fields = line.split()
         if len(fields) < 8:
             continue
+        # The kernel prints each address as the hex of its in-memory (network-order) value;
+        # read as a host integer, ntohl turns it back into the address on any byte order.
         dest, mask = int(fields[1], 16), int(fields[7], 16)
-        if dest == 0 and mask == 0:
+        if dest == 0 and mask == 0:                     # the default route: not a network here
             continue
         address = ipaddress.IPv4Address(socket.ntohl(dest))
         prefix = bin(mask).count("1")
@@ -383,6 +397,9 @@ def not_home(cfg: dict, docker_nets: Iterable[str] = ()) -> List[str]:
 
 # ------------------------------------------------------------------ what compose reads
 def _env_value(key: str, value) -> str:
+    """``value`` as compose's env file reads it back unchanged: single-quoted where it holds a
+    space, ``#``, ``$``, a double quote, a backslash or a backtick (compose would cut or expand it
+    there). A newline, a single quote or NUL cannot be written at all: ./hbp stops."""
     text = "" if value is None else str(value)
     if "\n" in text or "'" in text or "\0" in text:
         raise SystemExit(f"{key}: a value with a newline or a quote cannot be written for compose ({text!r})")
@@ -392,6 +409,8 @@ def _env_value(key: str, value) -> str:
 
 
 def env_file(values: Dict[str, object]) -> str:
+    """``values`` as a file compose reads (``KEY=value`` lines, quoted where compose needs it:
+    ``_env_value``), headed by a line saying where it comes from."""
     lines = ["# Written by ./hbp from hbp.json: change hbp.json (or ./hbp setup), not this file."]
     lines += [f"{key}={_env_value(key, value)}" for key, value in values.items()]
     return "\n".join(lines) + "\n"
@@ -407,6 +426,8 @@ def world_target(cfg: dict) -> str:
 
 
 def anchors_target(cfg: dict) -> str:
+    """The anchors' machine's host:port, for the door's relay (empty: none). ``spark.anchors``
+    may be ``user@host`` or ``host[:port]``; without a port, the anchors' setting (2222) is used."""
     text = (cfg["spark"].get("anchors") or "").strip()
     if not text:
         return ""
@@ -434,6 +455,9 @@ def code_writer_target(cfg: dict) -> str:
 
 
 def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[str, object]:
+    """Everything compose.env holds: the variables deploy/compose*.yaml read (the images, the
+    owner's ids, each network's subnet and fixed addresses, what each role is given, the ports), from
+    the settings. ``docker_nets`` are the Docker networks found on this machine, never counted as home."""
     nets = cfg["nets"]
     life_gw, life_ip = net_hosts(nets["life"])
     page_gw, page_ip = net_hosts(nets["page"])
@@ -495,6 +519,10 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
 
 
 def world_args(cfg: dict) -> str:
+    """The world server's extra arguments (HBP_WORLD_ARGS): where it sends speech to be
+    recognised (the ASR host beside it when this machine is its GPU PC too and the owner named none;
+    never for the reference world, which hears typed words only), its library, and the owner's own
+    ``world.args``."""
     world = cfg["world"]
     words = []
     asr = (world.get("asr") or "").strip()
@@ -529,6 +557,10 @@ def life_option(cfg: dict, flag: str) -> Optional[str]:
 
 
 def life_env(cfg: dict) -> Dict[str, object]:
+    """What life.env holds: the life's command line (LIFE_ARGS: its preset and senses, the owner's
+    ``--life-args``, then the code writer's socket, the robot's body and the core shards where those
+    are on, so they come after and win), its world (ws://world:8800, or the robot role's socket), its
+    checkpoint and corpora, and the battery's settings."""
     spark = cfg["spark"]
     words = ["--preset", spark.get("preset") or "spark-donor", "--modalities", spark.get("modalities") or LIFE_MODALITIES,
              "--corpora", "corpora", "--host", "0.0.0.0", "--port", "8080",
@@ -819,11 +851,15 @@ class Docker:
         self.ran: List[List[str]] = []
 
     def say(self, command: Sequence[str]) -> None:
+        """Prints ``command``, shell-quoted, on stderr when dry or verbose."""
         if self.dry or self.verbose:
             print("+ " + " ".join(shlex.quote(c) for c in command), file=sys.stderr)
 
     def run(self, command: Sequence[str], check: bool = True, input: Optional[str] = None,
             capture: bool = False, cwd: Optional[Path] = None) -> subprocess.CompletedProcess:
+        """Runs ``command`` and returns its result; dry, it is only recorded and printed, and
+        succeeds. With ``check`` a failure stops ./hbp, naming the command (and the end of its stderr
+        when captured). ``capture`` collects stdout and stderr instead of letting them through."""
         command = list(command)
         self.ran.append(command)
         self.say(command)
@@ -840,6 +876,8 @@ class Docker:
         return done
 
     def output(self, command: Sequence[str], check: bool = True) -> str:
+        """A command's stdout (empty when dry, the command recorded). With ``check`` a failure
+        stops ./hbp with the command's stderr."""
         if self.dry:
             self.ran.append(list(command))
             return ""
@@ -850,6 +888,10 @@ class Docker:
 
 
 def compose_files(cfg: dict) -> List[Path]:
+    """The compose files this machine's settings take, base first, then each overlay that
+    applies: the GPU, the life's GPU (through CDI or NVIDIA's runtime hook), one machine, a display,
+    the self-change sandbox, the gateway PC and its code writer, the core link or a core shard, the
+    robot."""
     files = [COMPOSE]
     if variant(cfg) == "gpu":
         files.append(DEPLOY / "compose.gpu.yaml")
@@ -893,6 +935,7 @@ def lives_in_robot(cfg: dict) -> bool:
 
 
 def robot_config(home: Path) -> Path:
+    """Where the robot role's driver configuration is kept in the owner's settings."""
     return home / ROBOT_DIR / "robot.toml"
 
 
@@ -1080,6 +1123,7 @@ def core_on_spark(cfg: dict) -> bool:
 
 
 def core_shard_here(cfg: dict) -> bool:
+    """Whether a core shard runs on this machine (a GPU PC given a core join code)."""
     return "gpu" in roles_of(cfg) and bool(cfg["gpu"].get("core_join"))
 
 
@@ -1130,6 +1174,8 @@ def suggest_core_address(link: str, taken: Sequence[str]) -> str:
     """A free address on the core link for a new shard's container (the owner may give another)."""
     net = ipaddress.ip_network(link, strict=False)
     used = {str(a) for a in taken}
+    # From the eleventh address up first: the machines' own interfaces on the cable usually
+    # have the low ones (.1, .2).
     for host in list(net.hosts())[10:] + list(net.hosts())[:10]:
         if str(host) not in used:
             return str(host)
@@ -1241,7 +1287,7 @@ def apparmor_loaded(cfg: dict, docker: Docker) -> Optional[bool]:
     started under it (Docker refuses one whose profile is not loaded). None: not known."""
     try:
         listed = Path("/sys/kernel/security/apparmor/profiles").read_text().splitlines()
-        return any(line.rsplit(" (", 1)[0] == APPARMOR_NAME for line in listed)
+        return any(line.rsplit(" (", 1)[0] == APPARMOR_NAME for line in listed)   # "NAME (enforce)"
     except OSError:
         pass
     image = f"hbp:{variant(cfg)}"
@@ -1289,6 +1335,8 @@ def ensure_apparmor(cfg: dict, docker: Docker, interactive: bool) -> Optional[st
 
 
 def say_sandbox(cfg: dict) -> None:
+    """Tells the owner, on a Spark, whether the self-change gate's sandbox is on and which
+    profiles the life's container runs with."""
     if "spark" not in roles_of(cfg):
         return
     if not sandbox_on(cfg):
@@ -1418,7 +1466,7 @@ def install_cdi(folder: Path, docker: Docker, interactive: bool) -> Tuple[bool, 
                 print("Writing the life's GPU spec (CDI) as root (sudo may ask for your password):")
         done = docker.run(command, check=False, capture=True)
     said: Dict[str, object] = {}
-    for line in (done.stdout or "").splitlines()[::-1]:
+    for line in (done.stdout or "").splitlines()[::-1]:   # cdi.py's verdict: its last JSON line
         if line.startswith("{"):
             try:
                 said = json.loads(line)
@@ -1466,6 +1514,9 @@ def ensure_cdi(cfg: dict, docker: Docker, interactive: bool) -> Optional[str]:
 
 
 def role_profiles(cfg: dict) -> List[str]:
+    """The compose profiles this machine starts, from its roles and settings: each of
+    deploy/compose.yaml's services belongs to one (``gpu`` is the GPU PC's ASR host; ``gate``, ``robot``,
+    ``code-writer``, ``code-relay``, ``people``, ``library``, ``core`` only where they are on)."""
     out: List[str] = []
     roles = roles_of(cfg)
     if "spark" in roles:
@@ -1504,6 +1555,8 @@ def role_profiles(cfg: dict) -> List[str]:
 
 
 def compose(cfg: dict, home: Path, profiles: Sequence[str] = ()) -> List[str]:
+    """The ``docker compose`` command for this deployment, to which a subcommand is added: its
+    project name, compose.env, every compose file that applies (``compose_files``) and ``profiles``."""
     command = ["docker", "compose", "--project-name", cfg["project"], "--env-file", str(home / "compose.env")]
     for path in compose_files(cfg):
         command += ["-f", str(path)]
@@ -1513,6 +1566,7 @@ def compose(cfg: dict, home: Path, profiles: Sequence[str] = ()) -> List[str]:
 
 
 def tty() -> bool:
+    """Whether a person is at a terminal (stdin and stdout both one): only then does ./hbp ask."""
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
@@ -1541,6 +1595,8 @@ def bundle(repo: Path, dest: Path, dirty: bool = False) -> str:
     ref = "refs/hbp/build"
     commit = head
     if dirty and status.strip():
+        # A commit of the working tree made through a copy of the owner's index, so that
+        # `git add -A` changes nothing of theirs; the commit is reachable only from ``ref``.
         index = dest.parent / "index"
         real = subprocess.run(["git", "-C", str(repo), "rev-parse", "--git-path", "index"], capture_output=True,
                               text=True, check=True).stdout.strip()
@@ -1643,6 +1699,8 @@ NEXT = "-next"
 
 
 def images_for(cfg: dict) -> List[str]:
+    """The images this machine's roles run, as ./hbp build names them: hbp:VARIANT for every
+    role but the anchors', the world's own, the anchors' own."""
     var = variant(cfg)
     roles = roles_of(cfg)
     out = []
@@ -1657,6 +1715,9 @@ def images_for(cfg: dict) -> List[str]:
 
 # ------------------------------------------------------------------ setup
 def ask(question: str, default: str = "", yes: bool = False, required: bool = False) -> str:
+    """The owner's answer to ``question`` at a terminal (Enter takes ``default``; a ``required``
+    question is asked until answered). With ``yes`` or no terminal, the default without asking; a
+    required question without one stops ./hbp, which says to give it as an option."""
     if yes or not sys.stdin.isatty():
         if required and not default:
             raise SystemExit(f"{question}: give it on the command line (see ./hbp setup --help)")
@@ -1669,11 +1730,19 @@ def ask(question: str, default: str = "", yes: bool = False, required: bool = Fa
 
 
 def has_nvidia(docker: Docker) -> bool:
+    """Whether this machine has an NVIDIA GPU for the containers: Docker knows NVIDIA's runtime,
+    or nvidia-smi is installed."""
     text = docker.output(["docker", "info", "--format", "{{json .Runtimes}}"], check=False)
     return "nvidia" in text or shutil.which("nvidia-smi") is not None
 
 
 def cmd_setup(args) -> int:
+    """./hbp setup ROLE...: this machine's roles and settings, saved to hbp.json, and the files
+    compose reads. A machine set up again keeps its roles and adds the new ones; a question answered
+    before is not asked again (an option changes its answer). Then, as root through sudo where they
+    apply, the life's AppArmor profile and GPU spec; then, unless --no-build, the images (built when
+    one is missing or what goes into them was given now) and provisioning, so the tokens and keys
+    other machines need are there before anything starts. Returns the exit status."""
     home = hbp_home()
     cfg = load(home, required=False)
     docker = Docker(dry=args.dry_run, verbose=args.verbose)
@@ -1881,6 +1950,8 @@ def encode_gateway_code(identity: str, key: bytes, addresses: Sequence[str]) -> 
     words = [str(ipaddress.ip_address(a)).encode() for a in addresses]
     if not words or len(words) > 8:
         raise ValueError("one to eight Spark addresses")
+    # version 1 | the 32-byte key | identity (length, bytes) | address count | each address
+    # (length, text), then the first 4 bytes of the payload's SHA-256 to catch a cut paste.
     payload = bytes([1]) + key + bytes([len(identity)]) + identity.encode() + bytes([len(words)])
     payload += b"".join(bytes([len(w)]) + w for w in words)
     text = base64.urlsafe_b64encode(payload + hashlib.sha256(payload).digest()[:4]).decode().rstrip("=")
@@ -1919,6 +1990,8 @@ def decode_gateway_code(code: str) -> Tuple[str, bytes, List[str]]:
 
 
 def read_gateway_key(home: Path) -> Optional[Tuple[str, bytes]]:
+    """The pre-shared key with the gateway PC from ``home``'s gateway.key: (identity, its 32
+    bytes), or None when there is none or it does not read."""
     try:
         data = json.loads((home / GATEWAY_KEY).read_text())
         identity, key = str(data["identity"]), bytes.fromhex(str(data["key"]))
@@ -1928,6 +2001,7 @@ def read_gateway_key(home: Path) -> Optional[Tuple[str, bytes]]:
 
 
 def write_gateway_key(home: Path, identity: str, key: bytes) -> Path:
+    """Writes the gateway's identity and pre-shared key to ``home``'s gateway.key, owner-only."""
     home.mkdir(parents=True, exist_ok=True)
     return write_private(home / GATEWAY_KEY, json.dumps({"identity": identity, "key": key.hex()}) + "\n")
 
@@ -1991,6 +2065,8 @@ def setup_gateway(cfg: dict, home: Path, code: str, spark_address: Optional[str]
 
 
 def say_gateway(cfg: dict, home: Path) -> None:
+    """Tells the owner where its computer's gateway runs as setup left it, and what is still
+    to do: pair the Spark and the gateway PC, or give the Spark a gateway at all."""
     mode = gateway_mode(cfg)
     if mode == "relay" and not read_gateway_key(home):
         print(f"\nIts computer's gateway runs on {cfg['spark']['gateway']}. Pair them: ./hbp pair gateway here, "
@@ -2008,7 +2084,7 @@ def read_api_key(source: Path) -> str:
     """The owner's API key from its file: a regular file only its owner reads (0600), one line;
     SystemExit saying what to fix otherwise. Its value is never printed."""
     try:
-        info = source.lstat()
+        info = source.lstat()                   # lstat: a link is refused, never followed
     except OSError:
         raise SystemExit(f"--code-writer-key-file: {source} does not exist") from None
     if not stat_regular(info.st_mode):
@@ -2024,6 +2100,7 @@ def read_api_key(source: Path) -> str:
 
 
 def stat_regular(mode: int) -> bool:
+    """Whether ``mode`` (from a stat) is a regular file's."""
     import stat
 
     return stat.S_ISREG(mode)
@@ -2076,6 +2153,8 @@ def setup_code_writer(cfg: dict, home: Path, args) -> None:
 
 
 def copy_token(source: Path, target: Path) -> None:
+    """Copies a token the owner gives (one line, at least 32 characters) into their settings,
+    owner-only; ./hbp stops if ``source`` holds none."""
     text = source.read_text().strip()
     if len(text) < 32 or "\n" in text:
         raise SystemExit(f"{source} holds no token")
@@ -2086,6 +2165,9 @@ def copy_token(source: Path, target: Path) -> None:
 
 # ------------------------------------------------------------------ up, down, status, logs
 def prepared(args) -> Tuple[dict, Path, Docker]:
+    """What most commands start from: the settings (./hbp stops without them), a ``Docker`` (dry
+    with --dry-run), a /24 for any network a later version added (saved), and the files compose reads
+    written again. Returns (settings, settings folder, docker)."""
     home = hbp_home()
     cfg = load(home)
     docker = Docker(dry=getattr(args, "dry_run", False), verbose=getattr(args, "verbose", False))
@@ -2096,6 +2178,10 @@ def prepared(args) -> Tuple[dict, Path, Docker]:
 
 
 def provision(cfg: dict, home: Path, docker: Docker, extra: Sequence[str] = ()) -> None:
+    """Runs this machine's provisioning service for each of its roles (provision-ROLE:
+    deploy/container/provision.py in a container as root, with no network and only the capabilities
+    to give files their owners): the volumes' folders and owners, the tokens and keys. The Spark's
+    comes last. ``extra`` goes to ``docker compose run``. Refused while the owner would be root."""
     for role in ("world", "gpu", "gateway", "spark"):
         if role in roles_of(cfg):
             if owner_problem(cfg):
@@ -2121,6 +2207,7 @@ def images_behind(cfg: dict, docker: Docker) -> str:
 
 
 def missing_images(cfg: dict, docker: Docker) -> List[str]:
+    """The images this machine's roles run that Docker does not have (none when dry)."""
     if docker.dry:
         return []
     return [image for image in images_for(cfg)
@@ -2128,6 +2215,11 @@ def missing_images(cfg: dict, docker: Docker) -> List[str]:
 
 
 def cmd_up(args) -> int:
+    """./hbp up: everything this machine runs, started or brought up to date. Any missing image
+    built, a note when the images hold an older commit than the checkout, the life's AppArmor profile
+    and GPU spec checked, provisioning, the owner registered with a join token of their own, then
+    ``docker compose up -d`` with this machine's profiles. It refuses to start the robot role without
+    its configuration and e-stop, and the life without its AppArmor profile where the sandbox needs it."""
     cfg, home, docker = prepared(args)
     if lives_in_robot(cfg) and robot_problem(robot_config(home)):    # the robot role: never without its e-stop
         raise SystemExit(f"Not starting: {robot_problem(robot_config(home))}")
@@ -2155,6 +2247,9 @@ def cmd_up(args) -> int:
 
 
 def say_after_up(cfg: dict, home: Path) -> None:
+    """Tells the owner where things are once this machine is up: on the Spark the life's and
+    the research page's addresses, the anchors' key and where it goes, a missing world-being token; on
+    the world PC the tokens to copy to the Spark; on the gateway PC whom its gateway answers."""
     roles = roles_of(cfg)
     print()
     if "spark" in roles:
@@ -2181,6 +2276,8 @@ def say_after_up(cfg: dict, home: Path) -> None:
 
 
 def cmd_down(args) -> int:
+    """./hbp down: this machine's containers stopped and removed (the tools' too). The volumes,
+    and with them the life and its record, are kept."""
     cfg, home, docker = prepared(args)
     docker.run([*compose(cfg, home, role_profiles(cfg) + ["tools"]), "down", "--remove-orphans"])
     kept = "the life, its record, its tokens" if "spark" in roles_of(cfg) else "this machine's folders, its tokens"
@@ -2189,6 +2286,10 @@ def cmd_down(args) -> int:
 
 
 def cmd_status(args) -> int:
+    """./hbp status: this machine's containers (``docker compose ps``); on the Spark every
+    machine in the brain's body, elsewhere what this one gives; each core shard's stage, the code
+    writer's use tonight, a note when the images are behind the checkout; then each service that keeps
+    failing, with its last words. Returns 1 when any is not well."""
     cfg, home, docker = prepared(args)
     docker.run([*compose(cfg, home, role_profiles(cfg)), "ps", "-a"])
     machines = load_machines(home)
@@ -2285,6 +2386,7 @@ def troubles(cfg: dict, home: Path, docker: Docker, stopped: Optional[List[str]]
 
 
 def cmd_logs(args) -> int:
+    """./hbp logs [SERVICE...]: the services' last --tail lines (followed with -f)."""
     cfg, home, docker = prepared(args)
     docker.run([*compose(cfg, home, role_profiles(cfg)), "logs", "--tail", str(args.tail),
                 *(["-f"] if args.follow else []), *args.services], check=False)
@@ -2292,18 +2394,23 @@ def cmd_logs(args) -> int:
 
 
 def cmd_config(args) -> int:
+    """./hbp config: compose's whole configuration as these settings make it (with --quiet, only
+    whether it is valid)."""
     cfg, home, docker = prepared(args)
     docker.run([*compose(cfg, home, role_profiles(cfg)), "config", *(["--quiet"] if args.quiet else [])])
     return 0
 
 
 def cmd_compose(args) -> int:
+    """./hbp compose ...: any ``docker compose`` command with this machine's files, settings and
+    profiles (the tools' too); returns its exit status."""
     cfg, home, docker = prepared(args)
     return docker.run([*compose(cfg, home, role_profiles(cfg) + ["tools"]), *args.rest], check=False).returncode
 
 
 # ------------------------------------------------------------------ as someone
 def running(cfg: dict, home: Path, docker: Docker, service: str) -> bool:
+    """Whether ``service`` has a running container in this deployment (never, when dry)."""
     if docker.dry:
         return False
     text = docker.output([*compose(cfg, home, role_profiles(cfg)), "ps", "--status", "running", "-q", service],
@@ -2324,6 +2431,7 @@ def as_life_command(cfg: dict, home: Path, docker: Docker, command: Sequence[str
 
 
 def cmd_as_life(args) -> int:
+    """./hbp as-life COMMAND: a command as the life (``as_life_command``); returns its exit status."""
     cfg, home, docker = prepared(args)
     return docker.run(as_life_command(cfg, home, docker, args.command, cwd=args.cwd), check=False).returncode
 
@@ -2331,6 +2439,10 @@ def cmd_as_life(args) -> int:
 def owner_command(cfg: dict, home: Path, command: Sequence[str], live: bool = False,
                   interactive: Optional[bool] = None, mounts: Sequence[str] = (), workdir: str = "/work",
                   user: str = "") -> List[str]:
+    """A command in the owner's tools container: ``owner`` (as the owner's uid in the record's
+    readers' group, no network), or with ``live`` ``owner-live`` in the life's own network (only while
+    it runs). The current folder is at /work (or ``workdir``), ``mounts`` are added, and ``user`` runs
+    it as another account."""
     interactive = tty() if interactive is None else interactive
     return [*compose(cfg, home, ["tools"] + (["live"] if live else []) + role_profiles(cfg)), "run", "--rm", "--no-deps",
             *([] if interactive else ["-T"]), *(["--user", user] if user else []),
@@ -2339,23 +2451,29 @@ def owner_command(cfg: dict, home: Path, command: Sequence[str], live: bool = Fa
 
 
 def cmd_owner(args) -> int:
+    """./hbp owner COMMAND: a command in the owner's tools container; returns its exit status."""
     cfg, home, docker = prepared(args)
     return docker.run(owner_command(cfg, home, args.command, live=args.live), check=False).returncode
 
 
 def record_command(cfg: dict, home: Path, command: Sequence[str], net: bool = False,
                    interactive: Optional[bool] = None) -> List[str]:
+    """A command as the record's account in its tool container: ``record-tool`` (no network),
+    or with ``net`` ``record-net`` (the record's network, to reach the anchors through the door)."""
     interactive = tty() if interactive is None else interactive
     return [*compose(cfg, home, ["tools"]), "run", "--rm", "--no-deps", *([] if interactive else ["-T"]),
             "record-net" if net else "record-tool", "run", *command]
 
 
 def cmd_record(args) -> int:
+    """./hbp record COMMAND: a command as the record's account; returns its exit status."""
     cfg, home, docker = prepared(args)
     return docker.run(record_command(cfg, home, args.command, net=args.net), check=False).returncode
 
 
 def cmd_resume(args) -> int:
+    """./hbp resume --reason WHY: lifts the welfare pause through the record's writer, which
+    keeps the reason (and who, with --who); returns its exit status."""
     cfg, home, docker = prepared(args)
     return docker.run(owner_command(cfg, home, ["python", "-m", "brain.research.recorder", "resume", "--reason",
                                                 args.reason, *(["--who", args.who] if args.who else [])]),
@@ -2445,6 +2563,10 @@ def device_address(cfg: dict, name: str, given: str, docker: Optional["Docker"] 
 
 
 def cmd_pair(args) -> int:
+    """./hbp pair NAME, on the Spark: a device paired as the life (python -m brain.distributed pair),
+    its join code printed with the Spark's address it reaches (``device_address``); ``gateway`` pairs
+    the gateway PC instead (``pair_gateway``). With --card the Spark's preset is then offered to follow
+    that card (``propose_preset``). Returns the exit status."""
     cfg, home, docker = prepared(args)
     if args.name == "gateway":
         return pair_gateway(cfg, home, args)
@@ -2479,10 +2601,12 @@ TEACHER_GIB, ENCODERS_GIB, CORE_GIB, AUX_RAM_GIB = 20.0, 6.0, 24.0, 8.0
 
 
 def machines_path(home: Path) -> Path:
+    """Where the machines added to the brain's body are listed: machines.json in the settings."""
     return home / "machines.json"
 
 
 def load_machines(home: Path) -> dict:
+    """The machines added (./hbp add), by name; empty when there is no list or it does not read."""
     try:
         return json.loads(machines_path(home).read_text())
     except (OSError, ValueError):
@@ -2490,11 +2614,15 @@ def load_machines(home: Path) -> dict:
 
 
 def save_machines(home: Path, machines: dict) -> Path:
+    """Writes the machines' list, owner-only, and returns its path."""
     home.mkdir(parents=True, exist_ok=True)
     return write_private(machines_path(home), json.dumps(machines, indent=1, sort_keys=True) + "\n")
 
 
 def _nvidia_gpus() -> List[dict]:
+    """This machine's NVIDIA GPUs as nvidia-smi lists them: each one's name, memory in GiB, and
+    whether it has none of its own (nvidia-smi says [N/A] for a unified pool, as on the Spark:
+    ``machine_resources`` gives it the machine's memory). Empty without nvidia-smi, or when it fails."""
     smi = shutil.which("nvidia-smi")
     if not smi:
         return []
@@ -2561,6 +2689,7 @@ def suggest_roles(resources: dict) -> List[Tuple[str, str]]:
 
 
 def describe_resources(resources: dict) -> str:
+    """What ``machine_resources`` found, in one line for the owner: cores, memory, each GPU."""
     gpus = resources.get("gpus") or []
     parts = [f"{resources.get('cores', 0)} cores", f"{resources.get('memory_gib', 0):.0f} GB memory"]
     parts += [f"{g['name']} ({g['memory_gib']:.0f} GB{', unified' if g.get('unified') else ''})" for g in gpus]
@@ -2579,6 +2708,8 @@ def _join_parts(code: str) -> Tuple[str, str]:
         raise SystemExit("not a join code: it starts with brain1. (./hbp add NAME on the Spark prints one)")
     try:
         raw = base64.urlsafe_b64decode(text[7:] + "=" * (-len(text[7:]) % 4))
+        # version | device id (8) | secret and beacon key (32 each) | address (length, text) |
+        # check (4): brain/distributed/devices.py's layout.
         if len(raw) < 1 + 8 + 64 + 1 + 4 or hashlib.sha256(raw[:-4]).digest()[:4] != raw[-4:]:
             raise ValueError("checksum")
         device = raw[1:9].hex()
@@ -2590,6 +2721,9 @@ def _join_parts(code: str) -> Tuple[str, str]:
 
 
 def confirm(question: str, default: bool, yes: bool) -> bool:
+    """The owner's yes or no to ``question`` at a terminal (Enter takes ``default``; y, yes, j or ja
+    is yes). With ``yes`` or no terminal, ``default`` without asking: so --yes never chooses a role
+    whose default is no (``ASK_FIRST``)."""
     if yes or not tty():
         return default
     answer = input(f"{question} [{'Y/n' if default else 'y/N'}] ").strip().lower()
@@ -2622,10 +2756,13 @@ def card_of(resources: dict) -> str:
     gpus = [g for g in resources.get("gpus") or [] if not g.get("unified")]
     if not gpus:
         return ""
+    # GiB as GB, the unit brain/machines.py's plans are in.
     return machines().card_for(max(float(g.get("memory_gib") or 0.0) for g in gpus) * 2**30 / 1e9)
 
 
 def say_card(card: str, join: str) -> None:
+    """Tells the owner, after a GPU PC is set up to host the teacher, which Spark preset its card
+    serves and how to make the life ask for that teacher."""
     plan = machines()
     want = plan.PRESET_FOR_CARD.get(card, "")
     if want:
@@ -2648,6 +2785,8 @@ def core_setup_words(args, gpu_roles: Sequence[str]) -> List[str]:
 
 
 def say_core_shard(cfg: dict, name: str, code: str, address: str, roles: Sequence[str] = ("core",)) -> None:
+    """Tells the owner, on the Spark, the one line to run on the new core shard ``name`` (its
+    join code, the core link's options and ``address`` for its container) and what to check after."""
     spark = cfg["spark"]
     print(f"\n{name} is a core shard: part of the workspace trains there at night, over the core link "
           f"{spark['core_link']} alone (this Spark's {spark['core_iface']}, the life at {spark['core_address']}).\n"
@@ -2715,6 +2854,11 @@ def cmd_add(args) -> int:
 
 
 def add_here(args) -> int:
+    """./hbp add --join CODE (or --detect), on the machine being added: what it has and the roles
+    it could run; --detect stops there. Otherwise the roles given or confirmed are recorded in its
+    machines' list (as "this", with the Spark it joined) and set up: the encoders, the teacher and a
+    core shard through ./hbp setup gpu, run in this same process; the gateway and an aux brain are
+    said, to be done by hand. Returns the setup's exit status."""
     resources = machine_resources()
     print(f"This machine: {resources['host']}: {describe_resources(resources)}")
     suggested = suggest_roles(resources)
@@ -2925,6 +3069,9 @@ def gives(row: dict, roles: Sequence[str]) -> str:
 
 
 def machines_lines(rows: Sequence[dict], machines: dict) -> List[str]:
+    """./hbp status on the Spark: a line for this Spark, then one for each machine paired by
+    ./hbp add or known to the life's registry (``rows``): its name, its state (connected, revoked, on
+    the core link, not connected, paired and not seen yet) and what it gives (``gives``)."""
     lines = ["Machines (enrolled by you; ./hbp add NAME to add one):",
              "  this Spark        the core: workspace, memory, self, choosing, drives "
              "(./hbp grow --plan: the room it has to grow)"]
@@ -2991,6 +3138,7 @@ def pair_gateway(cfg: dict, home: Path, args) -> int:
 
 
 def addresses_of_quietly(text: str) -> List[str]:
+    """``addresses_of``, with a name that does not resolve giving no address instead of stopping."""
     try:
         return addresses_of(text)
     except SystemExit:
@@ -3002,11 +3150,17 @@ RECORD_SUBCOMMANDS = ("add", "token", "consent", "refuse", "visitors")
 
 
 def participants_base() -> List[str]:
+    """The research registry's command (python -m brain.research.participants) on the record,
+    with the world's visitors file beside it."""
     return ["python", "-m", "brain.research.participants", "--root", "/srv/hbp/research",
             "--visitors-file", "/srv/hbp/research/visitors.json"]
 
 
 def cmd_participants(args) -> int:
+    """./hbp participants [SUBCOMMAND ...]: the research registry (list without one). withdraw
+    and handover are ./hbp's own; what writes the registry (add, token, consent, refuse, visitors) runs as
+    the record's account, and then the visitors file goes to the world; anything else runs in the owner's
+    container, which only reads the record. Returns the exit status."""
     cfg, home, docker = prepared(args)
     words = list(args.rest)
     if not words:
@@ -3043,6 +3197,9 @@ def fetch_visitors(cfg: dict, home: Path, docker: Docker) -> None:
 
 
 def cmd_visitors(args) -> int:
+    """./hbp visitors: the world's visitors file written again from the registry, as the
+    record's account, and taken to the world (``fetch_visitors``). With --install, on the world PC: the
+    copy the owner put in its settings given to the world (provisioning copies it in)."""
     cfg, home, docker = prepared(args)
     if args.install:
         docker.run([*compose(cfg, home, ["provision-world"]), "run", "--rm", "--no-deps", "provision-world"])
@@ -3505,6 +3662,12 @@ def cmd_visit(args) -> int:
 
 # ------------------------------------------------------------------ fetching
 def cmd_fetch(args) -> int:
+    """./hbp fetch, once, with the internet: what this machine's roles need that the images do not
+    hold, fetched by the images' own scripts. On the Spark the models of its preset and the books its
+    nights read (--corpora adds the speech, --no-corpora fetches neither); on the GPU PC its hosts'
+    models; on the world PC the owner's own assets, copied into the world's volume; the door's and
+    SearXNG's images pulled, so ./hbp up needs no internet afterwards. On the Spark it ends by saying
+    whether its nights have books. Returns nonzero when anything was not fetched."""
     cfg, home, docker = prepared(args)
     roles = roles_of(cfg)
     behind = images_behind(cfg, docker)              # the fetch runs the images' scripts, not the checkout's
@@ -3628,6 +3791,7 @@ def cmd_update(args) -> int:
 
 # ------------------------------------------------------------------ backups
 def backup_volumes(cfg: dict) -> List[str]:
+    """The volumes ./hbp backup keeps for this machine's roles (``BACKUP_VOLUMES``), each once."""
     out: List[str] = []
     for role in roles_of(cfg) + (["anchors"] if "anchors" in cfg["roles"] else []):
         out += [v for v in BACKUP_VOLUMES.get(role, ()) if v not in out]     # the Spark's and the gateway's share two
@@ -3684,6 +3848,12 @@ def restore_settings(source: Path, home: Path) -> bool:
 
 
 def cmd_restore(args) -> int:
+    """./hbp restore DIR: a backup's volumes back into this machine's, and first, on a machine
+    with no settings (a new disk), its settings and tokens. It refuses, before stopping anything, when
+    a volume already holds a life (unless --force). Then it stops the containers, makes each volume as
+    compose would (with its labels, so ./hbp up takes it as its own) and fills it from its tar, as
+    root in a container with no network. It ends by saying what to do before ./hbp up: the
+    withdrawals made since the backup, again, and the anchors re-baselined."""
     home = hbp_home()
     source = Path(args.dir).expanduser().resolve()
     if not source.is_dir() or not any(source.glob("*.tar")):
@@ -3724,10 +3894,13 @@ def cmd_restore(args) -> int:
 
 # ------------------------------------------------------------------ check
 class Report:
+    """./hbp check's findings, one row each (ok, FAIL, skip, or a note), printed with a verdict by
+    ``show``."""
     def __init__(self):
         self.rows: List[Tuple[str, str, str]] = []
 
     def add(self, name: str, ok: Optional[bool], detail: str = "") -> None:
+        """A finding: ``ok`` True is ok, False a fault (red), None skipped (not known here)."""
         self.rows.append((name, "ok" if ok else ("skip" if ok is None else "FAIL"), detail))
 
     def note(self, name: str, detail: str) -> None:
@@ -3735,6 +3908,7 @@ class Report:
         self.rows.append((name, "note", detail))
 
     def show(self, where: str = "") -> int:
+        """Prints every row, then the verdict after ``where``; returns 1 when any row is red, else 0."""
         for name, state, detail in self.rows:
             mark = {"ok": "[ ok ]", "skip": "[skip]", "FAIL": "[FAIL]", "note": "[note]"}[state]
             print(f"{mark} {name}: {detail}")
@@ -3745,6 +3919,7 @@ class Report:
 
 
 def inspect(docker: Docker, cfg: dict, home: Path, service: str) -> Optional[dict]:
+    """``docker inspect`` of ``service``'s first container in this deployment, or None when it has none."""
     ids = docker.output([*compose(cfg, home, role_profiles(cfg)), "ps", "-q", service], check=False).split()
     if not ids:
         return None
@@ -3753,10 +3928,13 @@ def inspect(docker: Docker, cfg: dict, home: Path, service: str) -> Optional[dic
 
 
 def mounts_of(info: dict) -> Dict[str, Tuple[str, bool]]:
+    """A container's mounts by where they are inside it: (the volume's name or host path, writable)."""
     return {m.get("Destination"): (m.get("Name") or m.get("Source") or "", bool(m.get("RW"))) for m in info.get("Mounts") or []}
 
 
 def exec_in(cfg: dict, home: Path, docker: Docker, service: str, command: Sequence[str]) -> subprocess.CompletedProcess:
+    """``command`` in ``service``'s running container, without a TTY; returns the result with its
+    output captured, a failure left for the caller to read."""
     return docker.run([*compose(cfg, home, role_profiles(cfg)), "exec", "-T", service, *command], check=False,
                       capture=True)
 
@@ -3766,6 +3944,11 @@ PROBE_INTERNET = ("import socket\ntry:\n    socket.create_connection(('1.1.1.1',
 
 
 def check_spark(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
+    """./hbp check on the Spark. The life's container: running, its account, its network, its
+    mounts, its hardening, its profiles and GPU; while it runs, from inside it: no internet, no record,
+    only its own world token, the image's code read-only, the gate's sandbox. Then its nights' books,
+    the gate container, the record's writer (no network, its account, who may ask it), the door, and
+    the life's page refused from Docker's bridge (not home) and asking for a token through the door."""
     project = cfg["project"]
     life = inspect(docker, cfg, home, "life")
     report.add("life running", bool(life and life["State"]["Running"]),
@@ -4416,6 +4599,8 @@ def offline_rules(cfg: dict, dns: Sequence[str] = (), ntp: bool = False) -> str:
            "# The house stays reachable (the home ranges, this machine), so do Docker's own networks; nothing",
            "# else, from this machine or from its containers."
            + (" Its computer's gateway keeps its own way out (the web network, behind its own wall)." if gateway else ""),
+           # Declared, deleted, declared again: loading the file a second time replaces the rules
+           # (deleting a table that is not there would fail the load).
            f"table inet {OFFLINE_TABLE}", f"delete table inet {OFFLINE_TABLE}",
            f"table inet {OFFLINE_TABLE} {{",
            "    chain output {",
@@ -4445,6 +4630,8 @@ def offline_rules(cfg: dict, dns: Sequence[str] = (), ntp: bool = False) -> str:
 
 
 def offline_unit(nft: str) -> str:
+    """The systemd unit that loads the offline rules (``OFFLINE_RULES``, with the nft at ``nft``)
+    at every boot, before Docker and the network start, and removes them when stopped."""
     return f"""[Unit]
 Description=hbp: this machine cut off the internet (./hbp offline; the house stays reachable)
 Before=docker.service network-pre.target
@@ -4523,6 +4710,9 @@ The rules ({path}):
 
 
 def _offline_as_root(docker: Docker, script: str, name: str, closing: bool) -> int:
+    """Runs ./hbp offline's ``script`` as root (through sudo when ./hbp is not; it may ask for
+    the password), then says whether ``name`` is cut off (``closing``) or open again. Returns its exit
+    status."""
     command = ["sh", "-c", script]
     if os.geteuid() != 0:
         if shutil.which("sudo") is None:
@@ -4541,6 +4731,8 @@ def _offline_as_root(docker: Docker, script: str, name: str, closing: bool) -> i
 
 
 def http_status(url: str, headers: Optional[Dict[str, str]] = None) -> Optional[int]:
+    """The HTTP status ``url`` answers with (an error's code too), asked directly (no proxy);
+    None when it cannot be reached within 10 seconds."""
     import urllib.error
     import urllib.request
 
@@ -4571,6 +4763,12 @@ def life_growing(cfg: dict, home: Path, docker: Docker) -> str:
 
 
 def cmd_check(args) -> int:
+    """./hbp check: whether this machine's part is as it should be, one row each. Its images; on
+    the Spark the life and its boundaries (``check_spark``); its card's plan; the core link; its
+    computer's gateway or web relay; the code writer or its relay; whether the machine still reaches
+    the internet; the robot; every other service running and healthy. On the Spark then
+    system_check.py in the owner's container (in the life's network while it runs), the life's devices
+    as it sees them, and the room the core has to grow. Returns nonzero when anything is red."""
     cfg, home, docker = prepared(args)
     report = Report()
     roles = roles_of(cfg)
@@ -4686,7 +4884,7 @@ def card_memory_gb() -> Optional[float]:
     try:
         out = subprocess.run([smi, "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
                              capture_output=True, text=True, timeout=30).stdout.split()
-        return float(out[0]) * 2 ** 20 / 1e9 if out else None
+        return float(out[0]) * 2 ** 20 / 1e9 if out else None        # MiB, as GB
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
 
@@ -4723,6 +4921,8 @@ SERVICES_BY_PROFILE = {
 
 
 def cmd_build(args) -> int:
+    """./hbp build: this machine's images built again, all or none (``build``), or only those of
+    each --role given; --cpu, --gpu, --base and --torch-index are saved to the settings first."""
     home = hbp_home()
     cfg = load(home)
     if args.cpu:
@@ -4741,6 +4941,7 @@ def cmd_build(args) -> int:
 
 # ------------------------------------------------------------------ the command line
 def parser() -> argparse.ArgumentParser:
+    """./hbp's command line: every command, its options and their help."""
     top = argparse.ArgumentParser(prog="./hbp", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     top.add_argument("--dry-run", action="store_true", help="print the docker commands; run none")
     top.add_argument("-v", "--verbose", action="store_true", help="print each docker command")
@@ -5027,6 +5228,9 @@ the Spark, the world PC, the anchors' machine; not the gateway PC."""))
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """Runs ./hbp with ``argv`` (default: the command line) and returns its exit status. What
+    follows ``compose`` is docker compose's, and what follows ``visit ... --`` the visit client's,
+    both passed on whole. Commands that need Docker stop where it is not installed."""
     argv = list(sys.argv[1:] if argv is None else argv)
     # Everything after `compose` is docker compose's (its options too).
     for i, word in enumerate(argv):

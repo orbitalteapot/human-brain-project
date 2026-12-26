@@ -111,6 +111,12 @@ def build_corpora(root: Path, cfg, args, frames: bool = True):
 
 
 def main() -> None:
+    """The lifecycle: the senses split across machines (--split) or served by feature hosts
+    (borrowed senses), the trainer loaded from --checkpoint (or a new life begun), the core across its
+    core shards where named; then it trains, the corpora mixed by the curriculum's diet for its age,
+    logging, publishing to the dashboard (--viz, whose save, stop and pause are honoured between steps)
+    and saving every --save-every steps, until the lifecycle is complete, --max-steps, or Ctrl-C.
+    However it ends, it saves."""
     parser = argparse.ArgumentParser(description="Train the whole brain over its lifecycle.")
     parser.add_argument("corpora", type=Path, help="folder holding video/ text/ speech/")
     common_arguments(parser, "checkpoints/brain.pt")
