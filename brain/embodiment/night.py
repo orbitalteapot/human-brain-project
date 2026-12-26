@@ -168,7 +168,11 @@ class Night:
     night still running is waited for before the body wakes without it (``late``).
 
     ``ledger`` (a ``NightLedger``): one night a night across restarts (the module's
-    docstring); ``confirm(now)``: whether the record says tonight's night already reported."""
+    docstring); ``confirm(now)``: whether the record says tonight's night already reported.
+
+    ``trained()``: what of the brain tonight trains when not all of it — asked once its
+    phases are made (``phases()`` decides it: ``lifecore.night_plan``) — for the report's
+    line (``NightReport.trained``: ``trained 3 of 8 layers ...`` or ``rested: ...``)."""
 
     def __init__(self, window: Window, phases: Callable[[], Dict[str, Phase]],
                  clock: Callable[[], dt.datetime] = house_clock,
@@ -177,12 +181,14 @@ class Night:
                  after: Optional[Callable[[NightReport], None]] = None,
                  compress_to: float = 0.0, grace: float = GRACE_SECONDS,
                  ledger: Optional[NightLedger] = None,
-                 confirm: Optional[Callable[[dt.datetime], bool]] = None):
+                 confirm: Optional[Callable[[dt.datetime], bool]] = None,
+                 trained: Optional[Callable[[], str]] = None):
         self.window, self.phases, self.clock = window, phases, clock
         self.order, self.margin, self.log, self.after = order, margin, log, after
         self.compress_to = float(compress_to or 0.0)
         self.grace = float(grace)
         self.ledger, self.confirm = ledger, confirm
+        self.trained = trained
         self.bedtime = Bedtime()
         self.state = "awake"                  # awake | bedtime | sleeping | resting | waking
         #: Why it rests tonight instead of sleeping a night (tonight's ran), or None.
@@ -315,7 +321,8 @@ class Night:
                     self.night_clock, self.closes_at = clock, self.window.closes(begun)
                     self._overdue_since = None
                 report = run_night(phases, self.window, order=self.order, margin=self.margin,
-                                   clock=clock, log=self.log, grace=self.grace)
+                                   clock=clock, log=self.log, grace=self.grace,
+                                   trained=self.trained() if self.trained is not None else "")
                 if self.late:                         # it woke without this night
                     report.abandoned = report.abandoned or "the night"
                     report.changed = False

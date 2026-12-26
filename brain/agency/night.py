@@ -40,6 +40,13 @@ its result's ``cut_short``, and the night's report keeps it beside the phase. Wi
 ``abandon=False`` (an accelerated day's night, whose trainer the next day trains at once) a
 phase still running is waited for, and only the phases after it are given up.
 
+**A brain larger than its machine trains less** (``brain/growth/partial.py``, the owner's
+"keep it whole, train less"): when the night's training state does not fit, the night trains
+only the workspace layers that do (the others frozen, their moments kept on disk) or none,
+and its report says so in one line (``NightReport.trained``: ``trained 3 of 8 layers
+(layers 2..4); the rest on the next nights``, or ``rested: ...``). Growth waits on such a
+night. The callers decide it before the trainer is built (``lifecore.night_plan``).
+
 **A part of the brain lost mid-night ends the night the same way.** Where its core trains
 on more than one machine, a phase that loses one (its error says ``abandons_night``) leaves
 the brain half-changed across them: the night is abandoned there and then, nothing of it is
@@ -196,6 +203,10 @@ class NightReport:
     #: Why the night was abandoned when a part of the brain on another machine was lost in
     #: it ("" otherwise): ``abandoned`` names the phase it was lost in.
     lost: str = ""
+    #: What of the brain trained tonight, when not all of it (``partial.NightPlan.line``):
+    #: "trained 3 of 8 layers (layers 2..4); the rest on the next nights", or "rested: ...";
+    #: "" when the whole brain trained.
+    trained: str = ""
 
     @property
     def cut_short(self) -> List[str]:
@@ -205,12 +216,15 @@ class NightReport:
 
     def describe(self) -> str:
         """The night in lines for the log: when it slept, each phase's minutes and summary (and
-        what was cut short), and whether it was abandoned or left behind."""
+        what was cut short), what of the brain trained when not all of it, and whether it was
+        abandoned or left behind."""
         lines = [f"Night {self.window}: slept {self.began} to {self.ended}"]
         for phase in self.phases:
             lines.append(f"  {phase['phase']:11s} {phase.get('minutes', 0):5.1f} min  {phase.get('summary', '')}")
             if phase.get("cut_short") and str(phase["cut_short"]) not in str(phase.get("summary", "")):
                 lines.append(f"  {'':11s} {'':5s}      cut short: {phase['cut_short']}")
+        if self.trained and not self.abandoned:
+            lines.append(f"  {self.trained}")
         if self.lost:
             # Said once: where the phase's own line already says what was lost, not again.
             said = any(self.lost in str(p.get("summary", "")) for p in self.phases)
@@ -285,15 +299,16 @@ def run_night(phases: Dict[str, Phase], window: Window, *,
               margin: float = MARGIN_MINUTES,
               clock: Callable[[], dt.datetime] = house_clock,
               log: Callable[[str], None] = print,
-              grace: float = GRACE_SECONDS, abandon: bool = True) -> NightReport:
+              grace: float = GRACE_SECONDS, abandon: bool = True, trained: str = "") -> NightReport:
     """Run the night's phases inside the window. ``phases`` maps a name to a callable
     taking its time budget in minutes; a name without one is skipped and says why.
 
     No phase starts once the night's time is up (the window's close less ``margin``), and
     one still running when half the margin is left (plus ``grace`` real seconds) is left
-    behind (``abandon``; else waited for): see the module's docstring."""
+    behind (``abandon``; else waited for): see the module's docstring. ``trained``: what of
+    the brain tonight's plan trains when not all of it (``NightReport.trained``)."""
     began = clock()
-    report = NightReport(window=str(window), began=began.strftime("%H:%M"))
+    report = NightReport(window=str(window), began=began.strftime("%H:%M"), trained=trained)
     order = [p for p in EARLY_PHASES if p[0] in phases and p[0] not in dict(order)] + list(order)
     if not window.contains(began):
         report.ended = began.strftime("%H:%M")
@@ -580,6 +595,7 @@ def tune_phase(trainer, journal, corpus, tuner, episodic=None, self_model=None,
     ``brain/growth/owner.py``): tonight's step of it is taken first, and the round
     trains what it added. ``record``: a growth's row for the research record."""
     from ..growth import measure as measure_budget
+    from ..growth.frozen import frozen_of
     from .tuning import describe_round, tune
 
     def run(minutes: float) -> Dict[str, object]:
@@ -590,6 +606,11 @@ def tune_phase(trainer, journal, corpus, tuner, episodic=None, self_model=None,
             room = f"room to grow: not measured ({type(error).__name__}: {error})"
         else:
             room = tuner.room()
+        frozen = frozen_of(trainer)
+        if frozen is not None:
+            # Tonight trains part of the brain: it does not fit, so nothing grows (the
+            # budget counts the whole brain and has no room; ``ops.check`` refuses too).
+            room = f"growth waits: tonight {frozen.plan.trains_words()}"
         stores = [s for s in (episodic, getattr(trainer, "episodic", None)) if s is not None]
         tonight_began = len(getattr(trainer, "growths", []))
         asked = []

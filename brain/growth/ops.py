@@ -190,7 +190,13 @@ def check(trainer, parameters: int, activation: float = 0.0, resident: float = 0
     """The budget measured now, the tighter with ``budget`` (its limits; the training
     state is always the trainer's as it is now, so a budget measured before an earlier
     growth cannot be spent twice); raises ``Refused`` when growth costing this does not fit.
-    ``shape``: ("deepen",) or ("widen", units), where the growth goes across machines."""
+    ``shape``: ("deepen",) or ("widen", units), where the growth goes across machines.
+    A trainer with layers frozen tonight (``frozen.py``) refuses every growth: the brain does
+    not fit its machine, so there is no room to grow into."""
+    frozen = getattr(trainer, "frozen", None)
+    if frozen is not None:
+        raise Refused(f"tonight {frozen.plan.trains_words()}, because the whole brain does not fit "
+                      f"this machine: {what} waits for a night that trains it whole")
     if budget is not None:
         if hasattr(budget, "now"):
             budget = budget.now(trainer)                 # the machines' budget, at this shape

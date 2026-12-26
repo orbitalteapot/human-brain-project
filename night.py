@@ -144,16 +144,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if lock is not None:
         print(explain(lock, choice))
     device = resolve_device(choice)
-    # The core across machines, when the owner named core shards: decided now, for the
-    # whole night (brain/regionparallel/lifecore.py).
-    from brain.regionparallel.lifecore import make_trainer, night_for
+    # How tonight trains, decided now for the whole night: across the core shards the owner
+    # named, the whole brain here, only the workspace layers that fit, or nothing
+    # (brain/regionparallel/lifecore.py, brain/growth/partial.py).
+    from brain.regionparallel.lifecore import make_trainer, night_for, night_plan
 
-    core = night_for(args, cfg, device, life_copy=False, batch=args.batch_size)
-    if core is not None and core.waits:
-        print(f"Not sleeping across machines tonight: {core.why}")
+    core = night_for(args, cfg, device, life_copy=False, batch=args.batch_size, checkpoint=args.checkpoint)
+    plan = night_plan(core, args, cfg, device, life_copy=False, batch=args.batch_size,
+                      checkpoint=args.checkpoint)
+    if not plan.trains:
+        print(f"Not sleeping tonight: {plan.reason}")
+        if core is not None:
+            core.close()
         return 0
     trainer = make_trainer(core, cfg, lambda model: LifespanTrainer(
-        model, cfg, device, total_steps=args.total_steps, curriculum=Curriculum(cfg)))
+        model, cfg, device, total_steps=args.total_steps, curriculum=Curriculum(cfg)),
+        plan=plan, checkpoint=args.checkpoint)
     if args.checkpoint.exists():
         trainer.load(args.checkpoint)
     episodes = args.state.with_suffix(".episodes")
@@ -219,7 +225,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if window.contains(house_clock()):
             ledger.began(house_clock(), window)
             phases = ledger.marking(phases)
-        report = run_night(phases, window)
+        report = run_night(phases, window, trained=plan.line())
         print(report.describe())
         if report.abandoned and not report.lost:
             core = None                  # a phase still runs on it: it ends with this process

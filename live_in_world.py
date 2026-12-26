@@ -826,7 +826,14 @@ class Living:
 
         return Night(Window.parse(self.args.window), self._phases, after=self._woke, order=order,
                      compress_to=float(getattr(self.args, "night_minutes", 0) or 0),  # life
-                     ledger=NightLedger.beside(self.args.checkpoint), confirm=self._record_says_slept)
+                     ledger=NightLedger.beside(self.args.checkpoint), confirm=self._record_says_slept,
+                     trained=self._trained)
+
+    def _trained(self) -> str:
+        """What of the brain tonight trains when not all of it (``partial.NightPlan.line``),
+        for the night's report: decided as its phases were made (``_phases``)."""
+        plan = getattr(self, "plan", None)
+        return plan.line() if plan is not None else ""
 
     def _record_says_slept(self, now) -> bool:
         """Whether the research record has a real night's report from the night ``now`` is
@@ -886,19 +893,23 @@ class Living:
         self.save()
         args, cfg = self.args, self.cfg
         learnable = self._night_begins()                                # research
-        # >>> core across machines: decided at the night's start (brain/regionparallel/lifecore.py)
-        from brain.regionparallel.lifecore import make_trainer, night_for
+        # >>> core across machines, and a brain larger than its machines: how tonight trains is
+        # decided at its start (brain/regionparallel/lifecore.py, brain/growth/partial.py) —
+        # whole, across the core shards, only some workspace layers, or nothing
+        from brain.regionparallel.lifecore import make_trainer, night_for, night_plan, waiting
 
-        self.core = night_for(args, cfg, self.device, life_copy=True, batch=4)
+        self.core = night_for(args, cfg, self.device, life_copy=True, batch=4, checkpoint=args.checkpoint)
+        self.plan = night_plan(self.core, args, cfg, self.device, life_copy=True, batch=4,
+                               checkpoint=args.checkpoint)
         if self.core is not None and self.research is not None:
             self.research.night("core", **self.core.record())
         trainer = None
-        if self.core is not None and self.core.waits:
-            phases = dict(self.core.waiting())          # nothing trains tonight; each says why
+        if not self.plan.trains:
+            phases = dict(waiting(self.plan.reason))    # nothing trains tonight; each says why
         else:
             trainer = make_trainer(self.core, cfg, lambda model: LifespanTrainer(
                 model, cfg, self.device, total_steps=args.total_steps, curriculum=Curriculum(cfg),
-                features=self.features))                                # life
+                features=self.features), plan=self.plan, checkpoint=args.checkpoint)  # life
             if args.checkpoint.exists():
                 trainer.load(args.checkpoint)
             with self.lock:
@@ -967,10 +978,16 @@ class Living:
         if schedule is not None and schedule.growing and schedule.grow_when == "night" and trainer is not None:
             from brain.embodiment.growing import grow_phase, reference_worlds
 
-            phases["grow"] = grow_phase(
-                trainer, schedule, lambda: reference_worlds(cfg, getattr(args, "beings", 4), args.seed,
-                                                            **body_option(args)),
-                schedule.fading(getattr(args, "guidance", 0.8)))
+            if self.plan.whole:
+                phases["grow"] = grow_phase(
+                    trainer, schedule, lambda: reference_worlds(cfg, getattr(args, "beings", 4), args.seed,
+                                                                **body_option(args)),
+                    schedule.fading(getattr(args, "guidance", 0.8)))
+            else:
+                # Its accelerated days train the whole brain, as run_life.py lives them: on a
+                # night that trains only some workspace layers they wait, and say so.
+                phases.update(waiting(f"tonight {self.plan.trains_words()}, and the accelerated days "
+                                      f"train the whole brain", ["grow"]))
         # <<< life
         if self.research is not None:                                   # research
             phases = {name: self._recorded_phase(name, run) for name, run in phases.items()}
@@ -1051,12 +1068,15 @@ class Living:
         self._night_reported = True
         research.tools_changed(self._tools_before,
                                tool_inventory(getattr(self.args, "workspace", Path("workspace"))))
+        plan = getattr(self, "plan", None)                              # a brain larger than its machines
         research.night("report", summary=report.describe(), kept=bool(report.changed),
                        saved=saved, window=report.window, began=report.began, ended=report.ended,
                        phases=[{k: p.get(k) for k in ("phase", "minutes", "summary", "kept", "cut_short")
                                 if k != "cut_short" or p.get(k)} for p in report.phases],
                        cut_short=report.cut_short, abandoned=report.abandoned or None,
                        lost=getattr(report, "lost", "") or None,                # core across machines
+                       trained=getattr(report, "trained", "") or None,
+                       plan=plan.as_dict() if plan is not None and not plan.whole else None,
                        provenance=provenance(checkpoint=self.args.checkpoint))
 
     def _night_moved(self, before: str, now: str) -> None:

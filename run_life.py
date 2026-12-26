@@ -102,15 +102,19 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
     args.checkpoint.parent.mkdir(parents=True, exist_ok=True)
     # >>> core across machines: its days and nights train on this Spark and the core shards
     # named (brain/regionparallel/lifecore.py), decided now; a brain that fits neither the
-    # shards that came nor this Spark alone waits for them, and says so.
+    # shards that came nor this Spark alone waits for them, and says so. (Its accelerated days
+    # train the whole brain with one trainer from start to end: a night that would train only
+    # some workspace layers, the life's own, is no way to live them, so they wait too.)
     from brain.regionparallel.lifecore import make_trainer, night_for
 
     rows = max(int(getattr(args, "beings", 4) or 4), 4)
     core = night_for(args, cfg, device, life_copy=False, batch=rows, log=log)
-    while core is not None and core.waits:
+    while core is not None and (core.waits or core.partial):
         if research is not None:
             research.night("core", accelerated=True, **core.record())
-        log(f"[grow] waits: {core.why}; asking again in 5 minutes")
+        log(f"[grow] waits: {core.why}"
+            + ("; the accelerated days train the whole brain" if core.partial else "")
+            + "; asking again in 5 minutes")
         time.sleep(300)
         core = night_for(args, cfg, device, life_copy=False, batch=rows, log=log)
     if core is not None and research is not None:

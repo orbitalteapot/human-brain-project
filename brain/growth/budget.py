@@ -293,6 +293,8 @@ class Budget:
     measured_at: float = field(default_factory=time.time)
     notes: List[str] = field(default_factory=list)
     hidden: int = 0                     # the workspace feed-forward's units, as measured (0: unknown)
+    layers: int = 0                     # the workspace's layers, as measured (0: unknown)
+    weight_bytes: float = 2.0           # one weight in the weights' dtype (bf16: 2; fp32: 4)
 
     # ---------------------------------------------------------------- figures
     @property
@@ -469,7 +471,7 @@ def _build(cfg, memory: Dict[str, object], *, trainable: int, optimizer: str, sh
         unit_activation=unit_activation(cfg, windows, shape["layers"]),
         episode_bytes=float(stores or 1) * episode_bytes(cfg),
         free=None if memory.get("free") is None else float(memory["free"]),
-        notes=notes, hidden=int(hidden or 0))
+        notes=notes, hidden=int(hidden or 0), layers=int(shape["layers"]), weight_bytes=weights)
     return budget.with_cap(cap_gb)
 
 
@@ -496,6 +498,13 @@ def measure(trainer, *, batch: Optional[int] = None, stores: int = NIGHT_STORES,
     if getattr(trainer, "core_pipeline", None) is not None:
         notes.append("part of the workspace trains on another machine: this budget is this "
                      "device's alone (./hbp status lists the others)")
+    frozen = getattr(trainer, "frozen", None)
+    if frozen is not None:
+        # Tonight trains only some workspace layers (``brain/growth/frozen.py``). The budget
+        # is the whole brain's all the same: the room it leaves is what growth would need,
+        # and a brain that does not fit has none.
+        trainable += int(frozen.parameters)
+        notes.append(f"tonight {frozen.plan.trains_words()}: the budget counts the whole brain")
     return _build(cfg, memory, trainable=trainable, optimizer=optimizer,
                   shape=workspace_shape(trainer.model), windows=windows, stores=stores,
                   life_copy=life_copy, extra=extra, cap_gb=cap_gb, notes=notes)

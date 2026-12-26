@@ -650,8 +650,13 @@ network. At night its training is spread over the Spark and its shards, every ph
 through the pipeline ([night.md](night.md#across-machines)). Each night decides at its
 start and never starts one it cannot finish: the core door opens, the shards that come
 are admitted (they wait at it all day), and the budget is measured from them — across them
-if the brain fits; on the Spark alone if no shard came and it fits there; otherwise the
-night waits, and each training phase and the research record's `core` row say why. Across
+if the brain fits; on the Spark alone if no shard came and it fits there; if even the shards
+that came cannot hold it, the workspace layers the Spark can train beside the rest of the brain,
+the others frozen and their turn on the next nights (`brain/growth/partial.py`: the owner's
+"keep it whole, train less", [night.md](night.md#a-brain-larger-than-its-machines-it-trains-less));
+otherwise the night waits, and each training phase and the research record's `core` row say
+why. (Training part of the workspace across the shards, rather than on the Spark alone, is not
+built: the shards that came are let go.) Across
 machines the night's brain is built with only the Spark's stage (`cut_workspace`), each
 shard builds its own (`attach`), and the checkpoint, mapped rather than read, gives each
 stage its part by name (`load_stages`): nothing of a shard's stage is ever on the Spark,
@@ -767,7 +772,9 @@ practice night — answering through the pipeline, then learning — that forgot
 both machines exactly; a shard
 killed in the middle of the next night abandons it (nothing saved, the report naming the
 shard), and the night after trains on the Spark alone (the brain fits there) or waits and
-says so (the owner's limit says it does not). Writing it found one real fault: the
+says so (the owner's limit says not one workspace layer fits); where the owner's limit leaves
+the Spark room for some of the layers, the night trains those instead of waiting
+(`tests/test_night_partial.py`: three of four, the fourth and its Adam moments untouched). Writing it found one real fault: the
 Spark's own workspace layers run inside the pipeline's autograd node, so a pass that asks
 only for some gradients (`torch.autograd.grad`, the moments steps) got none for them, and
 the Spark's share of a growth was never trained; `moments_step` now reads them where the
