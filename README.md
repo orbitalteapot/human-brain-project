@@ -277,8 +277,8 @@ when the mirror is covered or the mark cannot be seen?
 The test's scorer passes a scripted oracle in the realistic world; a newborn brain does not
 pass it.</i></sub>
 
-**Watching it live.** `/mind` shows the regions lit by their measured activity, the self's
-affect and confidence, what the policy weighed and chose, its goal, the conversation,
+**Watching it live.** `/mind` shows the regions lit by how much each changed this moment
+against its usual change (steady is low, a sudden change high), the self's affect and confidence, what the policy weighed and chose, its goal, the conversation,
 its memories marked *told* or *seen*, its body, and the tools it wrote waiting for you.
 Every value on it is a measurement; a region that does not run is drawn hollow, not as zero.
 
