@@ -948,7 +948,10 @@ def draw_mind(data: Dict[str, Any], theme: str) -> Svg:
                     m.status_line("insula"),
                     ("↺ the felt state → its tokens, the relay and the nuclei, next moment", "next")]),
         dict(name="hypothalamus", x=928, w=150, title="Drives · hypothalamus", kind=m.kind("hypothalamus"),
-             lines=[("curiosity, boredom, sleep pressure", "ink2"), m.status_line("hypothalamus"),
+             lines=[("curiosity, boredom, sleep pressure; with the felt needs, a pull on choosing and "
+                     "acting", "ink2"),
+                    *m.flow("hypothalamus", skip=("hippocampus", "brainstem"), loop=False),
+                    m.status_line("hypothalamus"),
                     ("↺ the change → next moment's drives", "next")]),
         dict(name="association", x=1092, w=144, title="Association", kind=m.kind("association"),
              lines=[("which word is about which object", "ink2"),
@@ -1145,7 +1148,8 @@ def draw_mind(data: Dict[str, Any], theme: str) -> Svg:
     # loops for what is carried, on the boxes that carry it
     loop(pred, [pair("cerebellum", "cerebellum")], dx=200)
     loop(selfb, [pair("insula", "insula"), pair("insula", "thalamus")], dx=300)
-    loop(drives, [pair("hypothalamus", "brainstem")], dx=110)
+    loop(drives, [pair("hypothalamus", "brainstem")]
+         + ([pair("hypothalamus", "hypothalamus")] if m.has("hypothalamus", "hypothalamus") else []), dx=110)
 
     # 9. the self's regions, its cortex and the neuromodulators (docs/brain-anatomy.md): each
     # with what comes in and where it goes, every traced connection named on its box

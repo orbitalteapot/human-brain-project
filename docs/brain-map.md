@@ -62,7 +62,7 @@ records three things:
   - on the preset's own brain at full size on the meta device, so every shape is one the
     preset computes.
 
-  Both runs must record the same connections, and they do: 169 of them, between 129 pairs
+  Both runs must record the same connections, and they do: 179 of them, between 134 pairs
   of nodes. They also build the workspace's sequence in the same order.
 - **The JSON.** [`img/brain-map.json`](img/brain-map.json) holds all of it. The pictures,
   the four below and the human brain above, are drawn from that file by
@@ -219,9 +219,9 @@ attention layer, so the workspace has 12 of one kind and 4 of the other.
 
 | | spark-donor | spark-max |
 |---|---|---|
-| In the brain, on the Spark | 4.08B | 8.06B |
-| of which inherited from the donor | 3.03B (74%) | 6.44B (80%) |
-| of which grown | 1.05B | 1.62B |
+| In the brain, on the Spark | 5.06B | 8.16B |
+| of which inherited from the donor | 3.94B (78%) | 6.44B (79%) |
+| of which grown | 1.12B | 1.72B |
 | Frozen on a GPU PC: vision, hearing, speaker | 0.82B | 1.04B |
 | Teacher, a GPU PC (training only) | 9B | 27B |
 
