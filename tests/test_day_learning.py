@@ -601,3 +601,50 @@ def test_a_protocol_says_whether_it_freezes_day_learning():
     assert P.parse(text.format(extra="day_learning = true")).day_learning is True
     with pytest.raises(P.ProtocolError, match="day_learning must be true or false"):
         P.parse(text.format(extra='day_learning = "no"'))
+
+
+# ------------------------------------------------------------------ continuity of self
+def _snapshot(at: float, choice: float, state: float):
+    from brain.eval import continuity_of_self as battery
+
+    return battery.Snapshot(at=at, shape={}, recall={"probed": 0, "found": [], "keys": [], "missing": []},
+                            people={}, name={}, description={},
+                            moments={"choices": [[choice, 1.0 - choice]], "states": [[state, 0.0]]}, story=[])
+
+
+def test_the_battery_measures_the_day_between_two_nights(tmp_path):
+    import json
+
+    from brain.eval import continuity_of_self as battery
+
+    log = battery.NightLog.beside(tmp_path / "life.pt")
+    assert log.morning_path.name == "life.pt.continuity.morning.json"
+    rows = []
+    watch = battery.NightWatch(log, record=rows.append, say=lambda line: None)
+    watch.before = _snapshot(at=50_000.0, choice=0.7, state=0.3)
+    assert watch.day() is None                                    # no morning kept yet
+    log.morning_path.write_text(json.dumps(_snapshot(at=10_000.0, choice=0.5, state=0.1).to_json()))
+    row = watch.day()
+    assert row["kind"] == "day" and row["ordinary"] and rows == [row]
+    assert row["drift"]["changes"]["choices"] == pytest.approx(0.2)
+    assert row["drift"]["changes"]["self_model"] == pytest.approx(0.1)
+    watch.before = _snapshot(at=10_000.0 + 40 * 3600.0, choice=0.5, state=0.1)
+    assert not watch.day()["ordinary"]                            # a night skipped: two days' change
+
+
+def test_a_check_across_nights_allows_what_an_ordinary_day_changes(tmp_path):
+    from brain.eval import continuity_of_self as battery
+
+    log = battery.NightLog.beside(tmp_path / "life.pt")
+    for value in (0.01, 0.03, 0.02):
+        log.add({"kind": "night", "ordinary": True, "drift": {"changes": {"choices": value}}})
+    for value in (0.004, 0.006):
+        log.add({"kind": "day", "ordinary": True, "drift": {"changes": {"choices": value}}})
+    log.add({"kind": "day", "ordinary": False, "drift": {"changes": {"choices": 5.0}}})
+    nights = log.thresholds()
+    assert nights["choices"] == pytest.approx(battery.MARGIN * 0.03)      # a night's own: as before
+    spanning = log.thresholds(days=2)
+    assert spanning["choices"] == pytest.approx(battery.MARGIN * 0.03 + 2 * battery.MARGIN * 0.006)
+    assert spanning["recall"] == nights["recall"] == battery.FLOOR        # no day changed it
+    assert log.most_a_day()["choices"] == pytest.approx(0.006)
+    assert any("an ordinary day: at most 0.006" in line for line in log.summary())
