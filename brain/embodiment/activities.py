@@ -666,9 +666,9 @@ def attend(being, moment, cfg, frame: Optional[torch.Tensor]) -> Optional[torch.
 
 def _tokens(moment, media: Sequence[Media], room: int) -> None:
     """Add a scene token to ``moment`` for each activity under way: kind ``film``, ``book``,
-    ``music`` or ``computer``, the title as its name, near, lit while playing, ``own`` set when it
-    is shared with someone, and how far through it is as the elevation. With the moment full
-    (``room`` tokens), it takes the place of the last thing token, the farthest thing seen."""
+    ``music`` or ``computer``, the title as its name, near, lit while playing, and how far
+    through it is as the elevation. With the moment full (``room`` tokens), it takes the place
+    of the last thing token, the farthest thing seen."""
     from .senses import FEATURES, GEOMETRY, STATE_FLAGS, Token
 
     for m in media:
@@ -676,7 +676,10 @@ def _tokens(moment, media: Sequence[Media], room: int) -> None:
             continue
         features = [0.0] * len(FEATURES)
         features[GEOMETRY.index("nearness")] = 1.0
-        features[GEOMETRY.index("own")] = 1.0 if m.shared_with else 0.0
+        # Who it is doing this with is not written here. ``own`` means its own voice, or what
+        # its own action did, on every other token, and a thing is never its own: company in
+        # that slot read to the scene cortex as "my own voice". Company reaches it as the
+        # people themselves (their tokens and voices) and as the reward for doing it together.
         features[len(GEOMETRY) + STATE_FLAGS.index("lit")] = 1.0 if m.playing else 0.0
         if m.duration:
             features[GEOMETRY.index("elevation")] = float(m.position) / float(m.duration)

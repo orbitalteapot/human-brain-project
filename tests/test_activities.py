@@ -626,3 +626,25 @@ def test_the_pages_it_read_are_still_known_after_a_restart(tmp_path):
     shutil.rmtree(tmp_path / "activities" / "books")                    # a save from before
     older = ActivityMind().load(tmp_path / "activities")
     assert older.books.books == {} and older.books.order == []
+
+
+def test_an_activity_token_says_nothing_of_company_in_a_slot_that_means_its_own():
+    """``own`` on a scene token means its own voice or what its own action did; a thing is
+    never its own. An activity is a thing token, so watching with someone must not set it
+    (it once did: company read as "my own voice" to the scene cortex). The token keeps the
+    width the brain was built with."""
+    from types import SimpleNamespace
+
+    from brain.embodiment.activities import _tokens
+    from brain.embodiment.senses import FEATURES, GEOMETRY
+
+    def token(shared_with):
+        moment = SimpleNamespace(tokens=[])
+        _tokens(moment, [Media(source="screen", title="The River Film", item="film-1", position=3.0,
+                               duration=9.0, shared_with=shared_with)], room=16)
+        return moment.tokens[0]
+
+    alone, together = token([]), token(["Ada"])
+    assert len(alone.features) == len(together.features) == len(FEATURES)
+    assert alone.features[GEOMETRY.index("own")] == together.features[GEOMETRY.index("own")] == 0.0
+    assert alone.features == together.features and alone.kind == together.kind == "film"
