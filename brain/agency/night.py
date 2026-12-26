@@ -154,21 +154,45 @@ class Window:
         return start <= t < end if start < end else (t >= start or t < end)
 
     def closes(self, now: dt.datetime) -> dt.datetime:
-        """When the window that ``now`` is in (or the next one) closes: on the wall clock
-        of ``now``'s zone (an aware ``now`` gives an aware time in the same zone)."""
-        start, end = self._times()
-        close = dt.datetime.combine(now.date(), end, tzinfo=now.tzinfo)
-        if close <= now:
-            close += dt.timedelta(days=1)
-        return close
+        """When the window that ``now`` is in (or the next one) closes: its end on the house's
+        wall clock, on the morning's own date (``next_at``)."""
+        _, end = self._times()
+        return self.next_at(now, end)
 
     def opens(self, now: dt.datetime) -> dt.datetime:
-        """When the window next opens after ``now``, in ``now``'s zone."""
+        """When the window next opens after ``now``: its start on the house's wall clock, on
+        that night's own date (``next_at``)."""
         start, _ = self._times()
-        opening = dt.datetime.combine(now.date(), start, tzinfo=now.tzinfo)
-        if opening <= now:
-            opening += dt.timedelta(days=1)
-        return opening
+        return self.next_at(now, start)
+
+    @staticmethod
+    def next_at(now: dt.datetime, at: dt.time) -> dt.datetime:
+        """The first time after ``now`` that the house's wall clock says ``at``.
+
+        Naive ``now`` (a wall clock already): naive. Aware, in a zone with its rules (the
+        zone database's, as the house's clock gives it): in that zone, which gives the offset
+        that date has. Aware with an offset only (``datetime.timezone``: the house's clock
+        on a machine without a zone database, ``world.locale.Locale.at``, or a clock that
+        carries the offset alone): read on the house's clock, and the offset is the house's
+        own on that date (``world/locale.json``: its zone database, or the file's rule) —
+        never the offset ``now`` had. The evening before the clocks change has the other
+        offset: kept, the March night's window would close at 06:00 and the October one's at
+        04:00."""
+        if now.tzinfo is None or not isinstance(now.tzinfo, dt.timezone):
+            when = dt.datetime.combine(now.date(), at, tzinfo=now.tzinfo)
+            return when if when > now else when + dt.timedelta(days=1)
+        from world.locale import load_locale
+
+        house = load_locale()
+        wall = house.at(now)
+        day = wall.date()
+        if dt.datetime.combine(day, at) <= wall.replace(tzinfo=None):
+            day += dt.timedelta(days=1)
+        zone = house.zone()
+        if zone is None:
+            hours = at.hour + at.minute / 60.0 + at.second / 3600.0
+            zone = dt.timezone(dt.timedelta(hours=house.utc_offset(day, hours)))
+        return dt.datetime.combine(day, at, tzinfo=zone)
 
     def opened_on(self, now: dt.datetime) -> Optional[str]:
         """The date on ``now``'s wall clock the window ``now`` is in opened (``2027-01-06``
