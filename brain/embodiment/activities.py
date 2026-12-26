@@ -45,6 +45,7 @@ is said or written; a brain that passes its own surprise uses that instead.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import random
 import re
@@ -351,7 +352,8 @@ class FilmDiary:
 
 
 class ReadingDiary:
-    """Pages read, a page a scene, as ``FilmMemory`` per book (the same QA path)."""
+    """Pages read, a page a scene, as ``FilmMemory`` per book (the same QA path). Kept on
+    disk beside the films (``save``, ``load``), so what it read is not lost on a restart."""
 
     def __init__(self):
         self.books: Dict[str, object] = {}
@@ -394,6 +396,47 @@ class ReadingDiary:
         self.episodes.append(episode)
         for callback in list(_SUBSCRIBERS):
             callback(episode)
+
+    # ------------------------------------------------------------- persisting --
+    def save(self, folder: Union[str, Path]) -> None:
+        """Write every book's memory and the index under ``folder``: a file a book, as the
+        films are kept, and ``books.json`` (the order, the titles, and which file holds which
+        book). A file is named by a hash of the book's id, because a page read on its computer
+        is known by its address, which is no file name. The index is replaced whole."""
+        folder = Path(folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        files: Dict[str, str] = {}
+        for item, memory in self.books.items():
+            files[item] = _book_file(item)
+            memory.save(folder / files[item])
+        index = folder / "books.json"
+        temporary = index.with_name(index.name + ".tmp")
+        temporary.write_text(json.dumps({"order": self.order, "titles": self.titles, "files": files}))
+        temporary.replace(index)
+
+    def load(self, folder: Union[str, Path]) -> "ReadingDiary":
+        """Read back what ``save`` wrote under ``folder``; nothing there (a save from before
+        books were kept) leaves it as it is. Books whose file is gone are left out. Returns
+        itself."""
+        from brain.film.memory import FilmMemory
+
+        folder = Path(folder)
+        index = folder / "books.json"
+        if index.exists():
+            data = json.loads(index.read_text())
+            files = dict(data.get("files") or {})
+            self.titles.update(dict(data.get("titles") or {}))
+            for item in data.get("order") or []:
+                path = folder / str(files.get(item) or _book_file(item))
+                if path.exists():
+                    self.books[item] = FilmMemory.load(path)
+            self.order = [i for i in data.get("order") or [] if i in self.books]
+        return self
+
+
+def _book_file(item: str) -> str:
+    """The file a book's memory is kept in: a hash of its id, safe on any file system."""
+    return hashlib.sha256(str(item).encode("utf-8")).hexdigest()[:24] + ".book.pt"
 
 
 # ----------------------------------------------------------------- choosing --
@@ -571,15 +614,19 @@ class ActivityMind:
         self.books.observe(obs)
 
     def save(self, folder: Union[str, Path]) -> None:
-        """Write the films it watched and the chooser's state under ``folder``."""
+        """Write the films it watched, the books (and pages) it read and the chooser's state
+        under ``folder``."""
         folder = Path(folder)
         self.films.save(folder / "films")
+        self.books.save(folder / "books")
         (folder / "chooser.json").write_text(json.dumps(self.chooser.state()))
 
     def load(self, folder: Union[str, Path]) -> "ActivityMind":
-        """Read back what ``save`` wrote under ``folder``. Returns itself."""
+        """Read back what ``save`` wrote under ``folder`` (a save from before books were kept
+        loads its films and chooser). Returns itself."""
         folder = Path(folder)
         self.films.load(folder / "films")
+        self.books.load(folder / "books")
         if (folder / "chooser.json").exists():
             self.chooser.load_state(json.loads((folder / "chooser.json").read_text()))
         return self
