@@ -747,3 +747,204 @@ def test_join_codes_reach_their_hosts_as_files_never_in_an_environment_or_on_a_c
     _run(tmp_path, monkeypatch, "compose", "config")
     out = capsys.readouterr().out
     assert code not in out and "hbpgw1.AAAA" not in out and "redacted" in out
+
+
+# ------------------------------------------------------------------ a move timing out while the life starts
+class _Volumes:
+    """Docker for brain/console/volumes.py, standing in: each volume a folder under ``root``, a container
+    of the image the same command run here with its mounts' paths in place of theirs (the move's own
+    command line in this process, a shell's here), compose's commands and ./hbp up recorded."""
+
+    def __init__(self, root: Path):
+        import subprocess
+
+        self.root = Path(root)
+        self.ran = []
+        self.shell = subprocess.run              # the real one, before the test stands in for docker
+
+    def folder(self, name: str) -> Path:
+        return self.root / "volumes" / name
+
+    def run(self, command, **kw):
+        import subprocess
+
+        self.ran.append(list(command))
+        if command[:3] == ["docker", "volume", "inspect"]:
+            return subprocess.CompletedProcess(command, 0 if self.folder(command[3]).exists() else 1, "", "")
+        if command[:3] == ["docker", "volume", "create"]:
+            self.folder(command[-1]).mkdir(parents=True, exist_ok=True)
+        elif command[:3] == ["docker", "volume", "rm"]:
+            import shutil
+
+            shutil.rmtree(self.folder(command[-1]), ignore_errors=True)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    def in_image(self, H, cfg, mounts, words, entry="python"):
+        import contextlib
+        import io
+        import re
+        import subprocess
+
+        places = {}
+        for mount in mounts:
+            source, target = mount.split(":")[:2]
+            places[target] = str(source if source.startswith("/") else self.folder(source))
+
+        def here(text: str) -> str:
+            return re.sub(r"(?<![\w/])(/v|/from|/to|/in|/out)(?=/|\s|$)", lambda m: places.get(m.group(1), m.group(1)),
+                          text)
+
+        words = [here(w) for w in words]
+        if entry == "sh":
+            return self.shell(["sh", *words], capture_output=True, text=True)
+        from brain.console import move as MV
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = MV.main(words[2:])
+        return subprocess.CompletedProcess(words, code, out.getvalue(), "")
+
+
+class _H:
+    """./hbp on the destination, standing in."""
+
+    REPO = Path("/nonexistent")
+
+    @staticmethod
+    def load(where):
+        return {"project": "hbp", "roles": ["spark"], "spark": {}}
+
+    @staticmethod
+    def roles_of(cfg):
+        return list(cfg["roles"])
+
+    @staticmethod
+    def role_profiles(cfg):
+        return ["spark"]
+
+    @staticmethod
+    def compose(cfg, where, profiles):
+        return ["docker", "compose"]
+
+    @staticmethod
+    def images_for(cfg):
+        return ["hbp:pascal"]
+
+
+def _landing(tmp_path, monkeypatch):
+    """The destination's side of a move over the stand-in, and the stand-in."""
+    from brain.console import volumes
+
+    docker = _Volumes(tmp_path / "laptop")
+    monkeypatch.setattr(volumes.subprocess, "run", docker.run)
+    monkeypatch.setattr(volumes, "_in_image", docker.in_image)
+    return volumes.DockerLanding(_H, tmp_path / "laptop" / "settings"), docker
+
+
+def _send(landing, volumes_dir: Path, names, ident: str):
+    """What a move sends, as the destination receives it: each volume packed, its tar in the incoming
+    folder; its manifests landed (``land``)."""
+    from brain.console import move as MV
+
+    landing.incoming.mkdir(parents=True, exist_ok=True)
+    manifests = {v: MV.pack_volume(volumes_dir / v, landing.incoming / f"{v}.tar", v) for v in names}
+    assert landing.step("land", {"manifests": manifests, "id": ident})["ok"]
+    return manifests
+
+
+def test_a_move_waits_for_the_life_as_long_as_its_health_check_does(monkeypatch):
+    """A move waited 900 s for the life to write its first row there; the life's own health check gives
+    it 15 minutes to start and three checks a minute apart (deploy/compose.yaml), and a newborn brain at
+    its real size, loaded on a PC's CPU, can take them: the move called the life that was starting a
+    failure, stopped it there and started it again here. It waits as long as the health check allows."""
+    yaml = pytest.importorskip("yaml")
+    from brain.console import move as MV
+
+    def seconds(text):
+        return int(text[:-1]) * {"s": 1, "m": 60, "h": 3600}[text[-1]]
+
+    services = yaml.safe_load((hbp.DEPLOY / "compose.yaml").read_text())["services"]
+    for role, service in (("brain", "life"), ("world", "world")):
+        check = services[service]["healthcheck"]
+        allows = seconds(check["start_period"]) + seconds(check["interval"]) * int(check.get("retries", 3))
+        assert MV.START_WAIT[role] >= allows, (role, MV.START_WAIT[role], allows)
+    clock = [0.0]
+    monkeypatch.setattr(MV.time, "monotonic", lambda: clock[0])
+
+    class Slow(MV.Destination):
+        def ask(self, step, data, body=b""):
+            if step == "running":
+                return {"ok": clock[0] > 1000.0, "why": "no new row yet"}
+            return {"ok": True, "tar": None}
+
+    class Here(MV.Source):
+        def quiet(self, role): return ""
+        def stop(self, role): pass
+        def start(self, role): pass
+        def head(self): return {}
+        def record(self, step, data): return ""
+        def pack(self, volume, folder): return {"tar": None, "size": 0}
+
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as folder:
+        for volume in MV.VOLUMES["brain"]:
+            (Path(folder) / f"{volume}.tar").write_bytes(b"")
+        move = MV.run(MV.Move("m", "brain", "laptop"), Here(), Slow(), Path(folder), say=lambda text: None,
+                      sleep=lambda s: clock.__setitem__(0, clock[0] + s))
+    assert move.state == "done", move.steps[-1]
+
+
+def test_a_retried_move_takes_the_place_of_its_own_copy_and_a_diverged_copy_is_never_started(tmp_path,
+                                                                                            monkeypatch):
+    """When a move fails after its copy is put in place there (the life did not show it ran in time), the
+    destination stopped it and the life started again here; the copy stayed in the part's own volumes
+    there, so the same move asked again was refused ("it holds a brain already"), and nothing kept a later
+    ./hbp up there from starting that copy: a second life. Now that copy is kept, marked with the move's id,
+    and held: ./hbp up there never starts it. The same move asked again (its id, ``volumes.move_id``)
+    recognises it as its own and puts the life as it is now in its place, if the copy never lived on; a
+    copy that did is never started and never overwritten."""
+    pytest.importorskip("torch")
+    import test_moves
+    from brain.console import move as MV
+    from brain.console import volumes
+    from brain.research.record import ResearchRecord
+
+    source = tmp_path / "xeon" / "volumes"
+    test_moves._life(source)
+    landing, docker = _landing(tmp_path, monkeypatch)
+    names = list(MV.VOLUMES["brain"])
+    real = {v: docker.folder(f"hbp_{v}") for v in names}
+
+    # The first try: checked, landed, put in place; then the life did not show it ran in time.
+    assert landing.step("check", {"role": "brain", "volumes": names, "id": "m1"})["ok"]
+    _send(landing, source, names, "m1")
+    assert landing.step("swap", {"volumes": names, "id": "m1"})["ok"]
+    assert all((real[v] / MV.MARK).exists() for v in names)
+    assert landing.step("discard", {"volumes": names, "id": "m1"})["ok"]
+    assert volumes.held(landing.home)["brain"]["id"] == "m1"
+    assert "life=0" in " ".join(volumes.scale_away(landing.home))       # ./hbp up there never starts it
+    assert not landing.step("start", {"role": "brain", "id": "other"})["ok"]
+
+    # Here it lived on; the same move asked again goes by its id and takes the copy's place.
+    volumes.set_pending(tmp_path / "xeon", "brain", {"id": "m1", "machine": "laptop"})
+    assert volumes.move_id(tmp_path / "xeon", "brain", "laptop") == "m1"
+    assert volumes.move_id(tmp_path / "xeon", "brain", "other-machine") != "m1"
+    with ResearchRecord(source / "record") as record:
+        record.event("note", {"text": "lived on here"}, who="entity")
+    assert not landing.step("check", {"role": "brain", "volumes": names, "id": "m2"})["ok"]   # another move
+    assert landing.step("check", {"role": "brain", "volumes": names, "id": "m1"})["ok"]
+    _send(landing, source, names, "m1")
+    assert landing.step("swap", {"volumes": names, "id": "m1"})["ok"]
+    assert "lived on here" in "".join(p.read_text() for p in (real["record"] / "days").glob("*.jsonl"))
+    calls = len(docker.ran)
+    assert landing.step("start", {"role": "brain", "id": "m1"})["ok"]
+    assert "brain" not in volumes.held(landing.home) and len(docker.ran) > calls
+
+    # A copy that lived on there after a failed start: never overwritten, never started.
+    assert landing.step("discard", {"volumes": names, "id": "m1"})["ok"]
+    (real["record"] / "days" / "lived-there.jsonl").write_text("{}\n")
+    _send(landing, source, names, "m1")
+    said = landing.step("swap", {"volumes": names, "id": "m1"})
+    assert not said["ok"] and "lived on" in said["why"]
+    assert (real["record"] / "days" / "lived-there.jsonl").exists() and volumes.held(landing.home)["brain"]

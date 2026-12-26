@@ -130,6 +130,34 @@ class DockerSource(MV.Source):
 
 #: Where the destination keeps its plan as it was before a move's start (``DockerLanding.start``).
 PLAN_BEFORE = "plan-before.json"
+#: The copies a move landed here that do not live here (``held``): the part's containers never start.
+HELD = "held.json"
+
+
+def held(home: Path) -> Dict[str, Dict[str, object]]:
+    """The parts whose copy a move landed here but which do not live here (``move/held.json``: each one's
+    move id and why): a move that failed after it put its copy in place. ``./hbp up`` here starts none of
+    their containers (``scale_away``), so such a copy is never started; the same move asked again takes its
+    place where it never lived on."""
+    try:
+        value = json.loads((Path(home) / "move" / HELD).read_text())
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _set_held(home: Path, role: str, entry: Optional[Dict[str, object]]) -> None:
+    """``role``'s entry in ``held`` set (or, with None, taken out)."""
+    from .agent import _private
+
+    known = held(home)
+    if entry is None:
+        if role not in known:
+            return
+        known.pop(role)
+    else:
+        known[role] = entry
+    _private(Path(home) / "move" / HELD, json.dumps(known, indent=1).encode())
 
 
 class DockerLanding:
@@ -153,6 +181,20 @@ class DockerLanding:
             return True
         done = _in_image(self.H, cfg, [f"{name}:/v:ro"], ["-c", "ls -A /v | head -1"], entry="sh")
         return not done.stdout.strip()
+
+    def _mark(self, cfg: dict, name: str) -> Dict[str, object]:
+        """The note a move left in volume ``name`` (``move.MARK``), {} without one."""
+        done = _in_image(self.H, cfg, [f"{name}:/v:ro"], ["-c", f"cat /v/{MV.MARK} 2>/dev/null || true"], entry="sh")
+        try:
+            note = json.loads(done.stdout or "{}")
+        except ValueError:
+            return {}
+        return note if isinstance(note, dict) else {}
+
+    def _ours(self, cfg: dict, volume: str, ident: object) -> bool:
+        """Whether volume ``volume`` here holds the copy move ``ident`` landed (its note says so)."""
+        note = self._mark(cfg, self._volume(cfg, volume))
+        return bool(ident) and note.get("id") == ident and note.get("state") == "landed"
 
     def step(self, step: str, data: Dict[str, object], body: bytes = b"") -> Dict[str, object]:
         """One step (``move.py``'s), by name; any other is refused, and so is a step that names a volume
@@ -182,9 +224,10 @@ class DockerLanding:
             return {"ok": False, "why": f"this machine is not set up for the {role} (./hbp setup {need} --no-build "
                                         f"here first, then ./hbp build: not ./hbp up, nor setup without --no-build, "
                                         f"which fill the volumes the move must find empty)"}
-        held = [v for v in data.get("volumes") or [] if not self._empty(cfg, self._volume(cfg, str(v)))]
-        if held:
-            return {"ok": False, "why": f"it holds a {role} already ({', '.join(held)}): never overwritten"}
+        taken = [v for v in data.get("volumes") or [] if not self._empty(cfg, self._volume(cfg, str(v)))
+                 and not self._ours(cfg, str(v), data.get("id"))]
+        if taken:
+            return {"ok": False, "why": f"it holds a {role} already ({', '.join(taken)}): never overwritten"}
         self.incoming.mkdir(parents=True, exist_ok=True)
         os.chmod(self.incoming, 0o700)
         free = shutil.disk_usage(self.incoming).free
@@ -236,24 +279,52 @@ class DockerLanding:
         return {"ok": not problems, "problems": problems}
 
     def swap(self, data: Dict[str, object]) -> Dict[str, object]:
-        """Each checked copy into the part's own volume, made as compose makes it, when that is empty."""
+        """Each checked copy into the part's own volume, made as compose makes it, when that is empty, or
+        holds this same move's (``data["id"]``) copy from before, still as it landed (it never lived on
+        here: ``move unchanged``), which this one replaces; anything else is never overwritten. Each copy
+        is left a note of the move and what it landed (``move.MARK``)."""
         cfg = self._cfg()
+        ident = data.get("id")
+        role = "brain" if any(v in MV.VOLUMES["brain"] for v in data.get("volumes") or []) else "world"
         for volume in data.get("volumes") or []:
             real = self._volume(cfg, str(volume))
             if not self._empty(cfg, real):
-                return {"ok": False, "why": f"{real} is not empty: never overwritten"}
+                note = self._mark(cfg, real)
+                if not (ident and note.get("id") == ident and note.get("state") == "landed"):
+                    return {"ok": False, "why": f"{real} is not empty: never overwritten"}
+                still = _json_of(_in_image(self.H, cfg, [f"{real}:/v:ro"], ["-m", "brain.console.move", "unchanged",
+                                                                           "--root", "/v", "--digest",
+                                                                           str(note.get("digest"))]))
+                if not still.get("ok"):
+                    return {"ok": False, "why": f"{real} holds this move's earlier copy, which lived on here after "
+                                                f"that move's start: never started, never overwritten (look at it, "
+                                                f"and remove it by hand if it is not to be kept)"}
+                _in_image(self.H, cfg, [f"{real}:/v"], ["-c", "find /v -mindepth 1 -delete"], entry="sh")
             subprocess.run(["docker", "volume", "create", "--label", f"com.docker.compose.project={cfg['project']}",
                             "--label", f"com.docker.compose.volume={volume}", real], capture_output=True, check=True)
             done = _in_image(self.H, cfg, [f"{self._volume(cfg, str(volume), True)}:/from:ro", f"{real}:/to"],
                              ["-c", "cp -a /from/. /to/"], entry="sh")
             if done.returncode != 0:
                 return {"ok": False, "why": f"{volume}: {done.stderr.strip()[-300:]}"}
+            try:
+                landed = json.loads((self.incoming / f"{volume}.manifest.json").read_text())
+            except (OSError, ValueError):
+                landed = {}
+            note = json.dumps({"id": ident, "role": role, "state": "landed",
+                               "digest": MV.files_digest(dict(landed.get("files") or {}))})
+            _in_image(self.H, cfg, [f"{real}:/v"], ["-m", "brain.console.move", "mark", "--root", "/v", "--note", note])
         return {"ok": True}
 
     def start(self, data: Dict[str, object]) -> Dict[str, object]:
         """``./hbp up`` here: the part starts from its own volumes, as the move places it (``data["plan"]``,
         the plan with the part here, kept as this machine's copy; the copy it had is set aside, for
         ``discard`` to put back should the move fail after)."""
+        role = str(data.get("role"))
+        kept = held(self.home).get(role)
+        if kept and kept.get("id") != data.get("id"):
+            return {"ok": False, "why": f"a copy of the {role} another move landed here is kept, never started "
+                                        f"({kept.get('id')}): not started"}
+        _set_held(self.home, role, None)                      # this move's copy: it may start now
         plan = data.get("plan")
         if plan:
             cfg = self._cfg()
@@ -294,12 +365,23 @@ class DockerLanding:
         kept; its volumes here are kept. After a move that is done (``staging_only``), the plan stays."""
         cfg = self._cfg()
         before = self.home / "move" / PLAN_BEFORE
+        role = "brain" if any(v in MV.VOLUMES["brain"] for v in data.get("volumes") or []) else "world"
+        if data.get("staging_only") and data.get("id"):
+            # Done: the copy lives here now; the move's notes in it go.
+            for volume in data.get("volumes") or []:
+                real = self._volume(cfg, str(volume))
+                if self._ours(cfg, str(volume), data.get("id")):
+                    _in_image(self.H, cfg, [f"{real}:/v"], ["-c", f"rm -f /v/{MV.MARK}"], entry="sh")
+            _set_held(self.home, role, None)
         if not data.get("staging_only"):
-            role = "brain" if any(v in MV.VOLUMES["brain"] for v in data.get("volumes") or []) else "world"
             services = _services(self.H, cfg, role)
             if services:
                 subprocess.run([*self.H.compose(cfg, self.home, self.H.role_profiles(cfg)), "stop", *services],
                                capture_output=True, text=True, timeout=900)
+            if data.get("id") and any(self._ours(cfg, str(v), data.get("id")) for v in data.get("volumes") or []):
+                # Its copy was put in place: kept, and never started here (./hbp up scales it away), until the
+                # same move, asked again, takes its place or brings it to life.
+                _set_held(self.home, role, {"id": data.get("id"), "why": "a move that did not finish landed it"})
             if before.exists():
                 kept = json.loads(before.read_text() or "{}")
                 if kept:
@@ -311,6 +393,40 @@ class DockerLanding:
             subprocess.run(["docker", "volume", "rm", "-f", self._volume(cfg, str(volume), True)], capture_output=True)
         shutil.rmtree(self.incoming, ignore_errors=True)
         return {"ok": True}
+
+
+#: The moves begun here that put a copy in place there and did not finish (``pending``).
+PENDING = "pending.json"
+
+
+def pending(home: Path) -> Dict[str, Dict[str, object]]:
+    """The moves of a part begun here that did not finish after their copy was put in place there
+    (``move/pending.json``: each part's move id and machine): the same move asked again takes that id,
+    so that the copy there is known as its own."""
+    try:
+        value = json.loads((Path(home) / "move" / PENDING).read_text())
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def move_id(home: Path, role: str, machine: str) -> str:
+    """The id a move of ``role`` to ``machine`` goes by: the one it had, when the same move did not finish
+    after its copy was put in place there (``pending``), else a new one (``move.new_id``)."""
+    begun = pending(home).get(role) or {}
+    return str(begun["id"]) if begun.get("machine") == machine and begun.get("id") else MV.new_id(role, machine)
+
+
+def set_pending(home: Path, role: str, entry: Optional[Dict[str, object]]) -> None:
+    """``role``'s entry in ``pending`` set (or, with None, taken out)."""
+    from .agent import _private
+
+    known = pending(home)
+    if entry is None:
+        known.pop(role, None)
+    else:
+        known[role] = entry
+    _private(Path(home) / "move" / PENDING, json.dumps(known, indent=1).encode())
 
 
 def moved_away(home: Path) -> Dict[str, Dict[str, object]]:
@@ -333,9 +449,10 @@ def mark_moved(home: Path, role: str, machine: str, ident: str) -> None:
 
 
 def scale_away(home: Path) -> List[str]:
-    """``docker compose up``'s words that keep the moved-away parts' containers from starting here."""
+    """``docker compose up``'s words that keep the moved-away parts' containers from starting here, and
+    those of a part whose copy a move landed here but which does not live here (``held``)."""
     words: List[str] = []
-    for role in moved_away(home):
+    for role in dict.fromkeys([*moved_away(home), *held(home)]):
         for service in P.SERVICES.get(role, ()):
             words += ["--scale", f"{service}=0"]
     return words

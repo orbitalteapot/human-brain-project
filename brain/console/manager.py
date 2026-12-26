@@ -582,10 +582,15 @@ class Moves:
             H = hbp_module()
             cfg = H.load(self.home)
             source = volumes.DockerSource(H, cfg, self.home, self.backend.record_row)
-            move = MV.Move(MV.new_id(role, machine), role, machine, card, mode, plan=planned)
+            # The same move asked again (it did not finish after its copy was put in place there) goes by
+            # the id it had, so that the copy there is known as its own.
+            move = MV.Move(volumes.move_id(self.home, role, machine), role, machine, card, mode, plan=planned)
             self.log.write("move", id=move.id, role=role, to=machine, card=card)
             MV.run(move, source, AgentDestination(self.door, machine), self.home / "move" / move.id, say=say)
             self.log.write("moved", id=move.id, state=move.state, last=move.steps[-1]["words"] if move.steps else "")
+            placed_there = any(s["step"] == "swap" and s["ok"] for s in move.steps)
+            volumes.set_pending(self.home, role, {"id": move.id, "machine": machine}
+                                if move.state != "done" and placed_there else None)
             if move.state == "done":
                 P.save(self.home, planned, by=f"./hbp move {role}")
                 volumes.mark_moved(self.home, role, machine, move.id)
