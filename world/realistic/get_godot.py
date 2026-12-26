@@ -57,13 +57,19 @@ def this_platform() -> str:
 
 
 def find_binary(root: Path = BIN) -> Optional[Path]:
-    """The Godot executable get_godot.py put in bin/, if any."""
+    """The Godot executable get_godot.py put in bin/, if any: Linux's and Windows' release
+    files are the binary itself (``Godot_v...``), macOS's is an app bundle whose binary is
+    ``Godot.app/Contents/MacOS/Godot``."""
     if not root.exists():
         return None
     for path in sorted(root.rglob("Godot_v*")):
         if path.is_file() and (path.suffix in ("", ".exe") or ".x86_64" in path.name or ".arm64" in path.name) \
                 and "console" not in path.name.lower() and not path.name.endswith(".zip"):
             return path
+    for app in sorted(root.rglob("Godot*.app")):
+        binary = app / "Contents" / "MacOS" / "Godot"
+        if binary.is_file():
+            return binary
     return None
 
 
