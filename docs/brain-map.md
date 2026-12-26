@@ -1,6 +1,53 @@
 # The brain's map: every region, its layers and matrices, and how they connect
 
-These pictures are read from the code, not drawn from a description of it.
+<picture>
+  <source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset="img/brain-anatomy-narrow-dark.svg">
+  <source media="(max-width: 700px)" srcset="img/brain-anatomy-narrow-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="img/brain-anatomy-dark.svg">
+  <img alt="The brain drawn as a human brain, in two views with the front to the left. From the side, the left hemisphere: the prefrontal cortex (the workspace), Broca's area (speaking), the motor cortex on the precentral gyrus, the auditory cortex on the superior temporal gyrus (hearing), Wernicke's area (reading), the angular gyrus (association), the visual cortex at the occipital pole, and the insula beneath the lateral sulcus (the self). Cut down the middle: the medial prefrontal cortex, the paracentral lobule, the thalamus (relay and gain), the hypothalamus (drives), the brainstem, the cerebellum (prediction), the precuneus (the narrative), the primary visual cortex, and, projected from off the midline, the basal ganglia (choosing), the hippocampus (memory) and the amygdala (the self). Outside the brain: the eyes and DINOv2 on the optic path to the visual cortex, the ears and Whisper's encoder to the auditory cortex, the mouth from Broca's area, its world and measured state coming up the spinal cord and the action it sends going down it. The main pathways: the senses to the thalamus and the workspace; the workspace to memory, prediction, the self, speaking and the motor cortex; memory to choosing, drives, prediction, the narrative, speaking and the motor cortex; and top-down gain from memory, the narrative and the self onto the thalamus. In a margin box, with no single place: inquiry, the scene cortex, its bonds, the connectome's night pathways, and the lexicon, life memory, the episodic store, event boundaries and curiosity." src="img/brain-anatomy-light.svg" width="100%">
+</picture>
+
+**The brain drawn as a human brain.** Every region of the map sits at the place in a human
+brain it stands for, and every connection a moment makes is a line between them, drawn the way
+tracts are. [`scripts/brain_anatomy_draw.py`](../scripts/brain_anatomy_draw.py) draws it from the
+same JSON as the pictures below; its outlines are its own coordinates, from general anatomy.
+
+- **Two views, front to the left**, side by side (on a narrow screen, one above the other).
+  - The left hemisphere from the side. The insula, beneath the lateral sulcus, is a dashed
+    outline.
+  - The brain cut down the middle. The hippocampus, the amygdala and the basal ganglia lie off
+    the midline, so they are projected onto the cut, dashed.
+  - A region whose area shows in both views is drawn in both: the prefrontal cortex, the motor
+    cortex, the visual cortex, and the self as the insula and the amygdala.
+- **Outside the brain.**
+  - The eyes, with DINOv2 on the optic path, which runs past the thalamus to the visual cortex.
+  - The ears, with Whisper's encoder, below the temporal lobe.
+  - The mouth, from Broca's area.
+  - What it is given of its world and its body comes up the spinal cord, and the action it
+    sends goes down it.
+- **The lines.**
+  - One line stands for all the tensors between two nodes. Its width is the numbers they carry
+    each moment.
+  - A line is drawn in the view where both its ends are. The two connections between the views
+    (hearing to the thalamus, memory to speaking) are a short stub at each end.
+  - Colour, dash and the legend tell the kinds apart: onward from the senses, top-down, to
+    action and speech, memory and loops, a neuromodulator's broadcast, and the pathways the
+    night may grow (faint and dotted).
+- **The margin.** What has no single place is in a box beside the views, each with where its
+  connections come from and go:
+  - inquiry, the scene cortex and its bonds, whose area is "no single area";
+  - the connectome;
+  - the stores and processes the code keeps beside the brain: the lexicon, life memory, the
+    episodic store, event boundaries, curiosity.
+- **Where each thing is.** One table, `ANATOMY`, keyed by the map's keys. A region it does not
+  name yet is placed by the anatomy its area names. `tests/test_brain_map.py` fails if a region
+  has no place, a connection is not drawn once, or two of its words overlap.
+
+```bash
+python scripts/brain_map_draw.py anatomy        # redraw it from docs/img/brain-map.json
+```
+
+The pictures are read from the code, not drawn from a description of it.
 [`scripts/brain_map.py`](../scripts/brain_map.py) builds the brain a new life makes with the
 `spark-donor` preset (its teacher's vocabulary, every sense and a body) and walks it. It
 records three things:
@@ -17,8 +64,8 @@ records three things:
 
   Both runs must record the same connections, and they do: 110 of them, between 80 pairs
   of nodes. They also build the workspace's sequence in the same order.
-- **The JSON.** [`img/brain-map.json`](img/brain-map.json) holds all of it. The four
-  pictures are drawn from that file by
+- **The JSON.** [`img/brain-map.json`](img/brain-map.json) holds all of it. The pictures,
+  the four below and the human brain above, are drawn from that file by
   [`scripts/brain_map_draw.py`](../scripts/brain_map_draw.py).
 
 A shape on an arrow is what one moment of one being carries: the batch dimension is

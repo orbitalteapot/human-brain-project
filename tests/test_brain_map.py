@@ -6,6 +6,9 @@
   is in the map, the pass at full size on the meta device records the same ones, and every
   one of them is drawn;
 * the pictures exist, parse, are plain SVG GitHub will show, and no text is under 11 px;
+* the brain drawn as a human brain (``scripts/brain_anatomy_draw.py``) has every region at a
+  place in it or in its margin box, draws every traced connection once (as a line in the view
+  both its ends are in, or as stubs), and no two of its words overlap;
 * the committed map in docs/img is the one the code makes now: a change to the brain that
   moves a parameter, a connection or a shape fails here until the map is drawn again
   (``python scripts/brain_map.py --preset spark-donor --out docs/img/``).
@@ -24,6 +27,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 
+import brain_anatomy_draw  # noqa: E402
 import brain_map  # noqa: E402
 import brain_map_draw  # noqa: E402
 
@@ -103,6 +107,7 @@ def test_every_region_of_the_model_is_on_the_map(tiny, model):
         drawn |= _nodes(out / f"brain-map-{picture}-light.svg")
     assert names <= drawn, sorted(names - drawn)
     assert names <= _nodes(out / "brain-map-parameters-light.svg")
+    assert names <= _nodes(out / "brain-anatomy-light.svg")
 
 
 def test_every_stack_and_block_is_read_off_the_modules(tiny):
@@ -129,6 +134,7 @@ def test_every_hooked_connection_is_in_the_map_and_drawn(tiny):
     drawn = _pairs(out / "brain-map-perception-light.svg") | _pairs(out / "brain-map-mind-light.svg")
     pairs = {f"{e['from']}->{e['to']}" for e in real["edges"]}
     assert pairs <= drawn, sorted(pairs - drawn)
+    assert pairs <= _pairs(out / "brain-anatomy-light.svg"), sorted(pairs - _pairs(out / "brain-anatomy-light.svg"))
 
 
 def test_the_shapes_on_the_map_are_the_ones_the_pass_computes(tiny):
@@ -152,7 +158,8 @@ def test_the_shapes_on_the_map_are_the_ones_the_pass_computes(tiny):
 def test_the_pictures_exist_parse_and_are_plain(tiny):
     _, out, paths = tiny
     svgs = [p for p in paths if p.suffix == ".svg"]
-    assert {p.name for p in svgs} == {f"brain-map-{n}-{t}.svg" for n in PICTURES for t in ("light", "dark")}
+    assert {p.name for p in svgs} == ({f"brain-map-{n}-{t}.svg" for n in PICTURES for t in ("light", "dark")}
+                                      | {f"brain-anatomy{n}-{t}.svg" for n in ("", "-narrow") for t in ("light", "dark")})
     for path in svgs:
         text = path.read_text(encoding="utf-8")
         root = ET.fromstring(text)
@@ -162,6 +169,90 @@ def test_the_pictures_exist_parse_and_are_plain(tiny):
         assert not re.search(r"""(?:href|src)\s*=\s*["'](?!#)""", text), path.name
         sizes = [float(s) for s in re.findall(r'font-size="([\d.]+)"', text)]
         assert sizes and min(sizes) >= 11, (path.name, min(sizes))
+
+
+# --------------------------------------------------------------- the brain as a human brain
+def _committed() -> dict:
+    return json.loads((REPO / "docs" / "img" / "brain-map.json").read_text(encoding="utf-8"))
+
+
+def _drawn_lines(text: str) -> list:
+    """Each line the anatomy draws: (its pairs, its view or stub)."""
+    found = []
+    for group in re.findall(r'<g((?:\s+[\w-]+="[^"]*")+)>', text):
+        attrs = dict(re.findall(r'([\w-]+)="([^"]*)"', group))
+        if "data-kind" in attrs and "data-pairs" in attrs:
+            found.append((attrs["data-pairs"].split(), attrs.get("data-stub")))
+    return found
+
+
+@pytest.mark.parametrize("which", ["tiny", "committed"])
+def test_every_region_has_a_place_in_the_human_brain_or_in_its_margin(tiny, which):
+    data = tiny[0] if which == "tiny" else _committed()
+    out = brain_anatomy_draw.layout(data)
+    assert not out.unplaced, f"no place in scripts/brain_anatomy_draw.py's ANATOMY for {out.unplaced}"
+    text = brain_anatomy_draw.draw_anatomy(data, "light").render()
+    for region in data["regions"]:
+        name = region["name"]
+        places = out.places[name]
+        assert places or name in out.margin, name
+        assert all(p.view in ("lateral", "medial") for p in places), name
+        views = set(re.findall(rf'data-node="{name}" data-view="([^"]*)"', text))
+        assert views == ({p.view for p in places} or {"margin"}), (name, views)
+        if region["area"].lower().startswith("no single area"):
+            assert name in out.margin, f"{name} has no single area: the margin box, not a made-up place"
+
+
+@pytest.mark.parametrize("which", ["tiny", "committed"])
+def test_every_traced_connection_is_drawn_once_on_the_human_brain(tiny, which):
+    data = tiny[0] if which == "tiny" else _committed()
+    out = brain_anatomy_draw.layout(data)
+    lines = _drawn_lines(brain_anatomy_draw.draw_anatomy(data, "light").render())
+    for pair in sorted({f"{e['from']}->{e['to']}" for e in data["connections"]}):
+        whole = [stub for pairs, stub in lines if pair in pairs and stub is None]
+        stubs = {stub for pairs, stub in lines if pair in pairs and stub is not None}
+        assert len(whole) == 1 or (not whole and stubs), (pair, whole, stubs)
+        if not whole and "margin" not in stubs:
+            assert stubs == {"lateral", "medial"}, (pair, "a stub at each end, one in each view")
+    # and each line is in the view both its ends are in
+    for view, links in out.lines.items():
+        for link in links:
+            assert any(p.view == view for p in out.places[link.a]), (link.a, view)
+            assert any(p.view == view for p in out.places[link.b]), (link.b, view)
+
+
+@pytest.mark.parametrize("narrow", [False, True], ids=["side-by-side", "narrow"])
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_the_human_brain_is_legible_no_words_overlap_or_overflow(theme, narrow):
+    svg = brain_anatomy_draw.draw_anatomy(_committed(), theme, narrow)
+    boxes = svg.texts
+    clashes = [(a[1], b[1]) for i, a in enumerate(boxes) for b in boxes[i + 1:]
+               if brain_anatomy_draw.overlap(a[0], b[0], -0.5)]
+    assert not clashes, clashes
+    assert all(0 <= b[0] and b[2] <= svg.w and 0 <= b[1] and b[3] <= svg.h for b, _ in boxes)
+    labels = re.findall(r'<g data-label="([^"]*)" data-view="([^"]*)">', svg.render())
+    assert {k for k, _ in labels} >= {r["name"] for r in _committed()["regions"]} - set(
+        brain_anatomy_draw.layout(_committed()).margin)
+    assert not svg.moved, f"labels the table's spot could not hold: {svg.moved}"
+
+
+def test_a_region_the_table_does_not_know_yet_is_placed_by_its_area():
+    data = _committed()
+    model = dict(next(r for r in data["regions"] if r["name"] == "hypothalamus"))
+    new = {"insula_new": "insula: interoception", "dopamine": "ventral tegmental area and substantia nigra",
+           "elsewhere": "no single area: a test", "nowhere": "a part of no brain"}
+    for name, area in new.items():
+        data["regions"].append({**model, "name": name, "title": name.title(), "area": area})
+    data["connections"] = data["connections"] + [
+        {**data["connections"][0], "from": name, "to": "prefrontal_cortex", "arg": "x", "shape": [8]} for name in new]
+    out = brain_anatomy_draw.layout(data)
+    assert out.places["insula_new"] == [brain_anatomy_draw.PLACES["insula"]]
+    assert out.places["dopamine"] == [brain_anatomy_draw.PLACES["vta"]]
+    assert "elsewhere" in out.margin and out.unplaced == ["nowhere"]
+    kinds = {lk.a: lk.kind for lk in out.links()}
+    assert kinds["dopamine"] == "broadcast"
+    text = brain_anatomy_draw.draw_anatomy(data, "light").render()
+    assert "UNPLACED" in text and 'data-node="nowhere" data-view="margin"' in text
 
 
 # ---------------------------------------------------------------------- the committed map
