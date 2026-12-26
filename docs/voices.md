@@ -212,7 +212,9 @@ other work while measured). `tests/test_voices_real.py` holds what follows, opt 
   Whisper's last layer carries what is said far more than who says it (the people memory
   tells voices apart with its own speaker model, `brain/memory/voiceprint.py`).
 * **Intelligible.** The speech recogniser the world uses (`world/asr_host.py`, Whisper
-  large-v3-turbo, fp32 on the CPU) wrote back all 14 household lines and the being's word for
-  word (word error rate 0.000; confidence 0.84 to 0.997), each heard at 16 kHz as the being's
-  ear has it. (The recogniser itself refuses a WAV at Tobias's 26,019 Hz: an odd rate's
+  large-v3-turbo, fp32 on the CPU) wrote back all 14 household lines word for word (word error
+  rate 0.000; confidence 0.84 to 0.997), each heard at 16 kHz as the being's ear has it, and the
+  being's own line too. A voice's take differs each time it is made: in a later run one word
+  in 42 was wrong ("put" heard as "print"), so the opt-in test allows at most a word in four a
+  line and one in ten over all. (The recogniser itself refuses a WAV at Tobias's 26,019 Hz: an odd rate's
   resampling kernel is over its bound. The world never sends the household's voices to it.)
