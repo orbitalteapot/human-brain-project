@@ -343,6 +343,10 @@ class Config:
     # the objectives that build the representation attention is spent on.
     policy_weight: float = 0.05
     inquiry_weight: float = 0.05
+    # The hypothalamus's forecast of how much progress a situation affords, against the
+    # progress then measured (``LifespanTrainer.media_step``'s ``drive`` objective). It was
+    # a literal 0.05 in the step; now a setting like the others.
+    drive_forecast_weight: float = 0.05
 
     # Introspection (``brain/selfhood/introspection.py``, ``docs/introspection.md``).
     # On this fraction of training moments, row by row, one stream entering the

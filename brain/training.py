@@ -318,6 +318,10 @@ class LifespanTrainer:
         self.steps = 0
         self.drives: Optional[torch.Tensor] = None
         self.metrics: Dict[str, float] = {}
+        # Each objective's scale by name (``objective_total``): empty, every one counts as
+        # weighted. The step's named objectives, while it optimizes (``_optimize_terms``).
+        self.objective_scale: Dict[str, float] = {}
+        self.objective_terms: Optional[Dict[str, torch.Tensor]] = None
 
         # Where each film has got to: stream id -> (next expected chunk, memory,
         # narrative state). This is what lets the being watch a film *as a film* rather
@@ -509,6 +513,28 @@ class LifespanTrainer:
             text_padding=text_padding,
             **embodied.target_tokens(regions, kwargs.get("world")),   # embodiment
         )["latent"]
+
+    def objective_total(self, terms: Dict[str, torch.Tensor]) -> torch.Tensor:
+        """The loss a step optimizes: its named, weighted objectives summed, each times its
+        ``objective_scale`` (1 unless set: the objective audit's fork-run ablation sets one to 0,
+        ``brain/eval/objectives.py``)."""
+        scale = self.objective_scale
+        total = None
+        for name, value in terms.items():
+            weighted = value * float(scale[name]) if name in scale else value
+            total = weighted if total is None else total + weighted
+        if total is None:
+            return torch.zeros((), device=self.device)
+        return total
+
+    def _optimize_terms(self, loss: torch.Tensor, terms: Dict[str, torch.Tensor]) -> float:
+        """``_optimize``, with the step's named objectives (``objective_terms``) held while it
+        runs, for whatever watches the step (the objective audit wraps ``_optimize``)."""
+        self.objective_terms = terms
+        try:
+            return self._optimize(loss)
+        finally:
+            self.objective_terms = None
 
     def _optimize(self, loss: torch.Tensor) -> float:
         """Backpropagate ``loss`` and take one optimizer step: the gradients unscaled, clipped to
@@ -1435,31 +1461,39 @@ class LifespanTrainer:
             variance, covariance = variance_covariance(workspaces.reshape(-1, self.cfg.model_dim))
 
             count = float(length)
+            # Every objective by name, weighted (``objective_terms``): what the step sums, and
+            # what the objective audit (``brain/eval/objectives.py``) takes apart. A term with
+            # nothing to score this step (a sense it was made without, no words) is absent.
+            terms: Dict[str, torch.Tensor] = {}
+
+            def term(name: str, value) -> None:
+                if torch.is_tensor(value):
+                    terms[name] = value
+
             # Grown vision rebuilds pixels; borrowed vision rebuilds the frozen features.
             # A sense it was made without contributes no term (``.get``: none ran).
             seeing = (self.cfg.feature_reconstruction_weight * totals.get("features", 0.0)
                       if self.borrowed else
                       self.cfg.pixel_reconstruction_weight * totals.get("pixels", 0.0))
-            loss = (
-                seeing / count
-                + self.cfg.audio_reconstruction_weight * totals.get("audio_recon", 0.0) / count
-                + self.cfg.world_loss_weight * totals.get("world", 0.0) / max(count - 1, 1)
-                + self.cfg.slot_dynamics_weight * totals.get("slots", 0.0)
-                + self.cfg.audiovisual_alignment_weight * totals.get("audio_visual", 0.0) / count
-                + self.cfg.memory_reconstruction_weight * totals["memory_recall"] / count
-                + self.cfg.mask_entropy_weight * totals.get("mask_entropy", 0.0) / count
-                + self.cfg.slot_usage_weight * totals.get("slot_usage", 0.0) / count
-                + self.cfg.variance_weight * variance
-                + self.cfg.covariance_weight * covariance
-                + self.cfg.narrative_weight * totals.get("narrative", 0.0)
-                + self.cfg.identity_weight * totals.get("identity", 0.0) / count
-            )
+            term("seeing", seeing / count)
+            term("hearing_reconstruction",
+                 self.cfg.audio_reconstruction_weight * totals.get("audio_recon", 0.0) / count)
+            term("world", self.cfg.world_loss_weight * totals.get("world", 0.0) / max(count - 1, 1))
+            term("slots", self.cfg.slot_dynamics_weight * totals.get("slots", 0.0))
+            term("audio_visual",
+                 self.cfg.audiovisual_alignment_weight * totals.get("audio_visual", 0.0) / count)
+            term("memory_recall", self.cfg.memory_reconstruction_weight * totals["memory_recall"] / count)
+            term("mask_entropy", self.cfg.mask_entropy_weight * totals.get("mask_entropy", 0.0) / count)
+            term("slot_usage", self.cfg.slot_usage_weight * totals.get("slot_usage", 0.0) / count)
+            term("workspace_variance", self.cfg.variance_weight * variance)
+            term("workspace_covariance", self.cfg.covariance_weight * covariance)
+            term("narrative", self.cfg.narrative_weight * totals.get("narrative", 0.0))
+            term("identity", self.cfg.identity_weight * totals.get("identity", 0.0) / count)
 
             # The self-objectives. Each is skipped when its label is absent rather than
             # faked, so a silent window trains no prosody head and an unscoreable step
             # trains no confidence head.
-            self_loss, self_metrics = self._self_losses(self_observations, states)
-            loss = loss + self_loss
+            _, self_metrics = self._self_losses(self_observations, states, terms=terms)
 
             # Curiosity chooses. The policy over epistemic actions is trained by the
             # learning progress its choices produced, with the value head as baseline —
@@ -1467,7 +1501,7 @@ class LifespanTrainer:
             # progress, the policy picks where to attend, agency measures what that
             # changed, and appraisal turns it into affect that biases the next choice.
             policy = self._policy_loss(states, self_observations)
-            loss = loss + self.cfg.policy_weight * policy["total"]
+            term("policy", self.cfg.policy_weight * policy["total"])
             self_metrics["policy"] = float(policy["policy"].detach())
             self_metrics["value_baseline"] = float(policy["value"].detach())
             self_metrics["policy_entropy"] = float(policy["entropy"].detach())
@@ -1484,22 +1518,23 @@ class LifespanTrainer:
             )
             expected = torch.stack([s_["expected_progress"].mean() for s_ in states])
             accumulate("drive", F.smooth_l1_loss(expected.float(), progress_target))
-            loss = loss + 0.05 * totals["drive"]
+            term("drive", self.cfg.drive_forecast_weight * totals["drive"])
             self_metrics["drive_forecast"] = float(totals["drive"].detach())
 
             inquiry = self._inquiry_loss(states, surprise)
-            loss = loss + self.cfg.inquiry_weight * inquiry
+            term("inquiry", self.cfg.inquiry_weight * inquiry)
             self_metrics["inquiry"] = float(inquiry.detach())
             if grounding_gate > 0.0:
-                loss = loss + grounding_gate * (
-                    self.cfg.speech_grounding_weight * totals.get("grounding", 0.0) / count
-                    + self.cfg.speech_production_weight * totals["production"] / count
-                )
+                term("grounding", grounding_gate * self.cfg.speech_grounding_weight
+                     * totals.get("grounding", 0.0) / count)
+                term("production", grounding_gate * self.cfg.speech_production_weight
+                     * totals["production"] / count)
             # embodiment: acting, imitating and the efference copy's predictions, for
             # moments lived in a world (nothing for any other batch).
-            loss = loss + embodied.objective(self, states, batch, self_metrics)
+            embodied.objective(self, states, batch, self_metrics, terms=terms)
+            loss = self.objective_total(terms)
 
-        grad_norm = self._optimize(loss)
+        grad_norm = self._optimize_terms(loss, terms)
         connectomics.end(self, probe)    # connectome: the step's evidence
 
         with torch.no_grad():
@@ -1648,19 +1683,23 @@ class LifespanTrainer:
             total = total + worth_loss(question, resolved)
         return total / max(len(states) - 1, 1)
 
-    def _self_losses(self, observations, states):
+    def _self_losses(self, observations, states, terms: Optional[Dict[str, torch.Tensor]] = None):
         """Score every self-objective that has a label available this step.
 
         The labels all come from the being's own next moment: the agency model is
         scored against the memory state it actually arrived in, the appraisal forecast
         against the appraisal that actually followed, and the prosody head against the
         mel the ear actually heard. Nothing here needs an annotation.
+
+        ``terms``: each self-objective's weighted mean over the windows is put in it by name
+        (``self.confidence`` ...), as ``objective_total`` sums them.
         """
         total = torch.zeros((), device=self.device)
         merged: Dict[str, float] = {}
         if not observations:
             return total, merged
 
+        collected: Dict[str, torch.Tensor] = {}
         for index, observation in enumerate(observations):
             following = states[index + 1] if index + 1 < len(states) else None
             value, metrics = self.model.self_system.losses(
@@ -1674,9 +1713,13 @@ class LifespanTrainer:
                 perturbed=observation.get("perturbed"),
                 perturbed_stream=observation.get("perturbed_stream"),
                 labelled=observation.get("labelled"),
+                terms=collected,
             )
             total = total + value
             merged = metrics
+        if terms is not None:
+            for name, value in collected.items():
+                terms[name] = value / max(len(observations), 1)
         return total / max(len(observations), 1), merged
 
     @torch.no_grad()
@@ -1880,12 +1923,13 @@ class LifespanTrainer:
             hidden = broca.language_hidden(tokens)
             terms = reading_losses(hidden, broca.head, tokens, teacher=targets)
             loss = terms["language_model"]
-            scaled = self.cfg.text_language_weight * loss
             distilled = terms.get("distillation")
+            named = {"reading": self.cfg.text_language_weight * loss}
             if distilled is not None:
-                scaled = scaled + gate * self.cfg.distillation_weight * distilled
+                named["distillation"] = gate * self.cfg.distillation_weight * distilled
+            scaled = self.objective_total(named)
 
-        grad_norm = self._optimize(scaled)
+        grad_norm = self._optimize_terms(scaled, named)
         surprisal = float(loss.detach())
         self._remember_reading(tokens, surprisal)
         self._reading_threshold = 0.99 * self._reading_threshold + 0.01 * surprisal
@@ -1949,12 +1993,11 @@ class LifespanTrainer:
                 terms = sense_tokens.speech_objectives(
                     self.model.auditory_cortex, encoded, text, audio_lengths, text_lengths)
             hearing, reconstruction = terms["ctc"], terms["audio_recon"]
-            loss = (
-                self.cfg.hearing_weight * hearing
-                + self.cfg.audio_reconstruction_weight * reconstruction
-            )
+            named = {"speech_ctc": self.cfg.hearing_weight * hearing,
+                     "hearing_reconstruction": self.cfg.audio_reconstruction_weight * reconstruction}
+            loss = self.objective_total(named)
 
-        grad_norm = self._optimize(loss)
+        grad_norm = self._optimize_terms(loss, named)
         heard_surprisal = float(hearing.detach())
         self._remember_heard(batch, encoded, heard_surprisal)
         self._hearing_threshold = 0.99 * self._hearing_threshold + 0.01 * heard_surprisal

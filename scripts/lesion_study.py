@@ -124,14 +124,9 @@ def write_speech(root: Path) -> Path:
 def train(cache: Path, rounds: int = ROUNDS, seed: int = 0, log: Callable[[str], None] = print):
     """Train the tiny brain ``rounds`` rounds (world, film, books, speech) and save it in
     ``cache`` as a trainer checkpoint with its configuration beside it; the trainer."""
-    from torch.utils.data import DataLoader
-
     from brain.brain import Brain
     from brain.config import write_config_sidecar
     from brain.curriculum import Curriculum
-    from brain.data import MediaWindowDataset, SpeechCorpusDataset, TextCorpusDataset
-    from brain.embodiment.fake_world import FakeWorld
-    from brain.embodiment.life import Life
     from brain.training import LifespanTrainer
 
     cfg = tiny_config()
@@ -139,6 +134,37 @@ def train(cache: Path, rounds: int = ROUNDS, seed: int = 0, log: Callable[[str],
     torch.manual_seed(seed)
     trainer = LifespanTrainer(Brain(cfg), cfg, torch.device("cpu"), total_steps=4 * rounds,
                               curriculum=Curriculum(cfg))
+    one_round = lessons(trainer, cfg, data)
+    began = time.time()
+    for index in range(rounds):
+        metrics = one_round()
+        if (index + 1) % 25 == 0 or index == 0:
+            log(f"  round {index + 1}/{rounds}  {time.time() - began:5.0f}s  world loss "
+                f"{metrics['world'].get('loss', float('nan')):.3f}  text {metrics['text'].get('loss', float('nan')):.3f}")
+    trainer.training_seconds = time.time() - began
+    cache.mkdir(parents=True, exist_ok=True)
+    path = cache / "brain.pt"
+    saved = trainer.save(path, keep=1)
+    if not saved.get("saved", True):
+        raise RuntimeError(f"the trained brain was not saved: {saved}")
+    write_config_sidecar(cfg, path)
+    (cache / "trained.json").write_text(json.dumps({"rounds": rounds, "seed": seed, "settings": TINY,
+                                                    "seconds": round(trainer.training_seconds, 1)}))
+    return trainer
+
+
+def lessons(trainer, cfg, data: Dict[str, Path], step: Optional[Callable[[str, Callable[[], Any]], Any]] = None
+            ) -> Callable[[], Dict[str, Dict[str, float]]]:
+    """The study's training for ``trainer``: a function that trains one round (a stretch of life in
+    the rooms, a film, a text and a speech step), every gate open, and returns each step's
+    metrics. ``step(source, run)``: what runs each step (``objectives.Capture.step``, to see it);
+    None: each runs as it is."""
+    from torch.utils.data import DataLoader
+
+    from brain.data import MediaWindowDataset, SpeechCorpusDataset, TextCorpusDataset
+    from brain.embodiment.fake_world import FakeWorld
+    from brain.embodiment.life import Life
+
     trainer.curriculum.experience_seconds = cfg.target_experience_seconds * 0.9   # every gate open
     # Four rooms with the person (talk, her moods, things moved) and two kitchens where it gets
     # hungry fast and the caregiver feeds it (``FakeWorld.feeding``, as the feeding tests live):
@@ -154,6 +180,7 @@ def train(cache: Path, rounds: int = ROUNDS, seed: int = 0, log: Callable[[str],
                              collate_fn=SpeechCorpusDataset.collate),
     }
     streams = {name: iter(loader) for name, loader in loaders.items()}
+    run = step or (lambda source, go: go())
 
     def batch(name):
         try:
@@ -162,24 +189,12 @@ def train(cache: Path, rounds: int = ROUNDS, seed: int = 0, log: Callable[[str],
             streams[name] = iter(loaders[name])
             return next(streams[name])
 
-    began = time.time()
-    for index in range(rounds):
-        metrics = {"world": life.step()}
+    def one_round() -> Dict[str, Dict[str, float]]:
+        metrics = {"world": run("world", life.step)}
         for name in ("media", "text", "speech"):
-            metrics[name] = trainer.step(name, batch(name))
-        if (index + 1) % 25 == 0 or index == 0:
-            log(f"  round {index + 1}/{rounds}  {time.time() - began:5.0f}s  world loss "
-                f"{metrics['world'].get('loss', float('nan')):.3f}  text {metrics['text'].get('loss', float('nan')):.3f}")
-    trainer.training_seconds = time.time() - began
-    cache.mkdir(parents=True, exist_ok=True)
-    path = cache / "brain.pt"
-    saved = trainer.save(path, keep=1)
-    if not saved.get("saved", True):
-        raise RuntimeError(f"the trained brain was not saved: {saved}")
-    write_config_sidecar(cfg, path)
-    (cache / "trained.json").write_text(json.dumps({"rounds": rounds, "seed": seed, "settings": TINY,
-                                                    "seconds": round(trainer.training_seconds, 1)}))
-    return trainer
+            metrics[name] = run(name, lambda name=name: trainer.step(name, batch(name)))
+        return metrics
+    return one_round
 
 
 def load(cache: Path):

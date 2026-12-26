@@ -24,7 +24,7 @@ view and its own body will have changed by the next moment, with and without the
 
 from __future__ import annotations
 
-from typing import Dict
+from typing import Dict, Optional
 
 import torch
 import torch.nn.functional as F
@@ -97,9 +97,11 @@ def _imitation(moments, verbs: torch.Tensor, guided: torch.Tensor) -> torch.Tens
     return total / max(count, 1.0)
 
 
-def objective(trainer, states, batch, metrics: Dict[str, float]):
+def objective(trainer, states, batch, metrics: Dict[str, float], terms: Optional[Dict[str, torch.Tensor]] = None):
     """The motor, imitation and efference terms for a recorded stretch of life; zero
-    (a float) for any other batch or a brain without a body."""
+    (a float) for any other batch or a brain without a body. ``terms``: when given, each
+    weighted term is put in it by name (``motor``, ``efference``, ``empathy``,
+    ``imitation``) as well, for a trainer that sums, scales or audits them apart."""
     from ..regions.motor_cortex import Choice, entropy, log_prob, log_prob_parts
 
     world = batch.get("world") if isinstance(batch, dict) else None
@@ -164,12 +166,19 @@ def objective(trainer, states, batch, metrics: Dict[str, float]):
     spread = (entropies * own).sum() / chosen
     motor = policy + 0.5 * value - cfg.motor_entropy * spread
     efference = torch.stack(efferences).mean()
-    total = cfg.motor_weight * motor + cfg.efference_weight * efference
-    total = total + social.objective(trainer, states, world, metrics)   # friendship
+    parts = {"motor": cfg.motor_weight * motor, "efference": cfg.efference_weight * efference}
+    total = parts["motor"] + parts["efference"]
+    feeling = social.objective(trainer, states, world, metrics)         # friendship
+    if torch.is_tensor(feeling):
+        parts["empathy"] = feeling
+    total = total + feeling
     if imitations:
         imitation = _imitation(imitations, world["guide_verb"], world["guided"])
-        total = total + cfg.imitation_weight * imitation
+        parts["imitation"] = cfg.imitation_weight * imitation
+        total = total + parts["imitation"]
         metrics["imitation"] = float(imitation.detach())
+    if terms is not None:
+        terms.update(parts)
     metrics.update({
         "motor_policy": float(policy.detach()), "motor_value": float(value.detach()),
         "motor_entropy": float(spread.detach()), "efference": float(efference.detach()),

@@ -112,6 +112,7 @@ PROTECTED: Tuple[str, ...] = (
     "scripts/enrol_owner.py",     # enrols researchers' voices and faces, under their consent
     "scripts/measure_faces.py",   # decides whether its eyes' encoder knows the household's faces
     "scripts/lesion_study.py",    # which part of its brain does which job (brain/eval/lesions.py)
+    "scripts/objective_audit.py",  # what each training objective asks of each part (brain/eval/objectives.py)
     # Who may reach its page and approve its tools: the owner's page token, the home-network
     # and origin checks (docs/security-review.md M10). A self that could edit these could
     # open the page that approves its own tools.
