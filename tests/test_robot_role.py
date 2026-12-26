@@ -125,7 +125,8 @@ def test_the_safety_layer_starts_before_the_bridge_accepts_anything(tmp_path):
         assert server.started == ["config", "safety", "accepting"]
         status = _status(server)
         assert status["bridge"] == "accepting" and status["safety"] == "running"
-        assert oct(os.stat(server.socket_path).st_mode & 0o777) == "0o666"     # SO_PEERCRED decides who
+        # No --allow-uid: the serving account's alone (with it, 0666 and SO_PEERCRED decides who).
+        assert oct(os.stat(server.socket_path).st_mode & 0o777) == "0o600"
     finally:
         server.stop()
 

@@ -566,3 +566,45 @@ def test_the_world_believes_x_forwarded_for_from_the_door_only(monkeypatch, tmp_
     monkeypatch.setenv("HBP_TRUSTED_PROXY", "10.0.0.2")
     server.main()
     assert ran["proxy_headers"] is True and ran["forwarded_allow_ips"] == "10.0.0.2"
+
+
+def test_without_allow_uid_the_robot_is_its_serving_accounts_alone(tmp_path):
+    """``--allow-uid`` was optional and, without it, anyone who could reach the robot's 0666
+    socket could drive the body. Without it now, the socket is 0600 and only the serving
+    account itself may use the body."""
+    import json as _json
+    import os
+    import stat
+    import threading
+
+    from world.robot.serve import RobotServer
+
+    safety = (Path(__file__).resolve().parents[1] / "world" / "robot" / "safety.toml").as_posix()
+    config = tmp_path / "robot.toml"
+    config.write_text(f"""
+[driver]
+kind = "sim"
+[driver.options]
+start = "08:00"
+[perception]
+detector = "standin"
+[safety]
+config = "{safety}"
+[estop]
+source = "sim"
+""")
+    server = RobotServer(config, tmp_path / "robot.sock", tmp_path / "status.json", view=32, log=lambda *_: None)
+    server.start()
+    ready = threading.Event()
+    threading.Thread(target=server.serve, kwargs={"ready": ready}, daemon=True).start()
+    try:
+        assert ready.wait(30)
+        assert stat.S_IMODE(os.stat(tmp_path / "robot.sock").st_mode) == 0o600
+        server._peer_uid = lambda connection: os.getuid() + 1          # someone else's process
+        from websockets.sync.client import unix_connect
+
+        with unix_connect(str(tmp_path / "robot.sock")) as connection:
+            connection.send(_json.dumps({"type": "join", "name": "Kit"}))
+            assert "only the life's account" in _json.loads(connection.recv(timeout=10))["error"]
+    finally:
+        server.stop()

@@ -8,7 +8,8 @@ Before, the bridge and the safety layer ran inside the life's own process
 (``--world robot:<config>``): if that process died, only the robot's own deadman stood
 between the body and the room. Here they run in the owner's container, from the image's
 code (which no self-change reaches), and the life is one client of them, over a Unix
-socket only its account may use (``SO_PEERCRED``)::
+socket only its account may use (``SO_PEERCRED``, ``--allow-uid``; without it, only the
+serving account itself, the socket 0600)::
 
     python live_in_world.py --world robot:/run/hbp-robot/robot.sock ...     # world/robot/remote.py
 
@@ -122,7 +123,10 @@ class RobotServer:
         self.config_path = Path(config)
         self.socket_path = Path(socket_path)
         self.status_path = Path(status) if status else None
-        self.allow_uid = allow_uid
+        # Without --allow-uid only this serving account may use the body (and the socket is
+        # 0600): never anyone who can reach the socket's folder.
+        self.open_to = allow_uid
+        self.allow_uid = allow_uid if allow_uid is not None else os.getuid()
         self.view = int(view)
         self.log = log
         self.realtime = realtime
@@ -190,7 +194,8 @@ class RobotServer:
         self.socket_path.parent.mkdir(parents=True, exist_ok=True)
         with unix_serve(self._session, str(self.socket_path), max_size=None) as server:
             self._server = server
-            os.chmod(self.socket_path, 0o666)                 # who may use it: SO_PEERCRED decides
+            # Who may use it: SO_PEERCRED decides; without --allow-uid, the socket is this account's alone.
+            os.chmod(self.socket_path, 0o666 if self.open_to is not None else 0o600)
             self.state = "accepting"
             self.started.append("accepting")
             self.write_status()
@@ -229,7 +234,7 @@ class RobotServer:
     def _session(self, connection) -> None:
         """One connection: refused unless it comes from the allowed account and no other being is
         joined; otherwise served until it ends, and the body is free again."""
-        if self.allow_uid is not None and self._peer_uid(connection) != self.allow_uid:
+        if self._peer_uid(connection) != self.allow_uid:
             self._refuse_connection(connection, "only the life's account may use its body")
             return
         if not self._busy.acquire(blocking=False):
@@ -367,7 +372,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--config", type=Path, required=True, help="the driver configuration (docs/robot.md)")
     parser.add_argument("--socket", type=Path, default=Path(SOCKET), help=f"where to serve it (default {SOCKET})")
     parser.add_argument("--status", type=Path, default=Path(STATUS), help=f"its status file (default {STATUS})")
-    parser.add_argument("--allow-uid", type=int, default=None, help="the only account that may use it (the life's)")
+    parser.add_argument("--allow-uid", type=int, default=None,
+                        help="the only account that may use it (the life's; deploy passes it); without it, "
+                             "only this serving account may, and the socket is 0600")
     parser.add_argument("--view", type=int, default=448,
                         help="the camera's view before a being asks (default 448, the presets' eye)")
     parser.add_argument("--check", action="store_true",
