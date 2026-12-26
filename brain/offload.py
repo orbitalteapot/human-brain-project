@@ -19,10 +19,12 @@ CPU, ZeRO-Offload style). What moves is the arithmetic of the layers that hold m
   ``stream_dtype`` (bf16 by default: half the bytes over PCIe, upcast to fp32 on the card;
   bf16 is the precision the project keeps the Spark's weights in anyway), the next unit's
   weights copied on a side stream while this one computes (``_prefetch``);
-* **gradients** (``_Ship``): a weight fetched to the card is tied to its host master by a
-  small autograd function whose backward brings the gradient home in the master's dtype,
-  so autograd accumulates it in the master's ``.grad`` and the CPU optimizer steps as
-  always. A resident copy is fetched again only when its master changed (its version
+* **gradients** (``_Ship``, ``Offload.keep``): a weight fetched to the card is tied to its
+  host master by a small autograd function; its gradient is summed on the card over the
+  whole backward pass (every window of a step that called the layer) and sent home once,
+  added to the master's ``.grad``, so the CPU optimizer steps as always and PCIe carries a
+  step's gradients once, not once a window (where the card has no room for the sums, a
+  gradient goes home at once). A resident copy is fetched again only when its master changed (its version
   counter moves when the optimizer steps), so a day pays nothing for it;
 * **partial nights, growth, checkpoints** are untouched: a frozen layer's weights take no
   gradient; a layer grown later runs on the CPU, correctly, until ``attach`` is called
@@ -76,19 +78,30 @@ def unit_bytes(unit: nn.Module, dtype: torch.dtype = torch.float32) -> int:
 
 class _Ship(torch.autograd.Function):
     """A host master's copy on the card, tied to it for gradients: forward hands back the
-    copy already made; backward brings the gradient home in the master's device and dtype."""
+    copy already made; backward keeps the gradient on the card for the whole backward pass
+    (``Offload.keep``: once a step, however many windows used the layer) or, where the card
+    has no room for it, brings it home now in the master's device and dtype."""
 
     @staticmethod
-    def forward(ctx, master: torch.Tensor, ready: torch.Tensor) -> torch.Tensor:
-        """``ready`` (the copy on the card) as a new tensor whose gradient goes to ``master``."""
+    def forward(ctx, master: torch.Tensor, ready: torch.Tensor, sink) -> torch.Tensor:
+        """``ready`` (the copy on the card) as a new tensor whose gradient goes to ``master``;
+        ``sink``: the ``Offload`` that may keep it on the card (None: home at once)."""
         ctx.home = (master.device, master.dtype)
+        ctx.sink = sink
+        ctx.master = master
         return ready.detach().view_as(ready)
 
     @staticmethod
     def backward(ctx, grad: torch.Tensor):
-        """The gradient on the card, moved to the master's device and dtype (none for the copy)."""
+        """The gradient kept on the card until the backward pass ends (``Offload.keep``), or
+        moved to the master's device and dtype now; none for the copy or the sink."""
+        sink, master = ctx.sink, ctx.master
+        if sink is not None and sink.keep(master, grad):
+            return None, None, None
         device, dtype = ctx.home
-        return grad.to(device=device, dtype=dtype), None
+        if sink is not None:
+            sink.count_home(grad)
+        return grad.to(device=device, dtype=dtype), None, None
 
 
 def _move(value, device: torch.device, dtype: Optional[torch.dtype] = None):
@@ -127,11 +140,14 @@ class Offload:
     says how). ``budget``: bytes of the card resident units may take (default: its free memory
     x ``CARD_SHARE`` less ``WORKING_BYTES`` and two buffers of the largest layer);
     ``stream_dtype``: the dtype streamed units cross in (None: their own), always computed in
-    ``compute_dtype`` on the card; ``host``: where the masters live (the CPU)."""
+    ``compute_dtype`` on the card; ``host``: where the masters live (the CPU); ``accumulate``:
+    gradients summed on the card over a backward pass and sent home once (``keep``), within
+    ``grad_budget`` bytes (None: what the card has free)."""
 
     def __init__(self, device, budget: Optional[float] = None,
                  stream_dtype: Optional[torch.dtype] = torch.bfloat16,
-                 compute_dtype: torch.dtype = torch.float32, host="cpu"):
+                 compute_dtype: torch.dtype = torch.float32, host="cpu", accumulate: bool = True,
+                 grad_budget: Optional[float] = None):
         self.device = torch.device(device)
         self.host = torch.device(host)
         self.stream_dtype = stream_dtype
@@ -147,6 +163,16 @@ class Offload:
         self._pending: Optional[_Unit] = None
         #: Bytes that crossed to the card (resident uploads and streams), for measuring.
         self.fetched_bytes = 0
+        #: Gradients kept on the card for a whole backward pass (``keep``) and sent home once
+        #: (``_flush``), within ``grad_budget`` bytes (None: what the card has free); how many
+        #: gradient tensors went home and their bytes, for measuring.
+        self.accumulate = bool(accumulate)
+        self.grad_budget = None if grad_budget is None else float(grad_budget)
+        self.grads_home = 0
+        self.grad_bytes_home = 0
+        self._kept: Dict[int, list] = {}
+        self._kept_bytes = 0
+        self._flush_queued = False
         self._lock = threading.RLock()
         self._side = _cuda_side(self.device)
 
@@ -274,7 +300,7 @@ class Offload:
             if copy is None:
                 copy = self._upload(entry, name, master)
             if torch.is_grad_enabled() and isinstance(master, nn.Parameter) and master.requires_grad:
-                copy = _Ship.apply(master, copy)
+                copy = _Ship.apply(master, copy, self)
             out[name] = copy
         return out
 
@@ -348,6 +374,56 @@ class Offload:
             self.fetched_bytes += copy.numel() * copy.element_size()
             out[name] = copy.to(self.compute_dtype) if copy.is_floating_point() else copy
         return out
+
+    # ---------------------------------------------------------------- gradients
+    def keep(self, master: torch.Tensor, grad: torch.Tensor) -> bool:
+        """Add ``grad`` (a layer's gradient from one of its calls) to its master's sum on the card,
+        sent home once when this backward pass ends (``_flush``, queued on autograd's engine): a
+        step's windows each call a layer, and its gradient crosses once, not once a window.
+        False where the card has no room for one more sum (``grad_budget``), or ``accumulate`` is
+        off: it goes home now."""
+        if not self.accumulate:
+            return False
+        with self._lock:
+            kept = self._kept.get(id(master))
+            if kept is None:
+                size = grad.numel() * grad.element_size()
+                if self._kept_bytes + size > self._grad_room():
+                    return False
+                self._kept[id(master)] = [master, grad.detach().clone()]
+                self._kept_bytes += size
+            else:
+                kept[1].add_(grad.detach())
+            if not self._flush_queued:
+                torch.autograd.Variable._execution_engine.queue_callback(self._flush)
+                self._flush_queued = True
+            return True
+
+    def _grad_room(self) -> float:
+        """Bytes the gradients kept on the card may take: ``grad_budget``, else what the card has
+        free less ``WORKING_BYTES`` (a CPU "device": unbounded)."""
+        if self.grad_budget is not None:
+            return self.grad_budget
+        return max(self.free_bytes() - WORKING_BYTES, 0.0) + self._kept_bytes
+
+    def _flush(self) -> None:
+        """At the end of the backward pass: each gradient kept on the card goes home once, added to
+        its master's ``.grad`` (where the host's own part of the graph, the tied lexicon's reading,
+        already put its share)."""
+        with self._lock:
+            kept, self._kept, self._kept_bytes, self._flush_queued = self._kept, {}, 0, False
+        for master, grad in kept.values():
+            self.count_home(grad)
+            home = grad.to(device=master.device, dtype=master.dtype)
+            if master.grad is None:
+                master.grad = home
+            else:
+                master.grad.add_(home)
+
+    def count_home(self, grad: torch.Tensor) -> None:
+        """Count one gradient tensor sent home (``grads_home``, ``grad_bytes_home``)."""
+        self.grads_home += 1
+        self.grad_bytes_home += grad.numel() * grad.element_size()
 
     # ---------------------------------------------------------------- saying it
     def describe(self) -> str:

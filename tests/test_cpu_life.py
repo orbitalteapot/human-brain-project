@@ -133,6 +133,48 @@ def test_a_resident_copy_follows_its_master_through_the_optimizers_step():
         assert torch.equal(plain.language_logits(state, tokens), moved.language_logits(state, tokens))
 
 
+def test_a_steps_gradients_cross_once_not_once_a_window():
+    plain, kept, cfg = brain_pair()
+    per_window = copy.deepcopy(plain)
+    summed = offload.Offload("cpu", budget=0, stream_dtype=None).attach(kept)
+    each = offload.Offload("cpu", budget=0, stream_dtype=None, accumulate=False).attach(per_window)
+    state, generator, windows = torch.randn(1, 64), torch.Generator().manual_seed(2), 4
+    heard = [torch.randint(1, 200, (1, 16), generator=generator) for _ in range(windows)]
+    for model in (plain, kept, per_window):                       # one backward over a step's windows
+        sum(model.language_logits(state, words).float().pow(2).mean() for words in heard).backward()
+    assert summed.grads_home > 0 and each.grads_home == windows * summed.grads_home
+    assert each.grad_bytes_home == windows * summed.grad_bytes_home
+    for (name, a), b, c in zip(plain.named_parameters(), kept.parameters(), per_window.parameters()):
+        if a.grad is not None:
+            assert torch.allclose(a.grad, b.grad, rtol=1e-5, atol=1e-7), name     # summed in another order
+            assert torch.allclose(a.grad, c.grad, rtol=1e-5, atol=1e-7), name
+    # A card without room for the sums sends each home at once, as before.
+    tight = copy.deepcopy(plain)
+    for p in tight.parameters():
+        p.grad = None
+    none = offload.Offload("cpu", budget=0, stream_dtype=None, grad_budget=0).attach(tight)
+    sum(tight.language_logits(state, words).float().pow(2).mean() for words in heard).backward()
+    assert none.grads_home == each.grads_home
+
+
+def test_a_night_steps_gradients_cross_once_a_step(capsys):
+    counted = {}
+
+    def install(accumulate):
+        def attach(model):
+            counted[accumulate] = offload.Offload("cpu", budget=0, stream_dtype=None, accumulate=accumulate).attach(model)
+        return attach
+
+    cfg = donor_cfg()
+    for accumulate in (True, False):
+        speed.time_night(cfg, windows=3, steps=1, offload=install(accumulate))
+    # Two steps each (one untimed, one timed) of three windows: a third of the crossings.
+    assert counted[False].grads_home >= 3 * counted[True].grads_home > 0
+    saved = 1 - counted[True].grad_bytes_home / counted[False].grad_bytes_home
+    print(f"gradient bytes home a night step, three windows: {counted[False].grad_bytes_home:,} -> "
+          f"{counted[True].grad_bytes_home:,} ({saved:.0%} less)")
+
+
 def test_streaming_in_bf16_is_the_weights_rounded_to_bf16():
     plain, moved, cfg = brain_pair(tie=False)
     offload.Offload("cpu", budget=0).attach(moved)                                    # bf16 by default
@@ -197,6 +239,7 @@ def test_a_life_whose_world_waits_for_it_keeps_to_the_clock(monkeypatch):
     for lockstep, paced in ((True, True), (False, True), (False, False)):
         slept.clear()
         life = SimpleNamespace(running=True, paced=paced, tick=lambda: None,
+                               disk=SimpleNamespace(paused=lambda: False, failed=lambda error: False),
                                args=SimpleNamespace(fast=False, lockstep=lockstep))
         live_in_world.Living.run(life, ticks=3)
         # A served world in real time paces itself; in lockstep the life does, never faster than the clock.
