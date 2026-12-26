@@ -1372,6 +1372,7 @@ class Living:
             return
         with self.lock:
             self._day_decision = day.night()
+            day.rest()                          # its tensors let go: the night's trainer has the memory
         print(f"[night] day: {self._day_decision['summary']}")
 
     def _day_row(self) -> None:

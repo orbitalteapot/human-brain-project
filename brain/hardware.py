@@ -499,7 +499,9 @@ def meta_counts(cfg) -> dict:
     regions = {name: sum(p.numel() for p in {id(q): q for q in module.parameters()}.values())
                for name, module in brain.named_children()}
     regions["narrative"] = sum(p.numel() for p in narrative.parameters())
-    return {"trainable": trainable, "mirrored": mirrored, "regions": regions}
+    from .day_learning import parameters
+
+    return {"trainable": trainable, "mirrored": mirrored, "regions": regions, "day": parameters(brain)}
 
 
 # ------------------------------------------------------- activations, measured
@@ -681,7 +683,10 @@ def life_plan(cfg, *, eight_bit: bool = True, snapshots: str = "disk", forks: in
     activations from the CPU measurements (``ACTIVATION_FITS``), the episodic stores at
     the preset's capacity, and the headroom ``brain.machines`` keeps. Phases:
 
-    * ``day``: the living brain (bf16, no gradient), its working memory, the session's
+    * ``day``: the living brain (bf16, no gradient), its day learner (``day_learning.planned_bytes``:
+      the state and buffers of what learns by day; at night it rests, holding at most what it kept,
+      ``night_bytes``, and in the accelerated days it learns as by day), its working memory, the
+      session's
       episodic store, the day's frames kept for its night (``DAY_TICKS_KEPT``), a fork for
       the daily battery or a protocol (its weights, its copy of the store, and the
       checkpoint it is loading), the gate container at its limit;
@@ -722,6 +727,13 @@ def life_plan(cfg, *, eight_bit: bool = True, snapshots: str = "disk", forks: in
     store = cfg.episodic_capacity * ((cfg.model_dim + cfg.identity_dim) * 2.0 + 1
                                      + EPISODE_PYTHON_BYTES) / gb
     weights = P * w / gb
+    from .day_learning import night_bytes, planned_bytes
+
+    # The living brain's day learner (brain/day_learning.py): its state and buffers by day and in
+    # the accelerated days; by night it rests, holding at most the change it kept until the night's
+    # checkpoint holds it.
+    day = planned_bytes(cfg, int(counts.get("day", 0))) / gb
+    resting = night_bytes(int(counts.get("day", 0))) / gb
     state = (P * (2 * w + moments) + M * w) / gb
     snapshot = (P + M) * w / gb
     held = NESTED_SNAPSHOTS * snapshot if snapshots == "memory" else 0.0
@@ -739,24 +751,25 @@ def life_plan(cfg, *, eight_bit: bool = True, snapshots: str = "disk", forks: in
 
     kept = day_frames_gb(cfg)
     phases = {
-        "day": phase({"living brain": weights, "its working memory": INFERENCE_GB,
+        "day": phase({"living brain": weights, "its day learner": day, "its working memory": INFERENCE_GB,
                       "episodic store": store, "the day's frames": kept,
                       "a fork (battery or protocol)": forks * (weights + store),
                       "the fork's checkpoint, loading": forks * weights}, True),
-        "infancy": phase({"training state": state,
+        "infancy": phase({"training state": state, "its day learner": day,
                           f"activations ({rows} x {cfg.sequence_length})": act_life / gb,
                           "undo snapshots": held, "episodic store": store,
                           "features in flight": features * windows / gb}, True),
-        "night": phase({"living brain": weights, "training state": state,
+        "night": phase({"living brain": weights, "its day learner (resting)": resting, "training state": state,
                         f"activations ({rows} x {cfg.sequence_length})":
                             max(act_life, act_text) / gb,
                         "undo snapshots": held, "episodic stores (2)": 2 * store,
                         "the day's frames": kept,
                         "features in flight": features * windows / gb}, False),
-        "night, self-change": phase({"living brain": weights, "training state": state,
+        "night, self-change": phase({"living brain": weights, "its day learner (resting)": resting,
+                                     "training state": state,
                                      "episodic stores (2)": 2 * store,
                                      "the day's frames": kept}, True),
-        "night, start": phase({"living brain": weights,
+        "night, start": phase({"living brain": weights, "its day learner": day,     # before it rests
                                "trainer (weights, EMA)": (P + M) * w / gb,
                                "checkpoint loading": (P * (w + moments) + M * w) / gb,
                                "episodic stores (2)": 2 * store,
@@ -771,7 +784,7 @@ def life_plan(cfg, *, eight_bit: bool = True, snapshots: str = "disk", forks: in
     return {
         "trainable": int(P), "mirrored": int(M), "regions": counts["regions"],
         "model_dim": cfg.model_dim, "notes": notes, "eight_bit": eight_bit,
-        "snapshots": snapshots, "bytes_per_param": state * gb / P,
+        "snapshots": snapshots, "bytes_per_param": state * gb / P, "day_gb": day, "day_parameters": int(counts.get("day", 0)),
         "snapshot_gb": snapshot, "store_gb": store, "phases": phases, "pipeline": pipeline,
         "pipeline_batch": batch, "peak": (peak_name, phases[peak_name]["total"]),
         "machine_gb": target, "margin_gb": target - phases[peak_name]["total"],

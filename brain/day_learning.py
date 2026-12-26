@@ -112,6 +112,47 @@ class DaySettings:
     times: int = 16
 
 
+# ------------------------------------------------------------------ what it holds, planned
+#: Bytes the day learner holds per day-learned parameter, besides the weight itself: a float32
+#: anchor (the night's weights), the float32 delta, Adam's two float32 moments, the float32 gradient
+#: a step computes; and a float32 copy to step, where the weights are not float32 themselves.
+STATE_BYTES = 4.0 + 4.0 + 8.0 + 4.0
+COPY_BYTES = 4.0
+
+
+def parameters(model) -> int:
+    """The day-learned parameters of ``model`` (``Brain.day_learning_groups``), each counted once."""
+    unique = {id(p): p for params in model.day_learning_groups().values() for p in params}
+    return int(sum(p.numel() for p in unique.values()))
+
+
+def state_bytes(count: int, param_dtype: str = "bf16") -> float:
+    """What the day learner holds for ``count`` day-learned parameters (``STATE_BYTES``, and
+    ``COPY_BYTES`` more where the weights are not float32): 24 bytes each in bf16, 20 in fp32."""
+    return float(count) * (STATE_BYTES + (0.0 if param_dtype == "fp32" else COPY_BYTES))
+
+
+def buffer_bytes(cfg, settings: Optional["DaySettings"] = None) -> float:
+    """Its buffers at their fullest: the short buffer's rows and the held-out reservoir's, each the
+    cerebellum's input (``memory_dim``) with the moment it was graded against (``model_dim``), and
+    the striatum's input (``memory_dim``) with its progress, in float32."""
+    settings = settings or DaySettings()
+    rows = int(settings.buffer) + int(settings.held)
+    return float(rows) * (2 * int(cfg.memory_dim) + int(cfg.model_dim) + 1) * 4.0
+
+
+def planned_bytes(cfg, count: int) -> float:
+    """What the living brain's day learner takes by day, planned (``hardware.life_plan``, ``./hbp
+    fit``'s day): ``state_bytes`` and ``buffer_bytes``."""
+    return state_bytes(count, str(getattr(cfg, "param_dtype", "bf16"))) + buffer_bytes(cfg)
+
+
+def night_bytes(count: int) -> float:
+    """What it holds by night, resting (``DayLearner.rest``): at most the day's change it kept
+    (``folded``, float32 on the CPU) until the night's checkpoint holds it."""
+    return float(count) * 4.0
+
+
 def sidecar(checkpoint) -> Path:
     """Where a life's day delta is kept beside its checkpoint: ``<checkpoint>.day.pt``."""
     checkpoint = Path(checkpoint)
@@ -735,11 +776,24 @@ class DayLearner:
         self.folded[group.name] = {"delta": delta, "anchor": before["anchor"] if before else group.anchor_print,
                                    "live": fingerprint(group.params), "names": list(group.names)}
 
+    def rest(self) -> None:
+        """The night, once its check is done (``night``): held still (``freeze("night")``) and its
+        tensors let go — the float32 copies and anchors, the deltas, Adam's moments, the buffers and
+        the held-out moments — so the night's trainer has their memory (``hardware.life_plan``: by
+        night it holds only what it folded, until a checkpoint holds that). ``morning`` binds them
+        again on the night's weights."""
+        self.freeze("night", "the night trains")
+        self.groups = {}
+        for reservoir in self.held.values():
+            reservoir.rows, reservoir.seen = [], 0
+        self._clear_buffer()
+
     def morning(self, saved: bool) -> None:
         """After the night: what was folded is in the checkpoint the night ``saved`` (else it stays
         remembered beside it), and a new day begins on the weights the living brain has now."""
         if saved:
             self.folded = {}
+        self.thaw("night")
         self.begin_day()
 
     # ------------------------------------------------------------------ beside the checkpoint

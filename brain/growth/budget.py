@@ -289,13 +289,17 @@ def workspace_shape(model) -> Dict[str, int]:
     ``paired``: the self cortex's layer parameters per workspace layer, which a partial night
     trains and freezes with the workspace layer each is paired with (``partial.paired``); and the
     language's stacks (``language_layers``): how many layers, and their trainable parameters in
-    regions the slow copy mirrors (``language_mirrored``) and in the others (``language_plain``)."""
+    regions the slow copy mirrors (``language_mirrored``) and in the others (``language_plain``); and
+    ``day``: the parameters the day learns (``day_learning.parameters``)."""
     from ..brain import TARGET_MODULES
+    from ..day_learning import parameters
 
+    groups = getattr(model, "day_learning_groups", None)
+    day = parameters(model) if callable(groups) else 0
     workspace = workspace_of(model)
     if workspace is None or not len(workspace.layers):
         return {"layers": 0, "per_layer": 0, "hidden": 0, "dim": 0, "paired": 0,
-                "language": 0, "language_mirrored": 0, "language_plain": 0}
+                "language": 0, "language_mirrored": 0, "language_plain": 0, "day": day}
     last = workspace.layers[-1]
     per_layer = sum(p.numel() for p in last.parameters())
     hidden = ffn_hidden(last) or 0
@@ -310,7 +314,7 @@ def workspace_shape(model) -> Dict[str, int]:
     return {"layers": len(workspace.layers), "per_layer": int(per_layer), "hidden": hidden, "dim": dim,
             "paired": int(round(selfs / len(workspace.layers))),
             "language": sum(len(layers) for _, layers in stacks),
-            "language_mirrored": int(counted["mirrored"]), "language_plain": int(counted["plain"])}
+            "language_mirrored": int(counted["mirrored"]), "language_plain": int(counted["plain"]), "day": day}
 
 
 def _activation_bytes(cfg) -> float:
@@ -398,6 +402,7 @@ class Budget:
     language_layers: int = 0            # the language's stacks' layers (``language_layers``)
     language_mirrored: int = 0          # their parameters the slow copy mirrors (reading's)
     language_plain: int = 0             # and those it does not (speech's)
+    day_parameters: int = 0             # the parameters the living brain learns by day (day_learning.py)
 
     # ---------------------------------------------------------------- figures
     @property
@@ -565,6 +570,13 @@ def _build(cfg, memory: Dict[str, object], *, trainable: int, optimizer: str, sh
         resident[stored] = episodic_bytes(cfg, stores)
     if life_copy:
         resident["the life's own copy of the weights, while the night trains one"] = trainable * weights
+        from ..day_learning import night_bytes
+
+        if shape.get("day"):
+            # Its day learner rests by night (brain/day_learning.py, ``DayLearner.rest``): at most
+            # the change it kept, until the night's checkpoint holds it.
+            resident["the life's day learner, resting (what it kept, until the night's checkpoint holds it)"] = \
+                night_bytes(int(shape["day"]))
     if card:
         held = hardware.NESTED_SNAPSHOTS * trainable * weights
         notes.append(("" if not stores else f"{stored} ({episodic_bytes(cfg, stores) / GB:.1f} GB) and ")
@@ -593,7 +605,8 @@ def _build(cfg, memory: Dict[str, object], *, trainable: int, optimizer: str, sh
         paired_per_layer=int(shape.get("paired", 0) or 0),
         language_layers=int(shape.get("language", 0) or 0),
         language_mirrored=int(shape.get("language_mirrored", 0) or 0),
-        language_plain=int(shape.get("language_plain", 0) or 0))
+        language_plain=int(shape.get("language_plain", 0) or 0),
+        day_parameters=int(shape.get("day", 0) or 0))
     return budget.with_cap(cap_gb)
 
 

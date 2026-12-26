@@ -1122,14 +1122,15 @@ def _optimizer(name: str) -> str:
     return "AdamW (fp32 state)" if name == "plain" else "AdamW8bit (bitsandbytes)"
 
 
-def day_need(cfg, memory: Dict[str, object], trainable: int, eight_bit: bool) -> Tuple[float, str]:
+def day_need(cfg, memory: Dict[str, object], trainable: int, eight_bit: bool,
+             day_bytes: float = 0.0) -> Tuple[float, str]:
     """Bytes the brain needs by day on the core, and what that counts. On the Spark the life's
-    plan's day (``hardware.life_plan``: the living brain, its working memory, the session's
-    store, a fork for the daily battery and the checkpoint it loads, the gate container, the
-    Spark's headroom). On a card: its reserve, the parts beside it, the living brain and a fork
-    for the daily battery (two copies of the weights) and the working memory of a moment (the
-    stores are in the host's memory). Without a GPU, the same in the machine's memory with the
-    session's store."""
+    plan's day (``hardware.life_plan``: the living brain, its day learner, its working memory, the
+    session's store, a fork for the daily battery and the checkpoint it loads, the gate container,
+    the Spark's headroom). On a card: its reserve, the parts beside it, the living brain, its day
+    learner (``day_bytes``: ``day_learning.planned_bytes``) and a fork for the daily battery (two
+    copies of the weights) and the working memory of a moment (the stores are in the host's
+    memory). Without a GPU, the same in the machine's memory with the session's store."""
     from .. import hardware
     from .budget import episodic_bytes, headroom, neighbours, on_the_spark
 
@@ -1138,10 +1139,11 @@ def day_need(cfg, memory: Dict[str, object], trainable: int, eight_bit: bool) ->
         return float(plan["phases"]["day"]["total"]) * GB, "the life's plan's day on the Spark"
     weights = 2.0 if cfg.param_dtype == "bf16" else 4.0
     need = (headroom(memory) + sum(neighbours(memory).values()) + 2 * trainable * weights
-            + hardware.INFERENCE_GB * GB)
+            + hardware.INFERENCE_GB * GB + float(day_bytes))
     if not memory.get("gpu"):
         need += episodic_bytes(cfg, 1)
-    return need, "the living brain and a fork for the daily battery, a moment's working memory, the parts beside it"
+    return need, ("the living brain and a fork for the daily battery, its day learner, a moment's working memory, "
+                  "the parts beside it")
 
 
 #: What the parts beside the life take of a machine's RAM where it holds the brain there, in
@@ -1256,7 +1258,10 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
                 plan = dc.replace(tried, rows=rows, reason=f"{tried.reason} (at {rows} row{'s' if rows != 1 else ''} "
                                                            f"a step: {NIGHT_BATCH} do not fit)")
                 break
-    day, day_counts = day_need(cfg, memory, alone.trainable, "8bit" in alone.optimizer.lower())
+    from ..day_learning import planned_bytes
+
+    day, day_counts = day_need(cfg, memory, alone.trainable, "8bit" in alone.optimizer.lower(),
+                               day_bytes=planned_bytes(cfg, alone.day_parameters))
     if host and "advisor" in roles:
         # Its weights are among the parts beside it, by day and by night (``_host_neighbours``).
         day_counts += "; the advisor's weights, mapped from its file (resident by day and by night)"
