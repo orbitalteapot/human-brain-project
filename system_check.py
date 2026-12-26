@@ -1223,6 +1223,14 @@ def check_memory(checklist: Checklist, cfg, batch: int, encode_here: bool = Fals
                   "docs/hardware.md has the table.")
 
 
+def godot_version(text: str) -> Optional[Tuple[int, ...]]:
+    """The version ``godot --version`` prints (``4.4.1.stable.official.49a5bc7b6``) as numbers
+    to compare, ``(4, 4, 1)``; None when it does not start with MAJOR.MINOR. Each part is read
+    whole, so 4.10 is after 4.9."""
+    found = re.match(r"(\d+)\.(\d+)(?:\.(\d+))?", text.strip())
+    return tuple(int(part) for part in found.groups() if part is not None) if found else None
+
+
 def check_godot(checklist: Checklist) -> None:
     """On the world PC: a Godot binary (``GODOT_BIN``, on the PATH, or the one get_godot.py
     fetched) that runs and is 4.3 or newer."""
@@ -1243,8 +1251,8 @@ def check_godot(checklist: Checklist) -> None:
     except (OSError, subprocess.TimeoutExpired, IndexError) as error:
         checklist.add("godot", FAIL, f"{found} does not run: {error}")
         return
-    parts = version.split(".")
-    good = len(parts) > 1 and parts[0].isdigit() and (int(parts[0]), int(parts[1][:1] or 0)) >= (4, 3)
+    number = godot_version(version)
+    good = number is not None and number >= (4, 3)
     checklist.add("godot", OK if good else FAIL, f"{found}: {version}",
                   "" if good else "Godot 4.3 or newer is needed (4.4+ for Jolt physics).")
 
