@@ -155,9 +155,25 @@ def cmd_status(args) -> int:
     return 0
 
 
+def cmd_fit(args) -> int:
+    """``fit``: the brain sizes the machines ``./hbp fit`` sends (its request: the core's
+    machine, the core shards, what shares the core's memory) hold, and the living brain's
+    nights there when ``--checkpoint`` has one (``fit.sizes``), as one line of JSON."""
+    import sys
+
+    from . import fit
+
+    given = args.request.strip()
+    text = sys.stdin.read() if given == "-" else given if given.startswith("{") else \
+        Path(given).read_text(encoding="utf-8")
+    checkpoint = args.checkpoint if args.checkpoint is not None and args.checkpoint.exists() else None
+    print(json.dumps(fit.sizes(json.loads(text), checkpoint=checkpoint), default=str))
+    return 0
+
+
 def parser() -> argparse.ArgumentParser:
     """The argument parser: ``room``, ``grow`` and ``status``, sharing the options that say
-    which brain and which machines are measured."""
+    which brain and which machines are measured; and ``fit``, for ``./hbp fit``."""
     top = argparse.ArgumentParser(prog="python -m brain.growth", description=__doc__)
     sub = top.add_subparsers(dest="command", required=True)
 
@@ -196,6 +212,12 @@ def parser() -> argparse.ArgumentParser:
     grow.set_defaults(func=cmd_grow)
     state = common(sub.add_parser("status", help="how far the growth you asked for has come"))
     state.set_defaults(func=cmd_status)
+    fits = sub.add_parser("fit", help="for ./hbp fit: the brain sizes a set of machines holds (JSON in, JSON "
+                                      "out), and the living brain's nights there")
+    fits.add_argument("--request", default="-", help="the machines and where each part runs, as ./hbp fit "
+                                                    "sends them: the JSON itself, a file, or - for stdin")
+    fits.add_argument("--checkpoint", type=Path, default=None, help="the living brain, if there is one")
+    fits.set_defaults(func=cmd_fit)
     return top
 
 

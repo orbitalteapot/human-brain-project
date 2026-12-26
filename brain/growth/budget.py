@@ -147,8 +147,25 @@ def device_memory(device) -> Dict[str, object]:
             "free": free, "unified": True, "gpu": False}
 
 
+def planned_memory(name: str, total: float, *, gpu: bool, unified: bool,
+                   neighbours: Optional[Dict[str, float]] = None) -> Dict[str, object]:
+    """A machine as the owner describes it rather than as this process finds it, in
+    ``device_memory``'s form: ``name``, ``total`` bytes, a GPU or not, its memory unified with
+    the CPU's or not, and ``neighbours``: what other processes take there beside the life
+    (bytes by what they are: the world, the senses' hosts on the same card). ``./hbp fit``
+    plans each machine set with these (``brain/growth/fit.py``); nothing about the machine
+    this runs on is read for it (``on_the_spark``, ``neighbours``)."""
+    return {"name": str(name), "total": float(total), "free": None, "gpu": bool(gpu),
+            "unified": bool(unified), "planned": True,
+            "neighbours": {str(k): float(v) for k, v in (neighbours or {}).items()}}
+
+
 def on_the_spark(memory: Dict[str, object], sign: Optional[Path] = None) -> bool:
-    """A unified GPU pool (the Spark's GB10), or this process among the Spark's containers."""
+    """A unified GPU pool (the Spark's GB10), or this process among the Spark's containers.
+    A planned machine (``planned_memory``) is judged by what it is said to be alone: the
+    process planning it may well run among the Spark's containers."""
+    if memory.get("planned"):
+        return bool(memory.get("gpu") and memory.get("unified"))
     sign = CONTAINER_SIGN if sign is None else sign
     return bool(memory.get("gpu") and memory.get("unified")) or sign.exists()
 
@@ -171,7 +188,13 @@ def neighbours(memory: Optional[Dict[str, object]] = None, environ=None,
                sign: Optional[Path] = None) -> Dict[str, float]:
     """On the Spark: everything that is not the life's tensors, by the life's plan.
     ``HBP_NEIGHBOURS_GB`` (anywhere): what the other processes and containers beside the
-    life take, instead of the plan's containers and gate."""
+    life take, instead of the plan's containers and gate. A planned machine
+    (``planned_memory``): the Spark's plan where it is a Spark, and the neighbours it was
+    described with; this process's environment says nothing about it."""
+    if (memory or {}).get("planned"):
+        out = spark_neighbours() if on_the_spark(memory) else {}
+        out.update({str(k): float(v) for k, v in (memory.get("neighbours") or {}).items()})
+        return out
     environ = os.environ if environ is None else environ
     out = spark_neighbours() if on_the_spark(memory or {}, sign) else {}
     given = environ.get("HBP_NEIGHBOURS_GB")
@@ -538,19 +561,21 @@ def _mirrored(trainer) -> Optional[int]:
 def measure_config(cfg, device="auto", *, batch: Optional[int] = None, stores: int = NIGHT_STORES,
                    life_copy: bool = False, cap_gb: Optional[float] = None,
                    optimizer: Optional[str] = None, teacher_gb: float = 0.0,
-                   shape: Optional[dict] = None) -> Budget:
+                   shape: Optional[dict] = None, memory: Optional[Dict[str, object]] = None) -> Budget:
     """The budget of a brain made from ``cfg`` (a checkpoint's config sidecar) on this
     machine, without loading it: parameters counted on the meta device. What ``./hbp
-    check`` and ``./hbp grow --plan`` read."""
+    check`` and ``./hbp grow --plan`` read. ``memory``: another machine's, as the owner
+    describes it (``planned_memory``: what ``./hbp fit`` asks), instead of this one's."""
     import torch
 
     from ..brain import TARGET_MODULES, Brain
     from ..hardware import sized
     from ..memory import NarrativeCortex
 
-    if device == "auto":
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-    memory = device_memory(device)
+    if memory is None:
+        if device == "auto":
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+        memory = device_memory(device)
     optimizer = optimizer or predicted_optimizer(cfg)
     # Countable where its donor and tokenizer are not (the life's plan's ``sized``).
     with sized(cfg) as (counted, notes):
