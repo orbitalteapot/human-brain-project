@@ -570,6 +570,11 @@ class Living:
         # >>> life: it joins as its name, or by a handle no one calls it by while it has none
         called = self.identity.world_name
         self.being = Being(called, self.world, perceiver=Perceiver(cfg.scene_objects))
+        # What it watched and read, kept with its life memory: back before its first look
+        # (an empty mind where nothing was kept yet), saved whenever the life saves.
+        from brain.embodiment.activities import ActivityMind, folder_beside
+
+        self.being.activity = ActivityMind().load(folder_beside(args.state))
         self.being.observation = self._join(args.kind)
         self.body.inhabit(args.world, self.identity.name or "someone with no name yet", form=self.form)
         self.house, self.house_move = note_move(args, self.world)   # the designed house, or its home
@@ -1616,10 +1621,15 @@ class Living:
                       "visitor and talk where it can hear you)")
 
     def save(self) -> None:
-        """Saves what it lives with: its session (its mind state and episodes), its name, its
-        friendships, and the self beside the checkpoint."""
+        """Saves what it lives with: its session (its mind state and episodes), what it
+        watched and read, its name, its friendships, and the self beside the checkpoint."""
         with self.lock:
             self.session.save()
+            activity = getattr(self.being, "activity", None)            # films, books, choices
+            if activity is not None:
+                from brain.embodiment.activities import folder_beside
+
+                activity.save(folder_beside(self.args.state))
             self.identity.save()                                        # life
             bonds = getattr(getattr(self, "friendship", None), "bonds", None)   # friendship
             if bonds is not None and bonds.path is not None:

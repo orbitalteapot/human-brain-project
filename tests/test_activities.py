@@ -647,3 +647,53 @@ def test_an_activity_token_says_nothing_of_company_in_a_slot_that_means_its_own(
     assert len(alone.features) == len(together.features) == len(FEATURES)
     assert alone.features[GEOMETRY.index("own")] == together.features[GEOMETRY.index("own")] == 0.0
     assert alone.features == together.features and alone.kind == together.kind == "film"
+
+
+def test_a_life_keeps_what_it_watched_and_read_across_a_restart(tmp_path, library, monkeypatch):
+    """The life (``live_in_world.Living``) watches the film on the sofa and reads a page of
+    a book, saves and stops; started again from the same folders, it still knows the film's
+    scenes and the page it read (``<state dir>/memory/activities``, beside its life memory).
+    A life that never kept any starts with nothing."""
+    from types import SimpleNamespace
+
+    import live_in_world
+    from test_embodiment import tiny
+
+    monkeypatch.setattr(live_in_world, "world_factory",
+                        lambda spec, cfg, seed=0, realtime=False, **options: (lambda i: _house(library)))
+    args = SimpleNamespace(
+        world="inprocess", checkpoint=tmp_path / "brain.pt", state=tmp_path / "world.state",
+        name="Ada", kind="being", window="01:00-05:00", corpora=tmp_path / "corpora",
+        journal=tmp_path / "journal.txt", workspace=tmp_path / "workspace", voice="",
+        consult=[], no_mind=True, fast=True, total_steps=100, seed=0, owner="Owner")
+    cfg = tiny("text,scene")
+    living = live_in_world.Living(args, cfg, torch.device("cpu"))
+    being, world = living.being, living.world
+    assert being.activity is not None and not being.activity.films.films and not being.activity.books.books
+
+    world.place_agent(being.name, *SOFA_FRONT)
+    being.send(Action(verb="sit", target="sofa"), "none")
+    being.send(Action(verb="watch", target="tv"), "none")
+    for _ in range(int(9.5 / TICK_SECONDS)):
+        being.perceive(cfg)
+        being.send(Action(), "none")
+    being.send(Action(verb="stand"), "none")
+    book = library.of_kind("book")[0]
+    world.place_agent(being.name, 10.9, 2.0, 0.0)                         # at the study shelf
+    being.send(Action(verb="read", target=book.id), "none")
+    for _ in range(3):
+        being.perceive(cfg)
+        being.send(Action(), "none")
+    living.save()
+    living.close()
+
+    again = live_in_world.Living(args, cfg, torch.device("cpu"))
+    try:
+        films, books = again.being.activity.films, again.being.activity.books
+        film = films.memory("river")
+        assert film is not None and film.title == "The River Film (2021)"
+        assert [line[2] for line in LINES] == [s.dialogue for s in film.scenes]
+        assert books.titles[book.id] == "The Orchard Keeper"
+        assert books.books[book.id].scenes[0].dialogue == library.page(book.id, 1)
+    finally:
+        again.close()

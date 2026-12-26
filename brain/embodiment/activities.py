@@ -331,7 +331,7 @@ class FilmDiary:
         self.finish()
         for item, memory in self.films.items():
             memory.save(folder / f"{item}.film.pt")
-        (folder / "films.json").write_text(json.dumps({"order": self.order, "titles": self.titles}))
+        _write_json(folder / "films.json", {"order": self.order, "titles": self.titles})
 
     def load(self, folder: Union[str, Path]) -> "FilmDiary":
         """Read back what ``save`` wrote under ``folder`` (films whose file is gone are left out).
@@ -409,10 +409,7 @@ class ReadingDiary:
         for item, memory in self.books.items():
             files[item] = _book_file(item)
             memory.save(folder / files[item])
-        index = folder / "books.json"
-        temporary = index.with_name(index.name + ".tmp")
-        temporary.write_text(json.dumps({"order": self.order, "titles": self.titles, "files": files}))
-        temporary.replace(index)
+        _write_json(folder / "books.json", {"order": self.order, "titles": self.titles, "files": files})
 
     def load(self, folder: Union[str, Path]) -> "ReadingDiary":
         """Read back what ``save`` wrote under ``folder``; nothing there (a save from before
@@ -437,6 +434,14 @@ class ReadingDiary:
 def _book_file(item: str) -> str:
     """The file a book's memory is kept in: a hash of its id, safe on any file system."""
     return hashlib.sha256(str(item).encode("utf-8")).hexdigest()[:24] + ".book.pt"
+
+
+def _write_json(path: Path, data: object) -> None:
+    """``data`` as JSON at ``path``, through a temporary file renamed over it: a crash leaves
+    the last whole file, never half of one."""
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(data), encoding="utf-8")
+    temporary.replace(path)
 
 
 # ----------------------------------------------------------------- choosing --
@@ -619,7 +624,7 @@ class ActivityMind:
         folder = Path(folder)
         self.films.save(folder / "films")
         self.books.save(folder / "books")
-        (folder / "chooser.json").write_text(json.dumps(self.chooser.state()))
+        _write_json(folder / "chooser.json", self.chooser.state())
 
     def load(self, folder: Union[str, Path]) -> "ActivityMind":
         """Read back what ``save`` wrote under ``folder`` (a save from before books were kept
@@ -630,6 +635,13 @@ class ActivityMind:
         if (folder / "chooser.json").exists():
             self.chooser.load_state(json.loads((folder / "chooser.json").read_text()))
         return self
+
+
+def folder_beside(state_path: Union[str, Path]) -> Path:
+    """Where a life keeps its ``ActivityMind`` (``save``, ``load``): ``<state dir>/memory/activities``,
+    with the rest of its life memory (``brain.memory.recollection.beside``), so a fork copies
+    it with that memory and forgetting a person sweeps it as it sweeps that folder."""
+    return Path(state_path).parent / "memory" / "activities"
 
 
 # ------------------------------------------------------- hooks for life.py --
