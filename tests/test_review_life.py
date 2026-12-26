@@ -20,6 +20,8 @@ and scripts/): each test fails without its fix.
 * the toolbox keeps the newest results of its calls, not every one its life made
   (``ToolBox.history``), and a save of its tools cut short keeps the approvals it had
   (``ToolBox.save_authored``);
+* an unreadable record of how it improves itself is kept aside and said, with any change to
+  its code that was waiting to be measured (``improve.load_improver``);
 * the ``change`` action reads and offers its voice only files it may change, never a
   protected one nor one outside its repository (``Mind._change_own_code``);
 * a life whose save fails as it stops still leaves the world and closes its memory and its
@@ -438,6 +440,29 @@ def test_a_save_of_its_tools_cut_short_keeps_the_approvals_it_had(tmp_path, monk
     monkeypatch.undo()
     later = ToolBox(workspace=tmp_path, timeout=20.0)
     assert later.restore() == ["double"] and later.call("double", x=4).value == 8
+
+
+# ------------------------------------------------------------------ improving itself
+def test_an_unreadable_record_of_improving_itself_is_kept_aside_and_said(tmp_path, capsys):
+    """A record of how it improves itself that could not be read was replaced, silently, by a
+    new one, and saved over at the night's end: a change to its own code it kept, waiting to
+    be measured the next night (and undone if it made things worse), was lost with nobody told."""
+    from brain.agency import improve as I
+
+    checkpoint = tmp_path / "life.pt"
+    path = I.improve_path(checkpoint)
+    path.write_text('{"records": {}, "awaiting": {"change": "c0ffee12", "domain": "practice:dates", '
+                    '"seed": 3, "before": {"dom', encoding="utf-8")         # cut short
+    improver = I.load_improver(checkpoint)
+    said = capsys.readouterr().out
+    assert "c0ffee12" in said and "waiting to be measured" in said, "said, with the change"
+    assert improver.awaiting is None and getattr(improver, "unreadable", "")
+    assert not path.exists()
+    [aside] = list(tmp_path.glob("life.pt.improve.json.unreadable-*"))
+    assert aside.read_text(encoding="utf-8").startswith('{"records"')
+    I.save_improver(improver, checkpoint)
+    assert aside.exists() and I.load_improver(checkpoint).awaiting is None
+    assert capsys.readouterr().out == ""
 
 
 # ------------------------------------------------------------------ changing its code
