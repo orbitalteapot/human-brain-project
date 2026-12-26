@@ -457,10 +457,11 @@ class Experiment:
             if not marker.is_file():
                 continue
             try:
-                pid = int(json.loads(marker.read_text()).get("pid") or 0)
-            except (OSError, ValueError, AttributeError):
-                pid = 0
-            if pid and _alive(pid):
+                said = json.loads(marker.read_text())
+                pid = int(said.get("pid") or 0)
+            except (OSError, ValueError, AttributeError, TypeError):
+                said, pid = {}, 0
+            if pid and _alive(pid, said.get("boot"), said.get("started")):
                 out.append(int(marker.parent.name) if marker.parent.name.isdigit() else 0)
         return out
 
@@ -479,7 +480,10 @@ class Experiment:
         number = 1 + max([int(self.info.get("runs") or 0),        # numbers go on after a run's copy went
                           *(int(p.name) for p in runs.iterdir() if p.name.isdigit())])
         home = runs / str(number)
-        marker = json.dumps({"pid": os.getpid(), "since": time.time()})
+        # The process by its id, and by what a reused id cannot share: the machine's boot and
+        # when the process started (``_alive``).
+        marker = json.dumps({"pid": os.getpid(), "since": time.time(), "boot": _boot_id(),
+                             "started": _started(os.getpid())})
         if not self.keep:
             (self.fork / ".running").write_text(marker)           # it goes with the copy
             os.rename(self.fork, home)
@@ -719,13 +723,41 @@ def _write_json(path: Path, value: Dict[str, Any]) -> None:
     write_atomically(path, json.dumps(value, indent=1, default=str), mode=0o644)
 
 
-def _alive(pid: int) -> bool:
+def _boot_id() -> Optional[str]:
+    """This boot of the machine (``/proc/sys/kernel/random/boot_id``), or None where there
+    is none to read."""
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip() or None
+    except OSError:
+        return None
+
+
+def _started(pid: int) -> Optional[int]:
+    """When process ``pid`` started, in clock ticks since the machine booted (``/proc/<pid>/stat``'s
+    22nd field), or None where there is none to read."""
+    try:
+        stat = Path(f"/proc/{int(pid)}/stat").read_text()
+        return int(stat[stat.rindex(")") + 2:].split()[19])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _alive(pid: int, boot: Optional[str] = None, started: Optional[int] = None) -> bool:
+    """Whether the process a ``.running`` marker names is still the one running: a process
+    of that id exists, and, where the marker says them, the machine has not booted again
+    since (``boot``) and that process started when the marker's did (``started``). A process
+    id is reused (a container started again numbers its processes afresh), so the id alone
+    would keep a dead run's copy for ever."""
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
-        return True
+        pass                                     # someone else's process: it exists
+    if boot is not None and _boot_id() is not None and boot != _boot_id():
+        return False
+    if started is not None and _started(pid) is not None and int(started) != _started(pid):
+        return False
     return True
 
 
