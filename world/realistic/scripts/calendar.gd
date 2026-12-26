@@ -9,8 +9,8 @@ static func date_string(y: int, m: int, d: int) -> String:
 	return "%04d-%02d-%02d" % [y, m, d]
 
 
+## Days since 1970-01-01 of "YYYY-MM-DD".
 static func _days(date: String) -> int:
-	# Days since 1970-01-01 of "YYYY-MM-DD".
 	var p := date.split("-")
 	return int(Time.get_unix_time_from_datetime_dict({"year": int(p[0]), "month": int(p[1]), "day": int(p[2]),
 		"hour": 0, "minute": 0, "second": 0}) / 86400)
@@ -21,8 +21,8 @@ static func _from_days(days: int) -> String:
 	return date_string(int(d["year"]), int(d["month"]), int(d["day"]))
 
 
+## The weekday of a day number: 0 Sunday .. 6 Saturday (1970-01-01 was a Thursday).
 static func _weekday(days: int) -> int:
-	# 0 Sunday .. 6 Saturday (1970-01-01 was a Thursday).
 	return (days + 4) % 7
 
 

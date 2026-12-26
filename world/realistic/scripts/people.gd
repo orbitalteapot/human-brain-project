@@ -1126,8 +1126,9 @@ class Person:
 				return true
 		return false
 
+	## Whether they answer this speaker in their household mode: in quiet only the being, away
+	## no one (a scenario's script outranks both).
 	func _may_answer(speaker) -> bool:
-		# quiet: only the being is answered; away: no one (a scenario's script outranks both).
 		if scripted:
 			return true
 		return mode == "normal" or mode == "elsewhere" or (mode == "quiet" and speaker.kind == "being")
@@ -1162,8 +1163,8 @@ class Person:
 				return nm
 		return "gate"
 
+	## A place well inside a room other than the session's (not a doorway on its edge).
 	func _well_inside(pt: Vector2) -> bool:
-		# A place well inside a room other than the session's (not a doorway on its edge).
 		var zone: String = world.layout.zone_at(pt)
 		if zone == mode_room or zone == "away":
 			return false
@@ -1227,8 +1228,8 @@ class Person:
 							out.append(world.furniture[sid]["center"])
 		return out
 
+	## In mode elsewhere: whether a step would take them into the session's room.
 	func _leads_in(step: Array) -> bool:
-		# elsewhere: whether a step would take them into the session's room.
 		if mode_room == "":
 			return false
 		for pt in _destinations(step):
@@ -1468,8 +1469,8 @@ class Person:
 			addressed = addressed.slice(addressed.size() - 50)
 		return utterances
 
+	## The model did not answer in time (or is set aside): the template's answer.
 	func _answer_awaiting(all_: bool) -> void:
-		# The model did not answer in time (or is set aside): the template's answer.
 		var keys = awaiting.keys()
 		keys.sort()
 		for uid in keys:
@@ -1594,8 +1595,8 @@ class Person:
 		_queue(line, true, true, to)
 		return [true, line, g[1]]
 
+	## What was said to them, by its id (a JSON number arrives as a float); -1 if none.
 	static func _uid(reply_to) -> int:
-		# What was said to them, by its id (a JSON number arrives as a float); -1 if none.
 		if reply_to is int or reply_to is float:
 			return int(reply_to)
 		if reply_to is String and reply_to.is_valid_int():
@@ -2317,10 +2318,10 @@ class Person:
 		_after_put = [thing_id, target]
 		return [true, {"verb": "put", "target": target}]
 
+	## Near enough but turned away from it: turn to face it first (a hand reaches only so far
+	## round). Already within reach, nothing to do. (Without it, a person putting a thing in
+	## something at their back was told it is too far to reach and dropped it on the floor.)
 	func _turn_to_reach(kind: String, obj) -> Array:
-		# Near enough but turned away from it: turn to face it first (a hand reaches only so far
-		# round). Already within reach, nothing to do. (Without it, a person putting a thing in
-		# something at their back was told it is too far to reach and dropped it on the floor.)
 		if world.within_reach(agent, kind, obj) or int(state.get("turned", 0)) > 40:
 			return [true, null]
 		state["turned"] = int(state.get("turned", 0)) + 1

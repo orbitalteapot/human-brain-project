@@ -125,8 +125,8 @@ func on_message(m: Dictionary) -> void:
 		visit._log("[color=orange]%s[/color]" % m.get("error", ""))
 
 
+## Where the world is in what it plays, carried on from its last tick.
 func _now(p: Dictionary) -> float:
-	# Where the world is in what it plays, carried on from its last tick.
 	if p.is_empty() or str(p.get("item", "")) == "":
 		return 0.0
 	var t := float(p.get("position", 0.0))

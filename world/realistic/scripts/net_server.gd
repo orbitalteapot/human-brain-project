@@ -335,8 +335,8 @@ func _lockstep() -> void:
 	tick()
 
 
+## The beings lockstep waits for: connected, and not left out.
 func _connected_beings() -> Array:
-	# The beings lockstep waits for: connected, and not left out.
 	var out = []
 	for s in sessions:
 		if s.kind == "being" and s.name != "" and s.ws.get_ready_state() == WebSocketPeer.STATE_OPEN \
@@ -434,9 +434,9 @@ func _timed(began: int, stepped: int, sent: int) -> void:
 
 
 # ----------------------------------------------------------------- sending --
+## Out through the door now, not at the next poll: the being has its observation (and can
+## answer) while the world would otherwise still be holding it.
 func _flush(s) -> void:
-	# Out through the door now, not at the next poll: the being has its observation (and can
-	# answer) while the world would otherwise still be holding it.
 	if s.ws.get_ready_state() == WebSocketPeer.STATE_OPEN and s.holding_for_view <= 0:
 		s.ws.poll()
 		s.door.pump_out()

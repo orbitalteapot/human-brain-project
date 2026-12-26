@@ -125,8 +125,8 @@ static func prepare(request: HTTPRequest, target: Dictionary) -> void:
 		request.set_tls_options(TLSOptions.client(null, str(target["tls_name"])))
 
 
+## A URL scheme: a letter, then letters, digits, +, - or . (RFC 3986).
 static func _is_scheme(text: String) -> bool:
-	# A URL scheme: a letter, then letters, digits, +, - or . (RFC 3986).
 	var low := text.to_lower()
 	if low == "" or not "abcdefghijklmnopqrstuvwxyz".contains(low[0]):
 		return false
@@ -136,8 +136,8 @@ static func _is_scheme(text: String) -> bool:
 	return true
 
 
+## An IPv6 address in eight groups ("::1" -> "0:0:0:0:0:0:0:1"): the same address.
 static func _full_ipv6(address: String) -> String:
-	# An IPv6 address in eight groups ("::1" -> "0:0:0:0:0:0:0:1"): the same address.
 	var halves := address.split("::")
 	var head: PackedStringArray = halves[0].split(":", false)
 	var tail: PackedStringArray = halves[1].split(":", false) if halves.size() > 1 else PackedStringArray()

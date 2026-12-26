@@ -115,9 +115,9 @@ static func in_words(chosen) -> Dictionary:
 	return out
 
 
+## The household's cards (scripts/people.gd: --household PATH, else world/household.json);
+## none, and nothing said, where there is no household file (a visit client on its own).
 static func _household() -> Array:
-	# The household's cards (scripts/people.gd: --household PATH, else world/household.json);
-	# none, and nothing said, where there is no household file (a visit client on its own).
 	var file: String = People.household_path if People.household_path != "" else People.default_path()
 	return People.household() if FileAccess.file_exists(file) else []
 
@@ -145,8 +145,8 @@ static func mixed_hash(text: String) -> int:
 	return h ^ (h >> 16)
 
 
+## a * b modulo 2^32, for a and b under 2^32, without a product past 2^48.
 static func _times(a: int, b: int) -> int:
-	# a * b modulo 2^32, for a and b under 2^32, without a product past 2^48.
 	return (a * (b & 0xffff) + (((a * (b >> 16)) & 0xffff) << 16)) & 0xffffffff
 
 

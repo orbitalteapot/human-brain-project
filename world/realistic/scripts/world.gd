@@ -88,6 +88,12 @@ var plans: Dictionary = {}       # the household's plans for this house (the hou
 
 
 # ------------------------------------------------------------------------- set up --
+## Builds the world from the command line's options: the clock (real or simulated, its start
+## and date, where the house is and which sun), the skills and the body a being lives in,
+## the house (designed or imported, varied if asked), the builder, the sky, every thing
+## settled where it belongs, the activities and the library, the people's minds, and the
+## household, each person put where their day has them now. Runs once, before the network
+## server starts.
 func setup(options: Dictionary) -> void:
 	opts = options
 	name = "World"
@@ -168,6 +174,9 @@ func setup(options: Dictionary) -> void:
 		print(line)
 
 
+## Makes a thing from its description: its state (M.Thing), a rigid body with the shape for
+## its kind (light and damped, with continuous collision so a small thing does not tunnel
+## through a table), and its visual. It is not placed yet (``_settle_thing``).
 func _make_thing(spec: Dictionary):
 	var t = M.Thing.from_spec(spec)
 	var body = RigidBody3D.new()
@@ -192,8 +201,11 @@ func _make_thing(spec: Dictionary):
 	return t
 
 
+## Put a thing where its spec says, resting on its support.
+##
+## In a container, on furniture's surface (or inside furniture that opens: the fridge), or
+## on the floor.
 func _settle_thing(t) -> void:
-	# Put a thing where its spec says, resting on its support.
 	if t.on in things:
 		_put_in_node(t, things[t.on])
 	elif opens(str(t.on)):
@@ -207,15 +219,19 @@ func _settle_thing(t) -> void:
 	_update_thing_visual(t)
 
 
+## Frees the models the assets loaded, which live outside the tree.
 func _exit_tree() -> void:
 	if assets != null:
 		assets.free_all()
 
 
 # ------------------------------------------------------------------------ the clock --
+## A real clock is the house's (world/locale.json: Europe/Oslo, summer time included),
+## whatever zone this PC keeps.
+##
+## A simulated clock's seconds since its day 1 began; a real clock's since midnight of the
+## day the world started, on the house's wall clock.
 func seconds() -> float:
-	# A real clock is the house's (world/locale.json: Europe/Oslo, summer time included),
-	# whatever zone this PC keeps.
 	if clock_mode == "real":
 		var wall := Seasons.wall_seconds(here, Time.get_unix_time_from_system())
 		var local_day := int(floor(wall / 86400.0))
@@ -223,17 +239,19 @@ func seconds() -> float:
 	return sim_seconds
 
 
+## The time of day in hours (0..24).
 func clock() -> float:
 	return fposmod(seconds(), 86400.0) / 3600.0
 
 
+## The world's day, from 1.
 func day() -> int:
 	return int(floor(seconds() / 86400.0)) + 1
 
 
-# The calendar date in the house, as the reference world's ``date``: the real clock's today; a
-# simulated clock's first date (--date) moved on by its days; "" for a simulated clock given
-# none (it keeps no calendar). scripts/calendar.gd says what the day is in Norway.
+## The calendar date in the house, as the reference world's ``date``: the real clock's today; a
+## simulated clock's first date (--date) moved on by its days; "" for a simulated clock given
+## none (it keeps no calendar). scripts/calendar.gd says what the day is in Norway.
 func date_string() -> String:
 	if clock_mode == "real":
 		return Seasons.date_of(int(floor(Seasons.wall_seconds(here, Time.get_unix_time_from_system()) / 86400.0)))
@@ -245,6 +263,8 @@ func date_string() -> String:
 	return Time.get_date_string_from_unix_time(first + (day() - 1) * 86400)
 
 
+## The year's day of the world's date; without a date, midsummer's days (day 1 is the 173rd,
+## 22 June), long and light.
 func day_of_year() -> int:
 	var date := date_string()
 	if date != "":
@@ -252,6 +272,8 @@ func day_of_year() -> int:
 	return 172 + day()                 # simulated days start at midsummer, like long light days
 
 
+## Sets a simulated clock to an hour (of the day given, else today); the sky follows. A real
+## clock cannot be set.
 func set_time(hours: float, the_day: int = -1) -> void:
 	if clock_mode == "real":
 		push_warning("a real clock cannot be set")
@@ -265,15 +287,21 @@ func set_time(hours: float, the_day: int = -1) -> void:
 # As the reference world: a world with a date (the real clock always, a simulated one given
 # --date) lives the year where the house is (scripts/seasons.gd); without one, the reference
 # day, as before.
+
+## Whether the sun is the real one where the house is: --sun solar, or (by default) whenever
+## the world has a date.
 func solar() -> bool:
 	return sun_option == "solar" or (sun_option != "reference" and date_string() != "")
 
 
+## The date the sun is drawn on: the world's, or a dateless world's nominal one.
 func sun_date() -> String:
 	var date := date_string()
 	return date if date != "" else Seasons.nominal_date(day())
 
 
+## Moves the sky to the clock (the sun model and date, snow on the ground, rain or snow
+## falling). Called each tick.
 func update_sky() -> void:
 	if sky == null:
 		return
@@ -283,8 +311,10 @@ func update_sky() -> void:
 	sky.update(clock(), day_of_year(), precipitating())
 
 
+## The light of day, 0 night .. 1 day; x 0.6 while rain or snow falls.
+##
+## Worked out once a tick and kept.
 func sun() -> float:
-	# The light of day, 0 night .. 1 day; x 0.6 while rain or snow falls.
 	var now := seconds()
 	if _sun_at == now:
 		return _sun_level
@@ -294,8 +324,11 @@ func sun() -> float:
 	return _sun_level
 
 
+## Rain or snow is falling (--weather): with a date the same days as the reference world.
+##
+## Without a date, three days in ten (by the seed and day) have two hours of rain beginning
+## between 08:00 and 18:00.
 func precipitating() -> bool:
-	# Rain or snow is falling (--weather): with a date the same days as the reference world.
 	if not weather:
 		return false
 	var date := date_string()
@@ -309,21 +342,25 @@ func precipitating() -> bool:
 	return clock() >= start and clock() < start + 2.0
 
 
+## Whether rain (not snow) is falling.
 func raining() -> bool:
 	return precipitating() and not snowing()
 
 
+## Whether snow is falling (only a world with a date has snow).
 func snowing() -> bool:
 	var date := date_string()
 	return precipitating() and date != "" and Seasons.snow_shower(here, seed_value, date)
 
 
+## The air in the garden (°C); NAN without a date.
 func outdoor_c() -> float:
-	# The air in the garden (°C); NAN without a date.
 	var date := date_string()
 	return Seasons.outdoor_c(here, date, clock()) if date != "" else NAN
 
 
+## The snow lying in the garden (cm): the climate's, and with --weather the showers' fresh
+## snow too; 0 without a date.
 func snow_cm() -> float:
 	var date := date_string()
 	if date == "":
@@ -334,13 +371,14 @@ func snow_cm() -> float:
 	return lying
 
 
+## Whether the flag flies now (a flag day, between its hours).
 func flag_up() -> bool:
 	var date := date_string()
 	return date != "" and Seasons.flag_flying(here, date, clock())
 
 
+## The year in the garden now (the reference world's season_state): empty without a date.
 func season_state() -> Dictionary:
-	# The year in the garden now (the reference world's season_state): empty without a date.
 	var date := date_string()
 	if date == "":
 		return {}
@@ -349,6 +387,8 @@ func season_state() -> Dictionary:
 
 
 # ------------------------------------------------------------------------- agents --
+## A free view slot (each being's eyes and its own head and mirror layers use one), or -1
+## when all MAX_VIEW_SLOTS are taken.
 func _alloc_slot() -> int:
 	for k in C.MAX_VIEW_SLOTS:
 		if not _slots_used.has(k):
@@ -357,6 +397,10 @@ func _alloc_slot() -> int:
 	return -1
 
 
+## Makes a body: its state (a being also gets needs and a view slot), its humanoid figure,
+## and a free spot where its kind appears (or at ``at``). Who knows whose name is set as in
+## the reference world: visitors and everyone know each other; the people know each other
+## and the being (unless it has no name yet), and a person knows a being that has one.
 func _spawn(name_: String, kind: String, height: float = 1.7, color: Color = Color(0.2, 0.45, 0.75), at = null,
 		figure_override: String = "", no_name: bool = false, shape: Dictionary = {}, look: Dictionary = {}):
 	var a = M.Agent.new()
@@ -407,6 +451,7 @@ func _spawn(name_: String, kind: String, height: float = 1.7, color: Color = Col
 	return a
 
 
+## A body by id or by name, or null.
 func agent(name_or_id: String):
 	if agents.has(name_or_id):
 		return agents[name_or_id]
@@ -415,10 +460,16 @@ func agent(name_or_id: String):
 	return null
 
 
+## body_name: the body a being lives in (world/bodies/<name>.json; default --body, else
+## human_adult); given again on a later join, it moves into that one (API 3).
+##
+## A being or a visitor joins (a person is refused: the household is the world's own). A new
+## body is made where its kind appears; a being lives in its body file's body with its
+## sensors, and gets eyes of ``view_size`` pixels when the world renders (made again at a
+## new size). A being already in the world takes its body back, in the body named if one is.
+## {"agent": the body} or {"error": why}.
 func join(name_: String, kind: String = "being", view_size: int = 0, no_name: bool = false,
 		body_name: String = "") -> Dictionary:
-	# body_name: the body a being lives in (world/bodies/<name>.json; default --body, else
-	# human_adult); given again on a later join, it moves into that one (API 3).
 	if kind != "being" and kind != "visitor":
 		return {"error": "a body joins as a 'being' or a 'visitor'"}
 	var spec: Dictionary = body_spec
@@ -470,6 +521,8 @@ func join(name_: String, kind: String = "being", view_size: int = 0, no_name: bo
 
 
 # API 3: a robot's senses (scripts/sensors.gd).
+
+## Gives a being the sensors named (or a sensors section); its eyes follow them.
 func set_sensors(name_: String, value) -> void:
 	var a = agent(name_)
 	if a == null:
@@ -479,6 +532,8 @@ func set_sensors(name_: String, value) -> void:
 		a.eyes.configure(a.senses, self)
 
 
+## Turns a being's depth sensor on or off (senses from its body file are made first if it
+## has none); its eyes follow.
 func set_depth(name_: String, on: bool) -> void:
 	var a = agent(name_)
 	if a == null:
@@ -490,13 +545,14 @@ func set_depth(name_: String, on: bool) -> void:
 		a.eyes.configure(a.senses, self)
 
 
+## An admin's press on a body part (sensors.gd's press): the pain it gave.
 func press(name_: String, part: String, force: float, other: String = "", impact: bool = false) -> float:
 	return Sensors.press(self, name_, part, force, other, impact)
 
 
+## A being is given a name (by its owner): it is that in the world from now on, everyone
+## here knows it by it, and a body joining as new_name takes this one back. "" or an error.
 func rename(name_: String, new_name: String) -> String:
-	# A being is given a name (by its owner): it is that in the world from now on, everyone
-	# here knows it by it, and a body joining as new_name takes this one back. "" or an error.
 	var a = agent(name_)
 	new_name = new_name.strip_edges().left(40)
 	if a == null:
@@ -519,8 +575,11 @@ func rename(name_: String, new_name: String) -> String:
 	return ""
 
 
+## Evaluation and tests: put a being's needs where a test wants them (hungry, tired, ...).
+##
+## The battery's charge and the parts' temperatures can be set too (API 3). Returns the
+## needs as they are now.
 func set_needs(name_: String, values: Dictionary) -> Dictionary:
-	# Evaluation and tests: put a being's needs where a test wants them (hungry, tired, ...).
 	var a = agent(name_)
 	if a == null or a.needs == null:
 		return {}
@@ -544,9 +603,13 @@ func set_needs(name_: String, values: Dictionary) -> Dictionary:
 	return out
 
 
+## The owner's avatar moves where the 3D visit client walked it (that client collides
+## with the same geometry); the server only refuses a spot inside something solid.
+##
+## A step of more than 3 m (a jump) goes to the nearest free spot; a short step into
+## something solid is refused. Its walking speed is worked out from the steps, for its
+## figure.
 func place_visitor(name_: String, x: float, y: float, heading: float, pitch: float) -> void:
-	# The owner's avatar moves where the 3D visit client walked it (that client collides
-	# with the same geometry); the server only refuses a spot inside something solid.
 	var a = agent(name_)
 	if a == null or a.kind != "visitor" or a.seat != null or a.posture != "standing":
 		return
@@ -563,6 +626,7 @@ func place_visitor(name_: String, x: float, y: float, heading: float, pitch: flo
 	a.pose_speed = step / C.TICK_SECONDS
 
 
+## A being or visitor leaves the world (a person cannot).
 func leave(name_: String) -> void:
 	var a = agent(name_)
 	if a == null or a.kind == "person":
@@ -570,6 +634,8 @@ func leave(name_: String) -> void:
 	leave_any(a.id)
 
 
+## Takes a body out of the world: what it holds falls to the floor, no one knows it any
+## more, the activities forget it, and its eyes, view slot and figure go.
 func leave_any(id: String) -> void:
 	var a = agents.get(id, null)
 	if a == null:
@@ -594,6 +660,8 @@ func leave_any(id: String) -> void:
 	names.erase(a.name)
 
 
+## Sets a body's action for the next tick (the network server calls it for each being and
+## visitor before ``step``); "" or why it was refused (an unknown verb).
 func set_action(name_: String, action: Dictionary) -> String:
 	var a = agent(name_)
 	if a == null:
@@ -607,6 +675,7 @@ func set_action(name_: String, action: Dictionary) -> String:
 	return ""
 
 
+## Shows or hides a body (a person out of the house, say); a hidden one does not collide.
 func _set_body_present(a, present: bool) -> void:
 	a.present = present
 	if a.body != null:
@@ -614,6 +683,10 @@ func _set_body_present(a, present: bool) -> void:
 		a.body.set_collision_enabled(present and a.seat == null)
 
 
+## Hands the figure the body's state after a tick: where it is, its posture, speed, gaze,
+## sleep, gesture and where it points, a hand reaching or touching its face, where it holds
+## something, its marks, and whether it collides (not seated, not fallen). ``snap`` places
+## it at once.
 func _sync_body(a, snap: bool = false) -> void:
 	var body = a.body
 	if body == null:
@@ -643,9 +716,13 @@ func _sync_body(a, snap: bool = false) -> void:
 
 
 # ---------------------------------------------------------------------- the tick --
+## The fire's flicker: by the world's own time under lockstep (what a being's eyes see is
+## decided by its ticks), by the wall clock otherwise.
+##
+## Real time, when nothing else drives the world: as many ticks as the time passed at
+## ``speed`` makes (at most 50 a frame). With the network server driving it (``driven``), or
+## paused, it only holds things in hands.
 func _physics_process(delta: float) -> void:
-	# The fire's flicker: by the world's own time under lockstep (what a being's eyes see is
-	# decided by its ticks), by the wall clock otherwise.
 	builder.flicker(tick * C.TICK_SECONDS if lockstep else Time.get_ticks_msec() / 1000.0)
 	if paused or driven:
 		_hold_things()
@@ -659,11 +736,18 @@ func _physics_process(delta: float) -> void:
 	_hold_things()
 
 
+## Runs ``count`` ticks at once (scenarios, the admin "advance", tests).
 func step(count: int = 1) -> void:
 	for _i in count:
 		_step()
 
 
+## One world tick, in the reference world's order: the clock moves on (a new day may vary
+## the house, and walks are planned anew); people decide; each body's action is applied;
+## needs, lamps and fire (``_live``); the house's own sounds; the activities; sound and
+## speech travel to every listener (``_deliver``); people look; then gestures end, figures
+## and things are synced, and the sky moves on. ``ticked`` is emitted last, for the
+## snapshots and the network server.
 func _step() -> void:
 	tick += 1
 	if clock_mode == "sim":
@@ -713,14 +797,15 @@ func _step() -> void:
 	ticked.emit(tick)
 
 
+## Tells a body something happened (an event in its next observation).
 func _event(a, text: String) -> void:
 	a.events.append(text)
 
 
+## What a body has heard, felt and sounded since it last observed (and a visitor's voice as
+## it heard it), kept to the newest C.UNOBSERVED_KEEP of each: the oldest go first, and
+## a.dropped counts them.
 func _keep_newest(a) -> void:
-	# What a body has heard, felt and sounded since it last observed (and a visitor's voice as
-	# it heard it), kept to the newest C.UNOBSERVED_KEEP of each: the oldest go first, and
-	# a.dropped counts them.
 	var keep: int = C.UNOBSERVED_KEEP
 	if a.heard.size() > keep:
 		a.dropped += a.heard.size() - keep
@@ -738,6 +823,9 @@ func _keep_newest(a) -> void:
 		heard_audio[a.id] = voice.slice(voice.size() - keep)
 
 
+## Applies a body's action for this tick: asleep, only "wake" is heard; a verb is done at
+## once (or, for a being in a body file, asked of its skills), then its words, gaze, turn
+## and walk.
 func _apply(a, action: Dictionary) -> void:
 	var verb = str(action.get("verb", "none"))
 	if verb == "null" or verb == "":
@@ -798,6 +886,11 @@ func _apply(a, action: Dictionary) -> void:
 		a.bumping = null
 
 
+## Walks a standing body for one tick: forward and sideways at its speeds (halved when
+## exhausted, less in pain or with overheated legs), with real collisions (the figure is
+## moved and slid along what it meets, three tries). What it carries may slip; small things
+## in its way are pushed along. Stopped short at speed (less than half the step done, faster
+## than 0.2 m/s), it bumps into what it hit, once until it stops bumping.
 func _move(a, forward: float, strafe: float) -> void:
 	var v_forward = forward * (a.walk_speed if forward >= 0.0 else a.back_speed)
 	var v_strafe = strafe * a.strafe_speed
@@ -853,12 +946,15 @@ func _move(a, forward: float, strafe: float) -> void:
 		a.bumping = null
 
 
+## The id a collider was tagged with (its "id" meta), or "wall".
 func _tag_of(collider) -> String:
 	if collider != null and collider is Object and collider.has_meta("id"):
 		return str(collider.get_meta("id"))
 	return "wall"
 
 
+## What a collider's id is called: furniture's kind, "door", "window", "fence", "tree" or
+## "wall".
 func _kind_of_tag(tag: String) -> String:
 	if furniture.has(tag):
 		return str(furniture[tag]["kind"])
@@ -873,12 +969,18 @@ func _kind_of_tag(tag: String) -> String:
 	return "wall"
 
 
+## How an observer names what a tag is: a body's name when it knows it ("someone" when not),
+## else "the door", "the sofa".
 func what(observer, tag: String) -> String:
 	if agents.has(tag):
 		return agents[tag].name if observer.known.has(tag) else "someone"
 	return "the " + _kind_of_tag(tag)
 
 
+## A body bumped into something (``tag``) at ``spd`` m/s: it is told, it makes a sound, and
+## it hurts (by the contact force for a body with real sensors, else a little more the
+## faster it went); a body it bumped into is told too. A being going faster than its fall
+## speed may fall (its fall chance): it drops what it holds.
 func _bump(a, tag: String, spd: float) -> void:
 	_event(a, "you bumped into " + what(a, tag))
 	_noise("bump", a.x, a.y, 0.3, a.id)
@@ -911,8 +1013,12 @@ func _bump(a, tag: String, spd: float) -> void:
 		a.left = null
 
 
+## Small things on the floor in the way are pushed along (a ball rolls away).
+##
+## A thing within the body's radius ahead of it is moved 8 cm past its edge, unless a wall
+## is in the way; a ball also gets a push in real time. The basket and what cannot be moved
+## stay.
 func _nudge_things(a, dir: Vector2) -> void:
-	# Small things on the floor in the way are pushed along (a ball rolls away).
 	for t in things.values():
 		if t.held_by != null or str(t.on) != "floor" or t.kind == "basket" or not t.movable:
 			continue
@@ -934,8 +1040,11 @@ func _nudge_things(a, dir: Vector2) -> void:
 
 
 # ------------------------------------------------------------------- resolution --
+## [kind, object]: thing, furniture, door, window, mirror, agent, self
+##
+## A thing shut away in a box or the fridge is not there for a hand; a body that is away is
+## not either.
 func resolve(a, target) -> Array:
-	# [kind, object]: thing, furniture, door, window, mirror, agent, self
 	if target == null:
 		return [null, null]
 	var t = str(target)
@@ -963,19 +1072,19 @@ func resolve(a, target) -> Array:
 	return [null, null]
 
 
+## Furniture with a door (the fridge): opened and closed like a door or the box's lid; what
+## is put in it is inside, out of sight and out of reach while it is shut.
 func opens(fid: String) -> bool:
-	# Furniture with a door (the fridge): opened and closed like a door or the box's lid; what
-	# is put in it is inside, out of sight and out of reach while it is shut.
 	return furniture.has(fid) and bool(furniture[fid].get("opens", false))
 
 
+## Whether where is furniture with its door shut (what is in it is out of sight).
 func shut_in(where: String) -> bool:
-	# Whether where is furniture with its door shut (what is in it is out of sight).
 	return opens(where) and not bool(furniture[where].get("open", false))
 
 
+## Whether a thing is inside something shut: a box with its lid closed, or the fridge shut.
 func shut_away(t) -> bool:
-	# Whether a thing is inside something shut: a box with its lid closed, or the fridge shut.
 	if t.held_by != null:
 		return false
 	if things.has(str(t.on)):
@@ -983,11 +1092,13 @@ func shut_away(t) -> bool:
 	return shut_in(str(t.on))
 
 
+## The height things stand at inside furniture with a door: a shelf a little under half its height.
 static func inside_height(furn: Dictionary) -> float:
-	# The height things stand at inside furniture with a door: a shelf a little under half its height.
 	return snappedf(0.45 * float(furn["top"]), 0.001)
 
 
+## Where a thing is now (plan metres): in a hand, the hand; in a container, just above the
+## container; else where it rests.
 func thing_position(t) -> Vector3:
 	if t.held_by != null and agents.has(t.held_by):
 		var holder = agents[t.held_by]
@@ -998,8 +1109,11 @@ func thing_position(t) -> Vector3:
 	return Vector3(t.x, t.y, t.z)
 
 
+## (distance from the body's centre, angle from straight ahead) to an object.
+##
+## Distance is to a thing's edge, furniture's nearest box, a door's, window's or mirror's
+## segment, a body's edge, or a lamp's switch.
 func reach(a, kind: String, obj) -> Vector2:
-	# (distance from the body's centre, angle from straight ahead) to an object.
 	var p = Vector2(a.x, a.y)
 	var distance = 0.0
 	var aim = Vector2.ZERO
@@ -1030,6 +1144,8 @@ func reach(a, kind: String, obj) -> Vector2:
 	return Vector2(distance, absf(C.wrap((aim - p).angle() - a.heading)))
 
 
+## Whether a body can reach it: within its reach and its reach angle of straight ahead (what
+## it holds always).
 func within_reach(a, kind: String, obj) -> bool:
 	if kind == "thing" and obj.held_by == a.id:
 		return true
@@ -1037,6 +1153,8 @@ func within_reach(a, kind: String, obj) -> bool:
 	return r.x <= a.reach and r.y <= a.reach_angle
 
 
+## The thing, furniture or door within reach and within 60 degrees of straight ahead that
+## passes ``test(kind, obj)``, nearest first: what a verb with no target acts on.
 func _nearest(a, test: Callable):
 	var best = null
 	var best_d = INF
@@ -1065,12 +1183,17 @@ func _nearest(a, test: Callable):
 
 
 # ------------------------------------------------------------------------- verbs --
+## Logs a verb and its result for the evaluator and the scenarios (``log_entries``, the last
+## 100000 or more).
 func _log(a, verb: String, target, result: String) -> void:
 	log_entries.append([tick, a.id, verb, target, result])
 	if log_entries.size() > 200000:
 		log_entries = log_entries.slice(100000)
 
 
+## Does a verb now (its ``_do_<verb>``), logs the first thing it was told as the result, and
+## when it moved a thing (picked up, put, dropped, given), the people who saw it done know
+## where it went.
 func _verb(a, verb: String, target) -> void:
 	var before: int = a.events.size()
 	var moved = a.holding if verb == "put" or verb == "drop" else (target if verb == "grab" else null)
@@ -1087,12 +1210,15 @@ func _verb(a, verb: String, target) -> void:
 			person.witness(a, str(moved))             # people who see it done know where it went
 
 
+## Shows a hand reaching for a point for the next three ticks.
 func _reach_anim(a, point) -> void:
 	if point != null:
 		a.reach_point = point
 		a.reach_until = tick + 3
 
 
+## Whether a reach is refused, and why it is told: nothing there, too far (beyond its reach,
+## or turned away), or, for a body file with a highest reach, too high.
 func _refuse_reach(a, kind, obj) -> bool:
 	if kind == null:
 		_event(a, "you reach for nothing")
@@ -1107,6 +1233,10 @@ func _refuse_reach(a, kind, obj) -> bool:
 	return false
 
 
+## The verb grab: picks up the thing named (or the nearest movable one within reach), when a
+## hand is free, it is within reach, nobody else holds it, it can be lifted, the body can
+## carry it, and the grasp holds. A heavy thing a two-handed body takes in both hands; a
+## second thing goes in the second hand.
 func _do_grab(a, target) -> void:
 	var body_says: String = Skills.body_refusal(a, "grab")
 	if body_says != "":
@@ -1156,6 +1286,7 @@ func _do_grab(a, target) -> void:
 	_event(a, "you picked up the " + obj.kind)
 
 
+## Puts a thing on the floor at a point (the nearest free spot when something is there).
 func _place_on_floor(t, x: float, y: float) -> void:
 	if not body_fits(x, y, 0.06, ""):
 		var p = free_spot(x, y, "", 0.08)
@@ -1166,6 +1297,8 @@ func _place_on_floor(t, x: float, y: float) -> void:
 	_rest_at(t, x, y, 0.0)
 
 
+## Puts a thing's body at rest at a plan point: in the physics again, still, on the things'
+## layer.
 func _rest_at(t, x: float, y: float, z: float) -> void:
 	t.x = x
 	t.y = y
@@ -1185,6 +1318,8 @@ func _rest_at(t, x: float, y: float, z: float) -> void:
 		body.sleeping = lockstep
 
 
+## The verb drop: what it holds falls at its hand (at its feet when the hand is past a
+## wall).
 func _do_drop(a, _target) -> void:
 	if a.holding == null:
 		_event(a, "you are not holding anything")
@@ -1202,6 +1337,9 @@ func _do_drop(a, _target) -> void:
 	_noise("thud", hx, hy, 0.35 if t.kind != "ball" else 0.45, "")
 
 
+## Puts a thing on furniture near a point: on its surface box (the largest at the surface's
+## height), at least 12 cm in from its edges; inside furniture that opens (the fridge), on
+## its shelf and held still.
 func put_on(t, furn: Dictionary, near: Vector2) -> void:
 	var best = furn["boxes"][0]
 	var surface = furn.get("surface", null)
@@ -1230,9 +1368,9 @@ func put_on(t, furn: Dictionary, near: Vector2) -> void:
 	_rest_at(t, clampf(near.x, x0 + mx, x1 - mx), clampf(near.y, y0 + my, y1 - my), z)
 
 
+## A thing inside furniture with a door: no physics (the piece's own body would push it
+## out), shown only while the door is open.
 func _hold_inside(t) -> void:
-	# A thing inside furniture with a door: no physics (the piece's own body would push it
-	# out), shown only while the door is open.
 	var body: RigidBody3D = t.node
 	if body == null:
 		return
@@ -1243,12 +1381,15 @@ func _hold_inside(t) -> void:
 	body.visible = not shut_in(str(t.on))
 
 
+## Puts a thing in a container.
 func put_in(t, container) -> void:
 	t.held_by = null
 	t.on = container.id
 	_put_in_node(t, container)
 
 
+## Puts a thing's body in a container: just above where the container is, out of the physics
+## (it moves with the container).
 func _put_in_node(t, container) -> void:
 	var cp = thing_position(container)
 	t.x = cp.x
@@ -1261,6 +1402,10 @@ func _put_in_node(t, container) -> void:
 		body.collision_mask = 0
 
 
+## The verb put: what it holds onto or into the target, within reach. To a body: given (if
+## their hand is free and they are awake). Into a container: if it is open and no one else
+## holds it. Into the fridge: if it is open. On a surface: put there (a cup put in the sink
+## fills with water). Nothing or "floor": dropped.
 func _do_put(a, target) -> void:
 	var refusal = Skills.body_refusal(a, "put")
 	if refusal != "":
@@ -1331,14 +1476,20 @@ func _do_put(a, target) -> void:
 	_event(a, "you cannot put things on the " + str(nm))
 
 
+## The verb open (``_open_close``).
 func _do_open(a, target) -> void:
 	_open_close(a, target, true)
 
 
+## The verb close (``_open_close``).
 func _do_close(a, target) -> void:
 	_open_close(a, target, false)
 
 
+## Opens or closes the target (or the nearest door, box or fridge within reach): the
+## fridge's door; a door (not when it is locked, and not shut on someone in its way); its
+## computer; a box's lid (a seeker opening it searches it). A body file may make a door or a
+## lid stick. Each makes its sound.
 func _open_close(a, target, opening: bool) -> void:
 	var word = "open" if opening else "close"
 	if target == null:
@@ -1415,8 +1566,8 @@ func _open_close(a, target, opening: bool) -> void:
 	_event(a, "you cannot %s that" % word)
 
 
+## Open or shut furniture with a door (the fridge): drawn so, and what is in it shown or hidden.
 func set_opened(fid: String, open: bool) -> void:
-	# Open or shut furniture with a door (the fridge): drawn so, and what is in it shown or hidden.
 	if not opens(fid):
 		return
 	furniture[fid]["open"] = open
@@ -1426,6 +1577,7 @@ func set_opened(fid: String, open: bool) -> void:
 			t.node.visible = open
 
 
+## Opens or shuts a door (drawn swinging when the world moves smoothly).
 func set_door(id: String, open: bool) -> void:
 	if not doors.has(id):
 		return
@@ -1433,6 +1585,9 @@ func set_door(id: String, open: bool) -> void:
 	builder.set_door(id, open, smooth)
 
 
+## The verb eat: eats the food named (or what it holds, or the nearest food within reach):
+## the thing is gone and its food is energy. Not when it is full (energy at 0.97 or more),
+## nor food someone else holds; a body with a battery charges instead.
 func _do_eat(a, target) -> void:
 	var refusal = Skills.body_refusal(a, "eat")
 	if refusal != "":
@@ -1469,6 +1624,7 @@ func _do_eat(a, target) -> void:
 	_noise("crunch", a.x, a.y, 0.2, "")
 
 
+## Takes a thing out of the world (eaten, cooked, cleared away).
 func _remove_thing(t) -> void:
 	things.erase(t.id)
 	if t.node != null:
@@ -1476,6 +1632,8 @@ func _remove_thing(t) -> void:
 		t.node = null
 
 
+## The verb drink: from the tap (a drink spot: the sink) or a full cup; a little energy
+## back.
 func _do_drink(a, target) -> void:
 	if target == null:
 		if a.holding != null and things[a.holding].kind == "cup":
@@ -1527,6 +1685,9 @@ func _do_lie(a, target) -> void:
 	_rest_on(a, target, "lying")
 
 
+## Sits or lies down: on the floor (``target`` null or "floor"), or on furniture with a seat
+## or a bed within reach, at its spot. A sofa seats more than one, each at a free place of
+## its seats; lying needs the bed to oneself.
 func _rest_on(a, target, posture: String) -> void:
 	var verb = "sat down" if posture == "sitting" else "lay down"
 	if a.posture == posture and (target == null or target == a.seat):
@@ -1582,6 +1743,8 @@ func _rest_on(a, target, posture: String) -> void:
 	_event(a, "you %s %s the %s" % [verb, "at" if str(obj["kind"]) == "desk" else "on", obj["kind"]])
 
 
+## Stands up from where it sits or lies, at the furniture's approach (or a free spot near
+## it).
 func _stand_up(a) -> void:
 	if a.seat != null and furniture.has(a.seat):
 		var furn: Dictionary = furniture[a.seat]
@@ -1594,6 +1757,7 @@ func _stand_up(a) -> void:
 	a.posture = "standing"
 
 
+## The verb stand: up from sitting, lying or a fall, at a free spot.
 func _do_stand(a, _target) -> void:
 	if a.posture == "standing":
 		_event(a, "you are already standing")
@@ -1605,6 +1769,7 @@ func _do_stand(a, _target) -> void:
 	_event(a, "you stood up")
 
 
+## The verb sleep: not standing up, and not when it is rested.
 func _do_sleep(a, _target) -> void:
 	if a.posture == "standing":
 		_event(a, "you cannot sleep standing up")
@@ -1635,12 +1800,15 @@ func _do_wake(a, _target) -> void:
 	_event(a, "you are already awake")
 
 
+## Starts a gesture (point, wave) at a target for GESTURE_TICKS ticks: others see it, and
+## the figure shows it.
 func _gesture(a, name_: String, target) -> void:
 	a.gesture = name_
 	a.gesture_target = target
 	a.gesture_until = tick + C.GESTURE_TICKS
 
 
+## The verb point: at a target (seen by others as pointing at it), or at nothing.
 func _do_point(a, target) -> void:
 	var r = resolve(a, target)
 	var kind = r[0]
@@ -1680,6 +1848,7 @@ func _do_cook(a, target) -> void:
 	_activity("cook", a, target)
 
 
+## Hands an activity's verb (watch, read, play, listen, cook) to the activities.
 func _activity(verb: String, a, target) -> void:
 	if activities == null:
 		_event(a, "there is nothing to %s here" % verb)
@@ -1687,6 +1856,8 @@ func _activity(verb: String, a, target) -> void:
 	activities.call(verb, a, target)
 
 
+## How large the film frames are that a being is given with its observations (its join's
+## "media"; 0: none).
 func set_media(name_: String, size: int) -> void:
 	var a = agent(name_)
 	if a != null and activities != null:
@@ -1698,6 +1869,10 @@ func _do_wave(a, target) -> void:
 	_event(a, "you waved")
 
 
+## The verb touch: its own face (where it feels a mark, the mirror test's touch), another
+## body (they are told and woken, and a person answers it), a television, radio, computer or
+## stove (the activities), a room's lamp at its switch, a lamp or other thing, the fire (a
+## burn when lit), the mirror, or anything else in reach.
 func _do_touch(a, target) -> void:
 	if target == null:
 		_event(a, "you touched nothing")
@@ -1779,8 +1954,13 @@ func _do_touch(a, target) -> void:
 const SOURCE_OF_KIND := {"visitor": "typed", "person": "household"}
 
 
+## Speech is words: control characters (a young being's babble can hold any byte) go.
+##
+## Words said: control characters dropped, at most 500 characters, louder when they end with
+## "!". They travel to every listener at the end of the tick (``_deliver``), from its head.
+## Where the words came from is kept (typed, speech, household, world); its mouth moves for
+## about as long as the words take to say.
 func _say(a, text: String, source: String = "", confidence = null) -> void:
-	# Speech is words: control characters (a young being's babble can hold any byte) go.
 	var printable = ""
 	for ch in text:
 		printable += ch if ch.unicode_at(0) >= 32 and ch.unicode_at(0) != 127 else " "
@@ -1802,8 +1982,8 @@ func _say(a, text: String, source: String = "", confidence = null) -> void:
 		transcript.pop_front()
 
 
+## Someone speaks because the world says so (the admin's say_as: a protocol, a scenario).
 func say(name_: String, text: String) -> bool:
-	# Someone speaks because the world says so (the admin's say_as: a protocol, a scenario).
 	var a = agent(name_)
 	if a == null:
 		return false
@@ -1811,12 +1991,16 @@ func say(name_: String, text: String) -> bool:
 	return true
 
 
+## A sound made this tick (a door, a thud, footsteps): heard at the end of the tick
+## (``_deliver``) by everyone near enough.
 func _noise(kind: String, x: float, y: float, loudness: float, source: String) -> void:
 	_noises.append({"kind": kind, "x": x, "y": y, "loudness": loudness, "source": source})
 
 
+## Every collider a straight line at height z crosses, in order: [{id, kind}].
+##
+## At most 12 hits.
 func segment_hits(a2: Vector2, b2: Vector2, z: float, mask: int) -> Array:
-	# Every collider a straight line at height z crosses, in order: [{id, kind}].
 	var space = get_world_3d().direct_space_state
 	var out = []
 	var exclude: Array[RID] = []
@@ -1837,6 +2021,9 @@ func segment_hits(a2: Vector2, b2: Vector2, z: float, mask: int) -> Array:
 	return out
 
 
+## How loud a sound of ``source`` loudness is at a listener: it falls with distance (1 / (1
+## + d)), and each wall, door, window or fence between takes its share (C.ATTENUATION).
+## Quiet enough already, the walls are not checked.
 func loudness(x0: float, y0: float, x1: float, y1: float, source: float) -> float:
 	var distance = Vector2(x1 - x0, y1 - y0).length()
 	var level = source / (1.0 + distance)
@@ -1848,10 +2035,14 @@ func loudness(x0: float, y0: float, x1: float, y1: float, source: float) -> floa
 	return level
 
 
+## Where a sound comes from, relative to where the listener looks (radians, -PI..PI).
 func _bearing(listener, x: float, y: float) -> float:
 	return C.wrap(atan2(y - listener.y, x - listener.x) - listener.heading - listener.gaze_yaw)
 
 
+## The house's own sounds each tick: footsteps of anyone walking (louder the faster; not
+## heard by the walker), a lit fire's crackle, and rain heard on the roof indoors and loudly
+## outside.
 func _ambient() -> void:
 	for a in agents.values():
 		if a.present and a.speed > 0.3 and a.posture == "standing":
@@ -1867,6 +2058,8 @@ func _ambient() -> void:
 				a.sounds["rain|"] = {"kind": "rain", "bearing": 0.0, "distance": 0.0, "loudness": 0.6 if outdoors else 0.15}
 
 
+## Whether a line introduces its speaker by that name ("I'm Anna", "this is Anna", "call me
+## Anna").
 static func introduces(text: String, name_: String) -> bool:
 	var lowered = " " + text.to_lower().replace(",", " ").replace(".", " ").replace("!", " ") + " "
 	var who = name_.to_lower()
@@ -1876,6 +2069,12 @@ static func introduces(text: String, name_: String) -> bool:
 	return false
 
 
+## Sounds and speech travel to every listener at the end of the tick: each heard as loud as
+## ``loudness`` says, from where (bearing, distance). Too quiet: not heard. Asleep: woken by
+## what is loud enough, else nothing. Words loud enough are heard as words (with who said
+## them when the listener knows them; a speaker who introduces themselves is known from then
+## on); quieter, only a voice. A speaker hears its own words (as its own microphones would),
+## and the people of the house are told what they heard.
 func _deliver() -> void:
 	var listeners = []
 	for a in agents.values():
@@ -1931,17 +2130,17 @@ func _deliver() -> void:
 	_speech.clear()
 
 
+## A heard line says where its words came from, and a recognised one how sure.
 static func _from(heard: Dictionary, said: Dictionary) -> Dictionary:
-	# A heard line says where its words came from, and a recognised one how sure.
 	heard["source"] = said["source"]
 	if said.has("confidence"):
 		heard["confidence"] = said["confidence"]
 	return heard
 
 
+## The owner's voice as sound: every being in earshot hears it, attenuated by distance
+## and walls (an extension beside the contract's Heard text; see the protocol doc).
 func deliver_audio(speaker_name: String, pcm: PackedByteArray, rate: int) -> void:
-	# The owner's voice as sound: every being in earshot hears it, attenuated by distance
-	# and walls (an extension beside the contract's Heard text; see the protocol doc).
 	var s = agent(speaker_name)
 	if s == null:
 		return
@@ -1958,9 +2157,11 @@ func deliver_audio(speaker_name: String, pcm: PackedByteArray, rate: int) -> voi
 
 
 # ------------------------------------------------------------------------ needs --
+## Indoors the house is kept warm; the garden of a world with a date is as warm as the air
+## there then (scripts/seasons.gd), the sun on it warms, rain or snow chills.
+##
+## A lit fire in the same room warms within 3 m.
 func surroundings(x: float, y: float) -> float:
-	# Indoors the house is kept warm; the garden of a world with a date is as warm as the air
-	# there then (scripts/seasons.gd), the sun on it warms, rain or snow chills.
 	var level = 0.0
 	var s = sun()
 	var p = Vector2(x, y)
@@ -1978,21 +2179,25 @@ func surroundings(x: float, y: float) -> float:
 	return level
 
 
+## The garden's air (°C) in a world with a date, for a robot's thermal sense; NAN elsewhere.
 func air_c(x: float, y: float) -> float:
-	# The garden's air (°C) in a world with a date, for a robot's thermal sense; NAN elsewhere.
 	if date_string() == "" or layout.is_indoor(Vector2(x, y)):
 		return NAN
 	return outdoor_c()
 
 
+## What the garden looks like today (builder.set_season; the visit client is sent it too).
 func season_view() -> Dictionary:
-	# What the garden looks like today (builder.set_season; the visit client is sent it too).
 	var date := date_string()
 	return {"date": date, "snow_cm": snow_cm(), "snowing": snowing(), "flag": flag_up(),
 		"flag_day": date != "" and not Calendar.flag_day(date).is_empty(),
 		"bonfire": date != "" and Seasons.bonfire(date, clock())}
 
 
+## A being's body each tick: its needs move on (in bed or not, by how warm it is where it
+## is), a robot body's battery and heat too (an empty battery switches it off). Awake, it
+## falls asleep when it has no rest left and faints when its health fails; asleep, it wakes
+## rested by day, or in pain.
 func _live(a) -> void:
 	var n = a.needs
 	var in_bed: bool = a.seat != null and furniture.has(a.seat) and str(furniture[a.seat]["kind"]) == "bed"
@@ -2017,6 +2222,7 @@ func _live(a) -> void:
 
 
 # ---------------------------------------------------------------------- the world --
+## Lights or puts out the fire of a hearth (or another piece with a fire).
 func set_fire(lit: bool, hearth: String = "hearth") -> void:
 	if furniture.has(hearth):
 		furniture[hearth]["lit"] = lit
@@ -2026,6 +2232,8 @@ func set_fire(lit: bool, hearth: String = "hearth") -> void:
 # ---------------------------------------------------------------------- the lamps --
 # As the reference world's: a room's lamp switched at its switch (a click there), logged as the
 # touch of whoever switched it; a room is dark when its daylight is below C.DARK_ROOM.
+## Switches a room's lamp: drawn lit or dark, a click at its switch (unless ``quiet``), and
+## logged as the touch of whoever switched it (``by``).
 func set_light(id: String, lit: bool, by = null, quiet: bool = false) -> void:
 	var light: Dictionary = lights[id]
 	if bool(light["lit"]) == lit:
@@ -2038,25 +2246,28 @@ func set_light(id: String, lit: bool, by = null, quiet: bool = false) -> void:
 		_log(by, "touch", id, "the %s turned %s" % [light["kind"], "on" if lit else "off"])
 
 
+## A room's own lamp, or {}.
 func light_of(room: String) -> Dictionary:
 	return layout.light_of(room)
 
 
+## Whether a room is dark now: indoors, with its daylight share of the sun under
+## C.DARK_ROOM.
 func dark(room: String) -> bool:
 	var z: Dictionary = layout.zone(room)
 	return not z.is_empty() and bool(z.get("indoor", false)) and float(z.get("daylight", 0.7)) * sun() < C.DARK_ROOM
 
 
+## Whether anyone awake is in a room (anyone but ``but``): a being, a visitor, a person.
 func awake_in(room: String, but = null) -> bool:
-	# Whether anyone awake is in a room (anyone but ``but``): a being, a visitor, a person.
 	for o in agents.values():
 		if o.present and not o.asleep and o != but and layout.zone_at(Vector2(o.x, o.y)) == room:
 			return true
 	return false
 
 
+## Every dark room's lamp on, as the house is lit with people at home (the research scenarios).
 func light_dark_rooms() -> Array:
-	# Every dark room's lamp on, as the house is lit with people at home (the research scenarios).
 	var lit := []
 	for id in lights:
 		if not bool(lights[id]["lit"]) and dark(str(lights[id]["room"])):
@@ -2065,6 +2276,8 @@ func light_dark_rooms() -> Array:
 	return lit
 
 
+## Puts back the food and ingredients that were eaten or cooked, where the house keeps them;
+## the ids made.
 func restock() -> Array:
 	var made = []
 	for spec in layout.things:
@@ -2075,6 +2288,8 @@ func restock() -> Array:
 	return made
 
 
+## Puts a mark on a body (the mirror test): visible, or a sham one that is felt but not
+## seen.
 func mark(name_: String, text: String = "red spot", place: String = "forehead", visible: bool = true):
 	var a = agent(name_)
 	if a == null:
@@ -2085,6 +2300,7 @@ func mark(name_: String, text: String = "red spot", place: String = "forehead", 
 	return m
 
 
+## Takes every mark off a body.
 func clear_marks(name_: String) -> void:
 	var a = agent(name_)
 	if a != null:
@@ -2092,12 +2308,15 @@ func clear_marks(name_: String) -> void:
 		_sync_body(a)
 
 
+## Covers or uncovers a mirror.
 func cover_mirror(covered: bool = true, mirror_id: String = "mirror") -> void:
 	if mirrors.has(mirror_id):
 		mirrors[mirror_id]["covered"] = covered
 		builder.set_mirror_covered(mirror_id, covered)
 
 
+## Moves a thing somewhere at once (scenarios, resets): out of any hand, then onto furniture
+## (near ``at``), into a container, or onto the floor (at ``at``).
 func move_thing(thing_id: String, to: String, at = null) -> void:
 	if not things.has(thing_id):
 		return
@@ -2122,6 +2341,8 @@ func move_thing(thing_id: String, to: String, at = null) -> void:
 	_update_thing_visual(t)
 
 
+## Puts a body somewhere at once (scenarios): standing, at the nearest free spot to the
+## point, facing ``heading`` when given; any skill is dropped.
 func place_agent(name_: String, x: float, y: float, heading = null) -> void:
 	var a = agent(name_)
 	if a == null:
@@ -2139,6 +2360,7 @@ func place_agent(name_: String, x: float, y: float, heading = null) -> void:
 	_sync_body(a, true)
 
 
+## Puts a body in a bed at once, asleep or awake (a person whose day finds them in bed).
 func lay_in_bed(name_: String, asleep: bool = true, bed: String = "bed") -> void:
 	var a = agent(name_)
 	if a == null or not furniture.has(bed):
@@ -2150,6 +2372,8 @@ func lay_in_bed(name_: String, asleep: bool = true, bed: String = "bed") -> void
 	_sync_body(a, true)
 
 
+## A person's answer to a question (the admin "ask": measures and scenarios), from their own
+## beliefs; "" when there is no such person. Not a conversation, and not paced.
 func ask(person_name: String, question: String, asker_name: String = "") -> String:
 	var a = agent(person_name)
 	if a == null or a.controller == null:
@@ -2158,6 +2382,9 @@ func ask(person_name: String, question: String, asker_name: String = "") -> Stri
 
 
 # ------------------------------------------------------------------------ space --
+## Whether a body of ``radius`` could stand at a point without being inside something solid
+## (walls, glass, other bodies; ``mask`` may say otherwise); ``ignore`` is the body's own
+## id.
 func body_fits(x: float, y: float, radius: float, ignore: String,
 		mask: int = C.L_WORLD | C.L_GLASS | C.L_BODIES) -> bool:
 	var space = get_world_3d().direct_space_state
@@ -2175,6 +2402,8 @@ func body_fits(x: float, y: float, radius: float, ignore: String,
 	return space.intersect_shape(q, 1).is_empty()
 
 
+## The nearest point to (x, y) where a body fits, searched on rings 0.15 m apart (up to 4.35
+## m) in twelve directions; the point itself when nothing fits.
 func free_spot(x: float, y: float, ignore: String = "", radius: float = C.BODY_RADIUS) -> Vector2:
 	if body_fits(x, y, radius, ignore):
 		return Vector2(x, y)
@@ -2189,9 +2418,9 @@ func free_spot(x: float, y: float, ignore: String = "", radius: float = C.BODY_R
 	return Vector2(x, y)
 
 
+## A 3D line of sight against walls, doors and furniture (``through``: furniture or
+## things the line may end in, such as the table a thing was believed to be on).
 func line_clear(p0: Vector3, p1: Vector3, through: Array, observer_id: String) -> bool:
-	# A 3D line of sight against walls, doors and furniture (``through``: furniture or
-	# things the line may end in, such as the table a thing was believed to be on).
 	var excl: Array[RID] = []
 	if agents.has(observer_id):
 		excl.append_array(_rids_of("agent", observer_id))
@@ -2204,8 +2433,10 @@ func line_clear(p0: Vector3, p1: Vector3, through: Array, observer_id: String) -
 	return get_world_3d().direct_space_state.intersect_ray(_ray).is_empty()
 
 
+## Whether a body could walk straight from one point to the other (doors allowed).
+##
+## Walls, windows and furniture block it; doors do not (they are opened on the way).
 func path_clear(x0: float, y0: float, x1: float, y1: float, radius: float, ignore: String) -> bool:
-	# Whether a body could walk straight from one point to the other (doors allowed).
 	for hit in segment_hits(Vector2(x0, y0), Vector2(x1, y1), 1.0, C.L_PARTITIONS):
 		if hit["kind"] != "door":
 			return false
@@ -2228,6 +2459,9 @@ func path_clear(x0: float, y0: float, x1: float, y1: float, radius: float, ignor
 
 
 # --------------------------------------------------------------------- the senses --
+## How much light falls at a point (0 dark .. 1 and over): daylight (indoors its room's
+## share of the sun; outdoors a little even at night), lit lamps and the rooms' lamps within
+## C.LIGHT_REACH, and a lit fire in the room within 5 m. Sight needs at least C.MIN_LIGHT.
 func light_at(x: float, y: float, _z: float = 1.0) -> float:
 	var p = Vector2(x, y)
 	var zone_name: String = layout.zone_at(p)
@@ -2255,6 +2489,8 @@ func light_at(x: float, y: float, _z: float = 1.0) -> float:
 	return level
 
 
+## The point a gesture or a look aims at: a thing's middle, near furniture's top, a body's
+## chest, or a door's, window's or mirror's middle at 1 m; null for anything else.
 func _target_point(_observer, id: String):
 	if things.has(id):
 		var p = thing_position(things[id])
@@ -2270,6 +2506,8 @@ func _target_point(_observer, id: String):
 	return null
 
 
+## The physics bodies to leave out of a sight ray when it is aimed at (or from) a thing: a
+## piece of furniture's, a door's, a body's own.
 func _rids_of(kind: String, id: String) -> Array[RID]:
 	var out: Array[RID] = []
 	match kind:
@@ -2288,6 +2526,9 @@ func _rids_of(kind: String, id: String) -> Array[RID]:
 	return out
 
 
+## Everything there is to see, each with the points a line of sight is tried to, its size,
+## colour and state, and what may stand in front of it: things not shut away, furniture,
+## doors, windows, mirrors, the rooms' lamps (and their switches), and the bodies present.
 func _targets() -> Array:
 	var targets = []
 	for t in things.values():
@@ -2360,6 +2601,9 @@ func _targets() -> Array:
 	return targets
 
 
+## What is seen of another body: its posture, which way it faces relative to the observer,
+## how fast it moves, what it holds, its gesture and what at, whether it speaks or sleeps,
+## and the being's look (only a being's, or its look-alike's, is shown).
 func _person_state(other, facing: float) -> Dictionary:
 	var state = {"posture": other.posture, "facing": C.r4(facing), "moving": C.r4(other.speed)}
 	if other.holding != null:
@@ -2378,6 +2622,8 @@ func _person_state(other, facing: float) -> Dictionary:
 	return state
 
 
+## The marks visible on another body within MARK_SIGHT: those on the side facing the
+## observer.
 func _marks_seen(other, facing: float, distance: float) -> Array:
 	if distance > C.MARK_SIGHT:
 		return []
@@ -2389,12 +2635,15 @@ func _marks_seen(other, facing: float, distance: float) -> Array:
 	return out
 
 
+## The id a reflection is seen under when reflections are not revealed: a stable name made
+## from the seed, the mirror and the thing, so a being must learn which of the reflections
+## is itself.
 func alias(mirror_id: String, thing_id: String) -> String:
 	return "x" + ("%d:%s:%s" % [seed_value, mirror_id, thing_id]).sha1_text().left(8)
 
 
+## The glass: [a, b, front] in plan, a little in front of the wall line.
 func _mirror_plane(mr: Dictionary) -> Array:
-	# The glass: [a, b, front] in plan, a little in front of the wall line.
 	var off: float = layout.wall_thickness * 0.5 + 0.012
 	var front: Vector2 = mr["front"]
 	return [mr["a"] + front * off, mr["b"] + front * off, front]
@@ -2403,11 +2652,11 @@ func _mirror_plane(mr: Dictionary) -> Array:
 const HEAD_RADIUS := 0.11        # a head, for its face's box in a view (world/world.py face_box)
 
 
+## Where other's face is in the square view from eye, looking along yaw with gaze pitch:
+## [left, top, right, bottom] as fractions of the view's side (API 3, Seen.face). This world's
+## camera turns with the gaze (a pinhole), so the head's centre is projected through it; [] when
+## there is no face to see: turned away, lying or fallen, or not in front of the eye.
 static func face_box(other, facing: float, eye: Vector3, yaw: float, pitch: float, fov: float) -> Array:
-	# Where other's face is in the square view from eye, looking along yaw with gaze pitch:
-	# [left, top, right, bottom] as fractions of the view's side (API 3, Seen.face). This world's
-	# camera turns with the gaze (a pinhole), so the head's centre is projected through it; [] when
-	# there is no face to see: turned away, lying or fallen, or not in front of the eye.
 	if absf(facing) >= PI / 2.0 or other.posture == "lying" or other.posture == "fallen":
 		return []
 	var d := Vector3(other.x - eye.x, other.y - eye.y, other.eye_z() + 0.02 - eye.z)
@@ -2427,9 +2676,17 @@ static func face_box(other, facing: float, eye: Vector3, yaw: float, pitch: floa
 	return [C.r4(box[0]), C.r4(box[1]), C.r4(box[2]), C.r4(box[3])]
 
 
+## What a body sees now: every target in its field of view (``fov`` across, ``vfov`` up and
+## down) within MAX_SIGHT, lit enough, and with a clear line of sight to one of its points;
+## with ``with_mirrors``, also what an uncovered mirror in view shows it (reflections, under
+## their alias unless revealed). Each seen entry says what it is, where (bearing, elevation,
+## distance), its colour, size and state, a label or title near enough to read, a person's
+## state and marks, and with ``faces``, where a face is in the view. Asleep or away:
+## nothing.
+##
+## faces (a being given a view): where each person's face is in that view, when it can be seen.
 func perceive(observer, fov: float = C.FIELD_OF_VIEW, vfov: float = -1.0, with_mirrors: bool = true,
 		faces: bool = false) -> Array:
-	# faces (a being given a view): where each person's face is in that view, when it can be seen.
 	if observer.asleep or not observer.present:
 		return []
 	if vfov < 0.0:
@@ -2597,8 +2854,14 @@ func perceive(observer, fov: float = C.FIELD_OF_VIEW, vfov: float = -1.0, with_m
 	return out
 
 
+## The contract's Observation as a plain dict (without the view bytes).
+##
+## Taken once per observation: what it heard, sounded, felt and was told since the last one
+## is emptied (it was kept until now, ``_keep_newest``). It says what it sees (through its
+## camera's field of view with real sensors), hears and feels, its body (position, posture,
+## needs, what it holds and touches, and in a body file its hands, load and skill), the
+## time, and what it perceives of the activities (with the film frames to send beside it).
 func observe(name_: String) -> Dictionary:
-	# The contract's Observation as a plain dict (without the view bytes).
 	var a = agent(name_)
 	if a == null:
 		return {}
@@ -2659,8 +2922,10 @@ func observe(name_: String) -> Dictionary:
 	return obs
 
 
+## Eyes shut: light through the eyelids, a dim warm red.
+##
+## A whole view of it (size x size RGB8), as bright as the light where it lies.
 func dark_view(a) -> PackedByteArray:
-	# Eyes shut: light through the eyelids, a dim warm red.
 	var l = clampf(light_at(a.x, a.y), 0.0, 1.0)
 	var px = PackedByteArray([int(60 * l), int(18 * l), int(12 * l)])
 	# One row, then the rows: a pixel at a time was 200,704 steps of the script at 448 px.
@@ -2676,8 +2941,8 @@ func dark_view(a) -> PackedByteArray:
 	return out
 
 
+## Aim this being's eyes and ask for one frame; read it after the next frame is drawn.
 func prepare_view(a) -> bool:
-	# Aim this being's eyes and ask for one frame; read it after the next frame is drawn.
 	if a.eyes == null or a.view_size <= 0 or a.asleep:
 		return false
 	var body = a.body
@@ -2688,6 +2953,9 @@ func prepare_view(a) -> bool:
 
 
 # ------------------------------------------------------------------- what is seen --
+## Each frame: what a body holds follows its hand (in the visit client and the smooth
+## server, the figure's own hand), and a loose thing that physics moves has its position
+## read back into its state.
 func _hold_things() -> void:
 	for t in things.values():
 		if t.held_by != null and agents.has(t.held_by) and t.node != null:
@@ -2709,6 +2977,9 @@ func _hold_things() -> void:
 				t.z = maxf(p.y, 0.0)
 
 
+## Brings a thing's body and visual in line with its state: held (out of the physics, shown
+## in the hand), inside the fridge or a container (held still there, a little apart from the
+## others in it), and its lamp, shade, lid and water as they are.
 func _update_thing_visual(t) -> void:
 	var body: RigidBody3D = t.node
 	if body == null:
@@ -2743,8 +3014,13 @@ func _update_thing_visual(t) -> void:
 
 
 # ---------------------------------------------------------------------- god view --
+## Everything, for the owner's client, the admin and tests; never sent to a being.
+##
+## The clock, the sun and the season, every body (with its needs, robot body, what it does
+## and its look), every thing (where, which way turned, held or hidden), doors, mirrors,
+## fires, lamps, the fridge's door, the last 30 lines said, the house's key, and the
+## activities.
 func snapshot() -> Dictionary:
-	# Everything, for the owner's client, the admin and tests; never sent to a being.
 	var list = []
 	for a in agents.values():
 		var marks = []

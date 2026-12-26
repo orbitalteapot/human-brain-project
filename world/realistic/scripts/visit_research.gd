@@ -293,8 +293,8 @@ static func pause_message(text: String) -> String:
 	return "A welfare rule ended a research session: no session may begin until after its next night."
 
 
+## Said in the talk log and kept on the HUD until a session begins.
 func _pause(what: String, message: String) -> void:
-	# Said in the talk log and kept on the HUD until a session begins.
 	paused = _scrub(message).left(600)
 	_feed.append(["%s refused: research is paused for its welfare" % what, _now() + ERROR_SECONDS, true])
 	visit._log("[color=orange]research paused: %s refused. %s[/color]" % [what, paused])

@@ -210,8 +210,8 @@ func poll() -> Array:
 	return ready
 
 
+## The length of the request's head (through its blank line), or -1 while incomplete.
 static func _head_end(head: PackedByteArray) -> int:
-	# The length of the request's head (through its blank line), or -1 while incomplete.
 	var n := head.size()
 	for i in range(0, mini(n, MAX_HEAD + 4) - 3):
 		if head[i] == 13 and head[i + 1] == 10 and head[i + 2] == 13 and head[i + 3] == 10:
