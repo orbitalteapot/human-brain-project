@@ -787,6 +787,10 @@ class PeopleMemory:
         self.banks.pop(pid, None)
         self.vectors.pop(pid, None)
         self.prints.forget(pid)
+        if self.root is not None:                 # their voice clips and face crops (clips.py)
+            from .clips import Clips
+
+            Clips(self.root).forget(pid)
         return person
 
     # ----------------------------------------------------------------- telling

@@ -660,7 +660,9 @@ def pack(life: Path, record: Path, out: Path, the_plan: Dict[str, Any], held: Op
     out.mkdir(parents=True, exist_ok=True)
     roots = {"life": Path(life), "record": Path(record)}
     stripped: Dict[str, Any] = {}                       # what goes in a file's place: bytes, or a file
-    kept: Dict[str, Any] = {"folders": {}, "files": {}, "stores": {}}
+    kept: Dict[str, Any] = {"folders": {}, "files": {}, "stores": {}, "clips": []}
+    # Their voice clips and face crops (brain/memory/clips.py) stay home with the rest of them.
+    clip_folders = [f"{rel}/clips/{pid}" for rel, pids in _held_pids(the_plan).items() for pid in pids]
     for rel, pids in _held_pids(the_plan).items():
         new_json, new_views, counts = strip_people(roots["life"] / rel, pids)
         for name, data in ((PEOPLE_JSON, new_json), (VIEWS, new_views)):
@@ -681,6 +683,14 @@ def pack(life: Path, record: Path, out: Path, the_plan: Dict[str, Any], held: Op
         target = out / TARS[volume]
         with tarfile.open(target, "w", format=tarfile.PAX_FORMAT) as tar:
             for rel, path in walk(volume, roots[volume]):
+                if volume == "life" and any(rel == f or rel.startswith(f + "/") for f in clip_folders):
+                    if path.is_file() and not path.is_symlink():
+                        kept["clips"].append(rel)
+                        if held is not None:
+                            copy = Path(held) / "life" / rel
+                            copy.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.copyfile(path, copy)
+                    continue
                 member = tar.gettarinfo(str(path), arcname=rel)
                 if member is None:                       # a socket: nothing to keep
                     continue
@@ -875,6 +885,12 @@ def put_back(held: Path, life: Path) -> Dict[str, int]:
     kept = json.loads(index.read_text(encoding="utf-8"))
     stores = kept.get("stores") or {}
     restored = set()
+    for rel in kept.get("clips") or []:                # voice clips and face crops, as they were
+        here, before = life / rel, held / "life" / rel
+        if before.exists() and not here.exists():
+            here.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(before, here)
+            counts["restored"] += 1
     for rel, sums in sorted((kept.get("files") or {}).items()):
         here, before = life / rel, held / "life" / rel
         if not before.exists() or not here.parent.exists():

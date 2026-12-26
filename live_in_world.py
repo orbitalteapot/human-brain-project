@@ -502,6 +502,13 @@ class Living:
                     if episodes.exists() else None)
         self.session = InteractionSession(model, cfg, device, state=state, episodic=episodic,
                                           ear_backend="learned", state_path=args.state)
+        # >>> clips: whose voice clips and face crops may be kept as they are: the owner's own, and
+        # others' by their consent as the research record's writer reads it (brain/memory/clips.py)
+        if self.session.life is not None and self.research is not None:
+            research = self.research
+            self.session.life.keeps = lambda person, kind: bool(person.owner) or research.consents().keeps(
+                person.name, kind)
+        # <<< clips
         # Its body: this machine and the owner's enrolled devices, kept current by this
         # process's device coordinator (brain/remote.py), as talk.py's: an aux brain on one of
         # them is a consultant its Mind is offered. Its body in the world joins it below.

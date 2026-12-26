@@ -194,9 +194,10 @@ def cmd_fit(args) -> int:
 
 
 def cmd_senses(args) -> int:
-    """``senses``: its eyes upgraded (``senses.py``): ``--plan`` says what changes and what is kept;
-    otherwise, with the life stopped, the switch is taken under the continuity battery (a bridge
-    fitted on its archived frames, its face views made again) and kept only if it stayed itself."""
+    """``senses``: its eyes or its speaker model upgraded (``senses.py``): ``--plan`` says what changes
+    and what is kept; otherwise, with the life stopped, the switch is taken under the continuity
+    battery (a bridge fitted on its archived frames, its face views made again; its voice prints
+    made again from the clips kept by consent) and kept only if it stayed itself."""
     import dataclasses
 
     from . import senses
@@ -211,7 +212,7 @@ def cmd_senses(args) -> int:
     waiting = NightLog.beside(args.checkpoint).waiting()
     if waiting:
         print(f"  The switch waits: {waiting}.")
-    if args.plan or "vision_encoder" not in planned["changes"]:
+    if args.plan or not {"vision_encoder", "speaker_encoder"} & set(planned["changes"]):
         return 0
     if waiting:
         return 1
@@ -233,21 +234,33 @@ def cmd_senses(args) -> int:
     people = PeopleMemory.load(folder)
     episodes = Path(args.state).with_suffix(".episodes")
     store = EpisodicStore.load(episodes) if episodes.exists() else None
-    to = planned["changes"]["vision_encoder"]
-    old = frozen.VisionEncoder.build(frozen.specs_for(cfg)[frozen.VISION], device)
-    new = frozen.VisionEncoder.build(frozen.specs_for(dataclasses.replace(cfg, vision_encoder=to))[frozen.VISION],
-                                     device)
-    root = Path(args.archive) if args.archive else archive_root()
-    watched = guarded(lambda: senses.switch_sight(trainer, to, root, people, old, new, folder=folder),
-                      lambda: Being.of_trainer(trainer, episodic=store, people=people, checkpoint=args.checkpoint),
-                      NightLog.beside(args.checkpoint), kind="senses", what=f"its eyes to {to}")
-    print(f"  {watched.result.detail}")
-    if watched.undone:
-        print(f"  Undone: {watched.verdict.words()}")
-        return 1
-    trainer.save(args.checkpoint)
-    people.save(folder)
-    print(f"  Kept and saved: {watched.verdict.words()}. Serve {to} on the feature hosts before the life starts.")
+    switches = []
+    to = planned["changes"].get("vision_encoder")
+    if to:
+        old = frozen.VisionEncoder.build(frozen.specs_for(cfg)[frozen.VISION], device)
+        new = frozen.VisionEncoder.build(frozen.specs_for(dataclasses.replace(cfg, vision_encoder=to))[frozen.VISION],
+                                         device)
+        root = Path(args.archive) if args.archive else archive_root()
+        switches.append((f"its eyes to {to}", lambda: senses.switch_sight(trainer, to, root, people, old, new,
+                                                                         folder=folder)))
+    voice = planned["changes"].get("speaker_encoder")
+    spec = frozen.speaker_spec(voice) if voice else None
+    if spec is not None:
+        speaker = frozen.SpeakerEncoder.build(spec, device)
+        switches.append((f"its voice prints to {voice}",
+                         lambda: senses.switch_voices(trainer.cfg, voice, people, folder, speaker)))
+    for what, switch in switches:
+        watched = guarded(switch, lambda: Being.of_trainer(trainer, episodic=store, people=people,
+                                                           checkpoint=args.checkpoint),
+                          NightLog.beside(args.checkpoint), kind="senses", what=what)
+        print(f"  {watched.result.detail}")
+        if watched.undone:
+            print(f"  Undone: {watched.verdict.words()}")
+            return 1
+        trainer.save(args.checkpoint)
+        people.save(folder)
+        print(f"  Kept and saved: {watched.verdict.words()}.")
+    print("  Serve the new encoders on the feature hosts before the life starts.")
     return 0
 
 

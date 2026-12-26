@@ -23,12 +23,11 @@ being live in its sight's space:
   view is made again, so nobody is forgotten meanwhile; the face threshold is calibrated again
   on the new views (genuine against impostor, each left out in turn).
 
-**Voices cannot be made again.** The sound it heard is not kept (``docs/data.md``: only words,
-voice views and prints), so a new speaker model's space starts empty: its people are
-recognised by their old prints for as long as the old speaker model serves, and enrolled again
-in the new one by speaking to it (``scripts/enrol_owner.py`` for the owner; meetings for
-others). Whether to keep raw voice clips of enrolled people, with their consent, so a print
-can be made again, is the owner's decision (docs/growing-up.md, "Open questions").
+**Voices are made again from clips kept by consent.** The sound it hears is not kept, but the
+owner decided that short clips of enrolled people's voices are, for the owner and for anyone who
+ticked them under version 2 of the consent text (``memory/clips.py``): a new speaker model's
+prints are made from them (``reembed_voices``). Anyone without clips is recognised by their old
+print while the old speaker model serves, and enrolled again by speaking.
 """
 
 from __future__ import annotations
@@ -192,6 +191,31 @@ def reembed_faces(people, root: Path, old: Callable[[np.ndarray], Tuple[str, np.
     return report
 
 
+def reembed_voices(people, folder: Path, new: Callable[[np.ndarray, int], Optional[Tuple[str, np.ndarray]]]
+                   ) -> Dict[str, int]:
+    """Every person's voice print made again in a new speaker model's space from the clips of their
+    voice kept by their consent (``memory/clips.py``): ``new`` a waveform and its rate to ``(cue,
+    embedding)`` (``voiceprint.embed_with`` of a built speaker encoder). Each clip is a meeting's
+    view, by when it was kept. Returns clips used per person; people without clips are enrolled
+    again by speaking."""
+    from ..memory.clips import Clips
+
+    clips = Clips(folder)
+    used: Dict[str, int] = {}
+    for pid in clips.people():
+        if pid not in people.people:
+            continue
+        paths = sorted((clips.root / pid / "voice").glob("*.npz"))
+        for path, (waveform, rate) in zip(paths, clips.voices(pid)):
+            found = new(waveform, rate)
+            if found is None:
+                continue
+            cue, embedding = found
+            people.prints.add(cue, pid, embedding, float(path.stem))
+            used[pid] = used.get(pid, 0) + 1
+    return used
+
+
 def recalibrate(people, cue: str) -> int:
     """The face threshold calibrated again on ``cue``'s views: each view left out in turn, its
     best similarity to its own person's other views (genuine) and to everyone else's (impostor).
@@ -317,8 +341,9 @@ def plan(cfg, to: str) -> Dict[str, object]:
             lines.append(f"hearing: {now} -> {then}: a bridge as for sight, fitted on sound it hears from now "
                          f"on (no sound is kept to fit it on), the old encoder serving until then")
         else:
-            lines.append(f"voice prints: {now} -> {then}: cannot be made again (no sound is kept); its people "
-                         f"keep their old prints while the old model serves, and are enrolled again by speaking")
+            lines.append(f"voice prints: {now} -> {then}: made again from the short clips of their voices kept "
+                         f"by their consent (memory/clips.py); anyone without clips keeps their old print while "
+                         f"the old model serves and is enrolled again by speaking")
     return {"to": to, "changes": changes, "lines": lines}
 
 
@@ -378,6 +403,46 @@ def switch_sight(trainer, to: str, root: Path, people, old_encoder, new_encoder,
     detail = (f"its eyes now {to}, through a bridge whose error on held-out frames is "
               f"{float(bridge.error):.3f}; {remade.words()}")
     return Switched(detail, bridge, remade, undo)
+
+
+@dataclasses.dataclass
+class Revoiced:
+    """Voice prints made again in a new speaker model's space, which can be taken back."""
+
+    detail: str
+    used: Dict[str, int]
+    undo: Callable[[], None]
+    undone: bool = False
+
+    def take_back(self) -> None:
+        """Its old speaker model again, the new space's prints gone. Once."""
+        if not self.undone:
+            self.undo()
+            self.undone = True
+
+
+def switch_voices(cfg, to: str, people, folder: Path, new_encoder) -> Revoiced:
+    """Its voice prints from now on in ``to``'s space (``new_encoder``: a built ``SpeakerEncoder``),
+    made again from the clips of voices kept by consent (``reembed_voices``); the old prints stay,
+    for anyone without clips, until they speak to it again. No weight of the brain changes."""
+    from ..memory.voiceprint import cue_for, embed_with
+
+    before = getattr(cfg, "speaker_encoder", "")
+    cue = cue_for(new_encoder.digest())
+    had = cue in people.prints.prints
+    used = reembed_voices(people, folder, lambda waveform, rate: embed_with(new_encoder, waveform, rate))
+    cfg.speaker_encoder = to
+    others = sorted(p.pid for p in people if p.pid not in used and any(
+        p.pid in table for c, table in people.prints.prints.items() if c != cue))
+
+    def undo() -> None:
+        cfg.speaker_encoder = before
+        if not had:
+            people.prints.prints.pop(cue, None)
+            people.prints.calibration.pop(cue, None)
+    detail = (f"its voice prints now {to}: made again for {len(used)} people from {sum(used.values())} clips"
+              + (f"; {len(others)} without clips keep their old prints until they speak to it" if others else ""))
+    return Revoiced(detail, used, undo)
 
 
 def copy_of(bridge: FeatureBridge) -> FeatureBridge:

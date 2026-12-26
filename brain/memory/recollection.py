@@ -45,12 +45,15 @@ import numpy as np
 from .diary import house_stamp, house_wall
 from .lifelog import STATEMENT_FORMS, LifeLog, content_words, words
 from .faces import FaceListener                                               # faces
-from .people import PeopleMemory, Recognition, ago, appearance
+from .people import PeopleMemory, Person, Recognition, ago, appearance
 from .voiceprint import VoiceListener                                         # voiceprint
 
 if TYPE_CHECKING:
     import torch
 
+#: Seconds between two clips (or crops) of one person kept (``clips.py``): a meeting's few, not
+#: every utterance.
+CLIP_EVERY = 600.0
 #: What a landmark says about where it is (common knowledge any child picks up): the
 #: being is never told its room; it knows it is in the kitchen because it sees a sink.
 LANDMARKS = {
@@ -533,6 +536,12 @@ class LifeMemory:
         # brain's feature source serves (attached by the session, as the voices are)
         self.faces = FaceListener(clock=self.now)
         # <<< faces
+        # >>> clips: who may have short clips of their voice and crops of their face kept as they are
+        # (``clips.py``): the owner, whose decision it was; others by their consent, which the life
+        # is told (``live_in_world.py`` sets this from the research record's consents)
+        self.keeps: Callable[[Person, str], bool] = lambda person, kind: bool(person.owner)
+        self._clipped: Dict[Tuple[str, str], float] = {}
+        # <<< clips
 
     # ------------------------------------------------------------- the clock
     def now(self) -> float:
@@ -588,6 +597,8 @@ class LifeMemory:
         if speaker in ("you", "") and not listened and self.keyboard_is_owner and owner is not None:
             name, channel = owner.name, channel or "keyboard"
         recognition = self.people.perceive(cues, name=name, when=now, place=self.place)
+        if listened and self._sure(recognition, name):          # clips: their voice, by consent
+            self._keep_clip(recognition.person, "voice_clips", (waveform, rate), now)
         return self._heard_from(recognition, text, now, channel=channel or ("voice" if listened else ""),
                                 unclear=unclear)
 
@@ -763,6 +774,8 @@ class LifeMemory:
 
             self._heard_from(recognition, heard.text, now, channel="world", world=True,
                              unclear=unsure(heard))
+            if voice and self._sure(recognition, heard.speaker or ""):
+                self._keep_clip(recognition.person, "voice_clips", self._sound_of(heard), now)   # clips
 
         for event in getattr(obs, "events", []) or []:
             event = str(event)
@@ -830,6 +843,50 @@ class LifeMemory:
                 print(f"[memory] a face's sighting was not kept ({error})")
         return cues
     # <<< faces
+
+    # >>> clips
+    @staticmethod
+    def _sure(recognition: Recognition, name: str) -> bool:
+        """Whether a voice is surely ``recognition``'s person: they said who they are (``name``), or
+        it was recognised as surely as the people memory itself trusts (evidence 3, margin 2). A
+        clip is filed under nobody else's name."""
+        person = recognition.person
+        if person is None or recognition.new:
+            return False
+        return bool(name and person.called(name)) or (recognition.evidence >= 3.0 and recognition.margin >= 2.0)
+
+    def _keep_clip(self, person, kind: str, what, now: float) -> None:
+        """Keep a clip of ``person``'s voice (``what``: samples and their rate) or a crop of their
+        face (``what``: cue, crop, view), once every ``CLIP_EVERY`` seconds at most, only by consent
+        (``keeps``) and never without a people memory on disk."""
+        root = getattr(self.people, "root", None)
+        if what is None or root is None or not self.keeps(person, kind) \
+                or now - self._clipped.get((person.pid, kind), -1e18) < CLIP_EVERY:
+            return
+        from .clips import Clips
+        from .faces import digest
+
+        try:
+            if kind == "voice_clips":
+                if Clips(root).add_voice(person.pid, *what, when=now) is None:
+                    return
+            else:
+                _, image, view = what
+                Clips(root).add_face(person.pid, image, when=now, view=digest(view))
+        except OSError as error:
+            print(f"[memory] a clip was not kept ({error})")
+            return
+        self._clipped[(person.pid, kind)] = now
+
+    def _sound_of(self, heard):
+        """A ``Heard``'s own sound as float samples and their rate, or None."""
+        audio = getattr(heard, "audio", None)
+        if audio is None or not len(audio):
+            return None
+        if isinstance(audio, (bytes, bytearray, memoryview)):
+            audio = np.frombuffer(bytes(audio), dtype=np.int16).astype(np.float32) / 32768.0
+        return np.asarray(audio, np.float32), int(getattr(heard, "rate", 0) or 16_000)
+    # <<< clips
 
     # >>> voiceprint
     def _voice_of(self, heard) -> Dict[str, np.ndarray]:

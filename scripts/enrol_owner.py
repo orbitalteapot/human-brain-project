@@ -316,6 +316,22 @@ def sources(args, voice: bool, face: bool, log=print):
     return voice_embed, face_embed, stop, where
 
 
+def clip_allowed(args) -> bool:
+    """Whether clips of this person's voice may be kept: the owner always (their decision); a
+    researcher or guest only if the registry says they ticked voice clips under version 2 of the
+    consent text (``brain.research.participants.keeps``)."""
+    if args.role == "owner":
+        return True
+    try:
+        from brain.research.participants import Registry, keeps
+
+        registry = Registry(args.registry) if str(args.registry) != "-" else None
+        _, entry = registry.find(args.name) if registry is not None else (None, None)
+    except (KeyError, OSError, ValueError):
+        return False
+    return keeps(entry, "voice_clips")
+
+
 def main(argv=None) -> int:
     """The command line (the module docstring): check a researcher's or guest's consent, read the voice
     samples, the face pictures and the look, enrol the person in the people memory beside ``--state``
@@ -432,6 +448,17 @@ def main(argv=None) -> int:
                                  appearance_vector=look, embed=embed, made_up=made_up,
                                  relation=args.relation, faces=faces)
         memory.save(root)
+        # Short clips of their voice, kept as sound where they agreed (the owner's own decision;
+        # a researcher's or guest's tick under version 2 of the consent text: participants.keeps),
+        # so a new speaker model can make their voice print again (brain/memory/clips.py).
+        if samples and clip_allowed(args):
+            from brain.memory.clips import VOICE_SECONDS, Clips
+
+            clips = Clips(root)
+            for waveform, rate in samples:
+                step = int(VOICE_SECONDS * rate)
+                for start in range(0, max(len(waveform) - step // 2, 1), step):
+                    clips.add_voice(owner.pid, waveform[start:start + step], rate)
         if args.role == "owner":
             # Friendship (docs/friendship.md): its bond with its person starts warm, as a
             # child's with the one who raises it; anyone else's starts neutral when met.

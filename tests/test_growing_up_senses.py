@@ -8,7 +8,7 @@
 * a bridge fitted on paired features carries the new encoder's features to the old space, its
   error measured on held-out pairs; a brain with one sees through it, and a brain without is
   exactly as it was;
-* voice prints cannot be made again: the plan says so.
+* voice prints are made again from clips kept by consent: the plan says so.
 """
 
 from __future__ import annotations
@@ -169,7 +169,7 @@ def test_a_brain_sees_through_its_bridge_and_one_without_is_as_it_was():
     assert seen["patches"].shape[-1] == 32 and seen["cls"].shape[-1] == 32
 
 
-def test_the_plan_says_what_is_kept_and_that_voice_prints_cannot_be_made_again():
+def test_the_plan_says_what_is_kept_and_how_voice_prints_are_made_again():
     from brain.config import PRESETS, Config, apply_preset
 
     cfg = apply_preset(Config(), "small-donor")
@@ -181,5 +181,5 @@ def test_the_plan_says_what_is_kept_and_that_voice_prints_cannot_be_made_again()
     other = dataclasses.replace(cfg)
     other.speaker_encoder = "microsoft/wavlm-large"
     lines = senses.plan(other, "small-donor")["lines"]
-    assert any("cannot be made again" in line for line in lines)
+    assert any("made again from the short clips" in line for line in lines)
     assert "spark-max" in PRESETS
