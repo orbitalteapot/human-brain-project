@@ -377,3 +377,35 @@ def _run_here(monkeypatch, *argv):
 
     monkeypatch.setattr(hbp.Docker, "__init__", recording)
     return hbp.main(list(argv)), [command for docker in ran for command in docker.ran]
+
+
+# ------------------------------------------------------------------ the door's rules reach the door
+def test_a_change_of_the_doors_rules_makes_up_start_the_door_again(tmp_path, monkeypatch):
+    """The door (nginx) reads door.conf through a bind mount of the one file, and ./hbp writes it anew
+    (a new file moved into place), so a running door keeps the rules it started with; ``docker compose
+    up -d`` starts it again only when its configuration changes, which the file's content is not part
+    of. Rules added later never reached it: ``./hbp backup --schedule nightly`` adds the backup's relay
+    (its only way out), ./hbp up started the backup's clock, and every night's backup found no relay;
+    the same for an anchors' machine named later. The door's configuration now carries its rules'
+    digest, so ./hbp up starts it again with them whenever they change, and only then."""
+    pytest.importorskip("yaml")
+    import test_wiring
+
+    _owner_machine(monkeypatch)
+    _run(tmp_path, monkeypatch, "setup", "all", "--gpu", "--preset", "small-donor", "--owner-name", "Kari",
+         "--address", "owner", "--anchors", "", "--yes", "--no-build", "--owner-uid", "1000")
+    home = tmp_path / "hbp"
+
+    def door():
+        cfg = hbp.load(home)
+        cfg["_home"] = str(home)
+        return test_wiring.render(cfg, home)["services"]["door"]
+
+    before = door()
+    assert door() == before                                         # nothing changed: nothing to start again
+    cfg = hbp.load(home)
+    cfg["backup"]["to"] = "kari@nas:/backups/hbp"
+    hbp.save(cfg, home)
+    after = door()
+    assert "47423" in (home / "door.conf").read_text()               # the backup's relay, in the rules
+    assert after != before, "the door's configuration is the same: docker compose up leaves it running as it was"

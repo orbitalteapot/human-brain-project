@@ -267,6 +267,11 @@ services:
     tmpfs: ["/tmp:size=64m"]
     logging: *logging
     command: ["nginx", "-c", "/etc/hbp/door.conf", "-g", "daemon off;"]
+    # Its rules' digest (./hbp writes it): a running door keeps the door.conf it started with (this one
+    # file's mount, and ./hbp writes the file anew), so a change of its rules changes this, and docker
+    # compose up starts the door again with them (a backup's or an anchors' relay added later).
+    labels:
+      org.hbp.door-rules: "${HBP_DOOR_RULES:-}"
     volumes:
       - ${HBP_CONFIG}/door.conf:/etc/hbp/door.conf:ro
     healthcheck:

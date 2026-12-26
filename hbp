@@ -955,12 +955,22 @@ OWNER_FILES = {
 
 
 def render(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> List[Path]:
-    """Write every file compose reads from the settings (idempotent)."""
+    """Write every file compose reads from the settings (idempotent), compose.env with the digest of the
+    door's rules (``HBP_DOOR_RULES``: a change of them starts the door again at the next up)."""
+    import hashlib
+
     cfg["_home"] = str(home)                   # where compose.cards.yaml is (compose_files)
     home.mkdir(parents=True, exist_ok=True)
     os.chmod(home, 0o700)
-    written = [write_private(home / "compose.env", env_file(compose_env(cfg, home, docker_nets)))]
     roles = roles_of(cfg)
+    door = door_conf(cfg, docker_nets) if "spark" in roles else ""
+    values = compose_env(cfg, home, docker_nets)
+    if door:
+        # The door's rules' digest, in its configuration (compose.yaml, service door): a running door keeps
+        # the door.conf it started with (one file's bind mount, and the file is written anew), so a change
+        # of its rules must change its configuration for docker compose up to start it again with them.
+        values["HBP_DOOR_RULES"] = hashlib.sha256(door.encode("utf-8")).hexdigest()[:16]
+    written = [write_private(home / "compose.env", env_file(values))]
     # Each torch or CUDA container's caches, in a folder of its own (CACHE_ROOTS), where it runs:
     # the life's on the Spark, the GPU hosts' and the speech recogniser's on a GPU PC (a core
     # shard's too). None holds a secret: the containers read them.
@@ -972,7 +982,7 @@ def render(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> List[Path]
         # Readable by the containers that mount them (they hold no secret): the life reads
         # life.env (its settings), the door door.conf.
         written.append(write_private(home / "life.env", env_file(life_env(cfg)), 0o644))
-        written.append(write_private(home / "door.conf", door_conf(cfg, docker_nets), 0o644))
+        written.append(write_private(home / "door.conf", door, 0o644))
     overlay = cards_overlay(cfg)          # placement.json's cards for this machine's parts
     if overlay is not None:
         # JSON is YAML: compose reads it as it reads the others.
