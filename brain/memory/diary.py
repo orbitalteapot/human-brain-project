@@ -70,7 +70,7 @@ def _first_person(text: str) -> str:
     return text[:1].upper() + text[1:]
 
 
-def claims(rows: Sequence[Dict[str, object]], people=None) -> List[Dict[str, object]]:
+def claims(rows: Sequence[Dict[str, object]]) -> List[Dict[str, object]]:
     """First-person claims about these rows, each with the row ids that support it."""
     out: List[Dict[str, object]] = []
 

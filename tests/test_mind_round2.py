@@ -172,9 +172,9 @@ def test_a_consultation_made_while_wording_the_reply_would_be_caught(tiny):
     script(mind, ["report"])
     original = mind._reply
 
-    def leaky(heard, learned, found=(), draft=None):
-        mind.instruments.consult(heard)          # knowledge, not chosen
-        return original(heard, learned, found, draft=draft)
+    def leaky(learned, found=(), draft=None):
+        mind.instruments.consult(mind._heard)    # knowledge, not chosen
+        return original(learned, found, draft=draft)
 
     mind._reply = leaky
     mind.turn("what is the capital of france?")
@@ -186,7 +186,7 @@ def test_a_consultation_made_while_wording_the_reply_would_be_caught(tiny):
 def test_the_voice_is_given_the_selfs_draft_and_no_dialogue_to_continue(tiny):
     voice = Voice("ANSWER-from-consulting")
     mind = make_mind(tiny, instruments=Instruments(voice=voice))
-    mind._own_voice = lambda heard: "DRAFT-own-words-7f3"
+    mind._own_voice = lambda: "DRAFT-own-words-7f3"
     heard = "zebra quartz seventeen?"
 
     script(mind, ["consult", "report"])
@@ -211,7 +211,7 @@ def test_the_voice_is_given_the_selfs_draft_and_no_dialogue_to_continue(tiny):
 def test_the_voice_words_a_question_only_about_what_was_not_understood(tiny):
     voice = Voice("What do you mean by that?")
     mind = make_mind(tiny, instruments=Instruments(voice=voice))
-    mind._own_voice = lambda heard: "DRAFT-q"
+    mind._own_voice = lambda: "DRAFT-q"
     script(mind, ["ask"])
     result = mind.turn("the flurble is out")
     assert result["reply"] == "What do you mean by that?"
@@ -461,9 +461,9 @@ def test_its_own_voice_follows_the_session_settings(tiny):
 
     mind.brain.speak = recording
     mind.session.configure(reply_max_bytes=7, sample_replies=False)
-    first = mind._own_voice("hello")
+    first = mind._own_voice()
     assert seen[-1]["max_len"] == 7 and seen[-1]["greedy"] is True
-    assert mind._own_voice("hello") == first                 # greedy is deterministic
+    assert mind._own_voice() == first                 # greedy is deterministic
     mind.session.configure(reply_max_bytes=30, sample_replies=True)
-    mind._own_voice("hello")
+    mind._own_voice()
     assert seen[-1]["max_len"] == 30 and seen[-1]["greedy"] is False

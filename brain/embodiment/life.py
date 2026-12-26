@@ -561,7 +561,7 @@ class Recorder:
     def __len__(self) -> int:
         return len(self.stretches) * self.length + len(self.open)
 
-    def batches(self, length: Optional[int] = None, rows: int = 1):
+    def batches(self, rows: int = 1):
         """The day as training batches: its stretches in order, cut into ``rows``
         contiguous parts lived side by side."""
         kept = sorted(self.stretches, key=lambda item: item[0])

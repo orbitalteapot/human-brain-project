@@ -1030,7 +1030,7 @@ class LifeMemory:
             return f"[{when}] {row.get('source', 'a model')} told me, when I asked: \"{text}\""
         return f"[{when}{where}] {text}"
 
-    def last_conversation(self, pid: str, before: Optional[float] = None) -> List[Dict[str, object]]:
+    def last_conversation(self, pid: str) -> List[Dict[str, object]]:
         """Their words from the meeting before this one (or the latest), verbatim."""
         person = self.people.people.get(pid)
         if person is None:

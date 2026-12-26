@@ -349,7 +349,7 @@ class Perceiver:
         measured = self._measure(obs)
         voices = [Token("voice", "voice", h.speaker or "someone",
                         self._voice(h)) for h in obs.heard][:3]
-        events = [Token("event", *self._event_words(e), features=self._event(e))
+        events = [Token("event", *self._event_words(e), features=self._event())
                   for e in obs.events][:3]
         sounds = [Token("sound", s.kind, "", self._sound(s)) for s in obs.sounds][:3]
         room = max(self.max_tokens - len(voices) - len(events) - len(sounds), 0)
@@ -395,7 +395,7 @@ class Perceiver:
         return self._spatial(sound.bearing, sound.distance, sound.loudness, False)
 
     @staticmethod
-    def _event(text: str) -> List[float]:
+    def _event() -> List[float]:
         features = [0.0] * len(FEATURES)
         features[GEOMETRY.index("own")] = 1.0         # what its own action brought about
         return features

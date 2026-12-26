@@ -305,7 +305,7 @@ def grow(trainer, budget=None):
     return deepen(trainer, budget)
 
 
-def ungrow(trainer, growth) -> None:
+def ungrow(growth) -> None:
     """Take a growth back, leaving everything as it was before it."""
     growth.take_back()
 
@@ -387,7 +387,7 @@ def tune(trainer, plan_name: str, journal, corpus, episodic=None, self_model=Non
                 report = run(trainer, journal, corpus, episodic, self_model, **options)
     except BaseException:
         if growth is not None:
-            ungrow(trainer, growth)
+            ungrow(growth)
         for asked in owners:              # the owner's growth stays: as it was asked
             asked.settle()
         raise
@@ -402,9 +402,9 @@ def tune(trainer, plan_name: str, journal, corpus, episodic=None, self_model=Non
         report["lesion"] = without - with_it
         report["moment_loss_trained"] = (seen[0], seen[-1]) if seen else None
         if not report["lesion"] > 0.0:
-            ungrow(trainer, growth)
+            ungrow(growth)
     elif growth is not None and not report.get("kept"):
-        ungrow(trainer, growth)
+        ungrow(growth)
     if growth is not None and not growth.undone:
         growth.settle()                   # widened units folded into the feed-forward
     for asked in owners:
