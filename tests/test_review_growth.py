@@ -41,3 +41,32 @@ def test_a_copy_of_an_offloaded_layer_computes_itself_not_the_layer_it_was_copie
     assert any(p.grad is not None for p in block.parameters())
     ours = ops.identity_block(plain.prefrontal_cortex.workspace.layers[-1])
     assert torch.equal(block(x)[0], ours(x)[0])
+
+
+def _widened(model, generator):
+    """``model``'s first workspace layer widened by 64 units whose outgoing weights are not zero
+    (as a trial's units are once they trained, when growth folds them in: ``ops._widen_ffn``,
+    which puts new tensors in the parameters' place, ``param.data = ...``)."""
+    ffn = model.prefrontal_cortex.workspace.layers[0].ffn
+    gate, up, down = (torch.randn(64, 64, generator=generator) * 0.1 for _ in range(3))
+    ops._widen_ffn(ffn, gate, up, down)
+    return model.prefrontal_cortex.workspace.layers[0]
+
+
+def test_a_layer_widened_after_it_reached_the_card_computes_and_learns_at_its_new_width():
+    for budget, stream in ((None, None), (0, torch.bfloat16)):    # resident; streamed in bf16
+        plain, moved, cfg = brain_pair(tie=False)
+        offload.Offload("cpu", budget=budget, stream_dtype=stream).attach(moved)
+        x = torch.randn(1, 5, 64)
+        with torch.no_grad():
+            moved.prefrontal_cortex.workspace.layers[0](x)         # its weights on the card
+        ours, theirs = _widened(moved, torch.Generator().manual_seed(3)), _widened(plain, torch.Generator().manual_seed(3))
+        if stream is not None:
+            with torch.no_grad():
+                for p in theirs.parameters():
+                    p.copy_(p.to(stream).float())
+        assert torch.equal(ours(x)[0], theirs(x)[0])
+        ours(x)[0].square().sum().backward()
+        theirs(x)[0].square().sum().backward()
+        for (name, a), b in zip(theirs.named_parameters(), ours.parameters()):
+            assert b.grad is not None and b.grad.shape == b.shape and torch.allclose(a.grad, b.grad), name

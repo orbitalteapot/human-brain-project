@@ -25,7 +25,8 @@ CPU, ZeRO-Offload style). What moves is the arithmetic of the layers that hold m
   added to the master's ``.grad``, so the CPU optimizer steps as always and PCIe carries a
   step's gradients once, not once a window (where the card has no room for the sums, a
   gradient goes home at once). A resident copy is fetched again only when its master changed (its version
-  counter moves when the optimizer steps), so a day pays nothing for it;
+  counter moves when the optimizer steps; its storage and shape when growth puts a new tensor in
+  its place: ``_stamp``), so a day pays nothing for it;
 * **two cards** (``Offload(["cuda:0", "cuda:1"])``): each card takes a contiguous run of the
   layers, resident first on the first card, then on the next, the rest streamed to the last;
   the activations hop between them by the host (a few MB a hop). The cards compute in turn,
@@ -82,6 +83,15 @@ def unit_bytes(unit: nn.Module, dtype: torch.dtype = torch.float32) -> int:
     return sum(t.numel() for t in tensors.values()) * size
 
 
+def _stamp(master: torch.Tensor) -> tuple:
+    """What a copy of ``master`` was made from, to tell when it is out of date: its version
+    counter (every in-place change moves it: the optimizer's step, ``copy_``, a load), and the
+    storage and shape it has (a tensor put in its place, ``param.data = ...`` as growth folds new
+    units into a layer and takes them out again (``ops._widen_ffn``, ``_narrow_ffn``), moves
+    neither its counter nor anything else a copy could be checked by)."""
+    return master._version, master.data_ptr(), tuple(master.shape), master.dtype
+
+
 class _Ship(torch.autograd.Function):
     """A host master's copy on the card, tied to it for gradients: forward hands back the
     copy already made; backward keeps the gradient on the card for the whole backward pass
@@ -130,7 +140,7 @@ def _move(value, device: torch.device, dtype: Optional[torch.dtype] = None):
 class _Unit:
     """One unit's state: its own forward, whether it is resident, the card it computes on (its
     ``device`` and its place in the offload's list, ``card``), its host copies for
-    streaming (``shadow``: by tensor name, with the master's version they were made at), its
+    streaming (``shadow``: by tensor name, with the master's ``_stamp`` they were made at), its
     copies kept on the card (``on_card``), a prefetched set, and whether it is running."""
 
     module: nn.Module
@@ -316,12 +326,12 @@ class Offload:
         if dtype == master.dtype and (side is None or master.is_pinned()):
             return master.detach()
         kept = entry.shadow.get(name)
-        if kept is not None and kept[1] == master._version:
+        if kept is not None and kept[1] == _stamp(master):
             return kept[0]
         copy = master.detach().to(dtype)
         if side is not None:
             copy = copy.pin_memory()
-        entry.shadow[name] = (copy, master._version)
+        entry.shadow[name] = (copy, _stamp(master))
         return copy
 
     def _upload(self, entry: _Unit, name: str, master: torch.Tensor) -> torch.Tensor:
@@ -330,12 +340,12 @@ class Offload:
         floating = master.is_floating_point()
         if entry.resident:
             kept = entry.on_card.get(name)
-            if kept is not None and kept[1] == master._version:
+            if kept is not None and kept[1] == _stamp(master):
                 return kept[0]
             copy = master.detach().to(entry.device, self.compute_dtype if floating else master.dtype)
-            if copy is master:                       # a CPU "device": a copy all the same
-                copy = master.detach().clone()
-            entry.on_card[name] = (copy, master._version)
+            if copy.numel() and copy.data_ptr() == master.data_ptr():
+                copy = copy.clone()                  # a CPU "device": a copy all the same
+            entry.on_card[name] = (copy, _stamp(master))
             self.fetched_bytes += copy.numel() * copy.element_size()
             return copy
         source = self._shadow(entry, name, master)
@@ -404,7 +414,7 @@ class Offload:
         with torch.cuda.stream(stream):
             for name, master in self._tensors(entry.module).items():
                 copies[name] = (self._shadow(entry, name, master).to(entry.device, non_blocking=True),
-                                master._version)
+                                _stamp(master))
             event = event_type()
             event.record(stream)
         entry.ready = {"copies": copies, "event": event}
@@ -423,7 +433,7 @@ class Offload:
         out = {}
         for name, (copy, version) in ready["copies"].items():
             master = masters.get(name)
-            if master is None or master._version != version:
+            if master is None or _stamp(master) != version:
                 return {}
             copy.record_stream(current)
             self.fetched_bytes += copy.numel() * copy.element_size()
