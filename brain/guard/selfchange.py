@@ -386,13 +386,20 @@ class SelfChange:
     # ------------------------------------------------------------- record
     def _load(self) -> None:
         """Every change in the record, the newest row of each (a row a newer version of this
-        code wrote with fields it does not know keeps the ones it does)."""
+        code wrote with fields it does not know keeps the ones it does). A row a power cut left
+        cut short is not one: it is skipped, never a gate that cannot start."""
         if self.record_path.exists():
             known = set(Change.__dataclass_fields__)
-            for line in self.record_path.read_text(encoding="utf-8").splitlines():
-                if line.strip():
+            for line in self.record_path.read_text(encoding="utf-8", errors="replace").splitlines():
+                if not line.strip():
+                    continue
+                try:
                     row = json.loads(line)
-                    self.changes[row["id"]] = Change(**{k: v for k, v in row.items() if k in known})
+                    change = Change(**{k: v for k, v in row.items() if k in known})
+                except (ValueError, TypeError, AttributeError):
+                    continue
+                if isinstance(change.id, str):
+                    self.changes[change.id] = change
 
     def reload(self) -> None:
         """The record read again: what the owner's command line decided meanwhile is seen."""
@@ -400,10 +407,18 @@ class SelfChange:
         self._load()
 
     def _save(self, change: Change) -> None:
+        """One row more in the record, on a line of its own (after a row a power cut left cut
+        short, a new line first: never glued to it), flushed to disk."""
         self.changes[change.id] = change
         self.record_path.parent.mkdir(parents=True, exist_ok=True)
-        with self.record_path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(asdict(change)) + "\n")
+        with self.record_path.open("a+b") as handle:
+            size, cut = handle.seek(0, os.SEEK_END), False
+            if size:
+                handle.seek(size - 1)
+                cut = handle.read(1) != b"\n"
+            handle.write((b"\n" if cut else b"") + (json.dumps(asdict(change)) + "\n").encode("utf-8"))
+            handle.flush()
+            os.fsync(handle.fileno())
 
     def effective_mode(self, asked: Optional[str] = None) -> Tuple[str, str]:
         """The mode the gate acts in right now and why, when that is not the owner's:

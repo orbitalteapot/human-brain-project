@@ -247,3 +247,30 @@ def test_an_undo_reverts_only_a_commit_the_gate_made_for_that_change(tmp_path):
     (state / "changes.jsonl").write_text(json.dumps({**forged, "commit": "--abort"}) + "\n")
     with pytest.raises(ValueError):
         selfchange.SelfChange(repo, mode="propose", record=state / "changes.jsonl").undo("forged0001")
+
+
+def test_a_gate_record_cut_short_by_a_power_cut_does_not_keep_the_gate_from_starting(tmp_path):
+    """The gate's record is appended to; a power cut mid-line leaves a row cut short. The gate
+    must still start and read every whole row, and the next row must not be glued to the cut
+    one (and so lost with it)."""
+    import json
+
+    from brain.guard import selfchange
+
+    repo = tmp_path / "being"
+    repo.mkdir()
+    _git(tmp_path, "init", "-q", str(repo))
+    (repo / "a.py").write_text("x = 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "start")
+    record = tmp_path / "state" / "changes.jsonl"
+    record.parent.mkdir()
+    whole = {"id": "aaaa000001", "reason": "kept", "diff": "", "status": "refused"}
+    record.write_text(json.dumps(whole) + "\n" + json.dumps({**whole, "id": "bbbb000002"})[:30])
+    gate = selfchange.SelfChange(repo, mode="propose", record=record, work=tmp_path / "state" / "candidates")
+    assert set(gate.changes) == {"aaaa000001"}
+    gate._save(selfchange.Change(id="cccc000003", reason="after the cut", diff="", status="refused"))
+    gate._save(selfchange.Change(id="dddd000004", reason="and one more", diff="", status="refused"))
+    assert set(selfchange.SelfChange(repo, mode="propose", record=record).changes) == \
+        {"aaaa000001", "cccc000003", "dddd000004"}
+    assert record.read_text().endswith('"by": ""}\n') and "\n\n" not in record.read_text()
