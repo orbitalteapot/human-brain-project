@@ -244,17 +244,27 @@ def ffn_hidden(layer) -> Optional[int]:
     return int(down.weight.shape[1]) if down is not None else None
 
 
+def self_cortex_layers(model) -> list:
+    """The self cortex's layers (``brain/regions/self_cortex.py``), or none."""
+    stack = getattr(getattr(model, "self_cortex", None), "stack", None)
+    return list(getattr(stack, "layers", None) or [])
+
+
 def workspace_shape(model) -> Dict[str, int]:
-    """Layers, parameters per layer, feed-forward width and model width of the workspace."""
+    """Layers, parameters per layer, feed-forward width and model width of the workspace; and
+    ``paired``: the self cortex's layer parameters per workspace layer, which a partial night
+    trains and freezes with the workspace layer each is paired with (``partial.paired``)."""
     workspace = workspace_of(model)
     if workspace is None or not len(workspace.layers):
-        return {"layers": 0, "per_layer": 0, "hidden": 0, "dim": 0}
+        return {"layers": 0, "per_layer": 0, "hidden": 0, "dim": 0, "paired": 0}
     last = workspace.layers[-1]
     per_layer = sum(p.numel() for p in last.parameters())
     hidden = ffn_hidden(last) or 0
     norm = getattr(last, "ffn_norm", None)
     dim = int(norm.weight.shape[0]) if norm is not None else 0
-    return {"layers": len(workspace.layers), "per_layer": int(per_layer), "hidden": hidden, "dim": dim}
+    selfs = sum(p.numel() for layer in self_cortex_layers(model) for p in layer.parameters() if p.requires_grad)
+    return {"layers": len(workspace.layers), "per_layer": int(per_layer), "hidden": hidden, "dim": dim,
+            "paired": int(round(selfs / len(workspace.layers)))}
 
 
 def _activation_bytes(cfg) -> float:
@@ -338,6 +348,7 @@ class Budget:
     hidden: int = 0                     # the workspace feed-forward's units, as measured (0: unknown)
     layers: int = 0                     # the workspace's layers, as measured (0: unknown)
     weight_bytes: float = 2.0           # one weight in the weights' dtype (bf16: 2; fp32: 4)
+    paired_per_layer: int = 0           # the self cortex's layer parameters per workspace layer
 
     # ---------------------------------------------------------------- figures
     @property
@@ -529,7 +540,8 @@ def _build(cfg, memory: Dict[str, object], *, trainable: int, optimizer: str, sh
         unit_activation=unit_activation(cfg, windows, shape["layers"]),
         episode_bytes=float(stores or 1) * episode_bytes(cfg),
         free=None if memory.get("free") is None else float(memory["free"]),
-        notes=notes, hidden=int(hidden or 0), layers=int(shape["layers"]), weight_bytes=weights)
+        notes=notes, hidden=int(hidden or 0), layers=int(shape["layers"]), weight_bytes=weights,
+        paired_per_layer=int(shape.get("paired", 0) or 0))
     return budget.with_cap(cap_gb)
 
 

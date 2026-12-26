@@ -98,7 +98,8 @@ def test_the_cpu_is_read_and_bf16_only_where_it_computes_in_it():
 def test_the_offload_computes_what_the_plain_path_does():
     plain, moved, cfg = brain_pair()
     stand_in = offload.Offload("cpu", budget=0, stream_dtype=None).attach(moved)      # every layer streamed
-    assert len(stand_in.units) == 2 + 2 + 6 + 1 and stand_in.resident_bytes == 0
+    # reading's, the workspace's and the self cortex's layers, speech's, its head
+    assert len(stand_in.units) == 2 + 2 + 2 + 6 + 1 and stand_in.resident_bytes == 0
     state, context = torch.randn(2, 64), torch.randn(2, 5, 64)
     tokens = torch.randint(1, 200, (2, 24), generator=torch.Generator().manual_seed(1))
     ours, theirs = (m.language_logits(state, tokens, context=context) for m in (moved, plain))
@@ -183,7 +184,7 @@ def test_two_cards_take_contiguous_runs_of_layers_and_compute_what_one_does():
     budget = [sum(sizes[:3]), sum(sizes[3:6])]             # the head and two layers; three layers
     two = offload.Offload(["cpu", "cpu"], budget=budget, stream_dtype=None).attach(moved)
     order = [two.units[id(u)] for u in units]
-    assert [(e.card, e.resident) for e in order] == [(0, True)] * 3 + [(1, True)] * 3 + [(1, False)] * 5
+    assert [(e.card, e.resident) for e in order] == [(0, True)] * 3 + [(1, True)] * 3 + [(1, False)] * 7
     assert "cpu: 3 layers resident" in two.describe() and "3 layers resident" in two.describe().split(";")[1]
     state, tokens = torch.randn(1, 64), torch.randint(1, 200, (1, 16))
     with torch.no_grad():
@@ -346,22 +347,32 @@ def test_fit_counts_a_brain_in_ram_with_partial_nights_and_its_speed():
     assert request["path"] == "offload" and request["brain_card"]["name"] == "GeForce GTX 1080"
     where = {k: v for k, v in fit._where(request).items() if k != "roles"}
     roles = fit._where(request)["roles"]
-    beside = fit._count(fit.new_life("spark-donor"), "spark-donor", owner, [], roles, "8bit", True, **where)
     row = fit._count(fit.new_life("spark-donor"), "spark-donor", owner, [], [r for r in roles if r != "advisor"],
                      "8bit", True, **where)
-    # fp32 masters and plain AdamW: the day lives in 128 GB, the night trains part of the workspace in turn
-    # (with the senses on this machine's CPU too, not one layer more fits: it would rest; and so with the
-    # advisor whole beside it, by night too: it is consulted at night as well).
+    # fp32 masters and plain AdamW: the day lives in 128 GB; by night, with the self cortex as deep
+    # as the workspace (docs/brain-anatomy.md), not one layer and its paired self-cortex layer fits
+    # beside the rest: it rests.
     assert row["path"] == "offload" and "AdamW (" in row["optimizer"] and row["lives"]
-    assert row["night"]["mode"] == "partial" and 0 < len(row["night"]["layers"]) < 16
+    assert row["night"]["mode"] == "rest"
+    # With 144 GB the night trains part of the workspace in turn, each layer with the self cortex's
+    # layer paired with it (with the senses on this machine's CPU too, not one layer more fits: it
+    # would rest; and so with the advisor whole beside it, by night too: it is consulted at night
+    # as well).
+    roomier = fit.parse_spec(OWNER.replace("128gb", "144gb"))
+    more = {k: v for k, v in fit._where(fit.request([roomier, laptop], fit.place([roomier, laptop]))).items()
+            if k != "roles"}
+    partial = fit._count(fit.new_life("spark-donor"), "spark-donor", roomier, [],
+                         [r for r in roles if r != "advisor"], "8bit", True, **more)
+    beside = fit._count(fit.new_life("spark-donor"), "spark-donor", roomier, [], roles, "8bit", True, **more)
+    assert partial["night"]["mode"] == "partial" and 0 < len(partial["night"]["layers"]) < 16
     assert beside["lives"] and beside["night"]["mode"] == "rest"
     assert row["speed"]["how"].startswith("estimated") and row["speed"]["moment"] > speed.TICK_SECONDS
     small = fit._count(fit.new_life("small-donor"), "small-donor", owner, [], [], "8bit", True, **where)
     assert small["fits"] and small["language"] and small["speed"]["moment"] < row["speed"]["moment"]
     on_cpu = speed.estimate_for("spark-donor", None, "cpu", owner.cpu)
     assert on_cpu.moment > row["speed"]["moment"]                              # the card is the faster
-    text = "\n".join(fit._pace_lines({"path": "offload", "rows": [dict(row, fits=True), small], "more_ram": [
-        {"ram_gb": 256, "largest": dict(row, fits=True)}]}, dict(row, fits=True)))
+    text = "\n".join(fit._pace_lines({"path": "offload", "rows": [dict(partial, fits=True), small], "more_ram": [
+        {"ram_gb": 256, "largest": dict(partial, fits=True)}]}, dict(partial, fits=True)))
     assert "the Godot world in lockstep" in text and "windows a 4 h night" in text
     assert "Faster, still understanding language: small-donor" in text and "With 256 GB of RAM: up to spark-donor" in text
 

@@ -140,9 +140,12 @@ def costs_of(budget, cap: Optional[float] = None) -> Costs:
 
     The rest of the brain is the budget's training state less the workspace's layers at
     their own cost — the arithmetic ``CoreBudget`` uses — so the whole brain fits here
-    exactly when the budget says its state fits (``state <= for_state``)."""
+    exactly when the budget says its state fits (``state <= for_state``). A workspace layer's
+    cost includes the self cortex's layers paired with it (``paired``), which train and rest
+    with it: the self cortex is as deep as the workspace, and on a night that cannot hold
+    both whole they take turns together."""
     slack = 1.0 + float(getattr(budget, "slack", 0.0) or 0.0)
-    per_layer = int(budget.per_layer)
+    per_layer = int(budget.per_layer) + int(getattr(budget, "paired_per_layer", 0) or 0)
     layers = int(getattr(budget, "layers", 0) or 0)
     trained = per_layer * float(budget.grown_bytes_per_parameter) * slack
     frozen = per_layer * 2.0 * float(getattr(budget, "weight_bytes", 2.0) or 2.0) * slack
@@ -163,6 +166,16 @@ def costs_of(budget, cap: Optional[float] = None) -> Costs:
 
 
 # ------------------------------------------------------------------ which layers
+def paired(index: int, workspace: int, selves: int) -> Tuple[int, ...]:
+    """The self cortex's layers (of ``selves``) that train and rest with workspace layer
+    ``index`` (of ``workspace``) on a partial night: spread evenly, each self-cortex layer
+    with the workspace layer at the same depth (one each when they are as deep)."""
+    workspace, selves = int(workspace), int(selves)
+    if workspace <= 0:
+        return ()
+    return tuple(j for j in range(selves) if j * workspace // selves == int(index))
+
+
 def rotation(start: int, count: int, total: int) -> Tuple[int, ...]:
     """The ``count`` workspace layers that train tonight: from ``start`` on, wrapping round
     past the last of ``total``. Successive nights that start where the last one stopped
