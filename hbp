@@ -1905,7 +1905,7 @@ def role_profiles(cfg: dict) -> List[str]:
             out.append("core")
     if "anchors" in roles:
         out.append("anchors")
-    if backup_target(cfg):
+    if backup_target(cfg) and "brain" not in console_module("volumes").moved_away(Path(cfg.get("_home") or hbp_home())):
         out.append("backup")                                   # the nightly backup (brain/backup.py)
     return out
 
@@ -2708,6 +2708,8 @@ def cmd_up(args) -> int:
     provision(cfg, home, docker)
     ensure_owner(cfg, home, docker)          # the owner registered, with a join token of their own
     remove_moved_away(cfg, docker)           # a part the plan no longer runs here: its container goes
+    for role, entry in moved_parts(cfg, home, docker).items():     # never started here again
+        print(f"NOTE: {moved_words(role, entry)}.")
     docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--remove-orphans",
                 *console_module("volumes").scale_away(home),     # parts moved to another machine: not here
                 *(["--wait"] if args.wait else [])])
@@ -4565,6 +4567,7 @@ def cmd_enrol(args) -> int:
     the life stopped. The feature host that serves the speaker model (and the vision encoder) is
     reached through the door; on one machine it runs here, and is started for the enrolment."""
     cfg, home, docker = prepared(args)
+    refuse_moved(cfg, home, docker, "enrolled here")             # the life moved: enrol it where it lives
     if not args.voice and not args.face:
         raise SystemExit("./hbp enrol --voice ME.WAV (10-30 s of the person speaking), --face PHOTO "
                          "(a photo of their face; repeatable), or both")
@@ -5306,6 +5309,10 @@ def schedule_backup(args) -> int:
 def cmd_backup(args) -> int:
     """A stopped life's volumes and your settings into DIR (docs/operations.md, section 9); or the
     nightly backup's schedule (``schedule_backup``: --schedule nightly --to, --off, --now)."""
+    if (args.schedule or args.now or args.dir) and (hbp_home() / "hbp.json").exists():
+        # The life moved: its copy kept here is never backed up as the life (its nights are there now).
+        cfg, home, docker = prepared(args)
+        refuse_moved(cfg, home, docker, "backed up here")
     if args.schedule or args.off or args.now:
         return schedule_backup(args)
     if not args.dir:
@@ -5377,6 +5384,7 @@ def cmd_restore(args) -> int:
     if restore_settings(source, home):
         print(f"Your settings and tokens are back in {home} (from the backup's settings.tar).")
     cfg, home, docker = prepared(args)
+    refuse_moved(cfg, home, docker, "restored here", roles=("brain", "world"))   # it lives elsewhere now
     missing = missing_images(cfg, docker)
     if missing:
         raise SystemExit(f"The images are not here yet ({', '.join(missing)}): ./hbp build first (it takes your "
@@ -5442,6 +5450,7 @@ def restore_night(args) -> int:
         print(f"Your settings and tokens are back in {home} (from the night {night}).")
         target = backup_target_of(load(home), home, args.source)
     cfg, home, docker = prepared(args)
+    refuse_moved(cfg, home, docker, "restored here", roles=("brain", "world"))   # it lives elsewhere now
     missing = missing_images(cfg, docker)
     if missing:
         raise SystemExit(f"The images are not here yet ({', '.join(missing)}): ./hbp build first (it takes your "
@@ -6047,6 +6056,7 @@ def trip_out(args) -> int:
         raise SystemExit("./hbp trip runs on the Spark, where the life lives")
     if not args.host:
         raise SystemExit("./hbp trip out --host USER@HOST: the rented machine")
+    refuse_moved(cfg, home, docker, "leaving on a trip")         # the life moved: its copy here never goes
     trip = away(home)
     if trip:
         raise SystemExit(f"The life is already away, on a trip to {trip.get('host')}: ./hbp trip status")
@@ -7663,6 +7673,98 @@ def console_module(name: str):
     return importlib.import_module(f"brain.console.{name}")
 
 
+#: Each part that keeps what the life lived, and the volume a move's note of it is read from here.
+MOVED_NOTE_VOLUME = {"brain": "life-home", "world": "world-home"}
+
+
+def moved_parts(cfg: dict, home: Path, docker: Optional[Docker] = None) -> Dict[str, dict]:
+    """The parts that moved from this machine to another (./hbp move): the settings' record of them
+    (move/moved.json) and, where Docker runs, the note a move leaves beside the data (the part's volume's
+    .hbp-move.json, state moved), which survives settings lost or restored; a note the settings lack is
+    written back to them. Each part: ``{"to", "id"}``."""
+    V = console_module("volumes")
+    found = {role: dict(entry) for role, entry in V.moved_away(home).items() if isinstance(entry, dict)}
+    images = [i for i in images_for(cfg) if i.startswith("hbp:")]
+    if docker is None or docker.dry or not images:
+        return found
+    for role, volume in MOVED_NOTE_VOLUME.items():
+        name = f"{cfg['project']}_{volume}"
+        if role in found or docker.run(["docker", "volume", "inspect", name], check=False, capture=True).returncode:
+            continue
+        text = docker.output(["docker", "run", "--rm", "--network", "none", "-v", f"{name}:/v:ro", "--entrypoint",
+                              "sh", images[0], "-c", f"cat /v/{console_module('move').MARK} 2>/dev/null || true"],
+                             check=False)
+        try:
+            note = json.loads(text or "{}")
+        except ValueError:
+            continue
+        if isinstance(note, dict) and note.get("state") == "moved" and note.get("role") == role and note.get("to"):
+            found[role] = {"to": str(note["to"]), "id": str(note.get("id") or "")}
+            V.mark_moved(home, role, found[role]["to"], found[role]["id"])
+    return found
+
+
+def moved_words(role: str, entry: dict) -> str:
+    """Where a part that moved from here lives now, and what is kept here, in words."""
+    what = placement_module().WORDS[role]
+    return (f"{what} lives on {entry.get('to')} now (./hbp move, {entry.get('id') or 'its move'}): its copy here is "
+            f"kept, stopped, and nothing here acts on it as the living one. On {entry.get('to')}: ./hbp there. "
+            f"The copy here: ./hbp moved (./hbp moved --remove {role} removes it, asked)")
+
+
+def refuse_moved(cfg: dict, home: Path, docker: Optional[Docker], doing: str, roles: Sequence[str] = ("brain",)) -> None:
+    """Stops ./hbp, saying where it lives now, when one of ``roles`` moved from here (``moved_parts``):
+    ``doing`` would act on the copy kept here as if it were the living one."""
+    moved = moved_parts(cfg, home, docker)
+    for role in roles:
+        if role in moved:
+            raise SystemExit(f"Not {doing}: {moved_words(role, moved[role])}.")
+
+
+def cmd_moved(args) -> int:
+    """./hbp moved: the parts that moved from here and the copies kept here; ``--remove PART`` removes the
+    copy kept here of one (its volumes; the gateway's, which still runs here, kept), once the owner types
+    the machine it lives on now (or --yes), and only volumes whose note says they are that move's copy.
+    The settings keep that it moved: this machine never starts it again, unless it moves back."""
+    cfg, home, docker = prepared(args)
+    moved = moved_parts(cfg, home, docker)
+    if not args.remove:
+        for role, entry in moved.items():
+            print(moved_words(role, entry) + ".")
+        if not moved:
+            print("Nothing moved from here to another machine.")
+        return 0
+    role = args.remove
+    if role not in moved:
+        raise SystemExit(f"{role} did not move from here (./hbp moved): nothing removed.")
+    entry = moved[role]
+    keep = ("web-state", "web-config") if gateway_mode(cfg) in ("local", "remote") else ()   # the gateway's, here
+    names = [f"{cfg['project']}_{v}" for v in console_module("move").VOLUMES[role] if v not in keep]
+    print(f"This removes the copy kept here of {placement_module().WORDS[role]}, which lives on {entry['to']} now: "
+          f"{', '.join(names)}. It cannot be taken back.")
+    if not (args.yes or (tty() and input(f"Type {entry['to']} to remove it: ").strip() == entry["to"])):
+        print("Nothing removed.")
+        return 1
+    image = (images_for(cfg) or ["hbp:cpu"])[0]
+    for name in names:
+        if docker.run(["docker", "volume", "inspect", name], check=False, capture=True).returncode:
+            continue
+        if not docker.dry:
+            text = docker.output(["docker", "run", "--rm", "--network", "none", "-v", f"{name}:/v:ro", "--entrypoint",
+                                  "sh", image, "-c", f"cat /v/{console_module('move').MARK} 2>/dev/null || true"],
+                                 check=False)
+            try:
+                note = json.loads(text or "{}")
+            except ValueError:
+                note = {}
+            if not (isinstance(note, dict) and note.get("state") == "moved" and note.get("id") == entry.get("id")):
+                raise SystemExit(f"{name} has no note that it is move {entry.get('id')}'s copy: not removed (nor what "
+                                 f"follows it). Look at it first.")
+        docker.run(["docker", "volume", "rm", name], check=False)
+    print(f"Removed. This machine still never starts {placement_module().WORDS[role]} (it lives on {entry['to']}).")
+    return 0
+
+
 def cmd_place(args) -> int:
     """./hbp place: the placement plan, shown or changed (brain/console/commands.py, place)."""
     return console_module("commands").place(sys.modules[__name__], args)
@@ -7848,6 +7950,12 @@ def parser() -> argparse.ArgumentParser:
     mv.add_argument("--mode", choices=["resident", "offload", "cpu"], default="", help="brain: how it is held there")
     mv.add_argument("--yes", action="store_true", help="move without asking")
     mv.set_defaults(func=cmd_move, docker=False)
+    md = common(sub.add_parser("moved", help="what moved from here to another machine (./hbp move), and its "
+                                             "copy kept here; --remove PART removes that copy, asked"))
+    md.add_argument("--remove", choices=list(placement_module().STATEFUL), default="",
+                    help="remove the copy kept here of a part that moved (its volumes), after you type its machine")
+    md.add_argument("--yes", action="store_true", help="--remove without asking")
+    md.set_defaults(func=cmd_moved)
     lg = common(sub.add_parser("logs", help="their logs (capped in size)"))
     lg.add_argument("services", nargs="*")
     lg.add_argument("-f", "--follow", action="store_true")

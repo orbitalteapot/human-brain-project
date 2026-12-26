@@ -594,6 +594,7 @@ class Moves:
             if move.state == "done":
                 P.save(self.home, planned, by=f"./hbp move {role}")
                 volumes.mark_moved(self.home, role, machine, move.id)
+                source.mark_moved(role, machine, move.id)          # beside its data: the copy here moved
                 note = volumes.moving_note(role, machine)
                 if note:
                     say(f"[move] {note}")

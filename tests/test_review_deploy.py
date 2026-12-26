@@ -948,3 +948,78 @@ def test_a_retried_move_takes_the_place_of_its_own_copy_and_a_diverged_copy_is_n
     said = landing.step("swap", {"volumes": names, "id": "m1"})
     assert not said["ok"] and "lived on" in said["why"]
     assert (real["record"] / "days" / "lived-there.jsonl").exists() and volumes.held(landing.home)["brain"]
+
+
+# ------------------------------------------------------------------ the old machine's copy, after a move
+def test_after_a_move_the_old_machines_copy_is_never_acted_on_as_the_life(tmp_path, monkeypatch, capsys):
+    """After ./hbp move brain, the old machine keeps its copy (never deleted). Only ./hbp up knew (it kept
+    the life's containers down); ./hbp trip out sent that stale copy on a trip, ./hbp enrol enrolled into it,
+    ./hbp backup and the nightly backup backed it up as the life (its nights pushing the living one's out
+    of the backups), and ./hbp restore brought a backup back into it: a second life. Now the move leaves a
+    note beside the data (each volume's .hbp-move.json, state moved) as well as in the settings, and each
+    of those refuses, saying where the life lives now; ./hbp up says so too. The owner removes the copy
+    only by asking (./hbp moved --remove brain, the machine typed or --yes), and only volumes whose note
+    says they are that move's copy."""
+    from brain.console import move as MV
+    from brain.console import volumes
+
+    _set_up_the_pc(tmp_path, monkeypatch)
+    home = tmp_path / "hbp"
+    cfg = hbp.load(home)
+    cfg["_home"] = str(home)
+    # The move, done: its note beside the data (the source's own step) and in the settings.
+    docker = _Volumes(tmp_path / "owner")
+    for volume in MV.VOLUMES["brain"]:
+        docker.folder(f"hbp_{volume}").mkdir(parents=True)
+    monkeypatch.setattr(volumes, "_in_image", docker.in_image)
+    volumes.DockerSource(hbp, cfg, home, lambda step, data: "").mark_moved("brain", "bigbox", "m7")
+    note = json.loads((docker.folder("hbp_life-home") / MV.MARK).read_text())
+    assert note == {"id": "m7", "role": "brain", "state": "moved", "to": "bigbox"}
+    volumes.mark_moved(home, "brain", "bigbox", "m7")
+    voice = tmp_path / "me.wav"
+    voice.write_bytes(b"RIFF")
+    (tmp_path / "old").mkdir()
+    (tmp_path / "old" / "life-home.tar").write_bytes(b"")
+    for words in (["trip", "out", "--host", "me@gpu.example"], ["enrol", "--voice", str(voice)],
+                  ["backup", str(tmp_path / "dir")], ["backup", "--now"], ["restore", str(tmp_path / "old")]):
+        with pytest.raises(SystemExit, match="lives on bigbox now"):
+            _run(tmp_path, monkeypatch, *words)
+    assert "backup" not in hbp.role_profiles(dict(cfg, backup={"to": "kari@nas:/b"}))
+    code, ran = _run(tmp_path, monkeypatch, "up")
+    assert code == 0 and "lives on bigbox now" in capsys.readouterr().out
+    up = next(c for c in ran if "up" in c and "-d" in c)
+    assert "life=0" in up and "writer=0" in up
+
+    # The settings lost (or restored from before the move): the note beside the data still says it.
+    (home / "move" / "moved.json").unlink()
+
+    class Docker(hbp.Docker):
+        def __init__(self):
+            self.dry, self.verbose, self.ran = False, False, []     # real, but every command stood in for
+
+        def run(self, command, check=True, input=None, capture=False, cwd=None):
+            self.ran.append(list(command))
+            exists = command[:3] == ["docker", "volume", "inspect"] and docker.folder(command[3]).exists()
+            return hbp.subprocess.CompletedProcess(command, 0 if exists or command[:3] != ["docker", "volume", "inspect"]
+                                                   else 1, "", "")
+
+        def output(self, command, check=True):
+            self.ran.append(list(command))
+            if "-v" in command and command[-1].startswith("cat /v/"):
+                volume = command[command.index("-v") + 1].split(":")[0]
+                path = docker.folder(volume) / MV.MARK
+                return path.read_text() if path.exists() else ""
+            return ""
+
+    monkeypatch.setattr(hbp, "images_for", lambda cfg: ["hbp:pascal"])
+    real = Docker()
+    assert hbp.moved_parts(cfg, home, real)["brain"]["to"] == "bigbox"
+    assert volumes.moved_away(home)["brain"]["to"] == "bigbox"                    # written back
+    # Removed only when asked, and only what the note says is that move's copy.
+    monkeypatch.setattr(hbp, "prepared", lambda args: (cfg, home, real))
+    assert hbp.main(["moved", "--remove", "brain"]) == 1                          # no terminal, no --yes
+    assert not [c for c in real.ran if c[:3] == ["docker", "volume", "rm"]]
+    assert hbp.main(["moved", "--remove", "brain", "--yes"]) == 0
+    removed = {c[-1] for c in real.ran if c[:3] == ["docker", "volume", "rm"]}
+    assert removed == {"hbp_life-home", "hbp_selfchange-state", "hbp_record", "hbp_record-home"}   # the gateway's kept
+    assert volumes.moved_away(home)["brain"]["to"] == "bigbox"                    # still never started here

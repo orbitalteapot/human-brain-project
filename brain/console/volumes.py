@@ -116,6 +116,15 @@ class DockerSource(MV.Source):
         _in_image(self.H, self.cfg, [f"{folder}:/out"], ["-c", f"chown {uid}:{gid} /out/{volume}.tar"], entry="sh")
         return manifest
 
+    def mark_moved(self, role: str, machine: str, ident: str) -> None:
+        """After a move is done: a note in each of the part's volumes here (``move.MARK``, state ``moved``)
+        that what it holds moved to ``machine`` by move ``ident``: ./hbp here then refuses to act on it as
+        the life (up, trip out, enrol, the backup, restore), whatever its settings say; never deleted."""
+        note = json.dumps({"id": ident, "role": role, "state": "moved", "to": machine})
+        for volume in MV.VOLUMES.get(role, ()):
+            _in_image(self.H, self.cfg, [f"{self.cfg['project']}_{volume}:/v"],
+                      ["-m", "brain.console.move", "mark", "--root", "/v", "--note", note])
+
     def head(self) -> Dict[str, object]:
         """The record's newest row, read from its volume by the image."""
         done = _in_image(self.H, self.cfg, [f"{self.cfg['project']}_{MV.RECORD}:/v:ro"],
@@ -325,6 +334,7 @@ class DockerLanding:
             return {"ok": False, "why": f"a copy of the {role} another move landed here is kept, never started "
                                         f"({kept.get('id')}): not started"}
         _set_held(self.home, role, None)                      # this move's copy: it may start now
+        forget_moved(self.home, role)                         # it lives here again, if it ever left
         plan = data.get("plan")
         if plan:
             cfg = self._cfg()
@@ -446,6 +456,16 @@ def mark_moved(home: Path, role: str, machine: str, ident: str) -> None:
     known = moved_away(home)
     known[role] = {"to": machine, "id": ident}
     _private(Path(home) / "move" / "moved.json", json.dumps(known, indent=1).encode())
+
+
+def forget_moved(home: Path, role: str) -> None:
+    """``role`` taken out of ``moved_away`` (it lives here again, or its copy here was removed)."""
+    from .agent import _private
+
+    known = moved_away(home)
+    if role in known:
+        known.pop(role)
+        _private(Path(home) / "move" / "moved.json", json.dumps(known, indent=1).encode())
 
 
 def scale_away(home: Path) -> List[str]:
