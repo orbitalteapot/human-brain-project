@@ -745,9 +745,15 @@ class ResearchRecord:
                     "notes": notes, "live": bool(live), "started": when, "ended": None,
                     "meta": _clean(meta or {})}
             self.open_sessions[sid] = info
-            row = self.event("session.begin", {k: info[k] for k in
-                                               ("id", "title", "protocol", "participants", "learn",
-                                                "notes", "live", "meta")}, who=who)
+            try:
+                row = self.event("session.begin", {k: info[k] for k in
+                                                   ("id", "title", "protocol", "participants", "learn",
+                                                    "notes", "live", "meta")}, who=who)
+            except BaseException:
+                # Its row was not written (a full disk): the session was never begun, and no
+                # row after this may carry its id.
+                self.open_sessions.pop(sid, None)
+                raise
             info["first_seq"] = row["seq"]
             _write_json(self.root / "sessions" / f"{sid}.json", info)
             for name in unknown:

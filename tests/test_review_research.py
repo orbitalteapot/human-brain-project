@@ -189,3 +189,32 @@ def test_the_pseudonymiser_replaces_a_name_as_written_whatever_its_letters():
     assert names.text("ANNA WEISS came") == "R01 came"
     assert names.text("anna weiß came") == "R01 came"
     assert names.text("hi KİM, hi Kım, hi kim") == "hi R02, hi R02, hi R02"
+
+
+def test_a_session_whose_begin_row_could_not_be_written_is_not_left_open(tmp_path):
+    """``begin`` refuses with nothing written when its ``session.begin`` row cannot be
+    written (a full disk): the session must not stay among the open ones, or every row
+    after it would carry the id of a session the record never began."""
+
+    class Full:
+        def __init__(self, handle):
+            self.handle = handle
+
+        def write(self, text):
+            raise OSError(28, "No space left on device")
+
+        def __getattr__(self, name):
+            return getattr(self.handle, name)
+
+    root = tmp_path / "research"
+    clock = Clock()
+    with rec.ResearchRecord(root, clock=clock, provenance_of={"commit": "test"}) as record:
+        working = record._handle
+        record._handle = Full(working)
+        with pytest.raises(OSError):
+            record.begin("mirror", participants=[])
+        record._handle = working
+        assert record.open_sessions == {} and record.learning()
+        row = record.event("heard", {"text": "after", "speaker": "Anna"}, who="Anna")
+        assert row["session"] is None
+    assert rec.verify(root).ok
