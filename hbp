@@ -3940,8 +3940,8 @@ def in_night(cfg: dict, now: dt.datetime) -> bool:
 def trip_until(args, now: dt.datetime) -> Optional[dt.datetime]:
     """When the training stretch ends: --hours from now, or --until (an ISO time, a date and time
     on the house's clock, or HH:MM, the next such time there); None for until it is brought home."""
-    if getattr(args, "hours", None):
-        return now + dt.timedelta(hours=float(args.hours))
+    if getattr(args, "hours", None):                    # real hours, across a change of summer time too
+        return (now.astimezone(dt.timezone.utc) + dt.timedelta(hours=float(args.hours))).astimezone(now.tzinfo)
     text = (getattr(args, "until", "") or "").strip()
     if not text:
         return None
