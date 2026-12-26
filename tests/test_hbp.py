@@ -265,6 +265,19 @@ def _run(tmp_path, monkeypatch, *argv):
     return code, [command for docker in ran for command in docker.ran]
 
 
+def test_provisioning_runs_each_roles_service_and_nothing_else(tmp_path):
+    import inspect
+
+    # What it runs is fixed: one provision-ROLE service per role, the Spark's last, with no
+    # options of a caller's added (there is no caller that adds any).
+    assert list(inspect.signature(hbp.provision).parameters) == ["cfg", "home", "docker"]
+    docker = hbp.Docker(dry=True)
+    hbp.provision(_cfg("all", "anchors"), tmp_path, docker)
+    tails = [command[command.index("run"):] for command in docker.ran]
+    assert tails == [["run", "--rm", "--no-deps", f"provision-{role}"]
+                     for role in ("world", "gpu", "gateway", "spark")]
+
+
 def test_setup_asks_only_what_it_must_and_up_provisions_before_it_starts(tmp_path, monkeypatch):
     code, ran = _run(tmp_path, monkeypatch, "setup", "spark", "--yes", "--owner-name", "Kari", "--world", "worldpc",
                      "--anchors", "", "--no-build", "--cpu", "--owner-uid", "1000:1000")

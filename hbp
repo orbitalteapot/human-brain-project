@@ -2180,16 +2180,16 @@ def prepared(args) -> Tuple[dict, Path, Docker]:
     return cfg, home, docker
 
 
-def provision(cfg: dict, home: Path, docker: Docker, extra: Sequence[str] = ()) -> None:
+def provision(cfg: dict, home: Path, docker: Docker) -> None:
     """Runs this machine's provisioning service for each of its roles (provision-ROLE:
     deploy/container/provision.py in a container as root, with no network and only the capabilities
     to give files their owners): the volumes' folders and owners, the tokens and keys. The Spark's
-    comes last. ``extra`` goes to ``docker compose run``. Refused while the owner would be root."""
+    comes last. Refused while the owner would be root."""
     for role in ("world", "gpu", "gateway", "spark"):
         if role in roles_of(cfg):
             if owner_problem(cfg):
                 raise SystemExit(owner_problem(cfg))
-            docker.run([*compose(cfg, home, [f"provision-{role}"]), "run", "--rm", "--no-deps", *extra,
+            docker.run([*compose(cfg, home, [f"provision-{role}"]), "run", "--rm", "--no-deps",
                         f"provision-{role}"])
 
 
