@@ -13,7 +13,6 @@ import math
 from dataclasses import replace
 import threading
 import time
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -21,7 +20,7 @@ import torch
 
 from synthetic_library import LINES, write_library
 from world import Action, World
-from world.api import TICK_SECONDS, VERBS, Media, Observation
+from world.api import TICK_SECONDS, VERBS, Observation
 from world.library import Library, paginate, parse_subtitles, private_address
 
 SOFA_FRONT = (2.8, 2.2, math.pi / 2)        # standing before the sofa, facing it
@@ -62,7 +61,7 @@ def test_the_catalogue_indexes_films_books_and_music(library):
     assert library.pending() == []                              # every film has its words
     assert library.dialogue(film["id"]) == [(s, e, t) for s, e, t in LINES]
     assert library.line_at(film["id"], 4.0) == LINES[1][2] and library.line_at(film["id"], 3.0) == ""
-    assert [l[2] for l in library.lines_between(film["id"], 0.0, 4.0)] == [LINES[0][2], LINES[1][2]]
+    assert [line[2] for line in library.lines_between(film["id"], 0.0, 4.0)] == [LINES[0][2], LINES[1][2]]
     pages = library.pages(book["id"])
     assert len(pages) == 5 and pages[1].startswith("Chapter 2.") and library.page(book["id"], 9) == ""
     assert np.abs(library.audio(music["id"], 1.0, 0.5)).mean() > 1000            # the tone, not silence
@@ -512,7 +511,7 @@ def test_after_watching_the_film_its_memory_holds_the_scenes_and_answers(library
         unsubscribe(episodes.append)
     assert memory is not None and memory.title == "The River Film (2021)"
     assert len(memory.scenes) == 3, [(s.start, s.end, s.dialogue) for s in memory.scenes]
-    assert [s.dialogue for s in memory.scenes] == [l[2] for l in LINES]
+    assert [s.dialogue for s in memory.scenes] == [line[2] for line in LINES]
     assert [round(s.start) for s in memory.scenes] == [0, 3, 6]
     assert len(episodes) == 3 and episodes[1]["title"] == "The River Film (2021)"
     answer = mind_of(being).films.ask(_tiny_core(), "Who said the river has it now?", max_new_tokens=6)
@@ -547,7 +546,7 @@ def test_alone_it_chooses_what_to_watch_by_curiosity_and_its_choice_is_logged(li
     assert (verb, item, title, why) == ("watch", film, "The River Film (2021)", "the television was idle")
     rewards, subtitles = [], set()
     for _ in range(30):
-        moment = being.perceive(cfg)
+        being.perceive(cfg)
         after = being.send(Action(), "none")
         from brain.embodiment.activities import reward
         rewards.append(reward(being, after))
@@ -588,7 +587,7 @@ def test_the_owners_page_has_the_remote(library):
     assert out.returncode == 0, out.stderr[-2000:]
     report = json.loads(out.stdout.strip().splitlines()[-1])
     assert report["errors"] == []
-    assert report["subtitle"] in [l[2] for l in LINES]
+    assert report["subtitle"] in [line[2] for line in LINES]
     assert report["source"] == f"/library/file/{_film(library)}"
     assert "paused" in report["status"]
     assert world.activities.history[0][1:4] == ("Owner", "play", _film(library))

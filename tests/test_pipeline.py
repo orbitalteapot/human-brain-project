@@ -16,7 +16,6 @@ import torch
 
 from brain.checkpoint import (
     find_corruption,
-    free_gigabytes,
     generations,
     load_newest_valid,
     rotate,
@@ -176,7 +175,6 @@ def test_unknown_commands_are_rejected():
 
 def test_control_endpoint_reaches_the_broadcast():
     pytest.importorskip("fastapi")
-    from fastapi.testclient import TestClient
 
     from brain.interface import Broadcast, create_app
 
@@ -191,7 +189,6 @@ def test_control_endpoint_reaches_the_broadcast():
 
 def test_pipeline_status_is_readable_from_the_browser(tmp_path):
     pytest.importorskip("fastapi")
-    from fastapi.testclient import TestClient
 
     from brain.interface import Broadcast, create_app
 

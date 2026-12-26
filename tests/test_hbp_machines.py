@@ -126,7 +126,7 @@ def test_status_on_the_spark_lists_every_machine_and_what_it_gives(tmp_path, mon
     out = capsys.readouterr().out
     assert code == 0
     assert "this Spark" in out and "the core" in out
-    line = next(l for l in out.splitlines() if l.strip().startswith("pc32"))
+    line = next(row for row in out.splitlines() if row.strip().startswith("pc32"))
     assert "connected" in line and "teacher" in line and "RTX 5090 32 GB" in line and "940.0 Mb/s" in line
     assert "aux brain small (qwen2.5:1.5b)" in out
     assert "pc-new" in out and "paired, not seen yet" in out
@@ -158,7 +158,7 @@ def test_adding_a_core_shard_on_the_spark_gives_the_life_the_core_link(tmp_path,
     env = (tmp_path / "hbp" / "compose.env").read_text()
     assert "HBP_CORE_IFACE=enP2p1s0f1np1" in env and "HBP_CORE_ADDRESS=192.168.100.11" in env
     out = capsys.readouterr().out
-    shard_line = next(l for l in out.splitlines() if "--roles core --core-spark" in l)
+    shard_line = next(row for row in out.splitlines() if "--roles core --core-spark" in row)
     assert "--core-spark 192.168.100.11" in shard_line
     # One line to run on it, the one with the core link's options (the rehearsal printed a
     # first one without them, which fails there).
@@ -400,7 +400,7 @@ def test_status_shows_a_feature_host_that_serves_the_life_as_connected():
     """Found in the two-machine rehearsal: the GPU PC's feature host served the life's every
     sense on the feature port, and ./hbp status said "gpu-pc  not connected  nothing yet"."""
     row = {"name": "gpu-pc", "connected": True, "revoked": False, "feature_host": ["hearing", "speaker", "vision"]}
-    line, = [l for l in hbp.machines_lines([row], {}) if "gpu-pc" in l]
+    line, = [shown for shown in hbp.machines_lines([row], {}) if "gpu-pc" in shown]
     assert "connected" in line and "not connected" not in line
     assert "feature host: serves hearing, speaker, vision" in line
 
@@ -456,8 +456,8 @@ def test_a_core_shard_alone_has_no_gpu_plan_row(monkeypatch):
 def test_status_does_not_call_a_core_shard_not_connected():
     """A core shard waits at the Spark's core door, never at the coordinator: ./hbp status said
     "shard1  not connected" above the core section that showed its stage."""
-    line, = [l for l in hbp.machines_lines([{"name": "shard1", "connected": False, "revoked": False}],
-                                            {"shard1": {"roles": ["core"]}}) if "shard1" in l]
+    line, = [shown for shown in hbp.machines_lines([{"name": "shard1", "connected": False, "revoked": False}],
+                                            {"shard1": {"roles": ["core"]}}) if "shard1" in shown]
     assert "not connected" not in line and "on the core link" in line
 
 

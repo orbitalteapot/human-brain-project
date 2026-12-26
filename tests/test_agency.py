@@ -10,7 +10,6 @@ checked; and valence has a fixed meaning rather than a sign chosen by initializa
 from __future__ import annotations
 
 import dataclasses
-from pathlib import Path
 
 import pytest
 import torch
@@ -356,7 +355,8 @@ def test_what_it_learned_while_talking_survives_the_session(tiny, tmp_path):
 
 
 def test_a_newer_training_run_keeps_its_policy_but_not_the_instrument_rows(tiny, tmp_path):
-    import os, time as _time
+    import os
+    import time as _time
     mind = make_mind(tiny, instruments=Instruments(voice=Voice()))
     rows = [ACTIONS.index(a) for a in ("consult", "use_tool")]
     head = mind.brain.basal_ganglia.action_head[2]

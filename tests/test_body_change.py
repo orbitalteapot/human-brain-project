@@ -464,8 +464,8 @@ def test_reach_is_the_bodys_and_who_caused_what_is_kept():
         world.act("agency-test", Action(turn=0.5) if tick % 2 else Action())
         labels.append(dict(world.truth["agency-test"]))
     ada = world.world.agent("Ada").id
-    assert {"self", "other"} <= {l.get(ada) for l in labels}
-    assert all(l.get("table") in ("self", "none") for l in labels)
+    assert {"self", "other"} <= {label.get(ada) for label in labels}
+    assert all(label.get("table") in ("self", "none") for label in labels)
 
 
 # ------------------------------------------------------ drop and recovery

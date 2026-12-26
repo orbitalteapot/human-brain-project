@@ -24,17 +24,15 @@ from __future__ import annotations
 import dataclasses
 import math
 import os
-from pathlib import Path
 
 import pytest
 import torch
 
-from brain.agency.requests import Errand, Request, Requests, Situation, detect
+from brain.agency.requests import Errand, Requests, Situation, detect
 from brain.brain import Brain
 from brain.config import Config
 from brain.selfhood import empathy
-from brain.selfhood.bonds import (BOND_FEATURES, Bond, Bonds, Friendship, OWNER_WARMTH,
-                                  owner_bond)
+from brain.selfhood.bonds import (BOND_FEATURES, Bond, Bonds, Friendship, OWNER_WARMTH)
 from world.api import TICK_SECONDS, Action, Body, Heard, Observation, Seen
 
 SLOW = os.environ.get("BRAIN_SLOW_TESTS") == "1"

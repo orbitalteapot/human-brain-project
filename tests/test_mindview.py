@@ -17,7 +17,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_mind_round2 import make_mind, tiny  # noqa: E402,F401
 
-from fastapi.testclient import TestClient  # noqa: E402
 
 from brain.agency.mind import Instruments  # noqa: E402
 from brain.interface.mindview import EDGES, REGIONS, MindView  # noqa: E402

@@ -20,7 +20,7 @@ import pytest
 
 from brain.research import anchor as anchors
 from brain.research import verified as vp
-from brain.research.record import FORGOTTEN, ResearchRecord, erase, row_hash, rows, verify
+from brain.research.record import FORGOTTEN, ResearchRecord, erase, rows, verify
 
 REPO = Path(__file__).resolve().parents[1]
 T0 = 1_800_000_000.0                      # 2027-01-15 08:00 UTC
@@ -379,7 +379,8 @@ def test_anchors_with_the_prefix_pass_the_forced_command(tmp_path):
     assert '"verified"' in lines[-1] and all(anchors.LINE.match(line) for line in lines)
     assert anchors.check(root, root / "anchors.jsonl", [target], now=clock.now)[0] == 0
     # An old forced command refuses the new field: the push says what to do.
-    old = lambda command, **kw: subprocess.CompletedProcess(command, 1, "", "refused: not an anchor line\n")
+    def old(command, **kw):
+        return subprocess.CompletedProcess(command, 1, "", "refused: not an anchor line\n")
     status, said = anchors.push(root, None, [anchors.SSH("x@old", run=old)], clock=clock)
     assert status == 1 and any("older than the verified prefix" in line for line in said), said
 

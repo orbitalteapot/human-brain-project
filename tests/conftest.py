@@ -9,7 +9,6 @@ rather than mocks.
 
 from __future__ import annotations
 
-import json
 import math
 import os
 import sys
@@ -33,7 +32,7 @@ import torch
 # default pool while other suites were running.
 torch.set_num_threads(1)
 
-from brain.config import Config
+from brain.config import Config  # noqa: E402  (after the thread count is set)
 
 pytest.importorskip("av", reason="PyAV is needed to build media fixtures")
 import av  # noqa: E402

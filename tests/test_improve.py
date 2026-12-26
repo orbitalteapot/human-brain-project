@@ -38,7 +38,6 @@ from test_practice import TINY, rich  # noqa: E402
 
 from brain.agency import improve as I  # noqa: E402
 from brain.agency import practice as P  # noqa: E402
-from brain.agency.mind import Instruments  # noqa: E402
 from brain.agency.night import DEFAULT_PHASES  # noqa: E402
 from brain.agency.tools import ToolBox  # noqa: E402
 from brain.agency.tuning import Tuner  # noqa: E402
@@ -287,8 +286,8 @@ def test_a_contained_helper_is_written_kept_and_used_and_beats_the_brain_without
         script(mind, ["use_tool", "report"] * 3)
         lived = I.practise_lived(mind, M.tool_items("arithmetic", 3, random.Random(1)),
                                  helpers={"arithmetic": "helper_arithmetic"})
-        assert all(l.used_tool and l.correct == 1.0 for l in lived)
-        use = M.tool_use([l.row() for l in lived])["arithmetic"]
+        assert all(lived_turn.used_tool and lived_turn.correct == 1.0 for lived_turn in lived)
+        use = M.tool_use([lived_turn.row() for lived_turn in lived])["arithmetic"]
         assert use["use_rate"] == 1.0 and use["accuracy_used"] == 1.0
         rewarded = [d for d in mind.decisions if d.action == "use_tool"][-3:]
         assert all(d.reward > 0.5 for d in rewarded)           # credited by the outcome

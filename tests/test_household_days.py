@@ -21,12 +21,10 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import math
 import re
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
 
 from world import Action, World
 from world import household_days as H
@@ -80,7 +78,7 @@ def _midnight(spec):
     said, seen = [], 0
     while not (world.day == 2 and world.clock >= hours + minutes / 60.0):
         world.act("Ada", Action())
-        for tick, speaker, text in list(world.transcript)[seen:]:
+        for _tick, speaker, text in list(world.transcript)[seen:]:
             if speaker == spec["person"]:
                 said.append([world.date.isoformat(), world.clock, text])
         seen = len(world.transcript)

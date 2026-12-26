@@ -296,7 +296,7 @@ def test_a_record_restored_from_a_backup_is_anchored_again_after_an_explicit_reb
     assert status == 1 and any(line.startswith("NOT on") for line in said), said
     assert anchors.rebase(root, local, targets, reason, clock=clock)[0] == 0
     for text in (local.read_text(), nas.read_text(), gone.read()):
-        line = [l for l in text.splitlines() if '"rebase"' in l]
+        line = [row for row in text.splitlines() if '"rebase"' in row]
         assert len(line) == 1 and anchors.LINE.match(line[0])
         kept = json.loads(line[0])
         assert kept["seq"] == anchors.newest_row(root)["seq"] and "'night' backup" in kept["rebase"]
@@ -738,8 +738,8 @@ def test_accounts_and_life_env_give_the_life_its_being_token_only(tmp_path):
     life_args = next(line for line in example.splitlines() if line.startswith("LIFE_ARGS="))
     assert "--being-token-file /srv/hbp/life/.config/hbp/world-being-token" in life_args
     assert "--admin-token" not in life_args
-    assert "--admin-token" not in next(l for l in (REPO / "deploy" / "life.env.example").read_text().splitlines()
-                                       if l.startswith("LIFE_ARGS="))
+    assert "--admin-token" not in next(row for row in (REPO / "deploy" / "life.env.example").read_text().splitlines()
+                                       if row.startswith("LIFE_ARGS="))
     done = subprocess.run(["bash", str(REPO / "deploy" / "accounts.sh"), "--owner", "someone", "--dir",
                            str(tmp_path / "hbp"), "--dry-run"], capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
@@ -759,7 +759,7 @@ def test_accounts_and_life_env_give_the_life_its_being_token_only(tmp_path):
             (["python", "run_life.py", "--admin-token=abc"], lambda *a: False, sc.WARN),
             (["python", "run_life.py"], lambda path, uid, gids: path == copy, sc.WARN)):
         checklist = sc.Checklist()
-        sc.check_life_admin(checklist, 4242, life, [copy, tmp_path / "none"], process_args=lambda pid: args,
+        sc.check_life_admin(checklist, 4242, life, [copy, tmp_path / "none"], process_args=lambda pid, args=args: args,
                             readable=readable)
         (check,) = checklist.checks
         assert check.name == "life's world key" and check.state == state, (args, check)

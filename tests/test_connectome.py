@@ -79,7 +79,7 @@ def test_a_pathway_that_never_matters_is_pruned_when_mature():
     _evidence(connectome)
     [name] = connectome.grow(step=0, age=0.0)
     inputs = {"speech": torch.randn(32, 10) * 5}
-    for step in range(20):
+    for _step in range(20):
         connectome.afferent({"vision": torch.randn(32, 16)})
         connectome.note_contribution(inputs)
     assert connectome.prune(step=5, age=0.5) == []           # too young to judge

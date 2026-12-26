@@ -310,7 +310,7 @@ def test_a_local_teacher_is_not_drawn_ahead(world):
             yield "text", {"index": index}
 
     seen = []
-    for source, item in trainer.lookahead(batches()):
+    for _source, item in trainer.lookahead(batches()):
         seen.append(item["index"])
         assert drawn[-1] == item["index"]             # nothing drawn early
         assert "teacher_targets" not in item

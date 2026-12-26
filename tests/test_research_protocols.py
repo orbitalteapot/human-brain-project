@@ -425,7 +425,7 @@ def test_the_reference_server_plays_scenarios_for_its_admin_only():
                 break
         result = admin.scenario_result()
         assert result["done"] and result["answers"]["Ingrid: What is in the box?"].lower().startswith("tea")
-        with Visitor(url, name="Anna", token="secret") as anna:
+        with Visitor(url, name="Anna", token="secret"):
             x, y, _ = being.act("Ada", Action()).body.position
             assert admin.place("Anna", x + 0.8, y, 3.1) and admin.say_as("Anna", "hello there")
             assert not admin.say_as("Nobody", "hello")
@@ -997,7 +997,6 @@ def test_a_live_protocol_runs_through_the_research_api_and_the_world(life, tmp_p
     with Serving(create_app(world, "lockstep", admin_token="world-secret")) as served, \
             Serving(standin_api(record, "research-secret")) as api:
         url = f"ws://127.0.0.1:{served.port}/ws"
-        from test_embodiment import tiny
 
         args = live_in_world.build_parser().parse_args([
             "--world", url, "--checkpoint", str(source.checkpoint), "--state", str(source.state),

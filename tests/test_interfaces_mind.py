@@ -17,7 +17,6 @@ import pytest
 import torch
 
 pytest.importorskip("fastapi")
-from fastapi.testclient import TestClient  # noqa: E402
 
 from brain.agency.build import (  # noqa: E402
     build_mind, save_mind, self_model_path,

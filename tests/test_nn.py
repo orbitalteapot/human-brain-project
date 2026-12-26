@@ -30,7 +30,6 @@ from brain.nn import (
     GroupedQueryAttention,
     RMSNorm,
     Rotary,
-    SwiGLU,
     apply_rotary,
 )
 from brain.regions._encoder import build_encoder

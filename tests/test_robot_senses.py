@@ -27,12 +27,11 @@ import time
 
 import numpy as np
 import pytest
-import torch
 
 from world import sensing
-from world.api import API_VERSION, Action, Body, Contact, Observation, Seen
-from world.sensors import (CURRENT, GODOT_FILE, IDEAL, OPTIMUS_LIKE, SPECS, Arrival, CameraModel,
-                           CameraSpec, DepthModel, DepthSpec, HearingSpec, Lens, RobotBody,
+from world.api import API_VERSION, Action, Body, Contact, Observation
+from world.sensors import (CURRENT, GODOT_FILE, IDEAL, OPTIMUS_LIKE, SPECS, CameraModel,
+                           CameraSpec, DepthModel, DepthSpec, Lens, RobotBody,
                            SensorSpec, arrivals, decode_depth, encode_depth, felt_as, godot_data,
                            grip_force, heard_sound, impact_force, pain_of, range_from_depth,
                            sensor_spec)

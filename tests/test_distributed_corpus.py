@@ -22,7 +22,7 @@ import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_distributed_cluster import _streams, make_cluster, wait_for  # noqa: E402
+from test_distributed_cluster import _streams, make_cluster  # noqa: E402
 
 from brain.core.tokenizer import BPETokenizer  # noqa: E402
 from brain.distributed import tasks  # noqa: E402

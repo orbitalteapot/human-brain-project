@@ -416,6 +416,6 @@ def test_registry_refuses_code_execution_kinds():
     for name in ("exec", "run_python", "shell", "eval_code", "system"):
         with pytest.raises(ValueError):
             tasks.register(name, registry=table)
-    tasks.register("harmless_count", registry=table)(lambda p, b, w, l: ({}, b""))
+    tasks.register("harmless_count", registry=table)(lambda params, body, workdir, limits: ({}, b""))
     with pytest.raises(ValueError):
         tasks.register("harmless_count", registry=table)

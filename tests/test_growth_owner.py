@@ -103,7 +103,7 @@ def test_the_nights_grow_it_in_steps_as_it_was_asked(grown_up, journal, text_dir
         return {"slept": True, "kept": False, "learned": 0.0, "forgetting": 0.5, "steps": 1}
 
     shapes = []
-    for night in range(8):
+    for _night in range(8):
         before_state = {"model": {k: v.clone() for k, v in trainer.model.state_dict().items()},
                         "target": {k: v.clone() for k, v in trainer.target.state_dict().items()},
                         "self_model": trainer.self_model.state()}

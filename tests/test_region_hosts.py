@@ -35,7 +35,7 @@ from brain.distributed import transport
 from brain.distributed.devices import Registry
 from brain.regionparallel.handles import PROTOCOL
 from brain.regionparallel.host import RegionHost
-from brain.regionparallel.regionset import LOCAL_HARNESS, RegionSet
+from brain.regionparallel.regionset import RegionSet
 from brain.regionparallel.runner import RegionError
 from brain.regionparallel.server import RegionServer
 from brain.training import LifespanTrainer

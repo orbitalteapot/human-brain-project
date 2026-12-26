@@ -14,7 +14,6 @@ are bounded.
 from __future__ import annotations
 
 import json
-import os
 import socket
 import stat
 import subprocess
@@ -202,7 +201,7 @@ def test_the_godot_door_and_rules_as_functions(tmp_path):
     done = subprocess.run([GODOT, "--headless", "--path", str(PROJECT), "--script",
                            str(ROOT / "tests" / "godot_join_checks.gd"), "--", str(visitors)],
                           capture_output=True, text=True, timeout=120)
-    line = next((l for l in done.stdout.splitlines() if l.startswith("CHECKS ")), None)
+    line = next((row for row in done.stdout.splitlines() if row.startswith("CHECKS ")), None)
     assert line, done.stdout[-2000:] + done.stderr[-2000:]
     out = json.loads(line[len("CHECKS "):])
     home = {a for a, ok in out["peers"].items() if ok}
@@ -228,7 +227,7 @@ def test_the_godot_rules_refuse_one_who_withdrew_as_the_reference_world_does(tmp
     done = subprocess.run([GODOT, "--headless", "--path", str(PROJECT), "--script",
                            str(ROOT / "tests" / "godot_join_checks.gd"), "--", str(_visitors(tmp_path)), str(gone)],
                           capture_output=True, text=True, timeout=120)
-    line = next((l for l in done.stdout.splitlines() if l.startswith("CHECKS ")), None)
+    line = next((row for row in done.stdout.splitlines() if row.startswith("CHECKS ")), None)
     assert line, done.stdout[-2000:] + done.stderr[-2000:]
     out = json.loads(line[len("CHECKS "):])["withdrawn"]
     assert out["digest"] == name_digest(" Quinlan ", salt)

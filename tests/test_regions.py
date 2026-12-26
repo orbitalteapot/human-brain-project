@@ -272,7 +272,6 @@ def test_the_thalamic_relay_reads_every_interoceptive_channel(small):
 def test_the_wider_relay_starts_as_the_narrow_one_and_moves_no_other_region(small):
     """Its new columns start at zero, so a new brain's relay computes at birth what the
     16-wide one did, and every other region is drawn exactly as before it was widened."""
-    from brain.selfhood.interoception import InteroceptiveState
 
     torch.manual_seed(0)
     relay = torch.nn.Linear(16, small.model_dim)

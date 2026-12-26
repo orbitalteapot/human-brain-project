@@ -8,7 +8,6 @@ import json
 import os
 import socket
 import stat
-import sys
 import threading
 import time
 from pathlib import Path
@@ -19,7 +18,7 @@ import torch
 
 from brain.embodiment.fake_world import FakeWorld
 from brain.research import list_sessions, rows, verify
-from brain.research.capture import (Capture, held_journal, open_capture, public,
+from brain.research.capture import (held_journal, open_capture, public,
                                     research_token, tool_inventory)
 from test_embodiment import tiny
 from world.api import VERBS, Heard, Observation
@@ -296,7 +295,6 @@ def test_the_research_api_needs_the_token_and_the_home_network(tmp_path):
 
 def test_a_turn_taken_on_the_page_is_recorded_and_not_learned_from_in_a_quiet_session(
         tmp_path, monkeypatch):
-    from fastapi.testclient import TestClient
 
     from brain.interface.server import create_app
 
@@ -950,9 +948,9 @@ def test_a_life_restarted_inside_its_window_sleeps_one_night_grows_once_and_repo
 
     def sleep_a_night(life):
         _to_bed_near(life)
-        assert life.until(lambda l: l.night.state == "sleeping", 200) < 200
+        assert life.until(lambda it: it.night.state == "sleeping", 200) < 200
         life.night.wait(300)
-        life.until(lambda l: l.night.state == "awake", 20)
+        life.until(lambda it: it.night.state == "awake", 20)
         assert life.night.state == "awake"
 
     now[0] = dt.datetime(2027, 1, 6, 1, 0)
@@ -979,12 +977,12 @@ def test_a_life_restarted_inside_its_window_sleeps_one_night_grows_once_and_repo
     phases = again.night.phases
     again.night.phases = lambda: made.append(now[0]) or phases()
     _to_bed_near(again)
-    again.until(lambda l: l.night.state == "resting", 200)
+    again.until(lambda it: it.night.state == "resting", 200)
     assert again.night.state == "resting" and "the night of 2027-01-05 ran 01:00-" in again.night.resting
     again.run(ticks=5)
     assert again.night.state == "resting" and again.being.observation.body.asleep
     now[0] = dt.datetime(2027, 1, 6, 5, 0)
-    again.until(lambda l: l.night.state == "awake", 20)
+    again.until(lambda it: it.night.state == "awake", 20)
     assert again.night.state == "awake" and not made and getattr(again, "trainer", None) is None
     assert len(owner.OwnerPlan.load(owner.plan_path(checkpoint)).done) == 1
     assert read_config_sidecar(checkpoint).transformer_layers == layers + 1
@@ -1026,7 +1024,7 @@ def test_a_life_stopped_in_the_middle_of_its_night_reports_it_once_and_rests(tmp
     made = []
     living.night.phases = lambda: made.append(1) or {}
     _to_bed_near(living)
-    living.until(lambda l: l.night.state == "resting", 200)
+    living.until(lambda it: it.night.state == "resting", 200)
     assert living.night.state == "resting" and not made
     living.close()
     again = _living(tmp_path, monkeypatch)                   # restarted again: said once only

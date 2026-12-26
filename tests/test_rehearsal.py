@@ -78,7 +78,7 @@ def test_the_lifes_page_listens_on_the_home_network_as_the_guides_use_it():
     # live_in_world's --host defaults to 127.0.0.1: researchers' PCs, the visit client's
     # --research http://spark:8080 and the owner's browser could not reach it.
     for example in ("deploy/life.env.example", "deploy/systemd/system/life.env.example"):
-        args = next(l for l in (REPO / example).read_text().splitlines() if l.startswith("LIFE_ARGS="))
+        args = next(row for row in (REPO / example).read_text().splitlines() if row.startswith("LIFE_ARGS="))
         assert "--host 0.0.0.0" in args, example
 
 

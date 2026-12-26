@@ -17,7 +17,7 @@ import torch
 from brain.config import Config
 from brain.core.tokenizer import BPETokenizer
 from brain.data.text import TextCorpusDataset, _TokenQueue, prose_pieces
-from brain.data.tokenizer import _CACHE, tokenizer_for
+from brain.data.tokenizer import _CACHE
 from brain.training import experience_seconds
 
 PROSE = ("It was the best of times, it was the worst of times, it was the age of wisdom, "
@@ -76,7 +76,7 @@ def test_the_token_queue_is_linear_and_conserves_bytes():
     queue = _TokenQueue()
     total_bytes = 0
     taken_bytes = 0
-    for piece in range(200):
+    for _piece in range(200):
         ids = list(range(37))
         queue.extend(ids, 150)
         total_bytes += 150

@@ -83,6 +83,9 @@ def test_a_late_start_still_finishes_in_time():
     report = run_night(phases, Window(), clock=clock, log=lambda *_: None)
     assert clock.now <= dt.datetime(2026, 3, 1, 4, 45)
     assert sum(seen.values()) <= 15.01
+    # Every phase still runs, in order, in the quarter of an hour left.
+    assert [p["phase"] for p in report.phases] == list(PHASES)
+    assert all(p["summary"].endswith("done") for p in report.phases)
 
 
 def test_a_phase_that_overruns_leaves_the_rest_less_not_the_morning():

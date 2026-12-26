@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import importlib.machinery
 import importlib.util
-import ipaddress
 import re
 import shlex
 import sys
@@ -191,7 +190,7 @@ def entry_command(role: str, marker: str) -> str:
     """The command of ``entry.sh``'s ``role`` that contains ``marker``, its continued lines
     joined, without its ``exec``."""
     joined = re.sub(r"\\\n\s*", " ", entry_block(role))
-    line = next(l.strip() for l in joined.splitlines() if marker in l)
+    line = next(row.strip() for row in joined.splitlines() if marker in row)
     return line[len("exec "):] if line.startswith("exec ") else line
 
 

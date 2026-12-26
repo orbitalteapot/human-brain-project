@@ -17,7 +17,6 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_interfaces_mind import make_session, quietly, tiny  # noqa: E402,F401
 
-from fastapi.testclient import TestClient  # noqa: E402
 
 from brain.agency.build import build_mind, mind_path, save_mind, tool_command  # noqa: E402
 from brain.agency.tools import ToolBox  # noqa: E402

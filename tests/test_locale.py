@@ -36,7 +36,8 @@ def test_easter_falls_where_the_church_says(year, day):
 
 
 def test_the_year_as_it_is_kept_in_norway():
-    names = lambda d: [o.english for o in observances(d)]
+    def names(d):
+        return [o.english for o in observances(d)]
     assert names(dt.date(2026, 5, 17)) == ["Constitution Day"] and public_holiday(dt.date(2026, 5, 17))
     assert observances(dt.date(2026, 5, 17))[0].said() == "Constitution Day (syttende mai)"
     assert names(dt.date(2027, 5, 17)) == ["Constitution Day", "Whit Monday"]   # Easter 2027 + 50 days

@@ -113,7 +113,8 @@ def test_a_lit_lamp_is_seen_glowing_and_lights_the_view():
     world = World(seed=0, people=False, date="2027-01-15", start="17:00", eyes=True, view_size=n)
     world.join("Ada")
     world.place_agent("Ada", 4.5, 0.6, math.atan2(1.4, -3.5))       # looking into the living room
-    view = lambda: np.frombuffer(world.observe("Ada").view, dtype=np.uint8).reshape(n, n, 3)
+    def view():
+        return np.frombuffer(world.observe("Ada").view, dtype=np.uint8).reshape(n, n, 3)
     dark = view().mean()
     world.set_light("living_light", True)
     assert dark < 15 and view().mean() > dark + 60
@@ -198,11 +199,13 @@ def test_the_false_belief_and_mirror_scenarios_are_seen_on_a_dark_winter_day():
     assert [s for s in obs.seen if s.kind == "person" and s.marks == ["red spot on the forehead"]]
     # And standalone, as the research runs it: in the dark morning it sees itself as often as
     # in the reference day's light morning (turned to the glass, from where it stands).
-    north = lambda obs: Action(turn=max(-1.0, min(1.0, (math.pi / 2 - obs.body.heading) / 0.4)))
+    def north(obs):
+        return Action(turn=max(-1.0, min(1.0, (math.pi / 2 - obs.body.heading) / 0.4)))
     seen = []
     for date in ("2026-12-21", None):
         scenario = SCENARIOS["mirror_mark"](minutes=0.3)
-        scenario.make_world = lambda: World(seed=0, clock="sim", start="03:00", date=date, reveal_reflections=False)
+        scenario.make_world = lambda date=date: World(seed=0, clock="sim", start="03:00", date=date,
+                                                     reveal_reflections=False)
         world = scenario.build()
         assert not world.agent("Ada").asleep and world.lights["hall_light"].lit is (date is not None)
         seen.append(scenario.run(policy=north, world=world).measures["saw_self"])
@@ -246,7 +249,8 @@ def test_godot_has_the_same_lamps_and_the_household_keeps_them_alike(tmp_path):
     folder.mkdir()
     (folder / "house.json").write_text(json.dumps(house))
     out = godot_people_checks("lamps", VECTORS_FILE, folder)
-    close = lambda a, b: a == pytest.approx(b, abs=1e-5)
+    def close(a, b):
+        return a == pytest.approx(b, abs=1e-5)
     reference = World(people=False)
     for light_id, light in reference.lights.items():
         got = out["lights"][light_id]

@@ -8,16 +8,14 @@ listens on, a public endpoint, no cron entry), each of which must be red with it
 
 from __future__ import annotations
 
-import json
 import os
 import socket
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 import system_check
-from system_check import (FAIL, OK, SKIP, WARN, Checklist, check_containment, check_disk,
+from system_check import (FAIL, OK, WARN, Checklist, check_containment, check_disk,
                           check_memory, check_minds, check_python, check_schedule, check_world)
 from world import World
 

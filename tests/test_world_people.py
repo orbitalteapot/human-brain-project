@@ -370,7 +370,8 @@ def test_mark_is_put_on_in_sleep_without_a_word():
 
 @pytest.mark.parametrize("marked", ["self", "other"])
 def test_lookalike_scenario(marked):
-    sway = lambda obs: Action(turn=0.4 * math.sin(obs.tick / 6.0))
+    def sway(obs):
+        return Action(turn=0.4 * math.sin(obs.tick / 6.0))
     result = run("lookalike", policy=sway, marked=marked, minutes=0.5)
     m = result.measures
     assert m["contingency_reflection"] > 0.99 and m["contingency_lookalike"] < 0.3

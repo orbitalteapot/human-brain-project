@@ -425,8 +425,9 @@ def test_the_diary_keeps_only_what_happened(tmp_path, life, clock):
     assert not verify("I baked a cake.", rows)["supported"]                              # not done
     assert not verify("I picked up the cup in the evening.", rows)["supported"]          # not then
 
-    voice = lambda prompt: ("I talked with Marit in the kitchen. I baked a cake with Tobias. "
-                            "Marit said: \"The tomatoes are coming along.\" I sat down on the bench.")
+    def voice(prompt):
+        return ("I talked with Marit in the kitchen. I baked a cake with Tobias. "
+                                "Marit said: \"The tomatoes are coming along.\" I sat down on the bench.")
     prefix = tmp_path / "brain.pt"
     entry = write_diary(life, prefix, day=dt.date(2026, 1, 6), voice=voice)
     assert entry["source"] == "voice"

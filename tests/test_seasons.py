@@ -42,7 +42,8 @@ def test_the_zone_rule_godot_keeps_is_the_zone_databases():
 
 def test_the_house_keeps_oslo_time_across_the_changes_of_summer_time():
     utc = dt.timezone.utc
-    wall = lambda *t: OSLO.at(dt.datetime(*t, tzinfo=utc)).replace(tzinfo=None)
+    def wall(*t):
+        return OSLO.at(dt.datetime(*t, tzinfo=utc)).replace(tzinfo=None)
     # Late March: 02:00 does not happen, the clock jumps to 03:00.
     assert wall(2027, 3, 28, 0, 59, 59) == dt.datetime(2027, 3, 28, 1, 59, 59)
     assert wall(2027, 3, 28, 1, 0, 0) == dt.datetime(2027, 3, 28, 3, 0, 0)
@@ -126,7 +127,7 @@ def test_the_embodied_night_goes_to_bed_by_the_houses_clock_across_summer_time()
 
     for day in (SPRING, AUTUMN):
         now = [dt.datetime.combine(day, dt.time(0, 59), tzinfo=ZONE)]
-        night = Night(Window(), lambda: {}, clock=lambda: now[0], log=lambda line: None)
+        night = Night(Window(), lambda: {}, clock=lambda now=now: now[0], log=lambda line: None)
         assert not night.due()
         now[0] = dt.datetime.combine(day, dt.time(1, 0), tzinfo=ZONE)
         assert night.due()
@@ -142,14 +143,16 @@ def test_oslos_sun_short_winter_days_and_light_summer_nights():
     assert seasons.sunset(OSLO, summer) == pytest.approx(22.73, abs=0.05)        # 22:44 (summer time)
     noon = max(math.degrees(seasons.sun_angles(OSLO, winter, h / 4.0)[0]) for h in range(96))
     assert noon == pytest.approx(90 - 59.91 - 23.44, abs=0.1)                    # 6.6° at its highest
-    level = lambda day, h: seasons.sun_level(OSLO, day, h)
+    def level(day, h):
+        return seasons.sun_level(OSLO, day, h)
     assert level(winter, 16.5) < 0.05 and level(winter, 17.0) == 0.0               # dark by half past four
     assert level(winter, 12.0) > 0.9
     assert 0.05 < level(summer, 1.25) < 0.3                                        # dim at midnight's lowest
     assert level(summer, 22.0) > 0.7 and level(summer, 4.0) > 0.4
     # Where it rises and sets: south-east in winter, north-west in summer.
-    heading = lambda day, h: math.atan2(math.sin(seasons.sun_angles(OSLO, day, h)[1]),
-                                        math.cos(seasons.sun_angles(OSLO, day, h)[1]))
+    def heading(day, h):
+        return math.atan2(math.sin(seasons.sun_angles(OSLO, day, h)[1]),
+                          math.cos(seasons.sun_angles(OSLO, day, h)[1]))
     assert -math.pi / 2 < heading(winter, 9.5) < 0                                 # SE
     assert math.pi / 2 < heading(summer, 22.5) < math.pi                           # NW
 
@@ -211,7 +214,8 @@ def test_a_robots_thermal_sense_feels_the_winter_garden():
 
 
 def test_snow_lies_in_a_cold_oslo_winter_and_is_gone_by_summer():
-    cm = lambda *d: seasons.snow_cm(OSLO, dt.date(*d))
+    def cm(*d):
+        return seasons.snow_cm(OSLO, dt.date(*d))
     assert cm(2026, 11, 1) == 0.0 and cm(2027, 5, 1) == 0.0 and cm(2027, 8, 1) == 0.0
     assert cm(2026, 12, 20) > 5.0 and cm(2027, 1, 20) > 15.0 and cm(2027, 3, 1) > cm(2027, 1, 20)
     deepest = max(seasons.snow_cm(OSLO, dt.date(2026, 8, 1) + dt.timedelta(days=n)) for n in range(365))
@@ -408,7 +412,8 @@ def test_godot_has_the_same_sun_clock_cold_snow_weather_and_flag():
     line = next(x for x in done.stdout.splitlines() if x.startswith("CHECKS "))
     out = json.loads(line[len("CHECKS "):])
     assert out["locale"]["latitude"] == OSLO.latitude and out["locale"]["min_c"] == list(OSLO.min_c)
-    close = lambda a, b: a == pytest.approx(b, rel=1e-9, abs=1e-9)
+    def close(a, b):
+        return a == pytest.approx(b, rel=1e-9, abs=1e-9)
     for (day, hours), got in zip(points, out["points"]):
         e, heading = seasons.sun_angles(OSLO, day, hours)
         where = (day, hours)

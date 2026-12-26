@@ -26,7 +26,6 @@ from types import SimpleNamespace
 import pytest
 
 from brain.embodiment.addressee import Addressee, Weights, session_participants
-from world import household_control
 from world.api import Action, Heard, Observation, Seen
 from world.household_control import check_step, household_status, run_step, set_household
 from world.world import World
@@ -468,7 +467,6 @@ def godot_evening(_evening, request):
 
 def _godot_in_kitchen(client):
     """The day as usual, and Ada in the kitchen beside Nora (who is cooking)."""
-    import math
 
     client.scenario("day")
     set_household(client, "normal")

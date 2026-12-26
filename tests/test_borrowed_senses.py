@@ -27,7 +27,6 @@ import dataclasses
 import ssl
 import threading
 import time
-from types import SimpleNamespace
 
 import pytest
 import torch

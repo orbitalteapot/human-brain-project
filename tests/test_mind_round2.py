@@ -35,7 +35,6 @@ from brain.config import Config
 from brain.eval.selfhood import (
     HOLDS,
     InstrumentAudit,
-    TurnAudit,
     instrument_use,
     load_records,
     wanting_to_improve,

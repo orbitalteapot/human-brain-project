@@ -279,7 +279,6 @@ def test_memory_is_searchable_in_its_own_words(session):
 # ----------------------------------------------------------------- interface
 def test_app_serves_both_modes(session):
     pytest.importorskip("fastapi")
-    from fastapi.testclient import TestClient
 
     from brain.interface import Broadcast, create_app
 
@@ -294,7 +293,6 @@ def test_app_serves_both_modes(session):
 
 def test_websocket_carries_a_conversation(session):
     pytest.importorskip("fastapi")
-    from fastapi.testclient import TestClient
 
     from brain.interface import create_app
 

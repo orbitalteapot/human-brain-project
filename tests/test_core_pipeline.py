@@ -197,7 +197,7 @@ def test_only_the_named_enrolled_shards_are_admitted(tmp_path):
     thread.start()
     # An enrolled device that is not a shard of this run, and a revoked one: refused.
     for device in (other, gone):
-        with pytest.raises(Exception):
+        with pytest.raises(LinkRefused):
             knock(registry.join_code(device, "127.0.0.1:1"), "127.0.0.1", "127.0.0.1", port=door.port,
                   timeout=5)
     assigned = knock(registry.join_code(named, "127.0.0.1:1"), "127.0.0.1", "127.0.0.1", port=door.port,

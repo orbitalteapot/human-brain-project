@@ -18,7 +18,7 @@ import pytest
 
 from synthetic_library import LINES, write_library
 from test_realistic_world import GODOT, GodotWorld, needs_godot
-from world.api import TICK_SECONDS, Action
+from world.api import Action
 from world.realistic_client import RealisticWorld, WorldError
 
 uvicorn = pytest.importorskip("uvicorn")

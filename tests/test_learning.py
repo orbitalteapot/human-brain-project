@@ -360,7 +360,8 @@ def test_invariance_objective_learns_to_ignore_nuisance():
 
     head = nn.Sequential(nn.Linear(dim, 96), nn.GELU(), nn.Linear(96, 32))
     optimizer = torch.optim.Adam(head.parameters(), lr=3e-3)
-    embed = lambda x: F.normalize(head(x), dim=-1)
+    def embed(x):
+        return F.normalize(head(x), dim=-1)
 
     def separability():
         with torch.no_grad():

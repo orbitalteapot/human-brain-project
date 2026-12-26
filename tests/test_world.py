@@ -495,7 +495,8 @@ def test_the_eyes_render_the_same_world_lit_as_it_is():
     world = quiet(eyes=True, view_size=n)
     world.join("Ada")
     world.place_agent("Ada", 6.0, 6.8, math.pi / 2)
-    view = lambda: np.frombuffer(world.observe("Ada").view, dtype=np.uint8).reshape(n, n, 3)
+    def view():
+        return np.frombuffer(world.observe("Ada").view, dtype=np.uint8).reshape(n, n, 3)
     day = view()
     world.set_time(2.0)
     night = view()
@@ -507,8 +508,9 @@ def test_the_eyes_render_the_same_world_lit_as_it_is():
     world.mark("Ada")
     marked = view()
     assert np.abs(day.astype(int) - covered.astype(int)).sum() > 0     # its image is in the glass
-    redness = lambda img: ((img[..., 0].astype(int) > img[..., 1].astype(int) + 50)
-                           & (img[..., 0].astype(int) > img[..., 2].astype(int) + 50)).sum()
+    def redness(img):
+        return ((img[..., 0].astype(int) > img[..., 1].astype(int) + 50)
+                               & (img[..., 0].astype(int) > img[..., 2].astype(int) + 50)).sum()
     assert redness(marked) > redness(day)                      # the mark shows in the mirror
 
 

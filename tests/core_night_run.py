@@ -376,7 +376,6 @@ def spark(ports, folder: Path, shard_pid: int) -> None:
     from brain.brain import Brain
     from brain.checkpoint import load_compatible
     from brain.config import read_config_sidecar
-    from brain.distributed.devices import Registry
     from brain.embodiment.night import EMBODIED_PHASES
     from brain.growth import ops
     from brain.regionparallel import lifecore

@@ -238,7 +238,7 @@ def test_tampering_with_a_file_is_found(session, tmp_path):
         for body in ((line.get("s") or {}).get("bodies") or {}).values():
             if body and body.get("name") == "Anna" and "x" in body:
                 body["x"] += 100
-    path.write_bytes(__import__("gzip").compress(("\n".join(json.dumps(l) for l in lines) + "\n").encode()))
+    path.write_bytes(__import__("gzip").compress(("\n".join(json.dumps(row) for row in lines) + "\n").encode()))
     checked = rp.verify(root, session["sid"])
     assert not checked.ok and "do not match the chain" in checked.files[0].problem
     assert rp.main([session["sid"], "--root", str(root), "--verify"]) == 1
