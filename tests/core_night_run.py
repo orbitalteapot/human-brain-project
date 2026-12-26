@@ -17,15 +17,21 @@ what both did to ``FOLDER/report.json``:
 * the saved checkpoints (whole, by name) compared, and the living brain's next moment
   after taking each;
 * an undo point held across the shard and restored (a round that forgot);
+* the same night lived again on the shard, from the same checkpoint, once for each of the
+  faults the test makes on purpose (``FAULTS``), and measured as the honest one was;
 * then the shard is killed in the middle of a second night: the night is abandoned, the
   checkpoint is not touched, and the next night trains on this Spark alone (the brain fits)
   or waits (the owner's limit says it does not).
+
+Both processes run in float64 (``exact``), and the brain trains with plain AdamW whatever
+optimizer is installed, so what is compared is the night, not the CPU's last bits.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import datetime as dt
+import gc
 import hashlib
 import json
 import os
@@ -39,7 +45,132 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 import torch  # noqa: E402
 
-torch.set_num_threads(1)
+#: One intra-op thread, as every test process has (``tests/conftest.py``);
+#: ``HBP_CORE_TEST_THREADS`` sets another, to see that the comparison does not depend on it.
+torch.set_num_threads(int(os.environ.get("HBP_CORE_TEST_THREADS") or 1))
+
+
+def exact() -> None:
+    """This process in float64, every part of the brain (``HBP_CORE_TEST_PRECISION``:
+    ``islands`` keeps what the brain computes in float32 whatever its weights, ``float32`` is
+    the brain's own fp32: both only to measure what they leave).
+
+    What the test compares is sums of float terms against the same terms summed in another
+    order (two micro-batches on two machines, one batch on one), carried through a whole
+    night of training, and Adam turns the last bits of a gradient near its epsilon (a layer
+    the night grew starts at zero) into a share of a whole step. Which last bits a sum gets
+    is the CPU's: the CPU wheel of torch picks its BLAS (MKL) and vectorized kernels by what
+    the CPU has. So in float32 the same night ended 4.8e-7 apart here, 3.8e-6 with
+    bitsandbytes installed, and 1.34e-5 apart on one of GitHub's runners, which installs it.
+
+    Float64 makes every sum about 2**29 times finer, but only where it reaches: the brain
+    keeps its RMS norms, its losses and some running statistics in float32 on purpose, for
+    bf16 weights (``.float()``, ``brain/nn.py``; the self-system's running statistics, pinned
+    to float32, ``brain/selfhood``), and a value at the edge of a float32 step lands on one
+    side of it on one machine and on the other side on the other; with those islands a float64
+    night still ended 1.9e-11 apart with AVX-512 and 3e-8 apart with none. So here they
+    are float64 too: ``.float()`` narrows to float32 and never below it, which in a float64
+    brain means it keeps float64, and the pinned running statistics follow the weights. The
+    nights then end about 1e-14 apart, whatever the CPU's SIMD, its BLAS or its threads
+    (``tests/test_core_night.py`` has the measurements).
+
+    The brain's "fp32" weights are float64 (``Config.torch_dtype``), and so is every tensor
+    made without a dtype (``torch.set_default_dtype``): the media, the slow copy, the moments.
+    Nothing a computation does changes, only its precision: the faults the test makes on
+    purpose are caught as they would be in float32, by far wider margins."""
+    precision = os.environ.get("HBP_CORE_TEST_PRECISION") or "float64"
+    if precision == "float32":
+        return
+    from brain import config
+
+    torch.set_default_dtype(torch.float64)
+    config.PARAM_DTYPES["fp32"] = torch.float64
+    if precision == "islands":
+        return
+    from torch import nn
+
+    from brain.selfhood import introspection, system
+
+    narrow = torch.Tensor.float
+
+    def at_least_float32(self, memory_format=torch.preserve_format):
+        return self if self.dtype == torch.float64 else narrow(self, memory_format=memory_format)
+
+    torch.Tensor.float = at_least_float32
+    for pinned in (introspection.RunningStandardiser, system.SelfSystem):
+        pinned._apply = nn.Module._apply             # their statistics follow the weights' dtype
+
+
+#: The faults the test makes on purpose, each in the shard's process and only while the
+#: Spark's ``FOLDER/fault`` names it (``faults``): nothing shipped is changed.
+#: ``HBP_CORE_TEST_FAULTS``: only these (comma-separated); a name not here, such as ``none``,
+#: lives the honest night again, which measures the honest night's floor.
+FAULTS = {
+    "no_gradient": "the shard's stage gets no gradient for one step (its first)",
+    "dropped_micro_batch": "one micro-batch is dropped (the last, in the first backward through the shard)",
+    "slow_copy_still": "the shard's slow copy is not updated",
+    "units_not_copied": "a growth's new units on the shard are not copies of their parents (only their noise)",
+    "moments_left_behind": "the re-cut moves a layer from the shard without its optimizer moments",
+}
+
+
+def faults(folder: Path) -> None:
+    """Break the shard's stage (``brain.regionparallel.pipeline.Stage``) in this process, in the
+    way ``FOLDER/fault`` names, while it does; each fault that happens once happens once a stage."""
+    from brain.regionparallel import pipeline
+
+    stage = pipeline.Stage
+    step, backward, grow, give = stage.step, stage.backward, stage.grow, stage.give
+
+    def now(name: str) -> bool:
+        try:
+            return (folder / "fault").read_text().strip() == name
+        except OSError:
+            return False
+
+    def first(self, name: str) -> bool:
+        done = self.__dict__.setdefault("faulted", set())
+        if not now(name) or name in done:
+            return False
+        done.add(name)
+        return True
+
+    def faulty_step(self, coefficient, momentum, rates):
+        if first(self, "no_gradient"):
+            for param in self.params():
+                param.grad = None                    # what came back never reached the optimizer
+        held = ([t.detach().clone() for t in self.target.parameters()] if now("slow_copy_still") else None)
+        step(self, coefficient, momentum, rates)
+        if held is not None:
+            with torch.no_grad():
+                for target, kept in zip(self.target.parameters(), held):
+                    target.copy_(kept)
+
+    def faulty_backward(self, link, header):
+        if first(self, "dropped_micro_batch"):
+            kept = self.calls[header[1]]
+            x, out = kept[-1]
+            kept[-1] = (x, out.detach())             # its gradient reaches neither layers nor input
+        backward(self, link, header)
+
+    def faulty_grow(self, ident, kind, units=0, seed=0, noise=1e-2):
+        count = grow(self, ident, kind, units, seed, noise)
+        if kind == pipeline.WIDEN and now("units_not_copied"):
+            widening = self.growths[ident]["widening"]
+            with torch.no_grad():
+                for ffn, rows in zip(widening.ffns, widening.rows_of):
+                    ffn.extra.gate_proj.weight.sub_(ffn.gate_proj.weight.index_select(0, rows))
+                    ffn.extra.up_proj.weight.sub_(ffn.up_proj.weight.index_select(0, rows))
+        return count
+
+    def faulty_give(self, count, side):
+        blob = give(self, count, side)
+        if now("moments_left_behind"):
+            blob["moments"] = {}
+        return blob
+
+    stage.step, stage.backward, stage.grow, stage.give = faulty_step, faulty_backward, faulty_grow, faulty_give
+
 
 ROWS, WINDOWS = 4, 3
 TOLD = ("What is a zebra?\nA zebra is a wild horse of Africa with black and white stripes.\n\n"
@@ -59,7 +190,12 @@ def tiny():
         text_tokens=32, param_dtype="fp32", sequence_length=WINDOWS,
         negative_queue_size=64, warmup_steps=2, lifetime_experience_hours=1.0,
         dropout=0.0, visual_mask_ratio=0.0, audio_mask_ratio=0.0, grad_clip=0.5,
-        learning_rate=1e-3, episodic_capacity=200)
+        learning_rate=1e-3, episodic_capacity=200,
+        # Plain AdamW on both sides whatever is installed: an 8-bit optimizer (bitsandbytes,
+        # which GitHub's runners install from requirements.txt) keeps its moments quantized in
+        # blocks, and a moment at the edge of a level lands on one level on one side and the
+        # next on the other; nor does it take float64 weights.
+        use_8bit_optimizer=False)
 
 
 def media(cfg, seed: int):
@@ -159,17 +295,62 @@ def numbers(report) -> dict:
 
 
 def relative(a: dict, b: dict) -> tuple:
+    """The largest difference between ``a`` and ``b`` by name, relative to the largest value
+    in ``a`` (in float64); where; and the names on one side only."""
     common = set(a) & set(b)
-    scale = max((float(a[k].float().abs().max()) for k in common if a[k].numel()), default=0.0) + 1e-12
+    scale = max((float(a[k].double().abs().max()) for k in common if a[k].numel()), default=0.0) + 1e-12
     worst, where = 0.0, ""
     for key in common:
         if a[key].shape != b[key].shape:
             return float("inf"), f"{key}: {tuple(a[key].shape)} vs {tuple(b[key].shape)}"
         if a[key].numel() and a[key].is_floating_point():
-            error = float((a[key].float() - b[key].float()).abs().max()) / scale
+            error = float((a[key].double() - b[key].double()).abs().max()) / scale
             if error > worst:
                 worst, where = error, key
     return worst, where, sorted(set(a) ^ set(b))[:5]
+
+
+def moments(saved: dict) -> dict:
+    """A checkpoint's optimizer moments by parameter name (its ``optimizer_names``):
+    ``NAME:exp_avg``, ``NAME:exp_avg_sq``, ``NAME:step``."""
+    flat = [name for group in saved.get("optimizer_names") or [] for name in group]
+    out = {}
+    for index, state in ((saved.get("optimizer") or {}).get("state") or {}).items():
+        for kind, value in state.items():
+            if torch.is_tensor(value) or isinstance(value, (int, float)):
+                out[f"{flat[int(index)]}:{kind}"] = torch.as_tensor(value, dtype=torch.float64)
+    return out
+
+
+def moments_apart(a: dict, b: dict) -> tuple:
+    """``relative`` for each kind of moment at its own scale (the second moment is a
+    gradient's square), a moment on one side only counted as against zero there."""
+    worst, where = 0.0, ""
+    for kind in sorted({key.rsplit(":", 1)[1] for key in a}):
+        mine = {k: v for k, v in a.items() if k.endswith(f":{kind}")}
+        theirs = {k: v for k, v in b.items() if k.endswith(f":{kind}")}
+        for key in set(mine) - set(theirs):
+            theirs[key] = torch.zeros_like(mine[key])
+        error, at, _ = relative(mine, {k: theirs[k] for k in mine})
+        if error > worst:
+            worst, where = error, at
+    return worst, where, sorted(set(a) ^ set(b))[:5]
+
+
+def losses_apart(a: dict, b: dict) -> tuple:
+    """The largest relative difference between two nights' measured numbers (``numbers``),
+    and where; a phase kept on one side and not the other counts as 1."""
+    worst, where = 0.0, ""
+    for phase, mine in a.items():
+        theirs = (b.get(phase) or {}).get("values", {})
+        for name, value in mine["values"].items():
+            if name in ("seconds", "room_to_grow_gb", "layers_left"):
+                continue                    # the time taken; the room is the machines'
+            other = theirs.get(name)
+            error = 1.0 if other is None else abs(other - value) / max(abs(value), 1e-6)
+            if error > worst:
+                worst, where = error, f"{phase}.{name}"
+    return worst, where
 
 
 def digest(path: Path) -> str:
@@ -199,6 +380,7 @@ def spark(ports, folder: Path, shard_pid: int) -> None:
     from brain.embodiment.night import EMBODIED_PHASES
     from brain.growth import ops
     from brain.regionparallel import lifecore
+    from brain.regionparallel.pipeline import WORKSPACE
 
     report = {}
     os.environ["HBP_CORE_SPOOL"] = str(folder / "spool")
@@ -294,6 +476,10 @@ def spark(ports, folder: Path, shard_pid: int) -> None:
     saved_split = torch.load(split_ckpt, map_location="cpu", weights_only=False)
     report["weights"] = relative(saved_ref["model"], saved_split["model"])
     report["target"] = relative(saved_ref["target"], saved_split["target"])
+    report["moments"] = moments_apart(moments(saved_ref), moments(saved_split))
+    report["losses"] = losses_apart(report["nights"]["reference"], report["nights"]["split"])
+    report["steps_saved"] = [saved_ref["steps"], saved_split["steps"]]
+    report["dtype"] = str(saved_split["model"][f"{WORKSPACE}.0.ffn.gate_proj.weight"].dtype)
     report["layers_saved"] = [saved_ref["config"]["transformer_layers"], saved_split["config"]["transformer_layers"]]
     report["hidden_saved"] = [saved_ref["config"]["workspace_ffn_hidden"], saved_split["config"]["workspace_ffn_hidden"]]
     report["lr"] = cfg.learning_rate
@@ -319,6 +505,48 @@ def spark(ports, folder: Path, shard_pid: int) -> None:
     torch.manual_seed(11)
     report["tick_saved"] = relative(tick(saved, cfg_now), lived)
     report["tick_keys"] = sorted(one)
+
+    # ------------------------------------------------------------ the same night, broken on purpose
+    # Lived again on the same shard from the same checkpoint, once for each fault (the shard's
+    # stage broken in its process while FOLDER/fault names it), and measured as above.
+    def living(checkpoint: Path):
+        brain = Brain(read_config_sidecar(start))
+        load_compatible(brain, born.model.state_dict())
+        core.living_takes(brain, checkpoint, read_config_sidecar(checkpoint))
+        torch.manual_seed(11)
+        return tick(brain, cfg_now)
+
+    ref_moments, ref_numbers = moments(saved_ref), report["nights"]["reference"]
+    report["faults"] = {}
+    held = split
+    del split, reference, living_ref, living_split, saved, saved_split     # room for the nights below
+    chosen = os.environ.get("HBP_CORE_TEST_FAULTS")
+    for fault in (chosen.split(",") if chosen is not None else list(FAULTS)):
+        if not fault:
+            continue
+        pipe.uninstall(held)                           # the shard lets its stage go
+        (folder / "fault").write_text(fault)
+        core.cfg = read_config_sidecar(start)          # the honest night grew the one it had
+        held = core.trainer(lambda model: trainer_of(core.cfg, model))
+        held.load(start)
+        held.core_pipeline.shares = [1.0, 1.0]
+        broken = folder / f"{fault}.pt"
+        broken.write_bytes(start.read_bytes())
+        ask_growth(broken, core.cfg)
+        if marker.exists():
+            marker.unlink()
+        lived_night = night(held, broken)
+        assert held.save(broken)["saved"]
+        (folder / "fault").unlink()                    # the save gathered the stage: the shard is done
+        saved_broken = torch.load(broken, map_location="cpu", weights_only=False)
+        report["faults"][fault] = {
+            "losses": losses_apart(ref_numbers, numbers(lived_night)),
+            "weights": relative(saved_ref["model"], saved_broken["model"]),
+            "target": relative(saved_ref["target"], saved_broken["target"]),
+            "moments": moments_apart(ref_moments, moments(saved_broken)),
+            "tick": relative(one, living(broken))}
+        del saved_broken, lived_night
+        gc.collect()
     core.close()
 
     # ------------------------------------------------------------ a shard lost mid-night
@@ -350,7 +578,7 @@ def spark(ports, folder: Path, shard_pid: int) -> None:
     report["checkpoint_untouched"] = digest(split_ckpt) == before_loss
 
     # The next night: the shard does not come; the brain fits this Spark alone.
-    quick = dataclasses.replace(settings, wait=3.0)
+    quick = dataclasses.replace(settings, wait=1.0)            # nothing will knock: it was killed
     alone = lifecore.open_night(quick, read_config_sidecar(split_ckpt), torch.device("cpu"), life_copy=True,
                                 batch=4, log=log)
     report["after_loss"] = {"decision": alone.decision, "why": alone.why, "missing": alone.missing}
@@ -368,6 +596,7 @@ def spark(ports, folder: Path, shard_pid: int) -> None:
 def shard(ports, folder: Path) -> None:
     from brain.regionparallel.pipeline import run_shard
 
+    faults(folder)
     code = (folder / "devices.code").read_text().strip()
     run_shard(code, "127.0.0.1", "127.0.0.1", [], allow_loopback=True, port=ports[0], forever=True,
               status=folder / "shard.json", spool=folder / "shard-spool", log=lambda _: None)
@@ -376,6 +605,7 @@ def shard(ports, folder: Path) -> None:
 if __name__ == "__main__":
     role, ports, folder = sys.argv[1], (int(sys.argv[2]), int(sys.argv[3])), Path(sys.argv[4])
     os.environ.setdefault("GLOO_SOCKET_IFNAME", "lo")
+    exact()
     if role == "spark":
         spark(ports, folder, int(sys.argv[5]))
     else:

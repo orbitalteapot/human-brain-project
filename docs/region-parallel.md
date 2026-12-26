@@ -735,21 +735,33 @@ boundary would take more than a tenth of a step (`lifecore.link_verdict`): it do
 
 **Held equal to one machine** (`tests/test_core_pipeline.py`): two gloo processes on this
 CPU, the shard admitted over TLS-PSK on loopback (loopback is allowed only in tests), a
-media step of a tiny brain with workspace layers 1–2 on the shard: the loss equal, every
-gradient on both sides within 2×10⁻⁷ of the largest gradient, the weights after the step
-(slow copy and Adam included) within 1% of one learning-rate step; the same after growing
-one layer deeper and 64 units wider and cutting the four layers again (0–1 here, 2–3
-there); the whole checkpoint loaded on one process with identical weights and moments,
-and training on.
+media step of a tiny brain with workspace layers 1–2 on the shard, both processes in float64
+with plain AdamW (in float32 the comparison was the CPU's: with AVX2 kernels the weights
+after the growth step came out 1.8% of a step apart, past the 1% it allowed): the loss
+equal, every gradient on both sides within 10⁻¹² of the largest gradient, the weights after
+the step (slow copy and Adam included) within 10⁻⁷ of one learning-rate step and the slow
+copy within 10⁻¹⁰; the same after growing one layer deeper and 64 units wider and cutting
+the four layers again (0–1 here, 2–3 there); the whole checkpoint loaded on one process
+with identical weights and moments, and training on. A fault made on purpose on the shard
+for one step (its gradients dropped before its step, a micro-batch dropped, its slow copy
+left where it was) is caught by 10⁷ times its margin or more.
 
 **A whole night held equal to one machine** (`tests/test_core_night.py`): a shard service
 and the Spark, two gloo processes; the same night lived twice from one checkpoint — relive,
 consolidate, connect, and tune with the owner's growth plan (one layer deeper on the last
 stage, 64 units wider on both) trained as moments and settled, then the stages cut again
-so a layer moves from the shard to the Spark. Every phase measures the same losses; the
-saved checkpoint's weights are within 7×10⁻⁷ of the largest weight and the slow copy's
-within 10⁻⁸ (micro-batches change the order of sums, nothing else differs); the living
-brain takes it, grows its shape and lives the same next moment (5×10⁻⁶); an undo point
+so a layer moves from the shard to the Spark. Both nights train in float64 throughout, with
+plain AdamW: micro-batches change the order of sums and nothing else differs, but in float32
+which last bits a sum gets is the CPU's, and a night of Adam carries them on (the nights
+ended 4.8×10⁻⁷ of the largest weight apart here, 1.3×10⁻⁵ on one of GitHub's runners, which
+also trains with bitsandbytes' 8-bit moments). Every phase measures the same losses; the
+saved checkpoint's weights, slow copy and optimizer moments are within 10⁻¹⁰ of the largest
+(1.4×10⁻¹⁴ at worst, measured under every CPU capability torch and MKL can be held to and
+1 to 4 threads); the living brain takes it, grows its shape and lives the same next moment
+(10⁻⁹); the same night lived again with one fault made on purpose on the shard (no
+gradient for one step, a micro-batch dropped, its slow copy left still, a widening's new
+units not copies of their parents, a layer re-cut without its moments) is caught every
+time, the weakest of them about 15,000 times past its margin; an undo point
 holds on the shard (a step taken and undone leaves every layer exactly as it was), and a
 practice night — answering through the pipeline, then learning — that forgot is undone on
 both machines exactly; a shard

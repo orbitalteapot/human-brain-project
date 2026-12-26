@@ -11,7 +11,36 @@ later layers on the shard gives
 * the same again after a growth step (one layer deeper, 64 units wider), which gathers the
   stack, grows it as one machine would and cuts it again with new bounds;
 * a checkpoint saved whole, which loads on one process with every weight and moment and
-  trains on.
+  trains on;
+* and a fault made on purpose on the shard, one step at a time from the same weights, is
+  caught by a wide margin: its gradients dropped before its step, a micro-batch dropped, its
+  slow copy not updated (``core_pipeline_run.STEP_FAULTS``).
+
+Both processes run in float64 throughout with plain AdamW, as the night's test does
+(``core_night_run.exact`` says why). In float32 the step's comparison was the CPU's: with
+AVX2 kernels here (``ATEN_CPU_CAPABILITY=avx2``, ``MKL_ENABLE_INSTRUCTIONS=AVX2``) the
+weights after the growth step were 1.8e-2 of a step apart, past the margin of 1e-2 it had,
+while a slow copy that did not move came out only 0.4% past it. Measured on this machine
+under every CPU capability torch's and MKL's kernels can be held to, with 1, 2 and 4
+threads and with bitsandbytes installed (twice 30 runs, three of each, all passed; the
+worst is the floor), and the faults the same in all of them:
+
+=================  =========================  ==============  ==============
+check              margin                     floor, float64  floor, float32
+=================  =========================  ==============  ==============
+loss               1e-12 relative             1.5e-16         2.1e-7
+gradients          1e-12 of the largest       1.4e-15         1.5e-6
+weights            1e-7 of a step             4.6e-11         1.8e-2
+slow copy          1e-10 of a step            1.9e-13         5.0e-5
+=================  =========================  ==============  ==============
+
+====================  =========  =========  =========
+fault, in one step    gradients  weights    slow copy
+====================  =========  =========  =========
+no_gradient           floor      1.0 step   4.0e-3
+dropped_micro_batch   0.19       1.4 steps  5.7e-3
+slow_copy_still       floor      1.0e-2     1.0e-2
+====================  =========  =========  =========
 
 And the link: only an address on the core link the owner declared, never a wildcard or a
 public address; only the named, enrolled devices are admitted; the token's proof is the
@@ -67,30 +96,41 @@ def report(tmp_path_factory):
     return json.loads(out.read_text())
 
 
-LOSS, GRADS = 1e-6, 1e-5
+#: The margins: the loss (relative), every gradient (relative to the largest), the weights
+#: with the slow copy and the slow copy alone (as a share of the learning rate: of a step).
+LOSS, GRADS, WEIGHTS, SLOW_COPY = 1e-12, 1e-12, 1e-7, 1e-10
+#: Each fault made on purpose, the check that must catch it and that check's margin; it is
+#: caught by a wide margin: ``WIDE`` times past it or more.
+WIDE = 100.0
+CAUGHT_BY = {"no_gradient": ("weights", WEIGHTS), "dropped_micro_batch": ("grads", GRADS),
+             "slow_copy_still": ("target", SLOW_COPY)}
 
 
 def test_a_split_step_is_the_one_process_step(report):
     before = report["before"]
+    assert report["dtype"] == "torch.float64"
     assert report["bounds"] == [0, 1, 3] and report["local_layers"] == 1
     assert abs(before["loss"] - before["reference"]) <= LOSS * abs(before["reference"])
     assert before["missing"] == [] and before["count"] > 300
     assert before["shard_grads"] == 18                       # two layers' nine tensors, on the shard
     assert before["grads"] < GRADS, before                   # relative to the largest gradient
-    assert before["weights"] < 1e-2 * before["lr"], before   # <1% of a step: slow copy included
+    assert before["weights"] < WEIGHTS * before["lr"], before        # slow copy included
+    assert before["target"] < SLOW_COPY * before["lr"], before
     assert before["sent"] > 0
 
 
 def test_after_growth_and_a_new_partition_it_is_still_the_one_process_step(report):
     assert report["gathered_layers"] == 3
-    assert report["gathered_weights"] < 1e-6                  # gathered back whole, as it was
+    # Gathered back whole, as it was: what the first step left.
+    assert report["gathered_weights"] < WEIGHTS * report["before"]["lr"]
     assert report["bounds_after"] == [0, 2, 4]               # cut again over four layers
     assert any("4 layers" in g for g in report["grown"]) and any("units" in g for g in report["grown"])
     after = report["after"]
     assert abs(after["loss"] - after["reference"]) <= LOSS * abs(after["reference"])
     assert after["missing"] == []
     assert after["grads"] < GRADS, after
-    assert after["weights"] < 1e-2 * after["lr"], after
+    assert after["weights"] < WEIGHTS * after["lr"], after
+    assert after["target"] < SLOW_COPY * after["lr"], after
 
 
 def test_saved_whole_it_moves_back_to_one_machine(report):
@@ -99,6 +139,14 @@ def test_saved_whole_it_moves_back_to_one_machine(report):
     worst, missing = report["loaded_moments"]
     assert worst == 0.0 and missing == []
     assert report["loaded_step"] == report["loaded_step"]   # finite: it trains on
+
+
+@pytest.mark.parametrize("fault", sorted(CAUGHT_BY))
+def test_a_fault_made_on_purpose_is_caught_by_a_wide_margin(report, fault):
+    measured = report["faults"][fault]
+    check, margin = CAUGHT_BY[fault]
+    scale = measured["lr"] if check in ("weights", "target") else 1.0
+    assert measured[check] > WIDE * margin * scale, (fault, check, measured)
 
 
 # ------------------------------------------------------------------ the link
