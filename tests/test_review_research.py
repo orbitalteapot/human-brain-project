@@ -176,3 +176,16 @@ def test_the_regression_alarm_rolls_back_on_a_metric_that_is_not_a_number():
     assert "wer" not in first.best
     first.check(Benchmark(2, 2.0, {"wer": 0.2}))
     assert first.check(Benchmark(3, 3.0, {"wer": 0.5}))["should_rollback"]
+
+
+def test_the_pseudonymiser_replaces_a_name_as_written_whatever_its_letters():
+    """Names are matched in any letter case. A name whose letters fold to others
+    ("Weiß" folds to "weiss") was matched only in its folded form, so written as the
+    registry has it, it stayed; and a letter that matches another only when case is
+    ignored ("KİM" for "Kim") was found but not looked up, and the export failed with a
+    KeyError."""
+    names = ex.Pseudonymiser({"Anna Weiß": {"pseudonym": "R01"}, "Kim": {"pseudonym": "R02"}})
+    assert names.text("Anna Weiß came") == "R01 came"
+    assert names.text("ANNA WEISS came") == "R01 came"
+    assert names.text("anna weiß came") == "R01 came"
+    assert names.text("hi KİM, hi Kım, hi kim") == "hi R02, hi R02, hi R02"
