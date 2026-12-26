@@ -170,3 +170,83 @@ def test_a_visitors_words_waiting_to_be_said_are_bounded():
             pass
         waiting = app.state.hub.visitors[joined["name"]]["say"]
         assert 0 < len(waiting) <= 16
+
+
+# ------------------------------------------------------------------ the robot's safety layer
+class _Body:
+    """A robot driver that only remembers what it was told to start."""
+
+    def __init__(self):
+        self.started = []
+
+    def limit(self, *_):
+        pass
+
+    def heartbeat(self, *_):
+        pass
+
+    def estop(self) -> bool:
+        return False
+
+    def start(self, skill) -> None:
+        self.started.append(skill)
+
+    def stop(self, *_):
+        pass
+
+    def cancel(self, *_):
+        pass
+
+
+def _numbers(skill):
+    pose = skill.pose
+    return [*skill.velocity, skill.angle, skill.force, skill.speed, skill.ttl, *(skill.head or ()),
+            *((pose.x, pose.y, pose.heading) if pose is not None else ())]
+
+
+@pytest.mark.parametrize("asked", [
+    dict(name="walk", velocity=(float("nan"), 0.0, 0.0)),
+    dict(name="walk", velocity=(0.0, 0.0, float("nan"))),
+    dict(name="look_at", head=(float("nan"), 0.3)),
+    dict(name="walk_to", speed=float("nan")),
+    dict(name="grasp", force=float("nan")),
+    dict(name="turn", angle=float("inf")),
+])
+def test_the_safety_layer_never_passes_a_command_that_is_not_a_number(asked):
+    """Every limit is a ``min``/``max`` clamp, which keeps NaN: a walk's NaN velocity, a NaN
+    grip force or speed went to the robot's driver past the speed and grip limits, and a NaN
+    in the brain's ``look`` reached the head through the bridge (the bridge's dead band catches
+    a NaN walk, nothing caught a NaN head). What a real controller does with NaN is not the
+    owner's limit."""
+    import math
+
+    from world.robot import SafetyConfig, SafetyLayer, Skill
+
+    body = _Body()
+    safety = SafetyLayer(body, SafetyConfig.load(), log=lambda *_: None)
+    told = safety.submit(Skill(**asked))
+    assert all(math.isfinite(v) for skill in body.started for v in _numbers(skill))
+    assert told and "not a number" in told
+
+
+def test_a_nan_in_the_brains_look_does_not_reach_the_robots_head():
+    import math
+
+    from world.api import Action
+    from world.robot import Perception, RobotWorld, SafetyConfig, SafetyLayer, StandInDetector
+    from world.robot.sim_driver import SimDriver
+
+    quiet = lambda *_args, **_kwargs: None                     # noqa: E731
+    driver = SimDriver(world=World(seed=1, people=False, start="10:00", sensors="ideal"),
+                       at=(8.5, 6.9, math.pi / 2), body="optimus_like")
+    config = SafetyConfig.load()
+    config.heartbeat = 5.0
+    bridge = RobotWorld(driver, SafetyLayer(driver, config, log=quiet), Perception(StandInDetector()), log=quiet)
+    bridge.join("kit")
+    started, start = [], driver.start
+    driver.start = lambda skill: (started.append(skill), start(skill))[1]
+    try:
+        bridge.act("kit", Action(look=(float("nan"), 0.5)))
+    finally:
+        bridge.leave("kit")
+    assert all(math.isfinite(v) for skill in started for v in _numbers(skill))

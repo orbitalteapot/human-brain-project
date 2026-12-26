@@ -31,7 +31,9 @@ says or writes changes what this layer allows: it reads only the owner's configu
   over every other rule, and with ``latch`` it holds until a person resets it (the
   robot's resume button, ``Sensing.reset``, or ``reset``) after it is released;
 * **the body's own state** — motors too hot, the battery nearly empty, a fault: it stops
-  and holds still (or rests) until that has passed.
+  and holds still (or rests) until that has passed;
+* **numbers** — a command carrying a number that is not one (NaN, infinite) is refused
+  whole: every limit above is a clamp, and a clamp lets NaN through.
 
 **The being is told.** Every refusal and every stop becomes an event in its next
 observation, in words ("your body would not take hold of Marit: it does not take hold
@@ -660,8 +662,10 @@ class SafetyLayer:
 
     def _refusal(self, skill: Skill) -> Optional[Tuple[str, str, Dict[str, Any]]]:
         """Why ``skill`` must not go on now, as ``(rule, text, values)``, or None when it may. A stop
-        always may. Then, in order: the emergency stop (words may pass; a walk at zero velocity is
-        dropped without a word, ``text`` empty), a lost heartbeat, a hold from the body's own state,
+        always may. Then, in order: a command with a number in it that is not one (NaN or
+        infinite: every limit here is a clamp, and a clamp keeps NaN), the emergency stop (words
+        may pass; a walk at zero velocity is dropped without a word, ``text`` empty), a lost
+        heartbeat, a hold from the body's own state,
         the owner's refusal list, an arm skill with someone within ``arm_distance``, reaching into a
         keep-out zone, walking to a place in one (or outside the home), and moving while carrying
         more than ``max_payload``."""
@@ -669,6 +673,9 @@ class SafetyLayer:
         moving = skill.name != "walk" or any(abs(v) > 1e-9 for v in skill.velocity)
         if skill.name == "stop":
             return None
+        if not _finite(skill):
+            return ("command", f"your body would not {describe_skill(skill)}: what was asked of it is not "
+                               f"a number", {})
         speech = skill.name in ("say", "play_audio")
         if self._estop:
             if speech and cfg.estop_allows_speech:
@@ -875,6 +882,18 @@ class SafetyLayer:
                     "allowed_speed": self._allowed_speed, "nearest_person": self.nearest_person(),
                     "running": {c: s.name for c, s in self._running.items()}, "stops": self.stops,
                     "config": self.config.source}
+
+
+def _finite(skill: Skill) -> bool:
+    """Whether every number a skill carries to the body is a finite number: its velocity, angle,
+    grip force, speed, how long it holds, where the head looks and the place it walks to."""
+    pose = skill.pose
+    numbers = [*skill.velocity, skill.angle, skill.force, skill.speed, skill.ttl, *(skill.head or ()),
+               *((pose.x, pose.y, pose.heading, pose.z) if pose is not None else ())]
+    try:
+        return all(math.isfinite(float(value)) for value in numbers)
+    except (TypeError, ValueError):
+        return False
 
 
 def _ramp(previous: float, wanted: float, step: float) -> float:
