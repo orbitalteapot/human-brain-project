@@ -678,3 +678,22 @@ def test_a_forked_life_whose_perturbation_cannot_stop_still_closes_the_rest(tmp_
     with pytest.raises(RuntimeError, match="would not come off"):
         life.close()
     assert closed == ["life", "capture", "admin", "library"]
+
+
+def test_growth_finds_an_episode_stored_twice_first_by_itself():
+    """After growth, every episode must be found first by its own vector. Two episodes with
+    the same vector (one stored twice) tie, and the search gives either: the check took the
+    other one's for a failure and said the memory was not carried. A tie with itself counts."""
+    import torch
+
+    from brain.eval.growth import memory
+    from brain.memory.episodic import EpisodicStore
+
+    store = EpisodicStore(8, capacity=16)
+    same = torch.tensor([1.0, 0.0, 0.5, 0.0, 0.0, 0.2, 0.0, 0.0])
+    store.write(same, timestamp=1.0, age_years=0.1, salience=1.0, text="the cup fell")
+    store.write(same, timestamp=2.0, age_years=0.1, salience=1.0, text="the cup fell again")
+    store.write(torch.tensor([0.0, 1.0, 0.0, 0.0, 0.3, 0.0, 0.0, 0.0]), timestamp=3.0, age_years=0.1,
+                salience=1.0, text="the dog barked")
+    check = memory(store, store)
+    assert check.passed, check.detail
