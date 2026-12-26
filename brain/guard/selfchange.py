@@ -4,6 +4,12 @@ The owner's decision is that the being may change its own code and helpers. This
 that is done so that every change is tested, recorded and reversible, and so that the
 things that make its self-knowledge *mean* something stay out of its reach.
 
+**Where it runs.** In a process of its own, as an account of its own (``gatekeeper.py``):
+the one account that may write the life's code, which the life reads and cannot write. The
+life only sends it a change and reads back the verdict; nothing in the life's process applies
+a change, and a change it kept cannot write its code itself (docs/self-change.md, "The gate's
+own process").
+
 **The path of a change.** A change is a unified diff, written by an instrument it
 consults (as its replies are) for a reason it states — normally a goal it is failing
 to make progress on. The gate then:
@@ -22,8 +28,8 @@ to make progress on. The gate then:
    Nothing is ever pushed.
 
 **Autonomy needs containment.** ``auto`` only takes effect where containment holds
-(``containment.choose()``): here, where its probe holds; else, in the containers, in the gate
-container beside the life (``sidecar.py``), where that one answers and its own probe holds.
+(``containment.choose()``): here (in the gate's own process), where its probe holds; else, in the
+containers, in the gate container (``sidecar.py``), where that one answers and its own probe holds.
 Elsewhere the gate would have to run code nobody read with your permissions, so the change
 waits for you instead and says why.
 
@@ -50,8 +56,11 @@ because a self that can edit these can make any claim about itself true:
 * checkpoint saving, the version control directory, and data.
 
 **Undo** is ``undo(change_id)``: a revert commit, also under ``Self-change``, so the
-history shows both. A change that breaks the next start can be undone from the command
-line without the brain running (``python -m brain.guard.selfchange undo ID``).
+history shows both; the life's night asks the gate's process for it, as the owner does
+(``python -m brain.guard.gatekeeper undo ID``, ``./hbp changes undo ID``). The gate's process
+does not run the being's code, so it answers even when a change broke the life's next start;
+where it is not running, the gate's own account can undo one straight on its record
+(``python -m brain.guard.selfchange undo ID --repo TREE --state DIR``).
 """
 
 from __future__ import annotations
@@ -581,15 +590,23 @@ def extract_diff(text: str) -> str:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """``python -m brain.guard.selfchange list | show ID | approve ID | undo ID``: the
-    owner's review of the being's changes. Approving applies a waiting change as it is."""
+    owner's review of the being's changes, straight on the gate's record (``--state``: the gate's
+    own folder) and the tree it guards, as the gate's own account (the one that may write the
+    tree), for when the gate's process is not running; with it running, ``python -m
+    brain.guard.gatekeeper`` (``./hbp changes``) asks it. Approving applies a waiting change as
+    it is, its paths checked again."""
     import argparse
 
     parser = argparse.ArgumentParser(description="Review or undo the being's changes to its code.")
     parser.add_argument("action", choices=["list", "show", "approve", "undo"])
     parser.add_argument("change", nargs="?")
     parser.add_argument("--repo", default=".")
+    parser.add_argument("--state", default=None,
+                        help="the gate's own folder, its record in it (/var/lib/hbp-selfchange where it runs)")
     args = parser.parse_args(argv)
-    gate = SelfChange(args.repo, mode="propose")
+    state = Path(args.state) if args.state else None
+    gate = SelfChange(args.repo, mode="propose", record=state / "changes.jsonl" if state else None,
+                      work=state / "candidates" if state else None)
     if args.action == "list":
         print(gate.describe(limit=50))
     elif args.action == "show":

@@ -4,30 +4,33 @@ containment does not hold (docs/self-change.md, deploy/container/README.md).
 **Why.** On a GPU host NVIDIA's legacy container hook mounts a tmpfs at ``/proc/driver/nvidia``
 in every container it gives the GPU, and the kernel lets a user namespace mount a fresh
 ``/proc`` only where nothing is mounted over the container's own: there the life's own
-containment (``containment.py``) cannot make its box. The gate container beside the life
-(compose service ``gate``, deploy/compose.selfchange.yaml) has no GPU, no network and nothing
-over its ``/proc``, and runs under the same narrow seccomp and AppArmor profiles as the life,
-as an unprivileged account of its own (hbp-gate): the same containment holds in it.
+containment (``containment.py``) cannot make its box. And the self-change gate's own process
+(``gatekeeper.py``, compose service ``selfchange``), which may write the life's code, is given
+no exception for namespaces at all. The gate container (compose service ``gate``,
+deploy/compose.selfchange.yaml) has no GPU, no network and nothing over its ``/proc``, and runs
+under the same narrow seccomp and AppArmor profiles as the life, as an unprivileged account of
+its own (hbp-gate): the same containment holds in it.
 
-**What it does.** It listens on a Unix socket in a volume the life mounts read-only
-(``/run/hbp-gate/gate.sock``) and answers the life's account alone, read from the socket
-itself (``SO_PEERCRED``) before anything is read. A job is a folder the life staged (a copy
-of the box: for the gate, its code with the change) in a volume the gate container mounts
-read-only (``/srv/hbp/gate-stage``), and the command to run in it. The gate container copies
+**What it does.** It listens on a Unix socket in a volume the asking side mounts read-only
+(``/run/hbp-gate/gate.sock``) and answers that one account alone (``--allow-uid``: the
+self-change gate's, hbp-selfchange), read from the socket itself (``SO_PEERCRED``) before
+anything is read. A job is a folder the asking side staged (a copy of the box: for the gate, the
+life's code with the change) in a volume the gate container mounts read-only
+(``/srv/hbp/gate-stage``), and the command to run in it. The gate container copies
 the folder into its own private, size-limited space without following a link, runs the
 command there with ``containment.run`` — exactly what the life would run itself — and
 answers with the exit status and the end of the output. It runs nothing uncontained: a job is
 refused unless its own probe holds.
 
 **What it is not given:** the GPU, a network, the record, any token, the life's home or its
-code's history. Nothing of the life's is writable to it; what a job writes is its own copy's,
+code's history. Nothing of the life's or the gate's is writable to it; what a job writes is its own copy's,
 and gone when the job ends. A request is bounded in size; only a few environment variables
 pass (``ENV_ALLOWED``); each job has a time limit (``--max-seconds``) and the output kept is
 capped; one job runs at a time; the container has memory, CPU and process limits
 (deploy/compose.yaml).
 
-    python -m brain.guard.sidecar serve --socket S --stage DIR --work DIR --allow-uid 10001
-    python -m brain.guard.sidecar probe            # from the life: does it answer, does it hold?
+    python -m brain.guard.sidecar serve --socket S --stage DIR --work DIR --allow-uid 10008
+    python -m brain.guard.sidecar probe            # from the gate's process: does it answer, does it hold?
 
 **Protocol**: one request per connection, each way a 4-byte big-endian length and JSON.
 ``{"op": "probe"}`` -> ``{"ok": true, "held", "why"}``; ``{"op": "run", "job", "argv", "env",
@@ -237,7 +240,8 @@ _STAGE_CHILD = ("import sys, importlib.util as u; f = sys.argv[1]; "
 
 
 class Sidecar:
-    """The life's side: ask the gate container whether it holds, and give it a run."""
+    """The asking side (the self-change gate's own process): ask the gate container whether it
+    holds, and give it a run."""
 
     def __init__(self, socket_path: Union[str, Path], stage: Union[str, Path], answer_seconds: float = IO_SECONDS):
         self.socket_path = Path(socket_path)
@@ -246,8 +250,9 @@ class Sidecar:
 
     @classmethod
     def from_environment(cls) -> Optional["Sidecar"]:
-        """The gate container the life's settings name (``HBP_GATE_SOCKET``, ``HBP_GATE_STAGE``:
-        deploy/compose.selfchange.yaml), or None where there is none."""
+        """The gate container this process's settings name (``HBP_GATE_SOCKET``, ``HBP_GATE_STAGE``:
+        deploy/compose.selfchange.yaml gives them to the gate's own process), or None where there is
+        none."""
         path, stage = os.environ.get(SOCKET_ENV), os.environ.get(STAGE_ENV)
         return cls(path, stage) if path and stage else None
 
@@ -535,11 +540,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     serve.add_argument("--socket", default="/run/hbp-gate/gate.sock")
     serve.add_argument("--stage", default="/srv/hbp/gate-stage", help="what the life stages (read-only here)")
     serve.add_argument("--work", default="/srv/hbp/gate/work", help="its own private space for each job's copy")
-    serve.add_argument("--allow-uid", type=int, action="append", required=True, help="the life's uid (10001)")
+    serve.add_argument("--allow-uid", type=int, action="append", required=True,
+                       help="the self-change gate's uid (10008), the one account it answers")
     serve.add_argument("--max-seconds", type=float, default=float(os.environ.get("HBP_GATE_MAX_SECONDS") or 7200))
     serve.add_argument("--max-tmp", default=os.environ.get("HBP_GATE_MAX_TMP") or "4g")
     serve.add_argument("--output-limit", type=int, default=OUTPUT_LIMIT)
-    probe = sub.add_parser("probe", help="from the life: does the gate container answer, and does it hold?")
+    probe = sub.add_parser("probe", help="from the gate's process: does the gate container answer, and does it hold?")
     probe.add_argument("--socket", default=os.environ.get(SOCKET_ENV) or "/run/hbp-gate/gate.sock")
     args = parser.parse_args(argv)
     if args.action == "probe":
