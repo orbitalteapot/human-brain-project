@@ -4,7 +4,7 @@ published SHA-512), into world/realistic/bin/.
     python world/realistic/get_godot.py                    # latest stable, this OS
     python world/realistic/get_godot.py --version 4.4.1    # a given version (no API call; checksum required)
     python world/realistic/get_godot.py --platform windows # for another machine
-    python world/realistic/get_godot.py --print            # just say where it is / would be
+    python world/realistic/get_godot.py --print            # just say where it is (--version: that one's)
     python world/realistic/get_godot.py --allow-unchecked  # take a release that publishes no checksum
 
 A release whose SHA-512 is not published is not installed unless --allow-unchecked says so.
@@ -103,8 +103,8 @@ def main(argv=None) -> int:
     parser.add_argument("--allow-unchecked", action="store_true",
                         help="install a release that publishes no SHA-512 (it cannot be checked)")
     args = parser.parse_args(argv)
-    found = find_binary()
-    if args.print:
+    if args.print:                                   # with --version: that version's, else the newest
+        found = find_binary(version=None if args.version == "latest" else args.version)
         print(found or "not installed (run without --print)")
         return 0 if found else 1
     if args.version == "latest":
