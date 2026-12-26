@@ -666,14 +666,28 @@ def load_payload(path: Union[str, Path], map_location="cpu", mmap: bool = False)
         return torch.load(path, pickle_module=_PARTS_PICKLE, **options)
 
 
+def out_of_memory(error: BaseException) -> bool:
+    """Whether ``error`` is memory running out as a file loaded (the machine's, or a card's):
+    the file is not broken, and loads where there is room."""
+    if isinstance(error, MemoryError):
+        return True
+    for kind in (getattr(torch, "OutOfMemoryError", None), getattr(torch.cuda, "OutOfMemoryError", None)):
+        if isinstance(kind, type) and isinstance(error, kind):
+            return True
+    return isinstance(error, RuntimeError) and "out of memory" in str(error).lower()
+
+
 def load_newest_valid(path: Union[str, Path], map_location="cpu",
                       mmap: bool = False) -> Tuple[Optional[dict], Path]:
     """Load the newest generation that actually loads, falling back through them, then through
     the history (newest first).
 
-    A truncated or corrupt newest file costs one generation rather than the run.
-    ``mmap``: its tensors mapped from the file, read as they are used. Moments written by
-    an optimizer backend this machine lacks are read as their parts (``load_payload``).
+    A truncated or corrupt newest file costs one generation rather than the run. One that did
+    not fit in memory as it loaded (``out_of_memory``: a card full at night) is not broken:
+    ``MemoryError``, never an older save in its place (a younger life, whose next save would
+    rotate the newest away). ``mmap``: its tensors mapped from the file, read as they are used.
+    Moments written by an optimizer backend this machine lacks are read as their parts
+    (``load_payload``).
     """
     path = Path(path)
     seen = set()
@@ -692,6 +706,10 @@ def load_newest_valid(path: Union[str, Path], map_location="cpu",
                 continue
             return payload, candidate
         except Exception as error:
+            if out_of_memory(error):
+                raise MemoryError(f"{candidate} did not fit in memory as it loaded ({type(error).__name__}: "
+                                  f"{str(error)[:200]}): it is not broken, and no older save is loaded in its "
+                                  f"place") from error
             print(f"  {candidate.name}: unreadable ({type(error).__name__}), trying the previous")
     return None, path
 
