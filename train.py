@@ -192,12 +192,12 @@ def main() -> None:
     monitor = CollapseMonitor()
     publisher = None
     if args.viz:
-        from brain.audio import GriffinLim
         from brain.interface.publish import TrainingPublisher
 
         broadcast, _ = start_dashboard(args.host, args.port)
+        # Numbers only: this loop gives the publisher no model outputs, so the dashboard's picture
+        # and sound panels (and a vocoder to voice them) would have nothing to show.
         publisher = TrainingPublisher(broadcast, cfg)
-        vocoder = GriffinLim(cfg, n_iter=24).to(device)
 
     # Record that the GPU is busy, so chat.py and live.py fall back to the CPU rather
     # than racing this process for VRAM and killing one of the two.
@@ -216,10 +216,10 @@ def main() -> None:
             if publisher is not None:
                 for command in broadcast.take_commands():
                     if command == "save":
-                        print(f"  [dashboard] checkpoint requested")
+                        print("  [dashboard] checkpoint requested")
                         trainer.save(args.checkpoint)
                     elif command == "stop":
-                        print(f"  [dashboard] stop requested")
+                        print("  [dashboard] stop requested")
                         stopping = True
                 if stopping:
                     break

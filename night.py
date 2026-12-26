@@ -60,7 +60,6 @@ import threading
 from pathlib import Path
 from typing import Optional, Sequence
 
-from brain import Brain
 from brain.agency.build import load_tuner, save_tuner
 from brain.agency.night import (
     NightLedger, Window, connect_phase, consolidate_phase, house_clock, remember_night, run_night,

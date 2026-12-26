@@ -43,7 +43,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import shutil
 import signal
 import subprocess
@@ -265,7 +264,7 @@ def run(command: List[str], log: Path, budget_hours: float = 0.0) -> int:
                 except subprocess.TimeoutExpired:
                     pass
                 if deadline and time.time() > deadline:
-                    print(f"  budget reached — stopping gracefully")
+                    print("  budget reached — stopping gracefully")
                     process.send_signal(signal.SIGINT)
                     try:
                         return process.wait(timeout=600)
@@ -662,7 +661,7 @@ class Pipeline:
         print(f"  checkpoints {self.checkpoints}")
         print(f"  dashboard   http://{self.args.host}:{self.args.port}")
         print(f"  expected    ~{finish:%Y-%m-%d %H:%M}")
-        print(f"  resume any time with the same command; finished stages are skipped")
+        print("  resume any time with the same command; finished stages are skipped")
 
         for name, _, description in STAGES:
             stage = self.state.stage(name)
@@ -767,7 +766,7 @@ class Pipeline:
         banner(f"Plan for {self.args.days:.1f} days")
         print(f"{'stage':<12} {'budget':>9}  what")
         print("-" * 68)
-        for name, share, description in STAGES:
+        for name, _, description in STAGES:
             hours = self.budget[name]
             gate = "  (asks first)" if name in OWN_SENSES else ""
             absent = self.absent_reason(name)

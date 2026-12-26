@@ -336,7 +336,9 @@ def main(argv=None, read=input) -> None:
                             brain, cfg, device, args.checkpoint, args.corpora, args.journal,
                             episodic=episodic, self_model=self_model, loaded_steps=loaded_steps,
                             log=print, minutes=float(argument) if argument else DEFAULT_MINUTES,
-                            run=lambda trainer, *rest, **options: tune(trainer, plan, *rest, **options),
+                            # This turn's plan, bound now (the round runs before the loop moves on).
+                            run=lambda trainer, *rest, plan=plan, **options: tune(trainer, plan, *rest,
+                                                                                  **options),
                         )
                     except ValueError as error:
                         print(f"Not tuning: {error}")

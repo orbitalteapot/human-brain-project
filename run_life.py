@@ -89,7 +89,6 @@ def growing_parser() -> argparse.ArgumentParser:
 def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool:
     """Live the remaining accelerated days now: day, compressed night, saved; repeat.
     ``research``: the record, which gets each accelerated night and the gate's decisions."""
-    from brain import Brain
     from brain.agency.build import load_tuner, self_model_path
     from brain.agency.tuning import Tuner
     from brain.curriculum import Curriculum

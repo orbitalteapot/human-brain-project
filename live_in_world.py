@@ -834,8 +834,6 @@ class Living:
         and, with a research record, as that night's ``report`` (unless the record has one) —
         and settled in the ledger, so that a start inside the same window rests rather than
         sleeping it again (docs/night.md, "One night a night")."""
-        import datetime as dt
-
         from brain.agency.night import NightLedger
 
         ledger = getattr(self.night, "ledger", None)
@@ -867,7 +865,6 @@ class Living:
 
     def _phases(self) -> Dict[str, object]:
         """The night's phases on a trainer holding this brain's current weights."""
-        from brain import Brain
         from brain.agency.night import connect_phase, consolidate_phase, tonight, tune_phase
         from brain.agency.practice import practice_phase
         from brain.agency.sleep import text_root
@@ -1173,7 +1170,7 @@ class Living:
         life, and an errand it chose may lead it); the action, with its reply, is sent; what it felt is
         kept for its nights unless a session asked not to be learned from; and the research record gets
         the tick."""
-        from brain.embodiment.life import decide, live_tick, sent_and_felt
+        from brain.embodiment.life import decide, sent_and_felt
         from brain.embodiment.senses import INTEROCEPTION, NEEDS, stack
         from world.api import MEDIA_SPEAKERS
 
