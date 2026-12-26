@@ -3,6 +3,7 @@ life's data could be lost, or a check could be fooled, before the fix it names w
 
 from __future__ import annotations
 
+import types
 from pathlib import Path
 
 import pytest
@@ -33,3 +34,20 @@ def test_a_checkpoint_that_runs_out_of_memory_as_it_loads_is_not_passed_over_for
     with pytest.raises(MemoryError):
         checkpoint.load_newest_valid(path)
 
+
+def test_a_life_whose_saves_do_not_load_is_never_started_fresh_over_them(tmp_path, capsys):
+    """Where saves of the life are there and none loads, the trainer refuses; it never starts a
+    new life whose saves would rotate the old one's into the history and its policy away."""
+    from brain.training import LifespanTrainer
+
+    path = tmp_path / "life.pt"
+    path.write_bytes(b"cut short")
+    path.with_suffix(".pt.1").write_bytes(b"cut short too")
+    began = []
+    trainer = types.SimpleNamespace(core_pipeline=None, frozen=None, device="cpu",
+                                    begin_life=lambda: began.append(True))
+    with pytest.raises(RuntimeError, match="none of them loads"):
+        LifespanTrainer.load(trainer, path)
+    assert not began and path.read_bytes() == b"cut short"
+    LifespanTrainer.load(trainer, tmp_path / "nothing-yet.pt")       # no save at all: a new life
+    assert began == [True]

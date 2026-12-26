@@ -32,6 +32,8 @@ from .embodiment import objective as embodied           # embodiment
 from .brain import TARGET_MODULES, Brain
 from .checkpoint import (
     drop_mismatched_moments,
+    generations,
+    history,
     layout_before,
     load_compatible,
     load_newest_valid,
@@ -2159,8 +2161,10 @@ class LifespanTrainer:
             parts, assemble.layout(self.cfg))
 
     def load(self, path: Path) -> None:
-        """Resume the life saved at ``path`` (or the newest generation of it that loads; a fresh life
-        when none does): the brain's weights through every change of senses, modalities, formed
+        """Resume the life saved at ``path`` (or the newest generation of it that loads, then the
+        newest of its history; a fresh life only when there is no save of it at all: where there are
+        saves and none loads, ``RuntimeError``, never a new life whose saves would rotate the old
+        one's away): the brain's weights through every change of senses, modalities, formed
         pathways and growth since it was saved, the slow target, the optimizer, scheduler and scaler
         where they still fit, the curriculum's age and every part of the self (its self-model from the
         JSON copy beside the checkpoint when there is one), and the episodic store."""
@@ -2175,6 +2179,14 @@ class LifespanTrainer:
         else:
             checkpoint, source = load_newest_valid(path, map_location=self.device)
         if checkpoint is None:
+            saves = generations(path) + history(path)
+            if saves:
+                # A life is there and does not load (a bad disk, a version that cannot read it):
+                # starting a new one here would save over it, and its saves would leave the
+                # rotation for the history, whose policy drops them in a week.
+                raise RuntimeError(f"{len(saves)} save(s) of this life are at {path} and none of them loads "
+                                   f"(each said why above): not starting a new life over them. They are kept "
+                                   f"as they are (docs/data.md).")
             print(f"No loadable checkpoint at {path}; starting fresh.")
             self.begin_life()
             return
