@@ -232,7 +232,8 @@ def _slim_checkpoint(source: Path, target: Path) -> List[str]:
     import torch
 
     try:
-        payload = torch.load(source, map_location="cpu", weights_only=False, mmap=True)
+        from ..checkpoint import load_payload    # any optimizer backend's brain
+        payload = load_payload(source, map_location="cpu", mmap=True)
     except Exception:  # noqa: BLE001 — not a checkpoint torch can map: copied whole
         payload = None
     left = [key for key in TRAINING_STATE if isinstance(payload, dict) and key in payload]

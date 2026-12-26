@@ -672,9 +672,9 @@ def checkpoint_loads(path: Path) -> Tuple[bool, str]:
     if not path.exists():
         return False, f"no checkpoint at {path}"
     try:
-        import torch
+        from .checkpoint import load_payload    # any optimizer backend's brain
 
-        payload = torch.load(path, map_location="cpu", weights_only=False, mmap=True)
+        payload = load_payload(path, map_location="cpu", mmap=True)
     except Exception as error:  # noqa: BLE001 — whatever stops it loading is the answer
         return False, f"the checkpoint does not load: {type(error).__name__}: {error}"
     if not isinstance(payload, dict) or "model" not in payload:
