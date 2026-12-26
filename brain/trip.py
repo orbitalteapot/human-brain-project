@@ -119,6 +119,9 @@ BIOMETRIC = ("voice", "face:", "print=", "printn=")
 #: The training stretch: a round is a night's length at most, ends this many minutes before
 #: the house's night opens, and is not started with less than ``ROUND_MIN`` minutes to go.
 ROUND_HOURS, NIGHT_GAP, ROUND_MIN = 4.0, 5.0, 30.0
+#: What a swap home leaves free on its disk at least (bytes): a copy that would not fit with it
+#: is not begun (``room_for``).
+SWAP_MARGIN = 1 << 30
 #: The household's role cards (their names: AI roles, not people), beside this code.
 HOUSEHOLD = Path(__file__).resolve().parents[1] / "world" / "household.json"
 
@@ -572,11 +575,49 @@ def land(pack_dir: Path, volume: str, root: Path, wipe: bool = True) -> int:
     return count
 
 
+def _sizes(volume: str, root: Path, freed: bool = False) -> int:
+    """The bytes of the files of ``volume`` at ``root`` that go (``walk``); with ``freed``, only
+    those whose removal gives their space back: a file with another name, as the checkpoint has
+    in its history (which stays home), keeps its space when this one goes."""
+    total = 0
+    for rel, path in walk(volume, root):
+        info = path.lstat()
+        if rel != "." and path.is_file() and not path.is_symlink() and (not freed or info.st_nlink == 1):
+            total += info.st_size
+    return total
+
+
+def room_for(swaps: Sequence[Tuple[str, Path, Path]], margin: Optional[int] = None) -> List[str]:
+    """Whether every swap of ``swaps`` (``(volume, staged, root)``) fits on the disks of their
+    ``root``: what each copies in, less what wiping its root gives back (``_sizes``), within the
+    disk's free space and ``margin`` (default ``SWAP_MARGIN``), summed over the swaps whose roots
+    share a disk. The problems, in words (none: they fit)."""
+    margin = SWAP_MARGIN if margin is None else int(margin)
+    disks: Dict[int, List[Any]] = {}
+    for volume, staged, root in swaps:
+        found = disks.setdefault(os.stat(root).st_dev, [Path(root), 0, 0])
+        found[1] += _sizes(volume, Path(staged))
+        found[2] += _sizes(volume, Path(root), freed=True)
+    problems = []
+    for root, needed, given_back in disks.values():
+        free = shutil.disk_usage(root).free
+        if needed > free + given_back - margin:
+            problems.append(f"the copy coming home needs {needed / 1e9:.1f} GB on the disk of {root}, which has "
+                            f"{free / 1e9:.1f} GB free and gets {given_back / 1e9:.1f} GB back as home is cleared "
+                            f"(and keeps {margin / 1e9:.1f} GB): nothing was swapped; make room, then try again")
+    return problems
+
+
 def swap_in(volume: str, staged: Path, root: Path) -> int:
     """Put the checked copy of ``volume`` at ``staged`` in place at ``root``: what ``root`` holds
     removed first but what stays home, then every file, link and folder of ``staged`` copied in
-    with its owner (where this process may), mode and times. Returns how many it copied."""
+    with its owner (where this process may), mode and times. Refused (``TripError``), with
+    ``root`` untouched, when the copy would not fit on its disk (``room_for``): a swap a full
+    disk stopped half way would leave home half cleared. Returns how many it copied."""
     staged, root = Path(staged), Path(root)
+    problems = room_for([(volume, staged, root)])
+    if problems:
+        raise TripError("; ".join(problems))
     _wipe(volume, root)
     folders: List[Tuple[Path, os.stat_result]] = []
     count = 0
@@ -958,6 +999,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         elif args.step == "put-back":
             print(json.dumps(put_back(args.held, args.life)))
         elif args.step == "swap":
+            problems = room_for([("life", args.from_life, args.life), ("record", args.from_record, args.record)])
+            if problems:                     # both or neither: never a life without its record
+                raise TripError("; ".join(problems))
             print(json.dumps({"life": swap_in("life", args.from_life, args.life),
                               "record": swap_in("record", args.from_record, args.record)}))
         elif args.step == "stretch":

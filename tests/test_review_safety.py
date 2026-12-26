@@ -3,6 +3,7 @@ life's data could be lost, or a check could be fooled, before the fix it names w
 
 from __future__ import annotations
 
+import os
 import types
 from pathlib import Path
 
@@ -113,3 +114,49 @@ def test_a_record_that_comes_home_is_checked_against_the_anchors_it_left_with(tm
                              for a in anchors.parse(local.read_text())[0]))
     verdict = trip.verify_return(tmp_path / "life", root, before, load=False)
     assert not verdict["ok"] and "chain" in " ".join(verdict["problems"]), verdict
+
+
+# ------------------------------------------------------------------ a trip's swap home
+def _volume(root: Path, files: dict) -> Path:
+    for rel, data in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_bytes(data)
+    return root
+
+
+def test_a_swap_home_that_would_not_fit_on_the_disk_is_not_begun(tmp_path, monkeypatch, capsys):
+    """The swap clears home before it copies the checked copy in: a disk that fills half way
+    leaves home half cleared. The checkpoint, the largest file, gives nothing back as it goes
+    (its history, which stays home, is another name for it), so what the copy needs is measured
+    against the free space and what clearing really gives back, for the life and its record
+    together, before anything is touched."""
+    import json
+    import shutil as shutil_
+
+    from brain import trip
+
+    clone = trip.CLONE
+    life = _volume(tmp_path / "life", {f"{clone}/checkpoints/life.pt": b"w" * 4000,
+                                       f"{clone}/checkpoints/memory/diary/a.json": b"{}"})
+    history = life / clone / "checkpoints" / "history" / "life.pt"
+    history.mkdir(parents=True)
+    os.link(life / clone / "checkpoints" / "life.pt", history / "2027-01-01T04-50-00.pt")
+    record = _volume(tmp_path / "record", {"days/2027-01-01.jsonl": b"{}\n"})
+    staged_life = _volume(tmp_path / "s-life", {f"{clone}/checkpoints/life.pt": b"W" * 6000,
+                                                f"{clone}/checkpoints/memory/diary/a.json": b"{}"})
+    staged_record = _volume(tmp_path / "s-record", {"days/2027-01-01.jsonl": b"{}\n{}\n"})
+    monkeypatch.setattr(trip, "SWAP_MARGIN", 1000, raising=False)
+    room = {"free": 3000}
+    real = shutil_.disk_usage
+    monkeypatch.setattr(trip.shutil, "disk_usage", lambda path: real(path)._replace(free=room["free"]))
+    words = ["swap", "--from-life", str(staged_life), "--from-record", str(staged_record),
+             "--life", str(life), "--record", str(record)]
+    assert trip.main(words) == 1 and "nothing was swapped" in capsys.readouterr().out
+    assert (life / clone / "checkpoints" / "life.pt").read_bytes() == b"w" * 4000, "home as it was"
+    assert (life / clone / "checkpoints" / "memory" / "diary" / "a.json").exists()
+    assert (record / "days" / "2027-01-01.jsonl").read_bytes() == b"{}\n"
+    room["free"] = 10_000
+    assert trip.main(words) == 0, capsys.readouterr().out
+    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["life"] > 0
+    assert (life / clone / "checkpoints" / "life.pt").read_bytes() == b"W" * 6000
+    assert (history / "2027-01-01T04-50-00.pt").read_bytes() == b"w" * 4000, "its history stays home"
