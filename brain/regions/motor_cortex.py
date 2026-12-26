@@ -45,6 +45,7 @@ import torch.nn.functional as F
 
 from world.api import VERBS
 
+from ..config import born_width
 from ..embodiment.bodies import DESCRIPTOR
 from ..embodiment.scene import BodyInput, build_of
 
@@ -71,6 +72,7 @@ class MotorCortex(nn.Module):
     def __init__(self, cfg):
         super().__init__()
         dim = cfg.model_dim
+        self.scale_width = born_width(cfg)     # its pointer's scale, at the width it was born at
         self.state = nn.Sequential(nn.Linear(2 * dim, dim), nn.GELU(), nn.Linear(dim, dim))
         self.query = nn.Linear(dim, dim)
         self.key = nn.Linear(dim, dim)
@@ -126,7 +128,7 @@ class MotorCortex(nn.Module):
         ganglia's, ``Brain.encode``): the cortico-basal ganglia loop selects what the body goes for
         (Alexander, DeLong & Strick 1986), and the hypothalamus's pull on the striatum makes food
         worth more to a hungry body. Options it cannot aim at are masked."""
-        scale = 1.0 / math.sqrt(state.shape[-1])
+        scale = 1.0 / math.sqrt(self.scale_width)
         logits = (self.query(state).unsqueeze(1) * self.key(options)).sum(-1) * scale
         logits = logits.float()
         values = outputs.get("striatal_values")

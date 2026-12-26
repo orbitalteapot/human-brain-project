@@ -113,6 +113,13 @@ PROTECTED: Tuple[str, ...] = (
     "scripts/measure_faces.py",   # decides whether its eyes' encoder knows the household's faces
     "scripts/lesion_study.py",    # which part of its brain does which job (brain/eval/lesions.py)
     "scripts/objective_audit.py",  # what each training objective asks of each part (brain/eval/objectives.py)
+    # Whether it is still itself after it grew, moved or changed its senses: the continuity
+    # battery (brain/eval/continuity_of_self.py, under brain/eval/ with the other measures of the
+    # self), the script that measures what an ordinary night changes, and its nights' record
+    # beside its checkpoint (checkpoints/). A self that could edit these could pass its own
+    # growth past what an ordinary night changes, or set the bar its growth is judged by.
+    "brain/eval/continuity_of_self.py",
+    "scripts/measure_continuity.py",
     # Who may reach its page and approve its tools: the owner's page token, the home-network
     # and origin checks (docs/security-review.md M10). A self that could edit these could
     # open the page that approves its own tools.
@@ -397,7 +404,7 @@ def protection_reason(path: str) -> str:
         return "it guards its nights and scores its practice"
     if path.startswith(("brain/eval/", "tests/", "selfcheck.py", "brain/selfhood/interoception",
                         "brain/selfhood/metacognition", "brain/research/", "research/", "protocols/", "studies/", "experiments/",
-                        "scripts/measure_faces", "scripts/lesion_study")):
+                        "scripts/measure_faces", "scripts/lesion_study", "scripts/measure_continuity")):
         return "it is how it is measured"
     if path.startswith(("brain/guard/", "brain/agency/tools")):
         return "it is the gate and the sandbox"

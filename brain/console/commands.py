@@ -221,6 +221,21 @@ def place(H, args) -> int:
     plan = saved or auto
     if args.auto:
         new = auto
+    elif args.role == "night-teacher":
+        # Its teacher by night (brain/night_teacher.py): the owner's choice over fit's, or off.
+        if not args.target:
+            raise SystemExit("./hbp place night-teacher MACHINE[:CARD] (beside the advisor), or off")
+        try:
+            if args.target == "off":
+                new = P.set_night_teacher(plan, None, None)
+            else:
+                machine, card = P.parse_target(args.target)
+                if machine not in by_name:
+                    raise P.PlanError(f"no machine called {machine} here ({', '.join(by_name) or 'none'})")
+                advisor = (P.entries(plan).get("advisor") or {}).get("machine") or ""
+                new = P.set_night_teacher(plan, by_name[machine], card, advisor)
+        except P.PlanError as error:
+            raise SystemExit(str(error)) from None
     elif args.role:
         if not args.target:
             raise SystemExit("./hbp place ROLE MACHINE[:CARD]: say where (xeon:1, laptop:0, xeon:cpu)")
@@ -248,6 +263,8 @@ def place(H, args) -> int:
             print(f"  {role:8s} {P.target_words(where)}{mode}")
         if plan.get("shards"):
             print(f"  shards   {', '.join(plan['shards'])}")
+        if plan.get("night_teacher"):
+            print(f"  {H.night_teacher_module().words(plan['night_teacher'])}")
         return 0
     # The life and the world go to another machine only with their data (./hbp move), never by a plan
     # written over them: fit's placement (--auto) may prefer another machine for either.
@@ -255,7 +272,10 @@ def place(H, args) -> int:
     if elsewhere:
         raise SystemExit(f"Nothing placed: {P.move_words(elsewhere)}.")
     moved = P.changes(saved, new)
-    if not moved:
+    night_before, night_after = (saved or {}).get("night_teacher"), new.get("night_teacher")
+    if night_after != night_before:
+        print(f"  {H.night_teacher_module().words(night_before or {})} -> {H.night_teacher_module().words(night_after)}")
+    if not moved and night_after == night_before:
         print("Nothing changes: the plan is already so." if saved else "")
         if saved:
             return 0

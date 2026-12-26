@@ -522,6 +522,10 @@ class Placement:
     #: ``model`` and quantization, the ``threads`` it computes with, the RAM (``ram_gb``) and card
     #: memory (``card_gb``) it holds, and its estimated ``speed``; {} where it is not placed.
     advisor: Dict[str, object] = field(default_factory=dict)
+    #: Its teacher by night (``night_teacher_place``, ``brain/night_teacher.py`` ``choose``): ``kind``
+    #: (``host``, ``llama`` or "" for none), ``machine``, ``card`` (an index or ``cpu``), ``threads``,
+    #: and ``why``.
+    night_teacher: Dict[str, object] = field(default_factory=dict)
 
     def as_dict(self) -> Dict[str, object]:
         """The placement, JSON-ready."""
@@ -631,6 +635,7 @@ def place(machine_list: Sequence[Machine]) -> Placement:
     if "people" not in placed:
         out.phones.append("people")            # on the phones, as before a card older than Turing serves them
     advisor_place(core, out)
+    night_teacher_place(core, out)
     for m in pcs:
         hosts = [HOSTS[r] for r in out.roles.get(m.name, []) if r in HOSTS]
         world = "world" in out.roles.get(m.name, [])
@@ -744,6 +749,7 @@ def _place_host(core: Machine, counted: Sequence[Machine], out: Placement) -> Pl
         if len(out.brain_night) > 1:
             out.notes.append("by night and in its infancy (every being asleep, the world drawing nothing) the brain "
                              "takes the world's card too: its layers split across both (brain/offload.py)")
+    night_teacher_place(core, out, taken)
     for machine in counted:
         if machine is not core and not out.roles.get(machine.name):
             out.roles[machine.name] = []
@@ -830,6 +836,39 @@ def advisor_place(core: Machine, out: Placement, taken: Optional[Dict[Tuple[str,
     out.advisor = entry
 
 
+def night_teacher_place(core: Machine, out: Placement, taken: Optional[Dict[Tuple[str, int], float]] = None) -> None:
+    """Its teacher by night (``brain/night_teacher.py``), into ``out``, the owner's way: a GPU first.
+    The teacher host where a card was given it; else the advisor's model on a card of the advisor's
+    machine with room for its layers beside what it holds (``taken``: never a card the night's own
+    training takes, ``brain_card`` and ``brain_night``), its experts in RAM beside the advisor's own;
+    else that machine's CPU, with the advisor's threads. Never on a trip (the trip's own teacher)."""
+    from .. import night_teacher
+
+    teacher = None
+    for machine, by_card in out.cards.items():
+        for index, parts in by_card.items():
+            if "teacher" in parts:
+                teacher = {"machine": machine, "card": index}
+    if teacher is None and taken is None and "teacher" not in out.unplaced:
+        machine = next((m for m, roles in out.roles.items() if "teacher" in roles and m != core.name), None)
+        teacher = {"machine": machine, "card": "0"} if machine else None
+    need = plans.advisor_card_gb()
+    cards = []
+    if out.advisor and out.advisor.get("machine") == core.name:
+        for index, card in enumerate(core.cards if taken is not None else []):
+            key = f"{core.name}:{index}"
+            used = taken.get((core.name, index), 0.0)
+            if key == out.brain_card or key in out.brain_night or math.isinf(used) \
+                    or plans.refusal("advisor", card.capability):
+                continue
+            cards.append({"index": index, "free_gb": card.memory / GB * (1.0 - plans.CARD_HEADROOM) - used})
+    chosen = night_teacher.choose(teacher, out.advisor or None, cards, need, trip=out.trip)
+    if chosen.get("kind") == "llama" and chosen.get("card") != "cpu" and taken is not None:
+        index = int(chosen["card"])
+        taken[(core.name, index)] = taken.get((core.name, index), 0.0) + need
+    out.night_teacher = chosen
+
+
 def advisor_words(advisor: Dict[str, object]) -> str:
     """The advisor's placement in a line: its model, where it runs, its threads and memory, and
     how fast it answers (``advisor_place``'s entry)."""
@@ -842,6 +881,13 @@ def advisor_words(advisor: Dict[str, object]) -> str:
         said += (f"; ~{pace['tokens_per_second']:.0f} tokens/s, ~{pace['answer_seconds']:.0f} s a typical answer "
                  f"({pace.get('how', 'estimated')})")
     return said
+
+
+def night_teacher_words(entry: Dict[str, object]) -> str:
+    """Its teacher by night in a line (``night_teacher.words``)."""
+    from .. import night_teacher
+
+    return night_teacher.words(entry)
 
 
 def placement_lines(machine_list: Sequence[Machine], placement: Placement) -> List[str]:
@@ -869,6 +915,8 @@ def placement_lines(machine_list: Sequence[Machine], placement: Placement) -> Li
         out.append(f"  {m.name:<{width}}  {said}")
         if (placement.advisor or {}).get("machine") == m.name:
             out.append(f"  {'':<{width}}  " + advisor_words(placement.advisor))
+        if (placement.night_teacher or {}).get("machine") == m.name:
+            out.append(f"  {'':<{width}}  " + night_teacher_words(placement.night_teacher))
     if placement.phones:
         out.append(f"  {'phones':<{width}}  " + ", ".join(ROLE_WORDS[r] for r in placement.phones))
     for role, why in placement.unplaced.items():
@@ -913,6 +961,8 @@ def _host_lines(machine_list: Sequence[Machine], placement: Placement) -> List[s
             out.append(f"  {'':<{width}}    its CPU: " + "; ".join(ROLE_WORDS[r] for r in cpu))
         if (placement.advisor or {}).get("machine") == m.name:
             out.append(f"  {'':<{width}}    " + advisor_words(placement.advisor))
+        if (placement.night_teacher or {}).get("machine") == m.name:
+            out.append(f"  {'':<{width}}    " + night_teacher_words(placement.night_teacher))
     for role, why in placement.unplaced.items():
         out.append(f"  not placed: {ROLE_WORDS[role]}: {why}")
     out.extend(f"  note: {n}" for n in placement.notes)
@@ -1566,6 +1616,14 @@ def _pace_lines(sized: Dict[str, object], best: Optional[Dict[str, object]]) -> 
     speed = best["speed"]
     out = [f"By day: {best['preset']} thinks a moment in ~{speed['moment']:.2f} s ({speed['how']}); real time "
            f"needs 0.2 s (a tick of the world, five a second)."]
+    if speed.get("day_every"):
+        # Day learning (brain/day_learning.py): its step in two stages, each in a tick's spare time.
+        spare = speed["moment"] + speed["day_stage"] <= 0.2
+        out.append(f"  Day learning (the cerebellum's predictor and the striatum's critic, --day-learning): a step "
+                   f"every {speed['day_every']} moments, ~{speed['day_step'] * 1000:.0f} ms on its CPU in two stages, "
+                   f"~{speed['day_per_moment'] * 1000:.1f} ms a moment on average; "
+                   + ("each stage in the time a tick has to spare, so still real time." if spare else
+                      f"a tick with a stage in it takes ~{speed['tick']:.2f} s at most (the world waits no longer)."))
     if not speed["real_time"]:
         slower = (f"about {speed['slowdown']:.0f}x slower than real time" if speed["slowdown"] >= 1.5 else
                   "a little slower than real time")

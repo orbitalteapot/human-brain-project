@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import functools
 import math
+import os
 import time
 from contextlib import nullcontext
 from dataclasses import asdict
@@ -144,6 +145,10 @@ def _without(present: torch.Tensor, rows: Optional[torch.Tensor]) -> torch.Tenso
 
 # Reading speed used to convert bytes of prose into lived seconds.
 WORDS_PER_MINUTE = 250.0
+#: A teacher on this machine for this stretch, never saved in the config (``brain/trip.py``:
+#: a trip's teacher on the rented GPU), and the most memory it may take, in GB.
+TEACHER_HERE = "HBP_TEACHER_HERE"
+TEACHER_HERE_GB = "HBP_TEACHER_HERE_GB"
 BYTES_PER_WORD = 5.0
 
 
@@ -368,10 +373,15 @@ class LifespanTrainer:
         # Brain: it takes no gradient, is not in the checkpoint, and nothing in the
         # forward pass needs it to exist — so a run can start with a teacher and
         # finish without one.
+        # A teacher on this machine for this stretch (a trip's, ``brain/trip.py``): its name in
+        # ``HBP_TEACHER_HERE``, never written into the config, so the brain comes home with the
+        # teacher it has at home; ``HBP_TEACHER_HERE_GB`` holds it to its share of the machine.
+        here = os.environ.get(TEACHER_HERE, "").strip()
         self.teacher = LanguageTeacher.load(
-            TeacherSpec(name=cfg.teacher, quantize=cfg.teacher_quantize,
+            TeacherSpec(name=here or cfg.teacher, quantize="4bit" if here else cfg.teacher_quantize,
                         temperature=cfg.distillation_temperature,
-                        max_resident_gb=cfg.teacher_max_gb)
+                        max_resident_gb=float(os.environ.get(TEACHER_HERE_GB) or 0.0) if here
+                        else cfg.teacher_max_gb)
         )
         if self.teacher.ready:
             # Identity, not size: two tokenizers of the same size can assign every id to
@@ -481,8 +491,10 @@ class LifespanTrainer:
             pass
         elif self.borrowed:
             # The EMA copy of the trainable parts, on the same frozen features.
+            seen = features["vision"]
+            bridge = getattr(self.model, "vision_bridge", None)       # senses: as the brain sees it
             slots = sense_tokens.vision_target_tokens(regions["visual_cortex"](
-                features=features["vision"], decode=False))["slots_last"]
+                features=bridge.bridge(seen) if bridge is not None else seen, decode=False))["slots_last"]
         elif VISION in remote:
             slots = self.regions.target(window, VISION)["slots_last"]
         else:
@@ -674,10 +686,14 @@ class LifespanTrainer:
         # is, step after step: setting it again walked the whole brain for nothing).
         if not _all_training(self.model):
             self.model.train()
+        began, self._taught = time.monotonic(), False
         if source == "media" and self.media_rows is not None:
             metrics = self._in_parts(handler, batch)
         else:
             metrics = self._attempt(handler, batch)
+        observe = getattr(getattr(self.teacher, "core", None), "observe_step", None)
+        if observe is not None:        # the night teacher's governor (brain/night_teacher.py): this step's time
+            observe(source, time.monotonic() - began, self._taught)
         # Age advances on everything experienced, not on film alone. Only media_step
         # used to report, so a reading-stage diet — where film is 15-25% of steps —
         # aged the being four to six times slower than intended, and the hours it
@@ -2095,6 +2111,7 @@ class LifespanTrainer:
             scaled = self.objective_total(named)
 
         grad_norm = self._optimize_terms(scaled, named)
+        self._taught = targets is not None             # for the night teacher's governor (step)
         surprisal = float(loss.detach())
         self._remember_reading(tokens, surprisal)
         self._reading_threshold = 0.99 * self._reading_threshold + 0.01 * surprisal

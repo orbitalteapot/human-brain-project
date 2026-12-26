@@ -1301,10 +1301,13 @@ def _moment_vectors(stores: Stores, ids: Sequence[int], dry_run: bool) -> Dict[s
 # ------------------------------------------------------------------ people
 def _people(people, stores: Stores, person: _Person, dry_run: bool) -> Dict[str, int]:
     """Forget the person in the people memory (``people``, loaded): their records with every
-    voice, look and face view, voice print and fact, then others' relationships and facts
-    that name or quote them, and aliases that are their names. Counts; saved unless
-    ``dry_run``."""
+    voice, look and face view, voice print, voice clip and face crop (``memory/clips.py``) and
+    fact, then others' relationships and facts that name or quote them, and aliases that are
+    their names. Counts; saved unless ``dry_run``."""
+    from ..memory.clips import Clips
+
     counts = {"people": 0, "voice_views": 0, "look_views": 0, "face_views": 0, "voice_prints": 0,
+              "voice_clips": 0, "face_crops": 0,
               "facts": 0, "others_facts_redacted": 0, "others_relationships_removed": 0}
     if people is None:
         return counts
@@ -1318,6 +1321,10 @@ def _people(people, stores: Stores, person: _Person, dry_run: bool) -> Dict[str,
         counts["look_views"] += len(bank.get("world", []))
         counts["face_views"] += sum(len(v) for cue, v in bank.items() if cue.startswith("face"))
         counts["voice_prints"] += sum(1 for table in people.prints.prints.values() if pid in table)
+        if people.root is not None:
+            clips = Clips(people.root)
+            counts["voice_clips"] += len(clips.voices(pid))
+            counts["face_crops"] += len(clips.faces(pid))
         counts["facts"] += len(record.facts)
         if not dry_run:
             people.forget(pid)

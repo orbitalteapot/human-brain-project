@@ -273,6 +273,11 @@ body, asleep, night, place, posture, holding): the brain is not running. In `tal
   night's state;
 * `phase: "begin"` **+** `held_back` (`{ticks, turns, journal, journal_bytes}`: what the
   night will not learn from — see below);
+* `phase: "day"` — the day learning checked before any phase trains: `summary`, `kept` (did a
+  group's delta stay) **+** `report`: `kept` and `dropped` (the groups), `why` (each group's
+  reason), `errors` (each group's held-out error `with` and `without` the delta, and its
+  `moments`), `delta`, `limit`, `steps`, `moments`, `reverted`, `bounded`, `mode`; an accelerated
+  day's **+** `accelerated: true`, `accelerated_day`;
 * one row per phase as it ends (`relive`, `diary`, `consolidate`, `practice`, `connect`,
   `tune`, `improve`, `grow`): `summary`, `kept` **+** `minutes`, `budget`, `report` (the
   phase's numbers), `cut_short` (what its time cut short, in words: an improve survey's
@@ -292,6 +297,17 @@ body, asleep, night, place, posture, holding): the brain is not running. In `tal
 (`refused`, `failed`, `new` (waiting for the owner), `applied`, `undone`), `files`,
 `reason` **+** `detail`, `commit`. The gate is protected; it is not edited — the life
 observes its record keeper on the one instance it makes.
+
+**`day`** — its day learning ([brain-anatomy.md](../brain-anatomy.md#day-learning),
+`brain/day_learning.py`), written as the entity's: `event: "steps"` every 100 day steps —
+`steps` and `moments` today, `losses` (the cerebellum's mean prediction error and the critic's
+smooth L1 of dopamine's error over the steps since the last row), `delta` (each group's change
+as a share of the norm of the night's weights) and its `limit`, `reverted` (steps not taken on
+NaN or Inf), `bounded` (steps projected back inside the limit), `deferred` (stages that waited
+for a tick with room), `held_out` (moments kept for the night's check), `seconds` (each stage
+here); `event: "frozen"` / `"thawed"` with the `reason` (`research`, `protocol`, `fork`, `owner`);
+`event: "reverted"` with `what` was not finite. An accelerated day's rows **+** `accelerated:
+true`. The night's check is a `night` row, `phase: "day"` (below).
 
 **`advice`** — every consultation of its advisor ([advisor.md](../advisor.md)), one row each,
 written by the life when the answer (or its failure) is taken in: `advisor`, `asked` (when it

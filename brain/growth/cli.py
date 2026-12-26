@@ -110,7 +110,15 @@ def cmd_grow(args) -> int:
     cfg, source = _config(args.checkpoint, args.preset)
     budget = measured(args, cfg)
     filling = owner.memory_filling(args.checkpoint)        # the store's counts, not the store
+    toward = owner.preset_shape(args.to, cfg) if getattr(args, "to", "") else None
+    if getattr(args, "width", 0):
+        from .width import wider_config
+
+        wider_config(cfg, args.width)                       # refused now, with why, not at night
+        toward = (toward or owner.Shape(0, 0, 0)).at_least(owner.Shape(0, 0, 0, width=int(args.width)))
     target = owner.largest(cfg, budget, memory_filling=filling).at_least(owner.shape_of(cfg, budget))
+    if toward is not None:
+        target = target.at_least(toward)
     sight = owner.sight_offer(cfg, budget)
     if args.sight and sight["able"]:
         target.grid = int(sight["to"])
@@ -128,7 +136,7 @@ def cmd_grow(args) -> int:
         print("\nThat is the plan; nothing was changed. Without --plan the next nights grow it.")
         return 0
     plan = owner.ask(args.checkpoint, cfg, budget, per_night=args.per_night, memory_filling=filling,
-                     sight=bool(args.sight))
+                     sight=bool(args.sight), toward=toward)
     if plan.status == "reached":
         print("\nNothing to grow: it already is the largest this machine allows.")
         return 0
@@ -185,6 +193,77 @@ def cmd_fit(args) -> int:
     return 0
 
 
+def cmd_senses(args) -> int:
+    """``senses``: its eyes or its speaker model upgraded (``senses.py``): ``--plan`` says what changes
+    and what is kept; otherwise, with the life stopped, the switch is taken under the continuity
+    battery (a bridge fitted on its archived frames, its face views made again; its voice prints
+    made again from the clips kept by consent) and kept only if it stayed itself."""
+    import dataclasses
+
+    from . import senses
+
+    cfg, source = _config(args.checkpoint, args.preset)
+    planned = senses.plan(cfg, args.to)
+    print(f"Its senses ({source}) -> {args.to}:")
+    for line in planned["lines"]:
+        print(f"  {line}")
+    from ..eval.continuity_of_self import NightLog
+
+    waiting = NightLog.beside(args.checkpoint).waiting()
+    if waiting:
+        print(f"  The switch waits: {waiting}.")
+    if args.plan or not {"vision_encoder", "speaker_encoder"} & set(planned["changes"]):
+        return 0
+    if waiting:
+        return 1
+    import torch
+
+    from ..brain import Brain
+    from ..curriculum import Curriculum
+    from ..embodiment.day_frames import archive_root
+    from ..eval.continuity_of_self import Being, guarded
+    from ..memory.episodic import EpisodicStore
+    from ..memory.people import PeopleMemory
+    from ..regions import frozen
+    from ..training import LifespanTrainer
+
+    device = torch.device(budget_device(args))
+    trainer = LifespanTrainer(Brain(cfg), cfg, device, total_steps=1, curriculum=Curriculum(cfg))
+    trainer.load(args.checkpoint)
+    folder = Path(args.state).parent / "memory" / "people"
+    people = PeopleMemory.load(folder)
+    episodes = Path(args.state).with_suffix(".episodes")
+    store = EpisodicStore.load(episodes) if episodes.exists() else None
+    switches = []
+    to = planned["changes"].get("vision_encoder")
+    if to:
+        old = frozen.VisionEncoder.build(frozen.specs_for(cfg)[frozen.VISION], device)
+        new = frozen.VisionEncoder.build(frozen.specs_for(dataclasses.replace(cfg, vision_encoder=to))[frozen.VISION],
+                                         device)
+        root = Path(args.archive) if args.archive else archive_root()
+        switches.append((f"its eyes to {to}", lambda: senses.switch_sight(trainer, to, root, people, old, new,
+                                                                         folder=folder)))
+    voice = planned["changes"].get("speaker_encoder")
+    spec = frozen.speaker_spec(voice) if voice else None
+    if spec is not None:
+        speaker = frozen.SpeakerEncoder.build(spec, device)
+        switches.append((f"its voice prints to {voice}",
+                         lambda: senses.switch_voices(trainer.cfg, voice, people, folder, speaker)))
+    for what, switch in switches:
+        watched = guarded(switch, lambda: Being.of_trainer(trainer, episodic=store, people=people,
+                                                           checkpoint=args.checkpoint),
+                          NightLog.beside(args.checkpoint), kind="senses", what=what)
+        print(f"  {watched.result.detail}")
+        if watched.undone:
+            print(f"  Undone: {watched.verdict.words()}")
+            return 1
+        trainer.save(args.checkpoint)
+        people.save(folder)
+        print(f"  Kept and saved: {watched.verdict.words()}.")
+    print("  Serve the new encoders on the feature hosts before the life starts.")
+    return 0
+
+
 def parser() -> argparse.ArgumentParser:
     """The argument parser: ``room``, ``grow`` and ``status``, sharing the options that say
     which brain and which machines are measured; and ``fit``, for ``./hbp fit``."""
@@ -220,10 +299,24 @@ def parser() -> argparse.ArgumentParser:
                                               "next nights grow it in steps (--plan: show only)"))
     grow.add_argument("--plan", action="store_true", help="show the plan; change nothing")
     grow.add_argument("--per-night", type=int, default=1, help="steps a night takes (1)")
+    grow.add_argument("--width", type=int, default=0,
+                      help="its residual width (model_dim) grown to N, every region, function-preserving "
+                           "(brain/growth/width.py): a whole number of its attention heads")
+    grow.add_argument("--to", default="", metavar="PRESET",
+                      help="toward a bigger preset's shape: its width, workspace and self cortex depth and "
+                           "memory, over nights, each step within the budget measured that night")
     grow.add_argument("--sight", action="store_true",
                       help="sharper sight too: borrowed vision's scene grid 8x8 -> 16x16, when the "
                            "budget measured now allows it (--plan shows whether it does)")
     grow.set_defaults(func=cmd_grow)
+    eyes = common(sub.add_parser("senses", help="upgrade its senses' encoders keeping what it sees and whom it "
+                                                "knows (--plan: show only; the life stopped to apply)"))
+    eyes.add_argument("--to", required=True, help="a preset whose encoders it takes, or a vision encoder's name")
+    eyes.add_argument("--plan", action="store_true", help="show what changes and what is kept; change nothing")
+    eyes.add_argument("--state", type=Path, default=Path("checkpoints/life.state"),
+                      help="its mind state (the people it knows and its episodes beside it)")
+    eyes.add_argument("--archive", default="", help="its day frames (default: the life's archive)")
+    eyes.set_defaults(func=cmd_senses)
     state = common(sub.add_parser("status", help="how far the growth you asked for has come"))
     state.set_defaults(func=cmd_status)
     speed = sub.add_parser("speed", help="for ./hbp fit --measure: time a brain here on one path (JSON out)")

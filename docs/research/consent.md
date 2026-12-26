@@ -1,6 +1,6 @@
 # Taking part: what is recorded, and your rights
 
-Version 1, December 2026. Read this before your first visit. The owner records which
+Version 2, December 2026. Read this before your first visit. The owner records which
 version you read and what you agreed to (`python -m brain.research.participants add`).
 
 ## What this is
@@ -29,10 +29,20 @@ with your words and movement only.)
   to recognise you. It is turned into a *voice signature*, a few dozen numbers about pitch
   and timbre, and a *voice print*, 512 numbers from a speaker-recognition model. Both are
   kept. They are **biometric data**: they can identify you. The sound recording itself is
-  not kept in its memory.
+  not kept in its memory, unless you tick the voice clips below.
 - **Your face and how you look.** If a camera sees you, views of your face are kept as
   numbers so that it can recognise you, together with how your avatar looks in the world.
   Face views are **biometric data**.
+- **Short clips of your voice, if you tick it (new in version 2).** A few seconds of the sound
+  of your voice each time, at most eight clips (about half a minute in all, the newest kept),
+  from your enrolment and your visits. Without them, when the entity's speaker-recognition
+  model is upgraded it no longer knows your voice until you speak to it again; with them, your
+  voice print is made again from them. The clips are the sound itself: **biometric data**, and
+  more than the numbers above. You may agree to voice prints without agreeing to clips.
+- **Small pictures of your face, if you tick it (new in version 2).** Only when a robot's camera
+  sees you more sharply than the entity's everyday view (which is kept as video anyway): a small
+  crop of your face, at most sixteen, so your face views can be made again when its eyes are
+  upgraded. **Biometric data**. You may agree to face views without agreeing to these.
 - **Your movement and actions in the world.** Where your avatar goes, what you do, and
   what you give it or show it.
 - **Around you.** The record also keeps what it says and does, its inner state while you
@@ -88,7 +98,7 @@ end of the project.
 
 When you withdraw, the owner stops the entity and runs the forgetting
 (`participants withdraw`). It removes your words, your name, your voice prints and
-voice signatures, your face views, how your avatar looks, and what you told it about
+voice signatures, your face views, your voice clips and face crops, how your avatar looks, and what you told it about
 yourself. These are removed from every store the entity keeps (its long memory, its
 people memory, its diary, its conversations, its episodic memory) and from the research
 record. Where something else quoted you or named you, for example the entity saying
@@ -170,9 +180,11 @@ brain, all of its memories and the research record. It comes home when the trip 
   computer could, in principle, read it. When the entity comes home, the copy there is
   deleted, and the record says so.
 - **By agreeing to this text you agree that your data may go too:** your words (in its memory
-  and in the record) and, if you agreed they may be recorded, your voice prints and face views.
+  and in the record) and, if you agreed they may be recorded, your voice prints and face views,
+  and your voice clips and face crops if you ticked them.
 - **People who have not agreed** (a stranger it met, a guest who is not registered) keep their
-  voice prints and face views at home on a trip, unless the owner decides otherwise; the record
+  voice prints, face views and any clips or crops at home on a trip, unless the owner decides
+  otherwise; the record
   then says so, never by name. Their words go with it all the same: they run through its memory
   and the record, and cannot be left behind.
 - Withdrawing works as always. A withdrawal asked for while it is away is carried out once it
@@ -185,6 +197,12 @@ to. If the text changes, you are asked to read the new version and agree again b
 next session; until you do, nothing more about you is recorded. Your pseudonym, and what you
 agreed may be recorded, stay as they were unless you change them.
 
+**What changed in version 2:** only the two new boxes, voice clips and face crops, which you
+tick apart. Everything version 1 says holds unchanged in version 2. As version 1 promised, if you
+agreed to it you are asked to read this version and agree again before your next session; what
+was kept under version 1 stays as it was, and no clip or crop of you is ever kept unless you
+tick them here.
+
 ## Your agreement
 
 | | |
@@ -195,8 +213,10 @@ agreed may be recorded, stay as they were unless you change them.
 | May be recorded: voice (voice signature and voice print) | yes / no |
 | May be recorded: face (face views) | yes / no |
 | May be recorded: movement and actions in the world | yes / no |
+| May be kept: short clips of your voice (new in version 2) | yes / no |
+| May be kept: small crops of your face from a robot's camera (new in version 2) | yes / no |
 | Date | |
-| Consent text version | 1 |
+| Consent text version | 2 |
 | Pseudonym given (filled in by the owner) | |
 | Your signature | |
 | The owner's signature | |

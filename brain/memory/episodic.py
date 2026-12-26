@@ -177,6 +177,8 @@ class EpisodeArchive:
         for path in self.own():
             data = self._load(path)
             keys = data["vectors"].astype(np.float32)
+            if keys.shape[1] < q.shape[0]:            # archived before it grew wider: zero-padded
+                keys = np.pad(keys, ((0, 0), (0, q.shape[0] - keys.shape[1])))
             if keys.shape[1] != q.shape[0]:
                 continue
             scores = keys @ q / np.maximum(np.linalg.norm(keys, axis=1), 1e-12)
@@ -333,6 +335,11 @@ class EpisodicStore:
         """Append one episode, overwriting the oldest when full (which is kept first: it goes to
         the archive with the next save)."""
         vector = vector.detach().reshape(-1).float()
+        if vector.numel() > self.dim:
+            # A brain grown wider (brain/growth/width.py): the store widens with it, its vectors
+            # zero-padded, so cosine recall finds what it found.
+            self.vectors = torch.nn.functional.pad(self.vectors, (0, vector.numel() - self.dim))
+            self.dim = int(vector.numel())
         if vector.numel() != self.dim:
             raise ValueError(f"expected a {self.dim}-d episode vector, got {vector.numel()}")
 
@@ -382,6 +389,9 @@ class EpisodicStore:
         """The ring's ``top_k`` nearest to ``query``, as ``(cosine, Episode)``, best first."""
         if self.count == 0:
             return []
+        if query.numel() > self.dim:          # a brain grown wider: the store widens with it
+            self.vectors = torch.nn.functional.pad(self.vectors, (0, query.numel() - self.dim))
+            self.dim = int(query.numel())
         query = torch.nn.functional.normalize(query.detach().reshape(1, -1).float(), dim=-1)
         keys = torch.nn.functional.normalize(self.active().float(), dim=-1)
         scores = (query.to(keys.device) @ keys.T).squeeze(0)
@@ -397,6 +407,10 @@ class EpisodicStore:
             q = q / max(float(np.linalg.norm(q)), 1e-12)
             for vector, _, _, record in self._let_go:
                 v = vector.astype(np.float32)
+                if v.shape[0] < q.shape[0]:
+                    v = np.pad(v, (0, q.shape[0] - v.shape[0]))
+                if v.shape[0] != q.shape[0]:
+                    continue
                 found.append((float(v @ q / max(float(np.linalg.norm(v)), 1e-12)), Episode(**{**record, "index": -1})))
         if self.archive is not None:
             found += self.archive.search(query, top_k)

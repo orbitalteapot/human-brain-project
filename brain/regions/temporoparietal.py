@@ -33,9 +33,12 @@ OTHERS = ("scene", "text")
 class TemporoparietalJunction(nn.Module):
     """Self against other, and (with a body) reading how someone feels."""
 
-    def __init__(self, model_dim: int, embodied: bool = False):
+    def __init__(self, model_dim: int, embodied: bool = False, born: int = 0):
         super().__init__()
         dim = int(model_dim)
+        # The attention's scale: the root of the width it was born at (a brain grown wider
+        # computes what it did: brain/growth/width.py).
+        self.scale_width = int(born or dim)
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed((torch.initial_seed() + 0x7B) % 2**63)
             self.norm = nn.LayerNorm(dim)
@@ -63,7 +66,7 @@ class TemporoparietalJunction(nn.Module):
         else:
             others = self.norm(tokens[:, slice(*spans[name])].to(dtype))
             query = self.attend(felt)
-            weights = (others @ query.unsqueeze(-1)).squeeze(-1).float() / math.sqrt(felt.shape[-1])
+            weights = (others @ query.unsqueeze(-1)).squeeze(-1).float() / math.sqrt(self.scale_width)
             other = (weights.softmax(dim=-1).unsqueeze(-1).to(dtype) * others).sum(dim=1)
         return self.other(torch.cat([other, felt - other], dim=-1))
 

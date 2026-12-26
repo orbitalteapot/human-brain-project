@@ -183,6 +183,10 @@ ACTIONS: Dict[str, Action] = {a.name: a for a in (
             "mode": MODE}, _move, typed=lambda a: str(a["machine"]), long=True,
            takes_back="If anything fails before it runs there, it runs here again, as it was; here its volumes are "
                       "kept untouched either way."),
+    Action("night_teacher", "where its teacher by night runs, beside the advisor, or off (./hbp place night-teacher)",
+           {"machine": Arg("name", "a machine's name, or off", required=True, pattern=P.NAME), "card": CARD},
+           lambda a: ["place", "night-teacher", "off" if a["machine"] == "off" else
+                      f"{a['machine']}:{'cpu' if a.get('card') is None else a['card']}", "--yes"]),
     Action("place_auto", "place every part as ./hbp fit would (./hbp place --auto)", {},
            lambda a: ["place", "--auto", "--yes"], long=True),
     Action("fit_apply", "set the size a new brain is born with (./hbp fit --apply)",

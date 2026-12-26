@@ -55,7 +55,9 @@ hbp = _load("hbp_console_cli", REPO / "hbp")
 # ------------------------------------------------------------------ the allow-list
 def test_only_the_allowed_actions_are_taken_and_their_arguments_are_checked():
     assert set(A.ACTIONS) == {"place", "move", "place_auto", "fit_apply", "grow", "trip_out", "trip_home",
-                              "backup_now", "changes_approve", "changes_undo", "add_machine"}
+                              "backup_now", "changes_approve", "changes_undo", "add_machine", "night_teacher"}
+    assert A.command("night_teacher", {"machine": "xeon", "card": 1})[2] == ["place", "night-teacher", "xeon:1", "--yes"]
+    assert A.command("night_teacher", {"machine": "off"})[2] == ["place", "night-teacher", "off", "--yes"]
     for name in ("up", "down", "compose", "as-life", "owner", "restore", "rm -rf /", "", None, 7, ["place"]):
         with pytest.raises(A.Refused, match="does not do"):
             A.command(name, {})

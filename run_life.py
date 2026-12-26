@@ -157,8 +157,11 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
     worlds = reference_worlds(cfg, args.beings, args.seed, house=live_in_world.house_options(args),
                               **live_in_world.body_option(args))
     guidance = schedule.fading(args.guidance) if args.guidance > 0 else 0.0
+    from brain.embodiment.growing import day_learner
+
+    day = day_learner(trainer, args, research=research, log=log)       # day learning
     life = Life(trainer, worlds, names=[f"{called}-{i}" for i in range(len(worlds))],
-                guidance=guidance, body=getattr(args, "body", None))
+                guidance=guidance, body=getattr(args, "body", None), day=day)
     voice = None                                 # improve: --voice, loaded once for its nights
     if getattr(args, "voice", "") and args.corpora.exists():
         from brain.agency.build import load_instrument
@@ -189,6 +192,10 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
         except ShardLost as error:
             log(f"[grow] the error, in full: {error.detail}")
             return lost("the accelerated day", error.during("the accelerated day"))
+        if day is not None:              # day learning: kept or dropped before its night trains
+            from brain.embodiment.growing import day_at_night
+
+            day_at_night(day, research=research, log=log, accelerated_day=schedule.days_done + 1)
         phases = night_phases(trainer, args.checkpoint, args.corpora, args.journal, tuner,
                               state=args.state, measure=budget,
                               record=(lambda row: research.night("growth", accelerated=True, **row))

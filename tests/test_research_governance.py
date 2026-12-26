@@ -90,8 +90,8 @@ def build_life(tmp: Path, clock: Clock) -> gov.Stores:
     checkpoints.mkdir(parents=True)
     registry = parts.Registry.at(research)
     registry.add("Owner", "owner")
-    registry.add(NAME, "researcher", consent_date="2027-01-04", text_version="1")
-    registry.add(OTHER, "researcher", consent_date="2027-01-04", text_version="1")
+    registry.add(NAME, "researcher", consent_date="2027-01-04", text_version="2")
+    registry.add(OTHER, "researcher", consent_date="2027-01-04", text_version="2")
     registry.save()
 
     # The people memory: both researchers enrolled (voice views and a voice print).
@@ -317,7 +317,7 @@ def test_a_withdrawn_person_is_forgotten_everywhere_and_everything_still_verifie
     registry = parts.Registry.at(stores.record)
     assert list(registry.people) == ["Owner", OTHER, "[forgotten] R01"]
     assert registry.people["[forgotten] R01"]["withdrawn"] == "2027-01-06"
-    assert registry.add("Ylva", "researcher", text_version="1")["pseudonym"] == "R03"
+    assert registry.add("Ylva", "researcher", text_version="2")["pseudonym"] == "R03"
     with pytest.raises(gov.AlreadyWithdrawn):
         gov.forget_person("R01", stores, log=lambda line: None)
 
@@ -445,7 +445,7 @@ def test_someone_never_registered_is_forgotten_under_a_new_pseudonym(life):
     assert report.stores["record"]["rows_erased"] == 1
     registry = parts.Registry.at(stores.record)
     assert registry.people["[forgotten] G01"]["consent"] is None and NAME in registry.people
-    assert registry.add("Gus", "guest", text_version="1")["pseudonym"] == "G02"
+    assert registry.add("Gus", "guest", text_version="2")["pseudonym"] == "G02"
 
 
 def test_what_counts_as_their_name_and_their_words():
@@ -542,21 +542,21 @@ def test_the_memory_stores_forget_one_and_keep_the_rest(tmp_path):
 def test_pseudonyms_by_role_never_reused_and_consent_required(tmp_path):
     registry = parts.Registry.at(tmp_path)
     assert registry.add("Alex", "owner")["pseudonym"] == "O01"
-    assert registry.add("Anna", "researcher", text_version="1")["pseudonym"] == "R01"
-    assert registry.add("Ben", "researcher", text_version="1", recorded=["words"])["pseudonym"] == "R02"
-    assert registry.add("Gus", "guest", text_version="1")["pseudonym"] == "G01"
+    assert registry.add("Anna", "researcher", text_version="2")["pseudonym"] == "R01"
+    assert registry.add("Ben", "researcher", text_version="2", recorded=["words"])["pseudonym"] == "R02"
+    assert registry.add("Gus", "guest", text_version="2")["pseudonym"] == "G01"
     assert registry.add("Marit", "household")["pseudonym"] == "H01"
     with pytest.raises(parts.RegistryError, match="consent"):
         registry.add("Cleo", "researcher")
     with pytest.raises(parts.RegistryError, match="already"):
-        registry.add("anna", "guest", text_version="1")
+        registry.add("anna", "guest", text_version="2")
     with pytest.raises(parts.RegistryError, match="cannot record"):
-        registry.add("Dora", "guest", text_version="1", recorded=["thoughts"])
+        registry.add("Dora", "guest", text_version="2", recorded=["thoughts"])
     registry.save()
     assert oct(os.stat(tmp_path / "participants.json").st_mode & 0o777) == "0o600"
     again = parts.Registry.at(tmp_path)
     entry = again.people["Anna"]
-    assert entry["consent"]["text_version"] == "1" and entry["consent"]["recorded"] == list(parts.RECORDED)
+    assert entry["consent"]["text_version"] == parts.CONSENT_VERSION and entry["consent"]["recorded"] == list(parts.RECORDED)
     assert entry["withdrawn"] is None and again.people["Marit"]["consent"] is None
     assert again.find("r01")[0] == "Anna" and again.pseudonym("BEN") == "R02"
     assert again.allows("Anna", "voice")[0] and not again.allows("Ben", "voice")[0]
@@ -564,7 +564,7 @@ def test_pseudonyms_by_role_never_reused_and_consent_required(tmp_path):
     again.save()
     third = parts.Registry.at(tmp_path)
     del third.people["[forgotten] R02"]                            # even if the entry is lost
-    assert third.add("Cleo", "researcher", text_version="1")["pseudonym"] == "R03"
+    assert third.add("Cleo", "researcher", text_version="2")["pseudonym"] == "R03"
 
 
 def test_the_command_line_registers_and_enrols_a_researcher(tmp_path, capsys, monkeypatch):
@@ -581,7 +581,7 @@ def test_the_command_line_registers_and_enrols_a_researcher(tmp_path, capsys, mo
     root = str(tmp_path / "research")
     enrol = ["--", "--voice", str(path), "--state", str(state), "--voice-model", "stand-in",
              "--encode-on-coordinator"]
-    assert parts.main(["--root", root, "add", "Anna", "--role", "researcher", "--consent-version", "1"]
+    assert parts.main(["--root", root, "add", "Anna", "--role", "researcher", "--consent-version", "2"]
                       + enrol) == 0
     out = capsys.readouterr().out
     assert "Anna is R01" in out and "Enrolled Anna (researcher)" in out
@@ -593,7 +593,7 @@ def test_the_command_line_registers_and_enrols_a_researcher(tmp_path, capsys, mo
     assert parts.Registry.at(root).people["Anna"]["enrolled"]["with"] == ["voice"]
 
     # No voice consent, no voice enrolment; nobody unregistered either.
-    assert parts.main(["--root", root, "add", "Ben", "--role", "guest", "--consent-version", "1",
+    assert parts.main(["--root", root, "add", "Ben", "--role", "guest", "--consent-version", "2",
                        "--recorded", "words,movement"] + enrol) == 2
     assert "did not agree" in capsys.readouterr().out
     assert PeopleMemory.load(state.parent / "memory" / "people").by_name("Ben") is None
@@ -618,8 +618,8 @@ def test_enrolment_between_accounts_reads_one_entry_on_standard_input(tmp_path, 
     monkeypatch.setenv("BRAIN_DEVICES", str(tmp_path / "devices.json"))
     root = str(tmp_path / "research")
     common = ["--root", root, "--visitors-file", str(tmp_path / "visitors.json")]
-    assert parts.main(common + ["add", "Anna", "--role", "researcher", "--consent-version", "1"]) == 0
-    assert parts.main(common + ["add", "Ben", "--role", "guest", "--consent-version", "1",
+    assert parts.main(common + ["add", "Anna", "--role", "researcher", "--consent-version", "2"]) == 0
+    assert parts.main(common + ["add", "Ben", "--role", "guest", "--consent-version", "2",
                                 "--recorded", "words"]) == 0
     capsys.readouterr()
     assert parts.main(common + ["show", "Anna", "--as-registry"]) == 0
@@ -1160,20 +1160,19 @@ def test_system_check_finds_a_withdrawal_that_did_not_finish(life, tmp_path, mon
 
 
 # ------------------------------------------------------------------ consent text versions
-def test_someone_who_agreed_to_an_older_consent_text_agrees_again_before_taking_part(tmp_path, capsys,
-                                                                                    monkeypatch):
+def test_someone_who_agreed_to_an_older_consent_text_agrees_again_before_taking_part(tmp_path, capsys):
     """When the consent text changes, ``CONSENT_VERSION`` changes with it. Someone who agreed
     to the text before is refused a session, saying so, until the owner records that they read
     the text as it is now and agreed: same pseudonym, the old consent kept in their history,
     what they agreed may be recorded kept unless changed. ``add`` takes only a text one takes
-    part under (``AGREEABLE``). Shown here as the code would be after a second version."""
-    assert parts.CONSENT_VERSION == "1" and parts.AGREEABLE == ("1",)
+    part under (``AGREEABLE``). Version 2 added voice clips and face crops, ticked apart: someone
+    who agreed to version 1 agrees again before anything more is recorded, as version 1 said."""
+    assert parts.CONSENT_VERSION == "2" and parts.AGREEABLE == ("2",)
     registry = parts.Registry.at(tmp_path)
-    registry.add("Anna", "researcher", text_version="1", recorded=["words", "movement"])
+    registry.add("Anna", "researcher", text_version="2", recorded=["words", "movement"])
+    registry.people["Anna"]["consent"]["text_version"] = "1"          # agreed before version 2
     registry.add("Marit", "household")
     registry.save()
-    monkeypatch.setattr(parts, "CONSENT_VERSION", "2")
-    monkeypatch.setattr(parts, "AGREEABLE", ("2",))
     with pytest.raises(parts.RegistryError, match="not the consent text as it is now"):
         parts.Registry.at(tmp_path).add("Cleo", "researcher", text_version="1")
 
@@ -1182,6 +1181,7 @@ def test_someone_who_agreed_to_an_older_consent_text_agrees_again_before_taking_
         rec.check_participants(tmp_path, session)
     allowed, why = parts.Registry.at(tmp_path).allows("Anna")
     assert not allowed and "participants consent" in why
+    assert not parts.keeps(parts.Registry.at(tmp_path).people["Anna"], "voice_clips")
     assert parts.main(["--root", str(tmp_path), "list"]) == 0
     assert "v1 (old)" in capsys.readouterr().out
 

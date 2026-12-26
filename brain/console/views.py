@@ -210,9 +210,19 @@ def machines_view(status: Dict[str, object], now: Optional[float] = None) -> Dic
                  ("on the phones: each person's model under llama-server (docs/setup.md, phones and small PCs); a card "
                   "here can take them instead" if r in (fitted.get("phones") or []) else "")}
                 for r in P.PARTS if r not in roles]
+    from .. import night_teacher
+
+    night = dict(plan.get("night_teacher") or fitted.get("night_teacher") or {})
+    if night:
+        # Its teacher by night (brain/night_teacher.py), on the machine that runs it, in words.
+        night["limit"] = night.get("limit") or (plan.get("tuning") or {}).get("night_teacher_limit")
+        night["words"] = night_teacher.words(night)
+        for machine in out:
+            if machine["name"] == night.get("machine"):
+                machine["by_night"] = night["words"]
     return {"machines": out, "blocks": blocks, "unplaced": unplaced, "shards": plan.get("shards") or [],
             "plan": {k: plan.get(k) for k in ("written", "by", "saved", "preset", "pace")}, "here": here,
-            "trip": status.get("trip") or {}}
+            "trip": status.get("trip") or {}, "night_teacher": night}
 
 
 def data_view(status: Dict[str, object], now: Optional[float] = None) -> Dict[str, object]:

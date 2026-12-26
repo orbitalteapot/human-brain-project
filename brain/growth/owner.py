@@ -35,6 +35,14 @@ they can ask for the largest brain the resources now allow:
 * **Recorded as growth.** Each step is a ``growth`` episode in its autobiography ("I
   grew, as my owner asked: ...") and, where a life keeps one, a ``night`` row with phase
   ``growth`` in the research record.
+* **Still itself, measured** (``brain/eval/continuity_of_self.py``): where the night gives the
+  battery (``continuity``), each step is taken between two of its runs — recall of its own
+  episodes, the people it knows, its name and how it describes itself, its choices, its
+  self-model's account of its state, its life story — and judged against what an ordinary
+  night changes (measured on its own nights, never guessed). A step past that is undone at
+  once, the plan keeps why (``undone``; ``status`` says it), and the battery's row goes to
+  the record. Until three ordinary nights are measured there is nothing to judge against,
+  and the step waits.
 
 Only the owner's commands write a plan (``python -m brain.growth grow``, ``./hbp grow``);
 nothing the being can run imports this module (tests/test_growth_owner.py).
@@ -92,19 +100,24 @@ class Shape:
     capacity: int               # episodes
     parameters: int = 0         # trainable
     grid: int = 0               # borrowed vision's scene grid, tokens a side (0: no such sight)
+    width: int = 0              # the residual width, model_dim (0: not planned)
+    self_layers: int = 0        # the self cortex's depth (0: not planned)
 
     def at_least(self, other: "Shape") -> "Shape":
         """The larger of the two in every dimension: a plan's target never
         shrinks anything."""
         return Shape(max(self.layers, other.layers), max(self.hidden, other.hidden),
                      max(self.capacity, other.capacity), max(self.parameters, other.parameters),
-                     max(self.grid, other.grid))
+                     max(self.grid, other.grid), max(self.width, other.width),
+                     max(self.self_layers, other.self_layers))
 
     def describe(self) -> str:
         """The shape in words for the owner."""
         return (f"{self.layers} workspace layers x {self.hidden} feed-forward units, memory "
                 f"{self.capacity:,} episodes"
                 + (f", scene grid {self.grid}x{self.grid}" if self.grid else "")
+                + (f", width {self.width}" if self.width else "")
+                + (f", a self cortex of {self.self_layers} layers" if self.self_layers else "")
                 + (f", {self.parameters / 1e9:.2f}B trainable" if self.parameters else ""))
 
 
@@ -121,7 +134,25 @@ def shape_of(cfg, budget: Budget) -> Shape:
     hidden = int(getattr(budget, "hidden", 0) or 0) or int(getattr(cfg, "workspace_ffn_hidden", 0) or 0) \
         or ops.default_hidden(cfg.model_dim)
     return Shape(int(cfg.transformer_layers), hidden, int(cfg.episodic_capacity), budget.trainable,
-                 _grid(cfg))
+                 _grid(cfg), int(cfg.model_dim), _self_layers(cfg))
+
+
+def _self_layers(cfg) -> int:
+    layers = int(getattr(cfg, "self_cortex_layers", -1))
+    return int(cfg.transformer_layers) if layers < 0 else layers
+
+
+def preset_shape(name: str, cfg) -> Shape:
+    """A preset's shape for a living brain to grow toward (``./hbp grow --to PRESET``): its width,
+    workspace depth, the self cortex's depth and its memory; the feed-forward as the brain's own
+    (``widen`` steps grow it only where the budget is planned for it)."""
+    from ..config import PRESETS, Config, apply_preset
+
+    if name not in PRESETS:
+        raise ops.Refused(f"no preset {name!r}")
+    want = apply_preset(Config(), name)
+    return Shape(int(want.transformer_layers), 0, int(want.episodic_capacity), 0, 0,
+                 int(want.model_dim), _self_layers(want))
 
 
 def sight_offer(cfg, budget) -> Dict[str, object]:
@@ -240,6 +271,8 @@ def steps_between(now: Shape, target: Shape) -> List[str]:
     """The nightly steps from ``now`` to ``target``, in order: sharper sight (when asked),
     memory, then deeper and wider alternately."""
     out: List[str] = []
+    if target.width and target.width > now.width:
+        out.append("width")             # first: what grows after it grows at the new width
     if now.grid and target.grid > now.grid:
         out.append("sharpen")
     capacity = now.capacity
@@ -256,6 +289,7 @@ def steps_between(now: Shape, target: Shape) -> List[str]:
             hidden = min(hidden + ops.widen_step(hidden), target.hidden)
             out.append("widen")
         deeper = not deeper
+    out += ["deepen_self"] * max(0, int(target.self_layers or 0) - int(now.self_layers or 0))
     return out
 
 
@@ -271,6 +305,8 @@ class OwnerPlan:
     done: List[Dict[str, object]] = field(default_factory=list)
     waited: List[Dict[str, object]] = field(default_factory=list)
     status: str = "growing"
+    #: Steps the continuity battery undid (``brain/eval/continuity_of_self.py``): what, why, when.
+    undone: List[Dict[str, object]] = field(default_factory=list)
 
     def save(self, path: Path) -> Path:
         """Write the plan to ``path`` atomically (a temporary file renamed over it);
@@ -340,11 +376,15 @@ def describe_plan(cfg, budget: Budget, target: Shape, per_night: int = 1,
 
 
 def ask(checkpoint: Path, cfg, budget: Budget, per_night: int = 1,
-        memory_filling: bool = True, sight: bool = False) -> OwnerPlan:
+        memory_filling: bool = True, sight: bool = False, toward: Optional[Shape] = None) -> OwnerPlan:
     """The owner asks: the largest shape now, written beside the checkpoint; with
-    ``sight``, a scene grid twice as fine too, when the budget allows it now."""
+    ``sight``, a scene grid twice as fine too, when the budget allows it now. ``toward``: a shape
+    asked for besides (``--width``, ``--to PRESET``): the plan reaches it in every dimension it
+    names, each step checked against the budget measured that night."""
     now = shape_of(cfg, budget)
     target = largest(cfg, budget, memory_filling=memory_filling).at_least(now)
+    if toward is not None:
+        target = target.at_least(toward)
     if sight:
         offer = sight_offer(cfg, budget)
         if not offer["able"]:
@@ -368,41 +408,91 @@ def _current(trainer) -> Shape:
     if ffn is not None:
         trial = ffn._modules.get("extra")
         hidden = ffn.down_proj.in_features + (trial.down_proj.in_features if trial is not None else 0)
+    try:
+        self_layers = len(ops.stack_of(trainer.model, "self").layers)
+    except ops.Refused:
+        self_layers = 0
     return Shape(ops.layer_count(trainer.model), hidden, int(trainer.cfg.episodic_capacity),
-                 sum(p.numel() for p in trainer._trainable), _grid(trainer.cfg))
+                 sum(p.numel() for p in trainer._trainable), _grid(trainer.cfg), int(trainer.cfg.model_dim),
+                 self_layers)
+
+
+def _take(trainer, kind: str, now: "Shape", target: "Shape", plan: "OwnerPlan", budget, stores,
+          fold: bool) -> ops.Growth:
+    """One step of the plan, as the operations take it (``Refused`` when it does not fit)."""
+    if kind == "widen":
+        units = min(ops.widen_step(now.hidden), target.hidden - now.hidden)
+        return ops.widen(trainer, units=units, budget=budget, seed=len(plan.done), fold=fold)
+    if kind == "memory":
+        return ops.grow_memory(trainer, stores, capacity=min(ops.memory_step(now.capacity),
+                                                             target.capacity), budget=budget)
+    if kind == "sharpen":
+        return ops.sharpen(trainer, budget)
+    if kind == "width":
+        from . import width
+
+        return width.widen(trainer, int(target.width), budget=budget, stores=stores, seed=len(plan.done))
+    if kind == "deepen_self":
+        return ops.deepen(trainer, budget, part="self")
+    return ops.deepen(trainer, budget)
 
 
 def tonight(trainer, checkpoint: Path, budget: Optional[Budget] = None, stores: Sequence = (),
             record: Optional[Callable[[Dict[str, object]], None]] = None,
-            log: Callable[[str], None] = print, fold: bool = True) -> List[ops.Growth]:
+            log: Callable[[str], None] = print, fold: bool = True,
+            continuity: Optional[Callable[[], object]] = None,
+            measured: Optional[Callable[[Dict[str, object]], None]] = None) -> List[ops.Growth]:
     """Tonight's steps of the owner's plan, if one is waiting. Returns what grew.
     ``fold=False``: new units stay beside the feed-forward until ``settle()`` (the night
-    trains them alone on its moments first, ``tuning.tune(trained=...)``)."""
+    trains them alone on its moments first, ``tuning.tune(trained=...)``).
+
+    ``continuity``: the being as it is now (``continuity_of_self.Being``), for the battery
+    to run before and after each step (the module docstring); ``measured`` gets the battery's
+    row for the research record. Without it the steps are taken as before (a caller that
+    measures nothing)."""
     path = plan_path(checkpoint)
     plan = OwnerPlan.load(path)
     if plan is None or plan.status != "growing":
         return []
     target = Shape(**plan.target)
     grown: List[ops.Growth] = []
+    nights = None
+    if continuity is not None:
+        from ..eval.continuity_of_self import NightLog
+
+        nights = NightLog.beside(checkpoint)
     for _ in range(max(int(plan.per_night), 1)):
         now = _current(trainer)
-        steps = steps_between(Shape(now.layers, now.hidden, now.capacity, grid=now.grid), target)
+        steps = steps_between(Shape(now.layers, now.hidden, now.capacity, grid=now.grid, width=now.width,
+                                    self_layers=now.self_layers), target)
         if not steps:
             plan.status = "reached"
             break
         kind = steps[0]
+        waiting = nights.waiting() if nights is not None else ""
+        if waiting:
+            plan.waited.append({"at": time.time(), "kind": kind, "why": waiting})
+            plan.waited = plan.waited[-20:]
+            log(f"[growth] the owner's next step ({kind}) waits: {waiting}")
+            break
         try:
-            if kind == "widen":
-                units = min(ops.widen_step(now.hidden), target.hidden - now.hidden)
-                growth = ops.widen(trainer, units=units, budget=budget, seed=len(plan.done), fold=fold)
-            elif kind == "memory":
-                growth = ops.grow_memory(trainer, stores,
-                                         capacity=min(ops.memory_step(now.capacity), target.capacity),
-                                         budget=budget)
-            elif kind == "sharpen":
-                growth = ops.sharpen(trainer, budget)
+            if nights is None:
+                growth = _take(trainer, kind, now, target, plan, budget, stores, fold)
             else:
-                growth = ops.deepen(trainer, budget)
+                from ..eval.continuity_of_self import guarded
+
+                watched = guarded(lambda kind=kind, now=now: _take(trainer, kind, now, target, plan,
+                                                                   budget, stores, fold),
+                                  continuity, nights, kind="growth", what=f"{kind}, as the owner asked",
+                                  record=measured, say=log)
+                growth = watched.result
+                if watched.undone:
+                    plan.undone.append({"at": time.time(), "kind": kind, "detail": growth.detail,
+                                        "why": watched.verdict.words()})
+                    plan.undone = plan.undone[-20:]
+                    log(f"[growth] the owner's step ({growth.detail}) was undone: it did not stay "
+                        f"itself ({watched.verdict.words()})")
+                    break
         except ops.Refused as refused:
             plan.waited.append({"at": time.time(), "kind": kind, "why": str(refused)})
             plan.waited = plan.waited[-20:]
@@ -440,4 +530,8 @@ def status(checkpoint: Path) -> str:
             f"{'s' if len(plan.done) != 1 else ''} taken")
     if plan.waited and plan.status == "growing":
         text += f"; last waited: {plan.waited[-1]['why']}"
+    if plan.undone:
+        last = plan.undone[-1]
+        text += (f"; {len(plan.undone)} step{'s' if len(plan.undone) != 1 else ''} undone to keep it "
+                 f"itself, the last ({last.get('detail', last.get('kind'))}): {last.get('why')}")
     return text

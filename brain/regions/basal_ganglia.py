@@ -98,6 +98,9 @@ class BasalGanglia(nn.Module):
         from .. import modalities
 
         if modalities.embodied(cfg):
+            from ..config import born_width
+
+            self.scale_width = born_width(cfg)     # the values' scale, at the width it was born at
             with torch.random.fork_rng(devices=[]):
                 torch.manual_seed((torch.initial_seed() + 0xB61) % 2**63)
                 self.option_query = nn.Linear(dim, cfg.model_dim)
@@ -129,7 +132,13 @@ class BasalGanglia(nn.Module):
         rest of the region's outputs."""
         query = self.option_query(state.to(self.dtype)).float()
         key = self.option_key(options.to(self.dtype)).float()
-        return (query.unsqueeze(1) * key).sum(-1) / float(key.shape[-1]) ** 0.5
+        return (query.unsqueeze(1) * key).sum(-1) / float(self.scale_width) ** 0.5
+
+    def critic_value(self, memory: torch.Tensor) -> torch.Tensor:
+        """The critic's value of ``memory`` alone, ``(batch,)``: what ``forward`` gives beside
+        the logits, computed at the value head's own precision (the day's step runs it with its
+        float32 weights in place: ``brain/day_learning.py``)."""
+        return self.value_head(memory.to(self.value_head[0].weight.dtype)).squeeze(-1)
 
     def critic_parameters(self) -> list:
         """The critic — the value head, the striatum's estimate of what its state is worth —

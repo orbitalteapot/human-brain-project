@@ -76,6 +76,8 @@ from .data.subvocab import (
 #: (letters, digits, ``.``, ``_``, ``-``: never a colon), so the model is everything after
 #: the second colon.
 REMOTE_PREFIX = "remote:"
+#: ``llama:<url>#<gguf>`` — a teacher served by llama.cpp's server (``brain/llama_teacher.py``).
+LLAMA_PREFIX = "llama:"
 
 
 def split_remote(name: str) -> Optional[tuple]:
@@ -212,6 +214,8 @@ class LanguageTeacher:
             return teacher
         if spec.name.startswith(REMOTE_PREFIX):
             return cls._load_remote(teacher, spec)
+        if spec.name.startswith(LLAMA_PREFIX):
+            return cls._load_llama(teacher, spec)
         from .core.backend import CoreTooLarge
 
         try:
@@ -253,6 +257,24 @@ class LanguageTeacher:
             return teacher
         teacher.core = core
         teacher.tokenizer = core.tokenizer
+        print(f"Teacher {spec.name}: {teacher.describe()}")
+        return teacher
+
+    @staticmethod
+    def _load_llama(teacher: "LanguageTeacher", spec: TeacherSpec) -> "LanguageTeacher":
+        """A teacher served by llama.cpp (``llama:<url>#<gguf>``, ``brain/llama_teacher.py``): its
+        LM head is read from the GGUF here, its hidden states asked of the server at each text
+        step. A GGUF that cannot be read leaves the corpus alone, said once."""
+        try:
+            from .llama_teacher import GGUFVocabulary, LlamaTeacherCore
+
+            core = LlamaTeacherCore(spec.name)
+        except Exception as error:
+            print(f"Teacher {spec.name!r} is not available ({type(error).__name__}: {error}).\n"
+                  f"  Training continues on the corpus alone.")
+            return teacher
+        teacher.core = core
+        teacher.tokenizer = GGUFVocabulary(core.head.tokens)
         print(f"Teacher {spec.name}: {teacher.describe()}")
         return teacher
 
@@ -418,6 +440,9 @@ class LanguageTeacher:
         if self.remote and getattr(self.core, "mismatch", None):
             # The device hosting it loaded a model whose vocabulary is not this one.
             return False
+        if hasattr(self.core, "agrees") and not isinstance(student, int):
+            # A GGUF's tokens, compared with the brain's string for string (llama_teacher.py).
+            return self.core.agrees(student)
         if isinstance(student, int):
             return teacher_vocab == student
         known = self._verdicts.get(id(student))

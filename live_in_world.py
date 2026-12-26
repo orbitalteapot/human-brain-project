@@ -59,6 +59,7 @@ import os
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 import argparse
+import copy
 import dataclasses
 import datetime as dt
 import sys
@@ -501,6 +502,13 @@ class Living:
                     if episodes.exists() else None)
         self.session = InteractionSession(model, cfg, device, state=state, episodic=episodic,
                                           ear_backend="learned", state_path=args.state)
+        # >>> clips: whose voice clips and face crops may be kept as they are: the owner's own, and
+        # others' by their consent as the research record's writer reads it (brain/memory/clips.py)
+        if self.session.life is not None and self.research is not None:
+            research = self.research
+            self.session.life.keeps = lambda person, kind: bool(person.owner) or research.consents().keeps(
+                person.name, kind)
+        # <<< clips
         # Its body: this machine and the owner's enrolled devices, kept current by this
         # process's device coordinator (brain/remote.py), as talk.py's: an aux brain on one of
         # them is a consultant its Mind is offered. Its body in the world joins it below.
@@ -524,6 +532,7 @@ class Living:
             say_self_change(args)              # the gate's probe of its sandbox, and its answer
             if self.mind.instruments.voice is not None:          # by day and by night
                 self.mind.instruments.voice = OneAtATime(self.mind.instruments.voice)
+        self.day = self._day_learning()                                 # day learning
         self.lock = threading.RLock()
         if self.mind is not None:                 # the page's /api/say waits its turn
             turn = self.mind.turn
@@ -912,9 +921,11 @@ class Living:
         from brain.embodiment.night import relive_phase
         from brain.training import LifespanTrainer
 
+        self._day_at_night()             # day learning: kept or dropped before the night trains
         self.save()
         args, cfg = self.args, self.cfg
         learnable = self._night_begins()                                # research
+        self._day_row()                                                 # day learning: its row
         # >>> core across machines, and a brain larger than its machines: how tonight trains is
         # decided at its start (brain/regionparallel/lifecore.py, brain/growth/partial.py) —
         # whole, across the core shards, only some workspace layers, or nothing
@@ -944,6 +955,32 @@ class Living:
         self.trainer = trainer
         if trainer is not None:
             self._offload_to(trainer.model)               # the night's layers on the card first
+            from brain.night_teacher import attach        # the advisor's model on what is free, governed
+
+            self._night_teacher = attach(trainer)
+        # >>> continuity of self (brain/eval/continuity_of_self.py): the battery as the night
+        # begins (here, in the night's thread, before its first phase) and as it ends (_woke), and
+        # around every growth step (tune): what an ordinary night changes is what a growth step
+        # is judged against
+        self._continuity, self._night_watch = None, None
+        if trainer is not None:
+            from brain.eval.continuity_of_self import Being, NightLog, NightWatch, recorder
+
+            store = getattr(self.session, "episodic", None)
+            memory = getattr(self.session, "life", None)
+
+            def being(trainer=trainer):
+                # The people it knows as they are now, copied while the day's tick cannot change
+                # them (a few views a person); the episodes are only searched.
+                with self.lock:
+                    people = copy.deepcopy(getattr(memory, "people", None))
+                return Being.of_trainer(trainer, episodic=store, people=people,
+                                        checkpoint=self.args.checkpoint)
+            self._continuity = being
+            self._night_watch = NightWatch(NightLog.beside(self.args.checkpoint),
+                                           record=recorder(self.research))
+            self._night_watch.evening(being())
+        # <<< continuity of self
         # >>> life memory: the day's diary entry, first thing at night (brain/memory/diary.py)
         life = getattr(self.session, "life", None)
         if life is not None:
@@ -988,6 +1025,7 @@ class Living:
                 trainer, journal, corpus, self.tuner, None, trainer.self_model, since=began,
                 measure=budget, checkpoint=args.checkpoint,
                 record=(lambda row: research.night("growth", **row)) if research is not None else None,
+                continuity=self._continuity, measured=self._night_watch.record if self._night_watch else None,
                 **common)
             connect = connect_phase(trainer, journal, corpus, since=began, **common)
             if connect is not None:
@@ -1004,10 +1042,13 @@ class Living:
             from brain.embodiment.growing import grow_phase, reference_worlds
 
             if self.plan.whole:
+                from brain.embodiment.growing import day_learner
+
                 phases["grow"] = grow_phase(
                     trainer, schedule, lambda: reference_worlds(cfg, getattr(args, "beings", 4), args.seed,
                                                                 **body_option(args)),
-                    schedule.fading(getattr(args, "guidance", 0.8)))
+                    schedule.fading(getattr(args, "guidance", 0.8)),
+                    day=day_learner(trainer, args, research=self.research), research=self.research)
             else:
                 # Its accelerated days train the whole brain, as run_life.py lives them: on a
                 # night that trains only some workspace layers they wait, and say so.
@@ -1102,6 +1143,8 @@ class Living:
                        lost=getattr(report, "lost", "") or None,                # core across machines
                        trained=getattr(report, "trained", "") or None,
                        plan=plan.as_dict() if plan is not None and not plan.whole else None,
+                       # its teacher by night: how often it was asked, and what it cost (brain/night_teacher.py)
+                       teacher=governor.report() if (governor := getattr(self, "_night_teacher", None)) else None,
                        provenance=provenance(checkpoint=self.args.checkpoint))
 
     def _night_moved(self, before: str, now: str) -> None:
@@ -1158,6 +1201,7 @@ class Living:
         if trainer is None:
             if core is not None:
                 core.close()
+            self._day_morning(saved=False)                              # day learning
             self._night_report(report)                                  # research
             return
         self.nights.append(report)                                      # life
@@ -1177,11 +1221,16 @@ class Living:
                 remember_night(self.mind.self_model, report)
             self.trainer = None
             self._offload_after(report)
+            self._day_morning(saved=False)                              # day learning
             self._night_report(report, saved=False)                     # research
             return
         remember_night(trainer.self_model, report)
         if self.mind is not None:                # the self it talks as knows it slept
             remember_night(self.mind.self_model, report)
+        watch = getattr(self, "_night_watch", None)                     # continuity of self
+        if watch is not None and report.changed:
+            grew = [g.detail for g in getattr(trainer, "growths", []) if not g.undone]
+            watch.morning(self._continuity(), ordinary=not grew, what="; ".join(grew))
         if getattr(self, "tuner", None) is not None:                    # life
             from brain.agency.build import save_tuner
 
@@ -1217,7 +1266,104 @@ class Living:
             core.close()
         self.trainer = None
         self._offload_to(self.model)
+        self._day_morning(saved=bool(saved and saved.get("saved")))     # day learning
         self._night_report(report, saved=None if saved is None else bool(saved.get("saved")))  # research
+
+    # ------------------------------------------------------------- day learning
+    def _day_learning(self):
+        """Its day learning (``brain/day_learning.py``, ``--day-learning``): a ``DayLearner`` on the
+        living brain, the session's (which keeps each moment's errors), paced here (its steps take
+        the time a tick has to spare: ``_day_work``), its ``day`` rows in the research record, and
+        what it learned today before it stopped taken back from beside the checkpoint. None when
+        the owner turned it off (a day's changes kept beside the checkpoint are let go then)."""
+        from brain.day_learning import DayLearner, mode_of, sidecar
+
+        mode = mode_of(self.args)
+        kept = sidecar(self.args.checkpoint)
+        if mode == "off":
+            if kept.exists():
+                kept.unlink()
+                print("[day] day learning is off: the day's changes kept beside the checkpoint are let go")
+            return None
+        research = self.research
+        record = (lambda row: research.write("day", row, who="entity")) if research is not None else None
+        day = DayLearner(self.model, mode=mode, record=record)
+        day.paced = True
+        said = day.restore(kept)
+        if said != "nothing kept":
+            print(f"[day] what it learned the day it stopped: {said}")
+        if getattr(self.args, "fork_day_learning", None) == "frozen":         # a fork (research/targets.py)
+            day.freeze("fork", "a fork: nothing in it is learned from")
+        self.session.day = day
+        return day
+
+    def _day_work(self, began: float) -> None:
+        """(Under the life's lock, at the end of a tick.) The day's learning, in the time this tick
+        has to spare: with the world in lockstep or paced to the clock, a stage of a due step runs
+        only where it fits what ``brain/growth/speed.py``'s ``tick_allowance`` gives a tick (a
+        tick of the world, or the life's usual tick and one stage where that is longer); one that
+        does not fit waits for a tick with more room. With ``--fast`` nothing waits on a clock:
+        what is due runs."""
+        day = getattr(self, "day", None)
+        if day is None:
+            return
+        spent = time.perf_counter() - began
+        if day.due:
+            if getattr(self.args, "fast", False):
+                day.work(None)
+            else:
+                import statistics
+
+                from brain.growth.speed import tick_allowance
+
+                usual = statistics.median(day.ticks) if day.ticks else spent
+                day.work(tick_allowance(usual, day.estimate(day.next_stage())) - spent)
+        day.ticks.append(spent)
+
+    def _day_controls(self) -> None:
+        """(Under the life's lock.) A research session whose protocol froze day learning
+        (``day_learning = false``: its session's ``meta``) holds it still while it is open."""
+        day = getattr(self, "day", None)
+        record = getattr(self.research, "record", None)
+        if day is None or record is None:
+            return
+        asked = sorted(sid for sid, info in (getattr(record, "open_sessions", {}) or {}).items()
+                       if (info.get("meta") or {}).get("day_learning") is False)
+        if asked:
+            day.freeze("protocol", f"a protocol froze it for its session ({', '.join(asked)})")
+        else:
+            day.thaw("protocol")
+
+    def _day_at_night(self) -> None:
+        """The start of the night: whether the day's learning helped, measured on the day's
+        held-out moments, each group's delta kept (folded into the weights the night trains) or
+        dropped (``DayLearner.night``), under the life's lock, before the night's trainer takes the
+        living brain's weights. Its row is written once the night's ``begin`` row is
+        (``_day_row``)."""
+        day = getattr(self, "day", None)
+        self._day_decision = None
+        if day is None:
+            return
+        with self.lock:
+            self._day_decision = day.night()
+        print(f"[night] day: {self._day_decision['summary']}")
+
+    def _day_row(self) -> None:
+        """The night's ``day`` row: the decision with its numbers, as a phase's row is written."""
+        decision = getattr(self, "_day_decision", None)
+        if decision is not None and self.research is not None:
+            self.research.night("day", summary=decision["summary"], kept=decision["kept"],
+                                report=decision["report"])
+
+    def _day_morning(self, saved: bool) -> None:
+        """Morning: a new day on the weights the living brain has now. A night that saved its
+        checkpoint saved what was folded into it; one that did not leaves it beside the
+        checkpoint (``DayLearner.folded``) for a restart to take back."""
+        day = getattr(self, "day", None)
+        if day is None:
+            return
+        with self.lock:
+            day.morning(saved)
 
     # ------------------------------------------------------------- each tick
     def tick(self) -> None:
@@ -1369,6 +1515,7 @@ class Living:
             if research is not None:                                    # research
                 self._record_tick(obs, said, result, heard_rows, sent, action, guided,
                                   {k: v[0] for k, v in chosen.items()}, needs, sample)
+            self._day_work(began)                                       # day learning
         self._timed(began, world_before)
 
     # >>> research ---------------------------------------------- what the tick writes
@@ -1505,6 +1652,7 @@ class Living:
             learning = self.research.learning()
             if learning != self._learning:
                 self._learning_changed(learning)
+            self._day_controls()                                        # day learning
 
     def _learning_changed(self, learning: bool) -> None:
         """A research session began or ended (under the life's lock): while any open one
@@ -1514,6 +1662,12 @@ class Living:
         if learning == self._learning:
             return
         self._learning = learning
+        day = getattr(self, "day", None)                                # day learning: held still
+        if day is not None:
+            if learning:
+                day.thaw("research")
+            else:
+                day.freeze("research", "a research session asked not to be learned from")
         if self.mind is not None:
             self.mind.journal = self._journal_now(self._journal)
             for queued in ("_pending_states", "_pending_actions", "_pending_rewards"):
@@ -1797,6 +1951,11 @@ class Living:
             from brain.agency.build import save_mind
 
             steps.append(("its self", lambda: save_mind(self.mind, self.args.checkpoint)))
+        day = getattr(self, "day", None)                                # day learning
+        if day is not None:
+            from brain.day_learning import sidecar
+
+            steps.append(("what it learned today", lambda: day.save(sidecar(self.args.checkpoint))))
         with self.lock:
             save_each(steps)
 
@@ -2041,6 +2200,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--lockstep", action="store_true",
                         help="its world runs in lockstep (it waits for each act): the life paces itself to at most "
                              "one tick a TICK_SECONDS, so the world never runs ahead of the house's clock")
+    parser.add_argument("--day-learning", choices=("on", "frozen", "off"), default="on",
+                        help="whether two small parts of its brain learn by day from each moment's errors "
+                             "(brain/day_learning.py: the cerebellum's predictor and the striatum's critic, "
+                             "bounded and checked at the start of each night): on; frozen (what it learned "
+                             "today is kept for the night's check, nothing new is learned); off (nothing learns "
+                             "by day, and a day's changes kept beside the checkpoint are let go)")
     parser.add_argument("--preset", default=None)
     parser.add_argument("--teacher", default="auto",
                         help="a new life's teacher: auto (its preset's, brain/teachers.py), none, "

@@ -613,7 +613,9 @@ def consolidate_phase(trainer, journal, corpus, episodic=None, self_model=None, 
 def tune_phase(trainer, journal, corpus, tuner, episodic=None, self_model=None,
                temperature: float = 1.0, since: Optional[int] = None,
                measure: Optional[Callable[[], object]] = None, checkpoint=None,
-               record: Optional[Callable[[Dict[str, object]], None]] = None, **options) -> Phase:
+               record: Optional[Callable[[Dict[str, object]], None]] = None,
+               continuity: Optional[Callable[[], object]] = None,
+               measured: Optional[Callable[[Dict[str, object]], None]] = None, **options) -> Phase:
     """``since``: the journal offset the night began at, so tuning trains on tonight's
     material even after consolidation marked it (``tonight(journal)``).
 
@@ -623,10 +625,18 @@ def tune_phase(trainer, journal, corpus, tuner, episodic=None, self_model=None,
 
     ``checkpoint``: where the owner's growth plan is kept (``./hbp grow``,
     ``brain/growth/owner.py``): tonight's step of it is taken first, and the round
-    trains what it added. ``record``: a growth's row for the research record."""
+    trains what it added. ``record``: a growth's row for the research record.
+
+    ``continuity``: the being as it is now (``brain/eval/continuity_of_self.py``: ``Being``),
+    with ``checkpoint`` (its measured nights are kept beside it). Each owner's step is then
+    taken between two runs of the continuity battery and undone if it did not stay itself;
+    the night's own growth is measured with the round that trains it, against what an
+    ordinary night changes, and undone past it; and until ordinary nights have been measured,
+    the night's own growth waits (there is nothing to judge it against). ``measured``: the
+    battery's rows for the research record (``continuity_of_self.recorder``)."""
     from ..growth import measure as measure_budget
     from ..growth.frozen import frozen_of
-    from .tuning import describe_round, tune
+    from .tuning import PLANS, describe_round, tune
 
     def run(minutes: float) -> Dict[str, object]:
         try:
@@ -648,12 +658,23 @@ def tune_phase(trainer, journal, corpus, tuner, episodic=None, self_model=None,
             # The owner's growth plan, never the being's: only the owner's commands write it.
             from ..growth.owner import tonight as owners_step
 
-            asked = owners_step(trainer, checkpoint, tuner.budget, stores, record=record, fold=False)
+            asked = owners_step(trainer, checkpoint, tuner.budget, stores, record=record, fold=False,
+                                continuity=continuity, measured=measured)
         if asked:
             plan, why = "steady", "training what the owner's growth added"
         else:
             plan, why = tuner.choose(trainer.model, trainer.cfg, temperature=temperature,
                                      stores=stores)
+        nights = watched = None
+        if continuity is not None and checkpoint is not None and PLANS[plan].grow:
+            from ..eval.continuity_of_self import NightLog, take
+
+            nights = NightLog.beside(checkpoint)
+            waiting = nights.waiting()
+            if waiting:
+                plan, why = "steady", f"its own growth waits: {waiting}"
+            else:
+                watched = take(continuity())
         grown = len(getattr(trainer, "growths", []))
         report = tune(trainer, plan, journal, corpus, episodic, self_model, minutes=minutes,
                       since=since, budget=tuner.budget, trained=asked, **options)
@@ -662,6 +683,28 @@ def tune_phase(trainer, journal, corpus, tuner, episodic=None, self_model=None,
         # Whatever grew it, the brain the night ends with must fit the budget it measured.
         from ..growth import ops
 
+        kept_self = ""
+        if watched is not None and report.get("grew"):
+            from ..eval.continuity_of_self import compare, judge, night_row, take
+
+            after = take(continuity(), reference=watched)
+            thresholds = nights.thresholds()
+            verdict = judge(compare(watched, after), thresholds)
+            row = night_row(watched, after, kind="growth", ordinary=False,
+                            what=f"{plan}, the night's own, with the round that trained it",
+                            thresholds=thresholds)
+            if not verdict.passed:
+                for growth in reversed(list(getattr(trainer, "growths", []))[grown:]):
+                    growth.take_back()
+                report["grew"] = False
+                row["undone"] = True
+                kept_self = f"; its growth undone, as it did not stay itself ({verdict.words()})"
+            nights.add(row)
+            if measured is not None:
+                try:
+                    measured(row)
+                except Exception:  # noqa: BLE001 — the record's failure never changes the verdict
+                    pass
         over = ops.enforce(trainer, tuner.budget, since=grown)
         if len(getattr(trainer, "growths", [])) > tonight_began:
             ops.recut(trainer)            # across machines: each holds what its room says again
@@ -672,6 +715,7 @@ def tune_phase(trainer, journal, corpus, tuner, episodic=None, self_model=None,
         if over:
             report["grew"] = False
             summary += "; over the budget, so undone: " + "; ".join(g.detail for g in over)
+        summary += kept_self
         # The owner's growth stays whatever the round did (the guard may undo its weights,
         # never the growth): the brain changed, so the night saves it.
         result = {"summary": summary, "kept": bool(report.get("kept")) or bool(asked), "plan": plan,

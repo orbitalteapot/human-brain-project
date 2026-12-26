@@ -1,9 +1,9 @@
 """Who takes part in research, under which pseudonym, and what they agreed to.
 
-    python -m brain.research.participants add Anna --role researcher --consent-version 1
-    python -m brain.research.participants add Anna --role researcher --consent-version 1 \\
+    python -m brain.research.participants add Anna --role researcher --consent-version 2
+    python -m brain.research.participants add Anna --role researcher --consent-version 2 \\
         -- --voice anna.wav --encode-on-coordinator           # and enrol her voice
-    python -m brain.research.participants consent R01 --consent-version 1 --recorded words  # she agreed again, to less
+    python -m brain.research.participants consent R01 --consent-version 2 --recorded words  # she agreed again, to less
     python -m brain.research.participants list
     python -m brain.research.participants show R01 --holdings  # what is kept about her
     python -m brain.research.participants withdraw R01 --dry-run
@@ -86,13 +86,24 @@ REGISTRY_NAME = "participants.json"
 ROLES: Dict[str, str] = {"owner": "O", "researcher": "R", "guest": "G", "household": "H"}
 #: What a person may agree to have recorded (``docs/research/consent.md``).
 RECORDED: Tuple[str, ...] = ("words", "voice", "face", "movement")
+#: What a person may agree to, ticked apart, from version 2 of the text: short clips of their
+#: voice and small crops of their face kept as they are (not only as numbers), so that when its
+#: senses' encoders are upgraded their voice print and face views can be made again
+#: (``brain/memory/clips.py``, ``brain/growth/senses.py``). Never a default: only ticked.
+KEPT_RAW: Tuple[str, ...] = ("voice_clips", "face_crops")
 #: The version of ``docs/research/consent.md`` this code was written with. When the text
 #: changes, this changes with it (a test keeps the two in step).
-CONSENT_VERSION = "1"
+CONSENT_VERSION = "2"
 #: The consent text versions a person takes part under, and may agree to. Someone who agreed
 #: to a version not listed here takes part again only once they have read one of these and
-#: agreed (``consent_outdated``, ``participants consent``).
-AGREEABLE: Tuple[str, ...] = ("1",)
+#: agreed (``consent_outdated``, ``participants consent``). Version 1 promised that a change of
+#: the text is read and agreed to again before anything more is recorded, so version 2 (which
+#: adds only what may be ticked apart, ``KEPT_RAW``) is the only one: a version 1 consent is out
+#: of date, what was kept under it stays, and nothing of ``KEPT_RAW`` is ever kept for anyone who
+#: did not read version 2 and tick it (``keeps``).
+AGREEABLE: Tuple[str, ...] = ("2",)
+#: The first version under which ``KEPT_RAW`` may be agreed to.
+RAW_FROM = "2"
 #: Roles that take part only with a consent record.
 NEEDS_CONSENT = ("researcher", "guest")
 #: Roles that visit the world in person, and so are given a join token.
@@ -107,6 +118,18 @@ WITHDRAWN_NAMES = "withdrawn_names"
 
 class RegistryError(ValueError):
     """A registry entry that cannot be made or found as asked."""
+
+
+def _recordable(what: Sequence[str], text_version) -> None:
+    """``RegistryError`` unless every kind in ``what`` may be agreed to under ``text_version``: one of
+    ``RECORDED``, or of ``KEPT_RAW`` under version ``RAW_FROM`` or later."""
+    unknown = [w for w in what if w not in RECORDED + KEPT_RAW]
+    if unknown:
+        raise RegistryError(f"cannot record {', '.join(unknown)}: one of {', '.join(RECORDED + KEPT_RAW)}")
+    raw = [w for w in what if w in KEPT_RAW]
+    if raw and not (str(text_version).isdigit() and int(text_version) >= int(RAW_FROM)):
+        raise RegistryError(f"{', '.join(raw)} may be agreed to only under version {RAW_FROM} of the consent "
+                            f"text or later (docs/research/consent.md): version {text_version} does not say it")
 
 
 def _in_containers() -> bool:
@@ -143,6 +166,20 @@ def consent_outdated(entry: Dict[str, Any]) -> str:
             f"the registry: python -m brain.research.participants consent NAME --consent-version "
             f"{CONSENT_VERSION} (on the Spark with its own accounts: sudo -u hbp-record ... --root "
             f"/srv/hbp/research; docs/operations.md, section 6)")
+
+
+def keeps(entry: Optional[Dict[str, Any]], kind: str) -> bool:
+    """Whether ``kind`` (``KEPT_RAW``: ``voice_clips``, ``face_crops``) may be kept for ``entry``: the
+    owner, whose decision it is, and the household (small models, not people) always; a researcher
+    or guest only under a consent to version ``RAW_FROM`` or later with ``kind`` ticked, not
+    withdrawn. No entry (a stranger, someone met before their name was known): never."""
+    if not entry or entry.get("withdrawn") or kind not in KEPT_RAW:
+        return False
+    if entry.get("role") not in NEEDS_CONSENT:
+        return True
+    consent = entry.get("consent") or {}
+    version = str(consent.get("text_version", ""))
+    return version.isdigit() and int(version) >= int(RAW_FROM) and kind in (consent.get("recorded") or [])
 
 
 def trip_consent(entry: Dict[str, Any]) -> bool:
@@ -217,27 +254,47 @@ class Consents:
     ``withheld`` for what reaches its memories (``brain/research/capture.py``,
     ``withhold``)."""
 
-    def __init__(self, table: Optional[Dict[str, Iterable[str]]] = None):
+    def __init__(self, table: Optional[Dict[str, Iterable[str]]] = None,
+                 kept: Optional[Dict[str, Iterable[str]]] = None):
         from world.join_tokens import fold_name
 
         #: ``{name: withheld scopes}``, only names withheld something.
         self.table: Dict[str, FrozenSet[str]] = {str(n): frozenset(str(s) for s in scopes)
                                                  for n, scopes in (table or {}).items() if scopes}
         self._folded = {fold_name(n): scopes for n, scopes in self.table.items() if fold_name(n)}
+        #: ``{name: kinds of KEPT_RAW that may be kept}``: what is kept as it is, by consent only
+        #: (``keeps``); a name not here keeps nothing.
+        self.kept: Dict[str, FrozenSet[str]] = {str(n): frozenset(str(k) for k in kinds)
+                                                for n, kinds in (kept or {}).items() if kinds}
+        self._kept_folded = {fold_name(n): kinds for n, kinds in self.kept.items() if fold_name(n)}
         self._finders: Dict[str, Any] = {}
 
     @classmethod
     def of(cls, people: Dict[str, Dict[str, Any]]) -> "Consents":
         """The consents of a registry's people (``{name: entry}``)."""
         table: Dict[str, FrozenSet[str]] = {}
+        kept: Dict[str, FrozenSet[str]] = {}
         for key, entry in (people or {}).items():
             if str(key).startswith(FORGOTTEN):
                 continue                          # withdrawn: their name is nowhere
             scopes = withheld(entry or {})
+            kinds = frozenset(k for k in KEPT_RAW if keeps(entry or {}, k))
             for name in [key, *[str(a) for a in (entry or {}).get("aliases") or []]]:
                 if scopes and str(name).strip():
                     table[str(name).strip()] = scopes
-        return cls(table)
+                if kinds and str(name).strip():
+                    kept[str(name).strip()] = kinds
+        return cls(table, kept)
+
+    def keeps(self, name: Any, kind: str) -> bool:
+        """Whether ``kind`` (of ``KEPT_RAW``) may be kept about ``name``: only by their consent."""
+        from world.join_tokens import fold_name
+
+        return isinstance(name, str) and bool(name) and kind in self._kept_folded.get(fold_name(name), frozenset())
+
+    def kept_table(self) -> Dict[str, List[str]]:
+        """``{name: [kinds]}`` as JSON holds it (the record's writer gives the life this too)."""
+        return {name: sorted(kinds) for name, kinds in sorted(self.kept.items())}
 
     def __bool__(self) -> bool:
         return bool(self.table)
@@ -524,13 +581,11 @@ class Registry:
                                     f"(--consent-version {CONSENT_VERSION})")
             _current(text_version)
             what = list(RECORDED if recorded is None else recorded)
-            unknown = [w for w in what if w not in RECORDED]
-            if unknown:
-                raise RegistryError(f"cannot record {', '.join(unknown)}: one of {', '.join(RECORDED)}")
+            _recordable(what, text_version)
             date = consent_date or today_utc()
             dt.date.fromisoformat(date)                      # a date, or ValueError
             consent = {"date": date, "text_version": str(text_version),
-                       "recorded": [w for w in RECORDED if w in what]}
+                       "recorded": [w for w in RECORDED + KEPT_RAW if w in what]}
         pseudonym = self.next_pseudonym(role)
         entry = {"pseudonym": pseudonym, "role": role, "consent": consent, "withdrawn": None}
         self.unkeep_withdrawn(name)
@@ -556,15 +611,13 @@ class Registry:
         _current(text_version)
         before = entry.get("consent") or {}
         what = list(before.get("recorded") or RECORDED) if recorded is None else list(recorded)
-        unknown = [w for w in what if w not in RECORDED]
-        if unknown:
-            raise RegistryError(f"cannot record {', '.join(unknown)}: one of {', '.join(RECORDED)}")
+        _recordable(what, text_version)
         date = consent_date or today_utc()
         dt.date.fromisoformat(date)                      # a date, or ValueError
         if before:
             entry.setdefault("consent_history", []).append(before)
         entry["consent"] = {"date": date, "text_version": str(text_version),
-                            "recorded": [w for w in RECORDED if w in what]}
+                            "recorded": [w for w in RECORDED + KEPT_RAW if w in what]}
         return entry
 
     def record_withdrawn(self, role: str, date: Optional[str] = None,

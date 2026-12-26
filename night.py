@@ -174,6 +174,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         plan=plan, checkpoint=args.checkpoint)
     if args.checkpoint.exists():
         trainer.load(args.checkpoint)
+    # The advisor's model teaching tonight on what is free, GPU first, governed (brain/night_teacher.py).
+    from brain.night_teacher import attach
+
+    attach(trainer)
     episodes = args.state.with_suffix(".episodes")
     episodic = (EpisodicStore.load(episodes, capacity=cfg.episodic_capacity)
                 if episodes.exists() else None)
@@ -195,21 +199,31 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     corpus = text_root(args.corpora)
     common = dict(batch_size=args.batch_size, max_forgetting=args.max_forgetting)
     began = tonight(journal)          # the later phases work on tonight's material too
+    from brain.memory.recollection import beside
+
+    life = beside(args.state)
+    # >>> continuity of self (brain/eval/continuity_of_self.py): the battery as the night begins
+    # and as it ends, and around every growth step (tune), judged against ordinary nights
+    from brain.eval.continuity_of_self import Being, NightLog, NightWatch
+
+    def being():
+        return Being.of_trainer(trainer, episodic=episodic, people=life.people, checkpoint=args.checkpoint)
+    watch = NightWatch(NightLog.beside(args.checkpoint))
+    # <<< continuity of self
     phases = {
         "consolidate": consolidate_phase(trainer, journal, corpus, episodic, trainer.self_model, **common),
         "practice": practice_phase(trainer, journal, corpus, episodic, trainer.self_model,
                                    state=args.state, logs=args.checkpoint, **common),
         "tune": tune_phase(trainer, journal, corpus, tuner, episodic, trainer.self_model,
-                           since=began, measure=budget, checkpoint=args.checkpoint, **common),
+                           since=began, measure=budget, checkpoint=args.checkpoint,
+                           continuity=being, **common),
     }
     connect = connect_phase(trainer, journal, corpus, since=began, **common)
     if connect is not None:
         phases["connect"] = connect
     # >>> life memory: the day's diary entry, written first (brain/memory/diary.py)
     from brain.memory.diary import diary_phase
-    from brain.memory.recollection import beside
 
-    life = beside(args.state)
     life.diary_prefix = args.checkpoint
     phases["diary"] = diary_phase(life, args.checkpoint)
     # <<< life memory
@@ -238,6 +252,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if window.contains(house_clock()) and ledger is not None:
             ledger.began(house_clock(), window)
             phases = ledger.marking(phases)
+        watch.evening(being())                                          # continuity of self
         report = run_night(phases, window, trained=plan.line())
         print(report.describe())
         if report.abandoned and not report.lost:
@@ -254,6 +269,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 1
         remember_night(trainer.self_model, report,
                        age_years=float(getattr(trainer, "age_years", 0.0) or 0.0))
+        if report.changed:                                              # continuity of self
+            grew = [g.detail for g in getattr(trainer, "growths", []) if not g.undone]
+            watch.morning(being(), ordinary=not grew, what="; ".join(grew))
         if report.changed:
             saved = trainer.save(args.checkpoint)
             if not saved.get("saved"):
