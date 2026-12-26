@@ -69,6 +69,11 @@ would you your yours yourself yourselves said says say page computer look open o
 well yes okay oh hello thing things something someone time
 """.split())
 TOOLS = ("look_up", "open_page")
+#: The words it keeps a count of (``Computer.vocabulary``): every distinct word it met on its
+#: screen and in what it heard was kept, and saved, for as long as it lived. Past this many,
+#: the least met are let go (never one it met lately, which is what it wonders about) down to
+#: three quarters of it; a word let go and met again counts from one, as rare as it was.
+VOCABULARY_KEPT = 20_000
 
 
 class Computer:
@@ -174,10 +179,22 @@ class Computer:
         self.collect()
 
     def _meet(self, text: str) -> None:
+        """Count the uncommon words of ``text`` it met, and keep them among those it met lately."""
         words = re.findall(r"[a-z][a-z'-]{2,}", str(text).lower())
         fresh = [w for w in words if w not in _COMMON]
         self._recent.extend(fresh)
         self.vocabulary.update(fresh)
+        self._bound()
+
+    def _bound(self) -> None:
+        """At most ``VOCABULARY_KEPT`` words counted: past it, the least met that it has not met
+        lately are let go, down to three quarters of it."""
+        if len(self.vocabulary) <= VOCABULARY_KEPT:
+            return
+        lately = set(self._recent)
+        spare = sorted((w for w in self.vocabulary if w not in lately), key=lambda w: self.vocabulary[w])
+        for word in spare[:len(self.vocabulary) - VOCABULARY_KEPT * 3 // 4]:
+            del self.vocabulary[word]
 
     def state(self) -> Dict[str, Any]:
         """What to keep across a restart: how often it has met each word, the words it met
@@ -192,6 +209,7 @@ class Computer:
         self.vocabulary = Counter({str(w): int(n) for w, n in dict(state.get("vocabulary") or {}).items()})
         self._recent = deque((str(w) for w in state.get("recent") or []), maxlen=self._recent.maxlen)
         self.history = deque(list(state.get("history") or []), maxlen=self.history.maxlen)
+        self._bound()
 
     def wondering(self, mind=None) -> str:
         """What it wonders about now: the least familiar words of what it met lately

@@ -23,7 +23,9 @@ new print too, as a floor under its threshold. With no machine serving the model
 are enrolled by signature alone (said); enrol again when one does.
 
 Where it goes: ``<state dir>/memory/people/`` (the ``checkpoints/`` folder by default,
-beside the checkpoint, where ``talk.py`` and ``live_in_world.py`` look). Nothing is sent
+beside the checkpoint, where ``talk.py`` and ``live_in_world.py`` look). Not while a life (or
+``talk.py``) lives on that memory: it would save its own people memory over the enrolment, so
+it is refused then (``./hbp enrol`` stops the life, enrols and starts it again). Nothing is sent
 anywhere: this script opens no connection beyond your own feature hosts' port (and
 none at all with ``--encode-on-coordinator``), the model loads from the local cache
 only, and the recording stays as a voice signature (pitch and spectral statistics) and
@@ -318,7 +320,7 @@ def main(argv=None) -> int:
     """The command line (the module docstring): check a researcher's or guest's consent, read the voice
     samples, the face pictures and the look, enrol the person in the people memory beside ``--state``
     (as its person, with a warm bond, or as a researcher or guest) and say what it now knows of them.
-    Returns 2 when the registry does not allow them."""
+    Returns 2 when the registry does not allow them, 3 while the life is running on that memory."""
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--name", required=True, help="your name, as you will tell it")
@@ -364,6 +366,18 @@ def main(argv=None) -> int:
                              "speaker_encoder (default %(default)s), stand-in, or off")
     add_feature_arguments(parser)
     args = parser.parse_args(argv)
+
+    # The life (or talk.py) keeps its people memory in its own memory and saves it over this
+    # one's at its next night or stop: an enrolment while it lives would be lost. ./hbp enrol
+    # stops the life first; here it is refused.
+    from brain.memory.lifelog import being_written
+
+    lifelog = args.state.parent / "memory" / "lifelog"
+    if being_written(lifelog):
+        print(f"Not enrolled: the life is running on {args.state.parent} (its memory is being written: "
+              f"{lifelog / '.writer'} is locked), and would write over the enrolment. Stop it "
+              f"(./hbp enrol stops it, enrols and starts it again), then enrol.")
+        return 3
 
     if args.role != "owner":
         from brain.research.participants import Registry

@@ -186,10 +186,7 @@ def main() -> None:
         )
 
     def save() -> None:
-        if session.autonomy is not None:          # what interests it, kept across a restart
-            session.autonomy.checkpoint_state(args.state)
-        session.save()
-        save_mind(mind, args.checkpoint)
+        save_all(session, mind, args)
 
     def shutdown(*_):
         print("\nSaving state…")
@@ -218,6 +215,20 @@ def main() -> None:
             model.feature_source.pool.stop()
         if feature_server is not None:
             feature_server.stop()
+
+
+def save_all(session, mind, args) -> None:
+    """Everything this conversation keeps: what interests it (the autonomy loop's state, when
+    it runs on its own), the session (its mind state, episodes, whom it saw, its life memory)
+    and the Mind beside the checkpoint, each saved whether or not one before it failed; every
+    failure is said and raised at the end (``memory.state.save_each``)."""
+    from brain.memory.state import save_each
+
+    steps = []
+    if session.autonomy is not None:              # what interests it, kept across a restart
+        steps.append(("what interests it", lambda: session.autonomy.checkpoint_state(args.state)))
+    steps += [("its session", session.save), ("its self", lambda: save_mind(mind, args.checkpoint))]
+    save_each(steps)
 
 
 if __name__ == "__main__":

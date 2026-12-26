@@ -272,8 +272,13 @@ def main() -> None:
     except KeyboardInterrupt:
         print("\nStopping; saving.")
     finally:
-        release(args.checkpoint.parent)
-        trainer.save(args.checkpoint)           # whole: the core shards' layers gathered by name
+        # Saved before the run lock goes: while the lock is held a night, a sleep or a life
+        # starting on this checkpoint waits (brain/agency/sleep.py: training_on). Let go first,
+        # one could load the checkpoint from before this save and later save over it.
+        try:
+            trainer.save(args.checkpoint)       # whole: the core shards' layers gathered by name
+        finally:
+            release(args.checkpoint.parent)
         if core is not None:
             core.stop()
         hours = (time.time() - started) / 3600

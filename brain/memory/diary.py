@@ -55,6 +55,28 @@ PARTS = {"morning": (5, 12), "afternoon": (12, 17), "evening": (17, 22), "night"
 MARK = "[not in my memory]"
 
 
+# ------------------------------------------------------------------ the house's clock
+def house_wall(t: float) -> dt.datetime:
+    """The house's wall clock at Unix time ``t``, naive: what the clock on its kitchen wall
+    says (``world/locale.json``: Europe/Oslo, summer time and all), the clock its night is
+    kept by, whatever zone this machine keeps. A day, a part of the day and a date in its
+    diary and its recollections are the house's."""
+    from world.locale import load_locale
+
+    return load_locale().at(dt.datetime.fromtimestamp(float(t), dt.timezone.utc)).replace(tzinfo=None)
+
+
+def house_stamp(wall: dt.datetime) -> float:
+    """The Unix time at which the house's wall clock says ``wall`` (naive). In the hour summer
+    time skips, as if it had not; in the hour it repeats, its first time (``Locale.utc_offset``).
+    So a day of the house is 23 or 25 hours long when the clocks change, as it is."""
+    from world.locale import load_locale
+
+    hours = wall.hour + wall.minute / 60.0 + (wall.second + wall.microsecond / 1e6) / 3600.0
+    offset = load_locale().utc_offset(wall.date(), hours)
+    return (wall - dt.timedelta(hours=offset)).replace(tzinfo=dt.timezone.utc).timestamp()
+
+
 # ------------------------------------------------------------------ the day
 def span_rows(life, t0: float, t1: float, limit: int = 20_000) -> List[Dict[str, object]]:
     """The lifelog rows from ``t0`` up to ``t1``, at most the last ``limit`` of them, each with
@@ -142,7 +164,7 @@ def _row_words(row: Dict[str, object]) -> Set[str]:
 
 
 def _part_of(t: float) -> str:
-    hour = dt.datetime.fromtimestamp(t).hour
+    hour = house_wall(t).hour
     for part, (a, b) in PARTS.items():
         if a <= hour < b or a <= hour + 24 < b:
             return part
@@ -237,16 +259,17 @@ def write_diary(life, prefix: Union[str, Path], day: Optional[dt.date] = None,
                 voice: Optional[Callable[[str], str]] = None,
                 speak: Optional[Callable[[str], str]] = None, mark: bool = False,
                 now: Optional[float] = None) -> Dict[str, object]:
-    """Write (and keep) the entry for ``day`` — by default the day just lived."""
+    """Write (and keep) the entry for ``day`` — by default the day just lived. Days and parts of
+    the day are the house's (``house_wall``)."""
     now = life.now() if now is None else now
     if day is not None:
         start = dt.datetime.combine(day, dt.time())
-        t0, t1 = start.timestamp(), (start + dt.timedelta(days=1)).timestamp()
+        t0, t1 = house_stamp(start), house_stamp(start + dt.timedelta(days=1))
     else:
         previous = read_diary(prefix, limit=1)
         t0 = max(float(previous[-1]["span"][1]) if previous else now - 86400.0, now - 36 * 3600.0)
         t1 = now
-        day = dt.datetime.fromtimestamp(now - 3 * 3600.0).date()
+        day = house_wall(now - 3 * 3600.0).date()
     rows = span_rows(life, t0, t1)
     grounded = claims(rows)
     names = [p.name for p in life.people if p.name]

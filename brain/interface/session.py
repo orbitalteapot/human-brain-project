@@ -517,18 +517,23 @@ class InteractionSession:
     # ------------------------------------------------------------- persistence
     def save(self) -> None:
         """Persist the conversation, with its curiosity and its event segmenter in the mind
-        state, and whom it saw. Called on shutdown and periodically."""
+        state, and whom it saw. Called on shutdown and periodically. Each store is saved
+        whether or not one before it failed, and a failure is raised at the end
+        (``memory.state.save_each``: ``SaveFailed``)."""
         if self.state_path is None:
             return
+        from ..memory.state import save_each
+
         self.state.curiosity = self.curiosity.state()
         self.state.segmenter = self.segmenter.state()
-        self.state.save(self.state_path)
+        steps = [("its mind state", lambda: self.state.save(self.state_path))]
         if len(self.episodic):
-            self.episodic.save(self.state_path.with_suffix(".episodes"))
+            steps.append(("its episodes", lambda: self.episodic.save(self.state_path.with_suffix(".episodes"))))
         if len(self.entities):
-            self.entities.save(self.state_path.with_suffix(".entities"))
+            steps.append(("whom it saw", lambda: self.entities.save(self.state_path.with_suffix(".entities"))))
         if self.life is not None:                                          # life memory
-            self.life.save()
+            steps.append(("its life memory (the people it met)", self.life.save))
+        save_each(steps)
 
     def summary(self) -> Dict[str, object]:
         """The session at a glance: steps taken, age, episodes and entities remembered, turns and event

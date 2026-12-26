@@ -147,6 +147,22 @@ def term_hash(term: str) -> int:
     return int.from_bytes(digest, "little") & 0x7FFF_FFFF_FFFF_FFFF
 
 
+def being_written(root: Union[str, Path]) -> bool:
+    """Whether a process holds the writer's lock of the lifelog at ``root`` (``.writer``): a
+    life, or ``talk.py``, is living on this memory now. What changes its memory from outside
+    (an enrolment, a withdrawal) waits until it stops, or the life writes over it."""
+    lock = Path(root) / ".writer"
+    if not lock.exists():
+        return False
+    with open(lock, "a+") as handle:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    return False
+
+
 # ------------------------------------------------------------------- meaning
 class HashEmbedder:
     """Text to a fixed ``dim``-d unit vector: signed feature hashing of words, word

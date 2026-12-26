@@ -39,7 +39,8 @@ A non-finite loss is treated the same way. The optimizer's moments are not rolle
 ``talk.py`` saves after a refusal, so nothing of an undone sleep reaches disk.
 
 **What was consolidated is marked**, as a byte offset in ``<journal>.consolidated``,
-only when the sleep is kept. The next sleep consolidates only what came after it; the
+only when the sleep is kept, at the end of a whole passage (``passage_end``: one a turn by day
+is still appending when the night reads waits for the next sleep). The next sleep consolidates only what came after it; the
 full training run still reads the whole journal, because the marker is not a ``.txt``
 file and the journal itself is never edited. Episodes in the episodic store that came
 from being told are marked ``consolidated`` too — and keep their source. Sleeping on
@@ -81,6 +82,10 @@ from ..teacher import reading_losses
 TRAINING_TOTAL_STEPS = 200_000
 DEFAULT_MINUTES = 20.0
 
+# A journal written to within this many seconds may be in the middle of a passage (a turn by
+# day appends one as the night reads it); one older is whole, however it ends.
+SETTLED_SECONDS = 60.0
+
 # How far into each corpus file the held-out sample may reach: 256 KB of bytes at the
 # default width, well past a Gutenberg licence header. Reading every byte of a large
 # file to sample a few windows would make the measurement cost more than the sleep.
@@ -93,6 +98,18 @@ def marker_path(journal: Union[str, Path]) -> Path:
     the text loaders never read it as prose."""
     journal = Path(journal)
     return journal.with_suffix(journal.suffix + ".consolidated")
+
+
+def passage_end(raw: bytes, start: int = 0, settled: bool = False) -> int:
+    """Where the journal's whole passages end, from ``start``: every passage ends with a blank
+    line (``Mind._learn``: a question, its answer and ``\n\n``), and a passage still being
+    written when it was read (a turn by day appending as the night reads it) is left for the
+    next sleep, so the marker never falls inside one. ``settled`` (nothing written lately):
+    all of it is whole, however it ends."""
+    if settled or raw.endswith(b"\n\n"):
+        return len(raw)
+    cut = raw.rfind(b"\n\n", start)
+    return cut + 2 if cut >= 0 else start
 
 
 def consolidated_offset(journal: Union[str, Path]) -> int:
@@ -464,7 +481,8 @@ def sleep(
         say(f"The journal is shorter than its marker ({len(raw)} < {offset} bytes); "
             f"it was replaced, so all of it is new.")
         offset = 0
-    end = len(raw)
+    settled = not raw or time.time() - journal.stat().st_mtime >= SETTLED_SECONDS
+    end = passage_end(raw, offset, settled=settled)          # never inside a passage
     new = raw[offset:end].decode("utf-8", errors="replace")
     older = raw[:offset].decode("utf-8", errors="replace")
     report.update({"offset_before": offset, "offset_after": offset,

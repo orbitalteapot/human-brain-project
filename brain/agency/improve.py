@@ -69,7 +69,9 @@ from __future__ import annotations
 import contextlib
 import json
 import math
+import os
 import random
+import re
 import shutil
 import tempfile
 import time
@@ -372,16 +374,37 @@ def improve_path(checkpoint) -> Path:
     return checkpoint.with_name(checkpoint.name + ".improve.json")
 
 
-def load_improver(checkpoint) -> Improver:
-    """The improver kept beside ``checkpoint``; a new one when there is none or it cannot be read."""
+def load_improver(checkpoint, log: Callable[[str], None] = print) -> Improver:
+    """The improver kept beside ``checkpoint``; a new one when there is none. One whose file
+    cannot be made sense of is never dropped quietly: the file is kept aside
+    (``<checkpoint>.improve.json.unreadable-<when>``), that is said, with any change to its own
+    code the file shows was waiting to be measured (and undone, if it made things worse),
+    since its measurement goes with the record; the new improver's ``unreadable`` says it
+    too (the night's report). A file it cannot read at all (``OSError``) is raised: nothing is
+    written over it."""
     improver = Improver()
     path = improve_path(checkpoint)
-    if path.exists():
-        try:
-            improver.load_state(json.loads(path.read_text(encoding="utf-8")))
-        except (OSError, ValueError, TypeError):
-            pass
-    return improver
+    if not path.exists():
+        return improver
+    text = path.read_text(encoding="utf-8", errors="replace")
+    try:
+        improver.load_state(json.loads(text))
+        return improver
+    except (ValueError, TypeError, KeyError, AttributeError) as error:
+        aside = path.with_name(f"{path.name}.unreadable-{time.strftime('%Y%m%d-%H%M%S')}")
+        os.replace(path, aside)
+        waiting = list(dict.fromkeys(re.findall(r'"change"\s*:\s*"([^"]+)"', text)))
+        said = (f"its record of how it improves itself ({path.name}) could not be read "
+                f"({type(error).__name__}: {error}); it is kept as {aside.name} and a new record begins")
+        said += (f". A change to its own code it kept was waiting to be measured ({', '.join(waiting)}): "
+                 f"its measurement is lost with the record, so it is not judged or undone by itself; "
+                 f"look at it with the gate's record (/improve-status)" if waiting else
+                 ". If a change to its own code was waiting to be measured, it is not judged or undone "
+                 "by itself now: look at the gate's record (/improve-status)")
+        log(f"[improve] {said}")
+        fresh = Improver()
+        fresh.unreadable = said
+        return fresh
 
 
 def save_improver(improver: Improver, checkpoint) -> Path:
@@ -1399,7 +1422,7 @@ def improve_phase(trainer, journal, corpus, episodic=None, self_model=None, *, c
 
     def run(minutes: float) -> Dict[str, object]:
         started = time.monotonic()
-        improver = load_improver(checkpoint)
+        improver = load_improver(checkpoint, log=log or print)
         night_seed = int(time.time()) if seed is None else int(seed) + improver.cycles
         try:
             with night_context(trainer, journal, corpus, episodic, self_model, checkpoint=checkpoint,
@@ -1412,7 +1435,10 @@ def improve_phase(trainer, journal, corpus, episodic=None, self_model=None, *, c
         finally:
             save_improver(improver, checkpoint)
         changed = bool(report.get("changed_brain") or report.get("tool_use"))
-        result = {"summary": str(report.get("summary", "")), "kept": changed,
+        summary = str(report.get("summary", ""))
+        if getattr(improver, "unreadable", ""):
+            summary = f"{improver.unreadable}. {summary}"
+        result = {"summary": summary, "kept": changed,
                   "report": {k: v for k, v in report.items() if isinstance(v, (int, float, str, bool))}}
         if report.get("cut_short"):
             result["cut_short"] = str(report["cut_short"])       # brain/agency/night.py says so

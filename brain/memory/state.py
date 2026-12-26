@@ -38,9 +38,38 @@ import os
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import torch
+
+
+class SaveFailed(RuntimeError):
+    """Something a life keeps could not be saved (``save_each``): ``failures``, one line per
+    store, with why. Every other store was saved."""
+
+    def __init__(self, failures: Sequence[str]):
+        self.failures = list(failures)
+        super().__init__("not saved: " + "; ".join(self.failures))
+
+
+def save_each(steps: Sequence[Tuple[str, Callable[[], object]]],
+              log: Callable[[str], None] = print) -> None:
+    """Save every store: each ``(what, save)`` of ``steps`` runs whether or not one before it
+    failed, so one store that will not write (a full disk at the episodes, the biggest file)
+    never costs the others; each failure is said as it happens. Raises ``SaveFailed`` with
+    every failure at the end, so the caller knows something was not saved (a ``SaveFailed``
+    from a step adds its own, already said)."""
+    failures: List[str] = []
+    for what, save in steps:
+        try:
+            save()
+        except SaveFailed as error:
+            failures += [f"{what}: {failure}" for failure in error.failures]
+        except Exception as error:  # noqa: BLE001 — said, kept, and raised once all are tried
+            failures.append(f"{what}: {type(error).__name__}: {error}")
+            log(f"[save] {what} was NOT saved: {type(error).__name__}: {error}")
+    if failures:
+        raise SaveFailed(failures)
 
 
 @dataclass

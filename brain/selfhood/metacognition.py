@@ -311,6 +311,10 @@ class CorrectnessLog:
     def __init__(self, capacity: int = 20_000):
         self.confidence: Deque[float] = deque(maxlen=capacity)
         self.correct: Deque[float] = deque(maxlen=capacity)
+        #: How many lines of each practice log (by file name) are in the record already
+        #: (``brain/agency/practice.ingest_live``): kept, and saved, with the record, so a
+        #: record not saved (a night that kept nothing) takes the same lines in again.
+        self.taken: Dict[str, int] = {}
 
     def __len__(self) -> int:
         return len(self.confidence)
@@ -342,10 +346,12 @@ class CorrectnessLog:
 
     def state(self) -> Dict[str, object]:
         """The record, for saving."""
-        return {"confidence": list(self.confidence), "correct": list(self.correct)}
+        return {"confidence": list(self.confidence), "correct": list(self.correct),
+                "taken": dict(self.taken)}
 
     def load_state(self, state: Dict[str, object]) -> None:
         """Restore the record ``state`` saved, keeping this log's capacity."""
         state = state or {}
         self.confidence = deque(state.get("confidence", []), maxlen=self.confidence.maxlen)
         self.correct = deque(state.get("correct", []), maxlen=self.correct.maxlen)
+        self.taken = {str(k): int(v) for k, v in dict(state.get("taken") or {}).items()}

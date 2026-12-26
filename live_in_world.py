@@ -1659,25 +1659,31 @@ class Living:
     def save(self) -> None:
         """Saves what it lives with: its session (its mind state and episodes), what it
         watched and read, the names it knows and the words its computer met, its name, its
-        friendships, and the self beside the checkpoint."""
+        friendships, and the self beside the checkpoint. Each is saved whether or not one
+        before it failed; every failure is said, and raised at the end (``SaveFailed``)."""
+        from brain.memory.state import save_each
+
+        steps = [("its session", self.session.save)]
+        activity = getattr(self.being, "activity", None)                # films, books, choices
+        if activity is not None:
+            from brain.embodiment.activities import folder_beside
+
+            steps.append(("what it watched and read", lambda: activity.save(folder_beside(self.args.state))))
+        steps.append(("the names it knows", lambda: _write_kept(kept_file(self.args, "addressee.json"),
+                                                                self.addressee.state())))
+        if self.computer is not None:
+            steps.append(("what its computer met", lambda: _write_kept(kept_file(self.args, "computer.json"),
+                                                                       self.computer.state())))
+        steps.append(("its name", self.identity.save))                 # life
+        bonds = getattr(getattr(self, "friendship", None), "bonds", None)   # friendship
+        if bonds is not None and bonds.path is not None:
+            steps.append(("its friendships", bonds.save))
+        if self.mind is not None:
+            from brain.agency.build import save_mind
+
+            steps.append(("its self", lambda: save_mind(self.mind, self.args.checkpoint)))
         with self.lock:
-            self.session.save()
-            activity = getattr(self.being, "activity", None)            # films, books, choices
-            if activity is not None:
-                from brain.embodiment.activities import folder_beside
-
-                activity.save(folder_beside(self.args.state))
-            _write_kept(kept_file(self.args, "addressee.json"), self.addressee.state())
-            if self.computer is not None:
-                _write_kept(kept_file(self.args, "computer.json"), self.computer.state())
-            self.identity.save()                                        # life
-            bonds = getattr(getattr(self, "friendship", None), "bonds", None)   # friendship
-            if bonds is not None and bonds.path is not None:
-                bonds.save()
-            if self.mind is not None:
-                from brain.agency.build import save_mind
-
-                save_mind(self.mind, self.args.checkpoint)
+            save_each(steps)
 
     def close(self, reason: str = "closed") -> None:                     # life
         """Leave the world (the body goes) and stop the feature port it opened; its life

@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING, Callable, Deque, Dict, List, Optional, Sequenc
 
 import numpy as np
 
+from .diary import house_stamp, house_wall
 from .lifelog import STATEMENT_FORMS, LifeLog, content_words, words
 from .faces import FaceListener                                               # faces
 from .people import PeopleMemory, Recognition, ago, appearance
@@ -110,6 +111,13 @@ FEEL_EVERY = 300.0               # seconds between rows of how it feels, at most
 #: Seconds within which a line the world brought and the turn that answers it, or its own
 #: words said by a turn and heard back from the world, are one line, kept once.
 SAME_LINE = 30.0
+#: Things whose last place it keeps, to write a row only when one moves: past this many the
+#: newest half (a robot's tracker names a thing anew when it is seen again after a while, so
+#: every thing it ever saw was kept for as long as it lived).
+THINGS_KEPT = 512
+#: What a turn puts before words the speech host was unsure of (``live_in_world.py``, so it
+#: can ask again). Kept once, as the words heard, their row marked ``unclear``.
+UNCLEAR = "(unclear) "
 GONE_AFTER = 60.0                # seconds out of sight before someone has left
 REPEAT_EVENT = 60.0              # the same event again within this is not a new row
 #: Things it is doing (a film, a book, a page on its computer: each page its own) whose last
@@ -198,9 +206,10 @@ def _day_start(moment: dt.datetime) -> dt.datetime:
 
 def parse_time(text: str, now: float) -> Tuple[Optional[float], Optional[float]]:
     """A time window from words like "yesterday evening", "on Tuesday", "3 hours ago",
-    "last week", "this morning", "at 3pm" — in local time, relative to ``now``."""
+    "last week", "this morning", "at 3pm" — on the house's clock (``diary.house_wall``: the
+    clock its night and its diary keep, whatever zone this machine keeps), relative to ``now``."""
     lowered = text.lower()
-    today = dt.datetime.fromtimestamp(now)
+    today = house_wall(now)
     midnight = _day_start(today)
     day: Optional[dt.datetime] = None
     t0 = t1 = None
@@ -212,10 +221,10 @@ def parse_time(text: str, now: float) -> Tuple[Optional[float], Optional[float]]
         unit = UNITS[match.group(2)]
         target = now - count * unit
         if unit >= 86400:
-            day = _day_start(dt.datetime.fromtimestamp(target))
+            day = _day_start(house_wall(target))
             span = max(1, int(round(unit / 86400 * 0.5))) if unit > 86400 else 1
-            t0 = (day - dt.timedelta(days=span - 1 if span > 1 else 0)).timestamp()
-            t1 = (day + dt.timedelta(days=span)).timestamp()
+            t0 = house_stamp(day - dt.timedelta(days=span - 1 if span > 1 else 0))
+            t1 = house_stamp(day + dt.timedelta(days=span))
         else:
             t0, t1 = target - 0.5 * unit * max(1, count) ** 0.5, target + 0.5 * unit * max(1, count) ** 0.5
             t1 = min(t1, now)
@@ -226,7 +235,7 @@ def parse_time(text: str, now: float) -> Tuple[Optional[float], Optional[float]]
         day = midnight
     elif re.search(r"\blast night\b", lowered):
         day = midnight - dt.timedelta(days=1)
-        return (day + dt.timedelta(hours=18)).timestamp(), (midnight + dt.timedelta(hours=5)).timestamp()
+        return house_stamp(day + dt.timedelta(hours=18)), house_stamp(midnight + dt.timedelta(hours=5))
     else:
         for index, name in enumerate(WEEKDAYS):
             if re.search(rf"\b{name}s?\b", lowered):
@@ -237,10 +246,10 @@ def parse_time(text: str, now: float) -> Tuple[Optional[float], Optional[float]]
     if day is None:
         if re.search(r"\blast week\b", lowered):
             monday = midnight - dt.timedelta(days=today.weekday() + 7)
-            return monday.timestamp(), (monday + dt.timedelta(days=7)).timestamp()
+            return house_stamp(monday), house_stamp(monday + dt.timedelta(days=7))
         if re.search(r"\bthis week\b", lowered):
             monday = midnight - dt.timedelta(days=today.weekday())
-            return monday.timestamp(), now
+            return house_stamp(monday), now
         if re.search(r"\blast month\b", lowered):
             return now - 60 * 86400, now - 30 * 86400 + 86400
         if re.search(r"\blast year\b", lowered):
@@ -256,17 +265,17 @@ def parse_time(text: str, now: float) -> Tuple[Optional[float], Optional[float]]
         if hour.group(3) == "pm" and h < 12:
             h += 12
         centre = day + dt.timedelta(hours=h, minutes=int(hour.group(2) or 0))
-        return (centre - dt.timedelta(minutes=45)).timestamp(), (centre + dt.timedelta(minutes=45)).timestamp()
+        return house_stamp(centre - dt.timedelta(minutes=45)), house_stamp(centre + dt.timedelta(minutes=45))
     if part:
         a, b = PARTS_OF_DAY[part]
-        return (day + dt.timedelta(hours=a)).timestamp(), (day + dt.timedelta(hours=b)).timestamp()
-    return day.timestamp(), (day + dt.timedelta(days=1)).timestamp()
+        return house_stamp(day + dt.timedelta(hours=a)), house_stamp(day + dt.timedelta(hours=b))
+    return house_stamp(day), house_stamp(day + dt.timedelta(days=1))
 
 
 def when_text(t: float, now: Optional[float] = None) -> str:
-    """A row's time as people read it ("Mon 03 Mar 2025 14:05"), with how long ago when ``now`` is
-    given."""
-    moment = dt.datetime.fromtimestamp(t)
+    """A row's time as people read it ("Mon 03 Mar 2025 14:05", on the house's clock), with how
+    long ago when ``now`` is given."""
+    moment = house_wall(t)
     label = moment.strftime("%a %d %b %Y %H:%M")
     return f"{label} ({ago((now or time.time()) - t)})" if now is not None else label
 
@@ -277,6 +286,10 @@ class EpisodeVectors:
     the way a recalled episode does. Appended on disk, one file per vector width; the
     newest ``CACHE`` read or written are kept in memory too (a vector is
     ``model_dim`` floats: 10 KB on the Spark, and a life adds hundreds of thousands).
+    The width is ``model_dim``, which no growth changes (``brain/growth/ops.py``: deeper,
+    wider in the workspace's own feed-forward, more memory, sharper sight), so a grown brain
+    reads every earlier moment's summary; only a brain made anew at another width starts
+    a folder of its own.
 
     Which place in the files holds a row's vector is read from the rows file itself
     (``rows.i64``), not from a dict: rows are appended in the order the lifelog numbered
@@ -552,6 +565,9 @@ class LifeMemory:
         moment ago (``observe``) that no turn has taken yet is this one, kept already
         (``SAME_LINE``); anything else is kept, the same words said again included."""
         text = str(text or "").strip()
+        unclear = text.startswith(UNCLEAR)
+        if unclear:
+            text = text[len(UNCLEAR):].strip()
         if not text or self.paused:
             return None
         now = self.now()
@@ -572,28 +588,35 @@ class LifeMemory:
         if speaker in ("you", "") and not listened and self.keyboard_is_owner and owner is not None:
             name, channel = owner.name, channel or "keyboard"
         recognition = self.people.perceive(cues, name=name, when=now, place=self.place)
-        return self._heard_from(recognition, text, now, channel=channel or ("voice" if listened else ""))
+        return self._heard_from(recognition, text, now, channel=channel or ("voice" if listened else ""),
+                                unclear=unclear)
 
     def _heard_from(self, recognition: Recognition, text: str, now: float, channel: str = "",
-                    extra: Optional[Dict[str, object]] = None, world: bool = False) -> Recognition:
+                    extra: Optional[Dict[str, object]] = None, world: bool = False,
+                    unclear: bool = False) -> Recognition:
         """Keep an utterance from a recognised (or unknown) speaker: a ``heard`` row with who said
         it, the channel and who else was present; their record learns what they said; they become
         the current speaker; and what it remembers about the words is recalled. ``world``: the
-        world brought it (``observe``), and the turn that answers it will bring it again. Returns
-        the recognition, its person refreshed from the people store."""
+        world brought it (``observe``), and the turn that answers it will bring it again.
+        ``unclear``: the speech host was unsure of the words; the row says so, and nothing is
+        learned from them about the speaker (a name or a fact misheard). Returns the
+        recognition, its person refreshed from the people store."""
         person = recognition.person
         pid = person.pid if person is not None else ""
         if pid:
             self.present[pid] = now
         row = self.write({"t": now, "k": "heard", "who": pid,
                           "name": person.label if person is not None else "someone",
-                          "text": text, "ch": channel,
+                          "text": text, "ch": channel, "unclear": True if unclear else None,
                           "with": sorted(p for p in self.present if p != pid), **(extra or {})})
         if row is not None:
             self._pending.append(row)
             self.last_heard_row = row
         if person is not None:
-            self.people.heard(person.pid, text, when=now, row=row)
+            if unclear:
+                person.utterances += 1
+            else:
+                self.people.heard(person.pid, text, when=now, row=row)
             person = self.people.people.get(person.pid) or recognition.person
             recognition.person = person
         self.speaker = recognition
@@ -708,7 +731,10 @@ class LifeMemory:
                 continue
             key = item.id
             if self._things.get(key) != (where, self.place):
+                self._things.pop(key, None)                          # the newest last
                 self._things[key] = (where, self.place)
+                if len(self._things) > THINGS_KEPT:
+                    self._things = dict(list(self._things.items())[-(THINGS_KEPT // 2):])
                 self.write({"t": now, "k": "scene", "thing": item.kind, "tid": item.id,
                             "where": where, "text": f"the {item.kind} was {where}"})
 
@@ -733,7 +759,10 @@ class LifeMemory:
                 recognition = self.people.perceive(voice, name=heard.speaker, when=now, place=self.place)
             else:
                 recognition = Recognition(None)
-            self._heard_from(recognition, heard.text, now, channel="world", world=True)
+            from ..embodiment.senses import unsure
+
+            self._heard_from(recognition, heard.text, now, channel="world", world=True,
+                             unclear=unsure(heard))
 
         for event in getattr(obs, "events", []) or []:
             event = str(event)
@@ -1067,7 +1096,8 @@ class LifeMemory:
         kind = row.get("k")
         text = str(row.get("text", ""))
         if kind == "heard":
-            return f"[{when}{where}] {row.get('name', 'someone')} said: \"{text}\""
+            unclear = " (it was not sure it heard right)" if row.get("unclear") else ""
+            return f"[{when}{where}] {row.get('name', 'someone')} said: \"{text}\"{unclear}"
         if kind == "said":
             return f"[{when}{where}] I said: \"{text}\""
         if kind == "told":
@@ -1096,8 +1126,10 @@ class LifeMemory:
         if recognition is not None and recognition.person is not None:
             person = recognition.person
             if recognition.new:
+                claims = (f" (they say they are {' or '.join(person.claims)}: not confirmed, and "
+                          f"not the one it knows by that name)") if person.claims else ""
                 lines.append(f"Who it is talking to: someone it has just met for the first time"
-                             f"{' (' + person.name + ')' if person.name else ''}.")
+                             f"{' (' + person.name + ')' if person.name else ''}{claims}.")
             else:
                 line = f"Who it is talking to (its memory of people): this is {self.people.describe(person, now)}"
                 earlier = self.last_conversation(person.pid)

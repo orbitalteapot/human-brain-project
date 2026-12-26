@@ -296,6 +296,13 @@ def unsure(heard) -> bool:
     return getattr(heard, "source", "") == "speech" and confidence is not None and float(confidence) < UNSURE
 
 
+#: The things whose last measured distance a ``Perceiver`` keeps (for a thing in view whose
+#: depth cannot be read this moment): past this many the newest half. A world's ids are never
+#: given twice (a robot's tracker names a thing anew when it is seen again after a while), so
+#: every thing ever measured was kept for as long as it lived.
+MEASURED_KEPT = 512
+
+
 class Perceiver:
     """Featurizes one being's observations, remembering the last one so a thing's
     motion since the previous tick is perceived (and a new thing is marked new). With a
@@ -335,8 +342,11 @@ class Perceiver:
             if found is None:
                 out.append(seen)
                 continue
+            self._measured.pop(seen.id, None)                     # the newest last
             self._measured[seen.id] = found
             out.append(dataclasses.replace(seen, distance=round(found, 4)))
+        if len(self._measured) > MEASURED_KEPT:
+            self._measured = dict(list(self._measured.items())[-(MEASURED_KEPT // 2):])
         return out
 
     def moment(self, obs: Observation, last_action: Optional[Action] = None,
