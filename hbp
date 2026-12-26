@@ -2837,9 +2837,12 @@ def cmd_fit(args) -> int:
     if args.apply:
         result["apply"]["applied"] = fit_apply(cfg, home, result, chosen, args)
     elif not args.json and (changes or commands):
-        print("\n./hbp fit --apply would change: " + ("; ".join(f"{c['setting']} {c['from'] or '(unset)'} -> {c['to']}"
-                                                         for c in changes) or "nothing here")
-              + ("".join(f"\n  then {c}" for c in commands)))
+        if changes:
+            print(f"\n./hbp fit --apply would set ({chosen}): "
+                  + "; ".join(f"{c['setting']} {c['from'] or '(unset)'} -> {c['to']}" for c in changes))
+        if commands:
+            print("\nOn the other machines (--apply says it; nothing is run there from here):"
+                  + "".join(f"\n  {c}" for c in commands))
     if args.json:
         print(fit.dumps(result))
     return 0

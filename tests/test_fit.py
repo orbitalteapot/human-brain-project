@@ -282,7 +282,8 @@ def test_hbp_fit_reads_the_enrolled_machines_and_says_what_fits(tmp_path, monkey
     assert "Machines:" in out and "reported" in out and "pc32" in out
     assert "Where each part runs:" in out and "gtx1080-b" in out
     assert "Brain sizes on spark" in out and "spark-max" in out and "largest that fits" in out
-    assert "./hbp fit --apply would change" in out or "Recommended: spark-donor" in out
+    assert "./hbp fit --apply would set (spark-max): spark.preset spark-donor -> spark-max" in out
+    assert "on gtx1080-a: ./hbp setup gpu --serves spark-max --hosts features" in out
     assert all(c[:3] == ["docker", "network", "ls"] for c in ran)   # nothing else asked of Docker
     # The world PC named in the settings is pc16, enrolled: not listed twice.
     assert out.count("\n  pc16 ") == 2
