@@ -774,7 +774,9 @@ class Recorder:
                     "open": {sid: dict(info) for sid, info in record.open_sessions.items()},
                     "lived_night": record.lived_night,
                     # who may not have what recorded: the life keeps it out of its memories
-                    "withheld": record.consents().as_table()}
+                    "withheld": record.consents().as_table(),
+                    # what may be kept as it is (voice clips, face crops), by consent only
+                    "kept": record.consents().kept_table()}
 
     def handle(self, peer: Peer, request: Any) -> Dict[str, Any]:
         """One request from ``peer``, answered (never raises for what a client sent)."""
@@ -1413,6 +1415,8 @@ class RemoteRecord:
         raise _ERRORS.get(kind, RuntimeError)(message)
 
     def _take_view(self, view: Dict[str, Any]) -> None:
+        """What the writer said of the record: where its chain is, whether it is paused, its open
+        sessions, and whose consents withhold or keep what (``Consents``)."""
         self.seq = int(view.get("seq", self.seq))
         self.prev = str(view.get("prev", self.prev))
         self._day = str(view.get("day", self._day) or "")
@@ -1420,6 +1424,8 @@ class RemoteRecord:
         self.lived_night = view.get("lived_night", self.lived_night)
         if isinstance(view.get("withheld"), dict):
             self._withheld = view["withheld"]
+        if isinstance(view.get("kept"), dict):
+            self._kept = view["kept"]
         self._learning = bool(view.get("learning", True))
         if isinstance(view.get("open"), dict):
             self.open_sessions = {str(k): v for k, v in view["open"].items()}
@@ -1542,7 +1548,7 @@ class RemoteRecord:
         last said in its view (it reads the registry the life cannot)."""
         from .participants import Consents
 
-        return Consents(self._withheld)
+        return Consents(self._withheld, getattr(self, "_kept", {}))
 
     def learning(self) -> bool:
         """Whether what happens now may be learned from: as of the writer's last reply."""

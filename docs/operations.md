@@ -39,7 +39,7 @@ The everyday ones:
 ./hbp owner python -m brain.research.welfare --root /srv/hbp/research alerts -n 20
 ./hbp changes                                 # its changes to its code; ./hbp changes show|approve|undo ID
 ./hbp as-life git -C /srv/hbp/life/human-brain-project --no-pager log --oneline -10
-./hbp participants add Anna --role researcher --consent-version 1 --date 2027-01-05 --recorded words,voice,face,movement
+./hbp participants add Anna --role researcher --consent-version 2 --date 2027-01-05 --recorded words,voice,face,movement
 ./hbp participants handover R01 ~/hbp-handover   # their join token and the research token, owner-only
 ./hbp visitors                                # the visitors file, out to ~/.config/hbp/visitors.json
 ./hbp visit worldpc                           # on your PC: the visit client, with your own join token
@@ -491,7 +491,7 @@ text and what they agreed may be recorded.
 
 ```bash
 sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m brain.research.participants --root /srv/hbp/research \
-    add Anna --role researcher --consent-version 1 --date 2027-01-05 --recorded words,voice,face,movement
+    add Anna --role researcher --consent-version 2 --date 2027-01-05 --recorded words,voice,face,movement
 ```
 
 - The name is the name they will visit under (`--name` in the visit client). It is
