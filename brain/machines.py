@@ -39,7 +39,9 @@ QWEN_VOCAB = 248_320
 #: The frozen models a GPU PC may serve. ``parameters`` as published; ``loaded``: bytes
 #: per parameter as the host holds it (fp16 on a GPU); ``working_gb``: what one request
 #: holds beside the weights (a batch of frames through the encoder, an utterance through
-#: the recogniser). Estimates.
+#: the recogniser). Estimates. DINOv2's does not grow with the size it reads frames at:
+#: the host runs a shard's frames in passes sized to the image (64 frames at 224 px, 16 at
+#: the presets' 448: ``brain/regions/frozen.py``, ``FRAMES_PER_PASS``).
 FROZEN: Dict[str, dict] = {
     # The senses (brain/regions/frozen.py).
     "facebook/dinov2-base": {"kind": "vision", "parameters": 86.6e6, "width": 768,

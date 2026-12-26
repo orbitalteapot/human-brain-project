@@ -2121,6 +2121,11 @@ class LifespanTrainer:
         if self.borrowed and record.get("mode") == "pretrained":
             digests = {name: (entry or {}).get("digest")
                        for name, entry in (record.get("encoders") or {}).items()}
+            for name, note in sight_changes(record, self.cfg).items():
+                # Its sight was changed by its owner (sharper, or a grid it grew into): the
+                # encoder it grew up with is another function now; the new one is used.
+                digests.pop(name, None)
+                print(note)
             self._sense_digests.update({k: v for k, v in digests.items() if v})
             if self.sense_features is not None:
                 self.sense_features.expect(self._sense_digests)
@@ -2232,3 +2237,29 @@ class LifespanTrainer:
         if store_path.exists():
             self.episodic = EpisodicStore.load(store_path, capacity=self.cfg.episodic_capacity)
             print(f"Recalled {len(self.episodic)} episodes.")
+
+
+def sight_changes(record: dict, cfg) -> Dict[str, str]:
+    """``{encoder: note}`` for each borrowed encoder a checkpoint recorded at another size or
+    pool than ``cfg`` asks for now: the owner made its sight sharper (448 px, the same
+    scene grid) or its scene grid grew (``brain/growth/ops.py``: ``sharpen``). The weights
+    are the same; the function is not, so the fingerprint it grew up with is not held
+    against the hosts."""
+    from .regions.frozen import grid_side, specs_for
+
+    now = specs_for(cfg)
+    out: Dict[str, str] = {}
+    for name, entry in (record.get("encoders") or {}).items():
+        was, spec = (entry or {}).get("spec") or {}, now.get(name)
+        if not spec or spec.get("kind") != "dinov2" or was.get("kind") != "dinov2":
+            continue
+        if (was.get("image_size"), was.get("pool")) == (spec.get("image_size"), spec.get("pool")):
+            continue
+        before, after = grid_side(was), grid_side(spec)
+        out[name] = (f"Sight: {name} read frames at {was.get('image_size')} px pooled "
+                     f"{was.get('pool')}x{was.get('pool')} ({before}x{before} scene tokens); now "
+                     f"{spec.get('image_size')} px pooled {spec.get('pool')}x{spec.get('pool')} "
+                     f"({after}x{after})"
+                     + (". The brain is the same; its sight is sharper." if before == after else
+                        ". Its scene grid grew."))
+    return out

@@ -27,6 +27,7 @@ body's reward, how each thing and its own body changed. The reward is the body's
 from __future__ import annotations
 
 import math
+import os
 import random
 from collections import deque
 from dataclasses import dataclass, field
@@ -409,7 +410,12 @@ def collate(ticks: Sequence[Sequence[TickRecord]], bootstrap: torch.Tensor, cfg,
     if "hearing" in cfg.modalities:
         batch["audio"] = torch.zeros(count, length, cfg.audio_samples)
     if "vision" in cfg.modalities:
-        batch["video"] = torch.stack([torch.stack([t.video for t in row]) for row in ticks])
+        if any(t.video is None for row in ticks for t in row):
+            # Borrowed senses carrying the features it perceived with (``Life.rollout``): no
+            # frames, as a media batch whose features came from the hosts has none.
+            batch["video"] = torch.zeros(count, length, 0)
+        else:
+            batch["video"] = torch.stack([torch.stack([t.video for t in row]) for row in ticks])
     return batch
 
 
@@ -422,12 +428,31 @@ class Recorder:
     ``limit`` ticks are kept, and when more were lived a stretch is dropped at random
     — the night relives a sample of the whole day, not only its last hour. Each stretch
     keeps its place in the day, so memory is carried between stretches that were lived
-    one after the other and starts fresh across a gap."""
+    one after the other and starts fresh across a gap.
 
-    def __init__(self, cfg, pad_id: int, name: str, limit: int = 20_000, seed: int = 0):
+    ``spill``: a folder the frames of each closed stretch go to (one file a stretch, its
+    leading frames with it), read back when the night relives it; the frames of the
+    stretch being lived stay in memory. At 448 px a full day's frames are 12 GB — on the
+    Spark, whose memory is its GPU's, the night's trainer needs that room, and a disk
+    has it (``day_frames_folder``). None keeps them in memory (tests, short runs)."""
+
+    def __init__(self, cfg, pad_id: int, name: str, limit: Optional[int] = None, seed: int = 0,
+                 spill: Optional[Union[str, "os.PathLike"]] = None):
         self.cfg, self.pad_id, self.name = cfg, pad_id, name
+        from ..hardware import DAY_TICKS_KEPT       # what the life's memory plan counts
+
+        self.spill = None
+        if spill is not None:
+            import tempfile
+            from pathlib import Path
+
+            Path(spill).mkdir(parents=True, exist_ok=True)
+            sweep_day_frames(spill)
+            self.spill = Path(tempfile.mkdtemp(prefix=f"{name or 'day'}-", dir=str(spill)))
+            (self.spill / OWNER_FILE).write_text(f"{os.getpid()}\n")
+        self._spilled: Dict[int, object] = {}       # stretch index -> its frames' file
         self.length = int(cfg.sequence_length)
-        self.limit = max(int(limit), self.length)
+        self.limit = max(int(DAY_TICKS_KEPT if limit is None else limit), self.length)
         self.stretches: List[Tuple[int, List[TickRecord], float]] = []
         self.open: List[TickRecord] = []
         self.lived = 0                     # stretches closed today
@@ -451,11 +476,13 @@ class Recorder:
         tick.change_mask = torch.as_tensor(tick.change_mask, dtype=torch.float32)
         if len(self.open) == self.length:          # this tick is the bootstrap of the last
             self.stretches.append((self.lived, self.open, tick.value))
+            self._spill(self.lived, self.open)
             self.lived += 1
             self.open = []
             if len(self.stretches) * self.length > self.limit:
                 dropped = self.stretches.pop(self.rng.randrange(len(self.stretches)))
                 self._leads.pop(dropped[0], None)
+                self._unspill(dropped[0])
         if frame is not None:                      # >>> sight
             if not self.open:
                 self._leads[self.lived] = list(self._before)
@@ -467,10 +494,39 @@ class Recorder:
             self._before = (self._before + [frame])[-keep:] if keep else []
         self.open.append(tick)
 
+    def _spill(self, index: int, ticks: List[TickRecord]) -> None:
+        """A closed stretch's frames (its leading frames first) to a file of its own."""
+        if self.spill is None or not ticks or getattr(ticks[0], "frame", None) is None:
+            return
+        import numpy as np
+
+        frames = list(self._leads.get(index, [])) + [t.frame for t in ticks]
+        path = self.spill / f"{index}.npy"
+        np.save(path, torch.stack(frames).numpy())
+        self._spilled[index] = (path, len(frames) - len(ticks))
+        self._leads.pop(index, None)
+        for tick in ticks:
+            tick.frame = None
+            tick.spilled = True
+
+    def _unspill(self, index: int) -> None:
+        found = self._spilled.pop(index, None)
+        if found is not None:
+            try:
+                found[0].unlink()
+            except OSError:
+                pass
+
     def _windows(self, index: int, ticks: List[TickRecord]) -> None:
         """Rebuild each tick's window of frames (float, [T, 3, H, W]) from the bytes kept."""
         count = max(int(self.cfg.video_frames), 1)
-        frames = list(self._leads.get(index, [])) + [t.frame for t in ticks]
+        if index in self._spilled:
+            import numpy as np
+
+            path, _ = self._spilled[index]
+            frames = list(torch.from_numpy(np.load(path)))
+        else:
+            frames = list(self._leads.get(index, [])) + [t.frame for t in ticks]
         lead = len(frames) - len(ticks)
         for n, tick in enumerate(ticks):
             window = frames[max(0, lead + n - count + 1): lead + n + 1]
@@ -505,7 +561,8 @@ class Recorder:
         for k in range(per):
             group = [part[k] for part in parts]
             framed = [(index, ticks) for index, ticks, _ in group
-                      if ticks and getattr(ticks[0], "frame", None) is not None]
+                      if ticks and (getattr(ticks[0], "frame", None) is not None
+                                    or index in self._spilled)]
             for index, ticks in framed:                         # >>> sight
                 self._windows(index, ticks)
             yield collate([ticks for _, ticks, _ in group],
@@ -517,10 +574,78 @@ class Recorder:
                     tick.video = None
 
     def clear(self) -> None:
+        for index in list(self._spilled):
+            self._unspill(index)
         self.stretches, self.open = [], []
         self._before, self._leads = [], {}
         self.lived = 0
         self.days += 1
+
+    def close(self) -> None:
+        """Let the day's files go (the life is ending)."""
+        self.clear()
+        if self.spill is not None:
+            import shutil
+
+            shutil.rmtree(self.spill, ignore_errors=True)
+
+
+#: Where a life keeps its day's frames for the night (``Recorder(spill=...)``).
+DAY_FRAMES_DIR_ENV = "HBP_DAY_FRAMES_DIR"
+
+
+#: The file in a day's frame folder that names the process it belongs to.
+OWNER_FILE = "owner.pid"
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:          # someone else's process: alive, and not ours to judge
+        return True
+    return True
+
+
+def sweep_day_frames(spill) -> List[str]:
+    """Delete the day-frame folders whose process has ended. A life that crashed or was
+    killed never ran ``close``, and its day's frames (up to ~17 GB a day at 448 px) would
+    otherwise stay on disk for ever; those frames are of no use to anyone, since only that
+    process's night could relive them. A folder with no owner file, or an owner still
+    running, is left alone. Returns the names of the folders removed."""
+    import shutil
+    from pathlib import Path
+
+    removed: List[str] = []
+    root = Path(spill)
+    if not root.is_dir():
+        return removed
+    for folder in root.iterdir():
+        owner = folder / OWNER_FILE
+        if not folder.is_dir() or not owner.is_file():
+            continue
+        try:
+            pid = int(owner.read_text().strip())
+        except (OSError, ValueError):
+            continue
+        if pid == os.getpid() or _alive(pid):
+            continue
+        shutil.rmtree(folder, ignore_errors=True)
+        removed.append(folder.name)
+    return removed
+
+
+def day_frames_folder():
+    """``$HBP_DAY_FRAMES_DIR`` (empty: keep them in memory), else ``~/.cache/hbp/day-frames``
+    — the life's home, on disk in its container (never ``/tmp``, a tmpfs there)."""
+    import os
+    from pathlib import Path
+
+    chosen = os.environ.get(DAY_FRAMES_DIR_ENV)
+    if chosen is not None:
+        return Path(chosen).expanduser() if chosen.strip() else None
+    return Path.home() / ".cache" / "hbp" / "day-frames"
 
 
 Guidance = Union[float, Callable[[float], float]]
@@ -632,9 +757,14 @@ class Life:
             drives = (drives + 0.01 * outputs["drive_delta"].float()).clamp(0.0, 1.0)
             actions, chosen = decide(model, outputs, moments, trainer.tokenizer,
                                      say_max=self.say_max)
+            # The frames are kept only when the step needs them: with the features it
+            # perceived with (borrowed senses), it does not — at 448 px a stretch's windows
+            # of frames were 1.2 GB for 4 beings, twice over once collated.
+            seen = features is not None and "vision" in features
             steps.append({"records": self._live(moments, actions, chosen, guidance, outputs),
                           "world": {k: v.cpu() for k, v in world.items()}, "text": tokens.cpu(),
-                          "video": inputs["video"].cpu() if inputs["video"] is not None else None,
+                          "video": inputs["video"].cpu() if inputs["video"] is not None and not seen
+                          else None,
                           "features": None if features is None else {
                               m: {k: v.cpu() for k, v in part.items()}
                               for m, part in features.items()}})

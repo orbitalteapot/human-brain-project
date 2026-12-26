@@ -229,6 +229,66 @@ def test_a_tiny_or_cut_off_face_is_not_looked_at():
     assert edge is not None and edge.shape[0] == edge.shape[1]
 
 
+# ------------------------------------------------------------------ sharper sight
+@pytest.mark.parametrize("distance", [1.0, 2.5, 4.0])
+def test_a_face_at_448_px_is_at_least_twice_as_many_pixels_across_as_at_224(distance):
+    """The presets' eyes render 448 px: the same face at the same distance is twice the
+    pixels across (MIN_PIXELS stays a floor in pixels: at 4 m a face is made out at 448 px
+    and not at 224)."""
+    crops = {}
+    for view in (224, 448):
+        world = _world(view=view)
+        me = world.agent("Ada")
+        me.x, me.y, me.heading = 6.0, 1.0, 1.3962634                 # the hall, its length ahead
+        obs = _face_to_face(world, distance=distance)
+        left, top, right, bottom = _person(obs).face
+        crops[view] = ((right - left) * view, faces.crop(obs.view, _person(obs).face, view))
+    assert crops[448][0] >= 2.0 * crops[224][0] - 0.5
+    assert crops[448][1] is not None and crops[448][1].shape[0] >= 2 * crops[224][0]
+    if distance == 4.0:
+        assert crops[224][1] is None and crops[448][0] > faces.MIN_PIXELS > crops[224][0]
+
+
+def test_a_face_is_cropped_from_the_eyes_own_frame_and_resized_to_the_encoders_input():
+    spec = frozen.stand_in_specs(image_size=56, width=32)[frozen.VISION]
+    source = LocalFeatures({frozen.VISION: spec}, "cpu")
+    assert faces.input_size(source) == 56
+    asked = []
+    real = source.encode
+    source.encode = lambda modality, raw, **kw: asked.append(tuple(raw.shape)) or real(modality, raw, **kw)
+    looker = faces.FaceListener(log=lambda *_: None)
+    looker.attach(Holder(source))
+    rng = np.random.default_rng(0)
+    view = rng.integers(0, 255, (64, 64, 3), dtype=np.uint8)
+    box = [0.4, 0.4, 0.6, 0.6]                                   # 12.8 pixels of the view
+    found = looker.cues(view, box, 64)
+    assert asked[-1] == (1, 1, 3, 56, 56), "resized to the encoder's input, not sent as cut"
+    # The same face, as the encoder makes it from the crop itself: one function.
+    alone = frozen.build_encoder(spec)
+    assert np.allclose(next(iter(found.values())), faces.embed_with(alone, faces.crop(view, box))[1], atol=1e-3)
+    # A camera sharper than its view: the face is cut from the camera's own square.
+    full = np.repeat(np.repeat(view, 4, axis=0), 4, axis=1)       # 256 px, the same framing
+    dark = np.zeros_like(view)                                     # the view says nothing
+    took = looker.cues(dark, box, 64, full=full)
+    sharp = faces.crop(full, box)
+    assert sharp.shape[0] >= 3 * faces.crop(view, box).shape[0] and asked[-1] == (1, 1, 3, 56, 56)
+    assert np.allclose(next(iter(took.values())), faces.embed_with(alone, sharp)[1], atol=1e-3)
+    tiny = np.zeros((32, 32, 3), np.uint8)
+    assert looker.cues(tiny, [0.45, 0.45, 0.55, 0.55], 32, full=None) == {}, "under MIN_PIXELS"
+
+
+def test_the_robots_bridge_keeps_its_cameras_own_square_for_a_face():
+    from world.robot.perception import square_frame, square_view
+    from world.robot.driver import CameraFrame
+
+    image = np.arange(120 * 160 * 3, dtype=np.uint32).astype(np.uint8).reshape(120, 160, 3)
+    frame = CameraFrame(color=image.tobytes(), width=160, height=120)
+    full = square_frame(frame)
+    assert full.shape == (120, 120, 3) and np.array_equal(full, image[:, 20:140])
+    view = np.frombuffer(square_view(frame, 60), np.uint8).reshape(60, 60, 3)
+    assert np.array_equal(view, full[::2, ::2])
+
+
 # ------------------------------------------------------------------ recognition
 def _cluster(rng, centre, n, spread=0.08):
     return [faces.unit(centre + spread * rng.standard_normal(centre.size)) for _ in range(n)]
@@ -363,7 +423,8 @@ GODOT = next((c for c in (os.environ.get("GODOT_BIN"), shutil.which("godot"), sh
 
 
 @pytest.mark.skipif(GODOT is None, reason="no Godot binary (set GODOT_BIN)")
-def test_godot_gives_a_face_box_for_a_face_towards_it_and_none_from_behind():
+@pytest.mark.parametrize("view", [64, 448])
+def test_godot_gives_a_face_box_for_a_face_towards_it_and_none_from_behind(view):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from test_realistic_world import GodotWorld
 
@@ -371,7 +432,7 @@ def test_godot_gives_a_face_box_for_a_face_towards_it_and_none_from_behind():
 
     server = GodotWorld()
     try:
-        world = server.client(timeout=60, view_size=64)
+        world = server.client(timeout=60, view_size=view)
         world.join("Ada")
         world.scenario("unexpected_contents")             # Marit in the kitchen, the lights on
         world.place("Ada", 9.2, 2.0, 0.0)

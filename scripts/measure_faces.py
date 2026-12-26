@@ -88,7 +88,7 @@ def drawn_alike(names: Sequence[str]) -> List[Tuple[str, str]]:
 
 
 # ------------------------------------------------------------------ the views
-def views(names: Sequence[str], size: int = 224, seed: int = 0) -> Dict[str, List[np.ndarray]]:
+def views(names: Sequence[str], size: int = 448, seed: int = 0) -> Dict[str, List[np.ndarray]]:
     """Each person's face crops, through the being's eyes in the reference world."""
     from world import World
 
@@ -122,7 +122,7 @@ def views(names: Sequence[str], size: int = 224, seed: int = 0) -> Dict[str, Lis
 
 
 # ------------------------------------------------------------------ the encoders
-def encoder_for(name: str, image_size: int = 224):
+def encoder_for(name: str, image_size: int = 448):
     """``embed(crop) -> (cue, unit vector)`` for ``name``: ``pixels``, ``stand-in``, or a
     vision encoder from this machine's cache."""
     if name == "pixels":
@@ -139,7 +139,8 @@ def encoder_for(name: str, image_size: int = 224):
     if name == "stand-in":
         spec = frozen.stand_in_specs(image_size=28, width=32)[frozen.VISION]
     else:
-        spec = {"kind": "dinov2", "name": name, "image_size": image_size, "pool": 2}
+        spec = {"kind": "dinov2", "name": name, "image_size": image_size,
+                "pool": frozen.vision_pool_for(image_size)}
     encoder = frozen.build_encoder(spec)
     return lambda image: embed_with(encoder, image)
 
@@ -251,8 +252,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--encoder", action="append", default=[],
                         help="facebook/dinov2-base (default), another cached name, stand-in, or pixels; repeatable")
-    parser.add_argument("--view", type=int, default=224, help="the being's view, pixels a side (default 224)")
-    parser.add_argument("--image-size", type=int, default=224, help="the encoder's input size (default 224)")
+    parser.add_argument("--view", type=int, default=448,
+                        help="the being's view, pixels a side (default 448, the presets' eye)")
+    parser.add_argument("--image-size", type=int, default=448,
+                        help="the encoder's input size (default 448, the presets'; the crop is "
+                             "resized to it)")
     parser.add_argument("--enrol", type=int, default=2, help="views of a first meeting (default 2)")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--json", type=Path, default=None, help="write the results here")

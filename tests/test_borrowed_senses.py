@@ -47,7 +47,7 @@ WINDOWS = 3
 def borrowed(**changes) -> Config:
     cfg = dataclasses.replace(
         Config(), senses="pretrained", vision_encoder="stand-in:32",
-        hearing_encoder="stand-in:32", image_size=56,
+        hearing_encoder="stand-in:32", image_size=56, vision_grid=4,
         model_dim=64, transformer_heads=4, memory_dim=96,
         transformer_layers=2, frame_encoder_layers=1, temporal_encoder_layers=1,
         auditory_layers=1, text_encoder_layers=1, language_production_layers=1,
@@ -439,23 +439,25 @@ def test_preflight_says_where_the_encoders_run():
         assert "4.20B trainable" in rows["senses"][1]
 
 
-def test_transcoding_offers_224p_and_estimates_the_archive():
+def test_transcoding_offers_448p_and_224p_and_estimates_the_archive():
     import sys
     from pathlib import Path
 
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
     import transcode_life
 
-    assert transcode_life.RESOLUTIONS[224] == 256
+    assert transcode_life.RESOLUTIONS[224] == 256 and transcode_life.RESOLUTIONS[448] == 512
     assert transcode_life.archive_estimate(128) == pytest.approx(14e12)
     assert 30e12 < transcode_life.archive_estimate(256) < 40e12
-    args = transcode_life.build_parser().parse_args(["in", "--out", "out", "--resolution", "224"])
-    assert args.resolution == 224
+    assert 90e12 < transcode_life.archive_estimate(512) < 100e12
+    for size in (224, 448):
+        args = transcode_life.build_parser().parse_args(["in", "--out", "out", "--resolution", str(size)])
+        assert args.resolution == size
 
 
 def test_a_living_brain_may_change_the_kind_of_its_senses(tmp_path, capsys):
     """A grown brain's sidecar fixes its shape; ``--set senses=pretrained`` is the one
-    change of kind it takes, and its frames are then read at DINOv2's 224 px."""
+    change of kind it takes, and its frames are then read at the presets' 448 px."""
     from brain.cli import load_config
     from brain.config import write_config_sidecar
 
@@ -464,6 +466,76 @@ def test_a_living_brain_may_change_the_kind_of_its_senses(tmp_path, capsys):
     path.write_bytes(b"")
     write_config_sidecar(grown, path)
     cfg = load_config(path, ["senses=pretrained"])
-    assert cfg.senses == "pretrained" and cfg.image_size == 224
+    assert cfg.senses == "pretrained" and cfg.image_size == 448
     assert cfg.model_dim == grown.model_dim and cfg.transformer_layers == grown.transformer_layers
     assert "senses are replaced" in capsys.readouterr().out
+
+
+# ------------------------------------------------------------------ sharper sight
+@pytest.mark.parametrize("preset", ["16gb", "24gb", "32gb", "spark", "spark-donor", "spark-max"])
+def test_the_presets_see_at_448_px_through_the_same_8x8_scene_grid(preset):
+    """Sharper sight, the same brain: DINOv2 reads 448 px (32x32 patches) pooled 4x4, where
+    224 px (16x16) was pooled 2x2 — the pool follows the image size, the grid does not."""
+    from brain.config import apply_preset
+
+    cfg = apply_preset(Config(), preset)
+    at448 = frozen.specs_for(cfg)[frozen.VISION]
+    at224 = frozen.specs_for(dataclasses.replace(cfg, image_size=224))[frozen.VISION]
+    assert cfg.image_size == 448 and (at448["image_size"], at448["pool"]) == (448, 4)
+    assert at224["pool"] == 2 and frozen.grid_side(at448) == frozen.grid_side(at224) == cfg.vision_grid == 8
+    assert frozen.feature_bytes(at448, cfg) == frozen.feature_bytes(at224, cfg), "the same features in flight"
+    finer = frozen.specs_for(dataclasses.replace(cfg, vision_grid=16))[frozen.VISION]
+    assert (finer["pool"], frozen.grid_side(finer)) == (2, 16)
+
+
+def test_a_grown_senses_preset_keeps_its_own_size():
+    from brain.config import apply_preset
+
+    for preset in ("6gb", "8gb", "12gb", "cpu"):
+        cfg = apply_preset(Config(), preset)
+        assert cfg.senses == "grown" and cfg.image_size == Config().image_size == 112
+
+
+def test_the_grid_is_the_same_at_224_and_448_and_so_is_the_brain():
+    """The stand-in's 7-pixel patches at 112 and 224 px stand for DINOv2's 14 at 224 and
+    448: 16x16 and 32x32 patches, pooled 2x2 and 4x4, one 8x8 grid; the brains built at
+    either size are the same, parameter for parameter, and take the same tokens."""
+    small, sharp = borrowed(image_size=112, vision_grid=8), borrowed(image_size=224, vision_grid=8)
+    specs = [frozen.specs_for(c)[frozen.VISION] for c in (small, sharp)]
+    assert [s["pool"] for s in specs] == [2, 4] and [frozen.grid_side(s) for s in specs] == [8, 8]
+    torch.manual_seed(0)
+    one = {k: v.shape for k, v in Brain(small).state_dict().items()}
+    torch.manual_seed(0)
+    two = {k: v.shape for k, v in Brain(sharp).state_dict().items()}
+    assert one == two
+    for cfg in (small, sharp):
+        source = LocalFeatures(frozen.specs_for(cfg), "cpu")
+        seen = source.encode("vision", torch.rand(1, cfg.video_frames, 3, cfg.image_size, cfg.image_size))
+        assert seen["patches"].shape == (1, cfg.video_frames, 64, 32)
+
+
+def test_a_vision_encoders_fingerprint_holds_the_size_it_reads_at_and_its_pool():
+    spec = frozen.stand_in_specs(image_size=112)[frozen.VISION]          # its table at 112 px
+    at112 = frozen.build_encoder(spec)
+    at224 = frozen.build_encoder(dict(spec, image_size=224, pool=4))
+    pooled = frozen.build_encoder(dict(spec, pool=1))
+    weights = [frozen._digest(e.model.float()) for e in (at112, at224, pooled)]
+    assert weights[0] == weights[1] == weights[2], "the same weights"
+    assert len({at112.digest(), at224.digest(), pooled.digest()}) == 3, "three functions"
+    assert at224.describe().startswith("224 px, 32x32 patches (position table 16x16, interpolated)")
+    assert at224(torch.rand(1, 1, 3, 224, 224))["patches"].shape == (1, 1, 64, 32)
+
+
+def test_a_checkpoint_at_224_px_lets_its_sight_be_sharpened():
+    """A life grown at 224 px, its owner choosing 448 (the same grid): the fingerprint it
+    grew up with is another function's now, and is not held against the hosts."""
+    from brain.training import sight_changes
+
+    old = borrowed(image_size=112, vision_grid=8)
+    record = {"mode": "pretrained", "encoders": {
+        name: {"spec": spec, "digest": "grew-up-with"} for name, spec in frozen.specs_for(old).items()}}
+    assert sight_changes(record, old) == {}
+    notes = sight_changes(record, dataclasses.replace(old, image_size=224))
+    assert list(notes) == ["vision"] and "the same; its sight is sharper" in notes["vision"]
+    grown = sight_changes(record, dataclasses.replace(old, vision_grid=16, vision_grid_from=8))
+    assert "grid grew" in grown["vision"]

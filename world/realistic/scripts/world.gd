@@ -451,6 +451,11 @@ func join(name_: String, kind: String = "being", view_size: int = 0, no_name: bo
 	_set_body_present(a, true)
 	if kind == "being" and view_size > 0:
 		a.view_size = view_size
+		if a.eyes != null and int(a.eyes.size) != view_size:
+			# Back with other eyes (its sight made sharper, 224 to 448 px): eyes at the size it
+			# asks now, or its views would come at the old size under the new one's name.
+			a.eyes.queue_free()
+			a.eyes = null
 		if eyes_enabled and a.eyes == null and a.slot >= 0:
 			var e = Eyes.new()
 			add_child(e)
@@ -2649,12 +2654,16 @@ func dark_view(a) -> PackedByteArray:
 	# Eyes shut: light through the eyelids, a dim warm red.
 	var l = clampf(light_at(a.x, a.y), 0.0, 1.0)
 	var px = PackedByteArray([int(60 * l), int(18 * l), int(12 * l)])
+	# One row, then the rows: a pixel at a time was 200,704 steps of the script at 448 px.
+	var row = PackedByteArray()
+	row.resize(a.view_size * 3)
+	for i in a.view_size:
+		row[i * 3] = px[0]
+		row[i * 3 + 1] = px[1]
+		row[i * 3 + 2] = px[2]
 	var out = PackedByteArray()
-	out.resize(a.view_size * a.view_size * 3)
-	for i in a.view_size * a.view_size:
-		out[i * 3] = px[0]
-		out[i * 3 + 1] = px[1]
-		out[i * 3 + 2] = px[2]
+	for r in a.view_size:
+		out.append_array(row)
 	return out
 
 

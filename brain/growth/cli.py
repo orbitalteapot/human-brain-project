@@ -117,16 +117,24 @@ def cmd_grow(args) -> int:
         except Exception:  # noqa: BLE001 — unknown: plan as if it were filling
             filling = True
     target = owner.largest(cfg, budget, memory_filling=filling).at_least(owner.shape_of(cfg, budget))
+    sight = owner.sight_offer(cfg, budget)
+    if args.sight and sight["able"]:
+        target.grid = int(sight["to"])
     print(f"Growing the core ({source}):")
-    for line in owner.describe_plan(cfg, budget, target, args.per_night):
+    for line in owner.describe_plan(cfg, budget, target, args.per_night, sight=sight):
         print(f"  {line}")
+    if args.sight and not sight["able"]:
+        print(f"  Sharper sight was asked for and is not offered now: {sight['why'] or 'no borrowed sight'}.")
+        if not args.plan:
+            return 1
     if not filling:
         print("  (its memory is less than half full: it is not planned to grow; ask again later)")
     print(f"  Now: {owner.status(args.checkpoint)}")
     if args.plan:
         print("\nThat is the plan; nothing was changed. Without --plan the next nights grow it.")
         return 0
-    plan = owner.ask(args.checkpoint, cfg, budget, per_night=args.per_night, memory_filling=filling)
+    plan = owner.ask(args.checkpoint, cfg, budget, per_night=args.per_night, memory_filling=filling,
+                     sight=bool(args.sight))
     if plan.status == "reached":
         print("\nNothing to grow: it already is the largest this machine allows.")
         return 0
@@ -176,6 +184,9 @@ def parser() -> argparse.ArgumentParser:
                                               "next nights grow it in steps (--plan: show only)"))
     grow.add_argument("--plan", action="store_true", help="show the plan; change nothing")
     grow.add_argument("--per-night", type=int, default=1, help="steps a night takes (1)")
+    grow.add_argument("--sight", action="store_true",
+                      help="sharper sight too: borrowed vision's scene grid 8x8 -> 16x16, when the "
+                           "budget measured now allows it (--plan shows whether it does)")
     grow.set_defaults(func=cmd_grow)
     state = common(sub.add_parser("status", help="how far the growth you asked for has come"))
     state.set_defaults(func=cmd_status)

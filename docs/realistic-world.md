@@ -66,8 +66,12 @@ tests/godot_look_checks.gd  the being's look in a headless Godot (tests/test_bei
 | Disk | 1 GB | 1 GB, and whatever your own textures and models take |
 | Network | wired gigabit to the Spark | the same, with port 8800/TCP open on the world PC |
 
-Each being with eyes adds a 224×224 render per tick: 5 frames per second, about 0.75 MB/s
-on the wire, plus one reflection render while a mirror is in its view. This is a small
+Each being with eyes adds a render per tick at the size its brain sees: 448×448 at the
+presets that borrow vision (224×224 before), 5 frames per second, about 3 MB/s on the wire
+(0.75 at 224), plus one reflection render while a mirror is in its view. A being that
+comes back asking for another size (a life restarted with sharper sight) gets new eyes at
+that size. Software GL (Xvfb + llvmpipe, `scripts/bench.py godot --godot-view N`) takes
+354 ms an act at 448 against 126 at 224; the world PC's GPU draws either in a few ms. This is a small
 load next to the owner's own view. The owner's view at 1440p with SDFGI is the main GPU
 cost; with VR, the headset's two eyes are.
 

@@ -25,6 +25,20 @@ masked positions from their context — keeps every trainable part on a gradient
 The log-mel is still measured from the waveform when there is one: prosody, which the
 affect system is grounded in, is a measurement and not a learned feature.
 
+**A finer scene grid, grown into** (``grow_grid``; ``brain/growth/ops.py``: ``sharpen``).
+DINOv2's patches reach the slots pooled to the scene grid (8x8 at the presets). A brain
+may grow a grid twice as fine (16x16: at 448 px DINOv2's 32x32 patches pooled 2x2), and
+at the moment it grows it computes exactly what it did: each fine token begins as its
+parent — the 2x2 children's features pooled back to the coarse grid, through the same
+projection and the parent's position — and a learned gate (``detail``, one value a
+channel, zero at birth) opens each child to its own feature and position. Four identical
+tokens weigh what one did here without a bias: slot attention's softmax runs across the
+slots for each token, and each slot's update is a weighted mean over the tokens, whose
+numerator and denominator four copies scale alike. The slots, the scene, the identity and
+everything the core takes are the brain's own at that moment (to float rounding);
+features at the grid it grew from (a host not yet serving the finer one, or the growth
+taken back) are seen exactly as before.
+
 Both hand the core exactly the token sets a grown sense does (``senses.py``), so the
 workspace, memory, the self and the awareness battery's streams cannot tell the
 difference. What they do not take is the top-down context: a frozen encoder cannot be
@@ -71,6 +85,7 @@ class BorrowedVisualCortex(nn.Module):
         side = frozen.grid_side(self.spec)
         self.feature_dim, self.side, self.patch_count = width, side, side * side
 
+        self.coarse_side = 0                 # grown: the grid it grew from (``grow_grid``)
         self.patch_in = nn.Sequential(nn.LayerNorm(width), nn.Linear(width, dim))
         # Temporal integration with the CLS: only where audio-visual alignment trains it
         # (``visual_cortex.integrates``: a brain that also hears).
@@ -90,14 +105,91 @@ class BorrowedVisualCortex(nn.Module):
             self.scene_cls = nn.Parameter(torch.zeros(1, 1, dim))
             self.scene_position = nn.Parameter(torch.randn(1, cfg.video_frames + 1, dim) * 0.02)
             self.integrate = build_encoder(cfg, cfg.temporal_encoder_layers, rotary=False)
+        grown_from = int(getattr(cfg, "vision_grid_from", 0) or 0)
+        if grown_from:
+            self.grow_grid(grown_from)
 
-    def _decode(self, slots: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+    # ------------------------------------------------------------ a finer grid
+    def grow_grid(self, coarse: int) -> nn.Parameter:
+        """Become a cortex whose grid grew from ``coarse`` a side to twice that (the
+        spec's grid, ``self.side``): the gate ``detail`` at zero, so it computes what it did.
+        Returns the gate (a new parameter)."""
+        if self.side != 2 * int(coarse):
+            raise ValueError(f"a {self.side}x{self.side} grid did not grow from {coarse}x{coarse}")
+        dim = self.cfg.model_dim
+        weight = self.patch_in[1].weight
+        self.coarse_side = int(coarse)
+        self.detail = nn.Parameter(torch.zeros(dim, device=weight.device, dtype=weight.dtype))
+        coarse_position = sincos_2d_position(coarse, coarse, dim).to(weight.device)
+        self.register_buffer("coarse_position", coarse_position.unsqueeze(0), persistent=False)
+        return self.detail
+
+    def set_grid(self, side: int, coarse: int = 0) -> None:
+        """The grid it reads (its spec's), and the one it grew from (0: none): what growing
+        and taking a growth back change, the gate apart."""
+        device = self.patch_in[1].weight.device
+        self.side, self.patch_count = int(side), int(side) ** 2
+        position = sincos_2d_position(self.side, self.side, self.cfg.model_dim).to(device)
+        self.register_buffer("grid_position", position.unsqueeze(0), persistent=False)
+        if not coarse:
+            self.coarse_side = 0
+            if "detail" in self._parameters:
+                del self._parameters["detail"]
+            self._buffers.pop("coarse_position", None)
+
+    def _up(self, tokens: torch.Tensor) -> torch.Tensor:
+        """``[..., c*c, D]`` on the coarse grid → ``[..., 4*c*c, D]``, each parent's token
+        given to its 2x2 children."""
+        c = self.coarse_side
+        grid = tokens.reshape(*tokens.shape[:-2], c, 1, c, 1, tokens.shape[-1])
+        grid = grid.expand(*tokens.shape[:-2], c, 2, c, 2, tokens.shape[-1])
+        return grid.reshape(*tokens.shape[:-2], 4 * c * c, tokens.shape[-1])
+
+    @staticmethod
+    def _pool(patches: torch.Tensor) -> torch.Tensor:
+        """Features ``[B, T, 4*s*s, W]`` pooled 2x2 to ``[B, T, s*s, W]`` in fp16, exactly as
+        a host's pool gives them (``frozen.VisionEncoder``: its pools are steps of 2, each
+        rounded to fp16): given the hosts' finer features as they came, the coarser grid's
+        own."""
+        batch, frames, count, width = patches.shape
+        side = int(round(count ** 0.5))
+        grid = patches.float().reshape(batch * frames, side, side, width).permute(0, 3, 1, 2)
+        pooled = F.avg_pool2d(grid, 2).permute(0, 2, 3, 1)
+        return pooled.reshape(batch, frames, -1, width).to(torch.float16)
+
+    def _tokens(self, patches: torch.Tensor, dtype: torch.dtype,
+                coarse: Optional[torch.Tensor] = None) -> Tuple[torch.Tensor, torch.Tensor]:
+        """The scene tokens ``[B, T, P, D]`` the slots group, and the positions the decoder
+        rebuilds them at ``[1, P, D]``; ``coarse``: the finer features pooled to the grid it
+        grew from (``_pool``, cast as the features are)."""
+        count = patches.shape[2]
+        if self.coarse_side and count == self.coarse_side ** 2:
+            # Features at the grid it grew from: seen exactly as before it grew.
+            position = self.coarse_position.to(dtype)
+            return self.patch_in(patches) + position.unsqueeze(1), position
+        if count != self.patch_count:
+            raise ValueError(f"expected {self.patch_count} patch features a frame, got {count}")
+        fine = self.patch_in(patches) + self.grid_position.to(dtype).unsqueeze(1)
+        if not self.coarse_side:
+            return fine, self.grid_position.to(dtype)
+        if coarse is None:
+            coarse = self._pool(patches).to(dtype)
+        parent = self._up(self.patch_in(coarse) + self.coarse_position.to(dtype).unsqueeze(1))
+        gate = self.detail.to(dtype)
+        up = self._up(self.coarse_position.to(dtype))
+        position = up + gate * (self.grid_position.to(dtype) - up)
+        return parent + gate * (fine - parent), position
+
+    def _decode(self, slots: torch.Tensor, position: Optional[torch.Tensor] = None
+                ) -> Tuple[torch.Tensor, torch.Tensor]:
         """``slots [B, T, K, D]`` → rebuilt features ``[B, T, P, W]`` and the slots'
-        ownership masks ``[B, T, K, P]``."""
+        ownership masks ``[B, T, K, P]``, at ``position`` ``[1, P, D]`` (the grid's)."""
         batch, frames, count, dim = slots.shape
-        position = self.grid_position.to(slots.dtype)[:, None, None]
-        position = position.expand(batch, frames, count, self.patch_count, dim)
-        grid = slots.unsqueeze(3).expand(-1, -1, -1, self.patch_count, -1)
+        position = self.grid_position if position is None else position
+        patches = position.shape[1]
+        position = position.to(slots.dtype)[:, None, None]
+        position = position.expand(batch, frames, count, patches, dim)
+        grid = slots.unsqueeze(3).expand(-1, -1, -1, patches, -1)
         decoded = self.feature_decoder(torch.cat([grid, position], dim=-1))
         masks = decoded[..., self.feature_dim:].softmax(dim=2)
         rebuilt = (decoded[..., : self.feature_dim] * masks).sum(dim=2)
@@ -114,13 +206,19 @@ class BorrowedVisualCortex(nn.Module):
         if features is None:
             raise ValueError("borrowed vision needs the frozen encoder's features")
         weight = self.patch_in[1].weight
-        features = _cast(features, weight)
+        given = features["patches"]
+        if not self.coarse_side and given.shape[2] == 4 * self.patch_count:
+            # Not grown, given features twice as fine as its grid (the hosts serving the grid
+            # a night grew while this living copy waits for the morning): pooled to its own,
+            # exactly what the hosts gave it before.
+            given = self._pool(given)
+        coarse = None
+        if self.coarse_side and given.shape[2] == self.patch_count:
+            coarse = self._pool(given).to(weight.dtype)   # pooled as it came, then cast
+        features = _cast({"patches": given, "cls": features["cls"]}, weight)
         patches, cls = features["patches"], features["cls"]
         batch, frames, count, _ = patches.shape
-        if count != self.patch_count:
-            raise ValueError(f"expected {self.patch_count} patch features a frame, got {count}")
-
-        tokens = self.patch_in(patches) + self.grid_position.to(weight.dtype).unsqueeze(1)
+        tokens, position = self._tokens(patches, weight.dtype, coarse)
         frame_slots: List[torch.Tensor] = []
         frame_attention: List[torch.Tensor] = []
         previous: Optional[torch.Tensor] = None
@@ -147,7 +245,7 @@ class BorrowedVisualCortex(nn.Module):
         if decode:
             chosen = torch.linspace(0, frames - 1, min(self.cfg.decode_frames, frames),
                                     device=slots.device).round().long().unique()
-            rebuilt, masks = self._decode(slots[:, chosen])
+            rebuilt, masks = self._decode(slots[:, chosen], position)
             result["reconstruction"] = rebuilt
             result["decoder_masks"] = masks
             result["decoded_frames"] = chosen

@@ -726,7 +726,7 @@ class LifeMemory:
         if not box or getattr(obs, "view", None) is None:
             return {}
         return self.faces.cues(obs.view, box, size=int(getattr(obs, "view_size", 0) or 0),
-                               key=track, now=now)
+                               key=track, now=now, full=getattr(obs, "full_view", None))
     # <<< faces
 
     # >>> voiceprint

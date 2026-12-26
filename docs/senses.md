@@ -36,7 +36,7 @@ How to pick one:
 ```python
 World(sensors="optimus_like")                         # the reference world: every being
 world.set_sensors("Ada", "current"); world.set_depth("Ada")
-RealisticWorld(url, view_size=224, depth=True, sensors="optimus_like")   # either world, over the socket
+RealisticWorld(url, view_size=448, depth=True, sensors="optimus_like")   # either world, over the socket
 ```
 
 ```
@@ -94,6 +94,50 @@ order:
 The view the brain gets is square, cut from the middle of the sensor. Its field of view
 is the narrower of the sensor's two (`square_fov`).
 
+**How sharp.** The eye renders at the brain's `image_size` (`live_in_world.py`:
+`view_size = max(image_size, 64)`), in every world and on the robot: **448 × 448** at the
+presets that borrow vision (16 GB and up, the Spark's), 112 × 112 at the grown-senses ones
+(6-12 GB, `cpu`). DINOv2 reads the 448-pixel frame as 32 × 32 patches of 14 pixels and
+pools them 4 × 4 to the brain's 8 × 8 grid of scene tokens, where at 224 pixels it read
+16 × 16 pooled 2 × 2: the brain, its parameters and its 64 scene tokens a frame are the
+same, each token now pooled from four times the pixels (`brain/regions/frozen.py`:
+`vision_pool_for`; `Config.vision_grid` is the grid, and the pool follows the image).
+DINOv2's checkpoints carry a 37 × 37 position table (518 px, the size their training
+ended at); `transformers` interpolates it to the frame's grid on every forward, so 448 px
+is nearer what it was trained at than 224 was. The grown senses keep 112: their frame
+encoder runs over every patch on the coordinator, and four times the patches is not
+free for it. A finer grid, 16 × 16 at 448 px, is something a brain may grow into, never a
+preset's default ([hardware.md](hardware.md), "Sharper sight as growth").
+
+What changed with 448, measured here (4-core CPU, one thread):
+
+| | 224 × 224 | 448 × 448 |
+|---|---|---|
+| the reference world's tick with a view (`scripts/bench.py world`) | 4.5 ms | 16.3 ms |
+| a view facing the hall mirror (two passes, `world/eyes.py`) | 9.7 ms | 30.9 ms |
+| Godot's eye, Xvfb + llvmpipe (software GL, `bench.py godot --godot-view N`), an act | 126 ms | 354 ms |
+| DINOv2-B (a random model of its shape), one frame | 46.3 GFLOP, 355 ms | 213.8 GFLOP, 1.57 s |
+| DINOv2-L, one frame | 162.0 GFLOP, 1.32 s | 723.6 GFLOP, 5.94 s |
+| a view on the wire, RGB | 150 KB | 602 KB |
+| the accelerated infancy's step (tiny brain, 2 beings x 4 ticks, a tiny DINOv2 here) | 0.56 s | 1.02 s |
+
+The reference world's masks of the mirror and the window glass at 448, taken 2 × 2, are
+its masks at 224 pixel for pixel (`tests/test_world.py`); what a world *says* it sees
+(things, faces, the mirror's marks: `MARK_SIGHT` and the reading distances are in metres)
+does not depend on the size, so no test of sight changed its meaning. Software GL in
+Godot is slower than real time at 448 (354 ms an act against the tick's 200); the world
+PC's GPU draws a 448 view in a few milliseconds.
+
+**Each frame is encoded once.** A tick's window is its newest frame and the seven before
+it, which the last tick's window held too. The feature sources now remember the features
+of the frames they were just asked for, by the frames' bytes (`brain/regions/sources.py`:
+`FrameMemo`), and ask the hosts only for frames they have not seen: at 448 px a live tick
+sends 1.2 MB and one DINOv2 forward instead of 9.6 MB and eight, a relived stretch of 16
+ticks 23 frames a row instead of 128. So DINOv2-L at 448 asks of the GPU PC about 3.6
+TFLOP a second for a live being (5 new frames), and 0.9 s of a ~50 TFLOPS card for an
+accelerated step of 4 beings x 16 ticks — less than 224 px cost before the memo
+(8 frames a tick).
+
 `Lens.project(bearing, elevation)` gives the pixel a direction lands on through the same
 lens. The brain uses it to read depth for each thing it sees.
 
@@ -117,9 +161,12 @@ and the head pose when each frame was taken. If the frames are rectified, send
 view when it is turned towards the camera (`Seen.face`, API 3, additive): the worlds from
 where the head is, a robot from its detector's face box checked against the depth (a face
 whose depth is much nearer than the person is hidden). The life crops the view there for
-its people memory ([region-parallel.md](region-parallel.md), "Faces"). At 224 pixels and
-about 90 degrees a face is some 25 pixels across at a metre: the face cue is only as good
-as that.
+its people memory ([region-parallel.md](region-parallel.md), "Faces"). At 448 pixels and
+about 90 degrees a face is some 49 pixels across at a metre, 20 at 2.5 m and 12 at 4 m
+(at 224: 25, 10 and 6, which was too small to look at): the face cue is only as good as
+that. The face is cropped from the eye's own frame — on a robot whose camera is sharper
+than the view, from the camera's own square (`Observation.full_view`, in the bridge's
+process only) — and the crop resized to DINOv2's input as DINOv2 itself would.
 
 ### 2. Depth
 

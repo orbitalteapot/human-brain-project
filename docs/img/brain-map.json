@@ -15,8 +15,9 @@
   "senses": "pretrained",
   "vision_encoder": "facebook/dinov2-base",
   "hearing_encoder": "openai/whisper-large-v3-turbo",
-  "image_size": 224,
-  "vision_pool": 2,
+  "image_size": 448,
+  "vision_grid": 8,
+  "vision_pool": 0,
   "hearing_pool": 4,
   "video_frames": 8,
   "num_object_slots": 12,
@@ -5127,8 +5128,8 @@
     8,
     8
    ],
-   "image_size": 224,
-   "pool": 2
+   "image_size": 448,
+   "pool": 4
   },
   {
    "name": "whisper",
@@ -5208,21 +5209,21 @@
    "shape": [
     8,
     3,
-    224,
-    224
+    448,
+    448
    ],
    "shapes": {
     "1": [
      8,
      3,
-     224,
-     224
+     448,
+     448
     ],
     "2": [
      8,
      3,
-     224,
-     224
+     448,
+     448
     ]
    },
    "batched": true,
@@ -9277,7 +9278,7 @@
    ],
    "dinov2->visual_cortex|BorrowedVisualCortex.forward|features.patches|0|0": [
     4,
-    16,
+    64,
     24
    ],
    "dinov2->visual_cortex|BorrowedVisualCortex.forward|features.cls|0|0": [

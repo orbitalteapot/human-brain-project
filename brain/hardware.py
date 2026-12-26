@@ -523,17 +523,56 @@ ACTIVATION_FITS: Dict[int, Dict[str, float]] = {
 }
 
 
+#: What a window holds beyond the 8x8 scene grid when borrowed vision's grid is 16x16 (a
+#: brain that grew it: ``brain/growth/ops.py``, ``sharpen``): MEASURED like the fits above
+#: (``scripts/vram_probe.py --activations --point 8192,D,w`` with ``--set vision_grid=16
+#: --set vision_grid_from=8`` against the same points at 8: spark-donor's structure, W 768,
+#: at widths 32 and 64 and two and four windows; spark-max's, W 1024, at 32 and 64), per
+#: window, linear in the core's width D and the encoder's feature width W: ``g0 + g1*D +
+#: g2*W`` bytes. Fitted to the forward pass's peak, where all of vision's activations are
+#: alive at once (the step's own peak moved elsewhere at these widths and grew less: this
+#: is the upper bound). The slot decoder rebuilds every patch of two frames for every slot,
+#: so four times the patches is most of it (2D wide, three times, per row); the slots'
+#: grouping over eight frames is the rest. At spark-max's width ~208 MB a window, at
+#: spark-donor's ~166. Held out, spark-max's structure at width 32 and four windows was
+#: predicted to 1.7% (99.7 MB against 98.1 measured).
+GRID_16_FIT = {"g0": 2.80e6, "g1": 72.4e3, "g2": 20.5e3}
+
+
+def scene_grid(cfg) -> int:
+    """Scene tokens a side borrowed vision hands the slots (0 without borrowed sight)."""
+    if getattr(cfg, "senses", "grown") != "pretrained" or "vision" not in (getattr(cfg, "modalities", None) or ()):
+        return 0
+    from .regions.frozen import VISION, grid_side, specs_for
+
+    spec = specs_for(cfg).get(VISION)
+    return grid_side(spec) if spec else 0
+
+
+def grid_activation_bytes(cfg, windows: int) -> float:
+    """Activation bytes a step over ``windows`` windows holds beyond the 8x8 scene grid's
+    (which the fits were measured at): a 16x16 grid's (``GRID_16_FIT``); none at 8x8."""
+    if scene_grid(cfg) <= 8:
+        return 0.0
+    from .regions.frozen import VISION, feature_width, specs_for
+
+    width = feature_width(specs_for(cfg)[VISION])
+    fit = GRID_16_FIT
+    return windows * max(fit["g0"] + fit["g1"] * float(cfg.model_dim) + fit["g2"] * width, 0.0)
+
+
 def activation_bytes(cfg, windows: int) -> float:
     """Activation bytes of a media (or world) step over ``windows`` windows."""
     depth = _donor_depth(cfg)
     fit = ACTIVATION_FITS.get(depth) if depth else None
+    grid = grid_activation_bytes(cfg, windows)
     if fit is None:
-        return ACTIVATION_PER_WINDOW * (cfg.model_dim / 1152) ** 0.6 * windows * _compute_share(cfg)
+        return ACTIVATION_PER_WINDOW * (cfg.model_dim / 1152) ** 0.6 * windows * _compute_share(cfg) + grid
     from .data.tokenizer import tokenizer_for
 
     D, V = float(cfg.model_dim), float(tokenizer_for(cfg).vocab_size)
     return (fit["a0"] + fit["a1"] * D + V * (fit["c0"] + fit["c1"] * D)
-            + windows * (fit["b0"] + fit["b1"] * D + fit["e0"] * V))
+            + windows * (fit["b0"] + fit["b1"] * D + fit["e0"] * V)) + grid
 
 
 def text_activation_bytes(cfg, tokens: int) -> float:
@@ -579,6 +618,21 @@ NESTED_SNAPSHOTS = 2
 LIFE_ROWS = 4
 #: The night's text batches: sleep, practice, tune and connect read 4 rows of one window.
 NIGHT_TEXT_TOKENS = 4 * 256
+#: Ticks of a day the life keeps for its night (``brain.embodiment.life.Recorder``'s limit),
+#: each with its newest frame as bytes (image_size x image_size x 3): 3.0 GB at 224 px, 12.0
+#: at 448 — on disk (``Recorder(spill=...)``, ~1.4 times that with each stretch's leading
+#: frames: 17 GB a day at 448), not in the Spark's memory. Only the stretch being lived
+#: is held, and the one the night is reliving.
+DAY_TICKS_KEPT = 20_000
+
+
+def day_frames_gb(cfg, on_disk: bool = True) -> float:
+    """The day's frames the life holds in memory for its night, in GB: with them on disk
+    (the life's way), a stretch's (a few MB); in memory, all of them. None without sight."""
+    if "vision" not in (getattr(cfg, "modalities", None) or ()):
+        return 0.0
+    ticks = 2 * (int(cfg.sequence_length) + int(cfg.video_frames)) if on_disk else DAY_TICKS_KEPT
+    return ticks * int(cfg.image_size) ** 2 * 3 / 1e9
 
 
 def unified_snapshots() -> str:
@@ -599,13 +653,15 @@ def life_plan(cfg, *, eight_bit: bool = True, snapshots: str = "disk", forks: in
     the preset's capacity, and the headroom ``brain.machines`` keeps. Phases:
 
     * ``day``: the living brain (bf16, no gradient), its working memory, the session's
-      episodic store, a fork for the daily battery or a protocol (its weights, its copy
-      of the store, and the checkpoint it is loading), the gate container at its limit;
+      episodic store, the day's frames kept for its night (``DAY_TICKS_KEPT``), a fork for
+      the daily battery or a protocol (its weights, its copy of the store, and the
+      checkpoint it is loading), the gate container at its limit;
     * ``infancy``: the accelerated days, a trainer stepping ``rows`` beings x
       ``sequence_length`` and its compressed nights (no living copy beside it);
     * ``night``: the living brain kept for the page, the night's trainer (weights,
-      gradients, moments, EMA target), a relived step's activations, both stores, and the
-      undo snapshots (none in memory where they go to ``disk``);
+      gradients, moments, EMA target), a relived step's activations, both stores, the
+      day's frames it relives, and the undo snapshots (none in memory where they go to
+      ``disk``);
     * ``night, self-change``: the same at rest, with the gate container running a change's
       test suite at its limit;
     * ``night, start``: the trainer loading the checkpoint beside the living brain;
@@ -654,9 +710,10 @@ def life_plan(cfg, *, eight_bit: bool = True, snapshots: str = "disk", forks: in
             out[name] = value
         return {"parts": out, "total": sum(out.values())}
 
+    kept = day_frames_gb(cfg)
     phases = {
         "day": phase({"living brain": weights, "its working memory": INFERENCE_GB,
-                      "episodic store": store,
+                      "episodic store": store, "the day's frames": kept,
                       "a fork (battery or protocol)": forks * (weights + store),
                       "the fork's checkpoint, loading": forks * weights}, True),
         "infancy": phase({"training state": state,
@@ -667,13 +724,16 @@ def life_plan(cfg, *, eight_bit: bool = True, snapshots: str = "disk", forks: in
                         f"activations ({rows} x {cfg.sequence_length})":
                             max(act_life, act_text) / gb,
                         "undo snapshots": held, "episodic stores (2)": 2 * store,
+                        "the day's frames": kept,
                         "features in flight": features * windows / gb}, False),
         "night, self-change": phase({"living brain": weights, "training state": state,
-                                     "episodic stores (2)": 2 * store}, True),
+                                     "episodic stores (2)": 2 * store,
+                                     "the day's frames": kept}, True),
         "night, start": phase({"living brain": weights,
                                "trainer (weights, EMA)": (P + M) * w / gb,
                                "checkpoint loading": (P * (w + moments) + M * w) / gb,
-                               "episodic stores (2)": 2 * store}, False),
+                               "episodic stores (2)": 2 * store,
+                               "the day's frames": kept}, False),
     }
     pipeline = phase({"training state": state,
                       f"activations ({batch} x {cfg.sequence_length})": act_pipe / gb,

@@ -23,6 +23,11 @@ they can ask for the largest brain the resources now allow:
   every shard that answers counts its own memory, one that does not is shown and not
   counted, and the plan says how the target would be cut across them. Each night's step is
   checked against the machines that came that night.
+* **Sharper sight, when asked** (``--sight``): borrowed vision's scene grid twice as fine
+  (8x8 to 16x16 tokens a frame, ``ops.sharpen``), offered only when the budget measured
+  now has room for what it costs every step (``ops.sight_cost``: four times the tokens
+  through the slots and the decoder, and vision's features in flight); its step comes
+  first, and a night takes it only if the budget it measures then allows it too.
 * **Never shrinks.** A plan's target is never below the brain's current size in any
   dimension, and nothing here takes anything away.
 * **Keeps its identity.** The brain is the same brain, grown: the checks of
@@ -66,15 +71,24 @@ class Shape:
     hidden: int                 # the workspace feed-forward's units
     capacity: int               # episodes
     parameters: int = 0         # trainable
+    grid: int = 0               # borrowed vision's scene grid, tokens a side (0: no such sight)
 
     def at_least(self, other: "Shape") -> "Shape":
         return Shape(max(self.layers, other.layers), max(self.hidden, other.hidden),
-                     max(self.capacity, other.capacity), max(self.parameters, other.parameters))
+                     max(self.capacity, other.capacity), max(self.parameters, other.parameters),
+                     max(self.grid, other.grid))
 
     def describe(self) -> str:
         return (f"{self.layers} workspace layers x {self.hidden} feed-forward units, memory "
                 f"{self.capacity:,} episodes"
+                + (f", scene grid {self.grid}x{self.grid}" if self.grid else "")
                 + (f", {self.parameters / 1e9:.2f}B trainable" if self.parameters else ""))
+
+
+def _grid(cfg) -> int:
+    from ..hardware import scene_grid
+
+    return scene_grid(cfg)
 
 
 def shape_of(cfg, budget: Budget) -> Shape:
@@ -82,7 +96,26 @@ def shape_of(cfg, budget: Budget) -> Shape:
     # as wide as its donor made it, not the block's default.
     hidden = int(getattr(budget, "hidden", 0) or 0) or int(getattr(cfg, "workspace_ffn_hidden", 0) or 0) \
         or ops.default_hidden(cfg.model_dim)
-    return Shape(int(cfg.transformer_layers), hidden, int(cfg.episodic_capacity), budget.trainable)
+    return Shape(int(cfg.transformer_layers), hidden, int(cfg.episodic_capacity), budget.trainable,
+                 _grid(cfg))
+
+
+def sight_offer(cfg, budget) -> Dict[str, object]:
+    """Whether its sight may grow finer now, and what that costs: ``{"able", "why",
+    "grid", "to", "gb"}`` — offered only when the budget measured now has the room."""
+    from .budget import NIGHT_BATCH
+
+    grid = _grid(cfg)
+    why = ops.can_sharpen(cfg)
+    need = 0.0
+    if not why:
+        cost = ops.sight_cost(cfg, NIGHT_BATCH * int(cfg.sequence_length))
+        extra = cost["activation"] + cost["resident"]
+        need = budget.cost(int(cost["parameters"]), 0.0, extra)
+        able, said = budget.allows(int(cost["parameters"]), 0.0, extra)
+        why = None if able else f"it does not fit: {said}"
+    return {"able": why is None, "why": why or "", "grid": grid, "to": 2 * grid if grid else 0,
+            "gb": need / GB}
 
 
 def layer_parameters(budget: Budget, cfg, hidden: int, now_hidden: int) -> int:
@@ -180,9 +213,11 @@ def largest(cfg, budget: Budget, memory_filling: bool = True, max_layers: int = 
 
 
 def steps_between(now: Shape, target: Shape) -> List[str]:
-    """The nightly steps from ``now`` to ``target``, in order: memory, then deeper and
-    wider alternately."""
+    """The nightly steps from ``now`` to ``target``, in order: sharper sight (when asked),
+    memory, then deeper and wider alternately."""
     out: List[str] = []
+    if now.grid and target.grid > now.grid:
+        out.append("sharpen")
     capacity = now.capacity
     while capacity < target.capacity:
         capacity = min(ops.memory_step(capacity), target.capacity)
@@ -233,7 +268,8 @@ class OwnerPlan:
             return None
 
 
-def describe_plan(cfg, budget: Budget, target: Shape, per_night: int = 1) -> List[str]:
+def describe_plan(cfg, budget: Budget, target: Shape, per_night: int = 1,
+                  sight: Optional[Dict[str, object]] = None) -> List[str]:
     now = shape_of(cfg, budget)
     steps = steps_between(now, target)
     nights = -(-len(steps) // max(per_night, 1)) if steps else 0
@@ -248,6 +284,15 @@ def describe_plan(cfg, budget: Budget, target: Shape, per_night: int = 1) -> Lis
         if offline:
             lines.append(f"Not counted (not reachable now): {', '.join(offline)} — when they answer, "
                          f"ask again for the larger brain they allow")
+    if sight is not None and sight.get("grid"):
+        if sight["able"]:
+            lines.append(f"Sharper sight: its scene grid {sight['grid']}x{sight['grid']} -> {sight['to']}x"
+                         f"{sight['to']} (~{sight['gb']:.1f} GB more each step: four times the tokens "
+                         f"through the slots and the decoder, and vision's features in flight)"
+                         + ("; asked for: its step comes first" if target.grid > now.grid else
+                            "; ask with --sight"))
+        else:
+            lines.append(f"Sharper sight: not offered now ({sight['why']})")
     if not steps:
         lines.append("Nothing to grow: it is already the largest " + ("these machines allow" if across else
                      "this machine allows") + " (add memory or a machine, then ask again).")
@@ -262,10 +307,16 @@ def describe_plan(cfg, budget: Budget, target: Shape, per_night: int = 1) -> Lis
 
 
 def ask(checkpoint: Path, cfg, budget: Budget, per_night: int = 1,
-        memory_filling: bool = True) -> OwnerPlan:
-    """The owner asks: the largest shape now, written beside the checkpoint."""
+        memory_filling: bool = True, sight: bool = False) -> OwnerPlan:
+    """The owner asks: the largest shape now, written beside the checkpoint; with
+    ``sight``, a scene grid twice as fine too, when the budget allows it now."""
     now = shape_of(cfg, budget)
     target = largest(cfg, budget, memory_filling=memory_filling).at_least(now)
+    if sight:
+        offer = sight_offer(cfg, budget)
+        if not offer["able"]:
+            raise ops.Refused(f"sharper sight is not offered now: {offer['why']}")
+        target.grid = int(offer["to"])
     plan = OwnerPlan(asked_at=time.time(), start=asdict(now), target=asdict(target),
                      per_night=max(int(per_night), 1),
                      budget={"device": budget.device, "room_gb": round(budget.room / GB, 3),
@@ -285,7 +336,7 @@ def _current(trainer) -> Shape:
         trial = ffn._modules.get("extra")
         hidden = ffn.down_proj.in_features + (trial.down_proj.in_features if trial is not None else 0)
     return Shape(ops.layer_count(trainer.model), hidden, int(trainer.cfg.episodic_capacity),
-                 sum(p.numel() for p in trainer._trainable))
+                 sum(p.numel() for p in trainer._trainable), _grid(trainer.cfg))
 
 
 def tonight(trainer, checkpoint: Path, budget: Optional[Budget] = None, stores: Sequence = (),
@@ -302,7 +353,7 @@ def tonight(trainer, checkpoint: Path, budget: Optional[Budget] = None, stores: 
     grown: List[ops.Growth] = []
     for _ in range(max(int(plan.per_night), 1)):
         now = _current(trainer)
-        steps = steps_between(Shape(now.layers, now.hidden, now.capacity), target)
+        steps = steps_between(Shape(now.layers, now.hidden, now.capacity, grid=now.grid), target)
         if not steps:
             plan.status = "reached"
             break
@@ -315,6 +366,8 @@ def tonight(trainer, checkpoint: Path, budget: Optional[Budget] = None, stores: 
                 growth = ops.grow_memory(trainer, stores,
                                          capacity=min(ops.memory_step(now.capacity), target.capacity),
                                          budget=budget)
+            elif kind == "sharpen":
+                growth = ops.sharpen(trainer, budget)
             else:
                 growth = ops.deepen(trainer, budget)
         except ops.Refused as refused:

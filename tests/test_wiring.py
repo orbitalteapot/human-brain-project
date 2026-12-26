@@ -347,6 +347,7 @@ def test_every_machine_is_wired_as_its_capabilities_need(machine, tmp_path, monk
         if not machine.endswith("tiny"):
             assert {"vision", "hearing", "scene"} <= set(made), "it sees, hears and has a body by default"
         assert args.feature_port == 47476 and life["networks"]["life"]["ipv4_address"] == life_ip
+        _sight_is_wired(args, monkeypatch)
         for port in (47475, 47476):
             assert re.search(rf"listen \S+:{port};.*?proxy_pass {re.escape(life_ip)}:{port};", deployed["door"], re.S)
         assert mounts["/srv/hbp/models"]["source"] == "models" and mounts["/srv/hbp/models"]["read_only"]
@@ -505,6 +506,64 @@ def test_every_machine_is_wired_as_its_capabilities_need(machine, tmp_path, monk
         port = cfg["anchors"].get("port") or 2222
         assert any(p.endswith(f":{port}:2222") for p in services["anchors"]["ports"])
         assert services["anchors"]["environment"]["HBP_ANCHOR_KEY"] == cfg["anchors"]["key"]
+
+
+def _sight_is_wired(args, monkeypatch) -> None:
+    """Its sight's size, from the life's own command line (its preset and ``--set``, read as
+    ``run_life.py`` reads them), reaches both ends: the feature hosts are asked to read
+    frames at it (pooled to the brain's scene grid), and its world to render its eye at it."""
+    import dataclasses
+
+    import live_in_world
+    from brain.config import BORROWED
+    from brain.regionparallel import features as pool_module
+    from brain.regionparallel import launch
+    from brain.regions import frozen
+
+    from brain.regions import donor
+
+    with monkeypatch.context() as patch:
+        # The donor's width is read from its cached config at a new life's start; the sight
+        # does not depend on it, and this machine has no cache.
+        patch.setattr(donor, "resolve", lambda cfg: cfg)
+        cfg = live_in_world.embodied_config(args)
+        sees = "vision" in cfg.modalities
+        if cfg.senses == "pretrained" and sees:
+            assert cfg.image_size == BORROWED["image_size"] == 448, "the presets' sharper sight"
+            asked = {}
+
+            class Pool:                                       # the coordinator's, as it is built
+                def __init__(self, server, specs, root, config, **_):
+                    asked.update(specs)
+
+                def start(self):
+                    return self
+
+            patch.setattr(pool_module, "FeaturePool", Pool)
+            launch.start_features(args, cfg, "cpu", None, raw_only=True, server=object(),
+                                  log=lambda *_: None)
+            spec = asked[frozen.VISION]
+            assert spec["image_size"] == cfg.image_size and spec["pool"] == 4
+            assert frozen.grid_side(spec) == cfg.vision_grid == 8, "the same scene grid, the same brain"
+            # A host builds what it is asked: a stand-in of the same geometry reads frames so.
+            stand_in = frozen.stand_in_specs(image_size=cfg.image_size)[frozen.VISION]
+            stand_in["stand_in"]["patch_size"] = 14
+            host = frozen.build_encoder(dict(stand_in, pool=spec["pool"]))
+            assert (host.image_size, host.side) == (448, 8)
+        built = {}
+
+        def construct(kind, **options):
+            built.update(options)
+            return SimpleNamespace()
+
+        patch.setattr(live_in_world, "_construct", construct)
+        from world.robot import remote
+
+        patch.setattr(remote, "is_served", lambda path: True)
+        patch.setattr(remote, "RemoteRobot", lambda path, **options: construct(None, **options))
+        live_in_world.world_factory(args.world, dataclasses.replace(cfg), body=args.body)(0)
+        if sees:
+            assert built["view_size"] == max(cfg.image_size, 64), "its eye renders at its sight's size"
 
 
 def _robot_body_is_wired(cfg: dict, deployed: dict, life: dict, args, home: Path) -> None:
