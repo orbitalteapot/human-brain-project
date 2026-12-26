@@ -142,8 +142,9 @@ for a "what if" this machine is not in, or for a trip, and nothing of a living b
 grow` grows it, and it says so). What the other machines would run is said, never run from here.
 
 The console's **Scale** section ([setup.md](setup.md#the-owners-console)) draws the same answer: each
-size's day and night against what the machine has and its seconds a moment against the budget,
-with the what-ifs as a menu; its **Machines** section moves a part to another card or machine
+size's day and night against what the machine has and its seconds a moment against a tick of the
+world (0.2 s: real time; slower, the world waits for it), how fast it learns on each path, with the
+what-ifs as a menu; its **Machines** section moves a part to another card or machine
 (`./hbp place`) after a preview made from these numbers.
 
 ## The owner's machines, and the largest brain they hold

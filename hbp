@@ -1069,9 +1069,6 @@ def compose_files(cfg: dict) -> List[Path]:
             files.append(DEPLOY / "compose.core-shard-gpu.yaml")
     if lives_in_robot(cfg):
         files.append(DEPLOY / "compose.robot.yaml")
-    cards = console_module("commands").overlay(hbp_home())      # the placement plan's cards (./hbp place)
-    if cards is not None:
-        files.append(cards)
     return files
 
 
@@ -1545,64 +1542,48 @@ def machines():
 
 
 # ------------------------------------------------------------------ the placement plan
-#: placement.json, in the owner's settings on the main machine: where each part runs, in one place
-#: (docs/setup.md, "The placement plan"). ./hbp setup writes a first one where the cards cannot train
-#: the brain, ./hbp fit --apply writes the one fit chose, and ./hbp setup, up and fit read it.
-PLACEMENT = "placement.json"
-PLACEMENT_VERSION = 1
+# placement.json, in the owner's settings on the main machine: where each part runs, in one place
+# (docs/setup.md, "The placement plan"), read and written through brain/placement.py alone: ./hbp setup
+# writes a first one where the cards cannot train the brain, ./hbp fit --apply the one fit chose, ./hbp
+# place and the owner's console one part at a time; ./hbp setup, up and fit read it.
+def placement_module():
+    """brain/placement.py: the placement plan's one reader and writer (standard library only)."""
+    if str(REPO) not in sys.path:
+        sys.path.insert(0, str(REPO))
+    from brain import placement
+    return placement
+
+
+PLACEMENT = placement_module().FILE
 #: The compose file ./hbp writes beside the settings from the plan's cards (``cards_overlay``).
-CARDS_FILE = "compose.cards.yaml"
-#: The parts the plan places (as ./hbp fit names them) and the service each is on a machine ("" for
-#: one that is not a service of this project: the household's models run under llama.cpp's server).
-PLACED = {"brain": "life", "world": "world", "senses": "features", "asr": "asr", "teacher": "teacher",
-          "people": "", "gateway": "gateway"}
-#: The brain's modes: resident (a Spark, or a card that trains it), offload (RAM, its heaviest
-#: layers on a card: brain/offload.py), cpu (RAM and the CPU alone).
-BRAIN_MODES = ("resident", "offload", "cpu")
+CARDS_FILE = placement_module().CARDS_FILE
+#: Each part's own service on a machine ("" for the household's models, under llama.cpp's server).
+PLACED = placement_module().PLACED
+BRAIN_MODES = placement_module().MODES
 
 
 def load_placement(home: Path) -> dict:
     """The placement plan in ``home`` (placement.json), {} without one; a file that cannot be read
     is said and taken as none (nothing is placed by a broken plan)."""
-    path = home / PLACEMENT
-    if not path.exists():
-        return {}
-    try:
-        plan = json.loads(path.read_text())
-    except (OSError, ValueError) as error:
-        print(f"NOTE: {path} cannot be read ({error}): no placement plan is used.", file=sys.stderr)
-        return {}
-    return plan if isinstance(plan, dict) else {}
+    return placement_module().load(home)
 
 
-def save_placement(home: Path, plan: dict) -> Path:
-    """Writes the placement plan to ``home``'s placement.json, owner-only; returns its path."""
-    home.mkdir(parents=True, exist_ok=True)
-    plan = dict(plan, version=PLACEMENT_VERSION)
-    return write_private(home / PLACEMENT, json.dumps(plan, indent=1, sort_keys=True) + "\n")
+def save_placement(home: Path, plan: dict, by: str = "") -> Path:
+    """Writes the placement plan to ``home``'s placement.json, owner-only, saying what wrote it; its path."""
+    return placement_module().save(home, plan, by=by)
 
 
 def here_names(cfg: dict) -> set:
-    """The names this machine goes by in a placement plan: this, here, its host name (as ./hbp fit
-    names it) and the address the settings give it, lower case."""
-    names = {"this", "here", socket.gethostname().split(".")[0].lower()}
-    address = (cfg.get("spark") or {}).get("address") or ""
-    if address:
-        names.add(address.split(".")[0].lower())
-    return names
+    """The names this machine goes by in a placement plan: this, here, its host name, the address the
+    settings give it, and the name its machine agent was paired under."""
+    return placement_module().names_here((cfg.get("spark") or {}).get("address") or "",
+                                         Path(cfg.get("_home") or hbp_home()))
 
 
 def placed_here(cfg: dict) -> Dict[str, dict]:
     """The parts the plan places on this machine: part -> its entry (``card``: a card's index as
-    nvidia-smi numbers them, or ``cpu``; ``image``: the image a card part runs, ``gpu`` or
-    ``pascal``; the brain's ``mode``)."""
-    plan = cfg.get("placement") or {}
-    names = here_names(cfg)
-    entries = dict(plan.get("roles") or {})
-    if plan.get("brain"):
-        entries["brain"] = plan["brain"]
-    return {part: entry for part, entry in entries.items()
-            if isinstance(entry, dict) and str(entry.get("machine") or "").split(".")[0].lower() in names}
+    nvidia-smi numbers them, or ``cpu``; ``image``: the image a card part runs; the brain's ``mode``)."""
+    return placement_module().placed_here(cfg.get("placement") or {}, here_names(cfg))
 
 
 def brain_on_host(cfg: dict) -> str:
@@ -1613,23 +1594,13 @@ def brain_on_host(cfg: dict) -> str:
 
 
 def card_pins(cfg: dict) -> Dict[str, str]:
-    """This machine's services and the card each is pinned to by the plan (an index, or ``cpu``):
-    the life on the offload path, the world, the feature host, the recogniser, the teacher."""
-    out = {}
-    for part, entry in placed_here(cfg).items():
-        service = PLACED.get(part)
-        if not service or service == "gateway" or (part == "brain" and entry.get("mode") != "offload"):
-            continue
-        out[service] = ",".join(brain_cards(entry)) if part == "brain" else str(entry.get("card", "cpu"))
-    return out
+    """This machine's services and the card each is pinned to by the plan (an index, or ``cpu``)."""
+    return placement_module().card_pins(cfg.get("placement") or {}, here_names(cfg))
 
 
 def brain_cards(entry: dict) -> List[str]:
-    """The cards the plan gives the brain on the offload path (``cards``, by night and in its
-    infancy; else its one ``card``), as nvidia-smi numbers them, in order: by index, as the life's
-    container sees them (its CUDA counts them in PCI order)."""
-    cards = [str(c) for c in (entry.get("cards") or [entry.get("card", "0")]) if str(c) != "cpu"]
-    return sorted(dict.fromkeys(cards), key=lambda c: int(c) if c.isdigit() else 0)
+    """The cards the plan gives the brain on the offload path, as nvidia-smi numbers them, by index."""
+    return placement_module().brain_cards(entry)
 
 
 def helper_tag(cfg: dict) -> str:
@@ -1643,87 +1614,15 @@ def helper_tag(cfg: dict) -> str:
 
 def cards_overlay(cfg: dict) -> Optional[dict]:
     """compose.cards.yaml's content where the plan pins this machine's parts to its cards (None
-    otherwise): each pinned service gets its one card (a device reservation by nvidia-smi's index;
-    inside, it is that service's only GPU, cuda:0) and its image; a part on the CPU gets no card and
-    runs on the CPU (HBP_DEVICE=cpu). It takes the place of compose.gpu.yaml and the life's GPU file,
-    which give every service every card."""
-    pins = card_pins(cfg)
-    if not pins or variant(cfg) != "gpu":
+    otherwise, or on a machine without the GPU images): brain/placement.py ``cards_overlay``."""
+    if variant(cfg) != "gpu":
         return None
-    helper = helper_tag(cfg)
-    services: Dict[str, dict] = {}
-    for service, card in sorted(pins.items()):
-        if card == "cpu":
-            services[service] = {"environment": {"HBP_DEVICE": "cpu"}}
-            continue
-        capabilities = (["gpu", "graphics", "compute", "utility", "display"] if service == "world"
-                        else ["gpu", "compute", "utility"])
-        entry: dict = {"deploy": {"resources": {"reservations": {"devices": [
-            {"driver": "nvidia", "device_ids": card.split(","), "capabilities": capabilities}]}}}}
-        if service in ("features", "asr", "teacher"):
-            entry["image"] = f"hbp:{helper}"
-            entry["environment"] = {"HBP_DEVICE": "cuda"}
-        if service == "life":
-            # Its cards in PCI order inside, as nvidia-smi numbers them outside (not fastest first).
-            entry["environment"] = {"NVIDIA_DRIVER_CAPABILITIES": "compute,utility", "CUDA_DEVICE_ORDER": "PCI_BUS_ID"}
-        services[service] = entry
-    return {"services": services}
+    return placement_module().cards_overlay(cfg.get("placement") or {}, here_names(cfg), helper_tag(cfg))
 
 
 def placement_from_fit(result: dict, chosen: str, mode: str = "") -> dict:
-    """The placement plan for fit's answer (``./hbp fit --json``'s form): the brain's machine, mode
-    and card, each part's machine and card (an index, or ``cpu``) and the image a card part runs, the
-    world's pace and the preset chosen. ``mode`` (``cpu`` or ``offload``) overrides the path fit chose
-    for a brain held in RAM."""
-    plan_module = machines()
-    placement = result.get("placement") or {}
-    listed = {m["name"]: m for m in result.get("machines") or []}
-    core = placement.get("core")
-    path = mode or placement.get("path") or ""
-    brain: dict = {"machine": core, "mode": {"spark": "resident", "card": "resident"}.get(path, path)}
-    if path == "offload" and placement.get("brain_card"):
-        brain["card"] = placement["brain_card"].rsplit(":", 1)[1]
-        night = [c.rsplit(":", 1)[1] for c in placement.get("brain_night") or [] if c.startswith(f"{core}:")]
-        if len(night) > 1:
-            brain["cards"] = night            # by night and in its infancy: the world's card too
-    elif path == "cpu":
-        brain["card"] = "cpu"
-
-    def image(machine: str, index: str) -> str:
-        """The image a part on card ``index`` of ``machine`` runs (gpu, pascal; "" not known)."""
-        cards = (listed.get(machine) or {}).get("cards") or []
-        if not str(index).isdigit() or int(index) >= len(cards):
-            return ""
-        capability = plan_module.parse_capability(cards[int(index)].get("capability") or None)
-        return plan_module.image_for(capability) if capability else "gpu"
-
-    if brain.get("card") not in (None, "cpu"):
-        brain["image"] = image(core, brain["card"])
-    roles: Dict[str, Optional[dict]] = {}
-    for machine, by_card in (placement.get("cards") or {}).items():
-        for index, parts in by_card.items():
-            for part in parts:
-                if part != "brain":
-                    roles[part] = {"machine": machine, "card": index, "image": image(machine, index)}
-    for machine, parts in (placement.get("cpu_roles") or {}).items():
-        for part in parts:
-            roles[part] = {"machine": machine, "card": "cpu"}
-    for machine, parts in (placement.get("roles") or {}).items():
-        for part in parts:
-            if part in PLACED and part != "brain" and part not in roles:
-                roles[part] = {"machine": machine}
-    for part in placement.get("unplaced") or {}:
-        roles[part] = None
-    host = brain["mode"] in ("offload", "cpu")
-    plan = {"brain": brain, "roles": roles, "shards": list(placement.get("shards") or []),
-            "preset": chosen, "pace": "lockstep" if host else "realtime",
-            "written": dt.datetime.now().isoformat(timespec="seconds")}
-    tuned = result.get("tuning") or {}
-    if tuned:
-        # What ./hbp fit --measure found learns the most a second on the path chosen.
-        plan["tuning"] = {"night_rows": int((tuned.get("night") or {}).get("rows") or 4),
-                          "infancy_beings": int((tuned.get("infancy") or {}).get("beings") or 4)}
-    return plan
+    """The placement plan for fit's answer (``./hbp fit --json``'s form): brain/placement.py ``from_fit``."""
+    return placement_module().from_fit(result, chosen, mode)
 
 
 def gpu_card(cfg: dict) -> str:
@@ -2322,7 +2221,7 @@ def first_placement(cfg: dict, home: Path, preset: str = "") -> Optional[dict]:
         return None
     result = {"machines": [m.as_dict() for m in listed], "placement": placement.as_dict()}
     plan = placement_from_fit(result, preset or cfg["spark"].get("preset") or "")
-    save_placement(home, plan)
+    save_placement(home, plan, by="./hbp setup")
     cfg["placement"] = plan
     print(f"No card here trains the brain (older than Ampere): it lives in this machine's RAM ({plan['brain']['mode']}"
           + (f", its heaviest layers on card {plan['brain']['card']}" if plan["brain"].get("card") not in (None, "cpu")
@@ -3415,7 +3314,7 @@ def fit_apply(cfg: Optional[dict], home: Path, result: dict, chosen: str, args) 
         cfg[section][key] = change["to"]
     save(cfg, home)
     if placing is not None:
-        save_placement(home, placing)
+        save_placement(home, placing, by="./hbp fit --apply")
         cfg["placement"] = placing
     render(cfg, home)
     say("Changed. Next: ./hbp fetch (the models the preset asks for), then ./hbp up"
@@ -7329,7 +7228,7 @@ def cmd_agent(args) -> int:
 
 
 def cmd_move(args) -> int:
-    """./hbp move ROLE MACHINE[:CARD]: the life or the world, with what it keeps (brain/console/move.py)."""
+    """./hbp move PART MACHINE[:CARD]: the brain (the life) or the world, with what it keeps (brain/console/move.py)."""
     return console_module("commands").move(sys.modules[__name__], args)
 
 
@@ -7471,11 +7370,11 @@ def parser() -> argparse.ArgumentParser:
     st.set_defaults(func=cmd_status)
     pl = common(sub.add_parser("place", help="where each part runs (the placement plan): shown, or one part moved to "
                                              "a machine and card"))
-    pl.add_argument("role", nargs="?", default="", choices=["", "life", "teacher", "senses", "world", "asr", "people",
-                                                             "gateway"], help="the part")
+    pl.add_argument("role", nargs="?", default="", choices=["", *placement_module().PARTS], help="the part (brain: the "
+                                                                                                 "life and its brain)")
     pl.add_argument("target", nargs="?", default="", help="MACHINE, MACHINE:CARD (its index) or MACHINE:cpu")
     pl.add_argument("--mode", choices=["resident", "offload", "cpu"], default="",
-                    help="life: how the brain is held (resident on the card, offload, or the CPU alone)")
+                    help="brain: how it is held (resident on the card, offload, or the CPU alone)")
     pl.add_argument("--auto", action="store_true", help="every part where ./hbp fit places it")
     pl.add_argument("--yes", action="store_true", help="save and apply without asking")
     pl.add_argument("--no-apply", action="store_true", help="save it; apply it later (./hbp up)")
@@ -7493,9 +7392,9 @@ def parser() -> argparse.ArgumentParser:
     ag.set_defaults(func=cmd_agent, docker=False)
     mv = common(sub.add_parser("move", help="the life or the world to another machine, with everything it keeps "
                                             "(checked there before it starts; on any failure it runs here again)"))
-    mv.add_argument("role", choices=["life", "world"])
+    mv.add_argument("role", choices=list(placement_module().STATEFUL), help="brain (the life, with all it keeps) or world")
     mv.add_argument("target", help="MACHINE or MACHINE:CARD")
-    mv.add_argument("--mode", choices=["resident", "offload", "cpu"], default="", help="life: how the brain is held there")
+    mv.add_argument("--mode", choices=["resident", "offload", "cpu"], default="", help="brain: how it is held there")
     mv.add_argument("--yes", action="store_true", help="move without asking")
     mv.set_defaults(func=cmd_move, docker=False)
     lg = common(sub.add_parser("logs", help="their logs (capped in size)"))

@@ -26,7 +26,7 @@ import pytest
 
 from brain.console import agent as AG
 from brain.console import move as MV
-from brain.console import placement as P
+from brain import placement as P
 from brain.console.demo import owner_set
 from brain.trip import CHECKPOINT, CLONE, chain_continues, record_head
 
@@ -60,27 +60,30 @@ def test_the_agent_applies_its_part_and_refuses_one_its_cards_cannot_run(tmp_pat
     laptop = Here(tmp_path / "laptop", ["gpu"]) if (tmp_path / "laptop").mkdir() is None else None
     moved = P.assign(plan, "asr", machines["laptop"], None)
     out = AG.apply(P.assignment(moved, "laptop"), moved, machines["laptop"], laptop)
-    assert out["ok"] and laptop.ups == 1 and out["changed"] == ["gpu.hosts: features,asr"]      # on its CPU
-    assert P.load(laptop.home)["roles"]["asr"] == {"machine": "laptop", "card": None}
+    assert out["ok"] and laptop.ups == 1 and out["changed"] == ["gpu.hosts: the plan"]   # ./hbp reads its parts from it
+    assert P.load(laptop.home)["roles"]["asr"] == {"machine": "laptop", "card": "cpu"}
     teacher = P.assign(plan, "teacher", machines["laptop"], 0)
     out = AG.apply(P.assignment(teacher, "laptop"), teacher, machines["laptop"], laptop)
-    assert out["ok"] and out["changed"] == ["gpu.hosts: features,teacher"]
+    assert out["ok"] and out["changed"] == [] and laptop.ups == 2
     hbp_json = json.loads((laptop.home / "hbp.json").read_text())
-    assert hbp_json["gpu"]["hosts"] == "features,teacher" and stat.S_IMODE((laptop.home / "hbp.json").stat().st_mode) == 0o600
+    assert hbp_json["gpu"]["hosts"] == "" and stat.S_IMODE((laptop.home / "hbp.json").stat().st_mode) == 0o600
+    assert P.load(laptop.home)["roles"]["teacher"] == {"machine": "laptop", "card": "0", "image": "gpu"}
     # A card that cannot run it: the whole assignment refused, nothing changed, ./hbp up not run.
     xeon = Here(tmp_path / "xeon", ["gpu", "world"]) if (tmp_path / "xeon").mkdir() is None else None
-    wrong = {"machine": "xeon", "roles": {"teacher": {"card": 0}, "world": {"card": 1}}, "shard": False}
+    wrong = {"machine": "xeon", "roles": {"teacher": {"card": "0"}, "world": {"card": "1"}}, "shard": False}
     out = AG.apply(wrong, plan, machines["xeon"], xeon)
     assert not out["ok"] and "Turing" in out["problems"][0] and xeon.ups == 0 and not (xeon.home / P.FILE).exists()
     # The life and the world arrive only by a move, with their data.
-    out = AG.apply({"machine": "laptop", "roles": {"life": {"card": 0, "mode": "offload"}}}, plan, machines["laptop"], laptop)
+    out = AG.apply({"machine": "laptop", "roles": {"brain": {"card": "0", "mode": "offload"}}}, plan, machines["laptop"], laptop)
     assert not out["ok"] and "only by a move" in out["problems"][0]
-    out = AG.apply({"machine": "laptop", "roles": {"world": {"card": 0}}}, plan, machines["laptop"], laptop)
+    out = AG.apply({"machine": "laptop", "roles": {"world": {"card": "0"}}}, plan, machines["laptop"], laptop)
+    assert "an index or cpu" in AG.apply({"machine": "laptop", "roles": {"senses": {"card": 0}}}, plan,
+                                         machines["laptop"], laptop)["problems"][0]
     assert not out["ok"] and "./hbp move world" in out["problems"][0]
     assert AG.apply({"machine": "xeon", "roles": {}}, plan, machines["laptop"], laptop)["problems"] == \
         ["this is not laptop's assignment"]
     log = [json.loads(line) for line in (laptop.home / "agent" / "applied.jsonl").read_text().splitlines()]
-    assert [entry["step"] for entry in log] == ["applied", "applied", "refused", "refused", "refused"]
+    assert [entry["step"] for entry in log] == ["applied", "applied", "refused", "refused", "refused", "refused"]
 
 
 def test_the_agent_takes_assignments_and_move_steps_and_refuses_anything_else(tmp_path):
@@ -190,13 +193,13 @@ class Stand:
         self.root = root
         self.volumes = root / "volumes"
         self.volumes.mkdir(parents=True, exist_ok=True)
-        self.running = {"life": False, "world": False}
+        self.running = {"brain": False, "world": False}
 
 
 class FakeSource(MV.Source):
     def __init__(self, machine: Stand, night: bool = False):
         self.machine, self.night, self.rows = machine, night, []
-        machine.running["life"] = True
+        machine.running["brain"] = True
 
     def quiet(self, role):
         return "it is 02:10 on the house's clock, inside its night" if self.night else ""
@@ -279,21 +282,21 @@ class FakeDestination(MV.Destination):
         shutil.rmtree(self.staging, ignore_errors=True)
         shutil.rmtree(self.incoming, ignore_errors=True)
         if not data.get("staging_only"):
-            self.machine.running["life"] = False
+            self.machine.running["brain"] = False
         return {"ok": True}
 
 
 def _pair(tmp_path):
     a, b = Stand(tmp_path / "xeon"), Stand(tmp_path / "laptop")
     _life(a.volumes)
-    before = {v: MV.files_of(a.volumes / v) for v in MV.VOLUMES["life"]}
+    before = {v: MV.files_of(a.volumes / v) for v in MV.VOLUMES["brain"]}
     return a, b, before
 
 
 def test_the_life_moves_home_to_home_with_everything_and_its_chain_continues(tmp_path):
     a, b, before = _pair(tmp_path)
     source, there = FakeSource(a), FakeDestination(b)
-    move = MV.run(MV.Move("m1", "life", "laptop", 0, "offload"), source, there, tmp_path / "pack", say=lambda text: None,
+    move = MV.run(MV.Move("m1", "brain", "laptop", 0, "offload"), source, there, tmp_path / "pack", say=lambda text: None,
                   sleep=lambda s: None)
     assert move.state == "done", move.steps
     assert [s["step"] for s in move.steps] == ["check", "pause", "pack", "send", "land", "verify", "swap", "start", "done"]
@@ -311,8 +314,8 @@ def test_the_life_moves_home_to_home_with_everything_and_its_chain_continues(tmp
     assert ok, said
     assert record_head(b.volumes / "record")["seq"] > move.head["seq"]               # its first new rows, there
     # Where it was: stopped, its volumes untouched (kept, not deleted).
-    assert {v: MV.files_of(a.volumes / v) for v in MV.VOLUMES["life"]} == before
-    assert a.running["life"] is False and b.running["life"] is True
+    assert {v: MV.files_of(a.volumes / v) for v in MV.VOLUMES["brain"]} == before
+    assert a.running["brain"] is False and b.running["brain"] is True
     assert [d["step"] for s, d in source.rows] == ["begins"]
 
 
@@ -324,15 +327,15 @@ def test_any_failure_leaves_the_life_running_where_it_was_and_loses_nothing(tmp_
         (b.volumes / "record" / "someone-elses.jsonl").write_text("{}\n")
     source = FakeSource(a, night=trouble == "night")
     there = FakeDestination(b, damage="life-home" if trouble == "damaged" else "", fail_start=trouble == "start")
-    move = MV.run(MV.Move("m2", "life", "laptop", 0), source, there, tmp_path / "pack", say=lambda text: None,
+    move = MV.run(MV.Move("m2", "brain", "laptop", 0), source, there, tmp_path / "pack", say=lambda text: None,
                   sleep=lambda s: None)
     assert move.state == "failed" and move.steps[-1]["step"] == "failed"
     words = move.steps[-1]["words"]
     expected = {"damaged": "another digest", "night": "inside its night", "held": "holds a life already",
                 "start": "did not start there"}[trouble]
     assert expected in words, words
-    assert a.running["life"] is True                                         # it runs where it was
-    assert {v: MV.files_of(a.volumes / v) for v in MV.VOLUMES["life"]} == before
+    assert a.running["brain"] is True                                        # it runs where it was
+    assert {v: MV.files_of(a.volumes / v) for v in MV.VOLUMES["brain"]} == before
     assert not (b.root / "staging").exists() or trouble in ("night", "held")
     if trouble == "held":
         assert (b.volumes / "record" / "someone-elses.jsonl").read_text() == "{}\n"     # never overwritten

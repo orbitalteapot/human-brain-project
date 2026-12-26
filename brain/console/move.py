@@ -1,11 +1,11 @@
 """Moving a part that keeps what the life lived to another machine of the house, losing nothing.
 
-    ./hbp move life laptop:0          # the owner's command (the console's Machines asks for it)
+    ./hbp move brain laptop:0         # the owner's command (the console's Machines asks for it)
     ./hbp move world xeon:1
 
 The parts that hold no part of a life (the senses, the speech recogniser, the teacher, the
 household's models, the web gateway) move by stopping here and starting there (``./hbp place``).
-Two parts keep what was lived (``placement.STATEFUL``): **the life** (its brain's checkpoint and
+Two parts keep what was lived (``brain/placement.py`` STATEFUL): **the brain**, the life itself (its checkpoint and
 every sidecar, every memory, its night's ledger, its archive of the day's frames, its own clone
 of its code; the research record with its hash chain and the writer that continues it; the
 self-change gate's state) and **the world** (the house's state and the household's memories).
@@ -58,7 +58,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence
 
 #: Each stateful part's volumes (``./hbp``'s BACKUP_VOLUMES for its role), and its containers.
-VOLUMES = {"life": ("life-home", "selfchange-state", "record", "record-home", "web-state", "web-config"),
+VOLUMES = {"brain": ("life-home", "selfchange-state", "record", "record-home", "web-state", "web-config"),
            "world": ("world-home", "people-home")}
 #: The volume the record is in, and the one the life's checkpoint is in (``trip.CLONE``/``CHECKPOINT``).
 RECORD, LIFE_HOME = "record", "life-home"
@@ -294,7 +294,7 @@ def run(move: Move, source: Source, destination: Destination, folder: Path,
         if not answer.get("ok"):
             raise MoveError("the copy there is not whole: " + "; ".join(answer.get("problems") or [answer.get("why", "")]))
         step("verify", True, "every file there with its digest; " + ("the record's chain whole and through the row it "
-                             "left with; the checkpoint and the memories load" if move.role == "life" else "it loads"))
+                             "left with; the checkpoint and the memories load" if move.role == "brain" else "it loads"))
         answer = destination.ask("swap", {"volumes": volumes})
         if not answer.get("ok"):
             raise MoveError(f"putting it in place there: {answer.get('why')}")

@@ -1114,7 +1114,8 @@ container cannot reach it) and hands it each client's own address in `X-Forwarde
   preflight, and the token is a header no other page can set); no other method.
 
 **What it does.** Only the fixed list in `actions.py`: `place`, `place_auto`, `fit_apply`, `grow`,
-`trip_out`, `trip_home`, `backup_now`, `changes_approve`, `changes_undo`, `add_machine`. Each
+`trip_out` (a newborn's infancy too, `--infancy --days N`), `trip_home`, `backup_now`, `changes_approve`,
+`changes_undo`, `add_machine`, `move`. Each
 argument is checked against its own rule (a part from a fixed set, a machine's name by pattern,
 a card's index in range, a number in range, `USER@HOST` by pattern, a change's id by pattern) and
 only then made into `./hbp` words, which are run as a list, never through a shell. Nothing else

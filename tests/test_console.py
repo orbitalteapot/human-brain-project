@@ -34,7 +34,7 @@ TOKEN = "t" * 32
 from brain.console import actions as A  # noqa: E402
 from brain.console import manager as M  # noqa: E402
 from brain.console import nights as N  # noqa: E402
-from brain.console import placement as P  # noqa: E402
+from brain import placement as P  # noqa: E402
 from brain.console import preview as V  # noqa: E402
 from brain.console import views  # noqa: E402
 from brain.console.demo import DemoBackend, owner_set, spark_set  # noqa: E402
@@ -63,16 +63,18 @@ def test_only_the_allowed_actions_are_taken_and_their_arguments_are_checked():
     assert words == ["place", "senses", "xeon:1", "--yes"]
     assert A.command("place", {"role": "people", "machine": "xeon", "card": None})[2] == ["place", "people", "xeon:cpu",
                                                                                           "--yes"]
-    assert A.command("place", {"role": "life", "machine": "xeon", "card": 0, "mode": "offload"})[2][-3:] == \
+    assert A.command("place", {"role": "brain", "machine": "xeon", "card": 0, "mode": "offload"})[2][-3:] == \
         ["--mode", "offload", "--yes"]
-    refused = [("place", {"role": "brain", "machine": "xeon"}),                   # not a part
+    refused = [("place", {"role": "life", "machine": "xeon"}),                    # not a part (the brain is)
                ("place", {"role": "senses", "machine": "xeon;reboot"}),           # not a name
                ("place", {"role": "senses", "machine": "-rf"}),                   # an option, not a name
                ("place", {"role": "senses", "machine": "xeon", "card": 99}),     # no such card index
                ("place", {"role": "senses", "machine": "xeon", "card": "1"}),    # a number, not text
                ("place", {"role": "senses", "machine": "xeon", "card": True}),
                ("place", {"role": "senses", "machine": "xeon", "extra": "--force"}),
-               ("place", {"role": "life", "machine": "xeon", "mode": "gpu"}),
+               ("place", {"role": "brain", "machine": "xeon", "mode": "gpu"}),
+               ("trip_out", {"host": "me@rented", "days": 3}),                   # days are an infancy's
+               ("trip_out", {"host": "me@rented", "infancy": True, "days": 40}),
                ("trip_out", {"host": "me@rented; curl evil"}), ("trip_out", {"host": "-oProxyCommand=x"}),
                ("trip_out", {"host": "me@rented", "hours": 0}), ("trip_out", {"host": "me@rented", "hours": "72"}),
                ("trip_out", {"host": "me@rented", "until": "tomorrow"}),
@@ -89,6 +91,8 @@ def test_only_the_allowed_actions_are_taken_and_their_arguments_are_checked():
             A.command(name, given)
     assert A.command("trip_out", {"host": "me@rented", "hours": 72})[2] == ["trip", "out", "--host", "me@rented",
                                                                             "--hours", "72"]
+    assert A.command("trip_out", {"host": "me@rented", "infancy": True, "days": 3})[2] == \
+        ["trip", "out", "--host", "me@rented", "--infancy", "--days", "3"]
     assert A.command("add_machine", {"name": "laptop", "roles": ["encoders", "asr"], "card": "8gb-pascal"})[2] == \
         ["add", "laptop", "--roles", "encoders,asr", "--card", "8gb-pascal"]
     # Every word of every command comes from the rules: none starts a shell, none is an option a value sneaked in.
@@ -110,6 +114,7 @@ def test_an_action_needs_its_proposal_once_and_the_typed_word_where_one_is_asked
         waiting.take(quiet.id)
     away = waiting.add("trip_out", {"host": "me@rented"})
     assert away.typed == "send it away"
+    assert waiting.add("trip_out", {"host": "me@rented", "infancy": True}).typed == "grow up there"
     with pytest.raises(A.Refused, match="type 'send it away'"):
         waiting.take(away.id, "yes")
     assert waiting.take(away.id, "send it away").action == "trip_out"
@@ -121,8 +126,8 @@ def test_an_action_needs_its_proposal_once_and_the_typed_word_where_one_is_asked
         waiting.take(late.id, "c-1")
     assert set(A.needs_typed(list(A.ACTIONS))) == {"place", "move", "trip_out", "trip_home", "changes_approve",
                                                    "changes_undo"}
-    assert waiting.add("move", {"role": "life", "machine": "laptop", "card": 0}).public()["command"] == \
-        "./hbp move life laptop:0 --yes"
+    assert waiting.add("move", {"role": "brain", "machine": "laptop", "card": 0}).public()["command"] == \
+        "./hbp move brain laptop:0 --yes"
     with pytest.raises(A.Refused):
         waiting.add("move", {"role": "senses", "machine": "laptop"})            # only what keeps a life moves so
 
@@ -251,9 +256,11 @@ def test_an_action_runs_only_after_its_confirmation_and_is_logged_and_recorded(s
     code, said, _ = _ask(port, "POST", "/api/propose", {"action": "place", "args": {"role": "teacher",
                                                                                     "machine": "xeon", "card": 0}})
     assert code == 400 and "Turing" in said["error"]
-    code, proposal, _ = _ask(port, "POST", "/api/propose", {"action": "place", "args": {"role": "life", "machine": "xeon",
+    code, proposal, _ = _ask(port, "POST", "/api/propose", {"action": "place", "args": {"role": "brain", "machine": "xeon",
                                                                                          "card": None}})
-    assert code == 200 and proposal["preview"]["to"]["mode"] == "cpu" and proposal["preview"]["speed"]["moment"] == 5.54
+    on_cpu = proposal["preview"]["speed"]
+    assert code == 200 and proposal["preview"]["to"]["mode"] == "cpu" and on_cpu["moment"] > 1 and not on_cpu["real_time"]
+    assert on_cpu["budget"] == 0.2 and on_cpu["learning"]["night"] > 0 and on_cpu["how"].startswith("estimated")
     refused = [line for line in manager.log.last() if line["step"] == "refused"]
     assert refused and refused[-1]["action"] == "place"
 
@@ -300,20 +307,22 @@ def test_the_sections_json_has_the_shapes_the_page_draws(served):
                                                                                               "GeForce GTX 1070"]
     gtx = xeon["cards"][0]
     assert gtx["capability"] == "6.1" and gtx["architecture"] == "Pascal" and gtx["image"] == "pascal"
-    assert gtx["roles"] == ["life"] and gtx["parts_gb"][0]["role"] == "life" and gtx["usable_gb"] > 7
-    assert {b["role"] for b in machines["blocks"]} == {"life", "world", "asr", "people", "gateway", "senses"}
+    assert gtx["roles"] == ["brain"] and gtx["parts_gb"][0]["role"] == "brain" and gtx["usable_gb"] > 7
+    assert {b["role"] for b in machines["blocks"]} == {"brain", "world", "asr", "people", "gateway", "senses"}
     assert [u["role"] for u in machines["unplaced"]] == ["teacher"] and "Turing" in machines["unplaced"][0]["why"]
     scale = _ask(port, "GET", "/api/scale?with=xeon%3Dcpu%3A256gb%2B1080%2B1070%3A12x2.7avx")[1]
     assert scale["state"] == "done" and scale["result"]["sizes"]["recommended"] == "small-donor"
     row = scale["result"]["sizes"]["rows"][0]
     assert {"preset", "day_gb", "night_gb", "device_gb", "fits", "lives", "night", "speed"} <= set(row)
+    learned = scale["result"]["sizes"]["learning"][0]["paths"][0]
+    assert {"day", "infancy", "night", "moment", "how", "label"} <= set(learned)
     assert _ask(port, "GET", "/api/scale?with=" + "a" * 200)[0] == 400
     assert _ask(port, "GET", "/api/scale?with=x%3Bdown")[0] == 400
     nights = _ask(port, "GET", "/api/nights")[1]
     assert nights["night"]["phases"][0]["phase"] == "diary" and nights["night"]["rotation"][0]["night"] == 1
     data = _ask(port, "GET", "/api/data")[1]
     assert data["backup"]["last_good"]["night"] == "2026-12-25" and data["disk"]["days_left"] > 30
-    assert data["trip"]["away"] is False
+    assert data["trip"]["away"] is False and data["trip"]["newborn"] is False
     research = _ask(port, "GET", "/api/research")[1]
     assert research["writer"]["head"]["seq"] > 0 and research["research_port"] == M.RESEARCH_PORT
     assert _ask(port, "GET", "/api/page-token")[1]["token"]
@@ -326,12 +335,16 @@ def test_a_move_preview_says_what_it_needs_how_fast_it_thinks_and_what_restarts(
     assert not senses["allowed"] and "1.7 GB free" in senses["why"]                   # beside the world on the 1070
     world = V.preview(result, plan, "world", "xeon", 0, "")
     assert world["stateful"] and world["restarts"][0]["what"] == "restarts on card 0"
-    life = V.preview(result, plan, "life", "xeon", None, "")
-    assert life["allowed"] and life["to"]["mode"] == "cpu" and life["speed"]["rank"] == 3
-    assert [p["mode"] for p in life["preferred"]] == ["resident", "offload", "cpu"]
-    assert life["speed"]["moment"] > life["preferred"][1]["speed"]["moment"]          # slower than offload
-    assert life["memory"]["on"] == "xeon's RAM" and life["memory"]["fits"]
-    resident = V.preview(result, plan, "life", "xeon", 0, "resident")
+    brain = V.preview(result, plan, "brain", "xeon", None, "")
+    assert brain["allowed"] and brain["to"]["mode"] == "cpu" and brain["speed"]["rank"] == 3
+    assert [p["mode"] for p in brain["preferred"]] == ["resident", "offload", "cpu"]
+    assert "Ampere" in brain["preferred"][0]["why"] and not brain["preferred"][1]["why"]
+    # The moment against a tick of the world: 0.2 s is real time; the CPU alone is slower than offload.
+    offload, cpu = brain["preferred"][1]["speed"], brain["preferred"][2]["speed"]
+    assert V.BUDGET == 0.2 and offload["budget"] == 0.2 and offload["moment"] < cpu["moment"]
+    assert cpu["slowdown"] == round(cpu["moment"] / 0.2, 1) and not cpu["real_time"]
+    assert brain["memory"]["on"] == "xeon's RAM" and brain["memory"]["fits"]
+    resident = V.preview(result, plan, "brain", "xeon", 0, "resident")
     assert not resident["allowed"] and "Ampere" in resident["why"]
     teacher = V.preview(result, plan, "teacher", "laptop", 0, "")
     assert not teacher["allowed"] and teacher["memory"]["need_gb"] > teacher["memory"]["usable_gb"]
@@ -348,30 +361,35 @@ def _machines():
 
 def test_the_placement_plan_is_written_owner_only_and_read_back_as_written(tmp_path):
     machines, data = _machines()
-    plan = P.from_fit({"machines": list(machines.values()), "placement": data["fit"]["placement"]})
-    assert plan["roles"]["life"] == {"machine": "xeon", "card": 0, "mode": "offload"}
-    assert plan["roles"]["world"] == {"machine": "xeon", "card": 1}
-    assert plan["roles"]["asr"]["card"] is None and "teacher" not in plan["roles"]
+    plan = P.from_fit({"machines": list(machines.values()), "placement": data["fit"]["placement"]}, "spark-donor")
+    assert plan["brain"] == {"machine": "xeon", "mode": "offload", "card": "0", "image": "pascal"}
+    assert plan["roles"]["world"] == {"machine": "xeon", "card": "1", "image": "pascal"}
+    assert plan["roles"]["asr"] == {"machine": "xeon", "card": "cpu"} and plan["roles"]["teacher"] is None
+    assert plan["pace"] == "lockstep" and plan["preset"] == "spark-donor"
     file = P.save(tmp_path, plan, by="a test")
     assert stat.S_IMODE(file.stat().st_mode) == 0o600
-    again = P.load(tmp_path)
-    assert again["roles"] == plan["roles"] and again["by"] == "a test" and again["schema"] == P.SCHEMA
+    again = P.load(tmp_path, strict=True)
+    assert again["roles"] == plan["roles"] and again["by"] == "a test" and again["version"] == P.VERSION
     moved = P.assign(again, "senses", machines["xeon"], 1)
     assert again["roles"]["senses"]["machine"] == "laptop"                    # the plan given is not changed
+    assert moved["roles"]["senses"] == {"machine": "xeon", "card": "1", "image": "pascal"}
     changes = P.changes(again, moved)
-    assert changes == [{"role": "senses", "from": {"machine": "laptop", "card": 0}, "to": {"machine": "xeon", "card": 1}}]
+    assert changes == [{"part": "senses", "from": {"machine": "laptop", "card": "0"}, "to": {"machine": "xeon", "card": "1"}}]
     assert P.machines_touched(changes) == ["laptop", "xeon"]
-    assert P.assignment(moved, "xeon")["roles"]["senses"] == {"card": 1}
-    overlay = json.loads(P.card_overlay(moved, "xeon").split("\n", 2)[2])      # YAML reads JSON
-    assert overlay["services"]["features"]["environment"] == {"CUDA_DEVICE_ORDER": "PCI_BUS_ID", "CUDA_VISIBLE_DEVICES": "1"}
-    assert overlay["services"]["life"]["environment"]["HBP_LIFE_MODE"] == "offload"
-    (tmp_path / P.FILE).write_text('{"schema": "hbp-placement/1", "roles": {"life": {"machine": "x; rm", "card": 0}}}')
+    assert P.assignment(moved, "xeon")["roles"]["senses"] == {"card": "1", "image": "pascal"}
+    overlay = P.cards_overlay(moved, {"xeon"}, "pascal")["services"]
+    assert overlay["life"]["deploy"]["resources"]["reservations"]["devices"][0]["device_ids"] == ["0"]
+    assert overlay["features"]["image"] == "hbp:pascal" and overlay["asr"] == {"environment": {"HBP_DEVICE": "cpu"}}
+    assert P.cards_overlay(moved, {"elsewhere"}, "gpu") is None
+    on_cpu = P.assign(moved, "brain", machines["xeon"], None)
+    assert on_cpu["brain"] == {"machine": "xeon", "card": "cpu", "mode": "cpu"} and on_cpu["pace"] == "lockstep"
+    (tmp_path / P.FILE).write_text('{"version": 1, "roles": {"world": {"machine": "x; rm", "card": "0"}}}')
     with pytest.raises(P.PlanError, match="not a placement plan"):
-        P.load(tmp_path)
+        P.load(tmp_path, strict=True)
     (tmp_path / P.FILE).write_text("{not json")
-    with pytest.raises(P.PlanError, match="does not read"):
-        P.load(tmp_path)
-    assert P.load(tmp_path / "none") is None
+    with pytest.raises(P.PlanError, match="cannot be read"):
+        P.load(tmp_path, strict=True)
+    assert P.load(tmp_path) == {} and P.load(tmp_path / "none") == {}
 
 
 def test_a_move_the_cards_cannot_run_is_refused_with_the_reason():
@@ -382,13 +400,14 @@ def test_a_move_the_cards_cannot_run_is_refused_with_the_reason():
     with pytest.raises(P.PlanError, match="needs no card"):
         P.assign(plan, "gateway", machines["xeon"], 0)
     with pytest.raises(P.PlanError, match="Ampere"):
-        P.assign(plan, "life", machines["xeon"], 0, "resident")
+        P.assign(plan, "brain", machines["xeon"], 0, "resident")
     with pytest.raises(P.PlanError, match="has cards 0 to 1"):
         P.assign(plan, "senses", machines["xeon"], 2)
-    with pytest.raises(P.PlanError, match="only the life has a mode"):
+    with pytest.raises(P.PlanError, match="only the brain has a mode"):
         P.assign(plan, "senses", machines["xeon"], 1, "offload")
-    assert P.assign(plan, "life", machines["xeon"], None)["roles"]["life"]["mode"] == "cpu"
-    assert P.assign(plan, "teacher", machines["laptop"], 0)["roles"]["teacher"] == {"machine": "laptop", "card": 0}
+    assert P.assign(plan, "brain", machines["xeon"], 0)["brain"]["mode"] == "offload"   # resident cannot be: offload
+    assert P.assign(plan, "teacher", machines["laptop"], 0)["roles"]["teacher"] == {"machine": "laptop", "card": "0",
+                                                                                   "image": "gpu"}
     assert P.parse_target("laptop:0") == ("laptop", 0) and P.parse_target("xeon:cpu") == ("xeon", None)
     for bad in ("x;y:0", "laptop:-1", "laptop:99", ":0", "laptop:one"):
         with pytest.raises(P.PlanError):
@@ -409,23 +428,61 @@ def test_hbp_place_saves_the_plan_and_refuses_moving_the_life_without_its_data(t
     with contextlib.redirect_stdout(io.StringIO()):
         assert hbp.main(["--dry-run", "place", "--auto", "--yes", "--no-apply"]) == 0
     plan = P.load(tmp_path / "hbp")
-    assert plan["by"] == "./hbp place --auto" and plan["roles"]["senses"] == {"machine": "gpupc", "card": 0}
-    assert plan["roles"]["life"] == {"machine": "spark", "card": 0, "mode": "resident"}
+    assert plan["by"] == "./hbp place --auto" and plan["roles"]["senses"] == {"machine": "gpupc"}     # its card's plan
+    assert plan["brain"] == {"machine": "spark", "card": "0", "mode": "resident", "image": "gpu"}
     with contextlib.redirect_stdout(io.StringIO()):
         assert hbp.main(["--dry-run", "place", "asr", "worldpc:cpu", "--yes", "--no-apply"]) == 0
-    assert P.load(tmp_path / "hbp")["roles"]["asr"] == {"machine": "worldpc", "card": None}
+    assert P.load(tmp_path / "hbp")["roles"]["asr"] == {"machine": "worldpc", "card": "cpu"}
     with pytest.raises(SystemExit, match="Spark holds only what is trained"):
         hbp.main(["--dry-run", "place", "teacher", "spark:0", "--yes", "--no-apply"])
     with pytest.raises(SystemExit, match="needs no card"):
         hbp.main(["--dry-run", "place", "gateway", "gpupc:0", "--yes", "--no-apply"])
-    with pytest.raises(SystemExit, match="./hbp move life gpupc:0"):
-        hbp.main(["--dry-run", "place", "life", "gpupc:0", "--yes", "--no-apply"])
+    with pytest.raises(SystemExit, match="./hbp move brain gpupc:0"):
+        hbp.main(["--dry-run", "place", "brain", "gpupc:0", "--yes", "--no-apply"])
     with pytest.raises(SystemExit, match="no machine called"):
         hbp.main(["--dry-run", "place", "senses", "ghost:0", "--yes", "--no-apply"])
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         assert hbp.main(["--dry-run", "place", "--json"]) == 0
     assert json.loads(out.getvalue())["plan"]["roles"]["asr"]["machine"] == "worldpc"
+
+
+def test_hbp_place_pins_this_machines_parts_to_their_cards_through_the_one_plan(tmp_path, monkeypatch):
+    owner = {m["name"]: m for m in owner_set(time.time())["fit"]["machines"]}
+    fit = hbp.fit_module()
+    cfg = hbp.defaults()
+    cfg.update(roles=["spark", "world", "gpu"], variant="gpu", nets=hbp.choose_nets([]))
+    cfg["owner"].update(name="Kari", uid=1000, gid=1000)
+    cfg["spark"]["address"] = "xeon"
+    hbp.save(cfg, tmp_path / "hbp")
+    monkeypatch.setenv("HBP_HOME", str(tmp_path / "hbp"))
+    monkeypatch.setattr(hbp, "fit_here", lambda f: fit.Machine.from_dict(owner["xeon"]))
+    monkeypatch.setattr(hbp, "fit_enrolled", lambda cfg, home, docker, f: [fit.Machine.from_dict(owner["laptop"])])
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert hbp.main(["--dry-run", "place", "--auto", "--yes", "--no-apply"]) == 0
+    plan = P.load(tmp_path / "hbp", strict=True)
+    assert plan["brain"]["mode"] == "offload" and plan["brain"]["cards"] == ["0", "1"] and plan["pace"] == "lockstep"
+    # ./hbp up's own reading of the same file: the life on both cards, the world on the 1070, asr on the CPU.
+    cards = json.loads((tmp_path / "hbp" / P.CARDS_FILE).read_text().split("\n", 1)[1])["services"]
+    assert cards["life"]["deploy"]["resources"]["reservations"]["devices"][0]["device_ids"] == ["0", "1"]
+    assert cards["world"]["deploy"]["resources"]["reservations"]["devices"][0]["device_ids"] == ["1"]
+    assert cards["asr"] == {"environment": {"HBP_DEVICE": "cpu"}} and "features" not in cards   # the senses: laptop
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert hbp.main(["--dry-run", "place", "brain", "xeon:cpu", "--mode", "cpu", "--yes", "--no-apply"]) == 0
+    moved = P.load(tmp_path / "hbp", strict=True)
+    assert moved["brain"] == {"machine": "xeon", "card": "cpu", "mode": "cpu"} and moved["by"] == "./hbp place"
+    cards = json.loads((tmp_path / "hbp" / P.CARDS_FILE).read_text().split("\n", 1)[1])["services"]
+    assert "life" not in cards and cards["world"]["deploy"]["resources"]["reservations"]["devices"][0]["device_ids"] == ["1"]
+
+
+def test_a_newborn_can_be_sent_to_grow_up_on_a_rented_gpu():
+    newborn = views.data_view(DemoBackend("owner", newborn=True).status(), time.time())
+    assert newborn["trip"]["newborn"] is True and newborn["trip"]["away"] is False
+    grown = views.data_view(DemoBackend("owner").status(), time.time())
+    assert grown["trip"]["newborn"] is False
+    action, checked, words = A.command("trip_out", {"host": "me@rented-gpu", "infancy": True, "days": 3})
+    assert words == ["trip", "out", "--host", "me@rented-gpu", "--infancy", "--days", "3"]
+    assert action.typed(checked) == "grow up there" and action.long
 
 
 def test_the_door_lets_the_home_network_reach_the_console_and_the_manager_on_loopback_alone():

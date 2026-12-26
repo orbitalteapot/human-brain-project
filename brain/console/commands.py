@@ -8,11 +8,10 @@ and ``./hbp`` keeps only a line for each:
   load now), its containers, every machine as ``./hbp fit`` lists them and where fit places each
   part, what each enrolled machine last reported, the placement plan, the trip, the nightly
   backup's outcome and the disk the volumes are on.
-* ``place``: ``./hbp place [ROLE MACHINE[:CARD] [--mode M] | --auto]``: the placement plan
-  changed one part at a time (or as fit places it), checked by ``brain/machines.py``'s rules,
-  saved, and applied: on this machine by ``./hbp up`` (its GPU hosts and each container's card,
-  ``placement.card_overlay``); on another, by its machine agent (``agent.py``), or the commands to
-  run there are said.
+* ``place``: ``./hbp place [PART MACHINE[:CARD] [--mode M] | --auto]``: the placement plan
+  (``brain/placement.py``) changed one part at a time (or as fit places it), checked by
+  ``brain/machines.py``'s rules, saved, and applied: on this machine by ``./hbp up`` (its GPU hosts
+  and each container's card: compose.cards.yaml); on another, by its machine agent (``agent.py``).
 * ``console``: ``./hbp console serve | install | token | url``: the manager (``manager.py``), its
   systemd user unit, its token, where the page is.
 * ``door_rule``: the door's server for the console (port ``manager.PORT`` on the home network,
@@ -31,7 +30,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from . import manager as M
-from . import placement as P
+from .. import placement as P
 from . import views
 
 UNIT = "hbp-console.service"
@@ -125,11 +124,11 @@ def status_json(H, cfg: dict, home: Path, docker) -> Dict[str, object]:
         reports.append({"name": name, "connected": bool(agent.get("connected")), "t": when,
                         "load": agent.get("load") or {}, "applied": agent.get("applied") or {}})
     try:
-        plan = P.load(home)
+        plan = P.load(home, strict=True) or None
         plan_error = ""
     except P.PlanError as error:
         plan, plan_error = None, str(error)
-    return {"schema": "hbp-status/1", "t": time.time(),
+    return {"schema": "hbp-status/1", "t": time.time(), "life": _life(H, cfg, home, docker),
             "this": {"name": here.name, "roles": H.roles_of(cfg), "load": views.live_load()},
             "services": _services(H, cfg, home, docker),
             "fit_machines": [_with_cpu(m) for m in listed], "fit_placement": placement.as_dict(),
@@ -137,6 +136,16 @@ def status_json(H, cfg: dict, home: Path, docker) -> Dict[str, object]:
             "trip": H.trip_state(home), "backup": _json_file(home / "backup" / "status.json"),
             "backup_target": (cfg.get("backup") or {}).get("to") if isinstance(cfg.get("backup"), dict) else None,
             "disk": _disk(H, home, docker), "images_behind": H.images_behind(cfg, docker)}
+
+
+def _life(H, cfg: dict, home: Path, docker) -> Dict[str, object]:
+    """On the main machine: whether the life is a newborn (no brain yet: its infancy, here or on a rented
+    card with ``./hbp trip out --infancy``, is ahead of it) and where it is in its infancy now."""
+    if docker.dry or "spark" not in H.roles_of(cfg) or H.away(home):
+        return {}
+    done = docker.run(H.as_life_command(cfg, home, docker, ["test", "-e", H.LIFE_CHECKPOINT], interactive=False),
+                      check=False, capture=True)
+    return {"newborn": done.returncode == 1, "growing": H.life_growing(cfg, home, docker)}
 
 
 def _with_cpu(machine) -> Dict[str, object]:
@@ -184,38 +193,16 @@ def _inventory(H, args) -> Tuple[Optional[dict], Path, object, list, object]:
 
 
 def place_settings(H, cfg: dict, plan: Dict[str, object], here: str) -> List[Dict[str, str]]:
-    """What the plan changes in this machine's own settings: the GPU hosts it runs (``gpu.hosts``),
-    on a machine with the gpu role. Each ``{"setting", "from", "to"}``."""
+    """What the plan changes in this machine's own settings: on a machine with the gpu role, its GPU
+    hosts (``gpu.hosts``) left to the plan ("": ``./hbp`` takes the plan's parts here), or ``none``
+    when the plan gives it no GPU host. Each ``{"setting", "from", "to"}``."""
     if cfg is None or "gpu" not in H.roles_of(cfg):
         return []
     mine = P.assignment(plan, here)["roles"]
-    hosts = [P.HOSTS[r] for r in ("senses", "teacher", "asr") if r in mine]
-    now = H.gpu_hosts(cfg)
-    want = ",".join(hosts) if hosts else "none"
-    if sorted(hosts) == sorted(now) and (hosts or now == []):
-        return []
-    return [{"setting": "gpu.hosts", "from": ",".join(now) or "none", "to": want}]
-
-
-def write_overlay(home: Path, plan: Dict[str, object], here: str) -> Optional[Path]:
-    """This machine's card overlay (``placement.card_overlay``), written owner-only, or removed when
-    the plan pins nothing here; its path, or None."""
-    file = Path(home) / P.OVERLAY
-    text = P.card_overlay(plan, here)
-    if not text:
-        if file.exists():
-            file.unlink()
-        return None
-    fd = os.open(str(file), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as handle:
-        handle.write(text)
-    return file
-
-
-def overlay(home: Path) -> Optional[Path]:
-    """The card overlay compose adds on this machine, when there is one (``./hbp``'s compose_files)."""
-    file = Path(home) / P.OVERLAY
-    return file if file.exists() else None
+    want = "" if any(r in mine for r in P.HOSTS) else "none"
+    now = (cfg.get("gpu") or {}).get("hosts") or ""
+    return [] if now == want else [{"setting": "gpu.hosts", "from": now or "(the plan's)", "to": want or "(the plan's)",
+                                    "value": want}]
 
 
 def place(H, args) -> int:
@@ -226,10 +213,11 @@ def place(H, args) -> int:
     by_name = {m.name: m.as_dict() for m in listed}
     here = next((m.name for m in listed if m.source == "here"), "")
     try:
-        saved = P.load(home)
+        saved = P.load(home, strict=True) or None
     except P.PlanError as error:
         raise SystemExit(str(error)) from None
-    auto = P.from_fit({"machines": list(by_name.values()), "placement": fitted.as_dict()})
+    auto = P.from_fit({"machines": list(by_name.values()), "placement": fitted.as_dict()},
+                      (cfg or {}).get("spark", {}).get("preset") or "")
     plan = saved or auto
     if args.auto:
         new = auto
@@ -240,9 +228,9 @@ def place(H, args) -> int:
             machine, card = P.parse_target(args.target)
             if machine not in by_name:
                 raise P.PlanError(f"no machine called {machine} here ({', '.join(by_name) or 'none'})")
-            before = (plan.get("roles") or {}).get(args.role) or {}
+            before = P.entries(plan).get(args.role) or {}
             if args.role in P.STATEFUL and before.get("machine") and before.get("machine") != machine:
-                raise P.PlanError(f"{P.ROLE_WORDS[args.role]} moves to another machine with everything it keeps: "
+                raise P.PlanError(f"{P.WORDS[args.role]} moves to another machine with everything it keeps: "
                                   f"./hbp move {args.role} {args.target} (it pauses, packs, sends, checks, then starts "
                                   f"there; the old machine keeps its copy)")
             new = P.assign(plan, args.role, by_name[machine], card, args.mode or "")
@@ -254,8 +242,8 @@ def place(H, args) -> int:
             print(json.dumps(shown, indent=1, sort_keys=True))
             return 0
         print(f"The placement plan ({P.path(home)}{'' if saved else ': not saved yet, what ./hbp fit places'}):")
-        for role in P.ROLES:
-            where = (plan.get("roles") or {}).get(role)
+        for role in P.PARTS:
+            where = P.entries(plan).get(role)
             mode = f", {where.get('mode')}" if where and where.get("mode") else ""
             print(f"  {role:8s} {P.target_words(where)}{mode}")
         if plan.get("shards"):
@@ -267,10 +255,10 @@ def place(H, args) -> int:
         if saved:
             return 0
     for change in moved:
-        if change["role"] == "shard":
+        if change["part"] == "shard":
             print(f"  core shards: {', '.join(change['from']) or 'none'} -> {', '.join(change['to']) or 'none'}")
             continue
-        print(f"  {P.ROLE_WORDS[change['role']]}: {P.target_words(change['from'])} -> {P.target_words(change['to'])}"
+        print(f"  {P.WORDS[change['part']]}: {P.target_words(change['from'])} -> {P.target_words(change['to'])}"
               + (f" ({change['to'].get('mode')})" if change["to"] and change["to"].get("mode") else ""))
     settings = place_settings(H, cfg, new, here)
     for change in settings:
@@ -279,13 +267,14 @@ def place(H, args) -> int:
         print("Nothing changed (--yes saves and applies it without asking).")
         return 1
     P.save(home, new, by=args.by or "./hbp place" + (" --auto" if args.auto else ""))
-    write_overlay(home, new, here)
-    if cfg is not None and settings:
+    if cfg is not None:
         for change in settings:
             section, key = change["setting"].split(".", 1)
-            cfg[section][key] = change["to"]
-        H.save(cfg, home)
-        H.render(cfg, home)
+            cfg[section][key] = change["value"]
+        if settings:
+            H.save(cfg, home)
+        cfg["placement"] = P.load(home)
+        H.render(cfg, home)                        # compose.cards.yaml: each container on its card
     print(f"Saved: {P.path(home)}.")
     touched = P.machines_touched(moved) or ([here] if not saved else [])
     code = 0
@@ -498,7 +487,7 @@ def move(H, args) -> int:
     except P.PlanError as error:
         raise SystemExit(str(error)) from None
     home = H.hbp_home()
-    print(f"Moving {P.ROLE_WORDS[args.role]} to {P.target_words({'machine': machine, 'card': card})}, with "
+    print(f"Moving {P.WORDS[args.role]} to {P.target_words({'machine': machine, 'card': card})}, with "
           f"everything it keeps. If anything fails it runs here again, as it was.")
     if not (args.yes or (H.tty() and H.confirm("Move it?", False, False))):
         print("Not moved (--yes moves it without asking).")

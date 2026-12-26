@@ -328,10 +328,10 @@ machine's name), from the home network. It asks once per tab for **your console 
 |---|---|---|
 | **Talk** | the life's own conversation page (camera, microphone, what it says) | |
 | **Mind** | the live mind page (its regions, the self, its choices, its tools) | approve or reject its tools, as on `/mind` |
-| **Machines** | every machine as a card: its GPUs (name, memory, compute capability), RAM, CPU, load, health, last report (an absent one greyed, with when it last reported); every part (the life and its brain, the teacher, the senses, the world, the speech recogniser, the household's models, the web gateway, core shards) as a block on the card that runs it | drag a block to another card or machine (or tap it, or press Enter on it, and choose): a preview says what it needs of the memory there, what is free, the brain's seconds a moment against its 2 s budget (resident on a large card, then offload, then the CPU, in that order of preference) and what restarts, before you confirm (`./hbp place`); pair a new machine (`./hbp add`: its join code, and what to run on it once) |
-| **Scale** | `./hbp fit`'s sizes as a chart: each brain's day and night need against what the machine has, whether it fits, its seconds a moment, how its nights train; the recommended and the largest marked | what-ifs (twice the RAM, another card in a machine, another PC, a Spark, a rented GPU, a machine taken away: `./hbp fit --with/--without`); set the size a new brain is born with (`./hbp fit --apply`); grow the living brain (`./hbp grow`, after its `--plan`) |
+| **Machines** | every machine as a card: its GPUs (name, memory, compute capability), RAM, CPU, load, health, last report (an absent one greyed, with when it last reported); every part (the life and its brain, the teacher, the senses, the world, the speech recogniser, the household's models, the web gateway, core shards) as a block on the card that runs it | drag a block to another card or machine (or tap it, or press Enter on it, and choose): a preview says what it needs of the memory there, what is free, the brain's seconds a moment against a tick of the world, 0.2 s (real time; slower, the world waits for it), on each way it can be held (resident on a large card, then offload, then the CPU, in that order of preference), how fast it learns there, and what restarts, before you confirm (`./hbp place`); pair a new machine (`./hbp add`: its join code, and what to run on it once) |
+| **Scale** | `./hbp fit`'s sizes as a chart: each brain's day and night need against what the machine has, whether it fits, its seconds a moment against a tick of the world (0.2 s), how its nights train; the recommended and the largest marked; how fast it learns on each path (world hours an hour by day and in its infancy, night windows an hour: `brain/growth/speed.py`'s figures, estimated or measured) | what-ifs (twice the RAM, another card in a machine, another PC, a Spark, a rented GPU, a machine taken away: `./hbp fit --with/--without`); set the size a new brain is born with (`./hbp fit --apply`); grow the living brain (`./hbp grow`, after its `--plan`) |
 | **Nights** | last night's phases (what each did, kept or undone, cut short), what of the brain trained on a partial night, its changes to its own code; the rotation of layers over the next nights | approve or undo a change of its code (`./hbp changes`) |
-| **Data** | the last good backup and the nights you can go back to, the disk and the days it lasts, where the life is (home, or away on a trip) | back up now, send it on a training trip, bring it home |
+| **Data** | the last good backup and the nights you can go back to, the disk and the days it lasts, where the life is (home, a newborn, or away on a trip) | back up now, send it on a training trip, a newborn to grow up on a rented GPU (`./hbp trip out --infancy`), bring it home |
 | **Research** | the record as its writer says it; what the console did (its log) | links to the research page and blind coding (the research token) |
 
 **How it runs.** The page runs nothing. A small manager (`brain/console/manager.py`) on the main
@@ -344,14 +344,13 @@ something), logged in `~/.config/hbp/console/actions.jsonl` and written to the r
 To keep it running when you are logged out: `loginctl enable-linger $USER` (`./hbp up` says so
 when it is needed). Without a systemd user manager, `./hbp console serve` runs it in a terminal.
 
-**Where each part runs: the placement plan.** `~/.config/hbp/placement.json` says, for each part,
-the machine and the card (by nvidia-smi's index, or the CPU) it runs on, and for the life how the
-brain is held (`resident`, `offload` or `cpu`); `brain/console/placement.py` documents the format.
-`./hbp place` shows it, `./hbp place --auto` takes what `./hbp fit` places, `./hbp place senses
-xeon:1` moves one part (`./hbp place people xeon:cpu`: on no card); each is checked against the
-cards (a teacher never on a card older than Turing, a gateway never on a card) and applied here
-with `./hbp up`, each GPU container pinned to its card. The life and the world keep what they
-lived: they move to another machine with their data, never by a stop and a start.
+**Where each part runs** is the placement plan ([below](#the-placement-plan): one file, read and
+written through `brain/placement.py` alone). `./hbp place` shows it, `./hbp place --auto` takes what
+`./hbp fit` places, `./hbp place senses xeon:1` moves one part (`./hbp place people xeon:cpu`: on no
+card, `./hbp place brain xeon:0 --mode offload`: how the brain is held); each is checked against the
+cards (a teacher never on a card older than Turing, a gateway never on a card), saved with who wrote it,
+and applied here with `./hbp up`, each GPU container on its card. The brain (the life itself) and the
+world keep what they lived: they move to another machine with their data, never by a stop and a start.
 
 **Other machines, and moving parts between them.** `./hbp add NAME` on the main machine prints two
 lines for the new one: `./hbp add --join CODE` (what it runs) and `./hbp agent join CODE` (its
@@ -359,7 +358,7 @@ machine agent, which `./hbp up` there keeps running as you, and through which th
 parts onto it: [security-review.md](security-review.md#the-owners-console-and-its-manager-added-after-the-review)).
 A part that keeps nothing of the life (the senses, the speech recogniser, the teacher, the
 household's models, the web gateway) moves by the plan: each machine's agent stops or starts its
-part. The life and the world move with everything they keep, `./hbp move life laptop:0` or
+part. The brain (the life) and the world move with everything they keep, `./hbp move brain laptop:0` or
 `./hbp move world xeon:1` (or from the console): never in the night; paused, packed with every
 file's digest, sent over the home network, landed and checked on the new machine (the record's
 chain continuous, nothing missing, the checkpoint and the memories loading), then started there;
@@ -552,7 +551,8 @@ machine's own settings decide, as before. Its form (version 1):
  "shards": [],
  "pace": "lockstep",
  "preset": "small-donor",
- "written": "2026-12-27T10:00:00"
+ "written": "2026-12-27T10:00:00",
+ "by": "./hbp fit --apply"
 }
 ```
 
@@ -565,6 +565,12 @@ machine's own settings decide, as before. Its form (version 1):
   card runs (`gpu`, or `pascal` for a card older than Turing).
 * `shards`: core shards (as `./hbp add NAME --roles core` enrols them); `pace`: `lockstep` where
   the brain thinks a moment slower than a tick (the world waits for it), else `realtime`.
+* `written` and `by`: when it last changed and what changed it (`./hbp setup`, `./hbp fit --apply`,
+  `./hbp place`, `./hbp move`, the console, a machine's agent).
+
+Everything that reads or writes it goes through `brain/placement.py`: `./hbp setup`, `up`, `fit`,
+`place` and `move`, the owner's console and each machine's agent, which receives its own machine's
+part of it (and nothing else) and applies it there with `./hbp up`.
 
 On the machine it names, `./hbp` follows it: `compose.cards.yaml` beside the settings gives each
 service its one card (a device reservation by index; inside, it is that service's only GPU) or

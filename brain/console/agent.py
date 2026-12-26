@@ -8,9 +8,9 @@
 (as the console's manager is on the main one: it acts through the owner's ``./hbp`` there). It
 holds one connection to the main machine's manager and does only two things it is sent:
 
-* ``assign``: this machine's part of the placement plan (``placement.assignment``: which parts,
+* ``assign``: this machine's part of the placement plan (``brain/placement.py`` ``assignment``: which parts,
   on which card, the brain's mode). It checks every part against this machine as it probes itself
-  (``placement.refusal``: ``brain/machines.py``'s rules for its cards, a card it has, a part that
+  (``brain/placement.py`` ``refusal``: ``brain/machines.py``'s rules for its cards, a card it has, a part that
   needs none), and refuses the whole assignment, saying why, if any part cannot run here, or if
   it would bring a part that keeps what the life lived (the life, the world: those come only by a
   move, with their data). Otherwise it writes the plan's copy and this machine's card overlay,
@@ -52,7 +52,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import placement as P
+from .. import placement as P
 
 #: The link's port on the main machine's door (home network), and the manager's on its loopback.
 PORT, DOOR = 47477, 47478
@@ -166,33 +166,33 @@ def check(assignment: Dict[str, object], machine: Dict[str, object], roles_here:
     if not isinstance(parts, dict):
         return ["an assignment's parts are an object"]
     for role, where in parts.items():
-        if role not in P.ROLES or not isinstance(where, dict):
+        if role not in P.PARTS or not isinstance(where, dict):
             problems.append(f"{role!r} is not a part")
             continue
-        card = where.get("card")
-        if card is not None and (isinstance(card, bool) or not isinstance(card, int)):
-            problems.append(f"{role}: its card is an index")
+        card = where.get("card", "cpu")
+        if not (str(card) == "cpu" or (isinstance(card, str) and card.isdigit())):
+            problems.append(f"{role}: its card is an index or cpu")
             continue
-        if role == "life" and "spark" not in roles_here:
-            problems.append("the life comes here only by a move, with all it keeps (./hbp move life)")
+        if role == "brain" and "spark" not in roles_here:
+            problems.append("the life comes here only by a move, with all it keeps (./hbp move brain)")
             continue
         if role == "world" and "world" not in roles_here:
             problems.append("the world comes here only by a move, with its house (./hbp move world)")
             continue
-        why = P.refusal(role, machine, card, str(where.get("mode") or ""))
+        why = P.refusal(role, machine, P.card_on(where, machine, role), str(where.get("mode") or ""))
         if why:
-            problems.append(f"{P.ROLE_WORDS[role]}: {why}")
+            problems.append(f"{P.WORDS[role]}: {why}")
         elif role in P.HOSTS and "gpu" not in roles_here:
-            problems.append(f"{P.ROLE_WORDS[role]}: this machine has no GPU hosts set up (./hbp add --join CODE "
+            problems.append(f"{P.WORDS[role]}: this machine has no GPU hosts set up (./hbp add --join CODE "
                             f"sets them up)")
     return problems
 
 
 def hosts_of(assignment: Dict[str, object]) -> str:
-    """The GPU hosts the assignment runs here (``gpu.hosts``): features, teacher, asr; ``none``."""
+    """This machine's ``gpu.hosts`` for the assignment: "" (``./hbp`` takes the plan's parts here) when
+    it gives it a GPU host, ``none`` when it gives it none."""
     parts = assignment.get("roles") or {}
-    hosts = [P.HOSTS[r] for r in ("senses", "teacher", "asr") if r in parts]
-    return ",".join(hosts) or "none"
+    return "" if any(r in parts for r in P.HOSTS) else "none"
 
 
 class Here:
@@ -214,18 +214,15 @@ class Here:
         """Its GPU hosts set to ``hosts`` in hbp.json; whether they changed."""
         file = self.home / "hbp.json"
         cfg = json.loads(file.read_text())
-        if (cfg.get("gpu") or {}).get("hosts") == hosts:
+        if ((cfg.get("gpu") or {}).get("hosts") or "") == hosts:
             return False
         cfg.setdefault("gpu", {})["hosts"] = hosts
         _private(file, (json.dumps(cfg, indent=1, sort_keys=True) + "\n").encode())
         return True
 
     def keep_plan(self, plan: Dict[str, object], name: str) -> None:
-        """The plan's copy here and this machine's card overlay (``commands.write_overlay``)."""
-        from .commands import write_overlay
-
-        P.save(self.home, plan, by="the main machine (its agent)")
-        write_overlay(self.home, plan, name)
+        """The plan's copy here (``./hbp up`` reads this machine's parts from it, and pins each to its card)."""
+        P.save(self.home, plan, by=str(plan.get("by") or "the main machine, through its agent"))
 
     def up(self) -> Tuple[int, List[str]]:
         """``./hbp up`` here; its exit status and its last lines."""
@@ -258,7 +255,7 @@ def apply(assignment: Dict[str, object], plan: Dict[str, object], machine: Dict[
     changed = []
     here.keep_plan(plan, str(machine["name"]))
     if "gpu" in here.roles() and here.set_hosts(hosts_of(assignment)):
-        changed.append(f"gpu.hosts: {hosts_of(assignment)}")
+        changed.append(f"gpu.hosts: {hosts_of(assignment) or 'the plan'}")
     code, lines = here.up()
     out = {"ok": code == 0, "problems": [] if code == 0 else [f"./hbp up ended with {code}"], "changed": changed,
            "code": code, "lines": lines}
@@ -371,11 +368,8 @@ class Door:
 
     def assignment_for(self, name: str) -> Optional[Dict[str, object]]:
         """``name``'s part of the saved plan, with the plan, as an ``assign`` frame's body; None without a plan."""
-        try:
-            plan = P.load(self.home)
-        except P.PlanError:
-            return None
-        if plan is None:
+        plan = P.load(self.home)
+        if not plan:
             return None
         return {"assignment": P.assignment(plan, name), "plan": plan, "seq": plan.get("updated")}
 

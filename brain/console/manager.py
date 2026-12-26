@@ -51,7 +51,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import parse_qs, urlsplit
 
 from . import actions as A
-from . import placement as P
+from .. import placement as P
 from . import preview as V
 from . import views
 
@@ -360,7 +360,7 @@ class Manager:
         return {"machine": (status.get("this") or {}).get("name"), "roles": (status.get("this") or {}).get("roles"),
                 "life_port": self.life_port, "research_port": self.research_port, "demo": self.backend.demo,
                 "actions": A.describe(), "unable": self.unable(), "bootstrap": bootstrap(self.backend.repository()),
-                "budget": V.BUDGET, "tick": V.TICK}
+                "budget": V.BUDGET}
 
     def machines(self) -> Dict[str, object]:
         """The Machines section (``views.machines_view``)."""
@@ -405,7 +405,7 @@ class Manager:
         machine = body.get("machine")
         card = body.get("card")
         mode = body.get("mode") or ""
-        if role not in P.ROLES or not isinstance(machine, str) or not P.NAME.match(machine):
+        if role not in P.PARTS or not isinstance(machine, str) or not P.NAME.match(machine):
             raise A.Refused("a part (role) and a machine's name")
         if card is not None and (isinstance(card, bool) or not isinstance(card, int) or not 0 <= card < P.MAX_CARDS):
             raise A.Refused("card: an index, or null for the CPU")

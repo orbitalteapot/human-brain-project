@@ -670,4 +670,5 @@ def learning(speed: Optional[Speed], kind: str) -> Optional[Dict[str, object]]:
         return None
     infancy = TICK_SECONDS * BATCH_GAIN.get(kind, 1.0) / max(speed.moment + speed.night_window, 1e-9)
     return {"path": speed.path, "day": round(min(TICK_SECONDS / max(speed.moment, 1e-9), 1.0), 2),
-            "infancy": round(infancy, 2), "night": int(3600 / max(speed.night_window, 1e-9)), "how": speed.how}
+            "infancy": round(infancy, 2), "night": int(3600 / max(speed.night_window, 1e-9)), "how": speed.how,
+            "moment": round(speed.moment, 3), "night_window": round(speed.night_window, 3)}

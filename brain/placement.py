@@ -1,0 +1,472 @@
+"""The placement plan: one file that says where each part of the life runs, read and written here alone.
+
+``~/.config/hbp/placement.json`` (the owner's settings, ``HBP_HOME``), owner-only::
+
+    {
+      "version": 1,
+      "brain":  {"machine": "xeon", "mode": "offload", "card": "0", "cards": ["0", "1"], "image": "pascal"},
+      "roles": {
+        "world":   {"machine": "xeon",   "card": "1",   "image": "pascal"},
+        "senses":  {"machine": "laptop", "card": "0",   "image": "gpu"},
+        "asr":     {"machine": "xeon",   "card": "cpu"},
+        "people":  {"machine": "xeon",   "card": "cpu"},
+        "gateway": {"machine": "xeon"},
+        "teacher": null
+      },
+      "shards": [],
+      "preset": "small-donor", "pace": "lockstep",
+      "tuning": {"night_rows": 4, "infancy_beings": 4},
+      "written": "2026-12-26T15:04:11", "by": "./hbp fit --apply"
+    }
+
+* ``brain``: the machine the life and its brain run on, and how the brain is held (``mode``, the
+  owner's order of preference: ``resident`` on a card that trains it or a Spark's unified memory,
+  ``offload`` in RAM with its heaviest layers on a card, ``cpu`` in RAM on the CPU alone); its
+  ``card`` (nvidia-smi's index, as text, or ``cpu``), on the offload path by night and in its
+  infancy all its ``cards`` (``brain/offload.py``), and the ``image`` that card runs.
+* ``roles``: each other part (``PARTS``) on its machine and ``card`` (an index, ``cpu``, or none
+  said: the machine's own default), with its card's ``image`` (``gpu``, ``pascal``); ``null``: no
+  machine here runs it (``./hbp fit`` says why).
+* ``shards``: the core shards, by machine. ``preset``, ``pace`` (``realtime``, or ``lockstep``
+  where the brain thinks a moment slower than a tick), ``tuning`` (``./hbp fit --measure``'s): what
+  ``./hbp fit --apply`` chose. ``written`` and ``by``: when it last changed, and what changed it.
+
+**Who reads and writes it, through this module only.** ``./hbp setup`` writes a first one where no
+card trains the brain, ``./hbp fit --apply`` the one fit chose (``from_fit``), ``./hbp place`` and
+the owner's console one part at a time (``assign``, checked by ``refusal``: ``brain/machines.py``'s
+rules), ``./hbp move`` the place of a part that moved with its data. ``./hbp setup``, ``up`` and
+``fit`` read it: each machine's parts (``placed_here``), each container's card (``card_pins``,
+``cards_overlay``: compose.cards.yaml). A machine's agent gets its own part (``assignment``).
+Standard library only: ``./hbp`` loads it on the host.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import re
+import sys
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence, Set, Tuple
+
+FILE = "placement.json"
+VERSION = 1
+#: The compose file ``./hbp`` writes beside the settings from the plan's cards (``cards_overlay``).
+CARDS_FILE = "compose.cards.yaml"
+#: The parts a plan places, in the order they are shown.
+PARTS = ("brain", "teacher", "senses", "world", "asr", "people", "gateway")
+#: Each part's own container on its machine ("" for one that is not a service of this project:
+#: the household's models run under llama.cpp's server).
+PLACED = {"brain": "life", "world": "world", "senses": "features", "asr": "asr", "teacher": "teacher",
+          "people": "", "gateway": "gateway"}
+#: Every container a part runs as (deploy/compose.yaml's services): what stops and starts with it.
+SERVICES = {
+    "brain": ("life", "writer", "selfchange", "gate", "page", "door", "web-relay", "code-relay", "record-jobs"),
+    "teacher": ("teacher",), "senses": ("features",), "world": ("world", "people", "library"), "asr": ("asr",),
+    "people": (), "gateway": ("web-net", "gateway", "searxng", "code-writer"),
+}
+#: The parts that keep what the life lived: they move with their data (brain/console/move.py),
+#: never by a stop and a start.
+STATEFUL = ("brain", "world")
+#: How the brain is held, in the owner's order of preference.
+MODES = ("resident", "offload", "cpu")
+WORDS = {"brain": "the life and its brain", "teacher": "the teacher", "senses": "the senses' frozen encoders",
+         "world": "the world (Godot)", "asr": "the speech recogniser", "people": "the household's models",
+         "gateway": "its computer's web gateway", "shard": "a core shard"}
+#: ``./hbp setup gpu --hosts``' names for the parts a GPU machine runs as GPU hosts.
+HOSTS = {"senses": "features", "teacher": "teacher", "asr": "asr"}
+#: What each part asks of its card, as ``brain.machines.refusal`` names it.
+NEEDS = {"teacher": "teacher", "senses": "features", "asr": "asr", "people": "people", "brain": "life"}
+NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
+MAX_CARDS = 16
+
+
+class PlanError(ValueError):
+    """A plan, or a change to one, that cannot be: said in words."""
+
+
+def _plans():
+    """brain/machines.py, the cards' rules (standard library only), however this module was loaded."""
+    try:
+        from . import machines
+        return machines
+    except ImportError:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("hbp_plans_machines", str(Path(__file__).with_name("machines.py")))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+
+# ------------------------------------------------------------------ the file
+def path(home: Path) -> Path:
+    """Where the plan is kept."""
+    return Path(home) / FILE
+
+
+def load(home: Path, strict: bool = False) -> dict:
+    """The plan in ``home``, {} without one. A file that cannot be read: with ``strict`` a
+    ``PlanError`` (a change is never written over it), else said and taken as none (nothing is
+    placed by a broken plan)."""
+    file = path(home)
+    if not file.exists():
+        return {}
+    try:
+        plan = json.loads(file.read_text())
+    except (OSError, ValueError) as error:
+        if strict:
+            raise PlanError(f"{file} cannot be read ({error}): fix it or move it away") from None
+        print(f"NOTE: {file} cannot be read ({error}): no placement plan is used.", file=sys.stderr)
+        return {}
+    if not isinstance(plan, dict):
+        if strict:
+            raise PlanError(f"{file} is not a placement plan")
+        return {}
+    if strict and check(plan):
+        raise PlanError(f"{file} is not a placement plan: " + "; ".join(check(plan)))
+    return plan
+
+
+def save(home: Path, plan: dict, by: str = "", now: Optional[dt.datetime] = None) -> Path:
+    """Write ``plan`` owner-only (0600, its folder 0700), whole (a new file moved into place, never
+    through a link), with its version, when and (``by``) what wrote it; its path."""
+    home = Path(home)
+    home.mkdir(parents=True, exist_ok=True)
+    plan = dict(plan, version=VERSION, written=(now or dt.datetime.now()).isoformat(timespec="seconds"))
+    if by:
+        plan["by"] = by
+    file = path(home)
+    tmp = file.with_name(f".{file.name}.{os.getpid()}.new")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "w") as handle:
+        handle.write(json.dumps(plan, indent=1, sort_keys=True) + "\n")
+    os.replace(tmp, file)
+    return file
+
+
+def check(plan: object) -> List[str]:
+    """What is wrong with ``plan`` as a plan, in words; empty when nothing is."""
+    if not isinstance(plan, dict):
+        return ["it is not a JSON object"]
+    out = []
+    if plan.get("version") not in (None, VERSION):
+        out.append(f"its version is {plan.get('version')!r}, not {VERSION}")
+    entries = dict(plan.get("roles") or {}) if isinstance(plan.get("roles"), dict) else None
+    if entries is None:
+        return out + ["roles is not an object"]
+    if plan.get("brain") is not None:
+        entries["brain"] = plan["brain"]
+    for part, entry in entries.items():
+        if part not in PARTS:
+            out.append(f"{part!r} is not a part ({', '.join(PARTS)})")
+        elif entry is None:
+            continue
+        elif not isinstance(entry, dict) or not NAME.match(str(entry.get("machine") or "")):
+            out.append(f"{part}: a machine is a name")
+        elif entry.get("card") is not None and not (str(entry["card"]) == "cpu" or (
+                str(entry["card"]).isdigit() and int(entry["card"]) < MAX_CARDS)):
+            out.append(f"{part}: card is an index (0 to {MAX_CARDS - 1}) or cpu")
+        elif part == "brain" and entry.get("mode") not in MODES:
+            out.append(f"brain: mode is one of {', '.join(MODES)}")
+        elif part == "gateway" and str(entry.get("card", "cpu")) != "cpu":
+            out.append("gateway: it needs no card")
+    shards = plan.get("shards", [])
+    if not isinstance(shards, list) or not all(isinstance(s, str) and NAME.match(s) for s in shards):
+        out.append("shards is a list of machine names")
+    return out
+
+
+# ------------------------------------------------------------------ reading it
+def entries(plan: dict) -> Dict[str, dict]:
+    """Every part the plan places (the brain among them) and its entry; unplaced parts left out."""
+    out = {part: entry for part, entry in (plan.get("roles") or {}).items() if isinstance(entry, dict)}
+    if isinstance(plan.get("brain"), dict) and plan["brain"].get("machine"):
+        out["brain"] = plan["brain"]
+    return out
+
+
+def card_of(entry: Optional[dict]) -> Optional[int]:
+    """An entry's card as an index, or None for the CPU (or none said)."""
+    card = str((entry or {}).get("card", "cpu"))
+    return int(card) if card.isdigit() else None
+
+
+def card_on(entry: Optional[dict], machine: Optional[dict] = None, part: str = "") -> Optional[int]:
+    """The card ``part`` is on: its ``card``; where the plan names none (a part on a GPU PC that runs its
+    own card's plan), the machine's first card where it has one, else its CPU; the web gateway's never
+    a card."""
+    if part == "gateway":
+        return None
+    if entry is not None and "card" not in entry:
+        return 0 if (machine or {}).get("cards") else None
+    return card_of(entry)
+
+
+def card_word(card: Optional[int]) -> str:
+    """A card as the plan writes it: its index as text, or ``cpu``."""
+    return "cpu" if card is None else str(int(card))
+
+
+def parse_target(text: str) -> Tuple[str, Optional[int]]:
+    """``MACHINE``, ``MACHINE:CARD`` or ``MACHINE:cpu`` as (machine, card), ``PlanError`` otherwise."""
+    machine, _, card = str(text).strip().partition(":")
+    if not NAME.match(machine):
+        raise PlanError(f"{text!r}: a machine is a name, then :CARD (its index, 0, 1 ...) or :cpu")
+    if card in ("", "cpu"):
+        return machine, None
+    if not card.isdigit() or int(card) >= MAX_CARDS:
+        raise PlanError(f"{text!r}: the card is its index on that machine (0, 1 ...), or cpu")
+    return machine, int(card)
+
+
+def target_words(entry: Optional[dict]) -> str:
+    """Where a part runs, in a few words: ``xeon, card 1``, ``laptop's CPU``, ``nowhere``."""
+    if not entry or not entry.get("machine"):
+        return "nowhere"
+    card = card_of(entry)
+    return f"{entry['machine']}'s CPU" if card is None else f"{entry['machine']}, card {card}"
+
+
+def names_here(address: str = "", home: Optional[Path] = None) -> Set[str]:
+    """The names this machine goes by in a plan: this, here, its host name, the address its
+    settings give it, and the name its machine agent was paired under (``agent/agent.json``)."""
+    import socket
+
+    names = {"this", "here", socket.gethostname().split(".")[0].lower()}
+    if address:
+        names.add(address.split(".")[0].lower())
+    if home is not None:
+        try:
+            named = json.loads((Path(home) / "agent" / "agent.json").read_text()).get("name")
+            if named:
+                names.add(str(named).lower())
+        except (OSError, ValueError, AttributeError):
+            pass
+    return names
+
+
+def placed_here(plan: dict, names: Set[str]) -> Dict[str, dict]:
+    """The parts the plan places on the machine called one of ``names``: part -> its entry."""
+    return {part: entry for part, entry in entries(plan).items()
+            if str(entry.get("machine") or "").split(".")[0].lower() in names}
+
+
+def brain_cards(entry: dict) -> List[str]:
+    """The cards the plan gives the brain on the offload path (``cards``, by night and in its infancy;
+    else its one ``card``), as nvidia-smi numbers them, by index."""
+    cards = [str(c) for c in (entry.get("cards") or [entry.get("card", "0")]) if str(c) != "cpu"]
+    return sorted(dict.fromkeys(cards), key=lambda c: int(c) if c.isdigit() else 0)
+
+
+def card_pins(plan: dict, names: Set[str]) -> Dict[str, str]:
+    """This machine's services and the card each is pinned to (an index, ``cpu``): the life on the
+    offload path, the world, the feature host, the recogniser, the teacher."""
+    out = {}
+    for part, entry in placed_here(plan, names).items():
+        service = PLACED.get(part)
+        if not service or service == "gateway" or (part == "brain" and entry.get("mode") != "offload"):
+            continue
+        out[service] = ",".join(brain_cards(entry)) if part == "brain" else str(entry.get("card", "cpu"))
+    return out
+
+
+def cards_overlay(plan: dict, names: Set[str], helper: str) -> Optional[dict]:
+    """compose.cards.yaml's content where the plan pins this machine's parts to its cards (None
+    otherwise): each pinned service gets its card (a device reservation by nvidia-smi's index) and,
+    for a GPU host, the image ``helper`` (``pascal`` where a part is on a card older than Turing);
+    a part on the CPU runs on the CPU (``HBP_DEVICE=cpu``). It takes the place of compose.gpu.yaml
+    and the life's GPU file, which give every service every card."""
+    pins = card_pins(plan, names)
+    if not pins:
+        return None
+    services: Dict[str, dict] = {}
+    for service, card in sorted(pins.items()):
+        if card == "cpu":
+            services[service] = {"environment": {"HBP_DEVICE": "cpu"}}
+            continue
+        capabilities = (["gpu", "graphics", "compute", "utility", "display"] if service == "world"
+                        else ["gpu", "compute", "utility"])
+        entry: dict = {"deploy": {"resources": {"reservations": {"devices": [
+            {"driver": "nvidia", "device_ids": card.split(","), "capabilities": capabilities}]}}}}
+        if service in ("features", "asr", "teacher"):
+            entry["image"] = f"hbp:{helper}"
+            entry["environment"] = {"HBP_DEVICE": "cuda"}
+        if service == "life":
+            # Its cards in PCI order inside, as nvidia-smi numbers them outside (not fastest first).
+            entry["environment"] = {"NVIDIA_DRIVER_CAPABILITIES": "compute,utility", "CUDA_DEVICE_ORDER": "PCI_BUS_ID"}
+        services[service] = entry
+    return {"services": services}
+
+
+# ------------------------------------------------------------------ from fit
+def image_of(machine: dict, card: Optional[int]) -> str:
+    """The image a part on ``card`` of ``machine`` (fit's form) runs: ``gpu``, ``pascal``; "" not known."""
+    cards = machine.get("cards") or []
+    if card is None or card >= len(cards):
+        return ""
+    plans = _plans()
+    capability = plans.parse_capability(cards[card].get("capability") or None)
+    return plans.image_for(capability) if capability else "gpu"
+
+
+def from_fit(result: dict, chosen: str, mode: str = "") -> dict:
+    """The plan for fit's answer (``./hbp fit --json``'s form): the brain's machine, mode and card,
+    each part's machine and card and the image a card part runs, the core shards, the world's pace,
+    the preset chosen and fit's tuning. ``mode`` (``cpu`` or ``offload``) overrides the path fit
+    chose for a brain held in RAM. A trip places nothing here: the life is away."""
+    placement = result.get("placement") or {}
+    listed = {m["name"]: m for m in result.get("machines") or []}
+    core = placement.get("core")
+    if not core or placement.get("trip"):
+        return {"brain": None, "roles": {}, "shards": [], "preset": chosen}
+    path_ = mode or placement.get("path") or ""
+    brain: dict = {"machine": core, "mode": {"spark": "resident", "card": "resident", "": "resident"}.get(path_, path_)}
+    if path_ == "offload" and placement.get("brain_card"):
+        brain["card"] = placement["brain_card"].rsplit(":", 1)[1]
+        night = [c.rsplit(":", 1)[1] for c in placement.get("brain_night") or [] if c.startswith(f"{core}:")]
+        if len(night) > 1:
+            brain["cards"] = night            # by night and in its infancy: the world's card too
+    elif path_ == "cpu":
+        brain["card"] = "cpu"
+    elif brain["mode"] == "resident" and (listed.get(core) or {}).get("cards"):
+        brain["card"] = "0"
+
+    def image(machine: str, index: str) -> str:
+        return image_of(listed.get(machine) or {}, int(index)) if str(index).isdigit() else ""
+
+    if brain.get("card") not in (None, "cpu"):
+        brain["image"] = image(core, brain["card"])
+    roles: Dict[str, Optional[dict]] = {}
+    for machine, by_card in (placement.get("cards") or {}).items():
+        for index, parts in by_card.items():
+            for part in parts:
+                if part != "brain":
+                    roles[part] = {"machine": machine, "card": index, "image": image(machine, index)}
+    for machine, parts in (placement.get("cpu_roles") or {}).items():
+        for part in parts:
+            roles[part] = {"machine": machine, "card": "cpu"}
+    for machine, parts in (placement.get("roles") or {}).items():
+        for part in parts:
+            if part in PLACED and part != "brain" and part not in roles:
+                roles[part] = {"machine": machine}
+    for part in placement.get("unplaced") or {}:
+        roles[part] = None
+    host = brain["mode"] in ("offload", "cpu")
+    plan = {"brain": brain, "roles": roles, "shards": list(placement.get("shards") or []),
+            "preset": chosen, "pace": "lockstep" if host else "realtime"}
+    tuned = result.get("tuning") or {}
+    if tuned:
+        # What ./hbp fit --measure found learns the most a second on the path chosen.
+        plan["tuning"] = {"night_rows": int((tuned.get("night") or {}).get("rows") or 4),
+                          "infancy_beings": int((tuned.get("infancy") or {}).get("beings") or 4)}
+    return plan
+
+
+# ------------------------------------------------------------------ changing it, one part at a time
+def refusal(part: str, machine: dict, card: Optional[int], mode: str = "") -> str:
+    """Why ``part`` cannot run on ``machine`` (fit's form) at ``card`` (None: its CPU), in words; ""
+    when it can: its card's architecture by ``brain/machines.py``'s rules, a card it does not have, a
+    part that needs none, the brain on the offload path only on a card an image runs with 4 GB or
+    more, a Spark's GPU for the brain alone."""
+    plans = _plans()
+    cards = list(machine.get("cards") or [])
+    name = machine.get("name")
+    if not machine.get("counted", True):
+        return f"{name} is absent: {machine.get('why') or 'it has not reported what it has'}"
+    if card is not None and card >= len(cards):
+        return f"{name} has " + (f"cards 0 to {len(cards) - 1}" if cards else "no card")
+    if part == "gateway":
+        return "" if card is None else "its computer's web gateway needs no card: it runs on the machine's CPU"
+    if part == "brain":
+        mode = mode or ("cpu" if card is None else "resident")
+        if mode == "cpu":
+            return "" if card is None else "the brain on the CPU alone takes no card"
+        if card is None:
+            return f"mode {mode} needs a card"
+        capability = plans.parse_capability(cards[card].get("capability") or None)
+        if mode == "resident":
+            return "" if machine.get("kind") == "spark" else plans.refusal("life", capability)
+        if capability is not None and not plans.image_for(capability):
+            return f"no image here runs on {cards[card].get('name')} ({plans.describe_card(capability)})"
+        if float(cards[card].get("memory") or 0) < 4 * 2 ** 30:
+            return "the offload path wants a card of 4 GB or more"
+        return ""
+    if part == "world":
+        return ""                                    # any card renders; on the CPU, in software (slowly)
+    if card is None:
+        return "the teacher runs on a card of Turing or newer, never on a CPU" if part == "teacher" else ""
+    if machine.get("kind") == "spark":
+        return "the Spark holds only what is trained: the borrowed models run on the GPU PCs (brain/machines.py)"
+    return plans.refusal(NEEDS[part], plans.parse_capability(cards[card].get("capability") or None))
+
+
+def assign(plan: dict, part: str, machine: dict, card: Optional[int], mode: str = "") -> dict:
+    """``plan`` with ``part`` on ``machine`` (fit's form) at ``card`` (None: its CPU); for the brain
+    its ``mode`` (kept where it can be, else chosen from the card: resident where it trains, offload
+    where not) and the world's pace with it. ``PlanError`` saying why when it cannot run there. The
+    plan given is not changed."""
+    if part not in PARTS:
+        raise PlanError(f"{part!r} is not a part: one of {', '.join(PARTS)}")
+    if mode and (part != "brain" or mode not in MODES):
+        raise PlanError(f"mode is one of {', '.join(MODES)}" if part == "brain" else "only the brain has a mode")
+    before = entries(plan).get(part) or {}
+    if part == "brain" and not mode:
+        kept = before.get("mode") if before.get("mode") in ("resident", "offload") else ""
+        mode = "cpu" if card is None else (kept or "resident")
+        if card is not None and refusal(part, machine, card, mode):
+            mode = "offload"
+    why = refusal(part, machine, card, mode)
+    if why:
+        raise PlanError(f"{WORDS[part]} cannot run on {target_words({'machine': machine['name'], 'card': card_word(card)})}: "
+                        f"{why}")
+    new = json.loads(json.dumps(plan))
+    entry: dict = {"machine": str(machine["name"]), "card": card_word(card)}
+    if card is not None and image_of(machine, card):
+        entry["image"] = image_of(machine, card)
+    if part == "brain":
+        entry["mode"] = mode
+        if mode == "offload" and before.get("machine") == entry["machine"] and before.get("cards") and \
+                str(before.get("card")) == entry["card"]:
+            entry["cards"] = list(before["cards"])          # its night's cards, as fit gave them
+        new["brain"] = entry
+        new["pace"] = "lockstep" if mode in ("offload", "cpu") else "realtime"
+    else:
+        new.setdefault("roles", {})[part] = entry
+    return new
+
+
+def changes(old: Optional[dict], new: dict) -> List[dict]:
+    """Each part whose place differs between ``old`` and ``new``: ``{"part", "from", "to"}`` (each an
+    entry or None), in ``PARTS`` order, then the shards."""
+    before, after = entries(old or {}), entries(new)
+
+    def where(entry: Optional[dict]) -> Optional[dict]:
+        return None if entry is None else {k: entry.get(k) for k in ("machine", "card", "mode") if entry.get(k) is not None}
+
+    out = [{"part": part, "from": where(before.get(part)), "to": where(after.get(part))}
+           for part in PARTS if where(before.get(part)) != where(after.get(part))]
+    if sorted((old or {}).get("shards") or []) != sorted(new.get("shards") or []):
+        out.append({"part": "shard", "from": sorted((old or {}).get("shards") or []), "to": sorted(new.get("shards") or [])})
+    return out
+
+
+def machines_touched(moved: Sequence[dict]) -> List[str]:
+    """The machines a set of ``changes`` starts or stops something on, each once."""
+    out: List[str] = []
+    for change in moved:
+        for side in (change.get("from"), change.get("to")):
+            names = side if isinstance(side, list) else [side.get("machine")] if isinstance(side, dict) else []
+            for name in names:
+                if name and name not in out:
+                    out.append(str(name))
+    return out
+
+
+def assignment(plan: dict, machine: str) -> dict:
+    """What the plan gives ``machine``: ``{"machine", "roles": {part: entry without its machine},
+    "shard": bool}``, the form a machine's agent receives and applies (nothing else is sent it)."""
+    parts = {part: {k: v for k, v in entry.items() if k != "machine"}
+             for part, entry in entries(plan).items() if entry.get("machine") == machine}
+    return {"machine": machine, "roles": parts, "shard": machine in (plan.get("shards") or [])}

@@ -29,10 +29,10 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Callable, Dict, Optional, Sequence
+from typing import Callable, Dict, Optional, Sequence, Tuple
 
 from . import actions as A
-from . import placement as P
+from .. import placement as P
 from .manager import Backend, Manager, serve
 
 GIB = 2 ** 30
@@ -53,12 +53,45 @@ def _machine(name: str, kind: str, gib: float, cards: Sequence[Dict[str, object]
             "cpu": cpu or {}}
 
 
-def _speed(moment: float, night_window: float, path: str, how: str) -> Dict[str, object]:
-    """A speed as fit's rows carry it (``brain/growth/speed.py``'s ``Speed.as_dict``)."""
-    windows = int(4 * 3600 / night_window)
-    return {"path": path, "moment": moment, "night_window": night_window, "how": how, "note": "",
-            "real_time": moment <= 0.2, "slowdown": round(max(moment / 0.2, 1.0), 1), "night_windows": windows,
-            "day_seconds_relived": windows * 2.0}
+#: The owner's machine as speed.py takes it: its CPU (AVX, no FMA: an older Xeon), the card fit gives the
+#: brain's heaviest layers, and both cards by night (fit's ``_learning``: the 1080 and the 1070 in turn).
+XEON_CPU = {"cores": 12, "ghz": 2.7, "flops_per_cycle": 16}
+
+
+def _xeon_cards() -> Tuple[Dict[str, object], Dict[str, object]]:
+    """The GTX 1080 as speed.py reads it, and the 1080 and 1070 by night (their throughput by memory)."""
+    from ..growth import speed as S
+
+    one = {"name": "GeForce GTX 1080", "memory": 8 * GIB, "tflops": S.published_tflops("GeForce GTX 1080", (6, 1))}
+    other = S.published_tflops("GeForce GTX 1070", (6, 1))
+    both = {"name": "GTX 1080 + GTX 1070", "memory": 16 * GIB, "tflops": (float(one["tflops"]) + other) / 2}
+    return one, both
+
+
+def _speeds(preset: str, trainable_b: float, donor: str, cpu: Optional[Dict[str, object]] = None,
+            cards: bool = True) -> Tuple[Optional[Dict[str, object]], Optional[Dict[str, object]]]:
+    """``preset``'s speed on the owner's machine as fit gives it (the offload path, the GTX 1080:
+    ``speed.estimate_for``) and its learning on each path (fit's ``_learning``: the CPU alone, the
+    1080, both cards by night, a rented H100): speed.py's own estimates, computed here. With
+    ``cpu`` and no ``cards`` (the Spark's set): its CPU alone and a rented H100."""
+    from types import SimpleNamespace
+
+    from ..growth import speed as S
+
+    cfg = SimpleNamespace(language_init=f"donor:{donor}" if donor else "")
+    one, both = _xeon_cards()
+    cpu = cpu or XEON_CPU
+    offload = S.estimate_for(preset, cfg, "offload", cpu, one, trainable_b * 1e9) if cards else None
+    paths = [("the CPU alone", S.estimate_for(preset, cfg, "cpu", cpu, None, trainable_b * 1e9), "cpu")]
+    if cards:
+        paths += [("offload: GTX 1080", offload, "offload"),
+                  ("offload, by night: GTX 1080 + GTX 1070", S.estimate_for(preset, cfg, "offload", cpu, both,
+                                                                            trainable_b * 1e9), "offload")]
+    paths.append(("a rented H100 (a trip)", S.gpu_estimate(preset, cfg, trainable_b * 1e9, S.bf16_tflops("H100"), "trip"),
+                  "gpu"))
+    learning = {"preset": preset, "paths": [dict(S.learning(sp, kind), label=label) for label, sp, kind in paths
+                                            if sp is not None]}
+    return (offload.as_dict() if offload is not None else None), learning
 
 
 def _row(preset: str, trainable_b: float, donor: str, day: float, night: float, device: float, mode: str = "whole",
@@ -97,39 +130,36 @@ def owner_set(now: float) -> Dict[str, object]:
                                          "distillation at home, and with it on a training trip (./hbp trip)"},
                  "loads": {}, "phones": [], "notes": [], "why": ""}
     off = "offload"
-    how = "estimated: this repository's measured CPU scaled to 12 cores at 2.7 GHz (AVX), the GTX 1080 from its published fp32"
-    rows = [
-        _row("6gb", 0.41, "", 23.0, 37.6, 137.4, path=off, speed=_speed(0.12, 0.6, off, how)),
-        _row("8gb", 0.52, "", 23.5, 40.6, 137.4, path=off, speed=_speed(0.15, 0.75, off, how)),
-        _row("12gb", 0.86, "", 26.0, 52.4, 137.4, layers=7, path=off, speed=_speed(0.24, 1.2, off, how)),
-        _row("16gb", 0.95, "", 26.5, 55.1, 137.4, layers=12, path=off, speed=_speed(0.27, 1.35, off, how)),
-        _row("small-donor", 1.32, "Qwen/Qwen3.5-0.8B", 29.4, 63.7, 137.4, layers=12, path=off,
-             speed=_speed(0.71, 3.6, off, how)),
-        _row("24gb", 1.37, "", 29.8, 66.5, 137.4, layers=13, path=off, speed=_speed(0.36, 1.8, off, how)),
-        _row("32gb", 1.9, "", 32.8, 77.7, 137.4, layers=14, path=off, speed=_speed(0.48, 2.4, off, how)),
-        _row("spark-donor", 4.08, "Qwen/Qwen3.5-2B", 52.4, 141.3, 137.4, "partial", 16, 11, off,
-             _speed(1.82, 8.9, off, how)),
-        _row("spark", 4.97, "", 58.8, 160.2, 137.4, "partial", 24, 14, off, _speed(2.21, 10.8, off, how)),
-        _row("spark-max", 8.06, "Qwen/Qwen3.5-4B", 71.7, 208.0, 137.4, "partial", 16, 6, off,
-             _speed(3.46, 16.9, off, how)),
-    ]
+    sized = [("6gb", 0.41, "", 23.0, 37.6, {}), ("8gb", 0.52, "", 23.5, 40.6, {}), ("12gb", 0.86, "", 26.0, 52.4, {"layers": 7}),
+             ("16gb", 0.95, "", 26.5, 55.1, {"layers": 12}),
+             ("small-donor", 1.32, "Qwen/Qwen3.5-0.8B", 29.4, 63.7, {"layers": 12}),
+             ("24gb", 1.37, "", 29.8, 66.5, {"layers": 13}), ("32gb", 1.9, "", 32.8, 77.7, {"layers": 14}),
+             ("spark-donor", 4.08, "Qwen/Qwen3.5-2B", 52.4, 141.3, {"mode": "partial", "layers": 16, "trained": 11}),
+             ("spark", 4.97, "", 58.8, 160.2, {"mode": "partial", "layers": 24, "trained": 14}),
+             ("spark-max", 8.06, "Qwen/Qwen3.5-4B", 71.7, 208.0, {"mode": "partial", "layers": 16, "trained": 6})]
+    rows, learning = [], []
+    for preset, size, donor, day, night, how in sized:
+        speed, learned = _speeds(preset, size, donor)
+        rows.append(_row(preset, size, donor, day, night, 137.4, path=off, speed=speed, **how))
+        if donor and day <= 137.4:
+            learning.append(learned)
     brain = dict(copy.deepcopy(rows[7]), checkpoint="checkpoints/life.pt", grow=None, asked="none")
     brain["night"].update(layers=[11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5], start=11)
     sizes = {"rows": rows, "largest": "32gb", "recommended": "small-donor", "recommended_roomy": True, "roomier": None,
              "path": off, "grown": None, "brain": brain, "language_fits": True, "smallest_language": None,
-             "optimizer": "AdamW (fp32 state)",
+             "optimizer": "AdamW (fp32 state)", "learning": learning,
              "more_ram": [{"ram_gb": 256, "largest": rows[9]}]}
     fit = {"schema": "hbp-fit/1", "machines": machines, "placement": placement, "sizes": sizes, "sizes_why": "",
-           "speed_by_path": {"offload": _speed(1.82, 8.9, off, how), "cpu": _speed(5.54, 31.6, "cpu", how.split(",")[0]),
-                             "resident": None},
            "verdict": ["The living brain (spark-donor, 4.08B, Qwen3.5-2B's layers) lives here by day in 52 of 137 GB "
                        "and trains 11 of its 16 layers a night, every layer in 2 nights: it is never cut down.",
-                       "It thinks a moment in ~1.82 s with its heaviest layers on the GTX 1080: within the 2 s budget, "
-                       "slower than real time (0.2 s), so the world waits for it (lockstep).",
-                       "For a new brain: small-donor (1.32B, Qwen3.5-0.8B's layers) fits whole, ~0.71 s a moment.",
-                       "With 256 GB of RAM, spark-max (8.06B) would live here, ~3.5 s a moment."]}
-    plan = P.from_fit({"machines": machines, "placement": placement})
-    plan.update(updated="2026-12-26T14:58:00", by="./hbp place --auto")
+                       f"It thinks a moment in ~{rows[7]['speed']['moment']:.2f} s with its heaviest layers on the GTX "
+                       f"1080: about {rows[7]['speed']['moment'] / 0.2:.0f}x slower than real time (a tick is 0.2 s), so "
+                       f"the world waits for it (lockstep).",
+                       f"For a new brain: small-donor (1.32B, Qwen3.5-0.8B's layers) fits whole, ~"
+                       f"{rows[4]['speed']['moment']:.2f} s a moment: close to real time.",
+                       "On a rented H100 its infancy runs several times faster than here (How fast it learns, below)."]}
+    plan = P.from_fit({"machines": machines, "placement": placement}, "spark-donor")
+    plan.update(version=P.VERSION, written="2026-12-26T14:58:00", by="./hbp fit --apply")
     load_x = {"t": now, "cpu": 0.64, "cores": 12, "ram_gib": 125.8, "ram_free_gib": 61.2,
               "cards": [{"index": 0, "name": "GeForce GTX 1080", "used_gib": 6.9, "total_gib": 8.0, "busy": 71.0,
                          "temperature": 71.0},
@@ -194,15 +224,19 @@ def spark_set(now: float) -> Dict[str, object]:
     brain = dict(copy.deepcopy(rows[8]), checkpoint="checkpoints/life.pt", grow=grown, asked="none")
     sizes = {"rows": rows, "largest": "spark-max", "recommended": "spark-max", "recommended_roomy": False,
              "roomier": "spark-donor", "path": "", "grown": grown, "brain": brain, "language_fits": True,
-             "smallest_language": None, "optimizer": "AdamW8bit (bitsandbytes)"}
+             "smallest_language": None, "optimizer": "AdamW8bit (bitsandbytes)",
+             # fit's figures where speed.py has them: the Grace CPU alone and a rented H100 (none yet
+             # for the GB10 itself: ./hbp fit --measure times it).
+             "learning": [_speeds(r["preset"], r["trainable_b"], "x", machines[0]["cpu"], cards=False)[1]
+                          for r in rows if r["language"]]}
     fit = {"schema": "hbp-fit/1", "machines": machines, "placement": placement, "sizes": sizes, "sizes_why": "",
-           "speed_by_path": {}, "verdict": [
+           "verdict": [
                "The living brain (spark-max, 8.06B, Qwen3.5-4B's layers) lives on the Spark: 97 of 128 GB by day, "
                "the whole brain at night in 126 GB.",
                "Room to grow: to 17 layers x 2,560 units (8.16B) in 1 step (./hbp grow asks for it).",
-               "Speed: fit counts a moment's seconds where the brain is held in RAM; on the Spark it is resident."]}
-    plan = P.from_fit({"machines": machines, "placement": placement})
-    plan.update(updated="2026-12-20T10:12:00", by="./hbp place --auto")
+               "Speed: speed.py has no figure yet for the Spark's own GPU (GB10): ./hbp fit --measure times it there."]}
+    plan = P.from_fit({"machines": machines, "placement": placement}, "spark-max")
+    plan.update(version=P.VERSION, written="2026-12-20T10:12:00", by="./hbp fit --apply")
     load_s = {"t": now, "cpu": 0.41, "cores": 20, "ram_gib": 119.7, "ram_free_gib": 17.9,
               "cards": [{"index": 0, "name": "NVIDIA GB10", "used_gib": None, "total_gib": None, "busy": 58.0,
                          "temperature": 64.0}]}
@@ -271,11 +305,19 @@ class DemoBackend(Backend):
 
     demo = True
 
-    def __init__(self, which: str = "owner", home: Optional[Path] = None, pace: float = 0.25):
+    def __init__(self, which: str = "owner", home: Optional[Path] = None, pace: float = 0.25, newborn: bool = False):
         super().__init__(home or Path("/nonexistent-hbp-demo"))
         self.which = which
         self.pace = pace
         self.data = (owner_set if which == "owner" else spark_set)(time.time())
+        if newborn:
+            # Before its first day: no brain yet, no night, no backup; its infancy ahead of it.
+            self.data["status"]["life"] = {"newborn": True, "growing": ""}
+            self.data["status"]["backup"] = {}
+            self.data["fit"]["sizes"]["brain"] = None
+            self.data["night"] = {"night": {}}
+        else:
+            self.data["status"]["life"] = {"newborn": False, "growing": ""}
 
     def status(self) -> Dict[str, object]:
         """The set's status, its loads moving a little, as a living machine's do."""
@@ -340,14 +382,16 @@ class DemoBackend(Backend):
             machine, card = P.parse_target(words[2])
             mode = words[words.index("--mode") + 1] if "--mode" in words else ""
             plan = self.data["status"]["plan"]
-            before = dict((plan.get("roles") or {}).get(words[1]) or {})
-            where = {"machine": machine, "card": card}
-            if words[1] == "life":
-                where["mode"] = mode or before.get("mode") or ("cpu" if card is None else "offload")
-            plan["roles"][words[1]] = where
-            for text in (f"{P.ROLE_WORDS[words[1]]}: {P.target_words(before or None)} -> {P.target_words(where)}",
+            before = dict(P.entries(plan).get(words[1]) or {})
+            target = next(m for m in self.data["fit"]["machines"] if m["name"] == machine)
+            new = P.assign(plan, words[1], target, card, mode)
+            plan.clear()
+            plan.update(new, by="./hbp place")
+            where = P.entries(plan)[words[1]]
+            for text in (f"{P.WORDS[words[1]]}: {P.target_words(before or None)} -> {P.target_words(where)}",
                          "placement.json written", f"on {before.get('machine') or '-'}: stopping {', '.join(P.SERVICES[words[1]]) or '-'}",
-                         f"on {machine}: starting {', '.join(P.SERVICES[words[1]]) or '-'} (card {card if card is not None else 'none: CPU'})",
+                         f"on {machine}: starting {', '.join(P.SERVICES[words[1]]) or '-'} "
+                         f"({'card ' + str(card) if card is not None else 'on its CPU'})",
                          "done: it runs there now"):
                 time.sleep(self.pace)
                 line(text)
@@ -375,11 +419,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--life-port", type=int, default=18080, help="where a demonstration life page answers")
     parser.add_argument("--token", default="demo-console-token-0123456789abcdef")
     parser.add_argument("--log", default="", help="the console's log folder (default: a temporary one)")
+    parser.add_argument("--newborn", action="store_true", help="before its first day: no brain yet, its infancy ahead")
     args = parser.parse_args(argv)
     import tempfile
 
     folder = Path(args.log or tempfile.mkdtemp(prefix="hbp-console-demo-"))
-    manager = Manager(DemoBackend(args.set), args.token, A.Log(folder), life_port=args.life_port, research_port=8090)
+    manager = Manager(DemoBackend(args.set, newborn=args.newborn), args.token, A.Log(folder), life_port=args.life_port,
+                      research_port=8090)
     server = serve(manager, port=args.port)
     print(json.dumps({"console": f"http://127.0.0.1:{args.port}/", "token": args.token, "set": args.set}), flush=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()

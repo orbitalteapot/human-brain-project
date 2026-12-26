@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from . import placement as P
+from .. import placement as P
 
 GIB = 2 ** 30
 GB = 1e9
@@ -130,8 +130,8 @@ def _estimates(on: List[str], card: Optional[Dict[str, object]], roles: Dict[str
 
     parts = []
     for role in on:
-        if role == "life":
-            mode = (roles.get("life") or {}).get("mode")
+        if role == "brain":
+            mode = (roles.get("brain") or {}).get("mode")
             if card is not None and mode == "offload":      # the brain's own card: all of it (fit's rule)
                 gb = float(card.get("memory") or 0) / GB * (1 - plans.CARD_HEADROOM)
             else:
@@ -145,11 +145,11 @@ def _estimates(on: List[str], card: Optional[Dict[str, object]], roles: Dict[str
 
 def plan_of(status: Dict[str, object]) -> Dict[str, object]:
     """The placement the console shows: the owner's plan when there is one, else what fit places
-    (``placement.from_fit`` on the machines ``./hbp status --json`` lists), marked as not saved."""
+    (``brain/placement.py`` ``from_fit`` on the machines ``./hbp status --json`` lists), marked as not saved."""
     plan = status.get("plan")
-    if isinstance(plan, dict) and not P.check(plan):
+    if isinstance(plan, dict) and plan and not P.check(plan):
         return dict(plan, saved=True)
-    auto = P.from_fit({"machines": status.get("fit_machines") or [], "placement": status.get("fit_placement") or {}})
+    auto = P.from_fit({"machines": status.get("fit_machines") or [], "placement": status.get("fit_placement") or {}}, "")
     return dict(auto, saved=False)
 
 
@@ -158,7 +158,9 @@ def machines_view(status: Dict[str, object], now: Optional[float] = None) -> Dic
     ``./hbp status --json``'s form."""
     now = time.time() if now is None else now
     plan = plan_of(status)
-    roles = plan.get("roles") or {}
+    listed = {m.get("name"): m for m in status.get("fit_machines") or []}
+    roles = {part: dict(entry, card=P.card_on(entry, listed.get(entry.get("machine")), part))
+             for part, entry in P.entries(plan).items()}
     reports = {str(r.get("name")): r for r in status.get("reports") or []}
     here = str((status.get("this") or {}).get("name") or "")
     out = []
@@ -195,21 +197,21 @@ def machines_view(status: Dict[str, object], now: Optional[float] = None) -> Dic
                     {"connected": bool(report.get("connected")), "applied": report.get("applied") or {}},
                     "cpu_roles": [r for r, w in roles.items() if w.get("machine") == name and w.get("card") is None],
                     "cpu_parts_gb": _estimates([r for r, w in roles.items() if w.get("machine") == name and (
-                        w.get("card") is None or (r == "life" and w.get("mode") == "offload"))], None, roles,
+                        w.get("card") is None or (r == "brain" and w.get("mode") == "offload"))], None, roles,
                         status)["parts_gb"],
                     "problems": [f"{s.get('service')}: {s.get('state')}{' (' + str(s.get('health')) + ')' if s.get('health') else ''}"
                                  for s in problems]})
-    blocks = [{"role": role, "words": P.ROLE_WORDS[role], "machine": w.get("machine"), "card": w.get("card"),
+    blocks = [{"role": role, "words": P.WORDS[role], "machine": w.get("machine"), "card": w.get("card"),
                "mode": w.get("mode"), "stateful": role in P.STATEFUL, "services": list(P.SERVICES.get(role, ()))}
               for role, w in roles.items()]
     fitted = status.get("fit_placement") or {}
-    unplaced = [{"role": r, "words": P.ROLE_WORDS[r],
+    unplaced = [{"role": r, "words": P.WORDS[r],
                  "why": (fitted.get("unplaced") or {}).get(r) or
                  ("on the phones: each person's model under llama-server (docs/setup.md, phones and small PCs); a card "
                   "here can take them instead" if r in (fitted.get("phones") or []) else "")}
-                for r in P.ROLES if r not in roles]
+                for r in P.PARTS if r not in roles]
     return {"machines": out, "blocks": blocks, "unplaced": unplaced, "shards": plan.get("shards") or [],
-            "plan": {k: plan.get(k) for k in ("updated", "by", "saved")}, "here": here,
+            "plan": {k: plan.get(k) for k in ("written", "by", "saved", "preset", "pace")}, "here": here,
             "trip": status.get("trip") or {}}
 
 
@@ -236,6 +238,8 @@ def data_view(status: Dict[str, object], now: Optional[float] = None) -> Dict[st
         "disk": {**disk, "days_left": None if days is None else round(days, 1),
                  "warn": days is not None and days < 30},
         "trip": {"away": away, "host": trip.get("host"), "since": trip.get("left_house") or trip.get("left"),
-                 "until": trip.get("until"), "via": trip.get("via"),
-                 "last": (trip.get("history") or [None])[-1] if not away else None},
+                 "until": trip.get("until"), "via": trip.get("via"), "infancy": bool(trip.get("infancy")),
+                 "last": (trip.get("history") or [None])[-1] if not away else None,
+                 "newborn": bool((status.get("life") or {}).get("newborn")),
+                 "growing": (status.get("life") or {}).get("growing") or ""},
     }

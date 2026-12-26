@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from . import move as MV
-from . import placement as P
+from .. import placement as P
 
 
 def _image(H, cfg: dict) -> str:
@@ -56,7 +56,7 @@ def _services(H, cfg: dict, role: str) -> List[str]:
     """The part's containers that this machine's settings run."""
     profiles = set(H.role_profiles(cfg))
     wanted = list(P.SERVICES.get(role, ()))
-    if role == "life" and "spark" not in profiles:
+    if role == "brain" and "spark" not in profiles:
         return []
     if role == "world" and "world" not in profiles:
         return []
@@ -75,7 +75,7 @@ class DockerSource(MV.Source):
         if H.away(self.home):
             return "the life is away on a training trip: ./hbp trip home first"
         now = H.house_now()
-        if role == "life" and H.in_night(self.cfg, now):
+        if role == "brain" and H.in_night(self.cfg, now):
             return (f"it is {now:%H:%M} on the house's clock, inside its night ({H.night_window(self.cfg)[2]}): a move "
                     f"waits for a quiet moment, after the night")
         return ""
@@ -158,7 +158,7 @@ class DockerLanding:
         """Set up for the part (its role in ./hbp setup), its volumes empty, the room it has."""
         cfg = self._cfg()
         role = str(data.get("role"))
-        need = {"life": "spark", "world": "world"}.get(role)
+        need = {"brain": "spark", "world": "world"}.get(role)
         if need is None or need not in self.H.roles_of(cfg):
             return {"ok": False, "why": f"this machine is not set up for the {role} (./hbp setup {need} here first, "
                                         f"without ./hbp up)"}
@@ -241,7 +241,7 @@ class DockerLanding:
     def running(self, data: Dict[str, object]) -> Dict[str, object]:
         """The life: its record's head past the row it left with; the world: its container running."""
         cfg = self._cfg()
-        if data.get("role") == "life":
+        if data.get("role") == "brain":
             done = _in_image(self.H, cfg, [f"{self._volume(cfg, MV.RECORD)}:/v:ro"],
                              ["-c", "import json; from brain.trip import record_head; print(json.dumps(record_head('/v')))"])
             head = _json_of(done)
@@ -258,7 +258,7 @@ class DockerLanding:
         left). After a failed start, the part stopped here first; its volumes here are kept."""
         cfg = self._cfg()
         if not data.get("staging_only"):
-            role = "life" if any(v in MV.VOLUMES["life"] for v in data.get("volumes") or []) else "world"
+            role = "brain" if any(v in MV.VOLUMES["brain"] for v in data.get("volumes") or []) else "world"
             services = _services(self.H, cfg, role)
             if services:
                 subprocess.run([*self.H.compose(cfg, self.home, self.H.role_profiles(cfg)), "stop", *services],
@@ -299,7 +299,7 @@ def scale_away(home: Path) -> List[str]:
 
 def moving_note(role: str, machine: str) -> Optional[str]:
     """What else a move of ``role`` to ``machine`` asks of the owner, in words (or None)."""
-    if role == "life":
+    if role == "brain":
         return (f"{machine} is the main machine from now on: the console, the door and the devices' link are there. "
                 f"Each enrolled device's join code names the old address: pair them again from {machine} "
                 f"(./hbp add NAME there), and point the world PC at it.")

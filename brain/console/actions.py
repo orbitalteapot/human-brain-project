@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
-from . import placement as P
+from .. import placement as P
 
 #: How long a proposal waits for its confirmation, in seconds.
 CONFIRM_SECONDS = 300.0
@@ -137,11 +137,15 @@ def _move(args: Dict[str, object]) -> List[str]:
 
 
 def _trip_out(args: Dict[str, object]) -> List[str]:
-    """``./hbp trip out --host USER@HOST [--hours N | --until T] [--via NAME]``: never another
-    person's biometrics (that choice stays at the terminal)."""
+    """``./hbp trip out --host USER@HOST [--hours N | --until T] [--via NAME]``, or for a newborn
+    ``--infancy --days N`` (it grows up there, at the rented card's speed): never another person's
+    biometrics (that choice stays at the terminal)."""
     if args.get("hours") and args.get("until"):
         raise Refused("hours or until, not both")
+    if args.get("days") and not args.get("infancy"):
+        raise Refused("days are an infancy's: with infancy")
     return ["trip", "out", "--host", str(args["host"]),
+            *(["--infancy", "--days", str(args.get("days") or 2)] if args.get("infancy") else []),
             *(["--hours", f"{args['hours']:g}"] if args.get("hours") else []),
             *(["--until", str(args["until"])] if args.get("until") else []),
             *(["--via", str(args["via"])] if args.get("via") else [])]
@@ -164,7 +168,7 @@ def _add(args: Dict[str, object]) -> List[str]:
 ADD_ROLES = ("encoders", "teacher", "asr", "people", "aux", "gateway", "core")
 ADD_CARDS = ("32gb", "16gb", "12gb", "8gb-pascal")
 
-ROLE = Arg("choice", "the part", required=True, choices=P.ROLES)
+ROLE = Arg("choice", "the part", required=True, choices=P.PARTS)
 MACHINE = Arg("name", "a machine's name", required=True, pattern=P.NAME)
 CARD = Arg("int", "the card's index, or none for the CPU", low=0, high=P.MAX_CARDS - 1)
 MODE = Arg("choice", "how the brain is held", choices=P.MODES)
@@ -191,8 +195,10 @@ ACTIONS: Dict[str, Action] = {a.name: a for a in (
            {"host": Arg("name", "the rented machine, USER@HOST", required=True, pattern=USER_HOST),
             "hours": Arg("float", "hours to train there", low=0.5, high=24 * 30),
             "until": Arg("name", "until this time on the house's clock", pattern=UNTIL),
-            "via": Arg("name", "the machine with the internet to go through", pattern=P.NAME)},
-           _trip_out, typed=lambda a: "send it away", long=True),
+            "via": Arg("name", "the machine with the internet to go through", pattern=P.NAME),
+            "infancy": Arg("flag", "a newborn grows up there (its accelerated infancy)"),
+            "days": Arg("int", "its accelerated days there", low=1, high=14)},
+           _trip_out, typed=lambda a: "grow up there" if a.get("infancy") else "send it away", long=True),
     Action("trip_home", "bring the life home from its trip (./hbp trip home)", {},
            lambda a: ["trip", "home"], typed=lambda a: "bring it home", long=True),
     Action("backup_now", "back everything up now (./hbp backup)", {}, lambda a: ["backup", "--now"], long=True),
