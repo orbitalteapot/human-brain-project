@@ -289,6 +289,16 @@ for private in "$OWNER_HOME/.config/hbp" "$OWNER_HOME/.brain"; do
 done
 
 # ------------------------------------------------------------------ settings
+# Where the caches of the libraries the life loads go (deploy/caches.env, the one list: torch,
+# CUDA, Triton, the XDG folders): its own ~/.cache, never a new folder in its home, which is
+# root's. Root's, every account's to read; its units read it (EnvironmentFile), written again
+# every run from the list.
+if [ "$DRY" = 1 ]; then say "+ write $ETC/caches.env (deploy/caches.env, in the life's own .cache)"; else
+    sed "s#@CACHE@#$LIFE_HOME/.cache#g" "$HERE/caches.env" > "$ETC/caches.env.new"
+    chown root:root "$ETC/caches.env.new"
+    chmod 0644 "$ETC/caches.env.new"
+    mv -f "$ETC/caches.env.new" "$ETC/caches.env"
+fi
 if [ ! -e "$ETC/life.env" ]; then
     run install -o root -g hbp-life -m 0640 "$HERE/systemd/system/life.env.example" "$ETC/life.env"
     say "wrote $ETC/life.env from the example: edit WORLD and LIFE_ARGS (sudoedit $ETC/life.env)"

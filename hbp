@@ -427,6 +427,27 @@ def _env_value(key: str, value) -> str:
     return text
 
 
+#: Where each container that loads torch or CUDA keeps its libraries' caches (deploy/caches.env):
+#: a folder of its account's own, never a new one in a home it does not own. The life's is in its
+#: home (root's; .cache is the life's: provisioning makes it); the GPU hosts' and core shards' in
+#: their home's volume; the speech recogniser's in a volume of its own (its home is not mounted).
+CACHES = DEPLOY / "caches.env"
+CACHE_ROOTS = {"life": "/srv/hbp/life/.cache", "host": "/srv/hbp/host/.cache", "asr": "/srv/hbp/asr-cache"}
+
+
+def cache_env(root: str, source: Path = CACHES) -> Dict[str, str]:
+    """deploy/caches.env with ``@CACHE@`` as ``root``: every cache variable of the libraries a
+    process loads (torch, CUDA, Triton, the XDG folders, ...), each in that one folder."""
+    out: Dict[str, str] = {}
+    for line in source.read_text(encoding="utf-8").splitlines():
+        if line.strip() and not line.startswith("#"):
+            name, _, value = line.partition("=")
+            if not value.startswith("@CACHE@"):
+                raise ValueError(f"{source}: {name} is not in the cache folder (@CACHE@): {value}")
+            out[name.strip()] = root + value[len("@CACHE@"):]
+    return out
+
+
 def env_file(values: Dict[str, object]) -> str:
     """``values`` as a file compose reads (``KEY=value`` lines, quoted where compose needs it:
     ``_env_value``), headed by a line saying where it comes from."""
@@ -870,6 +891,13 @@ def render(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> List[Path]
     os.chmod(home, 0o700)
     written = [write_private(home / "compose.env", env_file(compose_env(cfg, home, docker_nets)))]
     roles = roles_of(cfg)
+    # Each torch or CUDA container's caches, in a folder of its own (CACHE_ROOTS), where it runs:
+    # the life's on the Spark, the GPU hosts' and the speech recogniser's on a GPU PC (a core
+    # shard's too). None holds a secret: the containers read them.
+    for name, here in (("life", "spark" in roles), ("host", "gpu" in roles or core_shard_here(cfg)),
+                       ("asr", "gpu" in roles)):
+        if here:
+            written.append(write_private(home / f"caches-{name}.env", env_file(cache_env(CACHE_ROOTS[name])), 0o644))
     if "spark" in roles:
         # Readable by the containers that mount them (they hold no secret): the life reads
         # life.env (its settings), the door door.conf.
@@ -6755,7 +6783,7 @@ def cmd_check(args) -> int:
         if live:
             # Its devices are the life's (its ~/.brain: the registry, and the status its own
             # coordinator writes), which no other container sees: their checks run there.
-            print("\nIts devices, as the life sees them (system_check.py in the life's container):")
+            print("\nIts devices and its caches, as the life sees them (system_check.py in the life's container):")
             devices = exec_in(cfg, home, docker, "life", life_device_check(cfg))
             print((devices.stdout or "").rstrip() or (devices.stderr or "").strip()[-2000:])
             code |= devices.returncode
@@ -6769,8 +6797,9 @@ def cmd_check(args) -> int:
     return code
 
 
-#: The checks of the life's devices: its teacher's host, its feature hosts, its aux brains.
-DEVICE_CHECKS = "teacher host,feature hosts,aux brains"
+#: The checks of the life's devices: its teacher's host, its feature hosts, its aux brains; and
+#: whether it can make the caches of the libraries it loads, as the life in its own container.
+DEVICE_CHECKS = "teacher host,feature hosts,aux brains,caches"
 
 
 def life_device_check(cfg: dict) -> List[str]:

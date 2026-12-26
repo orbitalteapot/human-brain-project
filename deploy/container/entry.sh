@@ -10,6 +10,8 @@ role="${1:-help}"
 [ $# -gt 0 ] && shift
 
 say() { printf '%s\n' "$*" >&2; }
+# The folders of the caches its environment names (deploy/caches.env): torch, CUDA, Triton, ...
+. "$CODE/deploy/container/caches.sh"
 
 case "$role" in
 life)
@@ -29,6 +31,7 @@ life)
             exit 1
         fi
     done
+    caches
     cd "$repo"
     if [ "${1:-}" = "--" ]; then shift; fi
     if [ $# -gt 0 ]; then exec "$@"; fi
@@ -155,12 +158,14 @@ provision)
     exec python "$CODE/deploy/container/provision.py" "$@"
     ;;
 features)
+    caches
     # Its copy of the video corpus, if ./hbp setup gpu --media DIR gave one (read-only).
     if [ -n "$(ls -A /srv/hbp/media 2>/dev/null | grep -v '^.keep$')" ]; then set -- --media /srv/hbp/media "$@"; fi
     exec python -m brain.regionparallel host --join "${HBP_FEATURES_JOIN:?the feature host's join code (./hbp setup gpu)}" \
         --device "${HBP_DEVICE:-cuda}" "$@"
     ;;
 core-shard)
+    caches
     # A core shard (deploy/compose.core-shard.yaml): it waits at the Spark's core door on the
     # core link, serves its nights there and waits again (brain/regionparallel/lifecore.py);
     # its status for ./hbp check, and its stage on the way into the Spark's checkpoint, pass
@@ -172,11 +177,13 @@ core-shard)
         --forever --status /srv/hbp/host/core/status.json --spool /srv/hbp/host/core/spool "$@"
     ;;
 teacher)
+    caches
     # shellcheck disable=SC2086
     exec python -m brain.distributed worker --join "${HBP_TEACHER_JOIN:?the teacher host's join code (./hbp setup gpu)}" \
         ${HBP_TEACHER_ARGS:---gpu --models Qwen/Qwen3.5-9B --cpu 0.5} "$@"
     ;;
 asr)
+    caches
     # shellcheck disable=SC2086 # HBP_ASR_ARGS is words
     exec python -m world.asr_host --host 0.0.0.0 --port 8300 --device "${HBP_DEVICE:-cuda}" ${HBP_ASR_ARGS:-} "$@"
     ;;

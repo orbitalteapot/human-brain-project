@@ -21,6 +21,8 @@ What it checks (each only where the role needs it):
 * **the people's minds** — every person's model endpoint (their ``mind`` in
   ``world/household.json``) answers, and is on the home network (isolated: anything
   outside private address ranges is red; ``world/home_network.py``);
+* **caches** — the life can keep the caches of the libraries it loads (torch, CUDA, Triton, the
+  XDG folders: ``deploy/caches.env``) in a folder of its own, its home being root's;
 * **containment** — the self-change sandbox holds (probed);
 * **the night** — a cron entry or systemd timer/service runs the life (or ``night.py``);
 * **disk** and the **memory budget** of the configured brain against this machine;
@@ -747,6 +749,77 @@ def life_code_writable(repo: Path, uid: int, gids: Iterable[int]) -> str:
             if not stat.S_ISLNK(info.st_mode) and writable(info):
                 return str(here / name)
     return ""
+
+
+#: The one list of the caches the libraries the life loads write (deploy/caches.env), the copy its
+#: units read in the accounts' way (deploy/accounts.sh), and its own cache folder there.
+CACHES = ROOT / "deploy" / "caches.env"
+UNIT_CACHES = Path("/etc/hbp/caches.env")
+LIFE_CACHE = Path("/srv/hbp/life/.cache")
+
+
+def cache_names(source: Path = CACHES) -> List[str]:
+    """The cache variables deploy/caches.env names, in its order."""
+    return [line.split("=", 1)[0].strip() for line in source.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.startswith("#")]
+
+
+def check_caches(checklist: Checklist, environ: Optional[Dict[str, str]] = None, unit_env: Path = UNIT_CACHES,
+                 unit_dir: Path = SYSTEM_UNITS, life_cache: Path = LIFE_CACHE,
+                 lookup: Callable[[str], object] = None) -> None:
+    """Whether the life can keep the caches of the libraries it loads (torch, CUDA, Triton, the XDG
+    folders: deploy/caches.env), its home being root's: run as the life (in its container: ./hbp
+    check runs it there), every variable is set and its folder can be made and written; in the
+    accounts' way, its units' copy (/etc/hbp/caches.env) names every one in its own .cache, which
+    is its own. Skipped elsewhere: as anyone else in the containers, and single-user (the caches
+    are in your own home)."""
+    names = cache_names()
+    environ = os.environ if environ is None else environ
+    installed = (Path(unit_dir) / "hbp-life.service").exists() and not in_containers()
+    if in_containers() and os.getuid() != 10001:
+        checklist.add("caches", SKIP, "in containers the life's caches are checked as the life, in its container "
+                      "(./hbp check)")
+        return
+    if installed:
+        try:
+            given = dict(line.split("=", 1) for line in Path(unit_env).read_text().splitlines()
+                         if line.strip() and not line.startswith("#"))
+        except (OSError, ValueError) as error:
+            checklist.add("caches", FAIL, f"{unit_env} cannot be read ({error})",
+                          "sudo deploy/accounts.sh --owner $USER (it writes it from deploy/caches.env)")
+            return
+        outside = [n for n in names if not str(given.get(n, "")).startswith(str(life_cache))]
+        life = (lookup or account)(LIFE_ACCOUNT)
+        owned = life is not None and Path(life_cache).is_dir() and Path(life_cache).stat().st_uid == life[0]
+        if outside or not owned:
+            checklist.add("caches", FAIL, (f"{unit_env} does not put {', '.join(outside[:4])} in {life_cache}"
+                                           if outside else f"{life_cache} is not {LIFE_ACCOUNT}'s"),
+                          "sudo deploy/accounts.sh --owner $USER")
+        else:
+            checklist.add("caches", OK, f"its units keep every library's cache in {life_cache}, its own")
+        return
+    if not any(n in environ for n in names):
+        checklist.add("caches", SKIP, "single-user: the libraries' caches are in your own home")
+        return
+    problems = []
+    for name in names:
+        folder = environ.get(name)
+        if not folder:
+            problems.append(f"{name} is not set")
+            continue
+        try:
+            Path(folder).mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            problems.append(f"{name}: {folder} cannot be made ({error.strerror})")
+            continue
+        if not os.access(folder, os.W_OK):
+            problems.append(f"{name}: {folder} is not writable")
+    if problems:
+        checklist.add("caches", FAIL, "; ".join(problems[:4]) + (f" (and {len(problems) - 4} more)" if len(problems) > 4
+                                                                   else ""),
+                      "./hbp up (it writes the caches' env file from deploy/caches.env and provisions the life's .cache)")
+    else:
+        checklist.add("caches", OK, f"every library's cache in a folder it can write ({environ.get('XDG_CACHE_HOME')})")
 
 
 def check_accounts(checklist: Checklist, record_root: Path = RECORD_ROOT,
@@ -1507,6 +1580,7 @@ def run_checks(args, cfg=None) -> Checklist:
             checklist, cfg, args.feature_wait, args.encode_on_coordinator))
         _guard(checklist, "teacher host", lambda: check_teacher(checklist, cfg))
         _guard(checklist, "aux brains", lambda: check_aux(checklist))
+        _guard(checklist, "caches", lambda: check_caches(checklist))
         _guard(checklist, "containment", lambda: check_containment(checklist))
         _guard(checklist, "night schedule", lambda: check_schedule(checklist))
         _guard(checklist, "disk", lambda: check_disk(checklist, args.checkpoint.parent))

@@ -235,7 +235,7 @@ Every account, and what it may write of the life's:
 
 | Account | Runs | Of the life's code |
 |---|---|---|
-| `hbp-life` (10001) | the life (`life`), its battery | reads its clone; writes only its own folders in it (`checkpoints/`, `workspace/`, `corpora/`, `research/`, `experiments/`) and `.config`, `.brain`, `.cache` in its home, which is root's (0751) |
+| `hbp-life` (10001) | the life (`life`), its battery | reads its clone; writes only its own folders in it (`checkpoints/`, `workspace/`, `corpora/`, `research/`, `experiments/`) and `.config`, `.brain`, `.cache` in its home, which is root's (0751). Every library's cache (torch, CUDA, Triton, the XDG folders) goes in that `.cache`: `deploy/caches.env`, given to its container as an env file (the GPU hosts keep theirs in their home's volume, the speech recogniser in a volume of its own) |
 | `hbp-selfchange` (10008) | the self-change gate's own process (`selfchange`) | owns the clone (umask 022): the one account that writes it, by a change that passed the gate, an undo, or your merge (`./hbp update`) |
 | `hbp-gate` (10005) | the gate container (`gate`) | a copy of a candidate, staged by the gate's process, in its own sandbox |
 
