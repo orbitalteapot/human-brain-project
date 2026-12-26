@@ -191,6 +191,8 @@ def machines_view(status: Dict[str, object], now: Optional[float] = None) -> Dic
                     else age_words(now - float(reported)) if reported else "never",
                     "ram_gb": round(float(machine.get("memory") or 0) / GIB, 1), "cpu": cpu,
                     "load": load or {}, "cards": cards, "enrolled_roles": machine.get("roles") or [],
+                    "agent": None if machine.get("source") == "here" else
+                    {"connected": bool(report.get("connected")), "applied": report.get("applied") or {}},
                     "cpu_roles": [r for r, w in roles.items() if w.get("machine") == name and w.get("card") is None],
                     "cpu_parts_gb": _estimates([r for r, w in roles.items() if w.get("machine") == name
                                                 and w.get("card") is None], None, roles, status)["parts_gb"],

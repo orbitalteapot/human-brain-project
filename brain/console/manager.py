@@ -293,6 +293,21 @@ class Backend:
                 return "" if said.get("ok") else str(said.get("error") or "not written")
         return (err or out).strip()[-300:] or f"not written ({code})"
 
+    def record_row(self, step: str, data: Dict[str, object]) -> str:
+        """Any of the console's steps into the record as the owner's (a machine's applied assignment, a
+        move's step); "" when written, else why not."""
+        code, out, err = self.output(["owner", "python", "-m", "brain.console.record", step, "--data",
+                                      json.dumps(data, sort_keys=True, default=str), "--who", "owner (console)"],
+                                     timeout=120)
+        for text in reversed(out.splitlines()):
+            if text.startswith("{"):
+                try:
+                    said = json.loads(text)
+                except ValueError:
+                    break
+                return "" if said.get("ok") else str(said.get("error") or "not written")
+        return (err or out).strip()[-300:] or f"not written ({code})"
+
     def away(self) -> bool:
         """Whether the life is away on a trip (its record goes with it: nothing is written here then)."""
         try:
@@ -411,12 +426,16 @@ class Manager:
         if isinstance(name, str) and name in self.unable():
             raise A.Refused(self.unable()[name])
         extra = {}
-        if name == "place":
+        if name in ("place", "move"):
             given = body.get("args") or {}
             extra = self.preview({k: given.get(k) for k in ("role", "machine", "card", "mode")} if isinstance(given, dict)
                                  else {})
             if not extra.get("allowed"):
                 raise A.Refused(extra.get("why") or "that move is not possible")
+            crossing = extra.get("stateful") and (extra.get("from") or {}).get("machine") not in (None, given.get("machine"))
+            if crossing != (name == "move"):
+                raise A.Refused("the life and the world go to another machine with their data (move); every other "
+                                "change of place is a place")
         proposal = self.proposals.add(name, body.get("args") or {}, extra)
         self.log.write("proposed", id=proposal.id, action=proposal.action, args=proposal.args,
                        command="./hbp " + " ".join(proposal.words))
@@ -501,6 +520,169 @@ class Manager:
             if path != "/api/preview":
                 self.log.write("refused", path=path, action=body.get("action"), why=str(refusal))
             raise
+
+
+# ------------------------------------------------------------------ moves: the control socket, the agents
+def hbp_module():
+    """The owner's ./hbp, loaded as a module (standard library only), for a move's steps here."""
+    import importlib.machinery
+    import importlib.util
+
+    if "hbp_for_console" in sys.modules:
+        return sys.modules["hbp_for_console"]
+    loader = importlib.machinery.SourceFileLoader("hbp_for_console", str(REPO / "hbp"))
+    spec = importlib.util.spec_from_loader("hbp_for_console", loader)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["hbp_for_console"] = module
+    loader.exec_module(module)
+    return module
+
+
+class AgentDestination:
+    """A move's destination through its agent's link (``agent.Door.ask``)."""
+
+    def __init__(self, door, name: str):
+        self.door, self.name = door, name
+
+    def ask(self, step: str, data: Dict[str, object], body: bytes = b"") -> Dict[str, object]:
+        """One step, asked of the destination's agent."""
+        return self.door.ask(self.name, step, data, body)
+
+
+class Moves:
+    """The manager's moves of a part with its data (``move.py``), asked by ``./hbp move`` over the
+    control socket (``CONTROL``: the owner's account alone, by the socket's own credentials), one at a
+    time; each step said back as it happens."""
+
+    def __init__(self, home: Path, backend: Backend, door, log: A.Log):
+        self.home, self.backend, self.door, self.log = Path(home), backend, door, log
+        self._lock = threading.Lock()
+
+    def run(self, role: str, machine: str, card: Optional[int], mode: str, say: Callable[[str], None]) -> str:
+        """Move ``role`` to ``machine`` (``card``, ``mode``); its outcome, ``done`` or ``failed``."""
+        from . import move as MV
+        from . import volumes
+
+        if role not in P.STATEFUL:
+            raise A.Refused(f"{role} holds nothing of a life: ./hbp place moves it")
+        if self.door is None:
+            raise A.Refused("the agents' link is not running here (it needs Python 3.13 or newer for TLS with a "
+                            "pre-shared key: ./hbp console install says which Python it found)")
+        if not self._lock.acquire(blocking=False):
+            raise A.Refused("another move is running: one at a time")
+        try:
+            status = self.backend.status()
+            target = next((m for m in status.get("fit_machines") or [] if m.get("name") == machine), None)
+            if target is None:
+                raise A.Refused(f"no machine called {machine}")
+            plan = views.plan_of(status)
+            P.assign({k: v for k, v in plan.items() if k != "saved"}, role, target, card, mode)   # the cards allow it
+            H = hbp_module()
+            cfg = H.load(self.home)
+            source = volumes.DockerSource(H, cfg, self.home, self.backend.record_row)
+            move = MV.Move(MV.new_id(role, machine), role, machine, card, mode)
+            self.log.write("move", id=move.id, role=role, to=machine, card=card)
+            MV.run(move, source, AgentDestination(self.door, machine), self.home / "move" / move.id, say=say)
+            self.log.write("moved", id=move.id, state=move.state, last=move.steps[-1]["words"] if move.steps else "")
+            if move.state == "done":
+                saved = {k: v for k, v in plan.items() if k != "saved"}
+                P.save(self.home, P.assign(saved, role, target, card, mode), by=f"./hbp move {role}")
+                volumes.mark_moved(self.home, role, machine, move.id)
+                note = volumes.moving_note(role, machine)
+                if note:
+                    say(f"[move] {note}")
+                self.backend.forget()
+            self.backend.record_row("moved", {"step": move.state, "role": role, "to": machine, "id": move.id})
+            return move.state
+        finally:
+            self._lock.release()
+
+    def serve(self, path: Path) -> threading.Thread:
+        """The control socket at ``path`` (0600, its folder 0700): one JSON request a connection,
+        ``{"op": "move", "role", "machine", "card", "mode"}``, answered line by line; only the owner's
+        account (``SO_PEERCRED``)."""
+        import socket
+        import struct
+
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(path.parent, 0o700)
+        if path.exists() or path.is_symlink():
+            path.unlink()
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        listener.bind(str(path))
+        os.chmod(path, 0o600)
+        listener.listen(4)
+
+        def one(conn) -> None:
+            with conn:
+                creds = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+                _, uid, _ = struct.unpack("3i", creds)
+                stream = conn.makefile("rw", encoding="utf-8")
+
+                def say(text: str) -> None:
+                    stream.write(json.dumps({"line": text}) + "\n")
+                    stream.flush()
+                if uid != os.getuid():
+                    stream.write(json.dumps({"error": "only the owner's account asks this"}) + "\n")
+                    return
+                try:
+                    request = json.loads(stream.readline(65536) or "{}")
+                    card = request.get("card")
+                    if request.get("op") != "move" or (card is not None and not isinstance(card, int)) or \
+                            not P.NAME.match(str(request.get("machine") or "")) or \
+                            str(request.get("mode") or "") not in ("", *P.MODES):
+                        raise A.Refused("a move: its role, machine, card and mode")
+                    state = self.run(str(request.get("role")), str(request["machine"]), card,
+                                     str(request.get("mode") or ""), say)
+                    stream.write(json.dumps({"done": state}) + "\n")
+                except (A.Refused, P.PlanError, ValueError) as refused:
+                    stream.write(json.dumps({"error": str(refused)}) + "\n")
+                stream.flush()
+
+        def loop() -> None:
+            while True:
+                try:
+                    conn, _ = listener.accept()
+                except OSError:
+                    return
+                threading.Thread(target=one, args=(conn,), daemon=True).start()
+
+        thread = threading.Thread(target=loop, daemon=True)
+        thread.start()
+        return thread
+
+
+CONTROL = "console/control.sock"
+
+
+def ask_move(home: Path, role: str, machine: str, card: Optional[int], mode: str,
+             say: Callable[[str], None] = print) -> int:
+    """``./hbp move``'s side of the control socket: the request, each line said as it comes; 0 when it
+    moved, 1 when it failed (and runs where it was), 2 when it was refused."""
+    import socket
+
+    path = Path(home) / CONTROL
+    client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        client.connect(str(path))
+    except OSError:
+        say("The console's manager runs moves, and it is not running here (./hbp console install; or ./hbp up).")
+        return 2
+    with client:
+        stream = client.makefile("rw", encoding="utf-8")
+        stream.write(json.dumps({"op": "move", "role": role, "machine": machine, "card": card, "mode": mode}) + "\n")
+        stream.flush()
+        for text in stream:
+            said = json.loads(text)
+            if "line" in said:
+                say(said["line"])
+            elif "error" in said:
+                say(f"Not moved: {said['error']}")
+                return 2
+            elif "done" in said:
+                return 0 if said["done"] == "done" else 1
+    return 1
 
 
 # ------------------------------------------------------------------ HTTP
@@ -662,7 +844,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     home = Path(args.home).expanduser()
     if not shutil.which("docker"):
         print("[console] Docker is not here: the console shows what ./hbp can say without it", file=sys.stderr)
-    manager = Manager(Backend(home), ensure_token(home), A.Log(home / "console"), args.life_port, args.research_port)
+    backend = Backend(home)
+    log = A.Log(home / "console")
+    manager = Manager(backend, ensure_token(home), log, args.life_port, args.research_port)
+    door = None
+    from .agent import DOOR, Door, psk_python
+
+    if psk_python() == sys.executable:
+        door = Door(home, record=backend.record_row, log=lambda text: print(text, flush=True))
+        door.serve()
+        print(f"[console] the machines' agents: their link on 127.0.0.1:{DOOR}", flush=True)
+    else:
+        print("[console] the machines' agents' link needs TLS with a pre-shared key (Python 3.13 or newer): not running",
+              flush=True)
+    Moves(home, backend, door, log).serve(home / CONTROL)
     server = serve(manager, port=args.port)
     print(f"[console] answering the door on 127.0.0.1:{args.port} (the page: http://<this machine>:{PORT}/)",
           flush=True)

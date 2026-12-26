@@ -344,6 +344,12 @@ function machineCard(m, blocks) {
   facts.push(m.here ? "this machine, now" : m.counted ? `last report ${m.reported_words}` : `last report: ${m.reported_words}`);
   node.append(h("div", { class: "facts", text: facts.join(" · ") }));
   if (!m.counted) node.append(h("div", { class: "facts", text: m.why }));
+  if (m.agent && m.counted) {
+    const applied = m.agent.applied || {};
+    node.append(h("div", { class: "facts" }, m.agent.connected ? status("good", "its agent is connected") : status("warn", "its agent is not connected"),
+                  applied.ok === false ? h("span", { text: ` · it refused its last part: ${(applied.problems || []).join("; ")}` }) : null,
+                  !m.agent.connected ? h("span", { text: ` · on ${m.name}: ./hbp up starts it (paired by ./hbp agent pair ${m.name})` }) : null));
+  }
   const load = m.load || {};
   if (load.cpu !== undefined && load.cpu !== null) {
     const queued = load.cpu > 1;
@@ -584,7 +590,9 @@ async function openMove(block, machine, card, mode = "") {
     });
     return;
   }
-  act("place", { role: block.role, machine, card, ...(p.to.mode ? { mode: p.to.mode } : {}) }, (proposal) => moveIntro(proposal.preview || p));
+  const crossing = p.stateful && p.from && p.from.machine && p.from.machine !== machine;
+  act(crossing ? "move" : "place", { role: block.role, machine, card, ...(p.to.mode ? { mode: p.to.mode } : {}) },
+      (proposal) => moveIntro(proposal.preview || p));
 }
 function addMachine() {
   const roles = ["encoders", "teacher", "asr", "people", "aux", "gateway", "core"];

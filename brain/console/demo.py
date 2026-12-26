@@ -143,7 +143,8 @@ def owner_set(now: float) -> Dict[str, object]:
               "services": [{"service": s, "state": "running", "health": "healthy"} for s in
                            ("life", "writer", "selfchange", "page", "door", "world", "people")],
               "fit_machines": machines, "fit_placement": placement,
-              "reports": [{"name": "laptop", "connected": True, "t": now - 140, "load": load_l}],
+              "reports": [{"name": "laptop", "connected": True, "t": now - 140, "load": load_l,
+                           "applied": {"ok": True, "seq": "2026-12-26T14:58:00"}}],
               "plan": plan, "trip": {"history": [], "where": "home"}, "brain_gb": 52.4,
               "backup": {"to": "owner@nas.lan:/volume1/hbp", "nights": nights,
                          "last_good": {"t": now - 5.6 * 3600, "night": "2026-12-25", "bytes": 412e9, "sent": 21.4e9,
@@ -205,11 +206,11 @@ def spark_set(now: float) -> Dict[str, object]:
     load_s = {"t": now, "cpu": 0.41, "cores": 20, "ram_gib": 119.7, "ram_free_gib": 17.9,
               "cards": [{"index": 0, "name": "NVIDIA GB10", "used_gib": None, "total_gib": None, "busy": 58.0,
                          "temperature": 64.0}]}
-    reports = [{"name": "gpupc", "connected": True, "t": now - 50,
+    reports = [{"name": "gpupc", "connected": True, "t": now - 50, "applied": {"ok": True},
                 "load": {"cpu": 0.18, "cores": 16, "ram_gib": 62.6, "ram_free_gib": 40.3,
                          "cards": [{"index": 0, "name": "GeForce RTX 5090", "used_gib": 26.1, "total_gib": 31.8,
                                     "busy": 44.0, "temperature": 66.0}]}},
-               {"name": "worldpc", "connected": True, "t": now - 75,
+               {"name": "worldpc", "connected": True, "t": now - 75, "applied": {"ok": True},
                 "load": {"cpu": 0.35, "cores": 8, "ram_gib": 31.2, "ram_free_gib": 19.8,
                          "cards": [{"index": 0, "name": "GeForce RTX 5080", "used_gib": 10.4, "total_gib": 15.9,
                                     "busy": 62.0, "temperature": 69.0}]}}]

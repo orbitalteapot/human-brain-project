@@ -14,8 +14,8 @@ default, ./hbp setup gpu gateway --card 32gb --join CODE), anchors (the anchors'
 another machine), all (one GPU machine for spark, world, gpu and gateway).
 
 The rest: down, status, logs, check, offline, enrol, body, participants, visitors, visit, pair, add,
-grow, fit, place, console, resume, as-life, owner, record, update, backup, restore, trip, build, config,
-compose. `./hbp
+grow, fit, place, move, console, agent, resume, as-life, owner, record, update, backup, restore, trip,
+build, config, compose. `./hbp
 COMMAND --help`. `./hbp trip out --host USER@HOST` sends the whole life to a rented machine for a
 training stretch, through the gateway PC (the Spark never goes out itself), and `./hbp trip home`
 brings it back (docs/trips.md). `./hbp offline` says how to cut this machine off the internet once `./hbp
@@ -655,7 +655,9 @@ def door_conf(cfg: dict, docker_nets: Iterable[str] = ()) -> str:
     }}
   }}"""
 
-    streams = [f"""
+    streams = [console_module("commands").door_stream(cfg.get('bind') or '0.0.0.0', rules)
+               if cfg.get("console", True) else ""]
+    streams += [f"""
   # The device links (TLS-PSK, enrolled devices): the coordinator and the life's feature port.
   server {{ listen {cfg.get('bind') or '0.0.0.0'}:47475;
 {rules}
@@ -2320,6 +2322,7 @@ def cmd_up(args) -> int:
     provision(cfg, home, docker)
     ensure_owner(cfg, home, docker)          # the owner registered, with a join token of their own
     docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--remove-orphans",
+                *console_module("volumes").scale_away(home),     # parts moved to another machine: not here
                 *(["--wait"] if args.wait else [])])
     say_after_up(cfg, home)
     say_visit(cfg, home)
@@ -3380,9 +3383,12 @@ def cmd_add(args) -> int:
         print(f"Enrolled {args.name}. {password}")
         say_core_shard(cfg, args.name, code, shard_address, roles)
         return 0
+    agent = console_module("agent").pair(home, args.name, address)       # the console's agent there
     print(f"Enrolled {args.name}. On it, as its owner, in its copy of this repository, run:\n\n"
-          f"  ./hbp add --join {code}" + (f" --roles {','.join(roles)}" if roles else "") + "\n\n"
-          "It reads what it has (GPU, memory, cores), suggests what it can run, and asks you. " + password)
+          f"  ./hbp add --join {code}" + (f" --roles {','.join(roles)}" if roles else "") + "\n"
+          f"  ./hbp agent join {agent}\n\n"
+          "It reads what it has (GPU, memory, cores), suggests what it can run, and asks you; its agent lets the "
+          "console move parts onto it. " + password)
     return 0
 
 
@@ -6489,6 +6495,16 @@ def cmd_console(args) -> int:
     return console_module("commands").console(sys.modules[__name__], args)
 
 
+def cmd_agent(args) -> int:
+    """./hbp agent pair NAME | join CODE | serve | status (brain/console/commands.py, agent)."""
+    return console_module("commands").agent(sys.modules[__name__], args)
+
+
+def cmd_move(args) -> int:
+    """./hbp move ROLE MACHINE[:CARD]: the life or the world, with what it keeps (brain/console/move.py)."""
+    return console_module("commands").move(sys.modules[__name__], args)
+
+
 def parser() -> argparse.ArgumentParser:
     """./hbp's command line: every command, its options and their help."""
     top = argparse.ArgumentParser(prog="./hbp", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -6642,6 +6658,18 @@ def parser() -> argparse.ArgumentParser:
                                                "token, where it is (url)"))
     cs.add_argument("action", choices=["serve", "install", "token", "url"], nargs="?", default="url")
     cs.set_defaults(func=cmd_console)
+    ag = common(sub.add_parser("agent", help="a machine's agent for the console: pair NAME (the main machine), join "
+                                             "CODE (that machine), serve, status"))
+    ag.add_argument("action", choices=["pair", "join", "serve", "status"])
+    ag.add_argument("value", nargs="?", default="", help="pair: the machine's name; join: its code")
+    ag.set_defaults(func=cmd_agent, docker=False)
+    mv = common(sub.add_parser("move", help="the life or the world to another machine, with everything it keeps "
+                                            "(checked there before it starts; on any failure it runs here again)"))
+    mv.add_argument("role", choices=["life", "world"])
+    mv.add_argument("target", help="MACHINE or MACHINE:CARD")
+    mv.add_argument("--mode", choices=["resident", "offload", "cpu"], default="", help="life: how the brain is held there")
+    mv.add_argument("--yes", action="store_true", help="move without asking")
+    mv.set_defaults(func=cmd_move, docker=False)
     lg = common(sub.add_parser("logs", help="their logs (capped in size)"))
     lg.add_argument("services", nargs="*")
     lg.add_argument("-f", "--follow", action="store_true")

@@ -35,6 +35,7 @@ from . import placement as P
 from . import views
 
 UNIT = "hbp-console.service"
+AGENT_UNIT = "hbp-agent.service"
 
 
 # ------------------------------------------------------------------ ./hbp status --json
@@ -309,17 +310,22 @@ def _agent_words(home: Path, name: str) -> str:
 
 
 # ------------------------------------------------------------------ ./hbp console
-def unit_text(H, cfg: dict, home: Path, docker) -> str:
-    """The systemd user unit that keeps the manager running as the owner (``UNIT``)."""
+def unit_text(H, cfg: dict, home: Path, docker, agent: bool = False) -> str:
+    """The systemd user unit that keeps the manager (``UNIT``), or on another machine its agent
+    (``AGENT_UNIT``), running as the owner, with a Python that does TLS with a pre-shared key."""
+    from .agent import psk_python
+
     not_home = ",".join(H.not_home(cfg, H.docker_subnets(docker)))
     names = (cfg.get("spark") or {}).get("home_names") or ""
+    python = psk_python() or sys.executable
+    what = "its machine agent" if agent else "its manager"
     return f"""[Unit]
-Description=The owner's console: its manager (Human Brain Project, brain/console)
+Description=The owner's console: {what} (Human Brain Project, brain/console)
 After=default.target
 
 [Service]
 Type=simple
-ExecStart={sys.executable} {H.REPO / 'hbp'} console serve
+ExecStart={python} {H.REPO / 'hbp'} {'agent' if agent else 'console'} serve
 Environment=HBP_HOME={home}
 Environment=HBP_NOT_HOME={not_home}
 Environment=HBP_HOME_NAMES={names}
@@ -341,29 +347,35 @@ def _systemctl(*words: str) -> subprocess.CompletedProcess:
         return subprocess.CompletedProcess(["systemctl"], 1, "", str(error))
 
 
-def install(H, cfg: dict, home: Path, docker, quiet: bool = False) -> bool:
-    """The manager's unit written (``~/.config/systemd/user``), enabled and (re)started; the token made.
-    Says how to run it by hand where there is no user manager, and how to keep it running after you
-    log out (``loginctl enable-linger``). Returns whether it runs under systemd."""
-    M.ensure_token(home)
+def install(H, cfg: dict, home: Path, docker, quiet: bool = False, agent: bool = False) -> bool:
+    """The manager's unit (or the agent's, ``agent``) written (``~/.config/systemd/user``), enabled and
+    (re)started; the console token made. Says how to run it by hand where there is no user manager,
+    and how to keep it running after you log out (``loginctl enable-linger``). Whether it runs."""
+    from .agent import psk_python
+
+    name = AGENT_UNIT if agent else UNIT
+    if not agent:
+        M.ensure_token(home)
+    if not psk_python():
+        print("NOTE: no Python 3.13 or newer here: the machines' agents' link (TLS with a pre-shared key) "
+              "will not run; moves to and from other machines wait for one (python3.13).")
     folder = Path.home() / ".config" / "systemd" / "user"
     folder.mkdir(parents=True, exist_ok=True)
-    unit = folder / UNIT
-    text = unit_text(H, cfg, home, docker)
+    unit = folder / name
+    text = unit_text(H, cfg, home, docker, agent=agent)
     changed = not unit.exists() or unit.read_text() != text
     unit.write_text(text)
     if docker.dry:
         print(f"(dry run) would start {UNIT}")
         return False
     if shutil.which("systemctl") is None or _systemctl("daemon-reload").returncode != 0:
-        print(f"The console's manager: no systemd user manager here. Run it yourself: ./hbp console serve "
+        print(f"No systemd user manager here. Run it yourself: ./hbp {'agent' if agent else 'console'} serve "
               f"(the unit is written: {unit}).")
         return False
-    _systemctl("enable", UNIT)
-    done = _systemctl("restart" if changed else "start", UNIT)
+    _systemctl("enable", name)
+    done = _systemctl("restart" if changed else "start", name)
     if done.returncode != 0:
-        print(f"The console's manager did not start: {(done.stderr or done.stdout).strip()} "
-              f"(journalctl --user -u {UNIT})")
+        print(f"{name} did not start: {(done.stderr or done.stdout).strip()} (journalctl --user -u {name})")
         return False
     linger = subprocess.run(["loginctl", "show-user", os.environ.get("USER", ""), "-p", "Linger"],
                             capture_output=True, text=True).stdout.strip() if shutil.which("loginctl") else ""
@@ -371,19 +383,22 @@ def install(H, cfg: dict, home: Path, docker, quiet: bool = False) -> bool:
         print(f"NOTE: the console's manager runs while you are logged in. To keep it running after you log out: "
               f"loginctl enable-linger {os.environ.get('USER', '$USER')}")
     if not quiet:
-        print(f"The console's manager runs ({UNIT}, as you).")
+        print(f"{name} runs, as you.")
     return True
 
 
 def console_up(H, cfg: dict, home: Path, docker) -> None:
     """``./hbp up`` on the main machine: the console's manager started (``install``) and where the page is."""
-    if "spark" not in H.roles_of(cfg) or not (cfg.get("console", True)):
+    agent = "spark" not in H.roles_of(cfg) and (Path(home) / "agent" / "agent.json").exists()
+    if not cfg.get("console", True) or ("spark" not in H.roles_of(cfg) and not agent):
         return
     if docker.dry:
-        print(f"(dry run) the console's manager would start ({UNIT}, as you)")
+        print(f"(dry run) {'its machine agent' if agent else 'the console' + chr(39) + 's manager'} would start "
+              f"({AGENT_UNIT if agent else UNIT}, as you)")
         return
-    install(H, cfg, home, docker, quiet=True)
-    print(f"The console: {url(H, cfg)} (your console token: {M.token_path(home)})")
+    install(H, cfg, home, docker, quiet=True, agent=agent)
+    if not agent:
+        print(f"The console: {url(H, cfg)} (your console token: {M.token_path(home)})")
 
 
 def url(H, cfg: dict) -> str:
@@ -413,7 +428,97 @@ def console(H, args) -> int:
     return 0
 
 
+# ------------------------------------------------------------------ ./hbp agent, ./hbp move
+def agent(H, args) -> int:
+    """``./hbp agent pair NAME`` (the main machine: its code, once), ``join CODE`` (the machine: kept,
+    and its unit started), ``serve`` (the agent itself), ``status`` (what it last did)."""
+    from . import agent as AG
+
+    home = H.hbp_home()
+    if args.action == "pair":
+        if not args.value:
+            raise SystemExit("./hbp agent pair NAME: the machine's name")
+        cfg, home, docker = H.prepared(args)
+        address, _ = H.home_address(cfg, docker)
+        code = AG.pair(home, args.value, address or url(H, cfg).split("//")[1].split(":")[0])
+        print(f"On {args.value}, in its copy of this repository, as you:\n\n  ./hbp agent join {code}\n\n"
+              f"The code is a key for {args.value}'s agent alone: shown once; ./hbp agent pair {args.value} again makes "
+              f"a new one (the old stops working).")
+        return 0
+    if args.action == "join":
+        try:
+            settings = AG.join(home, args.value)
+        except ValueError as error:
+            raise SystemExit(str(error)) from None
+        print(f"This machine is {settings['name']} to the main machine at {settings['address']}:{settings['port']}.")
+        if (home / "hbp.json").exists():
+            cfg, home, docker = H.prepared(args)
+            install(H, cfg, home, docker, agent=True)
+        else:
+            print("Set it up (./hbp add --join CODE), then ./hbp up starts its agent.")
+        return 0
+    if args.action == "serve":
+        return serve_agent(H, home)
+    print(json.dumps({"agent": _json_file(home / "agent" / "agent.json"),
+                      "last": (home / "agent" / "applied.jsonl").read_text().splitlines()[-1:]
+                      if (home / "agent" / "applied.jsonl").exists() else []}, indent=1))
+    return 0
+
+
+def serve_agent(H, home: Path) -> int:
+    """The agent's process (``agent.Agent``): this machine probed as fit sees it, its load, ``./hbp up``
+    to apply, the move steps' landing (``volumes.DockerLanding``)."""
+    from . import agent as AG
+    from .volumes import DockerLanding
+
+    if not AG.psk_python() == sys.executable:
+        raise SystemExit("the agent's link needs TLS with a pre-shared key: run it with Python 3.13 or newer "
+                         "(./hbp up starts it so when there is one)")
+    fit = H.fit_module()
+
+    def machine() -> Dict[str, object]:
+        out = H.fit_here(fit).as_dict()
+        name = _json_file(home / "agent" / "agent.json").get("name")
+        if name:
+            out["name"] = name
+        return out
+
+    agent = AG.Agent(home, AG.Here(home, H.REPO / "hbp"), machine, views.live_load, landing=DockerLanding(H, home))
+    agent.run()
+    return 0
+
+
+def move(H, args) -> int:
+    """``./hbp move ROLE MACHINE[:CARD] [--mode M]``: a part that keeps what the life lived, moved with
+    it (``move.py``), by the console's manager here; each step said as it happens."""
+    if args.role not in P.STATEFUL:
+        raise SystemExit(f"{args.role} keeps nothing of a life: ./hbp place {args.role} {args.target} moves it")
+    try:
+        machine, card = P.parse_target(args.target)
+    except P.PlanError as error:
+        raise SystemExit(str(error)) from None
+    home = H.hbp_home()
+    print(f"Moving {P.ROLE_WORDS[args.role]} to {P.target_words({'machine': machine, 'card': card})}, with "
+          f"everything it keeps. If anything fails it runs here again, as it was.")
+    if not (args.yes or (H.tty() and H.confirm("Move it?", False, False))):
+        print("Not moved (--yes moves it without asking).")
+        return 1
+    return M.ask_move(home, args.role, machine, card, args.mode or "")
+
+
 # ------------------------------------------------------------------ the door
+def door_stream(listen: str, rules: str) -> str:
+    """The door's stream server for the machines' agents' link (TLS with their own keys, end to end:
+    the door never holds them) on the home network, to the manager on the host's loopback."""
+    from .agent import DOOR, PORT
+
+    return f"""
+  # The machines' agents (brain/console/agent.py) to the console's manager on the host's loopback.
+  server {{ listen {listen}:{PORT};
+{rules}
+    proxy_pass 127.0.0.1:{DOOR}; }}"""
+
+
 def door_rule(listen: str, rules: str) -> str:
     """The door's server for the console: ``manager.PORT`` on the home network (``rules``: the
     door's allow and deny lines), to the manager on the host's loopback (the door is on the host's

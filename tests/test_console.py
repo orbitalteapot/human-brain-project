@@ -54,8 +54,8 @@ hbp = _load("hbp_console_cli", REPO / "hbp")
 
 # ------------------------------------------------------------------ the allow-list
 def test_only_the_allowed_actions_are_taken_and_their_arguments_are_checked():
-    assert set(A.ACTIONS) == {"place", "place_auto", "fit_apply", "grow", "trip_out", "trip_home", "backup_now",
-                              "changes_approve", "changes_undo", "add_machine"}
+    assert set(A.ACTIONS) == {"place", "move", "place_auto", "fit_apply", "grow", "trip_out", "trip_home",
+                              "backup_now", "changes_approve", "changes_undo", "add_machine"}
     for name in ("up", "down", "compose", "as-life", "owner", "restore", "rm -rf /", "", None, 7, ["place"]):
         with pytest.raises(A.Refused, match="does not do"):
             A.command(name, {})
@@ -119,7 +119,12 @@ def test_an_action_needs_its_proposal_once_and_the_typed_word_where_one_is_asked
     now[0] += A.CONFIRM_SECONDS + 1
     with pytest.raises(A.Refused, match="expired"):
         waiting.take(late.id, "c-1")
-    assert set(A.needs_typed(list(A.ACTIONS))) == {"place", "trip_out", "trip_home", "changes_approve", "changes_undo"}
+    assert set(A.needs_typed(list(A.ACTIONS))) == {"place", "move", "trip_out", "trip_home", "changes_approve",
+                                                   "changes_undo"}
+    assert waiting.add("move", {"role": "life", "machine": "laptop", "card": 0}).public()["command"] == \
+        "./hbp move life laptop:0 --yes"
+    with pytest.raises(A.Refused):
+        waiting.add("move", {"role": "senses", "machine": "laptop"})            # only what keeps a life moves so
 
 
 # ------------------------------------------------------------------ the manager, over HTTP

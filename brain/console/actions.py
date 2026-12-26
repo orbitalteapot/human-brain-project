@@ -129,6 +129,13 @@ def _place(args: Dict[str, object]) -> List[str]:
     return ["place", str(args["role"]), target, *(["--mode", str(args["mode"])] if args.get("mode") else []), "--yes"]
 
 
+def _move(args: Dict[str, object]) -> List[str]:
+    """``./hbp move ROLE MACHINE[:CARD] [--mode M] --yes``."""
+    card = args.get("card")
+    target = f"{args['machine']}" + ("" if card is None else f":{card}")
+    return ["move", str(args["role"]), target, *(["--mode", str(args["mode"])] if args.get("mode") else []), "--yes"]
+
+
 def _trip_out(args: Dict[str, object]) -> List[str]:
     """``./hbp trip out --host USER@HOST [--hours N | --until T] [--via NAME]``: never another
     person's biometrics (that choice stays at the terminal)."""
@@ -167,6 +174,11 @@ ACTIONS: Dict[str, Action] = {a.name: a for a in (
     Action("place", "move a part to a machine and card (./hbp place)",
            {"role": ROLE, "machine": MACHINE, "card": CARD, "mode": MODE}, _place,
            typed=lambda a: str(a["machine"]) if a["role"] in P.STATEFUL else "", long=True),
+    Action("move", "move the life or the world to another machine, with everything it keeps (./hbp move)",
+           {"role": Arg("choice", "the part", required=True, choices=P.STATEFUL), "machine": MACHINE, "card": CARD,
+            "mode": MODE}, _move, typed=lambda a: str(a["machine"]), long=True,
+           takes_back="If anything fails before it runs there, it runs here again, as it was; here its volumes are "
+                      "kept untouched either way."),
     Action("place_auto", "place every part as ./hbp fit would (./hbp place --auto)", {},
            lambda a: ["place", "--auto", "--yes"], long=True),
     Action("fit_apply", "set the size a new brain is born with (./hbp fit --apply)",
