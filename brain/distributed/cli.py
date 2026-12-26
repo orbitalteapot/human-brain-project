@@ -50,6 +50,15 @@ def cmd_pair(args) -> int:
     device = registry.add(args.name)
     code = registry.join_code(device, args.address)
     print(f"Enrolled {device.name} ({device.id}) in {registry.path}")
+    if os.environ.get("HBP_CONTAINER"):
+        # ./hbp pair, in the life's container: the machine joins with ./hbp too.
+        print("On that machine, as its owner, in its clone of this repository:\n")
+        print(f"  ./hbp setup gpu --join {code}    # the GPU PC's hosts (or ./hbp add --join: it asks)\n")
+        print("A phone or a small PC without Docker (an aux brain): python -m brain.distributed worker "
+              f"--join {code} --aux NAME=llamacpp:http://127.0.0.1:8080\n")
+        print("The code is a password for this device until `./hbp as-life python -m brain.distributed "
+              f"revoke {device.name}`. It is shown once; pair again for a new one.")
+        return 0
     print("On that device, as its owner, run:\n")
     print(f"  python -m brain.distributed worker --join {code}\n")
     print("The code is a password for this device until `revoke "
@@ -83,11 +92,23 @@ def cmd_status(args) -> int:
             live = {row["id"]: row for row in data.get("devices", [])}
     except (OSError, ValueError):
         data = {}
+    # A feature host connects to the life's feature port, not to the coordinator: the life's
+    # feature pool says which serve it (brain/regionparallel/features.py, write_status).
+    serving = {}
+    try:
+        features = json.loads(status_path.with_name("features.json").read_text(encoding="utf-8"))
+        if time.time() - float(features.get("time") or 0) < 30:
+            serving = {name: host for name, host in (features.get("hosts") or {}).items() if host.get("ready")}
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
     rows = []
     for device in registry.devices():
         row = live.get(device.id) or {"name": device.name, "id": device.id,
                                       "connected": False}
         row["revoked"] = device.revoked
+        if device.name in serving and not device.revoked:
+            row["connected"] = True
+            row["feature_host"] = list(serving[device.name].get("serves") or [])
         rows.append(row)
     if args.json:
         print(json.dumps(rows, indent=1, default=str))

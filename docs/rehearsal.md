@@ -190,6 +190,114 @@ visitors file, the registry's words in a container), with `tests/test_hub.py`,
 `tests/test_hbp_visit.py` (Godot 4.4.1). The run itself is this page: it was a person's first
 day, not a test, and `tests/test_containers.py` was not run again.
 
+## Two machines and a core shard, in containers (25–26 December 2026)
+
+Two changes had landed since the first day above and neither had run as a whole stack: the
+wiring audit ([wiring.md](wiring.md): no coordinator container, sight on by default, the
+feature port opened once, books fetched for the nights, consultants embodied, enrolment
+starting the door) and core shards (the life's nights across extra machines: `./hbp add
+--roles core`, a macvlan core link, `./hbp grow` across machines). Both were run here as an
+owner would, on one 4-core box with 15 GB and no GPU, with two machines simulated:
+
+* **"spark"**: `./hbp setup all` (the life, the record, its pages, the world, a feature host,
+  the gateway) in a network namespace of its own on a "home network" (a bridge with a router
+  address, 192.168.77.0/24, NAT out), with its own Docker daemon (its own data root,
+  `--iptables=false`, the machine's own NAT rule), its own clone and its own `~/.config/hbp`;
+* **"shard1"**: the same again, set up only by `./hbp add --join ... --roles core`, joined to
+  the Spark by a direct cable: a veth pair between the two namespaces (the Spark's
+  `enP2p1s0f1np1`, the shard's `cable0`, 192.168.100.0/24, the machines at .1 and .2);
+* **a phone** on the home network with an aux brain (a stand-in for `llama-server` and
+  the worker `./hbp pair phone` names).
+
+The owner was an ordinary account (uid 1000) in the group of each daemon's socket, as before.
+
+**What stood in for what.**
+
+| The real thing | Here | Why |
+|---|---|---|
+| `python:3.13-slim-trixie` and Debian's mirrors | `--base` an image of Ubuntu 25.10 with its Python 3.13 and apt (`./hbp setup` takes `--base`) | Debian's mirrors are refused by this box's network; Ubuntu's archive is not |
+| PyTorch's index, Hugging Face, Gutenberg | `--torch-index pypi`; the models fail cleanly; the nights' books: the project's own docs copied into the life's `corpora/text` (`./hbp as-life`) | not reachable from here |
+| a GPU, DINOv2, Whisper, WavLM | CPU images; the tiny brain (`--preset cpu`) with borrowed senses and stand-in encoders (`--life-args "--set senses=pretrained --set vision_encoder=stand-in:32 --set hearing_encoder=stand-in:32 --set speaker_encoder=stand-in:32"`), so the feature port and a feature host (`./hbp pair gpu-pc`, `./hbp setup all --join CODE --hosts features,asr`) are the real path | no GPU, no weights |
+| the shard's card | a stand-in `nvidia-smi` saying 32 GB (so `./hbp add --join` offers `core`), and CPU images (`./hbp setup gpu --cpu`) | no GPU |
+| the Spark's 128 GB | a 128 GB `/proc/meminfo` over the life's (a compose file of the rehearsal's, applied after each `./hbp up`) | on 15 GB the Spark's plan (its system, containers, runtime and page cache, 21 GB, and the gate container's 16 GB) leaves no room to grow: `./hbp grow --plan` says "nothing to grow", as it should on such a machine. With it the life's own sandbox no longer holds (its `/proc` is not fully visible) and the gate container takes the gate's runs, as with NVIDIA's mount |
+| the direct cable | a veth pair; the life's and the shard's macvlan networks on its two ends | one box |
+| a night at 01:00 | `--window` a few minutes ahead, `--night-minutes 4` (and `--core-wait 30` once) | |
+| a visit with a window and a voice | `./hbp visit --headless` with Godot 4.4.1, and a scripted visitor with the owner's join token standing beside the being (the being was across the house from the door) | no display, no microphone |
+
+**Step by step, as written** (each time is the command's own):
+
+| Step | What happened | Fixed |
+|---|---|---|
+| `./hbp setup all --torch-index pypi --ca-file ... --base ... --preset cpu --asr-args=--stand-in --life-args "..."` | three questions, 146 s, images of 6.6 and 7.0 GB; `Next:` named fetch, enrol, up | |
+| `./hbp fetch` | 148 s: "Nothing to fetch for --role spark --preset cpu" (the usage error of the first day is gone); the books: three Gutenberg mirrors, five tries each, two minutes, "Failed: text"; the GPU PC's part on one machine fetched the encoders the tiny brain does not use, and failed cleanly; nginx and SearXNG pulled. It does not say that without books its nights cannot consolidate | not fixed (said here) |
+| `./hbp pair gpu-pc` | it printed `python -m brain.distributed worker --join CODE` and a bare `revoke gpu-pc`: not how a containers owner joins a GPU PC | in a container it names `./hbp setup gpu --join CODE` (or `./hbp add --join`), the worker line for a phone, and `./hbp as-life ... revoke` |
+| `./hbp enrol --voice me.wav` (a synthetic 20 s voice) | 64 s; the door started first; "Enrolled Kari Nordmann ... its bond with you starts warm"; no voice print: on one machine the feature host is the GPU role's and starts only with `./hbp up` (it says so, and to enrol again) | not fixed (on separate machines the GPU PC is up first) |
+| `./hbp up` | 12 s. The infancy **paused for ever**: "Training paused: no connected host serves vision, hearing". A feature host started without `--media` (as `./hbp` starts the GPU PC's unless the owner gives one) served the speaker model alone and refused vision and hearing ("no media corpus"), though the life sends its world's frames and sound itself | a raw-only pool (the life, `talk.py`, `live.py`) says so, and the host serves it every sense; corpus windows are still refused per shard (`tests/test_feature_servers.py`) |
+| its infancy (`--accelerated-days 1 --day-steps 2 --beings 1 --accelerated-night-minutes 0.2`) | after the fix: `gpu-pc serves hearing, speaker, vision`; two steps (5 s a step) and the compressed night in 18 s; improve stopped at its survey's deadline (0.1 min, against 69 minutes on the first day). Then real time, without the line README and setup.md say to wait for (`living in real time (...)`): it came only after a restart | said when the infancy ends in the same run (`tests/test_growing_up.py`) |
+| `./hbp check` | 32 s (about 100 s with a core shard: the core door waits for its knock and measures the link). The life's device rows said "senses are grown here" of a life with borrowed senses: they took the preset, not the life's own `--set` | they take the life's `--set` too (`test_wiring`) |
+| `./hbp status` | the feature host serving every sense was "gpu-pc  not connected  nothing yet": it connects to the feature port, not the coordinator | the life's feature pool writes which hosts serve it (`features.json`), and `./hbp status` shows "connected ... feature host: serves hearing, speaker, vision" |
+| `./hbp visit --headless` | 25 s: Godot joined as Owner with the owner's join token. `--say "hello"` from the door was not heard (the being was across the house); standing beside it, it answered (the tiny brain's noise); "your name is Nova" was taken at once: `[name] Owner named it Nova.` | |
+| a phone: `./hbp pair phone --address 192.168.77.10`, the worker with `--aux phone=llamacpp:...` on the home network | on one machine the join code otherwise carries the life's internal address, which a phone cannot reach. Connected through the door; at the life's next turn its Mind took it up ("remote:phone:aux:phone: as phone/phone"), P(consult) 0.17, and three consults reached the phone's server | (said here) |
+| on the Spark: `./hbp add shard1 --roles core --core-link 192.168.100.0/24 --core-iface enP2p1s0f1np1 --core-address 192.168.100.11`, then `./hbp up` | 1 s and 7 s: the line for the shard, with an address for it (.12); the life on the core link (`hbp_core`, macvlan on the cable) with `--core-shard shard1 --core-link ... --core-address ...` on its command line. It printed two `./hbp add --join` lines, the first without the core options (which fails as it should) | not fixed (said here) |
+| on the shard: `./hbp add --join CODE --roles core --core-spark ... --core-link ... --core-address 192.168.100.12 --core-iface cable0` | 13 s: Debian's mirror refused, and the build's advice was `--ca-file`, which `./hbp add` did not take; the owner had to know to run `./hbp setup gpu` instead (here `--cpu --torch-index pypi --ca-file ... --base ...`, 111 s) | `./hbp add` takes `--ca-file`, `--torch-index`, `--base` and passes them on |
+| `./hbp up` on the shard | "could not select device driver nvidia": the core shard asked for a GPU whatever the images | its GPU is `compose.core-shard-gpu.yaml`, added with GPU images only (`test_wiring`, `test_compose_files`) |
+| `./hbp check` on both | the shard first: FAIL "not authenticated" (it waits at the Spark's door until the Spark's check or a night admits it); the Spark: "life's network: hbp_core, hbp_life: NOT internal" (the macvlan had a gateway, the link's first address); then `core link to shard1: reachable / authenticated / speed 15.35 Gb/s`; the shard after it: green | the shard notes "not admitted yet" and names the Spark's check; both core networks are internal (no gateway; still on the cable, checked with a macvlan on the veth), and the check counts the core link as the life's own |
+| `./hbp grow --plan`, `./hbp grow` | 32–50 s each. With the 128 GB stand-in: 2 → 48 workspace layers × 3,072 units, 52 steps over 52 nights, cut "layers 0-40 on this Spark; layers 41-47 on shard1"; asked | |
+| a night across the shard | `[core] admitted shard1 on the core link`, `across this Spark and shard1: layers 0-0 on this Spark; layers 1-1 on shard1`; every phase ran (relive through the pipeline); tune: `[growth] I grew, as my owner asked: its workspace grew from 2 to 3 layers`, `[core] cut again: layers 0-1 on this machine; layers 2-2 on shard1`; saved; `the living brain grew: 3 workspace layers`. The record: a `core` row (`decision: pipeline`, the stages), a `growth` row (`deepen`, `where: the last core shard`, `by: the owner`), the `report` with `saved: true`. The checkpoint: its sidecar `transformer_layers: 3`, workspace layers 0–2, layer 2's output projections zero (the deepening keeps what it computes) | |
+| the shard killed mid-night (its process, in relive) | `relive: core shard shard1 (rank 1) stopped answering: ... Connection closed by peer ... — the night is abandoned`; every later phase skipped; nothing saved (the checkpoint's time unchanged); the record's `report`: `saved: false`, `abandoned: relive`, `lost: ...`. Each skipped phase's line repeats gloo's whole message | not fixed (said here) |
+| the next night, the shard down | `[core] shard1 did not come: tonight it trains on this Spark alone, which holds it`; the owner's next step taken on the Spark alone (3 → 4 layers); saved | |
+| the code writer's merge: `./hbp setup all --no-code-writer`, `./hbp update` on both | 3 s, 92 s and 36 s; the shard's `./hbp up` and `update` spoke of "the life's clone", which a shard has not; `./hbp check` said nothing of the code writer | the clone named only where the life is; `./hbp check` notes "code writer: off: its nights change no code ..." with the line that turns it on |
+| `./hbp check` on the Spark during a night across the shard | FAIL "core link to shard1: not reachable / not authenticated; it did not knock within 20 s (is its core-shard service up, and the cable?)": the night closes the core door once its shards are in, and they knock again when it ends | a night across machines says when it ended; until then the check notes "it is training tonight's night with this Spark ...: it knocks again when the night ends" (seen again on the running stack) |
+| a night across the shard on the merged stack | 5 → 6 layers, cut again, saved. Restarting the life inside its night window (`./hbp update`, `./hbp backup`, `./hbp restore`) put it to bed again: another night, and another of the owner's steps | not fixed (said here) |
+| `./hbp backup ~/backups`, `./hbp restore` (refused), `--force`, `./hbp up` | 21 s, 1.1 GB; the refusal before anything stopped; 24 s: Nova, six workspace layers, the record's chain intact | |
+
+**The wiring audit's claims, on the running stack.**
+
+* *The life's own process holds the coordinator's port and the feature port*: in the life's
+  network namespace, `ss -ltnp` showed `0.0.0.0:47475`, `0.0.0.0:47476` and `0.0.0.0:8080`,
+  all `python` pid 5748, which was `python run_life.py --world ws://world:8800 ... --preset
+  cpu --modalities text,hearing,vision,scene ...`; no coordinator container
+  (`docker ps`: asr, door, features, gate, gateway, life, page, record-jobs, searxng,
+  web-names, web-net, world, writer). Its log: `Coordinator for remote models on
+  0.0.0.0:47475 · 3 device(s) enrolled`. Its teacher: none (`Teacher: no teacher`, the tiny
+  preset has none), so "uses its teacher" was not testable here.
+* *Consultants are reached*: `/api/mind` `choosing.consultants: ["phone/phone"]`, the log
+  `remote:phone:aux:phone: as phone/phone, its device is connected`, and the phone's server
+  logged `POST /completion {"prompt": "You are being consulted by a developing mind ..."}`
+  three times while the owner asked questions.
+* *The feature port is open after the infancy*: the same pid held 47476 in real time, the
+  feature host's log said `serving hearing, speaker, vision` and never reconnected, and
+  `/api/mind` showed `visual_cortex` active (0.46). (Before the fix above, the port was open
+  and nothing served it.)
+* *`./hbp check`'s device rows are real*: they run in the life's container
+  (`[ OK ] aux brains phone/phone`, `[WARN] feature hosts the feature port 47476 is held`);
+  they said "senses are grown here" of a life with borrowed senses until they took its `--set`.
+* *The record's writer follows the life's night window*: with `--window 00:32-02:32`,
+  `compose.env` and the writer's environment both had `HBP_NIGHT_WINDOW=00:32-02:32`.
+* *Sight is on*: `--modalities text,hearing,vision,scene` on the life's command line, set by
+  `./hbp setup` with no `--modalities`.
+* *Enrolment starts the door*: `./hbp enrol` before the first `./hbp up` started it (and
+  then waited for a feature host on the feature port).
+
+**What only the real machines can show.** NCCL between two Sparks and on a 200 Gb/s cable
+(here gloo on a veth pair, 11–15 Gb/s); a macvlan on a real NIC and a switchless cable; the
+real memory a night takes against the plan (here a 128 GB `/proc/meminfo` over a 15 GB box,
+and a 17M brain); the GPU images, CDI and NVIDIA's runtime on the shard
+(`compose.core-shard-gpu.yaml` was rendered, not run); the models: DINOv2, Whisper and the
+speaker model on a GPU PC, a teacher, the books; how long a night across machines takes with
+a real brain; Debian's mirrors and PyTorch's index in the build; a visit with a window and a
+microphone. Everything else here was the deployed path: `./hbp` from each machine's clone,
+the images built there, the containers, the record, the door, the core link.
+
+**Tests.** `tests/test_feature_servers.py` (a host without a corpus serves a life, and says
+so in `features.json`), `tests/test_hbp_machines.py` (`./hbp add`'s build options, CPU
+shards, the life's networks with a core link, a shard not admitted yet, `./hbp status` for a
+feature host and a core shard, the pair hint, the code writer off, update's words, the GPU
+plan of a shard alone), `tests/test_wiring.py` (the core link internal, CPU shards, the
+device checks' `--set`), `tests/test_growing_up.py` (the real-time line),
+`tests/test_core_pipeline.py` (a check during a night across the shards). The run itself is
+this section; `tests/test_containers.py` was not run.
+
 ## What stood in for what
 
 The rest of this page is the accounts' rehearsal of 24 December 2026.

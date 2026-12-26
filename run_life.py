@@ -240,8 +240,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                                    days=schedule.days_done)
             if not grown:
                 return 1
+            print(schedule.describe())         # "living in real time (...)": the line the docs name
         if own.only_grow:
-            print(schedule.describe())
+            if not schedule.days_done or schedule.growing:
+                print(schedule.describe())
             return 0
         args.grow_schedule = schedule            # grows at night, if that is the schedule
         return live(args, cfg, device, research=research)

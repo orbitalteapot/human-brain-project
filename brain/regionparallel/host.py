@@ -402,9 +402,11 @@ class RegionHost:
                 served[name] = encoder.digest()
             except Exception as error:      # a missing model, no memory: say so
                 failed[name] = f"{type(error).__name__}: {error}"[:300]
-        if self._feature_reader is None:
+        if self._feature_reader is None and not header.get("raw_only"):
             # >>> speaker: an encoder of raw input only (the speaker model) reads no
-            # corpus, so a host without one still serves it
+            # corpus, so a host without one still serves it. A coordinator that sends raw
+            # input alone (a life: its world's frames and sound, ``raw_only``) is served
+            # every encoder: it never asks for a corpus window.
             needless = {n for n, e in self.encoders.items() if getattr(e, "raw_only", False)}
             failed = {**failed, **{n: "no media corpus (--media)" for n in served
                                    if n not in needless}}
@@ -421,6 +423,10 @@ class RegionHost:
         if encoder is None:
             connection.send("shard_error", "", key=header.get("key"),
                             message=f"this host does not serve {name}")
+            return
+        if self._feature_reader is None:
+            connection.send("shard_error", "", key=header.get("key"),
+                            message="this host has no media corpus (--media)")
             return
         reading = self._reading.submit(
             self._feature_reader.read, str(header["path"]), int(header["bytes"]),

@@ -130,3 +130,26 @@ def test_run_life_takes_every_option_of_live_in_world():
     with pytest.raises(SystemExit) as stop:
         run_life.main(["--help"])
     assert stop.value.code == 0
+
+
+def test_the_log_says_it_lives_in_real_time_when_its_infancy_ends(tmp_path, monkeypatch, capsys):
+    """README and setup.md say to wait for "living in real time (N accelerated day(s) behind
+    it)"; found in the two-machine rehearsal: when the infancy ended in the same run, the life
+    went on into real time without that line (it came only after a restart)."""
+    import run_life
+
+    def grown(args, own, cfg, device, schedule, research=None, log=print):
+        while schedule.growing:
+            schedule.days_done += 1
+            schedule.save()
+        return True
+
+    lived = []
+    monkeypatch.setattr(run_life, "grow_now", grown)
+    monkeypatch.setattr(run_life, "live", lambda args, cfg, device, research=None: lived.append(True) or 0)
+    code = run_life.main(["--checkpoint", str(tmp_path / "life.pt"), "--preset", "cpu", "--no-research",
+                          "--accelerated-days", "1", "--day-steps", "1", "--world", "reference"])
+    out = capsys.readouterr().out
+    assert code == 0 and lived
+    assert "growing up: accelerated day 1 of 1" in out
+    assert "living in real time (1 accelerated day(s) behind it)" in out
