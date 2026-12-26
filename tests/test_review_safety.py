@@ -350,7 +350,7 @@ def _identity_life(life: Path, record: Path) -> None:
     for folder in (checkpoints, life / trip.CLONE / "experiments" / "fork1" / "checkpoints"):
         entities = EntityStore(8)
         for k, name in enumerate(("Kari", "Anna", "Bo", "Ola", "")):  # Ola: told her name, never registered
-            entity, _, _ = entities.observe(torch.eye(8)[k], create=True)
+            entity, _, _ = entities.observe(torch.eye(8)[k], create=True, kind="" if name else "thing")
             entities.observe(torch.eye(8)[k] + 0.01 * torch.eye(8)[7], create=False)   # a second view
             if name:
                 entities.name(entity.identifier, name)
@@ -677,3 +677,189 @@ def test_a_brain_its_episodes_and_its_people_are_on_disk_before_they_take_their_
         at = events.index(event)
         assert ("fsync", event[1]) in events[:at], f"{Path(event[2]).name}: renamed before its bytes were synced"
         assert ("fsync", os.path.dirname(event[2])) in events[at + 1:], f"{Path(event[2]).name}: its rename not synced"
+
+
+# ------------------------------------------------------------------ what a checkpoint may run
+class _Bomb:
+    """What a pickle may hold to run anything as it is read: here, it opens a file for writing."""
+
+    def __init__(self, marker: Path):
+        self.marker = str(marker)
+
+    def __reduce__(self):
+        return open, (self.marker, "w")
+
+
+def test_nothing_a_checkpoint_or_a_store_holds_is_run_as_it_loads(tmp_path):
+    """A checkpoint, an entity store, an episodic store and a mind state that come back from a
+    rented machine were unpickled whole (``weights_only=False``), the checkpoint as root in the
+    trip's check: whatever the file held ran. Each is now read as data only: one that holds more
+    is refused, and nothing in it runs; the life falls back to the save before."""
+    import pickle
+
+    from brain import checkpoint, trip
+    from brain.memory.entities import EntityStore
+    from brain.memory.episodic import EpisodicStore
+    from brain.memory.state import MindState
+
+    marker = tmp_path / "it-ran"
+    path = tmp_path / "life.pt"
+    torch.save({"model": {"w": torch.ones(2)}, "steps": 1}, path.with_suffix(".pt.1"))   # the save before
+    torch.save({"model": {"w": torch.ones(2)}, "steps": 2, "planted": _Bomb(marker)}, path)
+    ok, said = trip.checkpoint_loads(path)                                     # the trip's check
+    assert not ok and "not read" in said and not marker.exists(), said
+    with pytest.raises(pickle.UnpicklingError, match="holds more than data"):
+        checkpoint.load_payload(path)
+    payload, source = checkpoint.load_newest_valid(path)
+    assert payload["steps"] == 1 and source.name == "life.pt.1" and not marker.exists()
+    for loader in (EntityStore.load, EpisodicStore.load, MindState.load):
+        store = tmp_path / f"world.{loader.__qualname__.split('.')[0]}"
+        torch.save({"dim": 4, "planted": _Bomb(marker)}, store)
+        with pytest.raises(pickle.UnpicklingError):
+            loader(store)
+        assert not marker.exists(), loader.__qualname__
+
+
+def test_every_checkpoint_and_store_the_project_writes_is_data_only_and_still_loads(tmp_path):
+    """Read as data only, every file the life keeps with ``torch.save`` must still load: its
+    brain (weights, optimizer, scheduler, its self), its history, its mind state and its Mind's
+    policy, its entity and episodic stores (and the archive), its people memory (NumPy, no
+    pickle), and a fork's copy. None of them names anything beyond data."""
+    import numpy as np
+    from torch.serialization import get_unsafe_globals_in_checkpoint
+
+    from brain import checkpoint
+    from brain.memory.entities import EntityStore
+    from brain.memory.episodic import EpisodicStore
+    from brain.memory.people import PeopleMemory
+    from brain.memory.state import MindState
+    from brain.research.fork import Experiment
+    from test_research_protocols import _make_life
+
+    life = _make_life(tmp_path / "life")
+    folder = life.checkpoint.parent
+    entities = EntityStore(8)
+    entities.name_current(torch.eye(8)[0], "Anna")
+    entities.save(folder / "world.entities")
+    episodic = EpisodicStore(8, capacity=2, identity_dim=4)
+    for i in range(4):
+        episodic.write(torch.eye(8)[i], text=f"m{i}", visual=torch.ones(4), timestamp=float(i))
+    episodic.save(folder / "world.episodes")
+    people = PeopleMemory(folder / "memory" / "people")
+    people.enrol("Anna", faces=[("face:fp1", np.ones(8, np.float32))])
+    people.save()
+    fork = Experiment.create(life, tmp_path / "experiments", label="data", log=lambda *_: None).fork
+    written = [p for root in (folder, fork) for p in root.rglob("*") if p.is_file() and _torch_file(p)]
+    names = {p.name for p in written}
+    assert {"life.pt", "world.state", "life.pt.mind.pt", "world.entities", "world.episodes"} <= names, names
+    for path in written:
+        assert get_unsafe_globals_in_checkpoint(str(path)) == [], path
+        assert isinstance(torch.load(path, weights_only=True), dict), path
+    assert "optimizer" in checkpoint.load_payload(folder / "life.pt")
+    assert checkpoint.load_payload(fork / "checkpoints" / "life.pt")["model"]
+    assert EntityStore.load(folder / "world.entities").by_name("Anna") is not None
+    assert len(EpisodicStore.load(folder / "world.episodes").archive.rows()) == 2
+    assert MindState.load(folder / "world.state") is not None
+    assert PeopleMemory.load(folder / "memory" / "people").people
+
+
+def _torch_file(path: Path) -> bool:
+    import zipfile
+
+    return zipfile.is_zipfile(path) and any(n.endswith("data.pkl") for n in zipfile.ZipFile(path).namelist())
+
+
+def test_a_strangers_face_with_no_name_stays_home_on_a_trip_and_a_things_views_go(tmp_path):
+    """The entity store keeps the views of whatever it saw: people it was never told the name of
+    (a stranger, a visitor who never registered) as well as things. A stranger's face never
+    consented to anything, and went on a trip whenever it had no name; it stays home now, as does
+    whatever is not known to be a thing. A thing's views go; all are put back on the way home."""
+    from brain import trip
+    from brain.memory.entities import EntityStore
+
+    life, record = tmp_path / "life", tmp_path / "record"
+    _identity_life(life, record)
+    rel = f"{trip.CLONE}/checkpoints/world.entities"
+    store = EntityStore.load(life / rel)
+    for k, kind in ((5, "person"), (6, ""), (7, "thing")):          # a stranger, unknown, a chair
+        entity, _, _ = store.observe(torch.eye(8)[k], create=True, kind=kind)
+        store.observe(torch.eye(8)[k] + 0.01 * torch.eye(8)[0], create=False)
+    store.save(life / rel)
+    plan = trip.plan(life, record)
+    out, held = tmp_path / "out", tmp_path / "held"
+    trip.pack(life, record, out, plan, held=held, volumes=["life"])
+    trip.land(out, "life", tmp_path / "there")
+    sent = torch.load(tmp_path / "there" / rel, weights_only=True)
+    views = {e["identifier"]: int(sent["filled"][e["identifier"]]) for e in sent["entities"]}
+    assert views[5] == 0 and views[6] == 0, "a stranger's face, and what it cannot tell, stay home"
+    assert views[7] == 2 and views[4] == 2, "a thing's views go"
+    assert plan["unregistered"]["views"]["face_exemplars"] == 2 + 2 + 2 + 2   # Ola's in two stores; these two
+    import shutil
+
+    shutil.copytree(tmp_path / "there", tmp_path / "there-changed")
+    assert trip.put_back(held, tmp_path / "there")["restored"] >= 1
+    assert (tmp_path / "there" / rel).read_bytes() == (life / rel).read_bytes()
+    changed = EntityStore.load(tmp_path / "there-changed" / rel)                # it saw more on the trip
+    changed.observe(torch.ones(8), create=True, kind="thing")
+    changed.save(tmp_path / "there-changed" / rel)
+    trip.put_back(held, tmp_path / "there-changed")
+    back = torch.load(tmp_path / "there-changed" / rel, weights_only=True)
+    assert int(back["filled"][5]) == 2 and int(back["filled"][6]) == 2, "merged back in"
+
+
+
+def test_the_gates_count_for_your_commit_is_made_by_day_so_the_night_tests_a_change_once(tmp_path, monkeypatch):
+    """The gate judges a change against what its suite passes on the code it changes, counted
+    once per commit. After a commit of the owner's (./hbp update) the night's first change ran
+    the suite twice. By day, the gate's process counts it on its own, at the lowest priority;
+    in the house's night it leaves it to the night's changes, as before."""
+    import sys
+    import threading
+    import time
+
+    from brain.guard import containment, gatekeeper, selfchange
+
+    held, why = containment.available()
+    if not held:
+        pytest.skip(f"containment unavailable: {why}")
+    repo = _gate_repo(tmp_path)
+    gate = selfchange.SelfChange(repo, mode="auto", record=tmp_path / "state" / "changes.jsonl",
+                                 work=tmp_path / "state" / "candidates", timeout=300,
+                                 test_command=[sys.executable, "-E", "-s", "-m", "pytest", "tests", "-q",
+                                               "-p", "no:cacheprovider"])
+    server = gatekeeper.GateServer(gate, tmp_path / "gate.sock", [os.getuid() + 1], log=lambda text: None)
+    runs = []
+    real = containment.run_in
+
+    def counted(where, argv, box, **options):
+        runs.append(list(argv))
+        return real(where, argv, box, **options)
+
+    monkeypatch.setattr(containment, "run_in", counted)
+    (repo / "brain" / "helpers.py").write_text("def double(x):\n    return x + x\n")   # the owner's commit
+    _git(repo, "commit", "-qam", "the owner's own change")
+    monkeypatch.delenv(gatekeeper.NIGHT_ENV, raising=False)
+    night = time.struct_time((2027, 1, 15, 2, 30, 0, 4, 15, 0))
+    day = time.struct_time((2027, 1, 15, 14, 0, 0, 4, 15, 0))
+    assert server.baseline_now(night).startswith("the house's night") and runs == []
+    assert server.baseline_now(day).startswith("made: 3 passed") and len(runs) == 1
+    assert runs[0][:3] == ["nice", "-n", "19"], "at the lowest priority"
+    assert server.baseline_now(day) == "kept" and len(runs) == 1
+    change = gate.propose("triple too", _patch(repo, {"brain/helpers.py": "def double(x):\n    return x + x\n\n\n"
+                                                      "def triple(x):\n    return 3 * x\n"}))
+    assert change.status == "applied" and len(runs) == 2, "the night's change: its own run, once"
+
+    asked = threading.Event()
+
+    class Gate:
+        def prepare_baseline(self):
+            asked.set()
+            return "kept"
+
+    monkeypatch.setenv(gatekeeper.NIGHT_ENV, "00:00-00:00")          # never night, here
+    watcher = gatekeeper.GateServer(Gate(), tmp_path / "other.sock", [os.getuid() + 1], log=lambda text: None)
+    watcher.watch_baselines(every=0.05)
+    try:
+        assert asked.wait(5.0), "the gate's process looks by itself"
+    finally:
+        watcher.stop()

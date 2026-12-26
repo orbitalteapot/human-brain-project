@@ -732,6 +732,21 @@ def test_the_copy_kept_from_before_a_return_is_never_packed_again_over_nor_delet
     assert first["packed"] in kept and len(kept) == 2, "the earlier trip's copy too"
 
 
+def test_what_comes_back_is_loaded_as_the_lifes_account_never_roots(spark, tmp_path):
+    """The checkpoint and memories that come back from the rented machine are loaded (as data
+    only) in a step of their own, as the life's account, with no network and the copy read-only;
+    the check that runs as root (the chain, the files) loads none of them."""
+    assert hbp.main(["trip", "out", "--host", HOST]) == 0
+    assert hbp.main(["trip", "home"]) == 0
+    steps = [c for c in spark.ran if "brain.trip" in c]
+    verify = [c for c in steps if c[c.index("brain.trip") + 1] == "verify"]
+    loads = [c for c in steps if c[c.index("brain.trip") + 1] == "loads"]
+    assert verify and all("--no-load" in c for c in verify)
+    assert loads and all(c[c.index("--user") + 1] == f"{hbp.LIFE_UID}:{hbp.LIFE_UID}" for c in loads)
+    assert all(c[c.index("--network") + 1] == "none" for c in loads)
+    assert all(m.endswith(":ro") for c in loads for i, m in enumerate(c) if i and c[i - 1] == "-v")
+
+
 def test_a_dropped_connection_does_not_stop_a_trip_it_waits_and_goes_on(spark, tmp_path, monkeypatch, capsys):
     """The rented machine's long steps run detached there; a dropped ssh session (starting a step,
     polling it, copying) is waited out, and the trip goes on."""

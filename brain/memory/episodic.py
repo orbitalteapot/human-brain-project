@@ -642,7 +642,7 @@ class EpisodicStore:
     ) -> "EpisodicStore":
         """``capacity``: at least this many (a brain whose memory grew since this file was
         written, ``cfg.episodic_capacity``); never fewer than the file's."""
-        payload = torch.load(path, map_location="cpu", weights_only=False)
+        payload = torch.load(path, map_location="cpu", weights_only=True)
         store = cls(payload["dim"], payload["capacity"], device=device,
                     identity_dim=payload.get("identity_dim"))
         vectors = payload["vectors"]
