@@ -556,7 +556,7 @@ def main(argv=None) -> None:
         prog="python -m brain.regionparallel host",
         description="Train one of the brain's senses on this device, for the owner's "
                     "training coordinator (train.py --split).")
-    parser.add_argument("--join", required=True, help="the code `pair` printed")
+    parser.add_argument("--join", required=True, help="the code `pair` printed (or file:PATH, env:NAME, -)")
     parser.add_argument("--media", type=Path, help="this device's copy of the video corpus")
     parser.add_argument("--speech", type=Path, help="this device's copy of the speech corpus")
     parser.add_argument("--coordinator", help="HOST[:PORT] of the coordinator's region "
@@ -565,7 +565,9 @@ def main(argv=None) -> None:
     parser.add_argument("--workdir", type=Path, help="where this host keeps its sense's "
                         "checkpoint (default ~/.brain/regions)")
     args = parser.parse_args(argv)
-    host = RegionHost(args.join, media=args.media, speech=args.speech,
+    from ..distributed.devices import read_join
+
+    host = RegionHost(read_join(args.join), media=args.media, speech=args.speech,
                       coordinator=args.coordinator, device=args.device,
                       workdir=args.workdir, log=lambda m: print(m, flush=True))
     print(f"Region host for {host.coordinator[0]}:{host.coordinator[1]} on {host.device} "

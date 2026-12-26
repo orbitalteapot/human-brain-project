@@ -88,6 +88,9 @@ RUN --mount=type=secret,id=ca,required=false set -eu; \
 
 ARG VARIANT=gpu
 ENV HBP_VARIANT=${VARIANT}
+# The Pascal image's pinned versions (deploy/container/pascal-pins.txt, given by ./hbp build): added to
+# the constraints below, so that none of them can ask for a newer torch than the one it keeps.
+ARG PINS=""
 COPY requirements.txt /tmp/requirements.txt
 # The rest of requirements.txt. bitsandbytes publishes arm64 wheels too (0.51.0: CUDA 13
 # kernels for the Spark's sm_121); where none installs, torchao (pure Python) is the second
@@ -98,6 +101,7 @@ COPY requirements.txt /tmp/requirements.txt
 RUN --mount=type=secret,id=ca,required=false set -eu; \
     if [ -s /run/secrets/ca ]; then export PIP_CERT=/run/secrets/ca SSL_CERT_FILE=/run/secrets/ca; fi; \
     grep -v -E '^[[:space:]]*(torch|bitsandbytes)([[:space:]]|#|$)' /tmp/requirements.txt > /tmp/rest.txt; \
+    if [ -n "$PINS" ]; then printf '%s\n' $PINS >> /opt/hbp/torch-constraint.txt; fi; \
     pip install -c /opt/hbp/torch-constraint.txt -r /tmp/rest.txt cryptography; \
     if [ "$VARIANT" = gpu ]; then pip install -c /opt/hbp/torch-constraint.txt bitsandbytes || { \
         echo "no bitsandbytes for $(uname -m): torchao instead"; \

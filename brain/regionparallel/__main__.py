@@ -17,7 +17,6 @@ line on either side; ``status`` what the Spark's last night and check found.
 
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -29,7 +28,7 @@ def shard(argv) -> None:
     parser = argparse.ArgumentParser(prog="python -m brain.regionparallel shard")
     parser.add_argument("--join", required=True,
                         help="the join code (./hbp add NAME on the Spark); - reads stdin; env:NAME "
-                             "reads that environment variable")
+                             "reads that environment variable; file:PATH that file")
     parser.add_argument("--spark", required=True, help="the Spark's address on the core link")
     parser.add_argument("--link", required=True, help="this machine's address on the core link")
     parser.add_argument("--core-link", action="append", required=True, metavar="CIDR",
@@ -41,14 +40,14 @@ def shard(argv) -> None:
     parser.add_argument("--spool", type=Path, default=None,
                         help="a folder on disk its stage passes through on its way to a checkpoint")
     args = parser.parse_args(argv)
-    if args.join == "-":
-        code = sys.stdin.readline().strip()
-    elif args.join.startswith("env:"):
-        code = os.environ.get(args.join[4:], "").strip()
-        if not code:
-            raise SystemExit(f"{args.join[4:]} is empty: the core shard's join code (./hbp add)")
-    else:
-        code = args.join
+    from ..distributed.devices import read_join
+
+    try:
+        code = read_join(args.join)
+    except OSError as error:
+        raise SystemExit(f"{args.join}: {error}: the core shard's join code (./hbp add)") from None
+    if not code:
+        raise SystemExit(f"{args.join} is empty: the core shard's join code (./hbp add)")
     from .pipeline import run_shard
 
     run_shard(code, args.spark, args.link, args.core_link, forever=args.forever,

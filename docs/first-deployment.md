@@ -336,7 +336,7 @@ there is deleted when it is home.
 | `./hbp fit --measure`: offload "did not run" | the life's code in the Pascal image's PyTorch 2.7.1: `./hbp fit --apply --path cpu`, then `./hbp up` (the CPU path, from PyTorch's CPU build) |
 | the world's eyes are black, or `Using Device: llvmpipe` in `./hbp logs world` | the world's card has no graphics: its line in `compose.cards.yaml` must ask for `graphics` (./hbp writes it); `nvidia-smi` on the host must show the 1070 |
 | `CUDA out of memory` in `./hbp logs life` | nothing else may run on card 0 (the offload sizes what it keeps resident from the card's free memory when the life starts): `./hbp down && ./hbp up` |
-| the house runs fast while it thinks slowly | the world is not in lockstep: `./hbp compose config` shows `WORLD_ARGS` with `--pace lockstep`; `placement.json`'s `"pace": "lockstep"` |
+| the house runs fast while it thinks slowly | the world is not in lockstep: `./hbp compose config` shows `WORLD_ARGS` with `--pace lockstep` (it prints no join code: those are redacted, and kept in `~/.config/hbp/joins`, a file for each host); `placement.json`'s `"pace": "lockstep"` |
 | its nights "rest" | not one workspace layer fits beside the rest in RAM: the senses on the laptop give back 6 GB; or `./hbp fit` for a smaller brain (a new one), or more RAM |
 | the speech recogniser takes too long | it is on the CPU: give it a card (the laptop's 2060 has no room beside the senses; a second laptop, or a trip) |
 | `./hbp check`: "advisor's model" red | `./hbp fetch` makes it (it says why a step failed: the disk, the download, the sample); its server waits for it meanwhile, and the being finds it unavailable |
