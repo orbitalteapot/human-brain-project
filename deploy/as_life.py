@@ -5,12 +5,14 @@
 
     /srv/hbp/code/deploy/as_life.py git -C /srv/hbp/life/human-brain-project log --oneline -10
     /srv/hbp/code/deploy/as_life.py /srv/hbp/code/.venv/bin/python -m brain.research.fork deposit
-    /srv/hbp/code/deploy/as_life.py --cwd /srv/hbp/code /srv/hbp/code/.venv/bin/python -m brain.guard.selfchange ...
+    /srv/hbp/code/deploy/as_life.py --cwd /srv/hbp/code /srv/hbp/code/.venv/bin/python -m brain.research.protocol ...
 
 Why (docs/security-review.md, H1): what the owner runs as ``hbp-life`` (forks for
-researchers, live protocols with measure steps, ``fork deposit``, a fork's ``resume``, git
-in its clone, the life pass of a withdrawal) loads what the life wrote: its own code from
-its clone, its pickles, its git hooks and config. ``sudo -u hbp-life`` applies none of its
+researchers, live protocols with measure steps, ``fork deposit``, a fork's ``resume``, the
+life pass of a withdrawal) loads what the life wrote: its pickles, its workspace, and the
+code its kept changes made (its clone is the self-change gate's to write, H7: read-only to
+it). Its changes themselves are the gate's to decide (``brain/guard/gatekeeper.py``), never
+asked through this. ``sudo -u hbp-life`` applies none of its
 service's sandbox, so nothing kept that run from the internet. This runs the command in a
 transient systemd unit (``systemd-run --uid --gid --pipe --wait --collect``) with every
 setting of ``hbp-life.service`` that is not about how a service starts and restarts:
