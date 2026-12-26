@@ -23,6 +23,9 @@ from pathlib import Path
 
 
 def shard(argv) -> None:
+    """``shard``: serve as a core shard (``pipeline.run_shard``): once, or with ``--forever``
+    night after night. The join code comes from the command line, stdin (``-``) or an
+    environment variable (``env:NAME``), so it need not appear in ``ps``."""
     parser = argparse.ArgumentParser(prog="python -m brain.regionparallel shard")
     parser.add_argument("--join", required=True,
                         help="the join code (./hbp add NAME on the Spark); - reads stdin; env:NAME "
@@ -53,6 +56,9 @@ def shard(argv) -> None:
 
 
 def check(argv) -> int:
+    """``check``: the core link's state, from the Spark's side (every named shard knocked on and
+    the link measured) or a shard's; exit status 1 when one is neither reachable nor busy
+    serving a night."""
     parser = argparse.ArgumentParser(prog="python -m brain.regionparallel check")
     parser.add_argument("--side", choices=("spark", "shard"), default="spark")
     parser.add_argument("--core-shard", action="append", default=[], metavar="NAME")
@@ -85,6 +91,8 @@ def check(argv) -> int:
 
 
 def status(argv) -> int:
+    """``status``: what the Spark's last night across machines decided, its cut and
+    its shards."""
     parser = argparse.ArgumentParser(prog="python -m brain.regionparallel status")
     parser.add_argument("--status", type=Path, default=None)
     parser.add_argument("--json", action="store_true")
@@ -109,6 +117,7 @@ def status(argv) -> int:
 
 
 def main(argv=None) -> None:
+    """Dispatch to ``host``, ``shard``, ``check`` or ``status``; no command prints the usage."""
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv or argv[0] in ("-h", "--help"):
         print(__doc__)

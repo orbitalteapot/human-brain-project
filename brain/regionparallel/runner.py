@@ -39,6 +39,8 @@ from ..schedule import warmup_cosine
 
 
 def build_region(region: str, cfg: Config) -> nn.Module:
+    """A fresh trainable sense module for ``region`` (vision or hearing); ``ValueError``
+    for any other."""
     if region == senses.VISION:
         from ..regions import VisualCortex
 
@@ -86,6 +88,12 @@ class RegionError(RuntimeError):
 
 
 class RegionRunner:
+    """One sense's training, wherever it runs: its module, EMA copy, optimizer and
+    schedule, driven step by step through ``begin``, ``forward``, ``target``,
+    ``backward``, ``finish`` and ``apply`` (the module docstring). ``state`` restores
+    one handed over or saved; ``RegionError`` on a CUDA device without bf16, since a
+    float16 loss scale would have to be shared across machines."""
+
     def __init__(self, region: str, cfg: Config, device: torch.device, total_steps: int,
                  state: Optional[dict] = None, recompute: bool = False):
         """``recompute``: keep no window's activations between its forward and its
@@ -338,6 +346,10 @@ class RegionRunner:
         }
 
     def load_state(self, state: dict) -> None:
+        """Restore what ``state`` holds. A missing EMA copy starts as the weights;
+        optimizer moments that do not load (another layout) start fresh, and mismatched
+        ones are dropped. When the core's step count differs (``align_steps``), the
+        schedule is moved to it."""
         if state.get("region", self.region) != self.region:
             raise RegionError(f"state is for {state.get('region')}, not {self.region}")
         from ..checkpoint import drop_mismatched_moments, load_compatible
@@ -385,6 +397,7 @@ class RegionRunner:
 
 
 def timed(fn, *args, **kwargs):
+    """``fn(*args, **kwargs)`` and the seconds it took."""
     started = time.perf_counter()
     result = fn(*args, **kwargs)
     return result, time.perf_counter() - started

@@ -61,12 +61,18 @@ MAX_LAYERS = 48
 
 
 def plan_path(checkpoint: Path) -> Path:
+    """Where the owner's growth plan for ``checkpoint`` is kept:
+    ``<checkpoint>.growth.json`` beside it."""
     checkpoint = Path(checkpoint)
     return checkpoint.with_name(checkpoint.name + ".growth.json")
 
 
 @dataclass
 class Shape:
+    """The brain's size in the dimensions a plan grows: workspace layers, their
+    feed-forward width, the episodic stores' capacity, trainable parameters, and the
+    scene grid."""
+
     layers: int
     hidden: int                 # the workspace feed-forward's units
     capacity: int               # episodes
@@ -74,11 +80,14 @@ class Shape:
     grid: int = 0               # borrowed vision's scene grid, tokens a side (0: no such sight)
 
     def at_least(self, other: "Shape") -> "Shape":
+        """The larger of the two in every dimension: a plan's target never
+        shrinks anything."""
         return Shape(max(self.layers, other.layers), max(self.hidden, other.hidden),
                      max(self.capacity, other.capacity), max(self.parameters, other.parameters),
                      max(self.grid, other.grid))
 
     def describe(self) -> str:
+        """The shape in words for the owner."""
         return (f"{self.layers} workspace layers x {self.hidden} feed-forward units, memory "
                 f"{self.capacity:,} episodes"
                 + (f", scene grid {self.grid}x{self.grid}" if self.grid else "")
@@ -92,6 +101,7 @@ def _grid(cfg) -> int:
 
 
 def shape_of(cfg, budget: Budget) -> Shape:
+    """The brain's shape now, from its config and the budget measured on it."""
     # The width measured on the brain itself where the budget has it: a donor's workspace is
     # as wide as its donor made it, not the block's default.
     hidden = int(getattr(budget, "hidden", 0) or 0) or int(getattr(cfg, "workspace_ffn_hidden", 0) or 0) \
@@ -249,6 +259,8 @@ class OwnerPlan:
     status: str = "growing"
 
     def save(self, path: Path) -> Path:
+        """Write the plan to ``path`` atomically (a temporary file renamed over it);
+        returns the path."""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_suffix(path.suffix + ".tmp")
@@ -258,6 +270,8 @@ class OwnerPlan:
 
     @classmethod
     def load(cls, path: Path) -> Optional["OwnerPlan"]:
+        """The plan saved at ``path``, or None when there is none or it does not read
+        (fields this version does not know are ignored)."""
         path = Path(path)
         if not path.exists():
             return None
@@ -270,6 +284,11 @@ class OwnerPlan:
 
 def describe_plan(cfg, budget: Budget, target: Shape, per_night: int = 1,
                   sight: Optional[Dict[str, object]] = None) -> List[str]:
+    """What ``./hbp grow --plan`` shows: the budget measured now, the brain's shape and
+    the target's, the cut across the machines when there are shards, sharper sight when
+    it was asked about (``sight``: its grid, the grid it would go to, its cost, and
+    whether it is offered), and the steps and nights to get there (``per_night`` steps
+    a night)."""
     now = shape_of(cfg, budget)
     steps = steps_between(now, target)
     nights = -(-len(steps) // max(per_night, 1)) if steps else 0
@@ -397,6 +416,8 @@ def tonight(trainer, checkpoint: Path, budget: Optional[Budget] = None, stores: 
 
 
 def status(checkpoint: Path) -> str:
+    """One line on the growth the owner asked for: its status, target and steps taken, and
+    why the last night waited, if it did."""
     plan = OwnerPlan.load(plan_path(checkpoint))
     if plan is None:
         return "no growth asked for"

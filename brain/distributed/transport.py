@@ -47,18 +47,20 @@ class ProtocolError(Exception):
 
 
 class FrameTooLarge(ProtocolError):
-    pass
+    """A header longer than ``MAX_HEADER``, or a body larger than the connection allows."""
 
 
 class ChecksumMismatch(ProtocolError):
-    pass
+    """A body whose sha256 is not the one its header carries: corrupted or tampered."""
 
 
 class PSKUnavailable(RuntimeError):
-    pass
+    """This Python's ``ssl`` module cannot do TLS with a pre-shared key."""
 
 
 def require_psk() -> None:
+    """Raise ``PSKUnavailable`` unless this Python's ``ssl`` supports TLS-PSK. Called
+    before any context is built, so nothing in this package can fall back to plaintext."""
     if not getattr(ssl, "HAS_PSK", False) or not hasattr(ssl.SSLContext,
                                                        "set_psk_client_callback"):
         raise PSKUnavailable(
@@ -81,6 +83,8 @@ def _base(purpose: int) -> ssl.SSLContext:
 
 
 def client_context(identity: str, key: bytes) -> ssl.SSLContext:
+    """A TLS 1.3 client context that offers ``identity`` (the device id) with ``key`` (its
+    secret) as the pre-shared key."""
     if not key:
         raise ValueError("an empty key is not a key")
     context = _base(ssl.PROTOCOL_TLS_CLIENT)
@@ -140,6 +144,8 @@ def encode_frame(header: dict, body: bytes = b"", *, sha256: Optional[str] = Non
 
 def send_frame(sock, header: dict, body: bytes = b"", *,
                max_body: int = DEFAULT_MAX_BODY) -> None:
+    """Send one frame on ``sock``; ``FrameTooLarge`` before anything is sent when the body
+    is over ``max_body``."""
     if len(body or b"") > max_body:
         raise FrameTooLarge(f"body of {len(body)} bytes exceeds {max_body}")
     sock.sendall(encode_frame(header, body))
@@ -147,6 +153,12 @@ def send_frame(sock, header: dict, body: bytes = b"", *,
 
 def recv_frame(sock, *, max_body: int = DEFAULT_MAX_BODY, timing: Optional[dict] = None,
                progress: Optional[Callable[[], None]] = None) -> Tuple[dict, bytes]:
+    """Read one frame from ``sock``: ``(header, body)``. The header's length and the
+    body's declared size are checked against the limits before either is read, and the
+    body against its sha256 after. ``timing`` (when given) receives the body's bytes and
+    arrival seconds, and ``progress`` is called after each chunk read. Raises
+    ``ProtocolError`` (or a subclass) on a malformed frame and ``ConnectionError`` when
+    the peer closes mid-frame."""
     (length,) = _LENGTH.unpack(_read_exact(sock, _LENGTH.size))
     if length == 0 or length > MAX_HEADER:
         raise FrameTooLarge(f"header of {length} bytes (limit {MAX_HEADER})")
@@ -207,10 +219,14 @@ class Connection:
 
     @property
     def closed(self) -> bool:
+        """Whether ``close`` has been called (by this side or after an error)."""
         return self._closed.is_set()
 
     # ---------------------------------------------------------------- raw I/O
     def _wait(self, want_write: bool, deadline: Optional[float]) -> None:
+        """Wait (without holding ``_io``) until the socket may be readable or writable, for
+        at most ``_POLL`` seconds so a close is noticed. ``TimeoutError`` once ``deadline``
+        has passed; ``ConnectionError`` when the connection is or becomes closed."""
         if self.closed:
             raise ConnectionError("connection closed")
         remaining = self._POLL if deadline is None else deadline - time.monotonic()
@@ -243,6 +259,10 @@ class Connection:
             self._wait(want_write, deadline)
 
     def sendall(self, data: bytes) -> None:
+        """Like ``socket.sendall`` on the non-blocking socket: each SSL write is made
+        holding ``_io`` and the waits between them are not. ``send_timeout`` bounds the
+        time without progress, not the whole send, so a large body on a slow link is fine;
+        past it, ``TimeoutError``."""
         view = memoryview(data)
         offset = 0
         deadline = time.monotonic() + self.send_timeout
@@ -264,6 +284,9 @@ class Connection:
 
     # ----------------------------------------------------------------- frames
     def send(self, type_: str, id_: str = "", body: bytes = b"", **fields) -> None:
+        """Send one frame with header ``type``, ``id`` and ``fields``. Frames from
+        different threads never interleave. A failed send closes the connection (the peer
+        would see half a frame) and re-raises."""
         header = {"type": type_, "id": id_, **fields}
         with self._send_lock:
             if self.closed:
@@ -290,6 +313,8 @@ class Connection:
         self.last_progress = time.monotonic()
 
     def close(self) -> None:
+        """Close the connection once: later calls do nothing. Threads waiting in ``recv``
+        or ``sendall`` get ``ConnectionError`` within ``_POLL`` seconds."""
         if self._closed.is_set():
             return
         self._closed.set()

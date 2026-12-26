@@ -92,6 +92,7 @@ class AuxSpec:
 
     @property
     def url(self) -> str:
+        """The server's base URL, with an IPv6 address in brackets."""
         host = f"[{self.host}]" if ":" in self.host else self.host
         return f"http://{host}:{self.port}"
 
@@ -172,6 +173,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """A redirect is an error: following one could leave the device."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        """Refuse every redirect, so ``urllib`` raises the 3xx as an error."""
         return None
 
 
@@ -221,10 +223,12 @@ class AuxBrain:
 
     @property
     def name(self) -> str:
+        """The name its owner gave it."""
         return self.spec.name
 
     @property
     def backend(self) -> str:
+        """Which server it talks to (one of ``BACKENDS``)."""
         return self.spec.backend
 
     def _base(self) -> str:
@@ -393,6 +397,9 @@ class AuxBrain:
         return self.describe()
 
     def describe(self) -> dict:
+        """What it last said about itself: name, backend, model, health and its detail,
+        and its parameter count where the server reported one. Sent to the coordinator
+        with the worker's capabilities."""
         with self._lock:
             state = dict(self._state)
         return {"name": self.name, "backend": self.backend, "model": state.get("model"),
@@ -470,9 +477,12 @@ class AuxBrains:
         return name in self.brains
 
     def names(self) -> List[str]:
+        """The declared names, sorted."""
         return sorted(self.brains)
 
     def get(self, name: str) -> AuxBrain:
+        """The aux brain called ``name``; ``Invalid`` (a permanent task error) when this
+        worker has none by that name."""
         brain = self.brains.get(name)
         if brain is None:
             raise Invalid(f"no aux brain named {name!r} on this worker")
@@ -489,4 +499,5 @@ class AuxBrains:
         return self.describe()
 
     def describe(self) -> List[dict]:
+        """Every aux brain's ``describe()``, by name."""
         return [self.brains[name].describe() for name in self.names()]

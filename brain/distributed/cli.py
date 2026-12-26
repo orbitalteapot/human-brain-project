@@ -44,6 +44,9 @@ def _registry(args) -> Registry:
 
 
 def cmd_pair(args) -> int:
+    """``pair``: enroll a device and print its join code with what to run on it (the
+    ``./hbp`` lines when run in the life's container). The code is printed once and never
+    stored outside the registry."""
     registry = _registry(args)
     if args.address:
         registry.set_address(args.address)
@@ -67,6 +70,7 @@ def cmd_pair(args) -> int:
 
 
 def cmd_revoke(args) -> int:
+    """``revoke``: cut a device off by name or id; exit status 1 when there is none."""
     registry = _registry(args)
     try:
         device = registry.revoke(args.name)
@@ -79,6 +83,10 @@ def cmd_revoke(args) -> int:
 
 
 def cmd_status(args) -> int:
+    """``status``: every enrolled device, from the registry joined with what a running
+    coordinator wrote to ``status.json`` in the last 30 s, and the life's feature pool's
+    ``features.json`` for devices that serve as feature hosts (they connect to the life, not
+    to the coordinator). ``--json`` prints the rows instead of the table."""
     from .coordinator import format_status
 
     registry = _registry(args)
@@ -128,6 +136,8 @@ def cmd_status(args) -> int:
 
 
 def cmd_coordinator(args) -> int:
+    """``coordinator``: run a coordinator in the foreground, printing the status table every
+    ``--report`` seconds until Ctrl-C or SIGTERM."""
     from .coordinator import Coordinator, format_status
     from .discovery import targets_from
 
@@ -161,6 +171,10 @@ def _read_code(value: str) -> str:
 
 
 def cmd_worker(args) -> int:
+    """``worker``: run this device's worker under the owner's limits until it is stopped or
+    revoked. The thread-pool variables and the process's ``nice`` are set before any work
+    starts. Exit status 2 for a bad join code, 3 when the coordinator says the device was
+    revoked, else 0."""
     from .worker import Worker
 
     try:
@@ -218,6 +232,8 @@ def cmd_worker(args) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """The argument parser: one subcommand per ``cmd_*``, each storing its function
+    as ``run``."""
     parser = argparse.ArgumentParser(
         prog="python -m brain.distributed", description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -294,6 +310,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """Run the command line; returns the exit status. A ``ValueError`` (a bad limit, address
+    or aux URL) is printed and gives status 2."""
     args = build_parser().parse_args(argv)
     try:
         return args.run(args)

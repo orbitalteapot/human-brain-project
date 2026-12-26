@@ -219,6 +219,9 @@ print("|".join(failures) or "held")
 
 @dataclass
 class Contained:
+    """How a contained command ended: its exit status, what it printed, and whether it was
+    stopped for running past its time limit."""
+
     returncode: int
     stdout: str
     stderr: str
@@ -249,6 +252,9 @@ STAGE_ENV = "HBP_GATE_STAGE"
 
 
 def default_hidden() -> List[Path]:
+    """The paths hidden from contained code unless a caller names others: the home folders,
+    this repository, and the gate container's staged copy of the code when ``HBP_GATE_STAGE``
+    names one. Only paths that exist are returned."""
     paths = {str(Path.home()), "/root", "/home", str(REPOSITORY)}
     if os.environ.get(STAGE_ENV):
         paths.add(os.environ[STAGE_ENV])

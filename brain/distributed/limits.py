@@ -67,6 +67,8 @@ def parse_hours(text: Optional[str]) -> List[Tuple[int, int]]:
 
 
 def within(windows: Sequence[Tuple[int, int]], minute: int) -> bool:
+    """Whether ``minute`` (minutes since midnight) falls in one of ``windows``; a window
+    whose start is after its end wraps past midnight. No windows means always."""
     if not windows:
         return True
     for start, end in windows:
@@ -92,6 +94,10 @@ def parse_size(text) -> Optional[int]:
 
 @dataclass
 class Limits:
+    """What a worker's owner allows it, field by field as the module docstring
+    describes. Built from the command line (``cli.py``) and sent in the worker's
+    ``hello``; out-of-range values raise ``ValueError`` here."""
+
     max_cpu: float = 0.5
     gpu: bool = False
     hours: Optional[str] = None
@@ -127,18 +133,25 @@ class Limits:
         return Limits(**data)
 
     def to_json(self) -> dict:
+        """These limits as a JSON-ready dict."""
         return asdict(self)
 
     @classmethod
     def from_json(cls, data: dict) -> "Limits":
+        """Limits from a ``hello``'s JSON, ignoring fields this version does not know (a
+        newer worker may send more)."""
         known = {k: v for k, v in (data or {}).items() if k in cls.__dataclass_fields__}
         return cls(**known)
 
     def threads(self, cores: int) -> int:
+        """Threads a task may use on a device with ``cores`` cores: ``max_cpu`` of them,
+        at least 1."""
         return max(1, int(math.floor(max(1, cores) * self.max_cpu)))
 
     @property
     def niceness(self) -> int:
+        """The ``nice`` increment for task processes: 10 when the owner allows less than
+        the whole CPU, so the device's own use comes first, else 0."""
         return 0 if self.max_cpu >= 1 else 10
 
     def available(self, power: Optional[dict], *, now: Optional[float] = None

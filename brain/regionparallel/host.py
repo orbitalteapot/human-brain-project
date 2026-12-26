@@ -77,6 +77,13 @@ def _config(data: dict) -> Config:
 
 
 class RegionHost:
+    """The region host (the module docstring): connects out to the coordinator's region
+    port as the device of ``join`` and trains the sense it is assigned, or serves frozen
+    encoders. ``media`` and ``speech`` are this device's corpus copies; ``coordinator``
+    defaults to the join code's host on the region port. ``heartbeat`` is the seconds
+    between its heartbeats and ``backoff`` the shortest and longest wait before
+    reconnecting. It measures the device (and its throughput) when built."""
+
     def __init__(self, join: Union[str, JoinCode], *, media: Optional[Path] = None,
                  speech: Optional[Path] = None,
                  coordinator: Optional[Union[str, Tuple[str, int]]] = None,
@@ -142,11 +149,13 @@ class RegionHost:
 
     # ---------------------------------------------------------------- running
     def start(self) -> "RegionHost":
+        """Run ``run`` on a daemon thread; returns itself."""
         self._thread = threading.Thread(target=self.run, name="region-host", daemon=True)
         self._thread.start()
         return self
 
     def stop(self) -> None:
+        """Stop for good: no reconnecting, and the connection closed."""
         self._stop.set()
         if self.connection is not None:
             self.connection.close()
@@ -157,6 +166,9 @@ class RegionHost:
             self.connection.close()
 
     def run(self) -> None:
+        """Connect and serve until stopped; after a lost connection, reconnect with
+        backoff and jitter. The sense it holds is kept across reconnects, so the
+        coordinator can carry on with no state sent (``keep``)."""
         failures = 0
         while not self._stop.is_set():
             try:
@@ -185,6 +197,13 @@ class RegionHost:
         self._stop.wait(min(high, low * 2 ** max(0, failures - 1)) * random.uniform(0.5, 1.5))
 
     def _session(self, connection) -> None:
+        """One connection: say ``region_hello`` (capabilities, the sense held and at
+        which step, the corpora here), start a reader and a heartbeat thread, then
+        handle the coordinator's messages one by one until it says ``bye`` or the
+        connection ends. Between messages it encodes queued feature shards and computes
+        pending targets. It times how long a step waited for messages and how long it
+        worked, for the coordinator's report. A ``RegionError`` is sent back as an
+        ``error`` frame and the step is dropped; any other error ends the session."""
         self.connection = connection
         self._encodes.clear()          # shards of a lost session are re-sharded there
         connection.send("region_hello", "", device=self.join.device_id, version=PROTOCOL,
@@ -218,6 +237,9 @@ class RegionHost:
             idle_work = runner is not None and state.active and runner.pending_targets
             started = time.perf_counter()
             try:
+                # With work waiting (a feature shard, a window's target) only poll, and
+                # do that work whenever no message is there; otherwise wait half a
+                # second at a time.
                 item = inbox.get(timeout=0 if (idle_work or self._encodes) else 0.5)
             except queue.Empty:
                 if self._encodes:
@@ -310,6 +332,8 @@ class RegionHost:
         return self.runner
 
     def _assign(self, header: dict, state: dict) -> None:
+        """Build the runner for the assigned sense from the coordinator's config and the
+        state it sent, and the corpus readers it needs."""
         cfg = _config(header.get("cfg") or {})
         region = senses.canonical(str(header.get("region")))
         if region == senses.HEARING and self.speech is None:
@@ -431,6 +455,10 @@ class RegionHost:
                  f"{self.device}" + (f" (failed: {failed})" if failed else ""))
 
     def _queue_encode(self, connection, header: dict) -> None:
+        """Queue a feature shard: its windows are read from this host's media copy on
+        the reading thread now, and encoded when the loop is idle (``_encode_next``). A
+        shard for an encoder not served here, or on a host without a media corpus, is
+        answered with ``shard_error`` at once."""
         name = str(header.get("encoder"))
         encoder = self.encoders.get(name)
         if encoder is None:
@@ -468,6 +496,8 @@ class RegionHost:
         self.encoded += 1
 
     def _encode_next(self, connection) -> None:
+        """Encode the oldest queued shard and send its ``features``, or ``shard_error``
+        with why it could not be read or encoded."""
         header, encoder, reading = self._encodes.popleft()
         try:
             features = encoder(reading.result())
@@ -496,6 +526,9 @@ class RegionHost:
 
 
 class _Step:
+    """One training step's timing on the host: whether a step is in progress, and the
+    seconds it waited for messages and spent working."""
+
     def __init__(self, active: bool = False):
         self.active = active
         self.waited = 0.0
@@ -503,6 +536,8 @@ class _Step:
 
 
 def main(argv=None) -> None:
+    """``python -m brain.regionparallel host``: run a region host in the foreground
+    until Ctrl-C."""
     parser = argparse.ArgumentParser(
         prog="python -m brain.regionparallel host",
         description="Train one of the brain's senses on this device, for the owner's "

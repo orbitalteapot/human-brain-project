@@ -72,6 +72,7 @@ def across(args, cfg, budget, shape):
 
 
 def budget_device(args):
+    """The device the budget is measured for: ``--device``, or a GPU when there is one."""
     import torch
 
     return ("cuda" if torch.cuda.is_available() else "cpu") if args.device == "auto" else args.device
@@ -89,6 +90,8 @@ def measured(args, cfg):
 
 
 def cmd_room(args) -> int:
+    """``room``: the room the core has to grow, measured now, line by line
+    (or ``--json``)."""
     cfg, source = _config(args.checkpoint, args.preset)
     budget = measured(args, cfg)
     if args.json:
@@ -145,6 +148,7 @@ def cmd_grow(args) -> int:
 
 
 def cmd_status(args) -> int:
+    """``status``: how far the growth the owner asked for has come."""
     from . import owner
 
     print(owner.status(args.checkpoint))
@@ -152,6 +156,8 @@ def cmd_status(args) -> int:
 
 
 def parser() -> argparse.ArgumentParser:
+    """The argument parser: ``room``, ``grow`` and ``status``, sharing the options that say
+    which brain and which machines are measured."""
     top = argparse.ArgumentParser(prog="python -m brain.growth", description=__doc__)
     sub = top.add_subparsers(dest="command", required=True)
 
@@ -194,5 +200,6 @@ def parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """Run the command line; returns the exit status."""
     args = parser().parse_args(argv)
     return args.func(args)

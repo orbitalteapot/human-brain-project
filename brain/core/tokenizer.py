@@ -33,8 +33,13 @@ class Tokenizer(Protocol):
     pad_id: int
     eos_id: int
 
-    def encode(self, text: str, add_eos: bool = False) -> List[int]: ...
-    def decode(self, ids: Sequence[int]) -> str: ...
+    def encode(self, text: str, add_eos: bool = False) -> List[int]:
+        """Token ids for ``text``, ending with ``eos_id`` when ``add_eos``."""
+        ...
+
+    def decode(self, ids: Sequence[int]) -> str:
+        """The text of ``ids``, padding and end-of-sequence left out."""
+        ...
 
 
 def encode_batch(
@@ -79,11 +84,15 @@ class ByteTokenizer:
         self.eos_id = self.PAD
 
     def encode(self, text: str, add_eos: bool = False) -> List[int]:
+        """One token per UTF-8 byte (``b + 1``), and the PAD/EOS token at the end
+        when ``add_eos``."""
         ids = [b + 1 for b in text.encode("utf-8")]
         return ids + [self.PAD] if add_eos else ids
 
     @staticmethod
     def decode(ids: Sequence[int]) -> str:
+        """The text up to the first PAD/EOS; ids outside the byte range are skipped and
+        broken UTF-8 is replaced, never raised."""
         raw = bytearray()
         for token in ids:
             value = int(token)
@@ -144,15 +153,18 @@ class BPETokenizer:
 
     @staticmethod
     def load(path: Union[str, Path]) -> "BPETokenizer":
+        """A tokenizer saved by ``train`` (its ``tokenizer.json``)."""
         from tokenizers import Tokenizer as _Tokenizer
 
         return BPETokenizer(_Tokenizer.from_file(str(path)))
 
     def encode(self, text: str, add_eos: bool = False) -> List[int]:
+        """Token ids for ``text``, and ``eos_id`` after them when ``add_eos``."""
         ids = self._backend.encode(text).ids
         return ids + [self.eos_id] if add_eos else ids
 
     def decode(self, ids: Sequence[int]) -> str:
+        """The text of ``ids``, with padding and end-of-sequence tokens left out."""
         keep = [int(i) for i in ids if int(i) not in (self.pad_id, self.eos_id)]
         return self._backend.decode(keep)
 
@@ -177,6 +189,8 @@ class HFTokenizer:
 
     @staticmethod
     def load(name: str) -> "HFTokenizer":
+        """The tokenizer of the open-weights model ``name``, from the local model cache
+        only (``brain.hub.cached``: nothing is downloaded here)."""
         from transformers import AutoTokenizer
 
         from ..hub import cached
@@ -184,10 +198,13 @@ class HFTokenizer:
         return HFTokenizer(cached(AutoTokenizer.from_pretrained, name))   # the cache only
 
     def encode(self, text: str, add_eos: bool = False) -> List[int]:
+        """Token ids for ``text`` without the model's own special tokens (no BOS), and
+        ``eos_id`` after them when ``add_eos``."""
         ids = self._backend.encode(text, add_special_tokens=False)
         return ids + [self.eos_id] if add_eos else ids
 
     def decode(self, ids: Sequence[int]) -> str:
+        """The text of ``ids``, with padding and the model's special tokens left out."""
         return self._backend.decode(
             [int(i) for i in ids if int(i) != self.pad_id], skip_special_tokens=True
         )

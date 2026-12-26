@@ -80,6 +80,9 @@ class Hosted:
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def report(self) -> dict:
+        """What a result says about the model that made it: name, vocabulary
+        fingerprint and size, quantization, description and placement. Copied into
+        every answer's meta."""
         return {"model": self.name, "fingerprint": self.fingerprint,
                 "vocab_size": self.vocab_size, "quantization": self.quantization,
                 "describe": self.description, "placement": self.placement}
@@ -155,10 +158,16 @@ class ModelHost:
             return tuple(key) in self._models
 
     def names(self) -> List[str]:
+        """The names of the models held now, least recently used first."""
         with self._lock:
             return [key[0] for key in self._models]
 
     def get(self, name: str, quantize: str, device: str) -> Hosted:
+        """The model for ``(name, quantize, device)``, loaded on first use and kept. Two
+        tasks that want a model not yet held wait for one load (a lock per key, taken
+        outside the cache's lock so other models stay usable meanwhile); the least
+        recently used is dropped once more than ``capacity`` are held. A load that fails
+        raises ``TaskError`` and leaves nothing cached."""
         key = (name, quantize, device)
         with self._lock:
             found = self._models.get(key)
@@ -247,6 +256,8 @@ def pack_generate_request(input_ids, *, model: str, fingerprint: str,
                           max_new_tokens: int, greedy: bool, temperature: float,
                           top_p: float, quantize: str = "none", placement: str = "auto"
                           ) -> Tuple[dict, bytes]:
+    """The (params, body) of a ``generate`` task for ``input_ids`` (``[L]`` or
+    ``[B, L]``), the counterpart of ``pack_targets_request``."""
     if input_ids.dim() == 1:
         input_ids = input_ids.unsqueeze(0)
     params = {"model": model, "quantize": quantize, "device": placement,
@@ -258,6 +269,8 @@ def pack_generate_request(input_ids, *, model: str, fingerprint: str,
 
 
 def unpack_texts(body: bytes) -> List[str]:
+    """A ``generate`` result's texts, one per row; ``ValueError`` when the body is not a
+    list of strings."""
     texts = json.loads(body.decode("utf-8")).get("texts")
     if not isinstance(texts, list) or not all(isinstance(t, str) for t in texts):
         raise ValueError("generate result is not a list of texts")
@@ -304,6 +317,10 @@ def _subvocabulary(hosted: Hosted, raw: bytes, digest: str):
 def serve_targets(hosted: Hosted, ids: bytes, rows: int, length: int, k: int,
                   temperature: float, fingerprint: str, subvocab_raw: bytes = b"",
                   subvocab_digest: Optional[str] = None) -> Tuple[dict, bytes]:
+    """Run a ``teacher_targets`` task on the worker: check the caller's vocabulary (and
+    the sub-vocabulary cut, when one is shipped) against the hosted tokenizer, then return
+    the top-``k`` targets as (meta, body) in the wire format the module docstring
+    describes. Ids outside the vocabulary are refused as ``Invalid``."""
     import torch
     from brain.teacher import top_k_targets
 
@@ -327,6 +344,9 @@ def serve_targets(hosted: Hosted, ids: bytes, rows: int, length: int, k: int,
 def serve_generate(hosted: Hosted, ids: bytes, rows: int, length: int, fingerprint: str,
                    *, max_new_tokens: int, greedy: bool, temperature: float, top_p: float
                    ) -> Tuple[dict, bytes]:
+    """Run a ``generate`` task on the worker: check the caller's vocabulary, generate
+    ``max_new_tokens`` per row, and return (meta, body) with the texts as UTF-8 JSON.
+    Greedy decoding ignores ``temperature`` and ``top_p``."""
     import torch
 
     _check_vocabulary(hosted, fingerprint)

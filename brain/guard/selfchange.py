@@ -189,6 +189,11 @@ MODES = ("auto", "propose", "off")
 
 @dataclass
 class Change:
+    """One proposed change and what became of it: its reason and diff, the files it touches,
+    its status (``new`` waiting for the owner, ``refused``, ``failed``, ``passed``,
+    ``applied`` or ``undone``), the gate's detail, the tail of the contained test run, and
+    the commit it became."""
+
     id: str
     reason: str
     diff: str
@@ -210,6 +215,10 @@ def _git(repo: Path, *args: str, input: Optional[str] = None, check: bool = True
 
 
 def is_protected(path: str) -> bool:
+    """Whether the change may not touch ``path`` (relative to the repository): a
+    protected name, pattern or folder anywhere in it, or a path under ``PROTECTED``. Its
+    own tests under ``tests/self/`` are the one exception inside ``tests/`` (their
+    ``conftest`` is not)."""
     while path.startswith("./"):
         path = path[2:]
     parts = path.split("/")
@@ -274,6 +283,7 @@ def touched(repo: Path, diff: str) -> Tuple[List[str], str]:
 
 
 def protection_reason(path: str) -> str:
+    """Why ``path`` is protected, in words for the refusal it is given."""
     if path.startswith(("world/robot/safety", "world/robot/serve", "deploy/compose.robot",
                         "deploy/container/robot_health")):
         return "it keeps people safe"
@@ -343,6 +353,8 @@ class SelfChange:
             handle.write(json.dumps(asdict(change)) + "\n")
 
     def effective_mode(self) -> Tuple[str, str]:
+        """The mode the gate acts in right now and why, when that is not the owner's:
+        ``auto`` falls back to ``propose`` where containment does not hold."""
         mode, why, _where = self._mode_and_where()
         return mode, why
 
@@ -408,6 +420,10 @@ class SelfChange:
         return change
 
     def _apply(self, change: Change, gated_head: str) -> Change:
+        """Commit a change that passed (or that the owner approved) to the live repository
+        under the self-change author. Refused when the code moved since it was tested, or
+        when the owner has uncommitted edits in its files; the change is applied to the index
+        and committed with only its own files, never pushed."""
         head = _git(self.repo, "rev-parse", "HEAD").stdout.strip()
         if head != gated_head:
             return self._decide(change, "failed",
@@ -430,6 +446,7 @@ class SelfChange:
 
     # ------------------------------------------------------------- owner
     def pending(self) -> List[Change]:
+        """The changes waiting for the owner."""
         return [c for c in self.changes.values() if c.status == "new"]
 
     def approve(self, change_id: str) -> Change:
@@ -442,6 +459,9 @@ class SelfChange:
         return self._apply(change, head)
 
     def undo(self, change_id: str) -> Change:
+        """Revert an applied change with a new commit (``git revert``); ``ValueError`` for a
+        change that was never applied, ``RuntimeError`` (with the revert aborted) when it
+        does not revert cleanly."""
         change = self.changes[change_id]
         if change.status != "applied" or not change.commit:
             raise ValueError(f"change {change_id} is {change.status}; only applied changes can be undone")
@@ -455,6 +475,8 @@ class SelfChange:
         return self._decide(change, "undone", f"reverted {change.commit[:10]}")
 
     def describe(self, limit: int = 10) -> str:
+        """The gate's mode and its last ``limit`` changes, one line each (and the detail of
+        those refused, failed or waiting), for the owner."""
         mode, why, where = self._mode_and_where()
         if where is not None and where.place == containment.GATE:
             why = "its changes are tested in the gate container"
@@ -500,6 +522,8 @@ def extract_diff(text: str) -> str:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """``python -m brain.guard.selfchange list | show ID | approve ID | undo ID``: the
+    owner's review of the being's changes. Approving applies a waiting change as it is."""
     import argparse
 
     parser = argparse.ArgumentParser(description="Review or undo the being's changes to its code.")

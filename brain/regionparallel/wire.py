@@ -33,7 +33,7 @@ _NAMES = {dtype: name for name, dtype in _DTYPES.items()}
 
 
 class WireError(ValueError):
-    pass
+    """A frame or blob that does not decode to what the wire promises."""
 
 
 def pack(tensors: Dict[str, Optional[torch.Tensor]]) -> Tuple[List[dict], bytes]:
@@ -104,12 +104,15 @@ def nbytes(tensors: Dict[str, Optional[torch.Tensor]]) -> int:
 
 # -------------------------------------------------------------------------- blobs
 def to_bytes(obj) -> bytes:
+    """``obj`` saved with ``torch.save`` into bytes, ready for ``send_blob``."""
     buffer = io.BytesIO()
     torch.save(obj, buffer)
     return buffer.getvalue()
 
 
 def from_bytes(data: bytes):
+    """The object ``to_bytes`` made, loaded onto the CPU with ``weights_only=True``:
+    tensors and plain data only, never code."""
     return torch.load(io.BytesIO(data), map_location="cpu", weights_only=True)
 
 
@@ -134,6 +137,10 @@ class BlobAssembler:
         self.fields: dict = {}
 
     def add(self, header: dict, body: bytes) -> Optional[bytes]:
+        """Take one ``blob`` frame. Returns the whole blob once its last frame has
+        arrived and the joined bytes match the digest the frames carry, None while
+        frames are still to come. A frame out of order, or with part numbers that
+        disagree with the first's, raises ``WireError``."""
         part, parts = header.get("part"), header.get("parts")
         if not isinstance(part, int) or not isinstance(parts, int) or parts < 1:
             raise WireError("blob frame without part numbers")

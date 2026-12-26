@@ -68,6 +68,8 @@ def media_samples(batch: Dict[str, object], root: Union[str, Path]) -> List[dict
 
 
 def speech_samples(batch: Dict[str, object], root: Union[str, Path]) -> List[dict]:
+    """The utterance ids of a speech batch: each one's path relative to the speech root
+    and its size, one entry per row."""
     paths = batch.get("path")
     if not isinstance(paths, (list, tuple)):
         raise RegionError("this speech batch does not name its utterances")
@@ -91,6 +93,10 @@ class MediaReader:
             collections.OrderedDict()
 
     def _windows(self, path: Path, start: int, count: int) -> List[dict]:
+        """``count`` consecutive windows of ``path`` from window ``start``. The file's
+        open decoder is advanced when it has not passed ``start`` yet, else the file is
+        decoded again from its beginning; at most ``open_files`` decoders stay open (the
+        least recently used is dropped). ``RegionError`` when the file ends first."""
         from ..data.media import decode_media_windows
 
         key = str(path)
@@ -160,6 +166,10 @@ class SpeechReader:
                 continue
 
     def load(self, samples: List[dict]) -> Dict[str, object]:
+        """The utterances ``speech_samples`` named, read from this device's copy and
+        collated as the coordinator's loader collates them. ``RegionError`` for an
+        utterance missing here, of another size than the coordinator's, or not
+        trainable here."""
         from ..data.speech import SpeechCorpusDataset
 
         loaded = []
@@ -200,5 +210,6 @@ def batch_source(region: str):
 
 
 def describe_corpus(media: Optional[Path], speech: Optional[Path]) -> dict:
+    """Which corpus copies this host has (``media``, ``speech``), for its hello."""
     return {"media": bool(media and Path(media).exists()),
             "speech": bool(speech and Path(speech).exists())}
