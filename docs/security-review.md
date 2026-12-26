@@ -1148,6 +1148,37 @@ token by `postMessage`, addressed to the life's origin only, after the framed pa
 (`hbp-page-ready`); the life's page takes it only from its parent frame on the same host. The
 page token was the life's to know already: nothing new reaches it.
 
+**The machines' agents.** On every machine but the main one, a machine agent (`agent.py`) under
+the owner's account applies that machine's part of the placement plan. Its link to the manager
+is the device link's transport (`brain/distributed/transport.py`: TLS 1.3 with a pre-shared key,
+framed, every body checked by its SHA-256), with a key of its own: 32 random bytes made by the
+owner's `./hbp agent pair NAME` (or `./hbp add NAME`) on the main machine, kept there
+(`agents/NAME.key`) and on the machine (`agent/key`), 0600, carried once by the code the owner
+copies by hand, never given to a container. Its other end is the manager, not the life's device
+coordinator: the life's process holds the devices' keys and runs code the being may change, so
+it is never in an assignment's path and can neither send one, read one, nor stand in for either
+side. The door passes the link's port (47477) from the home network to the manager's loopback
+(47478), Docker's networks denied first. An agent takes two kinds of frame and nothing else: an
+assignment, which it checks against its own cards (`placement.refusal`, `brain/machines.py`'s
+rules) and applies whole with `./hbp up` or refuses whole, and a move's step, each a fixed
+operation on its own volumes; it never runs a command or loads code it is sent, and any other
+frame closes the link. A part that keeps what the life lived (the life, the world) never arrives
+by an assignment, only by a move.
+
+**Moves with data** (`move.py`, `volumes.py`). The life and the world go to another machine only
+whole and checked, never by a stop and a start: never in the night; the part stopped after the
+record says so; each volume packed as root in the image's own container with no network, the
+volume read-only, every file's digest and the record's newest row written down; sent in checked
+pieces; landed into staging volumes; verified there (every file and its digest, the chain whole
+and through the row it left with, the checkpoint loading through `load_payload`, the memories);
+swapped into the part's volumes there only when they are empty (a life there is never
+overwritten); done only when it runs there and writes its first new rows. Any failure first
+discards the copy there and starts the part again where it was, from volumes nothing touched;
+after a move, the old volumes are kept (nothing deletes them) and `./hbp up` no longer starts the
+part there, so the life never runs twice. What remains: a move of the life makes the other
+machine the main one, and the devices' join codes name the old address (the console says so;
+they are paired again from the new one).
+
 **What remains.**
 
 * *The console token is the house's key within the list above.* Whoever holds it, on the home

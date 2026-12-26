@@ -353,6 +353,21 @@ cards (a teacher never on a card older than Turing, a gateway never on a card) a
 with `./hbp up`, each GPU container pinned to its card. The life and the world keep what they
 lived: they move to another machine with their data, never by a stop and a start.
 
+**Other machines, and moving parts between them.** `./hbp add NAME` on the main machine prints two
+lines for the new one: `./hbp add --join CODE` (what it runs) and `./hbp agent join CODE` (its
+machine agent, which `./hbp up` there keeps running as you, and through which the console moves
+parts onto it: [security-review.md](security-review.md#the-owners-console-and-its-manager-added-after-the-review)).
+A part that keeps nothing of the life (the senses, the speech recogniser, the teacher, the
+household's models, the web gateway) moves by the plan: each machine's agent stops or starts its
+part. The life and the world move with everything they keep, `./hbp move life laptop:0` or
+`./hbp move world xeon:1` (or from the console): never in the night; paused, packed with every
+file's digest, sent over the home network, landed and checked on the new machine (the record's
+chain continuous, nothing missing, the checkpoint and the memories loading), then started there;
+if anything fails it runs where it was, as it was, and the old machine keeps its volumes either
+way. The new machine must be set up for the part first (`./hbp setup spark` or `./hbp setup world`
+there, without `./hbp up`). The agents' link uses TLS with a pre-shared key: a Python 3.13 or
+newer on each machine (`python3.13`; `./hbp up` says when there is none).
+
 **To see it without the machines:** `python -m brain.console.demo --set owner` (stand-in machines:
 a 12-core Xeon with 128 GB, a GTX 1080 and a GTX 1070, and a laptop with an RTX 2060; `--set spark`:
 the Spark set), then `http://127.0.0.1:18070/` with the token it prints. It runs nothing.
