@@ -95,14 +95,38 @@ class Pseudonymiser:
         return self.text(value)
 
 
+#: The prefix of a ``states`` column that holds its bond with one person
+#: (``bonds.<name>``: ``analysis._states`` flattens a state row's ``bonds``, keyed by name).
+_BONDS = "bonds."
+
+
 def people_seen(data: ResearchData) -> List[str]:
-    """The people the data names, in order of first appearance (for ``U`` numbers)."""
+    """The people the data names, in order of first appearance (for ``U`` numbers):
+    speakers (not films), whom it spoke to, who acted, session participants, and whom its
+    bonds name (a state row's ``bonds`` are keyed by name, ``record.MAY_NAME``), so that a
+    visitor known in the exported window only by its bond with them is pseudonymised too."""
     order: Dict[str, float] = {}
 
     def add(names: Iterable[Any], times: Iterable[Any]) -> None:
         for name, t in zip(names, times):
             if _a_person(name):
                 order[name] = min(order.get(name, float("inf")), float(t) if t == t else float("inf"))
+
+    states = data.states
+    if not states.empty:
+        for column in states.columns:
+            present = states[column].notna()
+            if str(column).startswith(_BONDS) and present.any():
+                add([str(column)[len(_BONDS):]], [states.loc[present, "t"].min()])
+    events = data.events
+    if not events.empty and "data.bonds" in events:
+        for text, t in zip(events["data.bonds"], events["t"]):
+            try:
+                bonds = json.loads(text) if isinstance(text, str) else None
+            except ValueError:                       # a forgotten field: "[forgotten]"
+                continue
+            if isinstance(bonds, dict):
+                add(list(bonds), [t] * len(bonds))
 
     utter = data.utterances
     if not utter.empty:
