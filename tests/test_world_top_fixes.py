@@ -8,6 +8,8 @@
   never set aside: every line said to that person waited for the whole timeout before the
   template spoke. A failure is now noticed (each tick's ``poll``, and the next ``reply``):
   the person talks with templates and the endpoint is tried again ``retry_seconds`` later.
+* A hosted person's prompt meant to keep a third of ``memory_lines`` of recent talk, but
+  ``[-int(n) // 3:]`` floors the negative number: 14 lines of 40, not 13.
 """
 
 from __future__ import annotations
@@ -104,3 +106,21 @@ def test_a_model_that_stops_answering_is_set_aside_until_it_is_tried_again(tmp_p
         assert time.monotonic() - minds.checked["Marit"] < 60.0   # tried again retry_seconds from now
     finally:
         served.close()
+
+
+# ------------------------------------------------------------------ a hosted person's prompt
+def test_a_hosted_persons_prompt_keeps_a_third_of_its_memory_lines_of_talk():
+    from world.nature import Nature
+    from world.people_host import HostedPerson, Memory
+
+    memory = Memory("Nora")
+    memory.talk.extend(f"[day 1 10:00] Ada: line {n}" for n in range(30))
+    person = HostedPerson("Nora", model=lambda messages: "", settings={"memory_lines": 40},
+                          nature=Nature(), memory=memory, log=lambda line: None)
+    perception = {"observation": {"clock": 10.0, "day": 1, "body": {}, "seen": [], "media": []},
+                  "person": {}}
+    user = person.prompt(perception, [])[1]["content"]
+    talk = user.split("Recent talk:\n", 1)[1].split("\n")
+    kept = [line for line in talk if line.startswith("[day 1 10:00] Ada: line ")]
+    assert len(kept) == 40 // 3 == 13                       # not 14: -40 // 3 floors to -14
+    assert kept[-1].endswith("line 29") and kept[0].endswith("line 17")

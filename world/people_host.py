@@ -508,7 +508,7 @@ class HostedPerson:
                                                       for n, p in list(self.memory.people.items())[:8]) + ".")
         if self.memory.notes:
             lines.append("Your notes: " + " | ".join(list(self.memory.notes)[-8:]))
-        recent = list(self.memory.talk)[-int(self.settings.get("memory_lines", 40)) // 3:]
+        recent = list(self.memory.talk)[-(int(self.settings.get("memory_lines", 40)) // 3):]   # a third of it
         if recent:
             lines.append("Recent talk:\n" + "\n".join(recent))
         if self.memory.events:
