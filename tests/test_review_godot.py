@@ -88,3 +88,16 @@ def test_a_refused_join_takes_no_one_over(people_world):
         assert refused["type"] == "error"
         ada.send(json.dumps({"type": "act", "action": {"verb": "none"}}))
         assert _answer(ada, {"type": "ping", "id": 2}, ("pong", "observation"))["type"] in ("pong", "observation")
+
+
+@needs_godot
+def test_a_runner_that_hosts_another_releases_the_first(people_world):
+    """A connection hosts one person: a runner that takes another instead gives the first
+    back to their routine (as a release would), or no one would ever release them."""
+    world = people_world
+    with _ws(world.url) as runner:
+        assert _answer(runner, {"type": "host", "name": "Marit", "token": world.token}, ("hosted",))["type"] == "hosted"
+        assert _hosted(world, "Marit")
+        assert _answer(runner, {"type": "host", "name": "Nora", "token": world.token}, ("hosted",))["type"] == "hosted"
+        assert _hosted(world, "Nora") and not _hosted(world, "Marit")
+        runner.send(json.dumps({"type": "release"}))

@@ -834,7 +834,8 @@ func _binary(s, packet: PackedByteArray) -> void:
 ##
 ## It is sent the person's card, goals, the rule about what they are, the hosting settings,
 ## the places and rooms they may name, and what they can do; the person's routine stops
-## while they are hosted.
+## while they are hosted. A connection hosts one person: one that hosted someone else
+## gives them back to their routine.
 func _host(s, m: Dictionary) -> void:
 	if not join.is_admin(str(m.get("token", ""))):
 		s.failures += 1
@@ -850,11 +851,14 @@ func _host(s, m: Dictionary) -> void:
 		if other != s and other.kind == "host" and other.name == who and other.ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
 			other.name = ""                  # the newer runner takes the person over
 			other.ws.close(1000, "taken over")
+	var before: String = s.name if s.kind == "host" else ""
 	s.kind = "host"
 	s.name = who
 	s.every = clampi(int(m.get("every", People.host_settings().get("perceive_every_ticks", 5))), 1, 50)
 	s.last_perceived = -1000000
 	a.controller.host(true)
+	if before != "" and before != who:
+		_release(before)                     # a connection hosts one person: the one it had goes back
 	var places = {}
 	for z in world.layout.zones:
 		places[str(z["name"])] = true
