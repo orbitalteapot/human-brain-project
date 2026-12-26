@@ -343,6 +343,48 @@ def sessions_of(root: PathLike) -> List[Dict[str, Any]]:
     return [info for info in list_sessions(root) if info.get("id")]
 
 
+#: What a session said of itself as it began, in its chained ``session.begin`` row, that a
+#: study reads (its membership, ``meta.prereg``; its conditions, ``meta.*``, ``protocol``,
+#: ``live``, ``learn``): the chain's wins over the session file, which is not chained.
+CHAINED = ("protocol", "learn", "live", "meta")
+
+
+def chained_begins(root: PathLike) -> Dict[str, Dict[str, Any]]:
+    """Each session's ``session.begin`` row's data, by the session's id, as the chain holds
+    it (the first row that begins it)."""
+    out: Dict[str, Dict[str, Any]] = {}
+    for row in tagged(root, "session.begin"):
+        data = row.get("data") or {}
+        sid = data.get("id") or (row.get("session") if isinstance(row.get("session"), str) else None)
+        if sid:
+            out.setdefault(str(sid), data)
+    return out
+
+
+def as_chained(info: Dict[str, Any], begun: Dict[str, Dict[str, Any]]) -> Tuple[Dict[str, Any], str]:
+    """A session file's ``info`` with what its chained ``session.begin`` row says of it
+    (``CHAINED``; ``begun``: ``chained_begins``) put over it, and how the file differed
+    from the chain ("" when it does not, or the chain has no row to say). A field the
+    chain holds forgotten (``FORGOTTEN``, someone withdrew) is the file's, redacted as it
+    was."""
+    data = begun.get(str(info.get("id")))
+    if data is None:
+        return info, ""
+    out, differs = dict(info), []
+    for key in CHAINED:
+        if key not in data or data[key] == FORGOTTEN or (key == "meta" and not isinstance(data[key], dict)):
+            continue
+        given = info.get(key) if key != "meta" else (info.get("meta") or {})
+        if given != data[key]:
+            differs.append(key)
+        out[key] = data[key]
+    if not differs:
+        return out, ""
+    return out, (f"its session file says {', '.join(f'{k} = {json.dumps(info.get(k), sort_keys=True)}' for k in differs)}, "
+                 f"its chained session.begin row {', '.join(f'{k} = {json.dumps(data[k], sort_keys=True)}' for k in differs)}"
+                 f": the file is not chained, so the chain's is used")
+
+
 # ------------------------------------------------------------------ windows
 @dataclass
 class Window:
@@ -513,12 +555,11 @@ def protocol_matches(wanted: str, session_protocol: Any) -> bool:
 
 # ------------------------------------------------------------------ names in text
 def names_in(text: str, names: Iterable[str]) -> List[str]:
-    """Which of ``names`` stand in ``text`` as words, in any letter case."""
-    found = []
-    for name in names:
-        name = str(name).strip()
-        if len(name) < 2 or name.startswith(FORGOTTEN):
-            continue
-        if re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", text, re.IGNORECASE):
-            found.append(name)
-    return found
+    """Which of ``names`` stand in ``text`` as words, in any spelling of them
+    (``names.NameFinder``: letter case, folded letters, accents)."""
+    from .names import NameFinder
+
+    wanted = [str(n).strip() for n in names]
+    wanted = [n for n in wanted if len(n) >= 2 and not n.startswith(FORGOTTEN)]
+    found = {name for _, _, name in NameFinder(wanted).spans(text)}
+    return [name for name in wanted if name in found]

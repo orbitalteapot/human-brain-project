@@ -666,7 +666,11 @@ class LifeMemory:
                     self.people._calibrate(known.pid, face, True)
                     self.people._learn(known, face, "", when=now)
             else:
-                recognition = self.people.perceive({"world": appearance(item), **face}, name=item.name,
+                # A person who did not agree that their face may be recorded (the life marks
+                # their body ``withheld``: brain/research/capture.py) is known by name alone:
+                # neither their avatar's look nor a face view of theirs is kept.
+                look = {} if "face" in getattr(item, "withheld", ()) else {"world": appearance(item)}
+                recognition = self.people.perceive({**look, **face}, name=item.name,
                                                    track=track, when=now, place=self.place)
                 if recognition.person is not None:
                     self._calibrated[(recognition.person.pid, "seen")] = now

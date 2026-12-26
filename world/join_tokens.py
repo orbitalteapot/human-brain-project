@@ -26,6 +26,10 @@ the realistic world in ``world/realistic/scripts/net_join.gd``):
   any token and with guests allowed, and the refusal says they withdrew. They come back
   only by consenting again: that registers them anew, with a new pseudonym and join token,
   and the name leaves the withdrawn digests.
+* **Not as someone who may not visit in person.** A registered person who did not agree
+  that their movement may be recorded, or whose consent is to an older text, is listed
+  under ``"refused"`` (``{name: why}``, ``brain.research.participants.refused_visitors``):
+  a join under their name is refused, saying why, with any token and with guests allowed.
 * **As nobody in particular**: only if the owner started the world with ``--allow-guests``
   (off by default). The visitor is called "guest 1", "guest 2", ... whatever name they
   asked for, and the ``joined`` reply says which (``"name"``).
@@ -50,6 +54,7 @@ import os
 import re
 import stat
 import time
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
@@ -97,6 +102,18 @@ def is_guest_name(name: str) -> bool:
     return bool(_GUEST.fullmatch(name or ""))
 
 
+def fold_name(name: Optional[str]) -> str:
+    """A name as every check of names compares it (the registry's ``find``, the digests of
+    withdrawn names, forgetting and pseudonymising): whatever its letter case, its
+    letters' folded forms (``ß`` as ``ss``, ``İ`` and ``ı`` as ``i``), its accents written
+    composed or decomposed, or written at all (``José``, ``Jose``), and its spaces. More
+    names compare equal so than strictly needed, never fewer: a spelling of a name that
+    withdrew is still theirs."""
+    text = unicodedata.normalize("NFKD", unicodedata.normalize("NFKD", str(name or "")).casefold())
+    text = "".join(c for c in text if not unicodedata.combining(c)).replace("\u0131", "i")
+    return " ".join(text.split())
+
+
 def name_digest(name: Optional[str], salt: str) -> str:
     """A name as the registry and the visitors file keep the names of people who withdrew:
     the SHA-256 of ``salt:name`` (the name stripped and lower-cased; "" for no name or no
@@ -120,21 +137,31 @@ def withdrawn_names(value: object) -> Tuple[str, frozenset]:
     return (salt, digests) if salt and digests else ("", frozenset())
 
 
+def name_digests(name: Optional[str], salt: str) -> List[str]:
+    """Every digest a withdrawn name is kept and looked for by: as ``net_join.gd`` computes
+    it (``name_digest``: stripped and lower-cased), and of its folded form (``fold_name``),
+    which every other spelling of it shares. One entry when the two are the same."""
+    found = [name_digest(name, salt), name_digest(fold_name(name), salt)]
+    return [d for i, d in enumerate(found) if d and d not in found[:i]]
+
+
 def withdrew(name: Optional[str], withdrawn: Tuple[str, frozenset]) -> bool:
-    """Whether ``name`` is one of the names ``withdrawn`` (``withdrawn_names``) keeps."""
+    """Whether ``name`` is one of the names ``withdrawn`` (``withdrawn_names``) keeps, in any
+    spelling (``name_digests``)."""
     salt, digests = withdrawn
-    mine = name_digest(name, salt)
-    return bool(mine) and any(hmac.compare_digest(mine, d) for d in digests)
+    return any(hmac.compare_digest(mine, d) for mine in name_digests(name, salt) for d in digests)
 
 
 # ------------------------------------------------------------------ the visitors file
 def write_visitors(path: os.PathLike, visitors: Dict[str, Dict[str, str]],
-                   withdrawn: Optional[Dict[str, object]] = None) -> Path:
+                   withdrawn: Optional[Dict[str, object]] = None,
+                   refused: Optional[Dict[str, str]] = None) -> Path:
     """Write the visitors file: ``{name: {"sha256": digest, "pseudonym": ...}}`` for each
-    person who may join under their name, and ``withdrawn`` (``{"salt", "names"}``: the
+    person who may join under their name, ``withdrawn`` (``{"salt", "names"}``: the
     digests of the names of people who withdrew, ``name_digest``), so a join under one of
-    those names is refused as theirs. Owner-only (0600), through a temporary file, never
-    through a link."""
+    those names is refused as theirs, and ``refused`` (``{name: why}``: registered people
+    who may not visit in person, for want of consent), whose joins are refused with why.
+    Owner-only (0600), through a temporary file, never through a link."""
     path = Path(path)
     if path.is_symlink():
         raise PermissionError(f"{path} is a symbolic link: the visitors file must be a file of its own")
@@ -151,6 +178,8 @@ def write_visitors(path: os.PathLike, visitors: Dict[str, Dict[str, str]],
     salt, digests = withdrawn_names(withdrawn)
     if digests:
         body["withdrawn"] = {"salt": salt, "names": sorted(digests)}
+    if refused:
+        body["refused"] = {str(name): str(why) for name, why in sorted(refused.items()) if str(name).strip()}
     temporary = path.with_name(path.name + ".tmp")
     if temporary.is_symlink():
         temporary.unlink()
@@ -200,6 +229,14 @@ def _visitors_in(data: Dict[str, object]) -> Dict[str, Tuple[str, str]]:
     return out
 
 
+def _refused_in(data: Dict[str, object]) -> Dict[str, Tuple[str, str]]:
+    """``{casefolded name: (name, why)}`` of the people a visitors file says may not visit
+    in person."""
+    listed = data.get("refused") if isinstance(data.get("refused"), dict) else {}
+    return {str(name).strip().casefold(): (str(name).strip(), str(why)) for name, why in listed.items()
+            if str(name).strip()}
+
+
 def read_visitors(path: Optional[os.PathLike]) -> Dict[str, Tuple[str, str]]:
     """``{casefolded name: (name, sha256)}`` from a visitors file; {} if there is none.
     A link, a file of another user or a file that is not JSON is refused (PermissionError,
@@ -236,7 +273,9 @@ class JoinRules:
     A visitor's join under the name of someone who withdrew is refused, whatever token it
     brings (the admin token too) and whether or not guests are let in, and the refusal says
     so: they come back only by consenting again, which lists their name with a new join
-    token, and a name the file lists as a visitor is joined as before."""
+    token, and a name the file lists as a visitor is joined as before. So is a join under
+    the name of a registered person who may not visit in person (the file's ``refused``),
+    saying why."""
 
     def __init__(self, admin_token: str, being_token: str = "",
                  visitors_file: Optional[os.PathLike] = None, allow_guests: bool = False):
@@ -248,6 +287,7 @@ class JoinRules:
         self._stamp: Optional[Tuple[int, int]] = None
         self._table: Dict[str, Tuple[str, str]] = {}
         self._withdrawn: Tuple[str, frozenset] = ("", frozenset())
+        self._refused: Dict[str, Tuple[str, str]] = {}
         self.problem = ""                    # why the visitors file could not be read, if so
 
     def visitors(self) -> Dict[str, Tuple[str, str]]:
@@ -264,9 +304,10 @@ class JoinRules:
             try:
                 data = _read_file(path) if stamp is not None else {}
                 self._table, self._withdrawn = _visitors_in(data), withdrawn_names(data.get("withdrawn"))
+                self._refused = _refused_in(data)
                 self.problem = ""
             except (OSError, ValueError) as error:
-                self._table, self._withdrawn = {}, ("", frozenset())
+                self._table, self._withdrawn, self._refused = {}, ("", frozenset()), {}
                 self.problem = f"the visitors file {path} cannot be used: {error}"
             self._stamp = stamp
         return self._table
@@ -287,9 +328,18 @@ class JoinRules:
         return ops is not None and str(message.get("op") or "status") in ops and \
             same_token(str(message.get("token") or ""), self._being)
 
+    def refused(self, name: str) -> str:
+        """Why the visitors file says ``name`` may not visit in person (a registered person
+        without the consent it takes), or ""."""
+        self.visitors()
+        found = self._refused.get(str(name).strip().casefold())
+        return found[1] if found else ""
+
     def registered(self, name: str) -> bool:
-        """Whether the visitors file lists ``name`` (in any letter case)."""
-        return str(name).strip().casefold() in self.visitors()
+        """Whether the visitors file lists ``name`` (in any letter case), as a visitor or as
+        one who may not visit in person."""
+        folded = str(name).strip().casefold()
+        return folded in self.visitors() or folded in self._refused
 
     def taken(self, name: str) -> bool:
         """A name the being may not take (a visitor's or a guest's)."""
@@ -317,6 +367,8 @@ class JoinRules:
             return Admission(False, error="a body joins as a 'being' or a 'visitor'", about_token=False)
         if name and self.withdrew(name):
             return Admission(False, error=WITHDREW.format(name=name), about_token=False)
+        if name and self.refused(name):
+            return Admission(False, error=self.refused(name), about_token=False)
         if admin:
             return Admission(True, name, admin=True) if name else \
                 Admission(False, error="a body needs a name", about_token=False)

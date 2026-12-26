@@ -215,6 +215,13 @@ that paused, and is the first report of that night; the writer then writes a
 adds a ``note`` saying that it did not lift the pause, and why. A life whose code writes a
 report by day (faulty, or changed by itself) so lifts nothing.
 
+**Consent.** What a registered participant did not agree may be recorded
+(``participants.withheld``; everything while their consent is to an older text) never
+reaches the file: the writer replaces the words of a ``heard`` line they spoke or a
+``request`` they made, and the text of a ``world`` event that names one who did not agree
+to their movement, with ``participants.not_recorded`` and says which in the row's
+``"withheld"`` (``participants.Consents.row``), whoever sent the row.
+
 **Participants** given to ``begin`` are checked against ``participants.json`` in the
 record's folder when it exists (``brain/research/participants.py``): one who withdrew is
 refused (``ParticipantRefused``), by pseudonym or by the salted digest the registry keeps
@@ -232,6 +239,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import socket
 import stat
 import subprocess
@@ -603,6 +611,12 @@ class ResearchRecord:
         #: Called with each row just written (welfare rules, live views). A listener may
         #: write rows itself; one that raises is dropped, with a ``note`` saying so.
         self.listeners: List[Callable[[Dict[str, Any]], None]] = []
+        #: What may not be recorded about whom (``participants.Consents``), as read from the
+        #: registry in the record's folder, and that file's identity when it was read.
+        self._consents: Any = None
+        self._consents_of: Optional[Tuple] = None
+        #: The newest row written for a request that carried an id (``request``).
+        self.answered: Optional[Dict[str, Any]] = None
         # ``paused``: the pause as this writer found it, so reading back stops here (pause_of).
         self.event("record.open", {"pid": os.getpid(), "host": socket.gethostname(),
                                    "provenance": provenance_of if provenance_of is not None
@@ -654,6 +668,10 @@ class ResearchRecord:
         self._handle.write(json.dumps(row, ensure_ascii=False, separators=(",", ":"),
                                       allow_nan=False) + "\n")
         self.seq, self.prev = self.seq + 1, row["hash"]
+        if request:
+            # Written, whatever fails after it (a sync, head.json): the writer process answers
+            # a request sent again with this row, never a second one (recorder.Recorder.handle).
+            self.answered = row
         self._unsynced += 1
         self._sync()
         effect = _pausing(row)
@@ -673,8 +691,10 @@ class ResearchRecord:
             self._handle.flush()
             os.fsync(self._handle.fileno())
             self._unsynced, self._synced_at = 0, time.monotonic()
+            # head.json is said again at every sync (and the newest row says the same): it
+            # is replaced whole, but not synced each time.
             _write_json(self.root / "head.json", {"seq": self.seq - 1, "hash": self.prev,
-                                                  "day": self._day, "t": self.clock()})
+                                                  "day": self._day, "t": self.clock()}, durable=False)
 
     # -------------------------------------------------------------- writing rows
     def event(self, kind: str, data: Optional[Dict[str, Any]] = None, who: str = "",
@@ -694,6 +714,9 @@ class ResearchRecord:
             # row's own ``t`` says what the clock said.
             day = max(utc_day(when), self._latest_day)
             self._latest_day = day
+            # Nothing a participant did not agree may be recorded reaches the file: whoever
+            # sent the row, the writer leaves it out (participants.Consents.row).
+            data = self.consents().row(str(kind), data or {}, str(who or ""))
             self._file_for(day)
             row = self._append(kind, data, who, tick, when, request=request)
             for listener in list(self.listeners):
@@ -711,6 +734,30 @@ class ResearchRecord:
             if night_report(row):
                 self._night_reported(row, arrived)
             return row
+
+    def consents(self):
+        """What may not be recorded about whom (``participants.Consents``), from the
+        participants registry in the record's folder, read again whenever that file
+        changes. No registry: nothing is withheld. A registry that cannot be read leaves
+        the consents last read in force (none, if it never could be)."""
+        from .participants import Consents, Registry
+
+        path = self.root / REGISTRY
+        try:
+            info = path.stat()
+            identity: Optional[Tuple] = (info.st_ino, info.st_size, info.st_mtime_ns)
+        except OSError:
+            identity = None
+        if identity != self._consents_of or self._consents is None:
+            if identity is None:
+                self._consents = Consents()
+            else:
+                try:
+                    self._consents = Consents.of(Registry(path).people)
+                except (OSError, ValueError):
+                    self._consents = self._consents or Consents()
+            self._consents_of = identity
+        return self._consents
 
     def _night_reported(self, row: Dict[str, Any], arrived: float) -> None:
         """A night's ``report`` row arrived at ``arrived`` (the writer's clock). It lifts
@@ -1130,12 +1177,45 @@ def _repair_tail(path: Path) -> Optional[Dict[str, Any]]:
     return None
 
 
-def _write_json(path: Path, value: Dict[str, Any]) -> None:
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.unlink(missing_ok=True)                        # a leftover (or a planted link) goes first
-    with open(tmp, "w", encoding="utf-8", opener=_owner_only) as handle:
-        handle.write(json.dumps(value, ensure_ascii=False, indent=1, default=_plain))
-    os.replace(tmp, path)
+def write_atomically(path: PathLike, data: Union[str, bytes], mode: Optional[int] = None,
+                     durable: bool = True) -> Path:
+    """Write ``data`` to ``path`` whole or not at all: into a temporary file beside it (a
+    leftover one, or a link planted there, removed first; made new, never through a link;
+    ``mode``, default the folder's, ``file_mode``), synced, then renamed over ``path``, and
+    the folder synced so the rename itself survives a crash (``durable``; a file written
+    again every few seconds, such as ``head.json``, may pass False). Returns ``path``."""
+    path = Path(path)
+    temporary = path.with_name(path.name + ".tmp")
+    if temporary.is_symlink() or temporary.exists():
+        temporary.unlink()
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(temporary, flags, file_mode(path.parent) if mode is None else mode)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(data.encode("utf-8") if isinstance(data, str) else bytes(data))
+            out.flush()
+            if durable:
+                os.fsync(out.fileno())
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+    os.replace(temporary, path)
+    if durable:
+        try:
+            folder = os.open(path.parent, os.O_RDONLY)
+        except OSError:
+            return path
+        try:
+            os.fsync(folder)
+        except OSError:
+            pass                                       # a folder that cannot be synced (some filesystems)
+        finally:
+            os.close(folder)
+    return path
+
+
+def _write_json(path: Path, value: Dict[str, Any], durable: bool = True) -> None:
+    write_atomically(path, json.dumps(value, ensure_ascii=False, indent=1, default=_plain), durable=durable)
 
 
 # ------------------------------------------------------------------ reading
@@ -1144,25 +1224,43 @@ def day_files(root: PathLike = DEFAULT_ROOT) -> List[Path]:
     return sorted((Path(root) / "days").glob("*.jsonl"))
 
 
+#: A row's time, read from the start of its line without parsing the rest: the writer
+#: writes ``seq`` first and ``t`` second (``_append``).
+_TIME = re.compile(rb'^\{"seq":\d+,"t":(-?[0-9][0-9.eE+-]*)[,}]')
+
+
 def rows(root: PathLike = DEFAULT_ROOT, start: Optional[float] = None, end: Optional[float] = None,
          kinds: Optional[Sequence[str]] = None, session: Optional[str] = None) -> Iterator[Dict[str, Any]]:
     """Rows in order, optionally within ``[start, end)`` (Unix seconds), of some kinds,
-    or written while a session was open. Reading never needs the writer's lock."""
+    or written while a session was open. Reading never needs the writer's lock.
+
+    A row's time need not be after the row before it (a time sync may step the writer's
+    clock back), and a row is in the day file of its time or a later one (days only move
+    forward: a clock set back across midnight keeps writing the newest day). So the day
+    files before ``start``'s day are not read, and every one from it on is, the days after
+    ``end``'s too (a clock set back may have left rows of the window there): each line's
+    time is read from its start (``_TIME``), and only the lines inside the window are
+    parsed."""
     wanted = set(kinds) if kinds else None
     first = utc_day(start) if start is not None else None
-    last = utc_day(end) if end is not None else None
     for path in day_files(root):
-        if (first and path.stem < first) or (last and path.stem > last):
+        if first and path.stem < first:
             continue
-        with path.open("r", encoding="utf-8") as handle:
-            for line in handle:
-                if not line.endswith("\n"):
+        with path.open("rb") as handle:
+            for raw in handle:
+                if not raw.endswith(b"\n"):
                     break                                   # being written: not committed yet
-                row = json.loads(line)
+                if start is not None or end is not None:
+                    found = _TIME.match(raw)
+                    if found is not None:
+                        t = float(found.group(1))
+                        if (start is not None and t < start) or (end is not None and t >= end):
+                            continue
+                row = json.loads(raw)
                 if start is not None and row["t"] < start:
                     continue
                 if end is not None and row["t"] >= end:
-                    return
+                    continue
                 if wanted and row["kind"] not in wanted:
                     continue
                 if session is not None and not _in_session(row, session):

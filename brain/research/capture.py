@@ -151,6 +151,47 @@ def _num(value: Any, digits: int = 4) -> Optional[float]:
     return round(value, digits) if math.isfinite(value) else None
 
 
+def withhold(obs, consents) -> List[Any]:
+    """Keep what a participant did not agree may be recorded out of what reaches the life
+    this tick (``participants.Consents``; ``docs/research/consent.md``): their words are not
+    heard (a line of theirs is taken out of ``obs.heard``: everything it hears, its
+    memories keep word for word, so without consent to their words they cannot take part by
+    speaking), their voice's sound is dropped (no voice signature or print is made of it),
+    and the world's face box of their body is dropped (no face view) with their avatar's
+    look marked not to be kept (``withheld`` on the ``Seen``: the people memory keeps no
+    appearance of them). Changes ``obs`` in place. Returns the lines taken out, as copies
+    whose words read ``participants.not_recorded("words")``: the record still says that
+    they spoke, and when, and nothing of what they said."""
+    from .participants import not_recorded
+
+    if obs is None or not consents:
+        return []
+    out, kept = [], []
+    for line in list(getattr(obs, "heard", None) or []):
+        scopes = consents.withheld(getattr(line, "speaker", "")) if not getattr(line, "own", False) else frozenset()
+        if "voice" in scopes and getattr(line, "audio", None) is not None:
+            try:
+                line.audio = None
+            except AttributeError:
+                pass
+        if "words" in scopes and getattr(line, "text", ""):
+            out.append(dataclasses.replace(line, text=not_recorded("words"))
+                       if dataclasses.is_dataclass(line) else line)
+            continue
+        kept.append(line)
+    if out:
+        obs.heard = kept
+    for item in getattr(obs, "seen", None) or []:
+        scopes = consents.withheld(getattr(item, "name", "")) if getattr(item, "kind", "") == "person" else frozenset()
+        if "face" in scopes:
+            try:
+                item.face = []
+                item.withheld = tuple(sorted(scopes))
+            except AttributeError:
+                pass
+    return out
+
+
 def heard_data(heard) -> Tuple[Dict[str, Any], str]:
     """A ``world.api.Heard`` as a ``heard`` row holds it, and the row's ``who``: its words,
     who, from how far and how loud, whether it was a film's line (``media``: no ``who``),
@@ -423,6 +464,18 @@ class Capture:
         return self.write("life.stop", data)
 
     # ---------------------------------------------------- what it lived
+    def consents(self):
+        """What may not be recorded about whom (``participants.Consents``): the record's
+        writer reads the registry (the life, under its own account, cannot), and says it in
+        every answer (``recorder.RemoteRecord``); a record written here reads it itself."""
+        from .participants import Consents
+
+        found = getattr(self.record, "consents", None)
+        try:
+            return found() if callable(found) else Consents()
+        except Exception:  # noqa: BLE001 — never stops the life: the writer withholds all the same
+            return Consents()
+
     def heard(self, heard, tick: Optional[int] = None, **extra) -> Optional[Dict[str, Any]]:
         """A ``world.api.Heard``: its words, who, from how far and how loud, and whether
         it was a film's line (``media``) rather than someone in the room. ``source`` and

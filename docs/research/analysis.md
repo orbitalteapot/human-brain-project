@@ -253,7 +253,8 @@ The export contains:
   every cell (`who`, `speaker`, `to`, an action's `target`, `participant_names`) and to
   column names.
 - Names are also replaced inside free text, wherever the name stands as a whole word, in
-  any letter case: "hello anna" becomes "hello R01".
+  any spelling: "hello anna" becomes "hello R01", and so do "WEISS" for "Weiß" and "Jose"
+  for "José" (`brain/research/names.py`, the folding forgetting uses too).
 - A registry entry may list `aliases` (nicknames). They are replaced the same way.
 - A person the data names but the registry does not list gets `U01`, `U02` and so on,
   numbered afresh for each export. The manifest says how many there were.

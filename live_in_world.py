@@ -1208,6 +1208,14 @@ class Living:
         obs = being.observation
         began = time.perf_counter()                                     # life: latency
         world_before = self.timing["world_seconds"]
+        # >>> research: what a participant did not agree may be recorded reaches nothing of
+        # it (their words are not heard, their voice's sound and face are not kept); the
+        # record says only that they spoke (brain/research/capture.py, withhold)
+        if self.research is not None:
+            from brain.research.capture import withhold
+
+            self._withheld_lines = withhold(obs, self.research.consents())
+        # <<< research
         if getattr(session, "life", None) is not None:      # life memory: what it lived, kept
             with self.lock:
                 session.life.observe(obs)
@@ -1337,11 +1345,14 @@ class Living:
         """A ``heard`` row for each line heard this tick (its own voice heard back is in
         its ``said`` rows), and a ``world`` row for what happened; the rows by line."""
         rows = {}
+        withheld, self._withheld_lines = list(getattr(self, "_withheld_lines", ())), []
         for heard in obs.heard:
             if heard.text and not heard.own:
                 row = self.research.heard(heard, tick=obs.tick, **extra)
                 if row is not None:
                     rows[id(heard)] = row["seq"]
+        for heard in withheld:                  # they spoke; their words are not recorded
+            self.research.heard(heard, tick=obs.tick, **extra)
         self.research.world(obs, tick=obs.tick)
         return rows
 

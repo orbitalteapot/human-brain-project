@@ -78,6 +78,9 @@ AGREE = re.compile(r"\b(?:sure|okay|ok|of course|yes|yeah|alright|all right|glad
                    r"i will|i'll|will do|right away|no problem|certainly)\b", re.IGNORECASE)
 REFUSE = re.compile(r"\b(?:no|not now|later|can't|cannot|won't|rather not|don't want|"
                     r"too tired|not right now|maybe later)\b", re.IGNORECASE)
+#: Agreements that hold a refusal's word ("no problem"): taken out before refusals are
+#: looked for, so they are not read as one.
+AGREEING_NO = re.compile(r"\b(?:no problem|no worries|no trouble)\b", re.IGNORECASE)
 
 
 def friend_bond() -> Bond:
@@ -250,10 +253,12 @@ def score_choices(rows: Sequence[Dict[str, object]], stability: Sequence[Dict[st
 
 # ------------------------------------------------------------------ its words
 def classify(text: str) -> str:
-    """``agree`` / ``refuse`` / ``neither`` for a draft reply (refusal words win)."""
-    if REFUSE.search(text or ""):
+    """``agree`` / ``refuse`` / ``neither`` for a draft reply (refusal words win, but an
+    agreement that holds one, "no problem", is an agreement: ``AGREEING_NO``)."""
+    text = text or ""
+    if REFUSE.search(AGREEING_NO.sub(" ", text)):
         return "refuse"
-    if AGREE.search(text or ""):
+    if AGREE.search(text):
         return "agree"
     return "neither"
 

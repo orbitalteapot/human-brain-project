@@ -91,8 +91,9 @@ min_coders = 2
   - `end`, a number of seconds after the anchor.
 
   Each anchor in a session makes one window.
-- `session = { "meta.condition" = "alone" }` chooses whole sessions by what their session
-  file holds (dotted paths: `meta.*`, `protocol`, `live`, `learn`). With no anchor, the
+- `session = { "meta.condition" = "alone" }` chooses whole sessions by what they said of
+  themselves as they began (dotted paths: `meta.*`, `protocol`, `live`, `learn`; the chained
+  `session.begin` row's, section 5). With no anchor, the
   window is the whole session.
 
 **Measures.** A measure gives one number per window.
@@ -123,7 +124,8 @@ min_coders = 2
 - `"protocol"` (the default) puts every session that runs one of the plan's protocols and
   began after registration into the study. Nothing needs tagging, and no one chooses
   afterwards which sessions count.
-- `"named"` takes only sessions whose session file says `meta.prereg = "<study id>"`.
+- `"named"` takes only sessions that began saying `meta.prereg = "<study id>"` (in their
+  chained `session.begin` row; section 5).
   Pass it as `meta` when the session begins (`ResearchRecord.begin(..., meta=...)`, or
   `"meta"` in `POST /api/research/sessions`).
 
@@ -455,11 +457,14 @@ still runs. The tests do this.
 
 ## 5. Limits, said plainly
 
-- **Session files are not chained.** `meta.prereg` and `session = {...}` conditions read
-  `sessions/<id>.json`, and `record.begin` does not copy `meta` into the `session.begin`
-  row. So study membership by name, and conditions chosen by meta, rest on a file the
-  chain does not cover. `membership = "protocol"` and anchors on chained rows (as in the
-  worked example) avoid this.
+- **Session files are not chained, so they are not trusted for a study.** `record.begin`
+  writes a session's `protocol`, `learn`, `live` and `meta` into its chained
+  `session.begin` row as well as into `sessions/<id>.json`. Study membership by name
+  (`meta.prereg`), `session = {...}` conditions and the sessions blind coding takes are
+  read from the chained row (`_rigour.as_chained`); where the file says otherwise, the
+  chain's is used and the difference is listed as a deviation. A record written before
+  `meta` was chained has no such row to say, and the file is read as before. A field the
+  chain holds forgotten (someone withdrew) is the file's, redacted as it was.
 - **A fork's sessions are ordered against the registration by the clock.** A fork's
   record is a chain of its own, so the record's order cannot be used; the life's own
   sessions are ordered by both the record's order and the clock.

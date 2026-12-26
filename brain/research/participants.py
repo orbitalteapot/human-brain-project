@@ -75,7 +75,7 @@ import os
 import stat
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Sequence, Tuple, Union
 
 from .record import DEFAULT_ROOT, FORGOTTEN
 
@@ -172,6 +172,134 @@ def trip_consent(entry: Dict[str, Any]) -> bool:
     return _version_number(version) >= _version_number(TRIP_CONSENT_VERSION)
 
 
+# ------------------------------------------------------------------ what may be recorded
+#: Kinds of row whose ``text`` is the words of the one who acted (``who``; a heard line's
+#: ``speaker``): what a person who did not agree that their words may be recorded leaves
+#: out of the record.
+WORD_KINDS = ("heard", "request")
+
+
+def not_recorded(scope: str) -> str:
+    """What stands where a person's ``scope`` (one of ``RECORDED``) would have been
+    recorded but was not, for want of their consent: the record says so, and no more."""
+    return f"[not recorded: no consent to record their {scope}]"
+
+
+def withheld(entry: Dict[str, Any]) -> FrozenSet[str]:
+    """What may not be recorded about a registered person (of ``RECORDED``;
+    ``docs/research/consent.md``, "Anything you do not tick is not recorded about you, or
+    you cannot take part in that way"): nothing for the owner and the household (they take
+    part without a consent record); for a researcher or guest, every scope their consent
+    does not list, and every scope while they have no consent record or theirs is to an
+    older text (``consent_outdated``: nothing about them is recorded until they agree to
+    the current one); everything for one who withdrew."""
+    entry = entry or {}
+    if entry.get("withdrawn"):
+        return frozenset(RECORDED)
+    if entry.get("role") not in NEEDS_CONSENT:
+        return frozenset()
+    consent = entry.get("consent") or {}
+    if not consent or consent_outdated(entry):
+        return frozenset(RECORDED)
+    return frozenset(RECORDED) - set(consent.get("recorded") or [])
+
+
+def visit_refused(entry: Dict[str, Any]) -> str:
+    """Why a registered person may not visit the world in person, or "" when they may.
+    Their body's movement in the world is recorded and perceived wherever they go: one
+    who did not agree that their movement may be recorded cannot take part that way, and
+    neither can one whose consent is to an older text, until they agree to the current
+    one (``withheld``). They may still take part without a body of their own."""
+    entry = entry or {}
+    if "movement" not in withheld(entry) or entry.get("withdrawn"):
+        return ""
+    who = entry.get("pseudonym", "?")
+    outdated = consent_outdated(entry)
+    if outdated or not entry.get("consent"):
+        return (f"{who} visits again once they have read the consent text as it is now and agreed "
+                f"(version {CONSENT_VERSION}, docs/research/consent.md): until then nothing about them is "
+                f"recorded, and in the world their movement would be")
+    return (f"{who} did not agree that their movement in the world may be recorded, so they cannot visit it "
+            f"in person (docs/research/consent.md); they take part without a body of their own")
+
+
+class Consents:
+    """What may not be recorded about whom (``withheld``), by name: each registered name
+    and the nicknames its entry lists (``aliases``), found in any spelling of it
+    (``world.join_tokens.fold_name``). A name the registry does not have is withheld
+    nothing: it may take part, and its session says so (``contract.md`` §3).
+
+    ``row`` applies it to a record row as the record's writer is given it; the life reads
+    ``withheld`` for what reaches its memories (``brain/research/capture.py``,
+    ``withhold``)."""
+
+    def __init__(self, table: Optional[Dict[str, Iterable[str]]] = None):
+        from world.join_tokens import fold_name
+
+        #: ``{name: withheld scopes}``, only names withheld something.
+        self.table: Dict[str, FrozenSet[str]] = {str(n): frozenset(str(s) for s in scopes)
+                                                 for n, scopes in (table or {}).items() if scopes}
+        self._folded = {fold_name(n): scopes for n, scopes in self.table.items() if fold_name(n)}
+        self._finders: Dict[str, Any] = {}
+
+    @classmethod
+    def of(cls, people: Dict[str, Dict[str, Any]]) -> "Consents":
+        """The consents of a registry's people (``{name: entry}``)."""
+        table: Dict[str, FrozenSet[str]] = {}
+        for key, entry in (people or {}).items():
+            if str(key).startswith(FORGOTTEN):
+                continue                          # withdrawn: their name is nowhere
+            scopes = withheld(entry or {})
+            for name in [key, *[str(a) for a in (entry or {}).get("aliases") or []]]:
+                if scopes and str(name).strip():
+                    table[str(name).strip()] = scopes
+        return cls(table)
+
+    def __bool__(self) -> bool:
+        return bool(self.table)
+
+    def withheld(self, name: Any) -> FrozenSet[str]:
+        """The scopes not recorded about ``name`` (empty for anyone else)."""
+        from world.join_tokens import fold_name
+
+        return self._folded.get(fold_name(name), frozenset()) if isinstance(name, str) and name else frozenset()
+
+    def names(self, scope: str) -> List[str]:
+        """Every name withheld ``scope``."""
+        return sorted(n for n, scopes in self.table.items() if scope in scopes)
+
+    def as_table(self) -> Dict[str, List[str]]:
+        """``{name: [scopes]}`` as JSON holds it (the record's writer gives the life this)."""
+        return {name: sorted(scopes) for name, scopes in sorted(self.table.items())}
+
+    def _finder(self, scope: str):
+        if scope not in self._finders:
+            from .names import NameFinder
+
+            self._finders[scope] = NameFinder(self.names(scope))
+        return self._finders[scope]
+
+    def row(self, kind: str, data: Dict[str, Any], who: str = "") -> Dict[str, Any]:
+        """A record row's ``data`` as it may be recorded: the words of one who did not agree
+        that their words may be (a heard line they spoke, a request they made) and a
+        world event that names one who did not agree that their movement may be, each
+        replaced by ``not_recorded``, with ``withheld`` saying which. Anything else as it
+        is (the entity's own words and state are its own)."""
+        if not self.table or not isinstance(data, dict):
+            return data
+        out, kept = dict(data), set()
+        actor = data.get("speaker") if kind == "heard" and data.get("speaker") else who
+        if kind in WORD_KINDS and "words" in self.withheld(actor) and isinstance(out.get("text"), str):
+            out["text"] = not_recorded("words")
+            kept.add("words")
+        if kind == "world" and isinstance(out.get("text"), str) and self._finder("movement").holds(out["text"]):
+            out["text"] = not_recorded("movement")
+            kept.add("movement")
+        if kept:
+            out["withheld"] = sorted(set(out.get("withheld") or []) | kept)
+        return out
+
+
 def forgotten_key(pseudonym: str) -> str:
     """The key a withdrawn person's entry is kept under: no name, the pseudonym."""
     return f"{FORGOTTEN} {pseudonym}"
@@ -222,13 +350,18 @@ class Registry:
 
     # -------------------------------------------------------------- reading
     def find(self, who: str) -> Tuple[str, Dict[str, Any]]:
-        """``(key, entry)`` for a name (any case) or a pseudonym. KeyError if neither."""
+        """``(key, entry)`` for a name or a pseudonym, in any spelling of it
+        (``world.join_tokens.fold_name``: letter case, folded letters, accents). KeyError
+        if neither."""
+        from world.join_tokens import fold_name
+
         wanted = str(who).strip()
+        folded = fold_name(wanted)
         for key, entry in self.people.items():
-            if key.casefold() == wanted.casefold():
+            if fold_name(key) == folded:
                 return key, entry
         for key, entry in self.people.items():
-            if str(entry.get("pseudonym", "")).casefold() == wanted.casefold():
+            if fold_name(str(entry.get("pseudonym", ""))) == folded:
                 return key, entry
         raise KeyError(f"nobody called or pseudonymised {wanted!r} is in {self.path}")
 
@@ -328,12 +461,13 @@ class Registry:
         return withdrew(name, withdrawn_names(self.data.get(WITHDRAWN_NAMES)))
 
     def keep_withdrawn(self, name: str) -> None:
-        """Keep ``name`` among the names of people who withdrew: its salted digest only.
-        The salt is made with the first (random, 16 bytes) and kept, so a name can be
-        checked again later."""
+        """Keep ``name`` among the names of people who withdrew: its salted digests only
+        (``world.join_tokens.name_digests``: as the realistic world computes it, and of its
+        folded form, which every spelling of it shares). The salt is made with the first
+        (random, 16 bytes) and kept, so a name can be checked again later."""
         import secrets
 
-        from world.join_tokens import name_digest
+        from world.join_tokens import name_digests
 
         name = str(name or "").strip()
         if not name or name.startswith(FORGOTTEN):
@@ -342,20 +476,20 @@ class Registry:
         kept = dict(kept) if isinstance(kept, dict) else {}
         salt = str(kept.get("salt") or "") or secrets.token_hex(16)
         names = {str(n) for n in kept.get("names") or []}
-        names.add(name_digest(name, salt))
+        names.update(name_digests(name, salt))
         self.data[WITHDRAWN_NAMES] = {"salt": salt, "names": sorted(names)}
 
     def unkeep_withdrawn(self, name: str) -> bool:
-        """Take ``name``'s digest away (they registered again). Returns whether it was
+        """Take ``name``'s digests away (they registered again). Returns whether one was
         there."""
-        from world.join_tokens import name_digest
+        from world.join_tokens import name_digests
 
         kept = self.withdrawn_names()
-        mine = name_digest(name, str(kept.get("salt") or ""))
+        mine = [d for d in name_digests(name, str(kept.get("salt") or "")) if d]
         names = [str(n) for n in kept.get("names") or []]
-        if not mine or mine not in names:
+        if not any(d in names for d in mine):
             return False
-        names.remove(mine)
+        names = [n for n in names if n not in mine]
         if names:
             self.data[WITHDRAWN_NAMES] = {"salt": kept["salt"], "names": names}
         else:
@@ -483,19 +617,16 @@ class Registry:
 
     def save(self) -> None:
         """Owner-only (0600) — or 0640 in a record shared with its readers' group
-        (``record.shared_with_group``: the research page reads names when asked)."""
-        from .record import file_mode
+        (``record.shared_with_group``: the research page reads names when asked); whole or
+        not at all (``record.write_atomically``)."""
+        from .record import file_mode, write_atomically
 
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        mode = file_mode(self.path.parent)
-        temporary = self.path.with_name(self.path.name + ".tmp")
-        handle = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
-        with os.fdopen(handle, "w", encoding="utf-8") as out:
-            out.write(json.dumps(self.data, ensure_ascii=False, indent=1) + "\n")
-            out.flush()
-            os.fsync(out.fileno())
-        os.chmod(temporary, mode)
-        os.replace(temporary, self.path)
+        # Through a temporary file made new, never through a link (one planted there would
+        # take every name in the registry elsewhere), synced before it replaces the file.
+        written = write_atomically(self.path, json.dumps(self.data, ensure_ascii=False, indent=1) + "\n",
+                                   mode=file_mode(self.path.parent))
+        os.chmod(written, file_mode(self.path.parent))
 
 
 # ------------------------------------------------------------------ join tokens
@@ -534,10 +665,25 @@ def issue_join_token(registry: Registry, who: str, root: PathLike) -> Tuple[str,
 
 
 def visitors(registry: Registry) -> Dict[str, Dict[str, str]]:
-    """Who may join the world under their own name: everyone active with a join token."""
+    """Who may join the world under their own name: everyone active with a join token who
+    may visit in person (``visit_refused``)."""
     return {key: {"sha256": entry["join"]["sha256"], "pseudonym": entry.get("pseudonym", "")}
             for key, entry in registry.active().items()
-            if isinstance(entry.get("join"), dict) and entry["join"].get("sha256")}
+            if isinstance(entry.get("join"), dict) and entry["join"].get("sha256") and not visit_refused(entry)}
+
+
+def refused_visitors(registry: Registry) -> Dict[str, str]:
+    """``{name: why}`` for everyone active who may not visit in person (``visit_refused``):
+    the visitors file lists them so, and the world refuses a join under their name (or a
+    nickname of theirs), saying why, with any token and whether or not guests are let in."""
+    out: Dict[str, str] = {}
+    for key, entry in registry.active().items():
+        why = visit_refused(entry)
+        if why and entry.get("role") in VISITS:
+            for name in [key, *[str(a) for a in entry.get("aliases") or []]]:
+                if name.strip():
+                    out[name.strip()] = why
+    return out
 
 
 def visitors_file(root: PathLike, given: Optional[PathLike] = None) -> Path:
@@ -548,16 +694,19 @@ def visitors_file(root: PathLike, given: Optional[PathLike] = None) -> Path:
 
 
 def write_visitors_file(registry: Registry, path: PathLike) -> Path:
-    """The world's visitors file (``world/join_tokens.py``): names and token digests, and
-    the digests of the names of people who withdrew (``Registry.withdrawn_names``), so the
-    world refuses a join under one of them. Owner-only — or 0640 in a record shared with
+    """The world's visitors file (``world/join_tokens.py``): names and token digests, the
+    digests of the names of people who withdrew (``Registry.withdrawn_names``), so the
+    world refuses a join under one of them, and those who may not visit in person with why
+    (``refused_visitors``: no consent to their movement being recorded, or consent to an
+    older text), whose joins it refuses too. Owner-only — or 0640 in a record shared with
     its readers' group, as the registry (``record.file_mode``), so the owner can copy it to
     the world PC."""
     from world.join_tokens import write_visitors
 
     from .record import file_mode
 
-    written = write_visitors(path, visitors(registry), withdrawn=registry.withdrawn_names())
+    written = write_visitors(path, visitors(registry), withdrawn=registry.withdrawn_names(),
+                             refused=refused_visitors(registry))
     mode = file_mode(written.parent)
     if mode != 0o600:
         os.chmod(written, mode)
@@ -667,10 +816,9 @@ def _print_list(registry: Registry) -> None:
         agreed += " (old)" if consent_outdated(entry) else "" if trip_consent(entry) else " (no trips)"
         print(f"{entry.get('pseudonym', '?'):<10} {entry.get('role', '?'):<11} {agreed:<22} "
               f"{entry.get('withdrawn') or '-':<11} {key}")
-    kept = len(registry.withdrawn_names().get("names") or [])
-    if kept:
-        print(f"{kept} name{'s' if kept != 1 else ''} of people who withdrew {'are' if kept != 1 else 'is'} "
-              f"kept as a salted digest, not as written: a session or a join that names them is refused.")
+    if registry.withdrawn_names().get("names"):
+        print("The names of people who withdrew are kept as salted digests, not as written (a name may have "
+              "two, one for each way it is compared): a session or a join that names them is refused.")
 
 
 #: Where the stores are in one account's checkout, unless told otherwise.

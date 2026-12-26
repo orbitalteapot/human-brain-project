@@ -948,19 +948,33 @@ class ForkTarget:
 
     def close(self) -> None:
         """End the run: close the forked life, a Godot world and the record, verify the
-        record, then finish (``_finish``)."""
-        if self.life is not None:
-            self.life.close()
-            self.life = None
-        if self.godot is not None:
-            self.godot.stop()
-            self.godot = None
+        record, then finish (``_finish``). Each is done whatever the one before raised (a
+        forked life that fails to close must not leave its Godot world running, nor the
+        record open); the first error is raised again once all are done."""
+        failed: List[BaseException] = []
+
+        def attempt(work: Callable[[], None]) -> None:
+            try:
+                work()
+            except BaseException as error:  # noqa: BLE001 — every part is closed; the first is raised
+                failed.append(error)
+
+        life, self.life = self.life, None
+        godot, self.godot = self.godot, None
+        if life is not None:
+            attempt(life.close)
+        if godot is not None:
+            attempt(godot.stop)
         if self.record is not None and not self.record.closed:
-            self.record.close()
+            attempt(self.record.close)
         if self.record is not None:
-            self._verdict = verify(self.experiment.research)
-            self.verified = self._verdict.describe()
+            def verified() -> None:
+                self._verdict = verify(self.experiment.research)
+                self.verified = self._verdict.describe()
+            attempt(verified)
         self._finish()
+        if failed:
+            raise failed[0]
 
     def _finish(self) -> None:
         """The run is over: its line in ``summary.json``; its record to the research side

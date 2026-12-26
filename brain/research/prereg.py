@@ -703,8 +703,10 @@ def register(plan_path: PathLike, root: PathLike = DEFAULT_ROOT, who: str = "", 
     elif amend is not None and not earlier:
         problems.append(f"{plan.study} is not registered yet: register it first (no --amend)")
     if not earlier:
-        begun = [f"{records.label(r)}:{info['id']}" for r in records.roots for info in rg.sessions_of(r)
-                 if (info.get("meta") or {}).get("prereg") == plan.study]
+        begun = [f"{records.label(r)}:{info['id']}" for r in records.roots
+                 for chained in [rg.chained_begins(r)] for info in rg.sessions_of(r)
+                 if plan.study in ((info.get("meta") or {}).get("prereg"),
+                                   (rg.as_chained(info, chained)[0].get("meta") or {}).get("prereg"))]
         if begun:
             problems.append(f"{len(begun)} session(s) already name {plan.study} ({', '.join(begun[:3])}): a plan is "
                             "registered before any session of its study")
@@ -985,16 +987,24 @@ def _after(reg: Registration, status: SessionStatus, main_label: str) -> Tuple[b
     return True, ""
 
 
-def _candidates(plan: Plan, records: rg.Records, regs: List[Registration]) -> Tuple[List[SessionStatus], List[str]]:
-    """Sessions that belong to the study, in the order they began, and notes on sessions
-    of its protocols that do not."""
-    out, notes = [], []
+def _candidates(plan: Plan, records: rg.Records,
+                regs: List[Registration]) -> Tuple[List[SessionStatus], List[str], List[str]]:
+    """Sessions that belong to the study, in the order they began; notes on sessions of
+    its protocols that do not; and the sessions of the study (by the chain or by their
+    file) whose session file differs from their chained ``session.begin`` row in what a
+    study reads (``_rigour.as_chained``: the chain's is used, and the difference is a
+    deviation)."""
+    out, notes, differ = [], [], []
     first_reg = regs[0] if regs else None
     for root in records.roots:
         label = records.label(root)
-        for info in rg.sessions_of(root):
+        begun = rg.chained_begins(root)
+        for filed in rg.sessions_of(root):
+            info, differs = rg.as_chained(filed, begun)
             named = (info.get("meta") or {}).get("prereg")
             runs = any(rg.protocol_matches(p, info.get("protocol")) for p in plan.protocols)
+            if differs and (named == plan.study or (filed.get("meta") or {}).get("prereg") == plan.study or runs):
+                differ.append(f"session {label}:{info['id']}: {differs}")
             if named == plan.study:
                 out.append(SessionStatus(label, root, info, True))
             elif named and runs:
@@ -1004,7 +1014,7 @@ def _candidates(plan: Plan, records: rg.Records, regs: List[Registration]) -> Tu
                 if first_reg is not None and float(info.get("started") or 0) >= first_reg.t:
                     out.append(SessionStatus(label, root, info, False))
     out.sort(key=lambda s: (s.started, s.record, s.id))
-    return out, notes
+    return out, notes, differ
 
 
 def study_sessions(study: str, records: Union[PathLike, rg.Records] = DEFAULT_ROOT) -> List[SessionStatus]:
@@ -1272,7 +1282,7 @@ def check_study(plan_or_study: Union[PathLike, str], records: Union[None, PathLi
         return out
     # The plan in effect: the one registered before the first session of the study.
     probe = parse_plan(regs[0].plan_text, "", regs[0].sha256) if regs[0].intact() else file_plan
-    candidates, notes = _candidates(probe, records, regs) if probe else ([], [])
+    candidates, notes, differ = _candidates(probe, records, regs) if probe else ([], [], [])
     out.notes += notes
     reg = _governing(regs, candidates[0] if candidates else None)
     out.registration = reg
@@ -1287,8 +1297,9 @@ def check_study(plan_or_study: Union[PathLike, str], records: Union[None, PathLi
         return out
     out.plan = plan
     if reg.seq != regs[0].seq or probe is None:
-        candidates, notes = _candidates(plan, records, regs)
+        candidates, notes, differ = _candidates(plan, records, regs)
         out.notes = notes
+    out.deviations += differ
     if file_sha:
         out.file_matches = file_sha == reg.sha256
         if not out.file_matches:

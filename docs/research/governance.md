@@ -36,7 +36,15 @@ python -m brain.research.participants show R01 --holdings   # what is kept about
 - **Consent record** (researchers and guests must have one): `{"date", "text_version",
   "recorded"}`. `text_version` is the version of `consent.md` they read. `recorded` is what
   they agreed may be recorded: any of `words`, `voice`, `face`, `movement` (all four by
-  default). The household has none (`consent: null`).
+  default). The household has none (`consent: null`). What they did not tick is not
+  recorded (`participants.withheld`, `Consents`), and everything is withheld while their
+  consent is to an older text: the record's writer replaces their words in a heard line or
+  a request, and a world event naming one who did not agree to their movement, with
+  `[not recorded: no consent to record their words]` (the row's `withheld` says which);
+  the life does not hear their words, drops their voice's sound and their face box, and
+  keeps no look of them (`capture.withhold`; the writer tells the life in every answer,
+  since the life cannot read the registry); and one without consent to their movement is
+  turned away at the world's door (the visitors file's `refused`, `visiting.md`).
 - **Enrolment**: arguments after `--` on an `add` go to `scripts/enrol_owner.py --role
   <role>`, the same path the owner's enrolment takes. The entity then knows the person by
   voice (signature and voice print) and by name from their first visit:
@@ -72,8 +80,11 @@ python -m brain.research.participants show R01 --holdings   # what is kept about
 Withdrawing re-keys their entry `[forgotten] R02`: the name is kept nowhere in clear. On
 its own that made them a stranger: a session naming them was admitted with a note
 (`docs/soak.md`, J). So the registry also keeps `withdrawn_names` (`contract.md` §2): the
-SHA-256 of a random salt and their name (stripped, lower-cased), one per person who
-withdrew, sorted, with neither their pseudonym nor the date beside it. It is written by
+SHA-256 of a random salt and their name (stripped and lower-cased, and, where it differs,
+folded as every check of names folds it: `world.join_tokens.fold_name`, so any spelling of
+the name is found), for each person who withdrew, sorted, with neither their pseudonym nor
+the date beside it. The same folding is used by the registry's `find`, forgetting (the
+`Redactor`) and pseudonymising (`brain/research/names.py`). It is written by
 the record pass with the re-keying (and, for someone never registered, with their new
 pseudonym), and copied into the visitors file, so the world refuses a join under their
 name too (`visiting.md`, "Join tokens"). The scan after forgetting finds no name: a digest

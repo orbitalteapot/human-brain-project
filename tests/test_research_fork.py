@@ -286,3 +286,37 @@ def test_a_save_is_asked_for_with_the_token_on_the_lifes_own_machine_only():
     loopback, _, _ = served(SimpleNamespace(save_life=broken))
     answer = loopback.post("/api/research/save", json={}, headers=auth)
     assert answer.status_code == 503 and "disk full" in answer.json()["error"]
+
+
+def test_a_dead_run_whose_process_id_was_reused_is_seen_as_dead(tmp_path):
+    """A run's ``.running`` marker names its process. A container started again numbers its
+    processes afresh, so another process may hold that id now: the marker also says the
+    machine's boot and when its process started, and a process that is not that one does
+    not keep the run (and its copy of the life) counted as running."""
+    import os
+    import subprocess
+
+    home = tmp_path / "e1"
+    (home / "runs" / "1").mkdir(parents=True)
+    (home / "experiment.json").write_text(json.dumps({"id": "e1"}))
+    experiment = Experiment(home)
+    marker = home / "runs" / "1" / ".running"
+    other = subprocess.Popen(["sleep", "30"])              # the process that holds the id now
+    try:
+        try:
+            boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+            stat = Path(f"/proc/{other.pid}/stat").read_text()
+        except OSError:
+            pytest.skip("no /proc here to tell one process from another")
+        theirs = int(stat[stat.rindex(")") + 2:].split()[19])       # its start, in ticks since boot
+        marker.write_text(json.dumps({"pid": other.pid, "boot": boot, "started": theirs - 1}))
+        assert experiment.running() == []                   # the id is reused: the run is dead
+        marker.write_text(json.dumps({"pid": other.pid, "boot": "another-boot", "started": theirs}))
+        assert experiment.running() == []                   # the machine booted since
+        marker.write_text(json.dumps({"pid": other.pid, "boot": boot, "started": theirs}))
+        assert experiment.running() == [1]                  # the very process: running
+    finally:
+        other.kill()
+        other.wait()
+    marker.write_text(json.dumps({"pid": os.getpid(), "since": 0}))
+    assert experiment.running() == [1]                      # a marker from before: by its id, as before
