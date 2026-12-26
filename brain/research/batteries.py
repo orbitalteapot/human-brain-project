@@ -33,10 +33,16 @@ selfstate      whether its self-state drives its choices: the same moments with 
                (``brain/eval/selfstate.py``)
 practice       it practises N checkable questions as turns (this changes the fork:  protocols
                its policy logs them) and its accuracy and calibration per family
+lesions        which part of its brain does which job: every part of the brain's   protocols
+               map silenced in turn on the fork, every probe run, the dissociation
+               matrix with its intervals and findings (``brain/eval/lesions.py``,
+               ``brain/eval/lesion_probes.py``; ``docs/lesions.md``)
 =============  ==================================================================  ========
 
 Every measure leaves the session as it found it, except ``practice``. Nothing here may run
-on the life itself: only on a fork (``brain/research/fork.py``).
+on the life itself: only on a fork (``brain/research/fork.py``). ``ForkTarget.measure`` is the
+only caller that makes a ``Context`` with ``forked=True``, and ``lesions`` — which reaches
+inside the brain while it runs — refuses any other.
 """
 
 from __future__ import annotations
@@ -66,6 +72,9 @@ class Context:
     mind: Any
     seed: int = 0
     corpora: Optional[Path] = None
+    #: Made by a fork's target for its own forked life (``ForkTarget.measure``): what a measure
+    #: that silences parts of the brain while it runs (``lesions``) requires.
+    forked: bool = False
 
     @property
     def session(self):
@@ -373,6 +382,44 @@ def _practice_summary(result: Dict[str, Any]) -> Dict[str, Any]:
     return {k: whole.get(k) for k in ("n", "accuracy", "chance", "auroc")}
 
 
+# ------------------------------------------------------------------ lesions
+def _lesions(ctx: Context, args: Dict[str, Any]) -> Dict[str, Any]:
+    """The lesion study (``brain/eval/lesions.py``) on the fork's brain and narrative cortex: every
+    part of the map silenced in turn (or ``parts``; ``"a+b"`` together; ``subparts`` such as
+    ``self_system.metacognition`` too), every probe (or ``probes``) run on moments the fork's
+    beings live in a fake room; the brain is restored exactly after each lesion. Refused
+    unless the context is a fork's own."""
+    from ..eval import lesions as L
+    from ..eval.lesion_probes import Bench, chosen
+
+    if not ctx.forked:
+        raise RuntimeError("the lesion study silences parts of the brain while it runs: only on a fork "
+                           "(a protocol's measure step, brain/research/targets.py), never the living life")
+    life = getattr(getattr(ctx.session, "continuity", None), "life", None)
+    narrative = getattr(life, "narrative", None)
+    harness = L.Harness(ctx.model, narrative, subparts=tuple(args["subparts"] or ()))
+    bench = Bench(ctx.model, ctx.cfg, narrative, seed=ctx.seed, beings=int(args["beings"]),
+                  ticks=int(args["ticks"]))
+    asked = list(args["parts"] or harness.keys()) + list(args["together"] or ())
+    keys = [k for k in asked if all(part in harness.parts or part in harness.keys() for part in k.split("+"))]
+    result = L.run_matrix(harness, bench, probes=chosen(args["probes"]), parts=keys,
+                          draws=int(args["draws"]), permutations=int(args["permutations"]), seed=ctx.seed)
+    result["absent"] = [k for k in asked if k not in keys]     # parts this brain was made without
+    return L.jsonable(result)
+
+
+def _lesions_summary(result: Dict[str, Any]) -> Dict[str, Any]:
+    """The study at a glance: each part's verdict and jobs, the jobs measurable at all, the
+    double dissociations, and the probes waiting for a part."""
+    findings = result.get("findings") or {}
+    parts = {k: v.get("verdict") + (f": {', '.join(v.get('own') or v.get('elsewhere') or v.get('hits') or [])}"
+                                    if (v.get("own") or v.get("elsewhere") or v.get("hits")) else "")
+             for k, v in (findings.get("parts") or {}).items()}
+    return {"parts": parts, "measurable": findings.get("measurable"),
+            "double_dissociations": len(findings.get("double_dissociations") or []),
+            "waiting": sorted(result.get("waiting") or {})}
+
+
 BATTERIES: Dict[str, Battery] = {
     "awareness": Battery(
         "awareness", "1", ("brain/eval/awareness.py", "brain/eval/perturbation.py", "brain/eval/selfhood.py"),
@@ -400,6 +447,11 @@ BATTERIES: Dict[str, Battery] = {
     "practice": Battery(
         "practice", "1", ("brain/agency/practice.py",), {"count": 20}, _practice, _practice_summary,
         note="changes the fork: it practises", standard=False),
+    "lesions": Battery(
+        "lesions", "1", ("brain/eval/lesions.py", "brain/eval/lesion_probes.py", "scripts/brain_map.py"),
+        {"parts": None, "probes": None, "subparts": None, "together": None, "beings": 8, "ticks": 24,
+         "draws": 1000, "permutations": 1000}, _lesions, _lesions_summary,
+        note="silences each part of the fork's brain in turn (restored after each); a fork only", standard=False),
 }
 
 #: The standard battery, in the order it runs (``measure`` rows, ``development``).

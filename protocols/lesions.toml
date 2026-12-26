@@ -1,0 +1,32 @@
+# Which part of its brain does which job? The lesion study (brain/eval/lesions.py,
+# docs/lesions.md) on a fork of the newest checkpoint: every part of the brain's map silenced
+# in turn, every probe run on moments its beings live in a fake room, the brain restored
+# exactly after each lesion. The measure row holds the whole dissociation matrix, its
+# intervals and its findings. Run it at any age to see the parts take up their jobs.
+#
+#   python -m brain.research.protocol validate protocols/lesions.toml
+#   python -m brain.research.protocol run protocols/lesions.toml --checkpoint checkpoints/life.pt
+
+[protocol]
+name = "lesions"
+version = "1"
+description = """
+The lesion study on a copy: each part of the brain silenced in turn and every probe run, with
+the felt state's two routes (the self and the thalamic relay) and sight's two (the eyes and
+the scene) also silenced together. Nothing is learned from it.
+"""
+learn = false
+seed = 11
+
+[[steps]]
+do = "begin"
+title = "Which part of its brain does which job?"
+notes = "The dissociation matrix: every part of the map lesioned in turn on the fork, every probe."
+
+[[steps]]
+do = "measure"
+name = "lesions"
+args = { together = ["self_system+thalamus", "visual_cortex+scene_cortex"] }
+
+[[steps]]
+do = "end"

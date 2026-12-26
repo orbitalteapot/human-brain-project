@@ -952,7 +952,7 @@ class ForkTarget:
         life.stop_perturbation(f"measure {name}")
         corpora = Path(self.corpora) if self.corpora else None
         with _scratch(self.run.scratch):
-            data = measure(name, Context(life.living.mind, seed=seed, corpora=corpora), args)
+            data = measure(name, Context(life.living.mind, seed=seed, corpora=corpora, forked=True), args)
         data.update(fork=True, provenance=self.experiment.provenance(),
                     protocol=self.protocol.ident if self.protocol else "")
         self.write("measure", data)
