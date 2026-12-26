@@ -47,6 +47,16 @@ def cfg() -> Config:
     return Config()
 
 
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item, call):
+    """Each phase's report kept on the test (``report_setup``, ``report_call``): a fixture
+    shared by a module's tests reads in its teardown whether the test failed
+    (test_realistic_world.py's ``failed``, ``GodotWorld.after``)."""
+    report = yield
+    setattr(item, f"report_{report.when}", report)
+    return report
+
+
 @pytest.fixture(autouse=True)
 def _a_life_is_awake_whatever_the_hour(monkeypatch):
     """A life's night follows the machine's clock (01:00-05:00 local by default), so a

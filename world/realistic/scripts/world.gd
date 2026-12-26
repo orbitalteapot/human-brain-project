@@ -380,6 +380,7 @@ func _spawn(name_: String, kind: String, height: float = 1.7, color: Color = Col
 		figure = figure_override
 	body.setup(a.id, name_, kind, height, color, a.slot, assets, figure, shape, a.look)
 	body.smooth_motion = smooth
+	body.by_ticks = lockstep
 	_bodies_root.add_child(body)
 	a.body = body
 	agents[a.id] = a
@@ -643,7 +644,9 @@ func _sync_body(a, snap: bool = false) -> void:
 
 # ---------------------------------------------------------------------- the tick --
 func _physics_process(delta: float) -> void:
-	builder.flicker(Time.get_ticks_msec() / 1000.0)
+	# The fire's flicker: by the world's own time under lockstep (what a being's eyes see is
+	# decided by its ticks), by the wall clock otherwise.
+	builder.flicker(tick * C.TICK_SECONDS if lockstep else Time.get_ticks_msec() / 1000.0)
 	if paused or driven:
 		_hold_things()
 		return
@@ -696,6 +699,8 @@ func _step() -> void:
 		if a.reach_until < tick:
 			a.touch_place = ""
 		_sync_body(a)
+		if lockstep and a.body != null:
+			a.body.advance(C.TICK_SECONDS)
 	for t in things.values():
 		_update_thing_visual(t)
 	update_sky()
@@ -1174,7 +1179,10 @@ func _rest_at(t, x: float, y: float, z: float) -> void:
 		body.linear_velocity = Vector3.ZERO
 		body.angular_velocity = Vector3.ZERO
 		body.visible = true
-		body.sleeping = true if lockstep else false
+		# Under lockstep a thing put down stays exactly where the world put it: held still, so
+		# no physics frame between ticks moves it (only the world's rules do: a nudge, a kick).
+		body.freeze = lockstep
+		body.sleeping = lockstep
 
 
 func _do_drop(a, _target) -> void:
@@ -2150,7 +2158,8 @@ func ask(person_name: String, question: String, asker_name: String = "") -> Stri
 
 
 # ------------------------------------------------------------------------ space --
-func body_fits(x: float, y: float, radius: float, ignore: String) -> bool:
+func body_fits(x: float, y: float, radius: float, ignore: String,
+		mask: int = C.L_WORLD | C.L_GLASS | C.L_BODIES) -> bool:
 	var space = get_world_3d().direct_space_state
 	var shape = CapsuleShape3D.new()
 	shape.radius = radius
@@ -2158,7 +2167,7 @@ func body_fits(x: float, y: float, radius: float, ignore: String) -> bool:
 	var q = PhysicsShapeQueryParameters3D.new()
 	q.shape = shape
 	q.transform = Transform3D(Basis.IDENTITY, C.p2g(x, y, 0.05 + shape.height * 0.5))
-	q.collision_mask = C.L_WORLD | C.L_GLASS | C.L_BODIES
+	q.collision_mask = mask
 	var exclude: Array[RID] = []
 	if ignore != "" and agents.has(ignore) and agents[ignore].body != null:
 		exclude.append(agents[ignore].body.get_rid())

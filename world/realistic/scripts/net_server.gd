@@ -113,6 +113,17 @@ var max_sessions := MAX_SESSIONS
 # then building and sending the beings' observations) and the wait between ticks, in ms.
 var timing_every := 0
 var _timing := {"ticks": 0, "step": 0, "send": 0, "between": 0, "last": 0}
+var _tick_times := [0, 0]          # when the last tick began and when its step was done (--timing)
+# Lockstep waits for every connected being to act; one that has not acted for this many seconds
+# while the others waited is left out (it does nothing in the ticks, as a being that thinks for
+# longer than a tick does in real time) until it acts again (--lockstep-patience; 0: wait for it
+# forever). A connection left open by a client that stopped acting cannot stop the world.
+var lockstep_patience := 30.0
+var _first_act_ms := 0             # when a being first acted for the coming tick while others had not
+# Under lockstep a tick's observations wait for what the library still sends them (activities.gd's
+# waiting(): a film's frame at that tick, the dialogue of a film put on in it): what a being
+# perceives is decided by the world's ticks, never by how fast the library answered.
+var _held := false
 
 
 class Session:
@@ -138,6 +149,7 @@ class Session:
 	var door = null                 # net_gate.gd's Door: the peer's socket, pumped
 	var peer = ""
 	var trusted = false             # the being, a host or the owner: the larger budget
+	var left_out = false            # lockstep went on without it (lockstep_patience) until it acts again
 	var admin = false               # joined with the admin token
 	var allowance = 500.0
 	var sound_allowance = 512.0 * 1024.0
@@ -172,6 +184,7 @@ func start(the_world, options: Dictionary) -> bool:
 	join.setup(admin_token, being_token, visitors_file, bool(options.get("allow_guests", false)))
 	max_sessions = clampi(int(options.get("max_sessions", MAX_SESSIONS)), 1, 1024)
 	timing_every = maxi(int(options.get("timing", 0)), 0)
+	lockstep_patience = maxf(float(options.get("lockstep_patience", lockstep_patience)), 0.0)
 	print("Being token (the life joins with it): %s (readable only by you; give the life a copy)" % being_token_file)
 	var known: int = join.visitors().size()
 	print("Visitors join with their join token (%s: %d known%s); guests %s" % [visitors_file, known,
@@ -257,8 +270,10 @@ func _physics_process(delta: float) -> void:
 func _process(_delta: float) -> void:
 	if pace == "lockstep":
 		# Lockstep ticks as soon as every connected being has acted, not at the next physics
-		# frame (60 a second): a fast brain is no longer held to 30-60 ticks a second. Things
-		# rest asleep under lockstep (_rest_at), so no step depends on physics frames between.
+		# frame (60 a second): a fast brain is no longer held to 30-60 ticks a second. Nothing a
+		# being perceives depends on the frames between ticks: things are held still where the
+		# world puts them (_rest_at), a kicked ball rolls in its tick, the figures move by ticks,
+		# and the library's answers are waited for (_lockstep, activities.gd's waiting()).
 		_poll()
 		_lockstep()
 	if _status != null and Engine.get_process_frames() % 15 == 0:
@@ -272,19 +287,40 @@ func _process(_delta: float) -> void:
 
 
 func _lockstep() -> void:
-	var beings = _connected_beings()
-	if beings.is_empty():
+	if _held:
+		if world.activities != null and world.activities.waiting():
+			return
+		_held = false
+		_observe()
 		return
+	var beings = _connected_beings()
+	var silent = []
 	for s in beings:
 		if s.action == null:
+			silent.append(s)
+	if silent.size() == beings.size():
+		return
+	if not silent.is_empty():
+		var now := Time.get_ticks_msec()
+		if _first_act_ms == 0:
+			_first_act_ms = now
+		if lockstep_patience <= 0.0 or now - _first_act_ms < int(lockstep_patience * 1000.0):
 			return
+		for s in silent:
+			s.left_out = true
+			print("lockstep: %s has not acted in %d s while the others waited; the world goes on without it until it acts again" % [
+				s.name, int(lockstep_patience)])
+	if world.activities != null and world.activities.library.busy():
+		return        # what the tick needs is on its way: the catalogue, a film's dialogue, a book's pages
 	tick()
 
 
 func _connected_beings() -> Array:
+	# The beings lockstep waits for: connected, and not left out.
 	var out = []
 	for s in sessions:
-		if s.kind == "being" and s.name != "" and s.ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
+		if s.kind == "being" and s.name != "" and s.ws.get_ready_state() == WebSocketPeer.STATE_OPEN \
+				and not s.left_out:
 			out.append(s)
 	return out
 
@@ -310,19 +346,28 @@ func tick() -> void:
 				act["target"] = s.verb[1]
 				s.verb = null
 			world.set_action(s.name, act)
+	_first_act_ms = 0
 	var began: int = Time.get_ticks_usec() if timing_every > 0 else 0
 	world.step()
 	ticks += 1
 	if runner != null:
 		runner.update(world)
-	var stepped: int = Time.get_ticks_usec() if timing_every > 0 else 0
+	_tick_times = [began, Time.get_ticks_usec() if timing_every > 0 else 0]
+	if pace == "lockstep" and world.activities != null and world.activities.waiting():
+		_held = true                 # sent by _lockstep() when the library has answered
+		return
+	_observe()
+
+
+func _observe() -> void:
+	# The tick's observations: the beings', the hosted people's perceptions, the visitors' ticks.
 	for s in sessions:
 		if s.kind == "being" and s.waiting:
 			s.waiting = false
 			_send_observation(s)
 			_flush(s)
 	if timing_every > 0:
-		_timed(began, stepped, Time.get_ticks_usec())
+		_timed(_tick_times[0], _tick_times[1], Time.get_ticks_usec())
 	for s in sessions:
 		if s.kind != "host" or s.name == "" or world.agent(s.name) == null:
 			continue
@@ -582,6 +627,9 @@ func _handle(s, m: Dictionary) -> void:
 				_send_text(s, {"type": "error", "error": "unknown verb %s" % verb})
 				return
 			s.action = action
+			if s.left_out:
+				s.left_out = false
+				print("lockstep: %s acts again; the world waits for it again" % s.name)
 		"rename":
 			# The being was given a name: it is that from now on (and joins again as that).
 			if s.kind != "being" or s.name == "":

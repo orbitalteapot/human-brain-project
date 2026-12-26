@@ -29,6 +29,10 @@ being's action applies to the next tick and its observation comes back after it 
 being that thinks for longer than a tick simply does nothing in the ticks between, and
 everything it heard or felt in them arrives with its next observation. ``pace="lockstep"``
 steps as soon as every connected being has acted: accelerated life over a socket. A
+connected being that has not acted for ``lockstep_patience`` seconds (30; 0: forever)
+while the others waited is left out — it does nothing in the ticks, as a slow being does
+in real time — until it acts again, so a client that stopped acting but left its
+connection open cannot stop the world. A
 being whose connection drops without ``leave`` keeps its body in the world (asleep in
 bed overnight, say); joining again with the same name takes it back.
 
@@ -147,6 +151,9 @@ def refusal(client: Optional[str], headers) -> Optional[str]:
 
 
 _STATIC = Path(__file__).with_name("static")
+#: Seconds lockstep waits for a connected being that does not act while the others have
+#: (the Godot world's --lockstep-patience too).
+LOCKSTEP_PATIENCE = 30.0
 #: The realistic world's admin messages (``docs/realistic-world.md``), spoken here too.
 ADMIN = ("hello", "scenario", "scenario_result", "ask", "advance", "snapshot", "set_time", "log",
          "say_as", "mark", "cover_mirror", "place", "needs", "control", "catalogue", "household",
@@ -156,12 +163,15 @@ ADMIN = ("hello", "scenario", "scenario_result", "ask", "advance", "snapshot", "
 class Hub:
     """Who is connected, what each wants to do next tick, and the ticking itself."""
 
-    def __init__(self, world: World, pace: str = "realtime", speed: float = 1.0):
+    def __init__(self, world: World, pace: str = "realtime", speed: float = 1.0,
+                 lockstep_patience: float = LOCKSTEP_PATIENCE):
         if pace not in ("realtime", "lockstep"):
             raise ValueError("pace is 'realtime' or 'lockstep'")
         self.world = world
         self.pace = pace
         self.speed = speed
+        self.lockstep_patience = max(float(lockstep_patience), 0.0)
+        self.first_act: Optional[float] = None             # when a being first acted for the coming tick
         self.beings: Dict[str, Dict[str, Any]] = {}
         self.visitors: Dict[str, Dict[str, Any]] = {}
         self.hosts: Dict[str, Dict[str, Any]] = {}        # people played by a person-runner
@@ -196,6 +206,9 @@ class Hub:
 
     async def tick(self) -> None:
         async with self.lock:
+            if self.pace == "lockstep" and self.beings and all(b["action"] is None for b in self.beings.values()):
+                return                                  # a lockstep tick that another has just taken
+            self.first_act = None
             world = self.world
             for name, being in self.beings.items():
                 if being["action"] is not None and name in world.names:
@@ -249,6 +262,7 @@ class Hub:
         while True:
             if self.pace == "lockstep" and self.beings:
                 await asyncio.sleep(0.05)              # lockstep ticks are driven by the beings
+                await self.maybe_lockstep(waited=True)  # ... and by the patience with a silent one
                 continue
             next_at += TICK_SECONDS / self.speed
             await self.tick()
@@ -256,22 +270,42 @@ class Hub:
             if loop.time() - next_at > 1.0:            # fell far behind: do not try to catch up
                 next_at = loop.time()
 
-    async def maybe_lockstep(self) -> None:
-        if self.pace == "lockstep" and self.beings and all(b["action"] is not None for b in self.beings.values()):
-            await self.tick()
+    async def maybe_lockstep(self, waited: bool = False) -> None:
+        """Tick when every being lockstep waits for has acted (an act just came); with
+        ``waited`` (the run loop), when one has not acted for ``lockstep_patience`` seconds
+        while the others waited: it is left out until it acts again."""
+        if self.pace != "lockstep":
+            return
+        counted = [(name, b) for name, b in self.beings.items() if not b.get("left_out")]
+        silent = [(name, b) for name, b in counted if b["action"] is None]
+        if len(silent) == len(counted) or (waited and not silent):
+            return                                      # nobody acted, or the act that came last ticks
+        if silent:
+            now = asyncio.get_running_loop().time()
+            if self.first_act is None:
+                self.first_act = now
+            if not waited or not self.lockstep_patience or now - self.first_act < self.lockstep_patience:
+                return
+            for name, being in silent:
+                being["left_out"] = True
+                print(f"lockstep: {name} has not acted in {self.lockstep_patience:g} s while the others waited; "
+                      "the world goes on without it until it acts again")
+        await self.tick()
 
 
 def create_app(world: Optional[World] = None, pace: str = "realtime", speed: float = 1.0,
                admin_token: Optional[str] = None, being_token: Optional[str] = None,
                visitors_file: Optional[Path] = None, allow_guests: bool = False,
-               max_sessions: int = MAX_SESSIONS) -> FastAPI:
+               max_sessions: int = MAX_SESSIONS, lockstep_patience: float = LOCKSTEP_PATIENCE) -> FastAPI:
     """``admin_token``: what a person-runner must show to host people, and the owner for
     anything (a random one, in ``app.state.admin_token``, if not given); ``being_token``:
     what the being joins with (random, in ``app.state.being_token``, if not given);
     ``visitors_file``: who may join under their own name (``world/join_tokens.py``; none:
-    nobody but the owner); ``allow_guests``: unknown visitors join as "guest N"."""
+    nobody but the owner); ``allow_guests``: unknown visitors join as "guest N";
+    ``lockstep_patience``: how long lockstep waits for a being that does not act while the
+    others have (0: forever)."""
     world = world or World(clock="real")
-    hub = Hub(world, pace, speed)
+    hub = Hub(world, pace, speed, lockstep_patience)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -579,6 +613,8 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                         await ws.send_text(json.dumps({"type": "error", "error": f"unknown verb {action.verb}"}))
                         continue
                     hub.beings[name]["action"] = action
+                    if hub.beings[name].pop("left_out", False):
+                        print(f"lockstep: {name} acts again; the world waits for it again")
                     await hub.maybe_lockstep()
                 elif kind_of == "input" and name in hub.visitors:
                     visitor = hub.visitors[name]
@@ -702,6 +738,9 @@ def main() -> None:
                         help="let visitors without a join token in, as 'guest 1', 'guest 2', ...")
     parser.add_argument("--max-sessions", type=int, default=MAX_SESSIONS,
                         help="sockets served at once (default %(default)s)")
+    parser.add_argument("--lockstep-patience", type=float, default=LOCKSTEP_PATIENCE,
+                        help="seconds lockstep waits for a connected being that does not act while the others "
+                             "have; then it goes on without it until it acts again (0: forever; default %(default)s)")
     args = parser.parse_args()
     # The people's minds: each person's own model ("mind" in the household file), else
     # --llm for everyone without one, else templates (world/people_minds.py).
@@ -740,7 +779,7 @@ def main() -> None:
     print(f"The world is at http://{args.host}:{args.port}/  (beings: ws://{args.host}:{args.port}/ws)")
     uvicorn.run(create_app(world, args.pace, args.speed, admin_token=token, being_token=being,
                            visitors_file=Path(args.visitors_file), allow_guests=args.allow_guests,
-                           max_sessions=args.max_sessions),
+                           max_sessions=args.max_sessions, lockstep_patience=args.lockstep_patience),
                 host=args.host, port=args.port, log_level="warning", ws_max_size=MAX_MESSAGE)
     if snapshots is not None:
         snapshots.close()

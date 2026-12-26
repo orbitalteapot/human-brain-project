@@ -42,9 +42,10 @@ def _free_port() -> int:
 
 
 @contextlib.contextmanager
-def serving(world: World, pace: str = "realtime", speed: float = 4.0):
+def serving(world: World, pace: str = "realtime", speed: float = 4.0, **options):
     port = _free_port()
-    server = uvicorn.Server(uvicorn.Config(create_app(world, pace, speed, admin_token=ADMIN, being_token=BEING),
+    server = uvicorn.Server(uvicorn.Config(create_app(world, pace, speed, admin_token=ADMIN, being_token=BEING,
+                                                      **options),
                                            host="127.0.0.1", port=port, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
@@ -113,6 +114,21 @@ def test_lockstep_steps_when_every_being_has_acted():
         assert time.time() - t0 < 50 * TICK_SECONDS             # faster than real time
         a.leave("Ada")
         b.leave("Bo")
+
+
+def test_lockstep_goes_on_without_a_being_that_stopped_acting(capsys):
+    """The Godot world's test (test_realistic_world.py) against the reference server: a
+    connection left open but no longer acting holds lockstep only ``lockstep_patience``."""
+    from lockstep_checks import lockstep_patience_checks
+
+    with serving(World(seed=0, start="12:00", people=False), pace="lockstep", lockstep_patience=1.0) as port:
+        silent = RemoteWorld(f"ws://127.0.0.1:{port}/ws", token=BEING, timeout=30)
+        busy = RemoteWorld(f"ws://127.0.0.1:{port}/ws", token=BEING, timeout=30)
+        lockstep_patience_checks(silent, busy, 1.0)
+        silent.leave("Ada")
+        busy.leave("Kit")
+    said = capsys.readouterr().out
+    assert "lockstep: Ada has not acted in 1 s" in said and "lockstep: Ada acts again" in said
 
 
 def test_the_map_and_state_are_served():

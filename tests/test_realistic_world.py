@@ -491,10 +491,22 @@ def test_the_world_loads_the_owners_own_files(tmp_path):
 class GodotWorld:
     """A Godot world on a free port. Admin calls need its token: written (0600) to
     ``token_file`` at start (``.token``), or the one given with ``--admin-token`` in
-    ``extra``; ``client()`` is a RealisticWorld that has it."""
+    ``extra``; ``client()`` is a RealisticWorld that has it.
+
+    A world shared by a module's tests is handed to each test through a function fixture
+    that calls ``after(request.node)``: the clients the test made are closed (a being a
+    failed test left connected would hold a lockstep world for every test after it), and
+    after a test that failed the world is started afresh (``restart``), so one fault is one
+    failure."""
 
     def __init__(self, extra=(), render=False):
-        extra = list(extra)
+        self._extra, self._render = list(extra), render
+        self.clients = []
+        self._before = ""                       # what the worlds before a restart said
+        self._start()
+
+    def _start(self) -> None:
+        extra, render = list(self._extra), self._render
         given = extra[extra.index("--admin-token") + 1] if "--admin-token" in extra else None
         self.port = _free_port()
         self.token_file = Path(os.environ.get("TMPDIR", "/tmp")) / f"godot-world-{self.port}.token"
@@ -536,7 +548,31 @@ class GodotWorld:
         raise RuntimeError("the Godot world did not start: " + self.output())
 
     def client(self, **options) -> RealisticWorld:
-        return RealisticWorld(self.url, admin_token=self.token, **options)
+        made = RealisticWorld(self.url, admin_token=self.token, **options)
+        self.clients.append(made)
+        return made
+
+    def close_clients(self) -> None:
+        for made in self.clients:
+            try:
+                made.close()
+            except Exception:  # noqa: BLE001 - closing what a failed test left behind
+                pass
+        self.clients.clear()
+
+    def restart(self) -> None:
+        """The same world started afresh (a new port and token)."""
+        self.log.flush()
+        self.log.seek(0)
+        self._before += self.log.read()
+        self.close()
+        self._start()
+
+    def after(self, node) -> None:
+        """After one test of a module that shares this world (see the class)."""
+        self.close_clients()
+        if failed(node):
+            self.restart()
 
     @property
     def url(self) -> str:
@@ -545,9 +581,10 @@ class GodotWorld:
     def output(self) -> str:
         self.log.flush()
         self.log.seek(0)
-        return self.log.read()
+        return self._before + self.log.read()
 
     def close(self) -> None:
+        self.close_clients()
         for made in (self.token_file, self.being_token_file, self.visitors_file):
             if made.exists():
                 made.unlink()
@@ -569,13 +606,25 @@ class GodotWorld:
         self.log.close()
 
 
+def failed(node) -> bool:
+    """Whether this test failed so far (its set-up or its call: conftest.py keeps the reports)."""
+    return any(getattr(node, f"report_{when}", None) is not None and getattr(node, f"report_{when}").failed
+               for when in ("setup", "call"))
+
+
 @pytest.fixture(scope="module")
-def godot_world():
+def _godot_world():
     world = GodotWorld()
     yield world
     out = world.output()
     world.close()
     assert "SCRIPT ERROR" not in out, out[-4000:]
+
+
+@pytest.fixture
+def godot_world(_godot_world, request):
+    yield _godot_world
+    _godot_world.after(request.node)
 
 
 def _seen(obs, **match):
@@ -602,6 +651,23 @@ def test_godot_plain_protocol_round_trip(godot_world):
         with pytest.raises(websockets.exceptions.ConnectionClosed):
             ws.recv(timeout=10)                                 # the world closes after a leave
     assert "Plain" not in [a["name"] for a in godot_world.client(timeout=30).snapshot()["agents"]]
+
+
+@needs_godot
+def test_godot_lockstep_goes_on_without_a_being_that_stopped_acting():
+    """A connection a client left open but stopped acting on (a failed test's, a hung brain's)
+    holds a lockstep world only --lockstep-patience seconds, not for ever."""
+    from lockstep_checks import lockstep_patience_checks
+
+    server = GodotWorld(extra=["--no-people", "--lockstep-patience", "1"])
+    try:
+        lockstep_patience_checks(server.client(timeout=30), server.client(timeout=30), 1.0)
+        said = server.output()
+        assert "lockstep: Ada has not acted in 1 s" in said and "lockstep: Ada acts again" in said
+    finally:
+        out = server.output()
+        server.close()
+    assert "SCRIPT ERROR" not in out, out[-4000:]
 
 
 @needs_godot

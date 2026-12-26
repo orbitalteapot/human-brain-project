@@ -58,7 +58,7 @@ def library(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
-def godot_house(library):
+def _house(library):
     if GODOT is None:
         pytest.skip("no Godot 4.3+ binary (set GODOT_BIN or run get_godot.py)")
     world = GodotWorld(extra=["--library", library.url, "--no-people"])
@@ -66,6 +66,14 @@ def godot_house(library):
     out = world.output()
     world.close()
     assert "SCRIPT ERROR" not in out, out[-4000:]
+
+
+@pytest.fixture
+def godot_house(_house, request):
+    """The module's world, for one test: what the test connected is closed after it, and a
+    test that failed leaves a fresh world to the next (GodotWorld.after)."""
+    yield _house
+    _house.after(request.node)
 
 
 def _screen(obs):
@@ -215,6 +223,90 @@ def test_ball_and_hide_and_find_with_the_owner_in_the_realistic_world(godot_hous
         score = world.snapshot()["activities"]["hide"]
         assert score["found"] and score["hidden"] == "basket"
     world.close()
+
+
+# ------------------------------------------------------- a slow library, lockstep --
+#: A film whose first line begins in its first tick: said in the tick it was put on.
+EARLY = [(0.1, 0.4, "Wren: Hush, it is starting."), (0.5, 2.5, LINES[0][2]), (3.5, 5.5, LINES[1][2])]
+
+
+@pytest.fixture(scope="module")
+def _slow_house(tmp_path_factory):
+    """A world of its own whose library answers late: a film's dialogue 0.4 s after it is
+    asked for, each frame 0.05 s (a slow NAS, a loaded machine: CI run 51891329676)."""
+    if GODOT is None:
+        pytest.skip("no Godot 4.3+ binary (set GODOT_BIN or run get_godot.py)")
+    from synthetic_library import _clock, write_film
+
+    root = tmp_path_factory.mktemp("slow_library")
+    (root / "films").mkdir()
+    film = write_film(root / "films" / "Early.Words.2022.mp4")
+    film.with_suffix(".srt").write_text("".join(f"{n}\n{_clock(a)} --> {_clock(b)}\n{text}\n\n"
+                                                for n, (a, b, text) in enumerate(EARLY, 1)))
+    service = LibraryService(root)
+    slow = service.library
+    service.frame_now, dialogue = slow.frame, slow.dialogue        # the answers, at once (for the test)
+    slow.dialogue = lambda item_id: (time.sleep(0.4), dialogue(item_id))[1]
+    slow.frame = lambda *args, **kwargs: (time.sleep(0.05), service.frame_now(*args, **kwargs))[1]
+    world = GodotWorld(extra=["--library", service.url, "--no-people"])
+    world.service = service
+    yield world
+    out = world.output()
+    world.close()
+    service.close()
+    assert "SCRIPT ERROR" not in out, out[-4000:]
+
+
+@pytest.fixture
+def slow_house(_slow_house, request):
+    yield _slow_house
+    _slow_house.after(request.node)
+
+
+@needs_godot
+def test_a_slow_library_changes_nothing_the_being_perceives(slow_house):
+    """Under lockstep the world waits for the library: each film line is heard in the tick it
+    begins (the first one in the very tick the film was put on, its dialogue arriving after
+    that tick ran), and each observation's frame is the film at that tick, never an older one."""
+    service = slow_house.service
+    world = slow_house.client(timeout=60)
+    _ready(world, service)
+    film = service.library.of_kind("film")[0]
+    world.join("Ada")
+    world.place("Ada", 2.8, 2.2, math.pi / 2)
+    world.act("Ada", Action(verb="sit", target="sofa"))
+    obs = world.act("Ada", Action(verb="watch", target="tv"))
+    put_on = obs.tick
+    seen = [obs]
+    for _ in range(18):
+        seen.append(world.act("Ada", Action()))
+    heard = [(o.tick - put_on, h.text) for o in seen for h in o.heard if h.speaker == "film"]
+    assert heard == [(0, EARLY[0][2]), (2, EARLY[1][2]), (17, EARLY[2][2])]
+    for k, o in enumerate(seen):
+        screen = _screen(o)
+        assert o.tick == put_on + k and screen.position == pytest.approx(0.2 * (k + 1))
+        assert screen.frame == service.frame_now(film.id, round(0.2 * (k + 1), 3), 224).tobytes(), k
+    world.control("stop")
+
+
+@needs_godot
+def test_a_kicked_ball_rolls_in_its_tick_under_lockstep(slow_house):
+    """As in the reference world: it rolls in the tick it is kicked (up to 1.6 m, stopped by
+    what it meets) and then lies still, however many physics frames pass between ticks."""
+    world = slow_house.client(timeout=60)
+    world.join("Bo")
+    ball = lambda: next(t for t in world.snapshot()["things"] if t["id"] == "ball")  # noqa: E731
+    before = ball()
+    world.place("Bo", before["x"] - 0.5, before["y"], 0.0)                           # behind it, facing +x
+    assert "you kicked the ball" in world.act("Bo", Action(verb="play", target="ball")).events
+    kicked = ball()
+    rolled = kicked["x"] - before["x"]
+    assert 0.15 < rolled <= 1.6 + 1e-6 and kicked["y"] == pytest.approx(before["y"], abs=0.02)
+    for _ in range(10):
+        world.act("Bo", Action())
+        time.sleep(0.05)                                                             # physics frames go by
+    still = ball()
+    assert (still["x"], still["y"], still["z"]) == (kicked["x"], kicked["y"], kicked["z"])
 
 
 renders = pytest.mark.skipif(GODOT is None or shutil.which("xvfb-run") is None,

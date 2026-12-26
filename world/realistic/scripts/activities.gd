@@ -7,6 +7,12 @@
 # television's picture is the film itself, shown on the screen mesh (so the owner and
 # every being's eyes see it), and each watcher is given the film's frame at its eye
 # size as bytes beside its observation.
+#
+# The library answers a few frames after it is asked. Under lockstep the world waits for it
+# (waiting(), net_server.gd): a tick's observations carry that tick's frame, and a film's
+# lines are said in the tick they begin, even in the tick the film was put on (its dialogue
+# arriving after the tick ran: _dialogue_came). In real time the newest frame there is is
+# shown while the one for now comes, as the reference world's would be if it had to wait.
 extends Node
 
 const C = preload("res://scripts/consts.gd")
@@ -61,15 +67,17 @@ var board = null
 var hide = null
 var games: Array = []
 var history: Array = []
-var _frames: Dictionary = {}      # "screen|size|fit" -> {item, t, bytes, w, h, busy}
+var _frames: Dictionary = {}      # "screen|size|fit" -> {"got": {"item@t": frame}, "asked": {"item@t": true}, "shown"}
+var _wanted: Dictionary = {}      # "screen|size|fit" -> screen id: the frames this tick's observations show
 var _meals := 0
 var _shelved := false
 var computers: Dictionary = {}    # thing id -> computer dict (its computer: docs/computer.md)
 
 
 static func player(id: String, kind: String) -> Dictionary:
+	# "said": how far into the film its dialogue has been said (lines begun up to there).
 	return {"id": id, "kind": kind, "item": "", "title": "", "position": 0.0, "duration": 0.0, "playing": false,
-		"volume": 1.0, "started_by": "", "played": []}
+		"volume": 1.0, "started_by": "", "played": [], "said": 0.0}
 
 
 func setup(the_world, library_url: String) -> void:
@@ -90,6 +98,7 @@ func setup(the_world, library_url: String) -> void:
 		if world.things[tid].kind == "computer":
 			computers[tid] = computer(tid)
 	library.loaded.connect(_shelve)
+	library.dialogue_loaded.connect(_dialogue_came)
 	library.setup(library_url)
 
 
@@ -172,6 +181,7 @@ func _start(p: Dictionary, item: Dictionary, who) -> void:
 	p["title"] = str(item["title"])
 	p["duration"] = float(item.get("duration", 0.0))
 	p["position"] = 0.0
+	p["said"] = 0.0
 	p["playing"] = true
 	p["started_by"] = who.id if who != null else ""
 	(p["played"] as Array).erase(p["item"])
@@ -204,18 +214,21 @@ func control(op: String, pid: String = "tv", item = null, seconds = null, volume
 			p["playing"] = op == "resume" or (op == "toggle" and not p["playing"])
 			if p["playing"] and p["duration"] > 0.0 and p["position"] >= p["duration"]:
 				p["position"] = 0.0
+				p["said"] = 0.0
 			_log(who, "resume" if p["playing"] else "pause", p["item"], p["title"])
 		"seek", "skip":
 			if p["item"] == "":
 				return {"ok": false, "error": "nothing is playing"}
 			var target = float(seconds if seconds != null else 0.0) + (p["position"] if op == "skip" else 0.0)
 			p["position"] = clampf(target, 0.0, p["duration"] if p["duration"] > 0.0 else maxf(target, 0.0))
+			p["said"] = p["position"]
 			_log(who, "seek", p["item"], p["title"])
 		"stop":
 			_log(who, "stop", p["item"], p["title"])
 			p["item"] = ""
 			p["title"] = ""
 			p["position"] = 0.0
+			p["said"] = 0.0
 			p["duration"] = 0.0
 			p["playing"] = false
 			p["started_by"] = ""
@@ -254,13 +267,11 @@ func tick() -> void:
 			continue
 		if p["item"] == "" or not p["playing"]:
 			continue
-		var before: float = p["position"]
-		p["position"] = before + C.TICK_SECONDS
+		p["position"] += C.TICK_SECONDS
 		var at := _point(p)
 		if p["kind"] == "screen":
 			world._noise("film", at.x, at.y, FILM_SOUND * p["volume"], p["id"])
-			for line in library.lines_between(p["item"], before, p["position"]):
-				_speak_film(at.x, at.y, str(line[2]), p["volume"])
+			_say_lines(p)
 		else:
 			world._noise("music", at.x, at.y, MUSIC_SOUND * p["volume"], p["id"])
 		if p["duration"] > 0.0 and p["position"] >= p["duration"]:
@@ -282,6 +293,29 @@ func tick() -> void:
 		if world.tick > int(ready_until[id]):
 			ready_until.erase(id)
 	_refresh_frames()
+
+
+func _say_lines(p: Dictionary) -> void:
+	# The film's lines that began since its dialogue was last said, up to where it is now: this
+	# tick's (the reference world's lines_between(before, position)). Its dialogue not here yet
+	# (asked for when the film was put on), nothing is said; when it comes (_dialogue_came) the
+	# lines of the tick before are said then, and none older: under lockstep the world waits for
+	# it, so that is the tick the film was put on, and its observations are not sent before.
+	if not library.dialogue.has(p["item"]):
+		return
+	var from: float = p["said"]
+	if from < p["position"] - C.TICK_SECONDS - 1e-6:
+		from = p["position"] - C.TICK_SECONDS
+	var at := _point(p)
+	for line in library.lines_between(p["item"], from, p["position"]):
+		_speak_film(at.x, at.y, str(line[2]), p["volume"])
+	p["said"] = p["position"]
+
+
+func _dialogue_came(id: String) -> void:
+	for p in screens.values():
+		if p["item"] == id:
+			_say_lines(p)
 
 
 func _speak_film(x: float, y: float, text: String, volume: float) -> void:
@@ -308,13 +342,21 @@ func _speak_film(x: float, y: float, text: String, volume: float) -> void:
 
 
 # --------------------------------------------------------------- frames --
+const FRAMES_KEPT := 6               # frames kept per screen and size: now, the next, and a few before
+const FRAMES_ASKED := 2              # asked for at once per screen and size (now, and the next)
+
+
 func _refresh_frames() -> void:
 	# Keep each screen's picture current: the frame for every eye size someone watching
 	# asked for, and the picture drawn on the screen mesh.
+	_wanted.clear()
 	for p in screens.values():
 		if p["item"] == "":
 			if world.builder.has_method("set_screen"):
 				world.builder.set_screen(p["id"], null)
+			for k in _frames:
+				if k.begins_with(p["id"] + "|"):
+					_frames[k]["shown"] = ""
 			continue
 		var wanted := {}
 		for a in world.agents.values():
@@ -324,6 +366,7 @@ func _refresh_frames() -> void:
 		if world.can_render:
 			wanted["%d|full" % SCREEN_TEXTURE] = true
 		for key in wanted:
+			_wanted[p["id"] + "|" + key] = p["id"]
 			_want_frame(p, key)
 
 
@@ -332,34 +375,103 @@ func _near_screen(a, p: Dictionary) -> bool:
 	return Vector2(a.x, a.y).distance_to(c) <= SCREEN_RANGE + 1.0
 
 
+static func _moment(position: float) -> float:
+	return snappedf(position, C.TICK_SECONDS)
+
+
+static func _frame_name(item: String, t: float) -> String:
+	return "%s@%.3f" % [item, t]
+
+
 func _want_frame(p: Dictionary, key: String) -> void:
-	var slot: Dictionary = _frames.get_or_add(p["id"] + "|" + key, {"item": "", "t": -1.0, "bytes": PackedByteArray(),
-		"w": 0, "h": 0, "busy": false})
-	var t: float = snappedf(p["position"], C.TICK_SECONDS)
-	if slot["busy"] or (slot["item"] == p["item"] and absf(float(slot["t"]) - t) < 0.05):
-		return
-	slot["busy"] = true
-	var parts = key.split("|")
+	# The frame at the film's moment now and, while it plays, the next tick's, asked for while
+	# the beings think about this one: it is usually there when the tick comes.
+	var slot: Dictionary = _frames.get_or_add(p["id"] + "|" + key, {"got": {}, "asked": {}, "shown": ""})
+	var t := _moment(p["position"])
+	_fetch(slot, p, key, t)
+	if p["playing"] and (p["duration"] <= 0.0 or t + C.TICK_SECONDS <= p["duration"] + 1e-6):
+		_fetch(slot, p, key, _moment(t + C.TICK_SECONDS))
+	if key.ends_with("|full"):
+		_show(slot, p)
+
+
+func _fetch(slot: Dictionary, p: Dictionary, key: String, t: float) -> void:
 	var item: String = p["item"]
+	var fname := _frame_name(item, t)
+	if slot["got"].has(fname) or slot["asked"].has(fname) or slot["asked"].size() >= FRAMES_ASKED:
+		return                         # (a full slot asks again when an answer comes)
+	slot["asked"][fname] = true
+	var parts = key.split("|")
 	library.frame(item, t, int(parts[0]), parts[1], func(bytes: PackedByteArray, headers: Dictionary):
-		slot["busy"] = false
-		if bytes.is_empty():
-			return
-		slot["item"] = item
-		slot["t"] = t
-		slot["bytes"] = bytes
-		slot["w"] = int(headers.get("x-width", parts[0]))
-		slot["h"] = int(headers.get("x-height", parts[0]))
-		if parts[1] == "full" and world.builder.has_method("set_screen"):
-			var image = Image.create_from_data(slot["w"], slot["h"], false, Image.FORMAT_RGB8, bytes)
-			world.builder.set_screen(p["id"], image))
+		slot["asked"].erase(fname)
+		# Kept even when it failed (no bytes): the observation then shows no frame, as the
+		# reference world's does, and a lockstep world does not wait for it again.
+		slot["got"][fname] = {"item": item, "t": t, "bytes": bytes, "w": int(headers.get("x-width", parts[0])),
+			"h": int(headers.get("x-height", parts[0]))}
+		while slot["got"].size() > FRAMES_KEPT:
+			slot["got"].erase(slot["got"].keys()[0])
+		if p["item"] != "":
+			_want_frame(p, key)          # what the film wants now, if that was not it (and the picture)
+		elif parts[1] == "full":
+			_show(slot, p))
+
+
+func _current(slot: Dictionary, p: Dictionary):
+	# The frame at the film's moment now. Under lockstep that one or none: the tick waited for
+	# it (net_server.gd), and a being never sees an older picture than the tick's. In real time,
+	# while it comes, the newest of this film there is up to now.
+	var got: Dictionary = slot["got"]
+	var t := _moment(p["position"])
+	var exact = got.get(_frame_name(p["item"], t), null)
+	if exact != null or world.lockstep:
+		return exact
+	var best = null
+	for fname in got:
+		var e: Dictionary = got[fname]
+		if e["item"] == p["item"] and float(e["t"]) <= t + 1e-6 and not (e["bytes"] as PackedByteArray).is_empty() \
+				and (best == null or float(e["t"]) > float(best["t"])):
+			best = e
+	return best
+
+
+func _show(slot: Dictionary, p: Dictionary) -> void:
+	# The picture drawn on the television: the film's frame now.
+	if p["item"] == "" or not world.builder.has_method("set_screen"):
+		return
+	var e = _current(slot, p)
+	if e == null or (e["bytes"] as PackedByteArray).is_empty():
+		return
+	var fname := _frame_name(e["item"], e["t"])
+	if slot["shown"] == fname:
+		return
+	slot["shown"] = fname
+	world.builder.set_screen(p["id"], Image.create_from_data(e["w"], e["h"], false, Image.FORMAT_RGB8, e["bytes"]))
 
 
 func frame_for(p: Dictionary, size: int) -> PackedByteArray:
 	var slot = _frames.get(p["id"] + "|%d|crop" % size, null)
-	if slot == null or slot["item"] != p["item"] or (slot["bytes"] as PackedByteArray).size() != size * size * 3:
+	var e = _current(slot, p) if slot != null else null
+	if e == null or (e["bytes"] as PackedByteArray).size() != size * size * 3:
 		return PackedByteArray()
-	return slot["bytes"]
+	return e["bytes"]
+
+
+func frames_ready() -> bool:
+	# Every frame this tick's observations show (and the picture on the screen) is here, or
+	# failed. Asks again for any that changed since the tick (the owner's remote meanwhile).
+	for k in _wanted:
+		var p: Dictionary = screens[_wanted[k]]
+		if p["item"] == "":
+			continue
+		_want_frame(p, k.substr(str(p["id"]).length() + 1))
+		if not _frames[k]["got"].has(_frame_name(p["item"], _moment(p["position"]))):
+			return false
+	return true
+
+
+func waiting() -> bool:
+	# What a lockstep world waits for before it sends a tick's observations (net_server.gd).
+	return library.busy() or not frames_ready()
 
 
 # ---------------------------------------------------------------- media --
@@ -826,6 +938,27 @@ func _fly() -> void:
 func _kick(a, ball) -> void:
 	var body: RigidBody3D = ball.node
 	var dir = Vector2(cos(a.heading), sin(a.heading))
+	if world.lockstep:
+		# Under lockstep it rolls in the tick it was kicked, as the reference world's does: up to
+		# 1.6 m, stopped by what it meets. By physics it would roll as far as the physics frames
+		# that happened to fall between two ticks took it.
+		var x0: float = ball.x
+		var y0: float = ball.y
+		var x := x0
+		var y := y0
+		for _i in 8:
+			var nx: float = x + 0.2 * dir.x
+			var ny: float = y + 0.2 * dir.y
+			if not world.body_fits(nx, ny, 0.12, "", C.L_WORLD | C.L_GLASS):
+				break
+			x = nx
+			y = ny
+		world._place_on_floor(ball, x, y)
+		world._event(a, "you kicked the ball")
+		world._noise("thud", x0, y0, 0.3, "")
+		for person in world.people.values():
+			person.witness(a, ball.id)
+		return
 	if body != null and not body.freeze:
 		body.sleeping = false
 		body.apply_central_impulse(C.p2g(dir.x, dir.y, 0.05) * 0.9)

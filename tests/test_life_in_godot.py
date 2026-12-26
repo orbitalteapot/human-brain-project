@@ -24,6 +24,7 @@ import json
 import math
 import os
 import shutil
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -146,7 +147,12 @@ def test_a_life_in_the_godot_world(tmp_path):
         clock[0] = dt.datetime(2026, 12, 24, 1, 0)
         living.until(lambda life: life.night.state == "sleeping", 300)
         assert being.observation.body.asleep and being.observation.body.posture == "lying"
-        living.until(lambda life: life.night.state == "awake", 3000)
+        # The night's phases run in a thread while the body sleeps on, a tick at a time: how many
+        # ticks they last is how fast this machine is against how fast lockstep ticks (a loaded
+        # runner: more than 3000), so the night is waited for by the clock.
+        deadline = time.monotonic() + 900
+        while living.night.state != "awake" and time.monotonic() < deadline:
+            living.until(lambda life: life.night.state == "awake", 200)
         assert living.night.state == "awake" and being.observation.body.posture == "standing"
         report = living.nights[-1]
         phases = {p["phase"]: p for p in report.phases}

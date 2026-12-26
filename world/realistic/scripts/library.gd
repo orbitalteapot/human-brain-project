@@ -8,11 +8,17 @@
 #   GET /film/<id>/frame?t=&size=&fit=  raw RGB8 (X-Width, X-Height); fit=crop: size x size
 #   GET /film/<id>/audio?t=&seconds=&rate=, /music/<id>/audio   PCM16 mono
 #   GET /book/<id>/pages                {"pages": [...]}
+#
+# Each answer comes a few frames after it was asked for. A lockstep world does not tick, and
+# does not send a tick's observations, while what they need is still on its way (busy(), and
+# activities.gd's frames_ready(): net_server.gd), so what a being perceives is decided by the
+# world's ticks and never by how quickly the library answered.
 extends Node
 
 const Address = preload("res://scripts/address.gd")
 
 signal loaded
+signal dialogue_loaded(id: String)
 
 var url := ""
 var items: Array = []             # the catalogue, in its order (films, books, music)
@@ -46,6 +52,11 @@ func setup(base_url: String) -> void:
 		loaded.emit())
 
 
+func busy() -> bool:
+	# The catalogue, a film's dialogue or a book's pages still on their way.
+	return url != "" and (not loaded_ok or not _pending.is_empty())
+
+
 func of_kind(kind: String) -> Array:
 	var out = []
 	for item in items:
@@ -57,6 +68,7 @@ func of_kind(kind: String) -> Array:
 func get_json(path: String, done: Callable) -> void:
 	var http = HTTPRequest.new()
 	http.timeout = 60.0
+	http.use_threads = true           # answered in a frame, not the four or five of a polled request
 	add_child(http)
 	Address.prepare(http, _target)
 	http.request_completed.connect(func(result: int, code: int, _headers, body: PackedByteArray):
@@ -76,6 +88,7 @@ func get_bytes(path: String, done: Callable) -> void:
 	# done(bytes: PackedByteArray, headers: Dictionary) — empty bytes on failure.
 	var http = HTTPRequest.new()
 	http.timeout = 30.0
+	http.use_threads = true           # answered in a frame, not the four or five of a polled request
 	add_child(http)
 	Address.prepare(http, _target)
 	http.request_completed.connect(func(result: int, code: int, headers: PackedStringArray, body: PackedByteArray):
@@ -106,7 +119,8 @@ func want_dialogue(id: String) -> void:
 		var s = PackedFloat64Array()
 		for line in lines:
 			s.append(float(line[0]))
-		starts[id] = s)
+		starts[id] = s
+		dialogue_loaded.emit(id))
 
 
 func line_at(id: String, t: float) -> String:
