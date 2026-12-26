@@ -1,0 +1,851 @@
+"""Training trips: the whole life on a rented machine for a while, then home again.
+
+    ./hbp trip out --host me@rented --hours 72      # the owner's command (docs/trips.md)
+    ./hbp trip status
+    ./hbp trip home
+
+The owner decided that the life may be trained for a while on a rented machine with more
+GPUs than the house has, everything it is going with it, unencrypted at rest (SSH encrypts
+it on its way). ``./hbp`` does the moving; this module is what runs inside the containers on
+either side, with the standard library alone at import (``./hbp`` and its tests load it as a
+file too), and NumPy or torch only where a check needs them:
+
+    python -m brain.trip plan    --life L --record R [--include-older-consent]
+    python -m brain.trip pack    --life L --record R --out PACK [--held HELD] [--include-older-consent]
+    python -m brain.trip land    --pack PACK --life L --record R
+    python -m brain.trip verify  --pack PACK --life L --record R --before trip.json
+    python -m brain.trip put-back --held HELD --life L
+    python -m brain.trip stretch --host me@rented [--until 2027-01-10T08:00:00+00:00]
+
+**What goes** (``pack``): the life's home (its own clone of the code, its checkpoint and every
+sidecar beside it, every memory folder: people, life memory, episodes, diary, activities,
+addressee, computer; its journal, its workspace and its forks) and the research record
+(every day file of the chain, the sessions, the registry, the anchors' local copy, the
+verified prefix). Two tars, ``life-home.tar`` and ``record.tar``, keep each file's owner and
+mode by number, and ``trip.json`` says what was packed: every file's SHA-256, the record's
+head (the row the chain must pass through when it comes home), who was held back and why.
+
+**What stays home** (``stays_home``): the keys and tokens that open the house's other doors
+(the world's being token, the enrolled devices' keys, the research and page tokens, the
+visitors' join tokens; the rented machine is given tokens of its own), and the books ``./hbp
+fetch`` fetches again where the internet is (``corpora/``, but for its journal and the owner's
+own books, ``corpora/text/learned`` and ``corpora/text/own``, which go). Coming home, what
+stays home is never overwritten.
+
+**What is held back, and why** (``plan``, ``strip_people``): researchers and guests consented
+to their voices and faces staying in the house. Consent text version 3 says the life, their
+data with it, may be trained on a rented machine outside it; anyone whose recorded consent is
+older (``brain.research.participants.trip_consent``) keeps their biometric data at home by
+default: every view of their voice (its signature), their voice prints and the scores kept
+for them, and every face view, in each people memory the life keeps (its own and its forks').
+Those are taken out of the copy that goes, kept at home (``--held``), and put back when it
+returns (``put_back``: byte for byte when the people memory did not change on the trip). Their
+words go all the same: they run through the life memory, the journal and the record. With
+``--include-older-consent`` the owner sends theirs too, and the record says so.
+
+**How the record continues.** The writer at home writes ``trip.out`` (it pauses research for
+as long as the life is away) and stops; the record goes as it is. On the rented machine the
+same writer, in the same image, continues the chain from its last row (``record.open``,
+``trip.arrived``, the stretch's ``night`` rows); coming home, ``verify`` checks the chain is
+intact and still passes through the row it left with, and the writer at home writes
+``trip.home``.
+
+**The training stretch** (``stretch``): what the life does there is what its nights do (night.py:
+the diary, consolidate, practice, connect, tune and grow, improve), on its journal, diary and
+life memory, at the rented machine's size: each round measures its own memory budget on that
+machine, as a night does, and may grow the core into it. Rounds run back to back by day, each
+a night's length at most and recorded as ``accelerated`` (``night.py --stretch``: not a night
+of the house, so the night's ledger is not touched); inside the house's night (01:00-05:00,
+Europe/Oslo, whatever the rented machine's own zone) its real night runs under the usual rule,
+one night a night, and the writer judges its report by its own clock as at home. A trip
+changes no code (``--self-change off``): the gate's sandbox stays home.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+import zipfile
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
+
+#: What the pack says of itself, and its two archives, one per volume.
+TRIP_FILE = "trip.json"
+TARS = {"life": "life-home.tar", "record": "record.tar"}
+VERSION = 1
+#: The life's own clone of the code, in its home (deploy/container/entry.sh).
+CLONE = "human-brain-project"
+#: What of the life's home stays home: its world's being token (.config), the enrolled devices'
+#: keys (.brain), and the research and page tokens (the rented machine is given its own).
+LIFE_STAYS = (".config", ".brain", f"{CLONE}/research/.token", f"{CLONE}/research/.page-token")
+#: Its books stay home (./hbp fetch fetches them again there), but its journal and the owner's
+#: own books, which nothing fetches.
+BOOKS = f"{CLONE}/corpora"
+BOOKS_GO = (f"{CLONE}/corpora/text/learned", f"{CLONE}/corpora/text/own")
+#: What of the record's folder stays home: the research token, the visitors' join tokens, and
+#: the writer's lock file.
+RECORD_STAYS = (".token", ".page-token", "join", ".writer")
+#: Files that come and go as a process runs: never "missing" when they are gone.
+TRANSIENT = (".tmp", ".lock", ".pid")
+#: The life's checkpoint, its mind state and its journal, in its clone (life.env, live_in_world.py).
+CHECKPOINT = "checkpoints/life.pt"
+STATE = "checkpoints/world.state"
+JOURNAL = "corpora/text/learned/journal.txt"
+#: In a people memory (``brain/memory/people.py``): the records, and every stored view.
+PEOPLE_JSON, VIEWS = "people.json", "views.npz"
+#: A people memory's views of a person that are biometric (``docs/research/consent.md``): their
+#: voice's signature, their voice prints (``print=``, ``printn=``) and their face views (``face:``).
+BIOMETRIC = ("voice", "face:", "print=", "printn=")
+#: The training stretch: a round is a night's length at most, ends this many minutes before
+#: the house's night opens, and is not started with less than ``ROUND_MIN`` minutes to go.
+ROUND_HOURS, NIGHT_GAP, ROUND_MIN = 4.0, 5.0, 30.0
+
+
+class TripError(RuntimeError):
+    """A trip's step that cannot be done as asked (said in words)."""
+
+
+# ------------------------------------------------------------------ what goes, what stays
+def _under(rel: str, prefix: str) -> bool:
+    """Whether ``rel`` is ``prefix`` or inside it (paths with ``/``)."""
+    return rel == prefix or rel.startswith(prefix + "/")
+
+
+def stays_home(volume: str, rel: str) -> bool:
+    """Whether the file or folder ``rel`` (relative, with ``/``) of ``volume`` ("life" or
+    "record") stays home: never packed, never overwritten when the life comes home."""
+    rel = rel.strip("/")
+    if not rel or rel == ".":
+        return False
+    if volume == "record":
+        return rel.split("/", 1)[0] in RECORD_STAYS
+    if any(_under(rel, kept) for kept in LIFE_STAYS):
+        return True
+    if _under(rel, BOOKS):
+        return not any(_under(rel, going) or _under(going, rel) for going in BOOKS_GO)
+    return False
+
+
+def walk(volume: str, root: Path) -> Iterator[Tuple[str, Path]]:
+    """Every file, link and folder of ``volume`` at ``root`` that goes, as ``(rel, path)``,
+    parents before what is in them and in a fixed order; the root itself first as ``"."``."""
+    root = Path(root)
+    yield ".", root
+    for here, folders, files in os.walk(root):
+        base = Path(here)
+        rel_here = base.relative_to(root).as_posix()
+        rel_here = "" if rel_here == "." else rel_here
+        kept = []
+        for name in sorted(folders):
+            rel = f"{rel_here}/{name}" if rel_here else name
+            if stays_home(volume, rel):
+                continue
+            yield rel, base / name
+            if not (base / name).is_symlink():
+                kept.append(name)
+        folders[:] = kept
+        for name in sorted(files):
+            rel = f"{rel_here}/{name}" if rel_here else name
+            if not stays_home(volume, rel):
+                yield rel, base / name
+
+
+def sha256_of(path: Path) -> str:
+    """The SHA-256 of a file's bytes."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def manifest(volume: str, root: Path) -> Dict[str, str]:
+    """What ``volume`` at ``root`` holds that goes: each file's SHA-256 by its relative path (a
+    link as ``link:TARGET``)."""
+    out: Dict[str, str] = {}
+    for rel, path in walk(volume, root):
+        if path.is_symlink():
+            out[rel] = "link:" + os.readlink(path)
+        elif path.is_file():
+            out[rel] = sha256_of(path)
+    return out
+
+
+def transient(rel: str) -> bool:
+    """Whether a file comes and goes as a process runs (a temporary file, a lock)."""
+    return rel.endswith(TRANSIENT)
+
+
+# ------------------------------------------------------------------ the record's head
+def record_head(record: Path) -> Dict[str, Any]:
+    """The record's newest complete row, as ``{"seq", "hash", "day"}`` ({} for an empty record):
+    the row the chain must still pass through when the life comes home. Reads only."""
+    for path in sorted((Path(record) / "days").glob("*.jsonl"), reverse=True):
+        data = path.read_bytes()
+        for line in reversed(data.split(b"\n")):
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue                                # a line cut short: not part of the chain
+            return {"seq": int(row["seq"]), "hash": str(row["hash"]), "day": path.stem}
+    return {}
+
+
+def row_at(record: Path, seq: int, day: str = "") -> Optional[Dict[str, Any]]:
+    """The record's row ``seq`` (looked for in ``day``'s file first), or None."""
+    files = sorted((Path(record) / "days").glob("*.jsonl"))
+    files.sort(key=lambda p: p.stem != day)
+    for path in files:
+        with path.open("r", encoding="utf-8") as handle:
+            for line in handle:
+                if f'"seq":{int(seq)},' not in line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if int(row.get("seq", -1)) == int(seq):
+                    return row
+    return None
+
+
+# ------------------------------------------------------------------ who is held back
+def _registry(record: Path) -> Dict[str, Any]:
+    """The participants registry in the record's folder ({} when there is none)."""
+    path = Path(record) / "participants.json"
+    if not path.exists():
+        return {}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return data if isinstance(data, dict) else {}
+
+
+def people_folders(life: Path) -> List[str]:
+    """Every people memory in the life's home that goes (its own, beside its checkpoint, and each
+    fork's copy), as relative folder paths."""
+    found = []
+    for rel, path in walk("life", Path(life)):
+        if path.name == PEOPLE_JSON and path.parent.name == "people" and path.parent.parent.name == "memory":
+            found.append(rel.rsplit("/", 1)[0])
+    return sorted(found)
+
+
+def pids_of(records: Sequence[Dict[str, Any]], names: Sequence[str]) -> List[str]:
+    """The people memory's ids for everyone called by any of ``names`` (a name or an alias, any
+    letter case), grown through the aliases those records have, as the forgetting finds them
+    (``brain/research/governance.py``, ``expand``)."""
+    wanted = {str(n).strip().casefold() for n in names if str(n).strip()}
+    pids: set = set()
+    grown = True
+    while grown:
+        grown = False
+        for record in records:
+            pid = str(record.get("pid") or "")
+            called = {str(n).strip().casefold() for n in [record.get("name") or "", *(record.get("aliases") or [])]
+                      if str(n).strip()}
+            if pid and pid not in pids and called & wanted:
+                pids.add(pid)
+                wanted |= called
+                grown = True
+    return sorted(pids)
+
+
+def _biometric(member: str, pids: Sequence[str]) -> bool:
+    """Whether a ``views.npz`` member (``<pid>__<cue>.npy``) is a biometric view of one of ``pids``."""
+    pid, _, cue = member[:-4].partition("__") if member.endswith(".npy") else ("", "", "")
+    return pid in pids and (cue == "voice" or cue.startswith(BIOMETRIC[1:]))
+
+
+def _rows_of(npy: bytes) -> int:
+    """How many views an ``.npy`` array holds (its first dimension), read from its header."""
+    import ast
+
+    try:
+        if npy[:6] != b"\x93NUMPY":
+            return 0
+        if npy[6] == 1:
+            size, start = int.from_bytes(npy[8:10], "little"), 10
+        else:
+            size, start = int.from_bytes(npy[8:12], "little"), 12
+        shape = ast.literal_eval(npy[start:start + size].decode("latin1")).get("shape") or (1,)
+        return int(shape[0]) if shape else 1
+    except (ValueError, SyntaxError, IndexError, AttributeError):
+        return 0
+
+
+def strip_people(folder: Path, pids: Sequence[str]) -> Tuple[Optional[bytes], Optional[bytes], Dict[str, int]]:
+    """A people memory at ``folder`` without the biometric data of ``pids``: the new
+    ``people.json`` (their voice prints' scores taken out) and ``views.npz`` (their voice and
+    face views and voice prints taken out), each None when nothing in it changes, and how many
+    of each were taken: ``{"voice_views", "face_views", "voice_prints", "scores"}``."""
+    counts = {"voice_views": 0, "face_views": 0, "voice_prints": 0, "scores": 0}
+    pids = list(pids)
+    new_json = new_views = None
+    index = folder / PEOPLE_JSON
+    if index.exists() and pids:
+        records = json.loads(index.read_text(encoding="utf-8"))
+        for table in (records.get("voice_prints") or {}).values():
+            for name in ("mine", "against", "floor"):
+                held = (table or {}).get(name) or {}
+                for pid in pids:
+                    if pid in held:
+                        counts["scores"] += len(held.pop(pid) or [])
+        if counts["scores"]:
+            new_json = json.dumps(records, indent=1).encode("utf-8")
+    views = folder / VIEWS
+    if views.exists() and pids:
+        out = io.BytesIO()
+        taken = False
+        with zipfile.ZipFile(views) as old, zipfile.ZipFile(out, "w", zipfile.ZIP_STORED, allowZip64=True) as new:
+            for info in old.infolist():
+                data = old.read(info)
+                if _biometric(info.filename, pids):
+                    taken = True
+                    cue = info.filename[:-4].partition("__")[2]
+                    if cue == "voice":
+                        counts["voice_views"] += _rows_of(data)
+                    elif cue.startswith("face:"):
+                        counts["face_views"] += _rows_of(data)
+                    elif cue.startswith("print="):
+                        counts["voice_prints"] += 1
+                    continue
+                new.writestr(info, data)
+        if taken:
+            new_views = out.getvalue()
+    return new_json, new_views, counts
+
+
+def plan(life: Path, record: Path, include_older: bool = False) -> Dict[str, Any]:
+    """Who is held back on this trip, and what of them: every researcher and guest who has not
+    withdrawn and whose consent is to a text older than the one that allows trips
+    (``trip_consent``), with their ids in each people memory and how many of their voice and
+    face views and voice prints there are. ``held`` is empty when ``include_older`` (the owner
+    sends theirs too). Names are kept only under ``"name"`` of ``older``, for the copy at home:
+    ``public`` leaves them out."""
+    from brain.research.participants import TRIP_CONSENT_VERSION, trip_consent
+
+    registry = _registry(record)
+    folders = people_folders(life)
+    memories = {rel: json.loads((Path(life) / rel / PEOPLE_JSON).read_text(encoding="utf-8")).get("people") or []
+                for rel in folders}
+    older = []
+    for key, entry in sorted((registry.get("people") or {}).items(), key=lambda item: item[1].get("pseudonym", "")):
+        if entry.get("withdrawn") or trip_consent(entry):
+            continue
+        pids = {rel: pids_of(records, [key]) for rel, records in memories.items()}
+        counts = {"voice_views": 0, "face_views": 0, "voice_prints": 0, "scores": 0}
+        for rel, found in pids.items():
+            for name, value in strip_people(Path(life) / rel, found)[2].items():
+                counts[name] += value
+        older.append({"name": key, "pseudonym": entry.get("pseudonym", "?"), "role": entry.get("role"),
+                      "consent_version": str((entry.get("consent") or {}).get("text_version", "")),
+                      "pids": {rel: found for rel, found in pids.items() if found}, "views": counts})
+    return {"trip_consent_version": TRIP_CONSENT_VERSION, "include_older_consent": bool(include_older),
+            "older": older, "held": [] if include_older else [p["pseudonym"] for p in older]}
+
+
+def public(the_plan: Dict[str, Any]) -> Dict[str, Any]:
+    """The plan without names or memory ids: what the record row and the pack may say (by
+    pseudonym)."""
+    return {"trip_consent_version": the_plan.get("trip_consent_version"),
+            "include_older_consent": bool(the_plan.get("include_older_consent")),
+            "held": list(the_plan.get("held") or []),
+            "older": [{k: p.get(k) for k in ("pseudonym", "role", "consent_version", "views")}
+                      for p in the_plan.get("older") or []]}
+
+
+# ------------------------------------------------------------------ packing
+class _Hashing:
+    """A file read through, its SHA-256 kept as it goes (what the tar takes is what is hashed)."""
+
+    def __init__(self, handle):
+        self.handle, self.digest = handle, hashlib.sha256()
+
+    def read(self, size: int = -1) -> bytes:
+        """The next ``size`` bytes, hashed."""
+        data = self.handle.read(size)
+        self.digest.update(data)
+        return data
+
+
+def _owned(path: Path, owner: Optional[Tuple[int, int]]) -> None:
+    """``path`` given to ``owner`` (uid, gid) and made theirs alone, when this process may."""
+    if owner is not None and hasattr(os, "geteuid") and os.geteuid() == 0:
+        os.chown(path, owner[0], owner[1])
+    os.chmod(path, 0o700 if path.is_dir() else 0o600)
+
+
+def _held_pids(the_plan: Dict[str, Any]) -> Dict[str, List[str]]:
+    """Each people memory's ids of the people held back, by its folder."""
+    held = set(the_plan.get("held") or [])
+    out: Dict[str, List[str]] = {}
+    for person in the_plan.get("older") or []:
+        if person.get("pseudonym") in held:
+            for rel, pids in (person.get("pids") or {}).items():
+                out.setdefault(rel, [])
+                out[rel] = sorted(set(out[rel]) | set(pids))
+    return out
+
+
+def pack(life: Path, record: Path, out: Path, the_plan: Dict[str, Any], held: Optional[Path] = None,
+         owner: Optional[Tuple[int, int]] = None, about: Optional[Dict[str, Any]] = None,
+         volumes: Sequence[str] = ("life", "record")) -> Dict[str, Any]:
+    """Pack ``volumes`` (the life's home at ``life``, the record at ``record``) into ``out``: a tar
+    each (owners and modes by number), what stays home left out, the biometric data of those the
+    plan holds back taken out (kept at ``held``, with the files as they were, to be put back) and
+    ``trip.json``: every file's SHA-256 as packed, the record's head, the plan by pseudonym and
+    ``about`` (what ./hbp says of the trip). Every file it writes is ``owner``'s alone. Returns
+    what ``trip.json`` holds."""
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    roots = {"life": Path(life), "record": Path(record)}
+    stripped: Dict[str, bytes] = {}
+    kept: Dict[str, Any] = {"folders": {}, "files": {}}
+    for rel, pids in _held_pids(the_plan).items():
+        new_json, new_views, counts = strip_people(roots["life"] / rel, pids)
+        for name, data in ((PEOPLE_JSON, new_json), (VIEWS, new_views)):
+            if data is not None:
+                stripped[f"{rel}/{name}"] = data
+        kept["folders"][rel] = {"pids": pids, "views": counts}
+    info: Dict[str, Any] = {"version": VERSION, "packed": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+                            "manifest": {}, "plan": public(the_plan), **(about or {})}
+    for volume in volumes:
+        files: Dict[str, str] = {}
+        target = out / TARS[volume]
+        with tarfile.open(target, "w", format=tarfile.PAX_FORMAT) as tar:
+            for rel, path in walk(volume, roots[volume]):
+                member = tar.gettarinfo(str(path), arcname=rel)
+                if member is None:                       # a socket: nothing to keep
+                    continue
+                key = rel if volume == "life" else None
+                if key in stripped:
+                    data = stripped[key]
+                    member.size = len(data)
+                    tar.addfile(member, io.BytesIO(data))
+                    files[rel] = hashlib.sha256(data).hexdigest()
+                    kept["files"][rel] = {"original": sha256_of(path), "stripped": files[rel]}
+                    if held is not None:
+                        copy = Path(held) / "life" / rel
+                        copy.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(path, copy)
+                elif member.isreg():
+                    with open(path, "rb") as handle:
+                        reader = _Hashing(handle)
+                        tar.addfile(member, reader)
+                    files[rel] = reader.digest.hexdigest()
+                else:
+                    tar.addfile(member)
+                    if member.issym():
+                        files[rel] = "link:" + member.linkname
+        _owned(target, owner)
+        info["manifest"][volume] = files
+    if "record" in volumes:
+        info["head"] = record_head(roots["record"])
+    (out / TRIP_FILE).write_text(json.dumps(info, indent=1, sort_keys=True), encoding="utf-8")
+    _owned(out / TRIP_FILE, owner)
+    _owned(out, owner)
+    if held is not None:
+        held = Path(held)
+        held.mkdir(parents=True, exist_ok=True)
+        (held / "held.json").write_text(json.dumps({**kept, "plan": public(the_plan)}, indent=1, sort_keys=True),
+                                        encoding="utf-8")
+        for path in [held, *held.rglob("*")]:
+            _owned(path, owner)
+    return info
+
+
+# ------------------------------------------------------------------ landing
+def _holds_kept(volume: str, rel: str) -> bool:
+    """Whether the folder ``rel`` of ``volume`` may hold something that stays home (so a wipe
+    walks into it instead of removing it): an ancestor of a kept key or token, the books' folder
+    and its ancestors, and a folder of the books that leads to what of them goes."""
+    if volume != "life":
+        return False
+    if any(_under(kept, rel) for kept in LIFE_STAYS) or _under(BOOKS, rel):
+        return True
+    return _under(rel, BOOKS) and any(_under(going, rel) and going != rel for going in BOOKS_GO)
+
+
+def _wipe(volume: str, root: Path, rel: str = "") -> None:
+    """Remove what ``volume`` holds at ``root`` but what stays home (folders that may hold some of
+    that are walked into, never removed)."""
+    base = root / rel if rel else root
+    for child in sorted(base.iterdir()):
+        name = f"{rel}/{child.name}" if rel else child.name
+        if stays_home(volume, name):
+            continue
+        folder = child.is_dir() and not child.is_symlink()
+        if folder and _holds_kept(volume, name):
+            _wipe(volume, root, name)
+        elif folder:
+            shutil.rmtree(child)
+        else:
+            child.unlink()
+
+
+def _members(tar: tarfile.TarFile, volume: str) -> Iterator[tarfile.TarInfo]:
+    """The tar's members to unpack: none that stays home, none outside the folder (an absolute
+    name, ``..``, a link out of it), no device: an archive from a rented machine is read as one
+    from anywhere."""
+    for member in tar.getmembers():
+        name = member.name[2:] if member.name.startswith("./") else member.name
+        if name.startswith("/") or ".." in Path(name).parts or member.isdev() or member.isfifo():
+            raise TripError(f"the archive holds {member.name!r}: not a file or folder of its own")
+        if (member.issym() or member.islnk()) and (member.linkname.startswith("/")
+                                                   or ".." in Path(member.linkname).parts):
+            raise TripError(f"the archive's link {member.name!r} points outside it ({member.linkname!r})")
+        if name not in (".", "") and stays_home(volume, name):
+            continue
+        yield member
+
+
+def land(pack_dir: Path, volume: str, root: Path, wipe: bool = True) -> int:
+    """Unpack ``volume``'s tar from ``pack_dir`` into ``root``: what was there removed first but
+    what stays home, owners and modes kept by number where this process may. Returns how many
+    members it unpacked."""
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    if wipe:
+        _wipe(volume, root)
+    count = 0
+    with tarfile.open(Path(pack_dir) / TARS[volume]) as tar:
+        members = list(_members(tar, volume))
+        options: Dict[str, Any] = {"numeric_owner": True}
+        if hasattr(tarfile, "tar_filter"):
+            options["filter"] = "tar"
+        tar.extractall(root, members=members, **options)
+        count = len(members)
+    return count
+
+
+def put_back(held: Path, life: Path) -> Dict[str, int]:
+    """Put the biometric data held at home back into the life's people memories: a file the trip
+    did not change gets its bytes from before the trip, byte for byte; one it changed gets the
+    held views, prints and scores added back for every person still in it. Counts of files
+    ``restored`` whole and ``merged``, and of people held back who are ``gone`` from it since."""
+    held, life = Path(held), Path(life)
+    index = held / "held.json"
+    counts = {"restored": 0, "merged": 0, "gone": 0}
+    if not index.exists():
+        return counts
+    kept = json.loads(index.read_text(encoding="utf-8"))
+    for rel, sums in sorted((kept.get("files") or {}).items()):
+        here, before = life / rel, held / "life" / rel
+        if not before.exists() or not here.parent.exists():
+            continue
+        if here.exists() and sha256_of(here) == sums.get("stripped"):
+            shutil.copyfile(before, here)              # unchanged on the trip: as it was, byte for byte
+            counts["restored"] += 1
+            continue
+        folder = rel.rsplit("/", 1)[0]
+        pids = (kept.get("folders") or {}).get(folder, {}).get("pids") or []
+        index_now = here.parent / PEOPLE_JSON
+        present = ({str(p.get("pid")) for p in json.loads(index_now.read_text(encoding="utf-8")).get("people") or []}
+                   if index_now.exists() else set())
+        alive = [p for p in pids if p in present]
+        if rel.endswith(VIEWS):
+            counts["gone"] += len(pids) - len(alive)
+            _merge_views(before, here, alive)
+        elif here.exists():
+            _merge_scores(before, here, alive)
+        counts["merged"] += 1
+    return counts
+
+
+def _merge_views(before: Path, here: Path, pids: Sequence[str]) -> None:
+    """``here``'s views with the biometric members of ``pids`` from ``before`` added back (those
+    it does not have)."""
+    with zipfile.ZipFile(before) as old:
+        extra = [(info, old.read(info)) for info in old.infolist() if _biometric(info.filename, pids)]
+    names = set()
+    if here.exists():
+        with zipfile.ZipFile(here) as now:
+            names = set(now.namelist())
+    with zipfile.ZipFile(here, "a", zipfile.ZIP_STORED, allowZip64=True) as now:
+        for info, data in extra:
+            if info.filename not in names:
+                now.writestr(info, data)
+
+
+def _merge_scores(before: Path, here: Path, pids: Sequence[str]) -> None:
+    """``here``'s people.json with the voice prints' scores of ``pids`` from ``before`` put back
+    (where it has none of its own for them)."""
+    old = json.loads(before.read_text(encoding="utf-8"))
+    now = json.loads(here.read_text(encoding="utf-8"))
+    for cue, table in (old.get("voice_prints") or {}).items():
+        target = now.setdefault("voice_prints", {}).setdefault(cue, {})
+        for name in ("mine", "against", "floor"):
+            for pid in pids:
+                if pid in ((table or {}).get(name) or {}):
+                    target.setdefault(name, {}).setdefault(pid, table[name][pid])
+    here.write_text(json.dumps(now, indent=1), encoding="utf-8")
+
+
+# ------------------------------------------------------------------ coming home: checks
+def chain_continues(record: Path, head: Dict[str, Any]) -> Tuple[bool, str]:
+    """Whether the record at ``record`` is intact (the routine walk: ``verify(incremental=True)``)
+    and still passes through ``head``, the row it left with: its seq, with the same hash."""
+    from brain.research.record import verify
+
+    verdict = verify(record, incremental=True)
+    if not verdict.ok:
+        return False, f"the record's chain is broken: {verdict.describe()}"
+    if head:
+        row = row_at(record, int(head["seq"]), str(head.get("day") or ""))
+        if row is None:
+            return False, f"the record no longer has row {head['seq']}, the one it left with"
+        if row.get("hash") != head.get("hash"):
+            return False, f"row {head['seq']} is not the row it left with (its hash differs)"
+    return True, f"{verdict.describe()}; it still passes through row {head.get('seq')}, the one it left with"
+
+
+def checkpoint_loads(path: Path) -> Tuple[bool, str]:
+    """Whether the checkpoint at ``path`` loads (torch; mapped from the file, not read whole)
+    and holds a model."""
+    path = Path(path)
+    if not path.exists():
+        return False, f"no checkpoint at {path}"
+    try:
+        import torch
+
+        payload = torch.load(path, map_location="cpu", weights_only=False, mmap=True)
+    except Exception as error:  # noqa: BLE001 — whatever stops it loading is the answer
+        return False, f"the checkpoint does not load: {type(error).__name__}: {error}"
+    if not isinstance(payload, dict) or "model" not in payload:
+        return False, "the checkpoint loads but holds no model"
+    return True, f"the checkpoint loads ({len(payload['model'])} tensors)"
+
+
+def memories_load(life: Path) -> List[str]:
+    """What of the life's memories does not load (empty when all do): every people memory
+    (``PeopleMemory.load``), every life memory (``LifeLog``), and every JSON file in a memory
+    folder or beside the checkpoint."""
+    problems: List[str] = []
+    life = Path(life)
+    for rel in people_folders(life):
+        try:
+            from brain.memory.people import PeopleMemory
+
+            PeopleMemory.load(life / rel)
+        except Exception as error:  # noqa: BLE001
+            problems.append(f"{rel}: the people memory does not load ({type(error).__name__}: {error})")
+    for rel, path in walk("life", life):
+        if path.name == "meta.json" and path.parent.name == "lifelog":
+            try:
+                from brain.memory.lifelog import LifeLog
+
+                LifeLog(path.parent, writable=False).close()
+            except Exception as error:  # noqa: BLE001
+                problems.append(f"{rel.rsplit('/', 1)[0]}: the life memory does not open ({type(error).__name__})")
+        elif path.suffix == ".json" and path.is_file() and ("/memory/" in f"/{rel}" or "/checkpoints/" in f"/{rel}"):
+            try:
+                json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as error:
+                problems.append(f"{rel}: not readable JSON ({error})")
+    return problems
+
+
+def verify_return(life: Path, record: Path, before: Dict[str, Any], checkpoint: str = f"{CLONE}/{CHECKPOINT}",
+                  load: bool = True) -> Dict[str, Any]:
+    """What came home, checked against what left (``before``: the ``trip.json`` it left with):
+    the record's chain intact and still through the row it left with; nothing that left
+    missing (a temporary file or lock aside); the checkpoint loads; the memories load
+    (``load``: the last two need NumPy and torch). ``{"ok", "problems", "chain", "missing",
+    "changed", "added", "same"}``."""
+    problems: List[str] = []
+    ok, chain = chain_continues(record, before.get("head") or {})
+    if not ok:
+        problems.append(chain)
+    missing, changed, added, same = [], 0, 0, 0
+    for volume, root in (("life", Path(life)), ("record", Path(record))):
+        then = (before.get("manifest") or {}).get(volume) or {}
+        now = manifest(volume, root)
+        for rel, digest in then.items():
+            if rel not in now:
+                if not transient(rel):
+                    missing.append(f"{volume}/{rel}")
+            elif now[rel] == digest:
+                same += 1
+            else:
+                changed += 1
+        added += len(set(now) - set(then))
+    if missing:
+        problems.append(f"{len(missing)} file(s) that left did not come back: {', '.join(missing[:8])}"
+                        + (" ..." if len(missing) > 8 else ""))
+    if load:
+        ok, said = checkpoint_loads(Path(life) / checkpoint)
+        if not ok:
+            problems.append(said)
+        problems += memories_load(Path(life))
+    return {"ok": not problems, "problems": problems, "chain": chain, "missing": missing,
+            "changed": changed, "added": added, "same": same}
+
+
+# ------------------------------------------------------------------ the training stretch
+def _until(text: str) -> Optional[dt.datetime]:
+    """The stretch's end from an ISO time with its offset ("" for none: until stopped)."""
+    if not text:
+        return None
+    when = dt.datetime.fromisoformat(text)
+    if when.tzinfo is None:
+        raise TripError(f"--until {text!r} needs its offset (an ISO time such as 2027-01-10T08:00:00+00:00)")
+    return when
+
+
+def stretch(host: str, until: Optional[dt.datetime], command: Sequence[str], record=None,
+            window=None, clock: Optional[Callable[[], dt.datetime]] = None,
+            run: Callable[[List[str]], int] = lambda words: subprocess.run(words).returncode,
+            sleep: Callable[[float], None] = time.sleep, log: Callable[[str], None] = print,
+            round_hours: float = ROUND_HOURS) -> int:
+    """The training stretch on the rented machine, until ``until`` (None: until stopped). By
+    day, rounds of the night's phases back to back (``command`` with ``--stretch`` and the
+    round's own window: a night's length at most, ending ``NIGHT_GAP`` minutes before the house's
+    night); inside the house's night (``window``, 01:00-05:00 on the house's clock by default),
+    its real night (``command`` with the window: one night a night), then rest until it closes.
+    Each round and night is said to the record (``record``: the writer, as the life) as a
+    ``night`` report row, a round's ``accelerated``. Returns how many rounds ran."""
+    from brain.agency.night import Window, house_clock, later_by, minutes_between
+
+    window = window or Window()
+    clock = clock or house_clock
+    rounds = 0
+    failed = 0
+
+    def said(data: Dict[str, Any]) -> None:
+        log(f"[trip] {data.get('stretch')}: {data.get('window')} exited {data.get('exit')}")
+        if record is not None:
+            record.event("night", {"phase": "report", "trip": host, **data})
+
+    while True:
+        now = clock()
+        if until is not None and now >= until:
+            break
+        if window.contains(now):
+            code = run([*command, "--window", str(window)])
+            said({"stretch": "night", "window": str(window), "exit": code})
+            rest = window.closes(now)
+            if until is not None:
+                rest = min(rest, until.astimezone(rest.tzinfo))
+            sleep(max(minutes_between(clock(), rest) * 60.0, 1.0))
+            continue
+        opens = window.opens(now)
+        end = min(later_by(now, round_hours * 60.0), later_by(opens, -NIGHT_GAP))
+        if until is not None:
+            end = min(end, until.astimezone(end.tzinfo))
+        if minutes_between(now, end) < ROUND_MIN:
+            wake = opens if until is None else min(opens, until.astimezone(opens.tzinfo))
+            sleep(max(minutes_between(now, wake) * 60.0, 1.0))
+            continue
+        rounds += 1
+        round_window = Window(now.strftime("%H:%M"), end.strftime("%H:%M"))
+        started = time.monotonic()
+        code = run([*command, "--stretch", "--window", str(round_window)])
+        said({"stretch": "round", "round": rounds, "accelerated": True, "window": str(round_window), "exit": code})
+        failed = failed + 1 if code != 0 else 0
+        if code != 0 and time.monotonic() - started < 60.0:
+            sleep(min(600.0 * failed, 3600.0))         # a round that fails at once: not a busy loop
+    if record is not None:
+        record.event("night", {"phase": "stretch", "trip": host, "rounds": rounds, "ended": "its end came"})
+    return rounds
+
+
+def night_command(checkpoint: str = CHECKPOINT, state: str = STATE, journal: str = JOURNAL,
+                  more: Sequence[str] = ()) -> List[str]:
+    """night.py's command line for a round on the life's checkpoint, mind state and journal, its
+    code left as it is (the gate's sandbox stays home)."""
+    return [sys.executable, "night.py", "--checkpoint", checkpoint, "--state", state, "--corpora", "corpora",
+            "--journal", journal, "--self-change", "off", "--self-approve-tools", "off", *more]
+
+
+# ------------------------------------------------------------------ the command line
+def _owner(text: str) -> Optional[Tuple[int, int]]:
+    """``UID:GID`` as numbers (None for "")."""
+    if not text:
+        return None
+    uid, _, gid = text.partition(":")
+    return int(uid), int(gid or uid)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The steps ./hbp runs in the containers (the module docstring). Prints what each did as one
+    JSON line; returns 0, or 1 when a check failed or a step could not be done."""
+    parser = argparse.ArgumentParser(prog="python -m brain.trip", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="step", required=True)
+    for name in ("plan", "pack", "land", "verify", "put-back"):
+        step = sub.add_parser(name)
+        step.add_argument("--life", type=Path, required=name != "land")
+        step.add_argument("--record", type=Path, default=None)
+        step.add_argument("--owner", default="", help="UID:GID: whose the files it writes are")
+        if name in ("plan", "pack"):
+            step.add_argument("--include-older-consent", action="store_true")
+        if name == "pack":
+            step.add_argument("--out", type=Path, required=True)
+            step.add_argument("--held", type=Path, default=None)
+            step.add_argument("--about", default="", help="what ./hbp says of the trip (JSON)")
+            step.add_argument("--volumes", default="life,record")
+        if name in ("land", "verify"):
+            step.add_argument("--pack", type=Path, required=True)
+        if name == "land":
+            step.add_argument("--volumes", default="life,record")
+        if name == "verify":
+            step.add_argument("--checkpoint", default=f"{CLONE}/{CHECKPOINT}")
+        if name == "put-back":
+            step.add_argument("--held", type=Path, required=True)
+    st = sub.add_parser("stretch")
+    st.add_argument("--host", required=True)
+    st.add_argument("--until", default="", help="an ISO time with its offset; default: until stopped")
+    st.add_argument("--window", default=os.environ.get("HBP_NIGHT_WINDOW") or "01:00-05:00")
+    st.add_argument("--socket", default=None, help="the record's writer (default $HBP_RECORD_SOCKET)")
+    st.add_argument("more", nargs="*", help="more for night.py (after --)")
+    args = parser.parse_args(argv)
+    try:
+        if args.step == "plan":
+            print(json.dumps(public(plan(args.life, args.record, args.include_older_consent))))
+        elif args.step == "pack":
+            the_plan = plan(args.life, args.record, args.include_older_consent)
+            info = pack(args.life, args.record, args.out, the_plan, held=args.held, owner=_owner(args.owner),
+                        about=json.loads(args.about) if args.about else None,
+                        volumes=[v for v in args.volumes.split(",") if v])
+            print(json.dumps({"head": info.get("head"), "plan": info["plan"],
+                              "files": {v: len(m) for v, m in info["manifest"].items()}}))
+        elif args.step == "land":
+            roots = {"life": args.life, "record": args.record}
+            print(json.dumps({v: land(args.pack, v, roots[v]) for v in args.volumes.split(",") if v}))
+        elif args.step == "verify":
+            before = json.loads((args.pack / TRIP_FILE).read_text(encoding="utf-8"))
+            verdict = verify_return(args.life, args.record, before, checkpoint=args.checkpoint)
+            print(json.dumps(verdict))
+            return 0 if verdict["ok"] else 1
+        elif args.step == "put-back":
+            print(json.dumps(put_back(args.held, args.life)))
+        elif args.step == "stretch":
+            from brain.agency.night import Window
+            from brain.research.recorder import open_writer, writer_socket
+
+            record = open_writer(socket_path=args.socket) if writer_socket(args.socket) else None
+            try:
+                rounds = stretch(args.host, _until(args.until), night_command(more=args.more), record=record,
+                                 window=Window.parse(args.window))
+            finally:
+                if record is not None:
+                    record.close()
+            print(json.dumps({"rounds": rounds}))
+    except (TripError, OSError, ValueError) as error:
+        print(json.dumps({"error": str(error)}))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

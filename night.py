@@ -3,6 +3,7 @@
     python night.py --checkpoint checkpoints/brain.pt --corpora corpora
     python night.py ... --window 01:00-05:00            # the default
     python night.py ... --wait                          # start now, sleep when the window opens
+    python night.py ... --stretch --window 10:00-14:00  # a round of a training trip's stretch
 
 Every night, in order, each with a share of the time left (``brain/agency/night.py``),
 after the day's **diary** entry is written from its life memory (``brain/memory/diary.py``):
@@ -31,6 +32,11 @@ so and exits 1, without waiting for it. A night outside the window does nothing 
 run again inside the window after tonight's night ended, or after one that was stopped in
 the middle of its phases, it does not sleep again: it says so and exits 0. Only a night
 stopped before any phase began runs again.
+
+**A training trip's rounds** (``--stretch``, ``./hbp trip``, ``brain/trip.py``): on a rented
+machine, by day, the same phases run in rounds back to back, each in a window of its own. A
+round is not a night of the house: it neither reads nor writes the night's ledger, so the
+house's own night that follows is slept as any night is (docs/trips.md).
 
 Run it from cron or a systemd timer (docs/night.md):
 
@@ -90,6 +96,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--state", type=Path, default=Path("checkpoints/mind.state"))
     parser.add_argument("--window", default="01:00-05:00", help="the house's local time (world/locale.json), HH:MM-HH:MM")
     parser.add_argument("--wait", action="store_true", help="wait for the window to open")
+    parser.add_argument("--stretch", action="store_true",
+                        help="a round of a training trip's stretch (./hbp trip): its window is its own, not a "
+                             "night of the house, so the night's ledger is neither read nor written")
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--max-forgetting", type=float, default=0.02)
     parser.add_argument("--memory-budget-gb", type=float, default=None,
@@ -118,10 +127,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     window = Window.parse(args.window)
     if args.wait:
         wait_for(window)
-    # One night a night: tonight's ran already, or was stopped in the middle of its phases.
-    ledger = NightLedger.beside(args.checkpoint)
+    # One night a night: tonight's ran already, or was stopped in the middle of its phases. A
+    # training trip's round is no night of the house, and keeps no ledger.
+    ledger = None if args.stretch else NightLedger.beside(args.checkpoint)
     started = house_clock()
-    if window.contains(started):
+    if window.contains(started) and ledger is not None:
         unfinished = ledger.unfinished()
         if unfinished is not None:
             ledger.settle(unfinished, now=started)
@@ -216,7 +226,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         acquire(args.checkpoint.parent, stage="night", device=str(device),
                 checkpoint=str(args.checkpoint))
     try:
-        if window.contains(house_clock()):
+        if window.contains(house_clock()) and ledger is not None:
             ledger.began(house_clock(), window)
             phases = ledger.marking(phases)
         report = run_night(phases, window)
@@ -226,7 +236,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if report.abandoned:
             # The night ended on time without that phase, which may still be changing the
             # brain, its autobiography and the tuner: none of them is saved tonight.
-            ledger.ended(report)
+            if ledger is not None:
+                ledger.ended(report)
             print("Nothing of tonight is saved: " + (
                 f"the night was abandoned in {report.abandoned}." if report.lost else
                 f"{report.abandoned} was still running when the night had to end (it is left behind, "
@@ -237,7 +248,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if report.changed:
             saved = trainer.save(args.checkpoint)
             if not saved.get("saved"):
-                ledger.ended(report, saved=False)
+                if ledger is not None:
+                    ledger.ended(report, saved=False)
                 return 1
             if episodic is not None:
                 episodic.save(episodes)
@@ -245,7 +257,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         else:
             trainer.self_model.save(args.checkpoint.with_suffix(args.checkpoint.suffix + ".self.json"))
         save_tuner(tuner, args.checkpoint)
-        ledger.ended(report, saved=bool(report.changed))
+        if ledger is not None:
+            ledger.ended(report, saved=bool(report.changed))
     finally:
         if core is not None:
             core.close()
