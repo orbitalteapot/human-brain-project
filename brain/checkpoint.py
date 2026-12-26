@@ -591,8 +591,15 @@ def safe_save(
 
     temporary = path.with_suffix(path.suffix + ".tmp")
     torch.save(payload, temporary)
+    with open(temporary, "rb") as handle:            # its bytes on disk before it takes the name
+        os.fsync(handle.fileno())
     rotate(path, keep, history=policy)
     temporary.replace(path)
+    folder = os.open(path.parent, os.O_RDONLY)       # and the renames too
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
 
     result = {"saved": True, "path": str(path), "generations": len(generations(path))}
     if policy is not None:

@@ -634,3 +634,46 @@ def test_the_checkpoint_history_keeps_the_newer_of_two_saves_in_the_autumn_night
     assert torch.load(newest, weights_only=False)["steps"] == 2, newest.name
     checkpoint.prune_history(path, (7, 52, None))
     assert [torch.load(p, weights_only=False)["steps"] for p in checkpoint.history(path)] == [2]
+
+
+def test_a_brain_its_episodes_and_its_people_are_on_disk_before_they_take_their_names(tmp_path, monkeypatch):
+    """Each of these saves writes a temporary file and renames it into place. Without its bytes
+    synced first, a power cut after the rename can leave the name on a file whose bytes never
+    reached the disk (an empty checkpoint, an empty ring); without the folder synced after, the
+    rename itself can be lost. Each rename of a file just written follows a sync of that file and
+    is followed by a sync of its folder."""
+    import numpy as np
+
+    from brain import checkpoint
+    from brain.memory.episodic import EpisodicStore
+    from brain.memory.people import PeopleMemory
+
+    events = []
+    real_fsync, real_replace = os.fsync, os.replace
+
+    def fsync(fd):
+        events.append(("fsync", os.path.realpath(os.readlink(f"/proc/self/fd/{fd}"))))
+        return real_fsync(fd)
+
+    def replace(src, dst, *args, **kwargs):
+        events.append(("replace", os.path.realpath(src), os.path.realpath(dst)))
+        return real_replace(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "replace", replace)
+    monkeypatch.setenv(checkpoint.HISTORY_ENV, "off")
+    checkpoint.safe_save({"model": {"w": torch.ones(2)}, "steps": 1}, tmp_path / "brain" / "life.pt")
+    store = EpisodicStore(4, capacity=2)
+    for i in range(3):
+        store.write(torch.eye(4)[i], text=f"m{i}", timestamp=float(i))
+    store.save(tmp_path / "brain" / "world.episodes")
+    people = PeopleMemory(tmp_path / "people")
+    people.enrol("Anna", faces=[("face:fp1", np.ones(8, np.float32))])
+    people.save()
+    written = [e for e in events if e[0] == "replace" and (".tmp" in Path(e[1]).name)]
+    names = {Path(e[2]).name for e in written}
+    assert {"life.pt", "world.episodes", "people.json", "views.npz"} <= names, names
+    for event in written:
+        at = events.index(event)
+        assert ("fsync", event[1]) in events[:at], f"{Path(event[2]).name}: renamed before its bytes were synced"
+        assert ("fsync", os.path.dirname(event[2])) in events[at + 1:], f"{Path(event[2]).name}: its rename not synced"

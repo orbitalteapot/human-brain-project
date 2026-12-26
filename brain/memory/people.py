@@ -839,7 +839,7 @@ class PeopleMemory:
         _atomic(root / "people.json", json.dumps(records, indent=1).encode("utf-8"))
         temporary = root / "views.tmp.npz"
         np.savez(temporary, **{k.replace("/", "__"): v for k, v in arrays.items()})
-        os.replace(temporary, root / "views.npz")
+        _settle(temporary, root / "views.npz")
 
     @classmethod
     def load(cls, root: Union[str, Path]) -> "PeopleMemory":
@@ -884,9 +884,24 @@ class PeopleMemory:
 
 
 def _atomic(path: Path, data: bytes) -> None:
+    """``data`` as the file ``path``, whole or not at all, also across a power cut (``_settle``)."""
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_bytes(data)
+    _settle(temporary, path)
+
+
+def _settle(temporary: Path, path: Path) -> None:
+    """The file just written at ``temporary`` put in place of ``path``: its bytes on disk first,
+    then the rename, then the rename on disk too (its folder): a power cut leaves the old file
+    or the new one, never one renamed whose bytes never reached the disk."""
+    with open(temporary, "rb") as handle:
+        os.fsync(handle.fileno())
     os.replace(temporary, path)
+    folder = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
 
 
 def ago(seconds: float) -> str:

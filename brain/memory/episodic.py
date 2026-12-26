@@ -54,6 +54,15 @@ class Episode:
 Archived = Tuple[np.ndarray, np.ndarray, bool, Dict[str, object]]
 
 
+def _sync_folder(folder: Path) -> None:
+    """The renames in ``folder`` on disk (a power cut keeps them)."""
+    handle = os.open(folder, os.O_RDONLY)
+    try:
+        os.fsync(handle)
+    finally:
+        os.close(handle)
+
+
 def _key(record: Dict[str, object]) -> str:
     """Which episode a record is, wherever it is kept (the ring, a segment): when, from where, what."""
     return json.dumps([record.get("timestamp"), record.get("source"), record.get("text")], default=str)
@@ -117,6 +126,7 @@ class EpisodeArchive:
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, path)
+        _sync_folder(path.parent)
 
     def append(self, rows: Sequence[Archived]) -> int:
         """Keep ``rows`` as the next segment. Returns how many segments there are now."""
@@ -577,7 +587,10 @@ class EpisodicStore:
         }
         temporary = path.with_suffix(path.suffix + ".tmp")
         torch.save(payload, temporary)
+        with open(temporary, "rb") as handle:        # its bytes on disk before it is renamed into place
+            os.fsync(handle.fileno())
         temporary.replace(path)
+        _sync_folder(path.parent)                    # and the rename too
         self._mark(path, segments)
         return segments
 
