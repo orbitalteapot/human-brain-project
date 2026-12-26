@@ -224,6 +224,26 @@ def test_how_it_is_measured_and_the_gate_are_out_of_reach(repo):
     assert "measured" in protection_reason("research/days/2027-01-05.jsonl")
 
 
+def test_the_scores_of_its_self_knowledge_are_out_of_reach():
+    """The evaluators (``brain/eval/``, protected) score its self-knowledge with functions
+    they import: AUROC, calibration error, Brier score and the meta-ratio. The file they
+    live in was its to change, so a change that passed the tests could make the headline
+    measure of knowing when it is wrong report whatever it liked."""
+    import inspect
+
+    from brain.eval import awareness, selfhood
+    from brain.guard.selfchange import protection_reason
+
+    root = Path(__file__).resolve().parents[1]
+    scores = [selfhood.confidence_auroc, selfhood.expected_calibration_error,
+              selfhood.adaptive_calibration_error, selfhood.brier_score, selfhood.meta_ratio,
+              awareness.confidence_auroc]
+    for score in scores:
+        where = Path(inspect.getsourcefile(score)).resolve().relative_to(root).as_posix()
+        assert is_protected(where), f"{score.__name__} is scored in {where}, which it may edit"
+        assert "measured" in protection_reason(where)
+
+
 @needs_containment
 def test_it_may_add_its_own_tests(repo):
     gate = _gate(repo)

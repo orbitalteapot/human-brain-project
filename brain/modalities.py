@@ -282,7 +282,8 @@ def inquiry_without_sight(model, states: Sequence[dict], surprise, before):
     sight: "what fraction of the confusion resolved". ``surprise`` is the media step's
     ``[B, L]`` world-model error; ``before`` ``[B]``."""
     import torch
-    import torch.nn.functional as F
+
+    from .regions.inquiry import worth_loss
 
     device = surprise.device
     total = torch.zeros((), device=device)
@@ -295,8 +296,7 @@ def inquiry_without_sight(model, states: Sequence[dict], surprise, before):
             prior = (before if index == 0 else surprise[:, index - 1]).float()
             after = surprise[:, index].float()
             resolved = ((prior - after) / prior.clamp_min(1e-6)).clamp(0.0, 1.0)
-        total = total + F.binary_cross_entropy(
-            question["worth"].float().clamp(1e-6, 1 - 1e-6), resolved)
+        total = total + worth_loss(question, resolved)
     return total / max(count, 1)
 
 

@@ -263,8 +263,9 @@ These are protected, and any change touching them is refused with the reason:
 
 - **The gate and the sandbox:** `brain/guard/` and `brain/agency/tools.py`. If it could
   edit them, the gate would only be advisory.
-- **How it is measured:** `brain/eval/`, the research record and its tools (`brain/research/`, `research/`), the protocols researchers run and the daily battery (`protocols/`), the experiments on forks of it (`experiments/`), `selfcheck.py`, the existing tests, and the
-  interoceptive monitor. If it could edit these, it could pass its own tests by changing
+- **How it is measured:** `brain/eval/`, the research record and its tools (`brain/research/`, `research/`), the protocols researchers run and the daily battery (`protocols/`), the experiments on forks of it (`experiments/`), `selfcheck.py`, the existing tests, the
+  interoceptive monitor, and the scores of its self-knowledge the evaluators use (AUROC, calibration
+  error, Brier score: `brain/selfhood/metacognition.py`). If it could edit these, it could pass its own tests by changing
   them, or report feelings by fiat. It may *add* tests under `tests/self/`.
 - **Its reality and its rewards:** the whole `world/` (the house, the people, the contract), the relay of its senses and actions (`live_in_world.py`, `run_life.py`, `brain/embodiment/`), and the guards of its nights (`sleep.py`, `night.py`, practice scoring). If it could edit these, it could make food appear, forge what it perceives, or reward itself for nothing.
 - **The keys to your other machines:** `brain/distributed/`, `brain/regionparallel/`,

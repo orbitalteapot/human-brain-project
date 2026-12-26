@@ -719,7 +719,9 @@ def describe_connections(model, checkpoint: Optional[Union[str, Path]] = None) -
         return "This brain has no connectome (cfg.connectome is off)."
     if not connectome.events and checkpoint is not None and Path(checkpoint).exists():
         try:
-            payload = torch.load(checkpoint, map_location="cpu", weights_only=False, mmap=True)
+            from .checkpoint import load_payload
+
+            payload = load_payload(checkpoint, map_location="cpu", mmap=True)
             record = payload.get("connectome") or {} if isinstance(payload, dict) else {}
             connectome.events = [Event(**e) for e in record.get("events", [])]
             if not float(connectome.evidence.sum()):

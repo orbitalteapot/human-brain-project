@@ -127,6 +127,10 @@ def detach_parameters(trainer, params) -> None:
 # ``Optimizer.load_state_dict`` takes either without a word, and the first step then fails
 # (KeyError: 'exp_avg', or 'state1'). ``adopt_moments`` rewrites what was loaded in the
 # optimizer's own form, so every parameter keeps its moments wherever it is trained next.
+#
+# A torchao moment read where torchao is not installed comes back as its parts
+# (``checkpoint.load_payload``): a dict of its ``codes``, block ``scale`` and code map ``qmap``,
+# with ``absent`` naming its class. It is dequantized from them like a bitsandbytes state.
 
 #: Where bitsandbytes' ``state_dict`` keeps a parameter's quantized state.
 BNB_WRAPPED = "__bnb_optimizer_quant_state__"
@@ -176,6 +180,21 @@ def _quantized(values: torch.Tensor, qmap: torch.Tensor, scale: torch.Tensor) ->
     return codes[:flat.numel()].to(torch.uint8).reshape(values.shape)
 
 
+def _parts(value) -> bool:
+    """Whether ``value`` is a quantized moment read back as its parts (see above)."""
+    return isinstance(value, dict) and all(torch.is_tensor(value.get(k)) for k in ("codes", "scale", "qmap"))
+
+
+def _moment(value) -> Optional[torch.Tensor]:
+    """One Adam moment in fp32: a tensor (a quantized one dequantizes itself), or the parts of a
+    quantized one; None for anything else."""
+    if torch.is_tensor(value):
+        return value.dequantize().detach().float()
+    if _parts(value):
+        return _dequantized(value["codes"], value["qmap"], value["scale"])
+    return None
+
+
 def adam_moments(entry) -> Optional[Tuple[torch.Tensor, torch.Tensor, float]]:
     """A parameter's first and second Adam moments, in fp32, and its step count, whichever
     backend wrote ``entry`` (one parameter's optimizer state); None if it holds none."""
@@ -184,7 +203,9 @@ def adam_moments(entry) -> Optional[Tuple[torch.Tensor, torch.Tensor, float]]:
     if isinstance(entry.get(BNB_WRAPPED), dict):
         entry = {**{k: v for k, v in entry.items() if k != BNB_WRAPPED}, **entry[BNB_WRAPPED]}
     if "exp_avg" in entry and "exp_avg_sq" in entry:
-        first, second = (entry[k].dequantize().detach().float() for k in ("exp_avg", "exp_avg_sq"))
+        first, second = (_moment(entry[k]) for k in ("exp_avg", "exp_avg_sq"))
+        if first is None or second is None:
+            return None
     elif "state1" in entry and "state2" in entry:
         first = _dequantized(entry["state1"], entry.get("qmap1"), entry.get("absmax1", entry.get("max1")))
         second = _dequantized(entry["state2"], entry.get("qmap2"), entry.get("absmax2", entry.get("max2")))
@@ -235,8 +256,10 @@ def adopt_moments(optimizer) -> Tuple[int, int]:
     for gindex, group in enumerate(optimizer.param_groups):
         for pindex, parameter in enumerate(group["params"]):
             entry = optimizer.state.get(parameter)
-            if not entry or own in entry or not ({"exp_avg", "state1", BNB_WRAPPED} & set(entry)):
+            if not entry or not ({"exp_avg", "state1", BNB_WRAPPED} & set(entry)):
                 continue
+            if own in entry and torch.is_tensor(entry[own]):
+                continue                     # already in its own form (parts are not)
             moments = adam_moments(entry)
             try:
                 if moments is None or moments[0].numel() != parameter.numel():

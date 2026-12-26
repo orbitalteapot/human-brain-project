@@ -86,15 +86,18 @@ class Hippocampus(nn.Module):
     def forward(self, workspace_latent: torch.Tensor, memory: torch.Tensor) -> torch.Tensor:
         """The next trace ``(batch, memory_dim)`` from this moment's ``workspace_latent`` ``(batch,
         model_dim)`` and the previous trace ``memory``, in ``memory``'s dtype."""
-        # GRUCell has no autocast kernel and is numerically touchy in low precision, so
-        # the trainer keeps this cell in fp32 while the rest of the brain is bf16. The
-        # inputs follow the cell's OWN dtype rather than a hardcoded .float(): if some
-        # caller has not applied that exception, an fp32 input would meet bf16 weights
-        # inside the kernel and fail. Reading it off the cell holds either way.
+        # A GRU recurrence is numerically touchy in low precision, so the trainer keeps
+        # this cell in fp32 while the rest of the brain is bf16. Autocast is switched off
+        # around it, or the cell's dtype would not matter: on CUDA ``gru_cell`` itself is
+        # autocast to bf16, and on any device its matrix products are. The inputs follow
+        # the cell's OWN dtype rather than a hardcoded .float(): if some caller has not
+        # applied that exception, an fp32 input would meet bf16 weights inside the kernel
+        # and fail. Reading it off the cell holds either way.
         dtype = self.memory_cell.weight_hh.dtype
-        return self.memory_cell(
-            workspace_latent.to(dtype), memory.to(dtype)
-        ).to(memory.dtype)
+        with torch.autocast(device_type=workspace_latent.device.type, enabled=False):
+            return self.memory_cell(
+                workspace_latent.to(dtype), memory.to(dtype)
+            ).to(memory.dtype)
 
     def summarize(self, memory: torch.Tensor) -> torch.Tensor:
         """The episode vector written to the store when an event closes."""

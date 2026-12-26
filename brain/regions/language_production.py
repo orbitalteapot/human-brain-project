@@ -204,6 +204,10 @@ class LanguageProductionCortex(nn.Module):
 
         * ``loss`` — exactly ``language_production_loss(forward(...))``.
         * ``correct`` — per sample, the fraction of real tokens it would have produced.
+        * ``checkable`` — per sample, whether ``correct`` means anything: the sample is
+          ``present`` and has at least one real token. A window with no words has no
+          answer to be right or wrong about (its ``correct`` is 0 of 0), so it is no
+          label for metacognition.
         * ``evidence`` — what metacognition reads about this answer (entropy, top-1,
           margin, vocabulary size), averaged over positions as before. It is an
           *observation* of the answer and carries no gradient: otherwise the confidence
@@ -271,9 +275,10 @@ class LanguageProductionCortex(nn.Module):
                     right += (predicted.eq(span) & valid).sum(dim=1)
                     real += valid.sum(dim=1)
             correct = right / real.clamp_min(1)
+            checkable = present.to(real.device).bool() & real.gt(0)
             evidence = evidence / positions
 
-        return {"loss": loss, "correct": correct, "evidence": evidence}
+        return {"loss": loss, "correct": correct, "checkable": checkable, "evidence": evidence}
 
     def language_model(self, tokens: torch.Tensor) -> torch.Tensor:
         """Ungrounded next-byte logits over a text corpus, ``[B, L, vocab]``.

@@ -56,6 +56,7 @@ from .eval.perturbation import Planting, streams_of
 from .regions import senses as sense_tokens
 from .regions import sources
 from .regions.basal_ganglia import mask_actions
+from .regions.inquiry import worth_loss
 from .regions.senses import HEARING, VISION
 from .memory.episodic import familiarity
 from .teacher import LanguageTeacher, TeacherSpec, reading_losses
@@ -802,6 +803,10 @@ class LifespanTrainer:
             return
         for row in range(memory.shape[0]):
             key = streams[row] if isinstance(streams, (list, tuple)) else str(streams)
+            # Taken out and put back, so the dict's order is the order films were last
+            # watched in, and the eviction below drops the ones the loader moved on from
+            # (an update in place would keep a film where it was first seen).
+            self.streams.pop(key, None)
             self.streams[key] = (
                 int(chunks[row]) + 1,
                 memory[row].detach().cpu(),
@@ -1171,7 +1176,7 @@ class LifespanTrainer:
                 # and kept whole for every window of the sequence, which under a
                 # teacher's vocabulary at full size is ~25 GB of logits per step.
                 described = None
-                own_correct = own_evidence = None
+                own_correct = own_evidence = labelled = None
                 if grounding_gate > 0.0:
                     described = self.model.language_production.describe_terms(
                         current.get("production_state", current["memory_latent"]),  # connectome
@@ -1179,8 +1184,13 @@ class LifespanTrainer:
                         context=current["workspace_tokens"],
                     )
                     # Whether that answer was actually right — the label that turns a
-                    # confidence number into self-knowledge.
-                    own_correct = described["correct"]
+                    # confidence number into self-knowledge. Only where there were words
+                    # to describe: a silent window (or one shown another row's words) is
+                    # not a wrong answer, and labelling it so would teach confidence "no
+                    # words, so wrong" — difficulty, not self-knowledge.
+                    labelled = described["checkable"]
+                    if bool(labelled.any()):
+                        own_correct = described["correct"]
                     own_evidence = described["evidence"]
 
                 observation = self.model.self_system.observe(
@@ -1211,20 +1221,18 @@ class LifespanTrainer:
                 # being a number nudged onto a detached buffer.
                 drives = (drives + 0.01 * current["drive_delta"]).clamp(0.0, 1.0)
                 observation["correct"] = own_correct
+                observation["labelled"] = labelled
                 # Keep the running record the calibration measures are read from.
                 # Computing correctness for the loss and never storing it left the
                 # headline self-modelling number — does confidence predict its own
-                # errors — with nothing to be computed from.
+                # errors — with nothing to be computed from. The labelled rows only.
                 if own_correct is not None and observation["metacognition"] is not None:
-                    self.correctness.record(
-                        observation["metacognition"]["confidence"].detach(), own_correct
-                    )
+                    confidence = observation["metacognition"]["confidence"].detach()[labelled]
+                    self.correctness.record(confidence, own_correct[labelled])
                     self.self_model.observe_outcome(
                         "grounded_production",
-                        correct=float(own_correct.mean()),
-                        confidence=float(
-                            observation["metacognition"]["confidence"].detach().float().mean()
-                        ),
+                        correct=float(own_correct[labelled].mean()),
+                        confidence=float(confidence.float().mean()),
                     )
                 # How wrong, not merely whether. A model that can forecast the size of
                 # its error knows more about itself than one that can only forecast
@@ -1569,9 +1577,7 @@ class LifespanTrainer:
                     / before[rows, chosen].clamp_min(1e-6)
                 ).clamp(0.0, 1.0)
 
-            total = total + F.binary_cross_entropy(
-                question["worth"].float().clamp(1e-6, 1 - 1e-6), resolved
-            )
+            total = total + worth_loss(question, resolved)
         return total / max(len(states) - 1, 1)
 
     def _self_losses(self, observations, states):
@@ -1599,6 +1605,7 @@ class LifespanTrainer:
                 prosody=states[index].get("prosody"),
                 perturbed=observation.get("perturbed"),
                 perturbed_stream=observation.get("perturbed_stream"),
+                labelled=observation.get("labelled"),
             )
             total = total + value
             merged = metrics
@@ -2006,6 +2013,10 @@ class LifespanTrainer:
             ),
             "last_surprise": self._last_surprise,
             "learning_progress": self._learning_progress,
+            # The bars a passage and an utterance must clear to be kept as an episode:
+            # without them each restart keeps everything it reads until they climb back.
+            "remembering": {"reading": self._reading_threshold,
+                            "hearing": self._hearing_threshold},
             "narrative_horizon": self.narrative_horizon,             # continuity
             # Which senses, and for borrowed ones the frozen encoders' specs and
             # fingerprints: the hosts are checked against them on resume. The
@@ -2248,6 +2259,9 @@ class LifespanTrainer:
         self._last_self_state = None if carried is None else carried
         self._last_surprise = float(checkpoint.get("last_surprise", 0.0))
         self._learning_progress = float(checkpoint.get("learning_progress", 0.0))
+        remembering = checkpoint.get("remembering") or {}
+        self._reading_threshold = float(remembering.get("reading", 0.0))
+        self._hearing_threshold = float(remembering.get("hearing", 0.0))
         self.narrative_horizon = int(checkpoint.get("narrative_horizon", 0))   # continuity
         # >>> body change: carried through every later save
         self.body_record = checkpoint.get("body")
