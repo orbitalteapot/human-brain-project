@@ -12,7 +12,10 @@
 #     rebinding). Browsers apply no same-origin rule to WebSockets: without this any page
 #     open in a browser on the home network could open the socket;
 #   * fewer than MAX_WAITING handshakes are being read, and the world has room.
-# A refused request is answered 403 (or 400) and closed. A request let in is handed, with
+# A refused request is answered 403 (or 400) and closed; a world without room answers 503,
+# after it has read the request (closed with the request unread, the socket would be reset,
+# and the reset can reach the peer before the answer does, or while it is still sending: it
+# would never learn the world is full). A request let in is handed, with
 # any bytes that followed it, to Godot's own WebSocketPeer over a private loopback
 # connection (127.0.0.1, a port the system chose; a connection there is taken only from the
 # door's own end), and the door carries the bytes between the peer and the WebSocketPeer
@@ -42,6 +45,7 @@ class Door:
 	var origin := ""
 	var host := ""
 	var upgrade := false             # it asked for a WebSocket
+	var full := false                # no room when it came: refused once its request is read
 
 	func pump_in() -> void:
 		outside.poll()
@@ -107,19 +111,22 @@ func _refuse(tcp: StreamPeerTCP, why: String, code: int = 403) -> void:
 
 
 func knock(tcp: StreamPeerTCP, room: bool) -> void:
-	# A new connection: off the home network, or no room, and it is refused at once.
+	# A new connection: off the home network, and it is closed at once; too many handshakes
+	# being read already, and it is refused at once; no room in the world, and it is refused
+	# once its request has been read (poll).
 	var peer := tcp.get_connected_host()
 	if not Minds.home_address(peer):
 		refused["off the home network"] = int(refused.get("off the home network", 0)) + 1
 		tcp.disconnect_from_host()           # nothing is said to a stranger
 		return
-	if not room or waiting.size() + opening.size() >= MAX_WAITING:
+	if waiting.size() + opening.size() >= MAX_WAITING:
 		_refuse(tcp, "the world is full: try again later", 503)
 		return
 	var d := Door.new()
 	d.outside = tcp
 	d.peer = peer
 	d.since = Time.get_ticks_msec()
+	d.full = not room
 	waiting.append(d)
 
 
@@ -145,6 +152,9 @@ func poll() -> Array:
 				_refuse(d.outside, "no request in time", 400)
 			else:
 				still.append(d)
+			continue
+		if d.full:
+			_refuse(d.outside, "the world is full: try again later", 503)
 			continue
 		var why := check(d.head.slice(0, end).get_string_from_utf8(), d)
 		if why != "":
