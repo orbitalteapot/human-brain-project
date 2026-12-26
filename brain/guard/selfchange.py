@@ -32,9 +32,10 @@ because a self that can edit these can make any claim about itself true:
 
 * this gate and the containment it relies on, and the tool sandbox and its approval
   rules (``tools.py``) — or the gate is advisory;
-* how it is measured — ``brain/eval/``, ``selfcheck.py``, the existing tests, and the
-  interoceptive monitor that turns its state into numbers — or it could pass its own
-  tests by changing them, and report feelings by fiat;
+* how it is measured — ``brain/eval/``, ``selfcheck.py``, the existing tests, the
+  interoceptive monitor that turns its state into numbers, and the scores of its
+  self-knowledge the evaluators import (AUROC, calibration, Brier: ``metacognition.py``)
+  — or it could pass its own tests by changing them, and report feelings by fiat;
 * the device layer — enrolment, keys, the distributed and region-parallel code — which
   holds the keys to your other machines;
 * how much it may grow (``brain/growth/``): the measured memory budget, the growth
@@ -107,6 +108,9 @@ PROTECTED: Tuple[str, ...] = (
     "pyproject.toml",
     "setup.cfg",
     "brain/selfhood/interoception.py",
+    # The scores the evaluators (brain/eval/) judge its self-knowledge by — AUROC, calibration
+    # error, Brier score, the meta-ratio — live here with the confidence head they score.
+    "brain/selfhood/metacognition.py",
     "brain/distributed/",
     "brain/regionparallel/",
     # How much it may grow, and growing: the measured memory budget, the growth operations
@@ -303,7 +307,7 @@ def protection_reason(path: str) -> str:
                         "brain/agency/practice", "system_check", "deploy/")):
         return "it guards its nights and scores its practice"
     if path.startswith(("brain/eval/", "tests/", "selfcheck.py", "brain/selfhood/interoception",
-                        "brain/research/", "research/", "protocols/", "studies/", "experiments/",
+                        "brain/selfhood/metacognition", "brain/research/", "research/", "protocols/", "studies/", "experiments/",
                         "scripts/measure_faces")):
         return "it is how it is measured"
     if path.startswith(("brain/guard/", "brain/agency/tools")):
