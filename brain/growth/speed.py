@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import statistics
 import time
 from typing import Callable, Dict, List, Optional
 
@@ -411,6 +412,44 @@ def tune_night(cfg, device="cpu", windows: int = 2, offload=None, choices=TUNE_C
     return {"rows": best, "windows_per_hour": round(tried.get(best, 0.0) * 3600), "tried": tried}
 
 
+#: Text steps timed for the night teacher's limit (``tune_teacher_limit``).
+LIMIT_STEPS = 8
+
+
+def tune_teacher_limit(cfg, device="cpu", offload=None, steps: int = LIMIT_STEPS,
+                       log: Callable[[str], None] = print) -> Dict[str, object]:
+    """The night teacher's limit (``brain/night_teacher.py``): how much it may slow the night's
+    reading. The owner's ``night_teacher.LIMIT`` (a tenth), but never under twice the spread of a
+    reading step's own time here (the inner half of ``steps`` steps after one untimed, over their
+    median), which a governor could not tell from the teacher's cost. ``{"limit", "step_s",
+    "spread"}``."""
+    import torch
+
+    from .. import night_teacher
+
+    cfg = dataclasses.replace(cfg, teacher="")
+    trainer, installed = _night_trainer(cfg, device, offload)
+    vocab = trainer.model.language_production.vocab_size
+    times = []
+    try:
+        rows = max(1, int(getattr(cfg, "batch_size", 2) or 2))
+        batch = {"text": torch.randint(0, vocab, (rows, int(cfg.sequence_length), int(cfg.text_tokens)))}
+        trainer.text_step(dict(batch))
+        for _ in range(int(steps)):
+            began = time.perf_counter()
+            trainer.text_step(dict(batch))
+            times.append(time.perf_counter() - began)
+    finally:
+        _let_go(installed)
+    times.sort()
+    middle = statistics.median(times)
+    quarter = max(1, len(times) // 4)
+    spread = (times[-quarter - 1] - times[quarter]) / max(middle, 1e-9)
+    limit = round(max(night_teacher.LIMIT, 2.0 * spread), 3)
+    log(f"  night teacher: a reading step {middle:.2f}s here, its spread {spread:.0%}: it may slow them {limit:.0%}")
+    return {"limit": limit, "step_s": round(middle, 3), "spread": round(spread, 3)}
+
+
 def tune_infancy(cfg, device="cpu", ticks: int = 2, offload=None, choices=TUNE_CHOICES,
                  log: Callable[[str], None] = print) -> Dict[str, object]:
     """Its accelerated infancy's beings that live (and learn from) the most world time a second
@@ -682,7 +721,8 @@ def measure(cfg, path: str, device: str = "", repeats: int = 2, log: Callable[[s
         if tune:
             log("  the night's rows and the infancy's beings...")
             tuning = {"night": tune_night(counted, offload=install, log=log),
-                      "infancy": tune_infancy(counted, offload=install, log=log)}
+                      "infancy": tune_infancy(counted, offload=install, log=log),
+                      "teacher": tune_teacher_limit(counted, offload=install, log=log)}
     where = f"offload:{','.join(targets)}" if path == "offload" else "cpu"
     return Speed(where, day["moment"], night, "measured",
                  f"here, the brain at its real size with random weights, {torch.get_num_threads()} threads",

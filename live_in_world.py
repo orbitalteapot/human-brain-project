@@ -952,6 +952,9 @@ class Living:
         self.trainer = trainer
         if trainer is not None:
             self._offload_to(trainer.model)               # the night's layers on the card first
+            from brain.night_teacher import attach        # the advisor's model on what is free, governed
+
+            self._night_teacher = attach(trainer)
         # >>> continuity of self (brain/eval/continuity_of_self.py): the battery as the night
         # begins (here, in the night's thread, before its first phase) and as it ends (_woke), and
         # around every growth step (tune): what an ordinary night changes is what a growth step
@@ -1134,6 +1137,8 @@ class Living:
                        lost=getattr(report, "lost", "") or None,                # core across machines
                        trained=getattr(report, "trained", "") or None,
                        plan=plan.as_dict() if plan is not None and not plan.whole else None,
+                       # its teacher by night: how often it was asked, and what it cost (brain/night_teacher.py)
+                       teacher=governor.report() if (governor := getattr(self, "_night_teacher", None)) else None,
                        provenance=provenance(checkpoint=self.args.checkpoint))
 
     def _night_moved(self, before: str, now: str) -> None:

@@ -677,6 +677,56 @@ services:
       timeout: 10s
       start_period: 10m
 
+  night-teacher:
+    # Its teacher by night (brain/night_teacher.py): the advisor's own model, a second llama.cpp
+    # server on the same GGUF (the two map one file: its weights are in RAM once), giving the hidden
+    # state at every position (--embeddings --pooling none); the life multiplies them by the model's
+    # head itself (brain/llama_teacher.py). As the advisor: pinned image, no tools, no UI, nothing
+    # kept, on the advisor's network alone. Where the placement plan gives it a card, its layers are
+    # there and its experts in RAM (compose.cards.yaml); else on the advisor's share of the CPU. The
+    # life asks it only while what it costs the night's training stays within its limit.
+    image: ${HBP_NIGHT_TEACHER_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-b13719@sha256:39d531ef01cf30b251ab62fcab590bd8476e8a47f03f371ac6b0830859759365}
+    profiles: [night-teacher]
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+    tmpfs: ["/tmp:size=64m"]
+    user: "10014:10014"
+    cpu_shares: 256
+    entrypoint: ["/bin/sh", "-c", "while [ ! -f \"$$0\" ]; do echo 'no model yet: ./hbp fetch makes it'; sleep 300; done; exec /app/llama-server --model \"$$0\" \"$$@\""]
+    command:
+      - "${HBP_ADVISOR_MODEL:-/srv/hbp/models/advisor/Qwen3.5-35B-A3B-Q4_K_M.gguf}"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "${HBP_NIGHT_TEACHER_PORT:-8091}"
+      - "--threads"
+      - "${HBP_NIGHT_TEACHER_THREADS:-6}"
+      - "--ctx-size"
+      - "${HBP_NIGHT_TEACHER_CONTEXT:-4096}"
+      - "--parallel"
+      - "1"
+      - "--embeddings"
+      - "--pooling"
+      - "none"
+      - "--no-webui"
+    environment:
+      HOME: /tmp
+    volumes:
+      - models:/srv/hbp/models:ro
+    networks:
+      advisor:
+        aliases: [night-teacher]
+    stop_grace_period: 10s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:${HBP_NIGHT_TEACHER_PORT:-8091}/health"]
+      interval: 60s
+      timeout: 10s
+      start_period: 10m
+
   # ------------------------------------------------------------------ the GPU PC
   features:
     <<: *service

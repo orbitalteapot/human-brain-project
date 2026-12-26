@@ -219,6 +219,8 @@ class LlamaTeacherCore:
                 f"{self.head.shape[1]:,} read from {self.path}{rate}")
 
     def _targets(self, tokens: torch.Tensor, k: int, temperature: float) -> Dict[str, torch.Tensor]:
+        """Each row's hidden states asked of the server, its top ``k`` made here (``OutputHead.top_k``),
+        cut to the brain's vocabulary; the positions and seconds counted for ``describe``."""
         width = int(getattr(self.tokenizer, "vocab_size", self.head.shape[0]) or self.head.shape[0])
         started = time.monotonic()
         indices, probabilities = [], []
@@ -236,7 +238,8 @@ class LlamaTeacherCore:
     def request(self, tokens: torch.Tensor, k: int, temperature: float, subvocab=None):
         """Ask for ``tokens``' targets now; the future resolves to them, or to None (a server
         away, a sub-vocabulary it does not translate)."""
-        if subvocab is not None or self.mismatch:
+        governor = getattr(self, "governor", None)            # the night teacher's (night_teacher.py)
+        if subvocab is not None or self.mismatch or (governor is not None and not governor.allow()):
             future: concurrent.futures.Future = concurrent.futures.Future()
             future.set_result(None)
             return future
@@ -254,7 +257,18 @@ class LlamaTeacherCore:
                 self._away_since = None
                 print(f"Teacher {self.name} answers again: distillation resumes.")
             return out
-        return self._pool.submit(work)
+        future = self._pool.submit(work)
+        if governor is not None:
+            future.add_done_callback(lambda _: governor.done())
+        return future
+
+    def observe_step(self, kind: str, seconds: float, taught: bool) -> None:
+        """A ``kind`` step of the night's own training took ``seconds`` (its wait for targets
+        included), ``taught`` or not: for the night teacher's governor (``brain/night_teacher.py``),
+        which asks for targets only while their cost to training is within its limit."""
+        governor = getattr(self, "governor", None)
+        if governor is not None:
+            governor.observe(kind, seconds, taught)
 
     def wait(self, future):
         """The targets a ``request`` future holds (None when it could not be had in time)."""

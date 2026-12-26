@@ -650,10 +650,14 @@ class LifespanTrainer:
         # is, step after step: setting it again walked the whole brain for nothing).
         if not _all_training(self.model):
             self.model.train()
+        began, self._taught = time.monotonic(), False
         if source == "media" and self.media_rows is not None:
             metrics = self._in_parts(handler, batch)
         else:
             metrics = self._attempt(handler, batch)
+        observe = getattr(getattr(self.teacher, "core", None), "observe_step", None)
+        if observe is not None:        # the night teacher's governor (brain/night_teacher.py): this step's time
+            observe(source, time.monotonic() - began, self._taught)
         # Age advances on everything experienced, not on film alone. Only media_step
         # used to report, so a reading-stage diet — where film is 15-25% of steps —
         # aged the being four to six times slower than intended, and the hours it
@@ -1898,6 +1902,7 @@ class LifespanTrainer:
                 scaled = scaled + gate * self.cfg.distillation_weight * distilled
 
         grad_norm = self._optimize(scaled)
+        self._taught = targets is not None             # for the night teacher's governor (step)
         surprisal = float(loss.detach())
         self._remember_reading(tokens, surprisal)
         self._reading_threshold = 0.99 * self._reading_threshold + 0.01 * surprisal

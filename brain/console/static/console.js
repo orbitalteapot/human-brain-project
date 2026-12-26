@@ -380,6 +380,7 @@ function machineCard(m, blocks) {
     node.append(meterLine("RAM", share * 100, `${used.toFixed(0)} of ${load.ram_gib.toFixed(0)} GB`, share > 0.92 ? "bad" : share > 0.8 ? "warn" : ""));
   }
   for (const problem of m.problems || []) node.append(notice(problem, "bad"));
+  if (m.by_night) node.append(h("div", { class: "facts", text: m.by_night }));   // its teacher by night
   m.cards.forEach((c) => node.append(laneNode(m, c.index, c, blocks.filter((b) => b.machine === m.name && b.card === c.index))));
   if (m.counted) node.append(laneNode(m, null, null, blocks.filter((b) => b.machine === m.name && (b.card === null || b.card === undefined))));
   return node;
@@ -972,6 +973,12 @@ function drawNights(data) {
     }
     t.append(tb);
     c.append(h("div", { class: "scrollx" }, t));
+    const taught = night.teacher;                 // its teacher by night (brain/night_teacher.py)
+    if (taught) {
+      c.append(h("div", { class: "secondary", text: `Its teacher by night: asked for ${taught.asked} steps, not for ${taught.skipped}` +
+        ` (${taught.over_limit || 0} past its limit); it cost ${Math.round((taught.cost || 0) * 100)}% of the night's training time,` +
+        ` its limit ${Math.round((taught.limit || 0) * 100)}%.` }));
+    }
     if (night.trained) c.append(h("p", { text: night.trained }));
     for (const g of night.growth || []) c.append(h("p", { class: "secondary", text: `growth: ${g.summary || g.words || JSON.stringify(g)}` }));
     grid.append(c);

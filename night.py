@@ -174,6 +174,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         plan=plan, checkpoint=args.checkpoint)
     if args.checkpoint.exists():
         trainer.load(args.checkpoint)
+    # The advisor's model teaching tonight on what is free, GPU first, governed (brain/night_teacher.py).
+    from brain.night_teacher import attach
+
+    attach(trainer)
     episodes = args.state.with_suffix(".episodes")
     episodic = (EpisodicStore.load(episodes, capacity=cfg.episodic_capacity)
                 if episodes.exists() else None)
