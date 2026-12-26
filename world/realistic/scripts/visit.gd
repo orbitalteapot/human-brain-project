@@ -31,6 +31,13 @@ const House = preload("res://scripts/house.gd")
 const Variation = preload("res://scripts/variation.gd")
 const Address = preload("res://scripts/address.gd")
 
+# The owner's voice as the world takes it: 16 kHz mono. Before it is downsampled to that it
+# is low-passed at MIC_CUTOFF, the filter falling to its stop band within MIC_TRANSITION, so
+# that nothing above 8 kHz (half of 16 kHz) folds back into it.
+const MIC_RATE := 16000
+const MIC_CUTOFF := 6000.0
+const MIC_TRANSITION := 2000.0
+
 var ws := WebSocketPeer.new()
 var url := ""
 var my_name := "Owner"
@@ -61,6 +68,7 @@ var _reconnect_timer := 0.0
 var _mic_bus := -1
 var _capture: AudioEffectCapture
 var _talking := false
+var _mic := {}                       # the voice's downsampler between pieces of one utterance
 var _tts_voices: Dictionary = {}
 var _said_test := false
 var xr := false
@@ -896,6 +904,7 @@ func _begin_talk() -> void:
 	if _capture == null:
 		return
 	_capture.clear_buffer()
+	_mic = {}                        # a new utterance: no history in the filter
 	_talking = true
 
 
@@ -910,24 +919,96 @@ func _end_talk() -> void:
 
 
 ## Sends the voice captured since the last call as 16 kHz PCM16 mono (the two channels
-## averaged, every n-th sample taken), announced by an "audio" message.
+## averaged, then low-passed and downsampled: ``downsample``), announced by an "audio"
+## message.
 func _stream_mic() -> void:
 	var frames := _capture.get_frames_available()
 	if frames <= 0:
 		return
 	var data := _capture.get_buffer(frames)
-	var rate := int(AudioServer.get_mix_rate())
-	var step := float(rate) / 16000.0
+	var mono := PackedFloat32Array()
+	mono.resize(data.size())
+	for i in data.size():
+		mono[i] = (data[i].x + data[i].y) * 0.5
+	var voice := downsample(mono, int(AudioServer.get_mix_rate()), _mic)
+	if voice.is_empty():
+		return
 	var pcm := PackedByteArray()
-	var n := int(data.size() / step)
-	pcm.resize(n * 2)
-	for i in n:
-		var v: Vector2 = data[int(i * step)]
-		var s := clampi(int((v.x + v.y) * 0.5 * 32767.0), -32768, 32767)
-		pcm.encode_s16(i * 2, s)
-	_send({"type": "audio", "rate": 16000})
+	pcm.resize(voice.size() * 2)
+	for i in voice.size():
+		pcm.encode_s16(i * 2, clampi(int(voice[i] * 32767.0), -32768, 32767))
+	_send({"type": "audio", "rate": MIC_RATE})
 	if ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
 		ws.put_packet(pcm)
+
+
+## A voice at ``rate`` (mono samples, -1..1) as MIC_RATE (16 kHz) samples: low-passed
+## (``mic_filter``) and then the sample under each 16 kHz moment kept, so that nothing above
+## 8 kHz folds back into the speech as aliasing. ``state`` carries the filter's history and
+## how many samples have come and gone from one piece of an utterance to the next ({} for a
+## new one); the moments are counted in whole samples, so the pieces give exactly what the
+## utterance would at once. At 16 kHz or less the samples are taken as they are.
+static func downsample(mono: PackedFloat32Array, rate: int, state: Dictionary) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	var made: int = state.get("made", 0)             # samples given out so far
+	if rate <= MIC_RATE:
+		var gone: int = state.get("gone", 0)         # input samples before this piece
+		while made * rate / MIC_RATE - gone < mono.size():
+			out.append(mono[made * rate / MIC_RATE - gone])
+			made += 1
+		state["made"] = made
+		state["gone"] = gone + mono.size()
+		return out
+	if not state.has("taps"):
+		var filter := mic_filter(rate)
+		var silence := PackedFloat32Array()
+		silence.resize(filter.size() / 2)            # before the first sample: silence
+		state["taps"] = filter
+		state["buf"] = silence
+		state["dropped"] = 0                         # samples let go of from the front
+	var taps: PackedFloat32Array = state["taps"]
+	var half := taps.size() / 2
+	var buf: PackedFloat32Array = state["buf"]
+	buf.append_array(mono)
+	var dropped: int = state["dropped"]
+	while true:
+		var start: int = made * rate / MIC_RATE - dropped    # the filter centred on the kept sample
+		if start + taps.size() > buf.size():
+			break
+		var acc := 0.0
+		for k in taps.size():
+			acc += taps[k] * buf[start + k]
+		out.append(acc)
+		made += 1
+	var keep_from: int = made * rate / MIC_RATE - dropped    # the next filter's first sample
+	if keep_from > 0:
+		buf = buf.slice(keep_from)
+		dropped += keep_from
+	state["buf"] = buf
+	state["made"] = made
+	state["dropped"] = dropped
+	return out
+
+
+## The low-pass filter a voice at ``rate`` is taken through before it is downsampled to
+## 16 kHz: a windowed sinc (Hamming window, about 53 dB down in its stop band) cutting off at
+## MIC_CUTOFF and long enough to fall to its stop band within MIC_TRANSITION, so that what
+## lies above 8 kHz is stopped. Its gain at 0 Hz is 1.
+static func mic_filter(rate: int) -> PackedFloat32Array:
+	var n := int(ceil(3.3 * rate / MIC_TRANSITION)) | 1      # Hamming: a transition of 3.3 rate / n
+	var half := n / 2
+	var fc := MIC_CUTOFF / rate
+	var taps := PackedFloat32Array()
+	taps.resize(n)
+	var total := 0.0
+	for k in n:
+		var m := k - half
+		var sinc := 2.0 * fc if m == 0 else sin(TAU * fc * m) / (PI * m)
+		taps[k] = sinc * (0.54 - 0.46 * cos(TAU * k / (n - 1)))
+		total += taps[k]
+	for k in n:
+		taps[k] /= total
+	return taps
 
 
 # ------------------------------------------------------------------------- VR --

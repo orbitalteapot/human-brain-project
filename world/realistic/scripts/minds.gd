@@ -256,7 +256,7 @@ func reply(person, speaker, text: String) -> String:
 	if not e.is_empty():
 		var b: String = e["base"]
 		if bool(reachable.get(b, false)):
-			_ask_llm(person, speaker, text, b, e["model"])
+			_ask_llm(person, speaker, text, b, e["model"], str(e["key_env"]))
 			return ""
 		if Time.get_ticks_msec() / 1000.0 - float(checked.get(b, -1e9)) >= retry_seconds:
 			probe(e, person.agent.name)              # not answering: templates, and try again later
@@ -470,8 +470,9 @@ func _facts(person) -> String:
 ## answer comes in a later frame and is queued for ``poll``, guarded (a line claiming to be
 ## human, or revealing a model, is replaced) and cut to 300 characters. On failure or an
 ## empty answer the template's reply is queued instead, and the endpoint is marked
-## unreachable until it is probed again.
-func _ask_llm(person, speaker, text: String, endpoint: String, model_name: String) -> void:
+## unreachable until it is probed again. ``key_var`` names the environment variable holding
+## the endpoint's key: the person's card's own ``key_env``, else --mind-key-env.
+func _ask_llm(person, speaker, text: String, endpoint: String, model_name: String, key_var: String) -> void:
 	var world = person.world
 	var me = person.agent
 	var who: String = speaker.name if me.known.has(speaker.id) else "someone you don't know yet"
@@ -486,8 +487,8 @@ func _ask_llm(person, speaker, text: String, endpoint: String, model_name: Strin
 	messages.append({"role": "user", "content": "%s: %s" % [who, text]})
 	var body = JSON.stringify({"model": model_name, "messages": messages, "max_tokens": max_tokens, "temperature": 0.7})
 	var headers = ["Content-Type: application/json"]
-	if key_env != "" and OS.has_environment(key_env):
-		headers.append("Authorization: Bearer " + OS.get_environment(key_env))
+	if key_var != "" and OS.has_environment(key_var):       # the endpoint's own key, as the probe sends
+		headers.append("Authorization: Bearer " + OS.get_environment(key_var))
 	var http = HTTPRequest.new()
 	http.timeout = timeout
 	add_child(http)
