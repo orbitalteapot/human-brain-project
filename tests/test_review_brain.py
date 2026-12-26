@@ -591,3 +591,24 @@ def test_flat_noise_is_noise_and_not_boredom():
     revived = Curiosity(warmup_visits=3)
     revived.load_state(curiosity.state())
     assert revived.bored_with("lesson") and not revived.bored_with("static")
+
+
+# ----------------------------------------------------------------- library symlinks
+def test_the_library_does_not_read_a_link_swapped_in_after_the_scan(tmp_path):
+    """The library checks at its scan that every document is inside its root, symlinks
+    followed. A file replaced by a link to somewhere else after the scan was then read
+    through the link: what it read was whatever the link pointed at."""
+    from brain.library import Library
+
+    root = tmp_path / "library"
+    root.mkdir()
+    (root / "book.txt").write_text("a story worth reading")
+    secret = tmp_path / "secret.txt"
+    secret.write_text("the owner's private notes")
+    library = Library(root)
+    document = library.documents["book.txt"]
+    (root / "book.txt").unlink()
+    (root / "book.txt").symlink_to(secret)
+    chunk = library.read(document)
+    assert chunk is None or "private" not in chunk["text"]
+    assert "book.txt" not in library.documents

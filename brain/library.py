@@ -13,6 +13,8 @@ it does.
 
 from __future__ import annotations
 
+import os
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterator, Optional, Union
@@ -98,16 +100,26 @@ class Library:
         return self.documents.get(chosen, available[0])
 
     def read(self, document: Optional[Document] = None) -> Optional[Dict[str, object]]:
-        """Read the next chunk of a document, advancing its position."""
+        """Read the next chunk of a document, advancing its position. A document that is no
+        longer a regular file inside the root (a link swapped in since the scan) is dropped
+        and not read: None."""
         document = document or self.choose()
         if document is None:
             return None
         try:
-            with document.path.open("rb") as handle:
+            # Checked again as it is opened, not only at the scan: a document replaced
+            # since by a link to somewhere else (or moved out of the root) is not read.
+            # The last component is opened without following a link.
+            if document.path.is_symlink() or not self._permitted(document.path):
+                raise PermissionError(f"{document.name} is no longer a file inside the library")
+            descriptor = os.open(document.path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            with os.fdopen(descriptor, "rb") as handle:
+                if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                    raise PermissionError(f"{document.name} is not a regular file")
                 handle.seek(document.offset)
                 raw = handle.read(self.chunk_bytes)
         except OSError:
-            del self.documents[document.name]
+            self.documents.pop(document.name, None)
             return None
 
         if not raw:
