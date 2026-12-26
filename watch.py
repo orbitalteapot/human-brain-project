@@ -121,6 +121,9 @@ def main() -> None:
 
     if not args.film and not args.memory:
         parser.error("give a film to watch, or --memory to re-open one")
+    if not args.film and not args.memory.exists():          # said before any model is built
+        parser.error(f"no film memory at {args.memory}: give the film to watch (its memory is saved with "
+                     f"--save, else to memories/FILM.pt)")
 
     core, vision, projector = build_stack(args)
 

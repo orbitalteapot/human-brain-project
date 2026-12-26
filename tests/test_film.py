@@ -434,3 +434,18 @@ def test_answer_matching_is_lenient_about_phrasing():
     question = Question(question="who?", answers=["the letter"])
     assert question.matches("It was, in fact, THE LETTER!")
     assert not question.matches("a photograph")
+
+
+def test_watch_says_plainly_when_the_film_memory_to_reopen_is_not_there(tmp_path, monkeypatch, capsys):
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import watch
+
+    built = []
+    monkeypatch.setattr(watch, "build_stack", lambda args: built.append(args) or (None, None, None))
+    monkeypatch.setattr(sys, "argv", ["watch.py", "--memory", str(tmp_path / "gone.pt")])
+    with pytest.raises(SystemExit) as stopped:
+        watch.main()
+    assert stopped.value.code == 2 and not built          # refused before any model is built
+    assert "no film memory at" in capsys.readouterr().err
