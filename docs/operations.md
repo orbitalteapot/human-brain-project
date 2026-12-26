@@ -47,6 +47,8 @@ The everyday ones:
 ./hbp participants withdraw R01 --dry-run     # the life stopped first: ./hbp compose stop life
 ./hbp update                                  # your new commit: the images, and a merge into the life's clone
 ./hbp backup /mnt/backup                       # a stopped life's volumes and your settings
+./hbp trip out --host me@rented --hours 72     # by day: the whole life to a rented machine for a while
+./hbp trip status                              # where it is; ./hbp trip home brings it back (trips.md)
 ```
 
 **Visiting it.** `./hbp up` on the Spark registers you, once, as the owner under your visitor

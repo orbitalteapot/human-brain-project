@@ -103,7 +103,8 @@ files to it), and room for the images (~20 GB while building), the models, the b
 the life (its checkpoint's generations, its memories and its record) twice over.
 
 `./hbp trip out` sends the pack, your code (a git bundle of your commit) and the settings to
-`~/hbp-trip` there (`--path` for another folder), and runs `./hbp trip arrive` there, which:
+`~/hbp-trip` there (`--path` for another folder), and runs `./hbp trip arrive` there, staying
+connected while it builds and fetches (tens of minutes the first time), which:
 
 1. builds the same image from the same commit (`./hbp` builds where it runs, as on a GPU PC);
 2. fetches the models of the Spark's preset and the books its nights read (`./hbp fetch`: that
