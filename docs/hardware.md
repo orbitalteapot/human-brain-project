@@ -1,10 +1,145 @@
 # Hardware
 
-*What size of brain each machine holds, and what to watch for. First the owner's
+*What size of brain each machine holds, and what to watch for. First the one command that
+answers it for the machines you have, or are thinking of (`./hbp fit`); then the owner's
 machines and the largest life they hold, part by part (computed, measured or estimated,
 each said); then, moved here from the README, the sizes each card trains. Setting the
 machines up is [setup.md](setup.md); the training they serve is
 [training.md](training.md).*
+
+## Fit it to your machines
+
+**One command: `./hbp fit`.** It says which brain fits the machines there are, where each part
+runs, and how its nights train, and it asks the same of any machines you are thinking of:
+
+```bash
+./hbp fit                                     # the machines there are (on the Spark: every one)
+./hbp fit --with spark                        # and a second Spark on a direct cable
+./hbp fit --without all --with gpu:16gb       # one 16 GB card alone
+./hbp fit --with cloud:h100-80gb              # a training trip to a rented H100 (./hbp trip)
+./hbp fit --without gtx1080-b                 # one machine away
+./hbp fit --apply                             # a new brain: set the recommended size (says what first)
+./hbp fit --json                              # the same for a script (schema hbp-fit/1)
+```
+
+```
+ the machines                  where each part runs              which brain fits
+ this one (nvidia-smi,         the life and its core: the        every preset, as a new life makes it:
+ /proc/meminfo), every         Spark (else the largest card      its day, its night, whether it fits,
+ enrolled one as it last  -->  that trains in bf16); a second -> whether it understands language,
+ reported, --with/--without    Spark: a core shard; teacher,     how its nights train; the largest,
+ (absent: listed, not          world, senses, recogniser on      the recommended one, what ./hbp grow
+ counted)                      the PCs by their cards' plans     reaches; your living brain's nights
+```
+
+For the owner's machines, on the Spark (the four PCs enrolled with `./hbp add` and reported
+through `./hbp status`):
+
+```
+$ ./hbp fit
+Machines:
+  spark      DGX Spark, 128 GB unified (NVIDIA GB10, Blackwell (12.1))  [this machine, now]
+  pc32       NVIDIA GeForce RTX 5090 32 GB, Blackwell (12.0); 64 GB memory  [reported 2 h ago]
+  pc16       NVIDIA GeForce RTX 5080 16 GB, Blackwell (12.0); 32 GB memory  [reported 2 h ago]
+  gtx1080-a  NVIDIA GeForce GTX 1080 8 GB, Pascal (6.1); 16 GB memory  [reported 26 h ago]
+  gtx1080-b  NVIDIA GeForce GTX 1080 8 GB, Pascal (6.1); 16 GB memory  [reported 26 h ago]
+
+Where each part runs:
+  spark      the life and its core: the brain, its memory, its record and its pages
+  pc32       the teacher; its computer's web gateway; card 22.5 of 30.7 GB (32gb plan)
+  pc16       the world (Godot: the house, the being's eyes); card 6.0 of 15.4 GB (16gb plan)
+  gtx1080-a  the senses' frozen encoders; card 6.0 of 7.7 GB (8gb-pascal plan), inference only
+  gtx1080-b  the speech recogniser; card 5.7 of 7.7 GB (8gb-pascal plan), inference only
+  phones     the household's models
+
+Brain sizes on spark:
+  GB of spark's 128: by day, and by night with the whole brain training on spark alone (AdamW8bit (bitsandbytes))
+  preset         size  understands language             day  night  fits  its nights
+  6gb           0.41B  no: grown from nothing            42     44  yes   whole
+  8gb           0.52B  no: grown from nothing            43     46  yes   whole
+  12gb          0.86B  no: grown from nothing            46     50  yes   whole
+  16gb          0.95B  no: grown from nothing            47     54  yes   whole
+  24gb          1.37B  no: grown from nothing            51     58  yes   whole
+  32gb          1.90B  no: grown from nothing            55     64  yes   whole
+  spark         4.97B  no: grown from nothing            84    101  yes   whole
+  spark-donor   4.08B  yes: Qwen3.5-2B-Base's layers     76     88  yes   whole
+  spark-max     8.06B  yes: Qwen3.5-4B-Base's layers     97    126  yes   whole   <- largest that fits, recommended
+  grown         8.16B  yes: Qwen3.5-4B-Base's layers                      spark-max grown by ./hbp grow after its birth: 17 layers x 9,216 units
+  fits: yes (by day and whole at night); day (it lives by day, its nights train part of it or rest); no
+
+Recommended: spark-max (8.06B trainable; understands language: yes: Qwen3.5-4B-Base's layers): 2.1 GB of its night's 60.5 to spare: at the edge of the estimates. If the machine measures more, its nights train part of its workspace in turn, and nothing is lost.
+With room to spare: spark-donor (4.08B; yes: Qwen3.5-2B-Base's layers): 40.7 GB of its night's 70.9 to spare (./hbp fit --apply --preset spark-donor sets it).
+
+On the other machines (--apply says it; nothing is run there from here):
+  on pc32: ./hbp setup gpu --serves spark-max --hosts teacher
+  on pc16: ./hbp setup world --asr gtx1080-b   # its speech recogniser is gtx1080-b's
+  on gtx1080-a: ./hbp setup gpu --serves spark-max --hosts features
+  on gtx1080-b: ./hbp setup gpu --serves spark-max --hosts asr
+```
+
+**What it reads.** This machine as nvidia-smi and `/proc/meminfo` say; each enrolled machine as it
+last reported to the life's coordinator (`./hbp status` keeps that in `machines.json`, with when),
+else as the last night found a core shard, else by the card it was enrolled with (`./hbp add NAME
+--card 32gb`). One that never said is shown as absent, not counted, with how to make it say (a
+1080 that only serves the senses talks to the life's feature port, not to the coordinator: enrol
+it with `--card 8gb-pascal`, or describe it, `--with gtx1080-a=1080`). Nothing is reached on the
+network, and nothing needs the internet.
+
+**`--with` and `--without`.** `--with spark`, `gpu:32gb` (and its compute capability, `gpu:32gb:8.9`,
+when it matters: Pascal cards serve inference only), a card by name (`5090`, `5080`, `4090`, `3090`,
+`1080`, `1080ti`), `cloud:h100-80gb` (also `h200`, `a100-80gb`, `a100-40gb`, `l40s`, `rtx6000-ada`,
+`b200`, or `cloud:80gb`) for a rented machine, `cpu:64gb`; `NAME=SPEC` names it, or describes an
+enrolled machine anew. `--without NAME`, `this`, or `all`.
+
+**How it decides.** Each preset is counted on the meta device as a new life makes it (its
+teacher's 248,320-token vocabulary, every sense and a body), in the life's container as `./hbp
+grow --plan` is: its **day** is the life's plan for the Spark (the living brain, a fork for the
+daily battery and the checkpoint it loads, the gate, the Spark's headroom) or, on a card, the
+living brain and a fork beside what shares the card; its **night** is the budget the night itself
+measures (`brain/growth/budget.py`, on the machine as described) and what that night does
+(`brain/growth/partial.py`: the whole brain, across the core shards, k of its L workspace layers in
+turn, or nothing). A size **fits** when it lives by day and its nights train it whole. It
+**understands language** only when its language begins as a donor model's layers
+(`spark-donor`: the Qwen3.5-2B base model's, `spark-max`: the 4B's); a brain grown from nothing
+learns words from a teacher's targets and does not really understand language. **Recommended** is
+the largest that fits and understands language; when its night has less than a tenth to spare
+beyond the machine's own headroom, fit says it is at the edge and names the size with room. The
+**grown** row is what `./hbp grow` reaches from the largest after its birth.
+
+**What it found for each of your set-ups** (8-bit optimizer; `--plain-adamw` counts without it):
+
+| Machines | Where the brain lives | What fits | Understands language | Its nights |
+|---|---|---|---|---|
+| **The Spark + the GPU PCs** (now) | the Spark; the 32 GB PC the teacher and the gateway, the 16 GB PC the world, the 1080s the senses and the speech recogniser | every preset; `spark-max` (8.06B) the largest and recommended, 2.1 GB of its night's 60.5 to spare: at the edge; `spark-donor` with 40.7 GB to spare | yes | whole; grown by `./hbp grow`: 17 layers, 8.16B |
+| **Two Sparks** (`--with spark`) | the first; the second a core shard | `spark-max` with 111 GB to spare across the two | yes | whole, across the cable; grown: 28 layers x 22,464 units, 12.20B (the Spark's day stops it) |
+| **One GPU PC alone, 32 GB** (`--without all --with gpu:32gb`) | the card, with the world (6.0 GB), the senses (3.9-4.9), the recogniser (2.7) and the teacher beside it | `12gb` (0.86B), grown from nothing, 5.0 GB to spare | **no**: `spark-donor` needs 42 GB by day and 75 by night there | whole |
+| **One GPU PC alone, 16 GB** (`--with gpu:16gb`) | the card, with the same beside it | **nothing trains**: the smallest lives by day, and its nights rest | **no** | rest |
+| **A rented H100, 80 GB** (`--with cloud:h100-80gb`) | the whole life, on a trip; the house waits | `spark-max`, 6.9 GB of 62.5 to spare (no living copy beside it there) | yes | whole; grown: 19 layers x 11,520 units, 8.72B |
+
+* **The 1080s as helpers.** They never run the life, the teacher or a core shard (no bf16, no
+  main image: [below](#cards-older-than-turing-the-gtx-1080s-as-helpers)); fit gives each one helper
+  role, the senses first, then the speech recogniser, then the household's models, and says what
+  each PC then runs (`./hbp setup gpu --hosts ...` there, `./hbp setup world --asr gtx1080-b` on the
+  world PC): the 32 GB PC keeps 8 GB of its card free beside the teacher, the 16 GB PC 9.4.
+* **One GPU PC alone understands no language.** What the owner was told earlier, that a
+  language-capable brain needs about 24-32 GB at night, was for a smaller donor brain than any preset
+  here: the smallest that understands language, `spark-donor`, needs 75 GB at night on a card
+  (45 on a trip, with no living copy beside it). A smaller donor preset would be needed for one PC.
+* **A trip and coming home.** On a rented machine the life trains whole and may grow there
+  (`./hbp grow` reaches 8.72B on an H100); it comes home whatever size it grew to, and at home its
+  nights train what fits: `./hbp fit` there says how.
+
+**With a living brain** (its checkpoint is there), fit adds its own size, whether it lives by day on
+these machines, how its nights train (where the rotation of partial nights stands, and in how many
+nights every layer has trained once) and its room to grow (`./hbp grow --plan`'s plan); it never
+offers a smaller brain. A brain that grew into a second Spark and lost it trains part of its
+workspace a night, or rests until the machine is back ([below](#removing-machines-lowers-it-the-brain-trains-less-and-stays-whole)).
+
+**`--apply`.** For a new brain it sets the recommended preset (or `--preset NAME`) where `./hbp
+setup` keeps it, the Spark's preset (and on a GPU PC, the preset it serves and the hosts its part
+runs), after saying each change, and only with your yes (`--yes` at a script). It changes nothing
+for a "what if" this machine is not in, or for a trip, and nothing of a living brain's size (`./hbp
+grow` grows it, and it says so). What the other machines would run is said, never run from here.
 
 ## The owner's machines, and the largest brain they hold
 
@@ -438,23 +573,28 @@ for does not grow now, and `--memory-budget-gb` can only lower the measured figu
 python -m brain.growth room --checkpoint checkpoints/life.pt     # ./hbp check prints it too
 ```
 
-What the budget computes on a GB10's 128 GB (a simulated device: the plan's estimates and
-counts on the meta device, not a measurement on a Spark):
+What the budget computes on a GB10's 128 GB for the brain a new life makes (its teacher's
+248,320-token vocabulary, every sense and a body: 4.08B and 8.06B), the life's copy of the
+weights resident at night (a simulated device: the plan's estimates and counts on the meta
+device, not a measurement on a Spark; `./hbp fit` prints the same for any machine):
 
 | preset | optimizer | the state may reach | state now | room to grow | `./hbp grow --plan` |
 |---|---|---|---|---|---|
-| `spark-donor` (3.48B) | 8-bit | 71.6 GB | 27.3 GB | 44.3 GB, ~77 layers | 16 → 33 layers, 6,144 → 18,816 units: 6.95B |
-| `spark-donor` | plain AdamW | 71.6 GB | 34.5 GB | 37.1 GB | 16 → 25 layers, → 18,816 units: 5.90B |
-| `spark-max` (7.29B) | 8-bit | 65.5 GB | 57.0 GB | 8.5 GB, ~7 layers | 16 → 19 layers, 9,216 → 11,520 units: 7.95B |
-| `spark-max` | plain AdamW | 65.5 GB | 72.1 GB | **none** | nothing to grow |
+| `spark-donor` (4.08B) | 8-bit | 70.3 GB | 30.2 GB | 40.2 GB, ~70 layers | 16 → 30 layers, 6,144 → 18,816 units: 7.15B |
+| `spark-donor` | plain AdamW | 70.3 GB | 38.6 GB | 31.7 GB | 16 → 22 layers, → 18,816 units: 6.11B |
+| `spark-max` (8.06B) | 8-bit | 60.0 GB | 58.4 GB | 1.6 GB, 1 layer | 16 → 17 layers: 8.16B |
+| `spark-max` | plain AdamW | 60.0 GB | 75.0 GB | **none**: its nights rest (below) | nothing to grow |
 
 (The plan starts from the width the workspace really has — a donor's is its donor's, 6,144
 and 9,216 units here; it used to start from the block's default and plan a smaller brain
-than the one that lives.)
+than the one that lives. And the slow target is counted as it is: a brain whose language is a
+donor's mirrors 43% of itself, not the 71% of a grown one, so `spark-max`'s state is 6.9 bytes
+a parameter with 8-bit moments, 8.9 without. An earlier revision of this table counted the
+presets without the life's vocabulary and body, 3.48B and 7.29B, and the target at 71%.)
 
-So the largest preset leaves little room on one Spark, and none at all on the silent
-optimizer fallback above (9.4 bytes a parameter against 7.5): growth past it needs more
-machine — the core across machines below.
+So the largest preset leaves almost no room on one Spark, and none at all on the silent
+optimizer fallback above: growth past it needs more machine — the core across machines
+below.
 
 **Four ways to grow, each keeping what it computes** (`brain/growth/ops.py`):
 
@@ -526,12 +666,12 @@ So the brain's size is bounded by:
   card its CUDA context, and on a card that also serves the teacher only what is free when
   the night starts);
 * **the Spark's own share** — everything that is not the workspace (the readers, speech,
-  memory, self: 5.6B of `spark-max`'s 7.3B) stays there with its training state, the
+  memory, self: 6.3B of `spark-max`'s 8.1B) stays there with its training state, the
   activations and both stores, plus **the living brain's whole copy** (2 bytes for every
   parameter, wherever its layer trains), and at least one workspace layer;
 * **the Spark's day** — the living brain, a fork for the daily battery and the checkpoint
   that fork loads: three copies of the weights (6.3 bytes a parameter with slack) beside
-  the gate container; `spark-max` leaves 36 GB of that day. When the weights themselves would
+  the gate container; `spark-max` leaves 31 GB of that day. When the weights themselves would
   outgrow it, `./hbp grow --plan` says so: the next step, inference across machines by day,
   is not built;
 * the owner's limit, if given (`--memory-budget-gb`).
@@ -542,14 +682,16 @@ shown, not counted) and says how the target is cut. What the plan computes for `
 
 | machines | room now | the plan's target | trainable | cut at the target | what stops it |
 |---|---|---|---|---|---|
-| one Spark | 8.5 GB, 7 layers | 19 layers × 11,520 units | 7.95B (+9%) | all on the Spark | the Spark's night |
-| two Sparks, their 200 Gb/s direct cable | 117 GB | 31 layers × 22,464 units | **12.05B (+65%)** | layers 0–2 on the Spark, 3–30 on the second | the Spark's day (its living brain, a fork and its checkpoint) |
-| the Spark + the 32 GB PC beside its teacher | 13 GB | 18 layers × 14,400 units | 8.22B (+13%) | 0–13 on the Spark, 14–17 on the PC | the PC's card: 5 GB free beside the 27B teacher and the senses |
-| the Spark + a 32 GB card as a shard alone | 42 GB | 24 layers × 22,464 units | 10.59B (+45%) | 0–7 on the Spark, 8–23 on the card | the card (a 32 GB card holds ~16 such layers) |
+| one Spark | 1.6 GB, 1 layer | 17 layers × 9,216 units | 8.16B (+1%) | all on the Spark | the Spark's night |
+| two Sparks, their 200 Gb/s direct cable | 110 GB | 28 layers × 22,464 units | **12.20B (+51%)** | layers 0–1 on the Spark, 2–27 on the second | the Spark's day (its living brain, a fork and its checkpoint) |
+| the Spark + the 32 GB PC beside its teacher and the senses | 5.6 GB | 18 layers × 11,520 units | 8.59B (+7%) | 0–13 on the Spark, 14–17 on the PC | the PC's card: 5 GB free beside the 27B teacher and the senses |
+| the same, the senses on a 1080 | 11 GB | 21 layers × 11,520 units | 8.97B (+11%) | 0–11 on the Spark, 12–20 on the PC | the PC's card: 9.5 GB free beside the teacher |
+| the Spark + a 32 GB card as a shard alone | 34 GB | 21 layers × 22,464 units | 10.73B (+33%) | 0–4 on the Spark, 5–20 on the card | the card (a 32 GB card holds ~16 such layers) |
 
-Without the day's bound two Sparks would reach the 48 layers the plan allows (15.6B); the
-Spark's own share — the rest of the brain and the living copy — is what stops them then.
-A third Spark adds little more: the day on the first binds first.
+Without the day's bound two Sparks would reach 41 layers (14.9B); the Spark's own share —
+the rest of the brain and the living copy — is what stops them then. A third Spark adds
+little more: the day on the first binds first. `./hbp fit --with spark` shows it for the
+brain you have.
 
 **The 32 GB PC as a shard may not pay.** On a home network's 1 GbE a step moves ~187 MB each
 way across a stage boundary: ~3 s of a ~24 s step (12%), more than the four layers it holds
@@ -592,9 +734,18 @@ fits ([night.md](night.md#a-brain-larger-than-its-machines-it-trains-less)):
 What decides it is `brain/growth/partial.py`'s `plan_night`, plain arithmetic on the budget
 above (a frozen layer costs its weights and slow copy, 2 × 2 bytes a parameter in bf16; a
 layer that trains ~10 with plain AdamW, ~8 with 8-bit moments; the Spark's 5% allocator slack
-on each): what `./hbp fit` is to answer for any machine. On `spark-max` with plain AdamW (the
-72.1 GB its state needs against the 65.5 GB one Spark leaves it: the table above) a night
-trains the 5.6B parameters outside the workspace and **6 of its 16 workspace layers**, every
-layer once in three nights (counted on a simulated GB10, as the table: an estimate, not a
-measurement); with 8-bit moments it fits whole. Every growth waits until the whole brain
-fits again.
+on each): what `./hbp fit` answers for any machine ([above](#fit-it-to-your-machines)). Counted on
+a simulated GB10, as the tables (estimates, not measurements):
+
+* `spark-max` with 8-bit moments fits whole. With plain AdamW (75.0 GB of state against the 60.0
+  one Spark leaves it) **its nights rest**: the 6.3B parameters outside the workspace training,
+  beside every workspace layer's weights and slow copy, already need 64.2 GB. (An earlier
+  revision said 6 of its 16 layers would train; it counted the 7.29B brain without the life's
+  vocabulary and body.)
+* A `spark-max` life grown into a second Spark, to 24 workspace layers (8.94B), trains **7 of
+  its 24** a night on one Spark alone, every layer once in four nights; grown to fill the two
+  (28 layers × 22,464 units, 12.20B) it **rests** on one alone, though it still lives by day
+  (123 GB of 128). `./hbp fit --without spark-2` shows it for the brain you have, before you
+  take a machine away.
+
+Every growth waits until the whole brain fits again.

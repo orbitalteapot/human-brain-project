@@ -30,6 +30,10 @@ git clone <this repository> ~/human-brain-project && cd ~/human-brain-project
 ./hbp up                 # folders, owners, tokens and keys, then everything starts
 ```
 
+Which brain your machines hold, and where each part runs, is one command on the Spark:
+`./hbp fit` (with `--with` and `--without` for machines you are thinking of; `--apply` sets the
+size it recommends for a new brain, saying what first: [hardware.md](hardware.md#fit-it-to-your-machines)).
+
 The earlier way, a virtual environment and systemd units with the life, its record and its
 computer's gateway under accounts of their own, is [setup-without-containers.md](setup-without-containers.md):
 kept, and every boundary it drew is kept here by the containers
@@ -538,7 +542,8 @@ the gateway's own role) and prints the exact command for an aux brain. `--roles 
 of being asked; `--yes` takes the suggestions but never the gateway or a core shard unless
 named; `--detect` only shows. Then `./hbp up` there, and on the Spark `./hbp status` lists
 every machine, its roles and what it gives the brain (its GPU, cores and memory, its aux
-brains, its measured link).
+brains, its measured link). `./hbp fit` then says which brain the machines hold with it, where each
+part runs and how its nights train (`./hbp fit --with gpu:32gb` asks it before you buy one).
 
 **The Spark's preset follows the GPU PC's card.** The 32 GB card serves the 27B teacher and
 DINOv2-L, which `spark-max` expects; the default `spark-donor` asks for the 9B, which nothing
