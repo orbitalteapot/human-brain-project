@@ -145,6 +145,8 @@ that night and **kept or undone before 05:00** ([docs/night.md](docs/night.md)).
   ([docs/self-change.md](docs/self-change.md)).
 
 The whole account, every number with its control: **[docs/architecture.md](docs/architecture.md)**.
+Every region, its layers and matrices, and how they connect, with the shape on every
+connection, read from the code: **[docs/brain-map.md](docs/brain-map.md)**.
 
 ## Growing up
 
@@ -451,7 +453,7 @@ where that can be watched, and a suite that catches it when it doesn't.
 | For | Read |
 |---|---|
 | **Set it up and run it** | [setup.md](docs/setup.md) (every machine, the first day) · [operations.md](docs/operations.md) (daily and weekly) · [wiring.md](docs/wiring.md) (each capability, from `./hbp up` to its code) · [rehearsal.md](docs/rehearsal.md) · [soak.md](docs/soak.md) · [distributed.md](docs/distributed.md) (enrolled devices) · [region-parallel.md](docs/region-parallel.md) (one brain on several machines) |
-| **How it works** | [architecture.md](docs/architecture.md) (the self, the Mind, the awareness tests) · [language.md](docs/language.md) · [night.md](docs/night.md) · [self-change.md](docs/self-change.md) · [friendship.md](docs/friendship.md) · [introspection.md](docs/introspection.md) · [senses.md](docs/senses.md) · [drift.md](docs/drift.md) |
+| **How it works** | [architecture.md](docs/architecture.md) (the self, the Mind, the awareness tests) · [brain-map.md](docs/brain-map.md) (every region, layer, matrix and connection, from the code) · [language.md](docs/language.md) · [night.md](docs/night.md) · [self-change.md](docs/self-change.md) · [friendship.md](docs/friendship.md) · [introspection.md](docs/introspection.md) · [senses.md](docs/senses.md) · [drift.md](docs/drift.md) |
 | **Its world** | [world.md](docs/world.md) (the reference world) · [realistic-world.md](docs/realistic-world.md) (Godot) · [houses.md](docs/houses.md) · [people.md](docs/people.md) · [computer.md](docs/computer.md) |
 | **Its body, and a robot** | [body.md](docs/body.md) · [body-change.md](docs/body-change.md) · [robot.md](docs/robot.md) |
 | **Research** | [research/README.md](docs/research/README.md), starting with the [handbook](docs/research/handbook.md) |

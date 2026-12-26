@@ -20,7 +20,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 PAGES = ["README.md", "docs/training.md", "docs/films.md", "docs/hardware.md", "docs/architecture.md",
-         "docs/history.md"]
+         "docs/history.md", "docs/brain-map.md"]
 
 
 def _without_code(text: str) -> str:
