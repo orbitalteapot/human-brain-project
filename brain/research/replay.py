@@ -582,7 +582,8 @@ def payload(data: ResearchData, sid: str, frames: Frames, identified: bool = Fal
             traces.append({"name": col.split(".", 1)[-1], "group": group, "t": xs, "v": ys})
     head = frames.head
     return {
-        "sid": sid, "title": str(info["title"]) if info is not None and isinstance(info["title"], str) else sid,
+        # The title is personal (it may name someone): pseudonymised as the words are.
+        "sid": sid, "title": name(str(info["title"])) if info is not None and isinstance(info["title"], str) else sid,
         "t0": t0, "t1": t1, "duration": round(t1 - t0, 3), "pseudonymised": not identified,
         "plan": head.get("plan") or {}, "world": head.get("world", ""), "rate": head.get("rate"),
         "house": head.get("house") or {}, "variation": sn.variation_key(head.get("variation")),

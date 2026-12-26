@@ -128,3 +128,29 @@ def test_a_session_keeps_its_rows_when_the_clock_is_stepped_back_inside_it(tmp_p
     data = an.load(root, session=sid)
     assert data.utterances["text"].tolist() == ["one", "two"]
     assert data.sessions["id"].tolist() == [sid] and data.sessions["last_seq"].notna().all()
+
+
+def test_a_pseudonymised_replay_hides_a_name_in_the_sessions_title(tmp_path):
+    """A session's title is personal (``record.PERSONAL``: it may name someone, "Anna's
+    first visit"). The session report shows it pseudonymised; the browser replay (and the
+    3D replay's ``timeline.json``, from the same payload) must too."""
+    from brain.research import replay as rp
+
+    root = tmp_path / "research"
+    root.mkdir()
+    (root / "participants.json").write_text(json.dumps(
+        {"version": 1, "people": {"Anna": {"pseudonym": "R01", "role": "researcher", "consent": None,
+                                           "withdrawn": None}}}))
+    clock = Clock()
+    with rec.ResearchRecord(root, clock=clock, provenance_of={"commit": "test"}) as record:
+        clock.t += 1
+        sid = record.begin("Anna's first visit", participants=[{"name": "Anna", "role": "researcher"}])
+        clock.t += 1
+        record.event("heard", {"text": "hello", "speaker": "Anna"}, who="Anna")
+        clock.t += 1
+        record.end(sid, reason="done")
+    data = an.load(root, session=sid)
+    html = rp.browser_replay(data, sid, rp.Frames({}, [], [], []), identified=False)
+    assert "Anna" not in html and "R01" in html
+    assert rp.payload(data, sid, rp.Frames({}, [], [], []), identified=False)["title"] == "R01's first visit"
+    assert "Anna" in rp.browser_replay(data, sid, rp.Frames({}, [], [], []), identified=True)
