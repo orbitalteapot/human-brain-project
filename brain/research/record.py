@@ -590,6 +590,8 @@ class ResearchRecord:
         #: registry in the record's folder, and that file's identity when it was read.
         self._consents: Any = None
         self._consents_of: Optional[Tuple] = None
+        #: The newest row written for a request that carried an id (``request``).
+        self.answered: Optional[Dict[str, Any]] = None
         # ``paused``: the pause as this writer found it, so reading back stops here (pause_of).
         self.event("record.open", {"pid": os.getpid(), "host": socket.gethostname(),
                                    "provenance": provenance_of if provenance_of is not None
@@ -641,6 +643,10 @@ class ResearchRecord:
         self._handle.write(json.dumps(row, ensure_ascii=False, separators=(",", ":"),
                                       allow_nan=False) + "\n")
         self.seq, self.prev = self.seq + 1, row["hash"]
+        if request:
+            # Written, whatever fails after it (a sync, head.json): the writer process answers
+            # a request sent again with this row, never a second one (recorder.Recorder.handle).
+            self.answered = row
         self._unsynced += 1
         self._sync()
         effect = _pausing(row)

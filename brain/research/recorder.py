@@ -845,8 +845,14 @@ class Recorder:
                 reply["rows"] = list(again["rows"])
             else:
                 reply["rows"] = [public(row) for row in sorted(rows, key=lambda r: r["seq"])]
+                written = getattr(record, "answered", None)
                 if rid is not None and reply["ok"]:
                     self._remember(rid, reply["result"], reply["rows"])
+                elif rid is not None and isinstance(written, dict) and written.get("request") == rid:
+                    # Its row was written and something after it failed: a retry is answered
+                    # with that row, never written twice.
+                    reply["written"] = public(written)
+                    self._remember(rid, public(written), reply["rows"] or [public(written)])
             reply["view"] = self.view()
         return reply
 

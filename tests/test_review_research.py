@@ -481,3 +481,40 @@ def test_a_forks_deposit_begun_before_a_forgetting_is_not_kept(tmp_path):
             recorder.handle(owner, {"op": "forget", "step": "release"})
     finally:
         recorder.stop()
+
+
+def test_a_request_whose_row_was_written_before_a_failure_is_not_written_twice(tmp_path, monkeypatch):
+    """A request with an id whose row reached the file, and then failed (head.json could
+    not be written: a full disk), is answered as an error; sent again (its answer may have
+    been lost too), it is answered with the row written, never written a second time."""
+    import os
+
+    from brain.research import record as record_module
+    from brain.research.recorder import Peer, Recorder
+
+    root = tmp_path / "research"
+    recorder = Recorder(root, tmp_path / "w.sock", life_uids=[os.getuid()], welfare=False, check_chain=False,
+                        log=lambda line: None)
+    recorder.record.sync_every = 1
+    life = Peer(1, os.getuid(), 0, "life", hello=True)
+    real, failed, armed = record_module._write_json, [], []
+
+    def full(path, value):
+        if path.name == "head.json" and armed and not failed:
+            failed.append(path)
+            raise OSError(28, "No space left on device")
+        return real(path, value)
+
+    monkeypatch.setattr(record_module, "_write_json", full)
+    request = {"op": "note", "text": "the lamp is on", "request": "ab" * 16}
+    try:
+        assert recorder.handle(life, {"op": "note", "text": "the first", "request": "cd" * 16})["ok"]
+        armed.append(True)
+        first = recorder.handle(life, dict(request))
+        again = recorder.handle(life, dict(request))
+    finally:
+        recorder.stop()
+    assert not first["ok"] and failed
+    assert again["ok"] and again.get("again") and again["result"]["data"]["text"] == "the lamp is on"
+    notes = [row for row in rec.rows(root, kinds=["note"]) if row["data"]["text"] == "the lamp is on"]
+    assert len(notes) == 1
