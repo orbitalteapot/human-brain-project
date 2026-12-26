@@ -310,7 +310,14 @@ def spark(ports, folder: Path, shard_pid: int) -> None:
     torch.manual_seed(11)
     one = tick(living_ref, cfg_now)
     torch.manual_seed(11)
-    report["tick"] = relative(one, tick(living_split, cfg_now))
+    lived = tick(living_split, cfg_now)
+    report["tick"] = relative(one, lived)
+    # And exactly the brain the split night saved: built straight from its checkpoint, it lives
+    # the same moment as the living brain that took it.
+    saved = Brain(read_config_sidecar(split_ckpt))
+    load_compatible(saved, saved_split["model"])
+    torch.manual_seed(11)
+    report["tick_saved"] = relative(tick(saved, cfg_now), lived)
     report["tick_keys"] = sorted(one)
     core.close()
 

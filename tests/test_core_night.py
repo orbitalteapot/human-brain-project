@@ -106,8 +106,16 @@ def test_the_saved_brain_is_the_one_machines_and_the_stages_were_cut_again(repor
 
 def test_the_living_brain_takes_it_and_lives_the_same_next_moment(report):
     assert report["living_grew"] == ["4 workspace layers", "feed-forward 320 units"]
+    # It takes exactly the brain the split night saved.
+    worst, where, unmatched = report["tick_saved"]
+    assert unmatched == [] and worst < 1e-6, (worst, where)
+    # And that brain lives the moment the one-machine night's brain lives, up to the rounding
+    # a whole night of training leaves: the two nights' weights agree to 1e-5 of the largest
+    # (above), which a forward pass through the grown workspace carries to about 1e-4; a
+    # machine with other BLAS kernels lands either side of that (GitHub's runner: 1.04e-4).
+    # A night that trained a stage wrongly is off by orders of magnitude more.
     worst, where, unmatched = report["tick"]
-    assert unmatched == [] and worst < 1e-4, (worst, where)
+    assert unmatched == [] and worst < 1e-3, (worst, where)
 
 
 def test_an_undo_point_holds_on_the_shard_too(report):
