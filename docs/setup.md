@@ -179,7 +179,7 @@ your visitor name in the world (`--avatar Owner`, the name it listens to for bei
 `setup`, and `up` every time before anything starts, provisions
 (`deploy/container/provision.py`, run as root in a container with no network and only the
 capabilities to give files their owners; it is what `deploy/accounts.sh` did): the life's own clone of the code (from the image's, the first
-time), the record's folder and modes, one research token in two copies (the record's, the
+time, as the self-change gate's account: below), the record's folder and modes, one research token in two copies (the record's, the
 life's), the owner's page token (`~/.config/hbp/page-token`, yours, and the life's copy),
 the life's copy of the world's **being token** (never the admin token), the anchor key (the
 record's own, made by `setup`) and its settings for the gateway and SearXNG. It prints the
@@ -226,10 +226,28 @@ the gateway runs here instead ([computer.md](computer.md), "Where it runs").
 is stopped. That is what `deploy/as_life.py` was for the accounts (a transient unit with the
 life's sandbox); here the sandbox is the container itself, so the two cannot drift.
 
+**Its code is not its own to write** ([self-change.md](self-change.md#the-gates-own-process)).
+Every account, and what it may write of the life's:
+
+| Account | Runs | Of the life's code |
+|---|---|---|
+| `hbp-life` (10001) | the life (`life`), its battery | reads its clone; writes only its own folders in it (`checkpoints/`, `workspace/`, `corpora/`, `research/`, `experiments/`) and `.config`, `.brain`, `.cache` in its home, which is root's (0751) |
+| `hbp-selfchange` (10008) | the self-change gate's own process (`selfchange`) | owns the clone (umask 022): the one account that writes it, by a change that passed the gate, an undo, or your merge (`./hbp update`) |
+| `hbp-gate` (10005) | the gate container (`gate`) | a copy of a candidate, staged by the gate's process, in its own sandbox |
+
+The life sends a change (a diff and its reason) to the gate's process over a socket
+(`/run/hbp-selfchange/selfchange.sock`, read-only to it; the gate reads who asks from the socket)
+and reads back the verdict; it can neither apply one itself nor approve one. Yours: `./hbp changes`
+(the list), `./hbp changes show ID`, `./hbp changes approve ID` (a change that waits for you),
+`./hbp changes undo ID`. The gate's own mode follows `--self-change` in `--life-args` (`propose`
+in a robot body); the life can only ask for a stricter one.
+
 **The self-change gate's own sandbox.** The gate tests a change to the being's own code in
 a sandbox of namespaces (`brain/guard/containment.py`), which Docker's default seccomp and
-AppArmor profiles refuse inside a container. So the life's container has profiles of its
-own, on by default on the Spark (`deploy/compose.selfchange.yaml`): Docker's own default
+AppArmor profiles refuse inside a container. The gate's own process, which may write the life's
+code, is given no exception for it: its tests run in the gate container (below), which has one.
+The life's container has the same profiles for its helpers (a helper it approves itself runs
+contained there), on by default on the Spark (`deploy/compose.selfchange.yaml`): Docker's own default
 seccomp profile plus what the sandbox needs (`deploy/container/seccomp-life.json`), and
 the AppArmor profile `hbp-life`, Docker's `docker-default` plus the same
 (`deploy/container/apparmor-hbp-life`; [deploy/container/README.md](../deploy/container/README.md)
@@ -246,7 +264,7 @@ there), and the seccomp profile is what holds.
 **The GPU and the sandbox.** The kernel lets the sandbox mount a `/proc` of its own only where
 nothing is mounted over the container's, and NVIDIA's runtime hook mounts a tmpfs at
 `/proc/driver/nvidia` in every container it gives the GPU. So the life gets its GPU another
-way, and the gate has a second place to run its contained work:
+way (for its helpers' sandbox), and the gate runs its contained work where there is no GPU:
 
 1. **CDI first.** `./hbp setup spark` (as root, through `sudo`) writes NVIDIA's spec
    (`nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`) and the life's own copy,
@@ -265,34 +283,34 @@ way, and the gate has a second place to run its contained work:
 2. **The gate container.** Beside the life runs `gate` (`brain/guard/sidecar.py`): CPU only,
    no GPU, no network, the life's own seccomp and AppArmor profiles, an account of its own
    (`hbp-gate`, 10005), memory, CPU and process limits (`./hbp setup` keeps them in
-   `hbp.json`: `gate_memory`, 16g, and `gate_cpus`, 4). Of the life's it has only what the
-   life stages for a run (read-only) and its socket, which answers the life's account alone.
-   Where the life's own sandbox does not hold, the gate stages a copy of the changed code for
-   it, and the gate container runs the whole suite on its own copy in its own sandbox, exactly
-   as the life would, and answers with the result. Its helpers still need the life's own sandbox: there they
-   wait for you.
+   `hbp.json`: `gate_memory`, 16g, and `gate_cpus`, 4). It has only what the gate's own process
+   stages for a run (read-only) and its socket, which answers that process's account alone
+   (`hbp-selfchange`; the life does not even mount it). The gate's process stages a copy of the
+   changed code there, and the gate container runs the whole suite on its own copy in its own
+   sandbox and answers with the result. A helper the life approves itself needs the life's own
+   sandbox: where that does not hold, the helper waits for you.
 
 **Which is in use, and why**: the life's start says it (`./hbp logs life | grep self-change`):
-`[self-change] containment holds (...)` and `(auto)` when its own sandbox holds;
-`[self-change] containment holds in the gate container, not here (...)` and `(auto)` when the
-gate container takes the runs; `containment does NOT hold here (...)` and `propose` when
-neither does. `./hbp check` has the same in rows of its own: "life's GPU" (`CDI (...)`, or
-NVIDIA's runtime and why), "life: the gate's sandbox" (green, or skipped with the reason when
-the gate container takes the runs), **"self-change: where it is tested"** ("in the life's own
-container" or "in the gate container"; red when nowhere), and the gate container's: "gate
-container" (its account, no network, no GPU, its mounts, its limits, the life's profiles),
-"gate: its sandbox", "gate: what Docker's default refuses", "gate: who may ask" (the life is
-answered, another account refused). `./hbp as-life --cwd /opt/hbp/code python -m
-brain.guard.containment` prints both probes and where the work runs.
+`[self-change] the gate's own process decides its changes (auto)` and `... run contained in the
+gate container, is kept by the gate (auto)`, or `... waits for the owner (propose: why)`; and,
+for its helpers, whether its own containment holds. Without the gate's process it says
+`[self-change] OFF: why`, and every change is refused. `./hbp check` has the same in rows of its
+own: "life's GPU" (`CDI (...)`, or NVIDIA's runtime and why), "life: its own code" (read-only
+to it, its workspace its own), "life: its helpers' sandbox", **"self-change: where it is
+tested"** (asked of the gate's process as the life: "in the gate container"; red when nowhere,
+or when the gate does not answer), "self-change gate" (its account, no network, its mounts, the
+life's home root's and its code the gate's), and the gate container's: "gate container" (its
+account, no network, no GPU, its mounts, its limits, the life's profiles), "gate: its
+sandbox", "gate: what Docker's default refuses", "gate: who may ask" (the gate's process is
+answered, another account refused).
 
-**A self-change applied automatically**, to see it once: `./hbp as-life --cwd /opt/hbp/code
-python deploy/container/selfchange_trial.py` ends `Kept by itself: passed the whole test
-suite, contained ...` (`contained in the gate container ...` when that is the path; a
-throwaway repository in `/tmp`, nothing of the life's). The being's own: `./hbp as-life python
--m brain.guard.selfchange list` shows its changes, `applied` with the author `Self-change` in
-its clone's history. Where the gate asks instead, the log and `./hbp check` say why. To leave
-the profiles (and the gate container) out: `./hbp setup spark --no-self-change-sandbox`;
-then every change waits for you.
+**A self-change applied automatically**, to see it once: `./hbp compose run --rm --no-deps -T
+selfchange run python /opt/hbp/code/deploy/container/selfchange_trial.py` ends `Kept by itself:
+passed the whole test suite, contained in the gate container ...` (a throwaway repository in
+`/tmp`, nothing of the life's). The being's own: `./hbp changes` lists them, `applied` with the
+author `Self-change` in its clone's history. Where the gate asks instead, the log and `./hbp
+check` say why. To leave the profiles (and the gate container) out: `./hbp setup spark
+--no-self-change-sandbox`; then every change waits for you.
 
 ## The world PC
 
