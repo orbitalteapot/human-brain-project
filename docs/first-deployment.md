@@ -1,0 +1,274 @@
+# The first deployment: one PC with two old cards, and a laptop
+
+This is the guide for the first real life, on the hardware there is: no DGX Spark, but
+
+| machine | what it has | what it does |
+|---|---|---|
+| **the PC** (called `owner` below; use its real host name) | an old 12-core Xeon at 2.7 GHz (no bf16), 128 GB of RAM, a GeForce GTX 1080 (8 GB) and a GTX 1070 (8 GB), both Pascal (6.1) | everything: the life, its brain, the world, the record |
+| **the laptop** | a GeForce RTX 2060 (6 GB, Turing 7.5) | your way into the world (`./hbp visit`); while it is home and on, the senses' encoders |
+
+Neither card can train the brain (training needs bf16: Ampere, 8.0, or newer), so the brain
+lives in the PC's **RAM** and the CPU trains it. Two ways it can compute
+([brain/compute.py](../brain/compute.py)):
+
+* **offload**: its heaviest layers (the donor's layers in reading, speech and the workspace,
+  and the language head: two thirds of its arithmetic) are computed on the **1080**, in fp32,
+  their weights kept on the card where they fit and streamed from RAM where they do not
+  ([brain/offload.py](../brain/offload.py)); everything else on the CPU. The parts that need
+  to be fast on the GPU, the rest in memory.
+* **cpu**: the CPU alone, in fp32. The fallback, and what runs if the card is busy or the
+  offload does not work on this machine.
+
+`./hbp fit --measure` times both on the PC itself, and `./hbp fit --apply` takes the faster.
+Do that first (step 4).
+
+```
+            the PC (owner)                                         the laptop
+ ┌─────────────────────────────────────────────────────────┐    ┌───────────────────────┐
+ │ RAM 128 GB: the brain (fp32), its memory, its record,    │    │ RTX 2060: the senses' │
+ │   the page, the door, the writer, the gate              │    │   encoders (fp16), if │
+ │ CPU: trains the brain at night; the rest of its moment  │    │   on at home          │
+ │   by day; the speech recogniser; the household's models │    │ ./hbp visit: you, in  │
+ │ GTX 1080 (card 0): the brain's heaviest layers (offload)│    │   the house           │
+ │ GTX 1070 (card 1): the world (Godot), the being's eyes  │    └───────────────────────┘
+ └─────────────────────────────────────────────────────────┘
+```
+
+Where each part runs is kept in **one file**, `~/.config/hbp/placement.json` on the PC (the
+placement plan, [setup.md](setup.md#the-placement-plan)): `./hbp setup` writes a first one,
+`./hbp fit --apply` writes the one it chose, and `./hbp setup`, `up` and `fit` read it.
+
+## What to expect: speed, language, memory
+
+**A moment is a tick of the world: 0.2 s of world time** (five a second), and each moment the
+brain perceives a 2 s window of sight and sound and acts. Real time needs a moment in 0.2 s.
+Measured on this repository's CPU (an Intel Xeon held to AVX2 kernels, 4 threads, fp32; the
+two brains at their real width, their depth and vocabulary extrapolated from smaller ones:
+[brain/growth/speed.py](../brain/growth/speed.py) says how), and scaled to the PC:
+
+| brain | understands language | this repository's CPU (4 threads, measured) | the PC's CPU alone (estimate) | offloaded to the 1080 (estimate) | a 4 h night |
+|---|---|---|---|---|---|
+| `small-donor` (1.32B, Qwen3.5-0.8B's layers) | yes, as a 0.8B model does | 3.4 s a moment | 1.6 s (AVX2 Xeon), 3.2 s (AVX only) | **~0.16-0.21 s: about real time** | whole: ~11,500-14,700 windows offloaded, ~800-1,600 on the CPU |
+| `spark-donor` (4.08B, Qwen3.5-2B's layers) | yes, better | 5.7 s a moment | 2.7 s (AVX2), 5.4 s (AVX) | ~0.5-0.8 s: 3-4x slower than real time | 3 of its 16 workspace layers a night, all in 6 (the rest of the brain every night), and only with the senses on the laptop: with them on the PC's CPU too its nights rest |
+
+The PC's CPU: "an old 12-core Xeon at 2.7 GHz" is most likely an E5-2697 v2 (Ivy Bridge: AVX
+without FMA, half the arithmetic of AVX2). `lscpu | grep -o 'avx2\|fma'` says which; `./hbp
+fit` reads it. **Every figure in the last three columns is an estimate** until `./hbp fit
+--measure` has run on the PC; the offload's from the 1080's published fp32 throughput (8.9
+TFLOPS, at 60%) and PCIe 3.0 x16 (12 GB/s).
+
+**Keeping up with time.** Where a moment takes longer than 0.2 s, **the world waits for it**:
+the Godot world runs in lockstep (`--pace lockstep`: a tick as soon as the being has acted),
+the house's clock stays Oslo's (`--clock real`: its days and nights are the house's), and the
+life paces itself to at most one tick a 0.2 s (`--lockstep`), so the world never runs ahead of
+its thoughts or of the clock. A being whose world ran on while it thought would miss most of
+what happened and act on a world that had moved; in lockstep it lives every moment of its
+world, slowly. `./hbp setup` does this by itself here. What you notice when you visit: with
+`small-donor` offloaded, the house moves at about its real pace; with `spark-donor`, people and
+things move about a third as fast as real time, and the being answers a little later (a reply
+it composes takes longer than a moment).
+
+**Which brain.** `./hbp fit` recommends **`small-donor`**: it understands language from its first
+day (its reading, speech and workspace begin as Qwen3.5-0.8B's layers), lives about in real
+time on the 1080 and trains its whole brain every night. `spark-donor` understands more (a 2B
+model), at a third of real time, and its nights train part of its workspace in turn. **A donor
+is chosen once, at birth**: a living brain can grow (`./hbp grow`, as RAM allows: `./hbp fit`
+says what 256 GB would hold) but it keeps the donor it was born with. Choose before step 6.
+
+**Language on day one.** It reads and speaks through its donor's layers from the first moment,
+but what it says is grounded in nothing yet: the projections that carry its own state into
+speech start untrained, and the teacher (a 9B model needing a card of Turing or newer with
+~10 GB) is not at home. Its words become its own over the nights, and faster on a training trip
+(below), where the teacher runs.
+
+**Memory.** It remembers what it lives (its episodic store), relives the day at night, and
+keeps its days' frames compressed. A 4 h night relives part of a day (the table); the rest is
+kept for later nights and trips.
+
+## 0. Before tomorrow: the machines' software
+
+On **the PC** (Ubuntu 24.04 LTS recommended):
+
+```bash
+# NVIDIA's driver for Pascal: the 580 branch, the last NVIDIA says supports Pascal
+sudo ubuntu-drivers list                       # shows nvidia-driver-580 (or -580-server)
+sudo apt install nvidia-driver-580 && sudo reboot
+nvidia-smi                                     # both cards, 8 GB each, and "CUDA Version: 13.0" or so
+nvidia-smi --query-gpu=index,name,compute_cap --format=csv   # 0 the 1080, 1 the 1070, both 6.1
+
+# Docker, and NVIDIA's container toolkit
+curl -fsSL https://get.docker.com | sh && sudo usermod -aG docker $USER   # log out and in again
+# the toolkit: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html
+sudo apt install nvidia-container-toolkit
+sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker
+docker run --rm --gpus device=0 ubuntu nvidia-smi -L     # the 1080 alone: one line
+docker run --rm --gpus device=1 ubuntu nvidia-smi -L     # the 1070 alone
+
+git clone <the repository> && cd human-brain-project   # and git, and any Python 3.9 or newer for ./hbp
+```
+
+The accounts the containers run as (the life, the record's writer, the self-change gate's
+`hbp-selfchange`, ...) are made by `./hbp setup` and `./hbp up` themselves (provisioning,
+[setup.md](setup.md)): nothing to do by hand.
+
+On **the laptop**: the same driver branch or newer (580+: the main image's PyTorch is CUDA 13.2
+and runs on Turing), Docker and the toolkit only if it will serve the senses (step 8); for
+visiting alone, just the repository (`./hbp visit` fetches the Godot client itself).
+
+## 1. Set the PC up: everything on one machine
+
+```bash
+./hbp setup all --gpu --preset small-donor --owner-name "<your name>" --address owner --anchors ""
+```
+
+It sees two Pascal cards, says that no card here trains the brain, and writes the placement
+plan: the brain in RAM, its heaviest layers on card 0 (the 1080), the world on card 1 (the
+1070), the senses, the speech recogniser and the household's models on the CPU (the senses
+move to the laptop in step 8). It prints the plan; `cat ~/.config/hbp/placement.json` shows it.
+Then it builds two images (about 30-60 minutes the first time, ~15 GB on disk): `hbp:pascal`
+(PyTorch 2.7.1 with Pascal's code: the life on the offload path, and any part on a card) and
+the world's, from it. (`--anchors ""`: none yet; a NAS or another PC later, docs/setup.md.)
+
+## 2. Fetch the models (once, with the internet)
+
+```bash
+./hbp fetch
+```
+
+The donor (Qwen3.5-0.8B-Base, ~1.7 GB; its name is checked on the hub here: if the hub has no
+such model it says so, then use `--preset small-donor-chat`, Qwen3.5-0.8B, the assistant-tuned
+model the project already names), the teacher's tokenizer, the senses (DINOv2-B 0.35 GB, Whisper
+large-v3-turbo 1.6 GB, WavLM 0.4 GB) and the teacher's weights (Qwen3.5-9B, ~19 GB: not run at
+home, it goes on trips). About 25 GB, 20-60 minutes on a home line. Sizes are the makers'
+published ones, as recalled: what it downloads is what it says.
+
+## 3. Check before its first moment
+
+```bash
+./hbp check          # every row green, or a fix under each red
+```
+
+Among them: "life's compute" (in RAM, offload, its layers on card 0), "life: its own code"
+(read-only to it) and "self-change gate" (the `hbp-selfchange` account, no network): its own
+code changes only through the gate, which runs as its own account.
+
+## 4. Measure, and choose the path (before the life has ever started)
+
+```bash
+./hbp fit                     # this PC: the placement, each brain's day and night, speeds (estimates)
+./hbp fit --measure           # times small-donor here: the CPU, then offloaded to each card (~10-20 min)
+./hbp fit --measure --apply   # takes the fastest path (and writes placement.json); --path cpu forces the CPU
+```
+
+`--measure` builds the brain at its real size with random weights, in each path's own image,
+with only that card (nothing of a life is read or written), and prints seconds a moment and
+windows a night for each: the numbers that replace the estimates above. If the offload path
+"did not run" (the life's code in the Pascal image's older PyTorch was never run before
+this, here or anywhere), `--apply` takes the CPU; say what it printed in an issue. Where the path changed, `./hbp
+build` first (the CPU path runs from `hbp:cpu`, PyTorch's CPU build).
+`./hbp fit --preset spark-donor --measure` times the larger brain too, if you are still
+choosing.
+
+## 5. Enrol yourself (before its first moment)
+
+```bash
+arecord -d 20 -f S16_LE -r 16000 me.wav        # 20 s of you speaking (on the laptop or the PC)
+./hbp enrol --voice me.wav                      # your name, your visitor name, your voice's print
+./hbp enrol --face me.jpg                       # optional: a photo cropped to your face
+```
+
+The voice print is made by the senses' speaker model: on the PC's CPU now, a few seconds.
+
+## 6. Its first moment
+
+```bash
+./hbp up
+./hbp status
+./hbp logs life -f       # its infancy's accelerated days, then "living in real time"
+```
+
+The life starts with `--compute offload:cuda:0 --lockstep` (or `cpu`), the world with `--pace
+lockstep --quality medium` (what the 1070's 8 GB holds), each on its own card. Its page:
+`http://owner:8080/mind` (the token in `~/.config/hbp/page-token`). At its terminal,
+`/latency` prints a tick's time: the brain's and the world's share.
+
+## 7. Visit it from the laptop
+
+```bash
+mkdir -p ~/.config/hbp && scp owner:.config/hbp/owner.token ~/.config/hbp/   # once
+./hbp visit owner
+```
+
+The Godot client, your visitor name, your microphone (hold V to speak). Walk up to it, say
+hello, give it a name ("your name is ..."). In lockstep the house moves at the being's pace.
+Your spoken words go to the speech recogniser on the PC's CPU: a few seconds for a sentence.
+
+## 8. The laptop as the senses' card (optional, while it is home and on)
+
+```bash
+# on the PC
+./hbp pair laptop                                # prints a join code
+# on the laptop
+./hbp setup gpu --hosts features --join <CODE>
+./hbp fetch && ./hbp up
+# on the PC: the plan with the laptop in it, and the senses moved there
+./hbp fit --with laptop=2060 --apply --yes && ./hbp up
+```
+
+Its RTX 2060 runs DINOv2, Whisper's encoder and the speaker model in fp16 (3.9 of its 5.8 usable
+GB); the PC's CPU gets back about a second a moment. **When the laptop is off or away**, the
+life's senses are unavailable: it sees and hears nothing through them (its moments go on with
+blank senses, and its nights wait for them before training on sight and sound). Before taking
+it away, put the senses back on the PC: `./hbp fit --without laptop --apply --yes && ./hbp up`
+(the CPU, slower). The 1070 cannot take them beside the world (6.0 + 6.0 GB of 8).
+
+## 9. Training trips to a rented GPU
+
+Home trains a little each night; a trip trains a lot: the whole life goes to a rented machine
+with a large card for a stretch (days), trains there with its teacher, and comes home whatever
+size it grew to ([trips.md](trips.md)). By day, on the PC:
+
+```bash
+./hbp fit --with cloud:h100-80gb                          # what it would be and do there
+./hbp trip out --host <you>@<the rented machine> --hours 72
+./hbp trip status --remote                                # how the stretch goes
+./hbp trip home                                           # back: checked, living here again
+```
+
+Everything it is goes there unencrypted (the household agreed: docs/trips.md), and the copy
+there is deleted when it is home.
+
+## If something fails
+
+| what | why, and what to do |
+|---|---|
+| `nvidia-smi` shows one card, or none | the driver: `sudo apt install nvidia-driver-580`, reboot; both cards in PCIe x16 slots |
+| `docker run --gpus device=1 ...` fails | the toolkit: `sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker` |
+| `./hbp setup all` says the life needs Ampere | it did not see 24 GB or more of RAM, or saw no card: `./hbp fit` shows what it found |
+| the build fails at "Pascal code" | the Pascal image checks its PyTorch has code for 6.x: a proxy serving another torch; `./hbp build` again |
+| `./hbp fit --measure`: offload "did not run" | the life's code in the Pascal image's PyTorch 2.7.1: `./hbp fit --apply --path cpu`, then `./hbp up` (the CPU path, from PyTorch's CPU build) |
+| the world's eyes are black, or `Using Device: llvmpipe` in `./hbp logs world` | the world's card has no graphics: its line in `compose.cards.yaml` must ask for `graphics` (./hbp writes it); `nvidia-smi` on the host must show the 1070 |
+| `CUDA out of memory` in `./hbp logs life` | nothing else may run on card 0 (the offload sizes what it keeps resident from the card's free memory when the life starts): `./hbp down && ./hbp up` |
+| the house runs fast while it thinks slowly | the world is not in lockstep: `./hbp compose config` shows `WORLD_ARGS` with `--pace lockstep`; `placement.json`'s `"pace": "lockstep"` |
+| its nights "rest" | not one workspace layer fits beside the rest in RAM: the senses on the laptop give back 6 GB; or `./hbp fit` for a smaller brain (a new one), or more RAM |
+| the speech recogniser takes too long | it is on the CPU: give it a card (the laptop's 2060 has no room beside the senses; a second laptop, or a trip) |
+| the donor cannot be fetched | `./hbp setup all --preset small-donor-chat`, `./hbp fetch` |
+
+## What was rehearsed, and what was not
+
+Rehearsed on this repository's machine (no GPU, 4 CPU cores, 16 GB; `tests/test_cpu_life.py`):
+the life's day and night on the CPU in fp32 with a tiny brain in the reference house, and
+through the offload mechanism with the CPU standing in for the card (the same outputs,
+gradients, optimizer moments and speech as the plain path); `./hbp setup all` on a machine
+that says it has the two cards and 128 GB (its `nvidia-smi` and memory simulated): the
+placement plan, the rendered compose with one card per service, the life's and the world's
+options; `./hbp fit` for the PC and the laptop; `./hbp fit --measure`'s commands, dry; the
+two brains' speed on this CPU.
+
+**Not rehearsed** (none of it can run here): the cards themselves (the 1080 computing the
+offload's layers, CUDA streams and pinned memory, the speed it reaches); the Pascal image's
+build and the life's code on its PyTorch 2.7.1; Godot rendering on the 1070 through VirtualGL
+(Pascal has OpenGL 4.6 and Vulkan under the 580 driver, so it is expected to work); Docker,
+the NVIDIA toolkit, `./hbp up` and `./hbp check` on real containers; the donor's real weights
+(Qwen3.5-0.8B-Base's name and shape are as recalled); the laptop's 2060 as a feature host. Step
+4 measures the first two on the PC before the life starts.

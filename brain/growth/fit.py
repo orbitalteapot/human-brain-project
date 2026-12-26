@@ -806,8 +806,11 @@ def _host_lines(machine_list: Sequence[Machine], placement: Placement) -> List[s
             load = placement.loads.get(f"{m.name}:{index}")
             if load:
                 said += f"; {load['need_gb']:.1f} of {load['usable_gb']:.1f} GB"
-            if roles and m.helper_only() and card.capability and plans.image_for(card.capability) != "gpu":
+            pascal = card.capability is not None and plans.image_for(card.capability) == "pascal"
+            if pascal and set(roles) & {"senses", "asr", "people"}:
                 said += ", inference in fp32 (the Pascal image)"
+            elif pascal and "brain" in roles:
+                said += " (the life runs from the Pascal image, whose PyTorch has this card's code)"
             out.append(f"  {'':<{width}}    card {index} {card.name}: {said}")
         cpu = placement.cpu_roles.get(m.name) or []
         if cpu:

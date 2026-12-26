@@ -395,6 +395,10 @@ size for a new brain
 
 ## Start here
 
+**No Spark? One PC with old cards and a laptop:** [docs/first-deployment.md](docs/first-deployment.md),
+the first deployment's guide, command by command (the brain in RAM, its heaviest layers on a
+GTX 1080, the world on a 1070; `./hbp fit --measure` first).
+
 The life runs as containers, set up machine by machine as [docs/setup.md](docs/setup.md)
 says: Docker on each machine (with the NVIDIA Container Toolkit where there is a GPU), then
 three commands each. Its **first-day checklist** is the way through. In short:

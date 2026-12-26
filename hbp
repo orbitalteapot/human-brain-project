@@ -1631,9 +1631,12 @@ def gpu_hosts(cfg: dict) -> List[str]:
 
 
 def life_gpu(cfg: dict) -> str:
-    """How the life gets the GPU: "cdi" or "runtime" (NVIDIA's hook); "" without one."""
+    """How the life gets the GPU: "cdi" or "runtime" (NVIDIA's hook; always on the offload path,
+    its one card reserved by compose.cards.yaml); "" without one (the brain on the CPU alone)."""
     if variant(cfg) != "gpu" or "spark" not in roles_of(cfg) or brain_on_host(cfg) == "cpu":
         return ""
+    if brain_on_host(cfg) == "offload":
+        return "runtime"                 # its one card, reserved in compose.cards.yaml
     return "cdi" if cfg["spark"].get("life_gpu") == "cdi" and cfg["spark"].get("gpu_cdi", True) else "runtime"
 
 
@@ -1714,8 +1717,8 @@ def ensure_cdi(cfg: dict, docker: Docker, interactive: bool) -> Optional[str]:
     NVIDIA's spec, nothing under /proc, where Docker and the toolkit have CDI; else NVIDIA's
     runtime hook, whose mount over /proc/driver/nvidia sends the gate's contained runs to the
     gate container. Records the choice and why in the settings; returns a note, or None."""
-    if variant(cfg) != "gpu" or "spark" not in roles_of(cfg):
-        return None
+    if variant(cfg) != "gpu" or "spark" not in roles_of(cfg) or brain_on_host(cfg):
+        return None                      # the brain in RAM (placement.json): no GPU, or its one card reserved
     spark = cfg["spark"]
     before = (spark.get("life_gpu"), spark.get("life_gpu_why"), spark.get("cdi_dir"))
     note: Optional[str] = None
@@ -5934,8 +5937,15 @@ def check_life_profiles(cfg: dict, life: dict, report: Report) -> None:
 
 
 def check_life_gpu(cfg: dict, life: dict, report: Report) -> None:
-    """How the life has its GPU: through CDI (its own spec, nothing under its /proc, every file
-    the spec names still there), or NVIDIA's runtime hook (and so the gate container)."""
+    """How the life computes where the placement plan holds the brain in RAM, and how it has its GPU:
+    through CDI (its own spec, nothing under its /proc, every file the spec names still there), or
+    NVIDIA's runtime hook (and so the gate container)."""
+    mode = brain_on_host(cfg)
+    if mode:
+        card = (placed_here(cfg).get("brain") or {}).get("card")
+        report.add("life's compute", True, f"in RAM ({mode}" + (f": its heaviest layers on card {card}" if mode ==
+                                                                   "offload" else ": the CPU alone")
+                   + "; placement.json); its world waits for it (lockstep)")
     how = life_gpu(cfg)
     if not how:
         return
