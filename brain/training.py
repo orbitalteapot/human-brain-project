@@ -43,7 +43,7 @@ from .hardware import optimizer_state_bytes
 from .data.tokenizer import ByteTokenizer, tokenizer_for
 from .ema import EmaTarget
 from .losses import (
-    NegativeQueue,
+    PairedQueue,
     bits_per_byte,
     effective_rank,
     masked_contrastive_loss,
@@ -242,11 +242,12 @@ class LifespanTrainer:
         # audio-visual alignment needs both senses, word-to-object grounding needs sight.
         # (At full width each bank is negative_queue_size x model_dim floats that a brain
         # made without those senses would hold and never read.)
+        # Two banks each (``PairedQueue``): each direction contrasts against the other side.
         self.audiovisual_queue = (
-            NegativeQueue(cfg.model_dim, cfg.negative_queue_size).to(device)
+            PairedQueue(cfg.model_dim, cfg.negative_queue_size).to(device)
             if self.sees and self.hears else None)
         self.grounding_queue = (
-            NegativeQueue(cfg.model_dim, cfg.negative_queue_size).to(device)
+            PairedQueue(cfg.model_dim, cfg.negative_queue_size).to(device)
             if self.sees else None)
 
         groups = parameter_groups(self.model, cfg.weight_decay)
@@ -1255,7 +1256,8 @@ class LifespanTrainer:
                             self.model.association.audio_projector(current["audio"]),
                             audio_present[:, index],
                             self.cfg.contrastive_temperature,
-                            self.audiovisual_queue.negatives(),
+                            self.audiovisual_queue.b.negatives(),       # past sounds
+                            self.audiovisual_queue.a.negatives(),       # past sights
                         ),
                     )
 
@@ -1299,7 +1301,8 @@ class LifespanTrainer:
                             self.model.association.text_projector(current["text"]),
                             text_present[:, index],
                             self.cfg.contrastive_temperature,
-                            self.grounding_queue.negatives(),
+                            self.grounding_queue.b.negatives(),         # past utterances
+                            self.grounding_queue.a.negatives(),         # past groundings
                         ),
                     )
                 if grounding_gate > 0.0:
@@ -1439,14 +1442,22 @@ class LifespanTrainer:
         connectomics.end(self, probe)    # connectome: the step's evidence
 
         with torch.no_grad():
+            # Both sides of the last window's pairs, those that were there to pair (a
+            # silent row's sound, or an empty line, would only fill a bank with copies).
+            association = getattr(self.model, "association", None)
             if self.sees and self.hears:
+                heard = audio_present[:, -1]
                 self.audiovisual_queue.enqueue(
-                    self.model.association.audio_projector(states[-1]["audio"])
-                )
+                    association.video_projector(states[-1]["video"][heard]),
+                    association.audio_projector(states[-1]["audio"][heard]))
             if grounding_gate > 0.0 and self.sees:
+                said = text_present[:, -1]
+                last = states[-1]
+                grounded = association.ground_words_to_objects(
+                    last["slots_mean"], last["text_tokens"], last["text_padding"])
                 self.grounding_queue.enqueue(
-                    self.model.association.text_projector(states[-1]["text"])
-                )
+                    association.object_projector(grounded["grounded_utterance"][said]),
+                    association.text_projector(last["text"][said]))
             self._write_episodes(states, surprise, batch, self_observations, disturbed)
             # Learning progress on this stream: how fast the world model's error is
             # falling here. Rewarding the derivative rather than the error is what

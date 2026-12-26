@@ -398,3 +398,60 @@ def test_a_conversation_writes_what_it_felt_strongly(tiny, tmp_path):
     assert judged[-1] == pytest.approx(2.0 * session.last_surprise)
     kept = [e for e in session.episodic.episodes if e is not None]
     assert kept and kept[-1].salience == pytest.approx(2.0 * session.last_surprise)
+
+
+# ------------------------------------------------------------- contrastive negatives
+def _cross_entropy(logits):
+    import torch.nn.functional as F
+
+    return F.cross_entropy(logits, torch.arange(logits.shape[0]))
+
+
+def test_each_direction_contrasts_against_the_other_sides_bank():
+    """Sight is told from the sound it goes with against other sounds, and sound from its
+    sight against other sights: the bank of past sounds is the negatives for a sight, and
+    a bank of past sights for a sound. Both directions used to draw on one bank, so a
+    sound was contrasted against other sounds."""
+    import torch.nn.functional as F
+
+    from brain.losses import contrastive_loss
+
+    torch.manual_seed(0)
+    a, b = F.normalize(torch.randn(4, 16), dim=-1), F.normalize(torch.randn(4, 16), dim=-1)
+    past_b, past_a = F.normalize(torch.randn(32, 16), dim=-1), F.normalize(torch.randn(32, 16), dim=-1)
+    t = 0.1
+    expected = 0.5 * (_cross_entropy(a @ torch.cat([b, past_b]).T / t)
+                      + _cross_entropy(b @ torch.cat([a, past_a]).T / t))
+    assert float(contrastive_loss(a, b, t, past_b, queue_a=past_a)) == pytest.approx(float(expected), rel=1e-5)
+    only_b = 0.5 * (_cross_entropy(a @ torch.cat([b, past_b]).T / t) + _cross_entropy(b @ a.T / t))
+    assert float(contrastive_loss(a, b, t, past_b)) == pytest.approx(float(only_b), rel=1e-5)
+
+
+def test_a_duplicate_of_the_positive_is_not_a_negative():
+    """A line said again (the same transcript in two rows, or one still in the bank from
+    an earlier step) is the positive's double: counted as a negative it can never be beaten,
+    and the loss pushes apart two copies of one thing."""
+    import torch.nn.functional as F
+
+    from brain.losses import contrastive_loss
+
+    torch.manual_seed(0)
+    x = F.normalize(torch.randn(3, 16), dim=-1)
+    a = b = x
+    clean = float(contrastive_loss(a, b, 0.05))
+    assert float(contrastive_loss(a, b, 0.05, b.clone(), queue_a=a.clone())) == pytest.approx(clean, abs=1e-5)
+    twice = torch.cat([x[:1], x])                       # row 0 and row 1 say the same
+    assert float(contrastive_loss(twice, twice, 0.05)) == pytest.approx(clean, abs=1e-4)
+
+
+def test_the_trainer_keeps_a_bank_for_each_side(tiny, video_file):
+    trainer = LifespanTrainer(Brain(tiny), tiny, torch.device("cpu"), total_steps=10,
+                              curriculum=Curriculum(tiny))
+    trainer.curriculum.experience_seconds = tiny.target_experience_seconds
+    batch = next(iter(DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=2),
+                                 batch_size=2)))
+    batch["text_present"][:] = True
+    batch["audio_present"][:] = True
+    trainer.step("media", batch)
+    for bank in (trainer.audiovisual_queue, trainer.grounding_queue):
+        assert int(bank.a.filled) > 0 and int(bank.b.filled) > 0

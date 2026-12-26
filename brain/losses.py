@@ -58,24 +58,67 @@ class NegativeQueue(nn.Module):
         return self.queue[:count] if count > 0 else None
 
 
+class PairedQueue(nn.Module):
+    """A bank of past projections for each side of a two-sided contrastive objective:
+    ``a`` keeps the first side's (sights, or the objects words were grounded in), ``b`` the
+    second's (sounds, or utterances). Each direction contrasts against the *other* side's
+    bank — a sight against other sounds, a sound against other sights — which is the pair
+    of banks a cross-modal objective needs; one bank of one side would contrast the other
+    direction against its own modality."""
+
+    def __init__(self, dim: int, size: int = 8192):
+        super().__init__()
+        self.a = NegativeQueue(dim, size)
+        self.b = NegativeQueue(dim, size)
+
+    @torch.no_grad()
+    def enqueue(self, a: torch.Tensor, b: torch.Tensor) -> None:
+        """Add one step's projections of both sides (``(n, dim)`` each)."""
+        self.a.enqueue(a)
+        self.b.enqueue(b)
+
+
+#: Cosine at or above which a candidate counts as the positive's double rather than a
+#: negative: the same line said in two rows, or kept in a bank from a step before (its
+#: projection a little stale, so not exactly 1).
+DUPLICATE_COSINE = 0.99
+
+
+def _against(anchor: torch.Tensor, positives: torch.Tensor, bank: Optional[torch.Tensor],
+             temperature: float) -> torch.Tensor:
+    """Logits of each anchor (row ``i``'s positive is ``positives[i]``) against every
+    positive and the ``bank`` of the positives' side; a candidate that duplicates the
+    anchor's own positive (``DUPLICATE_COSINE``) is masked out rather than counted as a
+    negative it could never beat. Every input is unit-normalized."""
+    candidates = positives
+    if bank is not None and bank.numel():
+        candidates = torch.cat([positives, bank.to(positives.dtype)], dim=0)
+    logits = anchor @ candidates.T / temperature
+    with torch.no_grad():
+        double = (positives @ candidates.T) >= DUPLICATE_COSINE
+        double[:, : positives.shape[0]].fill_diagonal_(False)          # the positive stays
+    return logits.masked_fill(double, float("-inf"))
+
+
 def contrastive_loss(
     a: torch.Tensor,
     b: torch.Tensor,
     temperature: float,
     queue: Optional[torch.Tensor] = None,
+    queue_a: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
-    """Symmetric InfoNCE, optionally against a bank of extra negatives."""
+    """Symmetric InfoNCE between paired rows of ``a`` and ``b``, optionally against banks of
+    extra negatives: ``queue`` holds past ``b``-side projections (the negatives of an ``a``
+    anchor), ``queue_a`` past ``a``-side ones (the negatives of a ``b`` anchor). Without
+    ``queue_a`` the ``b`` direction has the batch's negatives only. A duplicate of an
+    anchor's positive is never one of its negatives."""
     a = F.normalize(a.float(), dim=-1)
     b = F.normalize(b.float(), dim=-1)
     targets = torch.arange(a.shape[0], device=a.device)
-
-    logits_ab = a @ b.T / temperature
-    logits_ba = b @ a.T / temperature
-    if queue is not None and queue.numel():
-        extra_a = a @ queue.T.to(a.dtype) / temperature
-        extra_b = b @ queue.T.to(b.dtype) / temperature
-        logits_ab = torch.cat([logits_ab, extra_a], dim=1)
-        logits_ba = torch.cat([logits_ba, extra_b], dim=1)
+    queue_b = None if queue is None else F.normalize(queue.float(), dim=-1)
+    queue_a = None if queue_a is None else F.normalize(queue_a.float(), dim=-1)
+    logits_ab = _against(a, b, queue_b, temperature)
+    logits_ba = _against(b, a, queue_a, temperature)
     return 0.5 * (F.cross_entropy(logits_ab, targets) + F.cross_entropy(logits_ba, targets))
 
 
@@ -85,13 +128,14 @@ def masked_contrastive_loss(
     mask: torch.Tensor,
     temperature: float,
     queue: Optional[torch.Tensor] = None,
+    queue_a: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
     """``contrastive_loss`` over the rows where ``mask`` is set. Fewer than two such rows have no
     negatives to contrast with, so the loss is a zero that keeps the graph."""
     indices = mask.nonzero(as_tuple=False).flatten()
     if indices.numel() < 2:
         return a.sum() * 0.0
-    return contrastive_loss(a[indices], b[indices], temperature, queue)
+    return contrastive_loss(a[indices], b[indices], temperature, queue, queue_a)
 
 
 # -------------------------------------------------------------- anti-collapse
