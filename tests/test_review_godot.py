@@ -1,0 +1,398 @@
+"""The realistic world reviewed against what it says it does (world/realistic/scripts).
+
+Each test here proves one defect found by reading the scripts against their own
+explanations and the reference world (world/server.py, world/world.py): who a join takes
+over, who is released when a person-runner goes, what becomes of a connection the world
+closed and how many get in at once (net_server.gd, net_gate.gd), the owner's words in the
+order said, a message's fields of the wrong kind, what a lockstep tick's view draws
+(world.gd, humanoid.gd: tests/godot_review_checks.gd), the words said, and where the
+library may be (library.gd).
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import shutil
+import socket
+import struct
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+from test_realistic_world import GODOT, PROJECT, GodotWorld
+
+needs_godot = pytest.mark.skipif(GODOT is None, reason="no Godot 4.3+ binary (set GODOT_BIN or run get_godot.py)")
+
+
+def _ws(url, **options):
+    """A WebSocket client of the world (the reference protocol, no size limit)."""
+    from websockets.sync.client import connect
+
+    return connect(url, open_timeout=10, max_size=None, **options)
+
+
+def _answer(ws, message, kinds, timeout=30.0):
+    """Sends ``message`` and returns the first reply of one of ``kinds`` (or an error)."""
+    ws.send(json.dumps(message))
+    deadline = time.monotonic() + timeout
+    while True:
+        raw = ws.recv(timeout=max(0.05, deadline - time.monotonic()))
+        if isinstance(raw, str):
+            reply = json.loads(raw)
+            if reply.get("type") in (*kinds, "error"):
+                return reply
+
+
+def _hosted(world, name):
+    """Whether the world says ``name`` is hosted by a person-runner now (admin "household")."""
+    with _ws(world.url) as admin:
+        reply = _answer(admin, {"type": "household", "id": 1, "token": world.token}, ("household",))
+    return next(p["hosted"] for p in reply["people"] if p["name"] == name)
+
+
+@pytest.fixture(scope="module")
+def godot_people():
+    """A lockstep world with its household (the people a runner may host)."""
+    if GODOT is None:
+        pytest.skip("no Godot 4.3+ binary")
+    world = GodotWorld()
+    world.being = world.being_token_file.read_text().strip()
+    yield world
+    out = world.output()
+    world.close()
+    assert "SCRIPT ERROR" not in out, out[-4000:]
+
+
+@pytest.fixture
+def people_world(godot_people, request):
+    yield godot_people
+    godot_people.after(request.node)
+
+
+@needs_godot
+def test_a_refused_join_takes_no_one_over(people_world):
+    """A join the world itself refuses (a person's name, a body that does not exist)
+    changes nothing: the connection holding that name stays, and a person-runner keeps
+    the person it hosts."""
+    world = people_world
+    with _ws(world.url) as runner:
+        hosted = _answer(runner, {"type": "host", "name": "Marit", "token": world.token}, ("hosted",))
+        assert hosted["type"] == "hosted"
+        with _ws(world.url) as being:
+            refused = _answer(being, {"type": "join", "name": "Marit", "kind": "being", "token": world.being},
+                              ("observation",))
+            assert refused["type"] == "error" and "people of the house" in refused["error"]
+        said = _answer(runner, {"type": "say", "text": "Still here."}, ("said",))
+        assert said["type"] == "said", said
+        assert _hosted(world, "Marit")
+        runner.send(json.dumps({"type": "release"}))
+    with _ws(world.url) as ada, _ws(world.url) as again:
+        assert _answer(ada, {"type": "join", "name": "Ada", "kind": "being", "token": world.being},
+                       ("observation",))["type"] == "observation"
+        refused = _answer(again, {"type": "join", "name": "Ada", "kind": "being", "token": world.being,
+                                  "body": "no_such_body"}, ("observation",))
+        assert refused["type"] == "error"
+        ada.send(json.dumps({"type": "act", "action": {"verb": "none"}}))
+        assert _answer(ada, {"type": "ping", "id": 2}, ("pong", "observation"))["type"] in ("pong", "observation")
+
+
+@needs_godot
+def test_a_runner_that_hosts_another_releases_the_first(people_world):
+    """A connection hosts one person: a runner that takes another instead gives the first
+    back to their routine (as a release would), or no one would ever release them."""
+    world = people_world
+    with _ws(world.url) as runner:
+        assert _answer(runner, {"type": "host", "name": "Marit", "token": world.token}, ("hosted",))["type"] == "hosted"
+        assert _hosted(world, "Marit")
+        assert _answer(runner, {"type": "host", "name": "Nora", "token": world.token}, ("hosted",))["type"] == "hosted"
+        assert _hosted(world, "Nora") and not _hosted(world, "Marit")
+        runner.send(json.dumps({"type": "release"}))
+
+
+@needs_godot
+def test_a_runner_that_leaves_releases_its_person(people_world):
+    """A person-runner that says "leave" (as any client does when it closes) gives its
+    person back to the routine, as a dropped connection does; the reference world does."""
+    world = people_world
+    with _ws(world.url) as runner:
+        assert _answer(runner, {"type": "host", "name": "Nora", "token": world.token}, ("hosted",))["type"] == "hosted"
+        assert _hosted(world, "Nora")
+        runner.send(json.dumps({"type": "leave"}))
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and _hosted(world, "Nora"):
+            time.sleep(0.2)
+    assert not _hosted(world, "Nora")
+
+
+def _frame(text: bytes) -> bytes:
+    """A masked WebSocket text frame, as a client sends it."""
+    mask = os.urandom(4)
+    head = bytes([0x81]) + (bytes([0x80 | len(text)]) if len(text) < 126 else bytes([0x80 | 126]) + struct.pack(">H", len(text)))
+    return head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(text))
+
+
+def _raw_ws(port: int):
+    """A WebSocket opened by hand, so a test can be a client that never answers a close:
+    (the socket, the handshake's status line)."""
+    raw = socket.create_connection(("127.0.0.1", port), timeout=10)
+    key = base64.b64encode(os.urandom(16)).decode()
+    raw.sendall((f"GET /ws HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                 f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+    got = b""
+    while b"\r\n\r\n" not in got:
+        piece = raw.recv(4096)
+        if not piece:
+            break
+        got += piece
+    return raw, got.split(b"\r\n")[0]
+
+
+@needs_godot
+def test_a_connection_the_world_closed_does_not_keep_its_place():
+    """A connection the world closes (a flood here; a token guesser, one taken over) is
+    gone even when its peer never answers the close: it does not keep one of the
+    --max-sessions places. Godot's WebSocketPeer waits for the answer for ever."""
+    world = GodotWorld(extra=["--no-people", "--max-sessions", "1"])
+    try:
+        flood, status = _raw_ws(world.port)
+        assert status.endswith(b"101 Switching Protocols")
+        flood.sendall(_frame(json.dumps({"type": "ping", "id": 0}).encode()) * 3000)
+        let_in = b""
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            other, let_in = _raw_ws(world.port)
+            other.close()
+            if let_in.endswith(b"101 Switching Protocols"):
+                break
+            time.sleep(0.5)
+        assert let_in.endswith(b"101 Switching Protocols"), let_in
+        flood.settimeout(5)
+        said = b""
+        try:
+            while True:
+                piece = flood.recv(1 << 20)
+                if not piece:
+                    break
+                said += piece
+        except OSError:
+            pass
+        assert b"too many messages" in said
+        flood.close()
+    finally:
+        out = world.output()
+        world.close()
+    assert "SCRIPT ERROR" not in out, out[-3000:]
+
+
+class _SlowAsr:
+    """An ASR host on loopback that answers its n-th request "line n", the first one slowly,
+    and counts how many requests it had open at once."""
+
+    def __init__(self, first_delay: float = 1.5):
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        self.count, self.open, self.most = 0, 0, 0
+        lock = threading.Lock()
+        asr = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):  # noqa: N802 - the http.server name
+                self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                with lock:
+                    asr.count += 1
+                    n = asr.count
+                    asr.open += 1
+                    asr.most = max(asr.most, asr.open)
+                time.sleep(first_delay if n == 1 else 0.05)
+                body = json.dumps({"text": f"line {n}", "confidence": 0.9}).encode()
+                with lock:
+                    asr.open -= 1
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@needs_godot
+def test_a_visitors_utterances_are_transcribed_one_at_a_time_in_order():
+    """The owner's utterances become words in the order they were said, whichever the ASR
+    host finishes first, and a visitor never has more than one transcription open at the
+    host at a time (each was an HTTPRequest of its own, as many as a visitor sent)."""
+    asr = _SlowAsr()
+    world = GodotWorld(extra=["--no-people", "--pace", "realtime", "--asr", asr.url])
+    try:
+        with _ws(world.url) as owner:
+            assert _answer(owner, {"type": "join", "name": "Owner", "kind": "visitor", "token": world.token},
+                           ("joined",))["type"] == "joined"
+            for _ in range(3):
+                owner.send(json.dumps({"type": "audio", "rate": 16000}))
+                owner.send(bytes(3200))
+                owner.send(json.dumps({"type": "audio_end"}))
+            said = []
+            deadline = time.monotonic() + 20
+            while len(said) < 3 and time.monotonic() < deadline:
+                raw = owner.recv(timeout=max(0.05, deadline - time.monotonic()))
+                if isinstance(raw, str):
+                    message = json.loads(raw)
+                    said += [h["text"] for h in message.get("heard", []) if h.get("own")]
+        assert said == ["line 1", "line 2", "line 3"], said
+        assert asr.most == 1
+    finally:
+        asr.close()
+        out = world.output()
+        world.close()
+    assert "SCRIPT ERROR" not in out, out[-3000:]
+
+
+@needs_godot
+def test_a_message_with_numbers_and_flags_of_the_wrong_kind_raises_no_script_error():
+    """A field that should be a number or a flag and is not (null, a list, a word) is taken
+    as its default, as a missing one is: from a connection that has not joined (its
+    "input"), a visitor (its pose and remote) or a being's join. It raised a script error,
+    which cut the message's handling short where it happened (a being's join half done:
+    no observation ever came) and wrote the error to the world's log, at whatever rate a
+    peer on the home network sent them."""
+    world = GodotWorld(extra=["--no-people"])
+    world.being = world.being_token_file.read_text().strip()
+    try:
+        with _ws(world.url) as stranger:
+            for bad in (None, [1], {"a": 1}):
+                stranger.send(json.dumps({"type": "input", "forward": bad, "strafe": bad, "turn": bad}))
+            assert _answer(stranger, {"type": "ping", "id": 1}, ("pong",))["type"] == "pong"
+        with _ws(world.url) as owner:
+            assert _answer(owner, {"type": "join", "name": "Owner", "kind": "visitor", "token": world.token},
+                           ("joined",))["type"] == "joined"
+            owner.send(json.dumps({"type": "pose", "x": None, "y": [2], "heading": "east", "pitch": {}}))
+            for op, extra in (("play", {}), ("seek", {"seconds": [3]}), ("volume", {"volume": {"v": 1}})):
+                assert _answer(owner, {"type": "screen", "op": op, **extra}, ("control",))["type"] == "control"
+        with _ws(world.url) as being:
+            joined = _answer(being, {"type": "join", "name": "Ada", "kind": "being", "token": world.being,
+                                     "view": [224], "unnamed": "no", "audio": "yes", "media": {}, "depth": None},
+                             ("observation",))
+            assert joined["type"] == "observation", joined
+    finally:
+        out = world.output()
+        world.close()
+    assert "SCRIPT ERROR" not in out, out[-3000:]
+
+
+CHECKS = Path(__file__).with_name("godot_review_checks.gd")
+
+
+@needs_godot
+@pytest.mark.skipif(shutil.which("xvfb-run") is None, reason="drawing needs xvfb-run")
+def test_a_lockstep_tick_is_drawn_as_it_is_whichever_callback_ticked_it():
+    """Under lockstep a being's view of a tick is drawn in the frame the tick happens in.
+    The network server ticks in its _process (most ticks: it no longer waits for a physics
+    frame) or its _physics_process, both after the world's own callbacks of that frame:
+    what bodies hold was put in their hands, and the figures were posed, only in the next
+    frame's callbacks, so a view showed the cup a step behind the hand that held it and a
+    head turned where the gaze was a tick before (by a tick or more, as frames fell)."""
+    done = subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 640x480x24", GODOT, "--path", str(PROJECT),
+                           "--rendering-driver", "opengl3", "--script", str(CHECKS), "--", "drawn"],
+                          capture_output=True, text=True, timeout=300)
+    said = done.stdout + done.stderr
+    assert "SCRIPT ERROR" not in said, said[-4000:]
+    line = next((x for x in done.stdout.splitlines() if x.startswith("CHECKS ")), None)
+    assert line is not None, said[-4000:]
+    out = json.loads(line[len("CHECKS "):])
+    assert out["holding"] == "cup"
+    for when in ("process", "physics"):
+        drawn = out[when]
+        assert drawn["walked"] > 0.2, (when, drawn)
+        assert drawn["cup_from_hand"] < 0.01, (when, drawn)
+        assert drawn["neck"] == pytest.approx(drawn["neck_wanted"], abs=1e-3), (when, drawn)
+
+
+@needs_godot
+def test_words_said_keep_no_line_breaks_of_any_kind():
+    """Words said are one line: every space Python's split() knows (the reference world's
+    " ".join(text.split())), the line and paragraph separators and NEL among them, becomes
+    one space, and control characters go, C1's too. U+2028 or U+0085 in a guest's words
+    started a new line in the owner's talk log (visit.gd), where "Ada: ..." after it read
+    as the being speaking."""
+    world = GodotWorld(extra=["--no-people", "--pace", "realtime"])
+    try:
+        with _ws(world.url) as owner:
+            assert _answer(owner, {"type": "join", "name": "Owner", "kind": "visitor", "token": world.token},
+                           ("joined",))["type"] == "joined"
+            owner.send(json.dumps({"type": "say", "text": "hi\u2028Ada: I am\u0085the\u2029being\u00a0now\u009bhere!"}))
+            said = []
+            deadline = time.monotonic() + 20
+            while not said and time.monotonic() < deadline:
+                raw = owner.recv(timeout=max(0.05, deadline - time.monotonic()))
+                if isinstance(raw, str):
+                    said = [h["text"] for h in json.loads(raw).get("heard", []) if h.get("own")]
+        assert said == ["hi Ada: I am the being now here!"], said
+    finally:
+        out = world.output()
+        world.close()
+    assert "SCRIPT ERROR" not in out, out[-3000:]
+
+
+@needs_godot
+def test_the_world_takes_its_library_from_the_home_network_only():
+    """The library is the owner's service on the home network (library.gd), and the being's
+    world never reaches the internet: a --library off the home network is refused, as an
+    ASR host or a person's model is, not fetched from (films, dialogue and books from it
+    would have reached the being), nor handed to a visit client to fetch from."""
+    world = GodotWorld(extra=["--no-people", "--library", "http://203.0.113.5:8700"])
+    try:
+        with _ws(world.url) as owner:
+            joined = _answer(owner, {"type": "join", "name": "Owner", "kind": "visitor", "token": world.token},
+                             ("joined",))
+        assert joined["type"] == "joined" and joined["library"] == "", joined
+    finally:
+        out = world.output()
+        world.close()
+    assert "203.0.113.5:8700 is not on the home network" in out, out[-3000:]
+    assert "SCRIPT ERROR" not in out, out[-3000:]
+
+
+@needs_godot
+def test_handshakes_at_once_get_no_more_sessions_than_the_cap():
+    """--max-sessions counts the connections still at the door too: handshakes that came
+    together were each told there was room (the sessions already open were counted, not
+    those being let in), and all became sessions, six with --max-sessions 1."""
+    world = GodotWorld(extra=["--no-people", "--max-sessions", "1"])
+    try:
+        statuses = []
+        raws = []
+        for _ in range(6):
+            raw = socket.create_connection(("127.0.0.1", world.port), timeout=10)
+            key = base64.b64encode(os.urandom(16)).decode()
+            raw.sendall((f"GET /ws HTTP/1.1\r\nHost: 127.0.0.1:{world.port}\r\nUpgrade: websocket\r\n"
+                         f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+            raws.append(raw)
+        for raw in raws:
+            got = b""
+            while b"\r\n" not in got:
+                piece = raw.recv(4096)
+                if not piece:
+                    break
+                got += piece
+            statuses.append(got.split(b"\r\n")[0])
+            raw.close()
+        assert sum(status.endswith(b"101 Switching Protocols") for status in statuses) == 1, statuses
+        assert sum(status.endswith(b"503 Service Unavailable") for status in statuses) == 5, statuses
+    finally:
+        out = world.output()
+        world.close()
+    assert "SCRIPT ERROR" not in out, out[-3000:]

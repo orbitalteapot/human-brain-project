@@ -54,7 +54,7 @@
 #             <- {"type": "perception", "observation": {...}, "person": {...}}  every few ticks, and
 #                at once when someone speaks to them
 #             -> {"type": "goal", "goal": {"do": ...}, "say"} | {"type": "say", "text", "reply_to"} |
-#                {"type": "release"}    (a dropped connection releases too: back to the routine)
+#                {"type": "release"}    (a "leave" or a dropped connection releases too: back to the routine)
 #   admin     "household": the household as this world loaded it, and its people now.
 #   admin     "household_mode": household modes for experiments (world/household_control.py,
 #             docs/research/household.md): {"type": "household_mode", "id", "token", "mode":
@@ -90,6 +90,10 @@ const NetGate = preload("res://scripts/net_gate.gd")
 const NetJoin = preload("res://scripts/net_join.gd")
 const MAX_FAILURES := 5
 const MAX_SESSIONS := 32
+# A connection the world closed is dropped this long after, answered or not: Godot's
+# WebSocketPeer waits for the peer to answer a close for ever, and a peer that never does
+# would keep its place among the sessions (and be read) as long as it liked.
+const CLOSE_GRACE_MSEC := 5000
 
 var world
 var server = TCPServer.new()
@@ -124,6 +128,12 @@ var _first_act_ms := 0             # when a being first acted for the coming tic
 # waiting(): a film's frame at that tick, the dialogue of a film put on in it): what a being
 # perceives is decided by the world's ticks, never by how fast the library answered.
 var _held := false
+# The owner's utterances wait here for the ASR host, each speaker's in the order said: one of a
+# speaker's is transcribed at a time, so their words come in that order whichever the host
+# would have finished first, and a speaker cannot open request after request at the host.
+const ASR_WAITING := 8             # utterances a speaker may have waiting; more are heard as sound only
+var _asr_waiting: Dictionary = {}  # speaker -> [[pcm, rate], ...]
+var _asr_busy: Dictionary = {}     # speaker -> true while one of theirs is at the ASR host
 
 
 ## One connection and what it is: the being's, a visitor's, a person-runner's (``kind``
@@ -160,6 +170,7 @@ class Session:
 	var sound_allowance = 512.0 * 1024.0
 	var at = 0
 	var failures = 0
+	var closed_at = 0               # when the world closed it (msec; 0: it has not)
 
 
 ## Starts serving the world: the admin and being tokens (read from their owner-only files,
@@ -548,12 +559,14 @@ func _on_frame_drawn() -> void:
 # --------------------------------------------------------------- receiving --
 ## Reads the sockets (called every frame): new connections go to the door, doors it lets in
 ## become sessions on Godot's WebSocketPeer, each session's messages are read within its
-## budget and handled, and closed sessions are taken away (a visitor's avatar leaves; a
-## hosted person goes back to their routine; a being's body stays, for it to join again).
+## budget and handled (a session the world closed is read no more, and dropped once its peer
+## answered the close or CLOSE_GRACE_MSEC have passed), and closed sessions are taken away
+## (a visitor's avatar leaves; a hosted person goes back to their routine; a being's body
+## stays, for it to join again).
 func _poll() -> void:
 	while server.is_connection_available():
 		gate.knock(server.take_connection(), sessions.size() < max_sessions)    # net_gate.gd
-	for door in gate.poll():
+	for door in gate.poll(max_sessions - sessions.size()):       # those let in count against the cap too
 		var s = Session.new()
 		s.ws = WebSocketPeer.new()
 		s.ws.inbound_buffer_size = 4 * 1024 * 1024
@@ -571,15 +584,16 @@ func _poll() -> void:
 		s.door.pump_in()
 		s.ws.poll()
 		var st: int = s.ws.get_ready_state()
-		# Read what arrived even if the peer has closed since (a "leave" then a close).
+		# Read what arrived even if the peer has closed since (a "leave" then a close); once
+		# the world has closed it, nothing more.
 		if st != WebSocketPeer.STATE_CONNECTING:
-			while s.ws.get_available_packet_count() > 0:
+			while s.closed_at == 0 and s.ws.get_available_packet_count() > 0:
 				var packet: PackedByteArray = s.ws.get_packet()
 				if not _spend(s, 1.0 if s.ws.was_string_packet() else 0.1):
-					s.ws.close(1008, "too many messages")
+					_close(s, 1008, "too many messages")
 					break
 				if s.failures >= MAX_FAILURES:
-					s.ws.close(1008, "too many refused tokens")
+					_close(s, 1008, "too many refused tokens")
 					break
 				if s.ws.was_string_packet():
 					var parsed = JSON.parse_string(packet.get_string_from_utf8())
@@ -590,6 +604,12 @@ func _poll() -> void:
 				else:
 					_binary(s, packet)
 		s.door.pump_out()
+		if s.closed_at > 0 and st != WebSocketPeer.STATE_CLOSED:
+			while s.ws.get_available_packet_count() > 0:
+				s.ws.get_packet()                # not read: the world closed it
+			if Time.get_ticks_msec() - s.closed_at > CLOSE_GRACE_MSEC:
+				s.ws.close(-1)                   # its peer never answered the close: dropped
+				st = s.ws.get_ready_state()
 		if st == WebSocketPeer.STATE_CLOSED:
 			gone.append(s)
 	for s in gone:
@@ -600,6 +620,48 @@ func _poll() -> void:
 		if s.kind == "host" and s.name != "":
 			_release(s.name)                 # back to the routine and the templates
 		# a being's body stays: joining again with the same name takes it back
+
+
+## A message's number: an int or a float (or a word that is one: "1.5"), and a bool as 0 or
+## 1; ``fallback`` for anything else (null, a list, another word) and for one that is not
+## finite, as for a field the message does not have. float() of those raised a script error,
+## which cut the message's handling short where it was.
+static func _number(v, fallback: float = 0.0) -> float:
+	var f := fallback
+	match typeof(v):
+		TYPE_INT, TYPE_FLOAT, TYPE_BOOL:
+			f = float(v)
+		TYPE_STRING:
+			if str(v).is_valid_float():
+				f = str(v).to_float()
+	return f if is_finite(f) else fallback
+
+
+## A message's flag, as the reference world reads one (Python's truth): null, false, 0, ""
+## and an empty list or object are false; anything else is true.
+static func _truthy(v) -> bool:
+	match typeof(v):
+		TYPE_NIL:
+			return false
+		TYPE_BOOL:
+			return v
+		TYPE_INT, TYPE_FLOAT:
+			return float(v) != 0.0
+		TYPE_STRING, TYPE_STRING_NAME:
+			return str(v) != ""
+		TYPE_ARRAY, TYPE_DICTIONARY:
+			return not v.is_empty()
+	return true
+
+
+## Closes a session from the world's side: its close goes out, what it sends from now on is
+## not read, and its connection is dropped CLOSE_GRACE_MSEC later if its peer has not
+## answered the close by then (``_poll``).
+func _close(s, code: int, reason: String) -> void:
+	if s.ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
+		s.ws.close(code, reason)
+	if s.closed_at == 0:
+		s.closed_at = maxi(Time.get_ticks_msec(), 1)
 
 
 ## One message from a session: joins (checked by net_join.gd), actions, renames, a visitor's
@@ -630,24 +692,26 @@ func _handle(s, m: Dictionary) -> void:
 			if s.name != "" and s.name != name_:
 				_send_text(s, {"type": "error", "error": "this connection has joined already"})
 				return
-			for other in sessions:
-				if other != s and other.name == name_ and other.ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
-					other.name = ""              # the newer connection takes the body over
-					other.ws.close(1000, "taken over")
-			var size = int(m.get("view", 0)) if m.get("view", 0) != null else 0
-			var r: Dictionary = world.join(name_, kind, size if kind == "being" else 0, bool(m.get("unnamed", false)),
+			var size := int(_number(m.get("view", 0)))
+			var r: Dictionary = world.join(name_, kind, size if kind == "being" else 0, _truthy(m.get("unnamed", false)),
 				str(m.get("body", "")) if m.get("body", null) != null else "")      # API 3: its body
 			if r.has("error"):
 				_send_text(s, {"type": "error", "error": r["error"]})
 				return
+			# Only a join the world let in takes the body over: one it refused (a person's
+			# name, a body that does not exist) leaves whoever holds the name where they are.
+			for other in sessions:
+				if other != s and other.name == name_ and other.ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
+					other.name = ""              # the newer connection takes the body over
+					_close(other, 1000, "taken over")
 			s.name = name_
 			s.kind = kind
 			s.admin = bool(verdict.get("admin", false))
 			s.trusted = s.trusted or kind == "being" or s.admin
 			s.view = size if kind == "being" else 0
-			s.audio = bool(m.get("audio", false))
-			s.media = int(m.get("media", 0)) if m.get("media", 0) != null and kind == "being" else 0
-			s.depth = kind == "being" and bool(m.get("depth", false))
+			s.audio = _truthy(m.get("audio", false))
+			s.media = int(_number(m.get("media", 0))) if kind == "being" else 0
+			s.depth = kind == "being" and _truthy(m.get("depth", false))
 			if kind == "being":
 				world.set_media(name_, s.media)
 				if m.get("sensors", null) is String or m.get("sensors", null) is Dictionary:
@@ -696,8 +760,7 @@ func _handle(s, m: Dictionary) -> void:
 			_send_text(s, {"type": "renamed", "name": new_name})
 		"input":
 			for axis in ["forward", "strafe", "turn"]:
-				var v = float(m.get(axis, 0.0))
-				s.input[axis] = 0.0 if is_nan(v) else clampf(v, -1.0, 1.0)
+				s.input[axis] = clampf(_number(m.get(axis, 0.0)), -1.0, 1.0)
 		"say":
 			if s.kind == "host":
 				_host_message(s, t, m)
@@ -714,8 +777,8 @@ func _handle(s, m: Dictionary) -> void:
 				_send_text(s, {"type": "error", "error": "the remote is the owner's"})
 				return
 			var pid = str(m.get("player", "tv" if t == "screen" else "radio"))
-			var r = world.activities.control(str(m.get("op", "")), pid, m.get("item", null), m.get("seconds", null),
-				m.get("volume", null), world.agent(s.name))
+			var r = world.activities.control(str(m.get("op", "")), pid, m.get("item", null), _number(m.get("seconds", 0.0)),
+				_number(m.get("volume", 1.0), 1.0), world.agent(s.name))
 			r["type"] = "control"
 			_send_text(s, r)
 		"catalogue":
@@ -726,8 +789,8 @@ func _handle(s, m: Dictionary) -> void:
 				_admin(s, t, m)
 		"pose":
 			if s.kind == "visitor":
-				world.place_visitor(s.name, float(m.get("x", 0.0)), float(m.get("y", 0.0)),
-					float(m.get("heading", 0.0)), float(m.get("pitch", 0.0)))
+				world.place_visitor(s.name, _number(m.get("x", 0.0)), _number(m.get("y", 0.0)),
+					_number(m.get("heading", 0.0)), _number(m.get("pitch", 0.0)))
 		"audio":
 			var rate := int(m.get("rate", 16000)) if typeof(m.get("rate", 16000)) in [TYPE_INT, TYPE_FLOAT] else 0
 			if rate < 8000 or rate > 48000:
@@ -743,10 +806,14 @@ func _handle(s, m: Dictionary) -> void:
 				_transcribe(s.name, s.audio_buffer, s.audio_rate)
 			s.audio_buffer = PackedByteArray()
 		"leave":
-			if s.name != "":
+			if s.kind == "host" and s.name != "":
+				var who: String = s.name
+				s.name = ""
+				_release(who)                    # a runner's person goes back to the routine
+			elif s.name != "":
 				world.leave(s.name)
 			s.name = ""
-			s.ws.close(1000, "left")
+			_close(s, 1000, "left")
 		"ping":
 			_send_text(s, {"type": "pong", "id": m.get("id", null)})
 		"host":
@@ -832,7 +899,8 @@ func _binary(s, packet: PackedByteArray) -> void:
 ##
 ## It is sent the person's card, goals, the rule about what they are, the hosting settings,
 ## the places and rooms they may name, and what they can do; the person's routine stops
-## while they are hosted.
+## while they are hosted. A connection hosts one person: one that hosted someone else
+## gives them back to their routine.
 func _host(s, m: Dictionary) -> void:
 	if not join.is_admin(str(m.get("token", ""))):
 		s.failures += 1
@@ -847,12 +915,15 @@ func _host(s, m: Dictionary) -> void:
 	for other in sessions:
 		if other != s and other.kind == "host" and other.name == who and other.ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
 			other.name = ""                  # the newer runner takes the person over
-			other.ws.close(1000, "taken over")
+			_close(other, 1000, "taken over")
+	var before: String = s.name if s.kind == "host" else ""
 	s.kind = "host"
 	s.name = who
 	s.every = clampi(int(m.get("every", People.host_settings().get("perceive_every_ticks", 5))), 1, 50)
 	s.last_perceived = -1000000
 	a.controller.host(true)
+	if before != "" and before != who:
+		_release(before)                     # a connection hosts one person: the one it had goes back
 	var places = {}
 	for z in world.layout.zones:
 		places[str(z["name"])] = true
@@ -1043,15 +1114,37 @@ static func wav(pcm: PackedByteArray, rate: int) -> PackedByteArray:
 ## says: another server's verbose_json has none, and the line then carries none). The
 ## host has already dropped what it judged silence or a repetition loop.
 ##
-## The request runs while the world goes on; the words, when they come, are said by the
-## speaker at their next tick.
+## The utterance waits behind the speaker's earlier ones (at most ASR_WAITING; one more is
+## heard as sound only) and is sent when they are done (``_transcribe_next``); the world
+## goes on meanwhile, and the words, when they come, are said by the speaker at their next
+## tick, in the order they were said.
 func _transcribe(speaker: String, pcm: PackedByteArray, rate: int) -> void:
 	if asr_url == "":
 		return
+	var queue: Array = _asr_waiting.get_or_add(speaker, [])
+	if queue.size() >= ASR_WAITING:
+		print("ASR: %s talks faster than %s transcribes: an utterance was heard as sound only" % [speaker, asr_url])
+		return
+	queue.append([pcm, rate])
+	if not _asr_busy.has(speaker):
+		_transcribe_next(speaker)
+
+
+## Sends the speaker's oldest waiting utterance to the ASR host; when its answer comes (or
+## the request fails, or cannot be made) the words go to the speaker's session and the next
+## one is sent. With none waiting, the speaker is no longer busy.
+func _transcribe_next(speaker: String) -> void:
+	var queue: Array = _asr_waiting.get(speaker, [])
+	if queue.is_empty():
+		_asr_waiting.erase(speaker)
+		_asr_busy.erase(speaker)
+		return
+	_asr_busy[speaker] = true
+	var item: Array = queue.pop_front()
 	var boundary = "----hbp%d" % Time.get_ticks_usec()
 	var body = PackedByteArray()
 	body.append_array(("--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n" % boundary).to_utf8_buffer())
-	body.append_array(wav(pcm, rate))
+	body.append_array(wav(item[0], int(item[1])))
 	body.append_array(("\r\n--%s\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-1" % boundary).to_utf8_buffer())
 	body.append_array(("\r\n--%s\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\nverbose_json\r\n--%s--\r\n" % [boundary, boundary]).to_utf8_buffer())
 	var http = HTTPRequest.new()
@@ -1072,6 +1165,11 @@ func _transcribe(speaker: String, pcm: PackedByteArray, rate: int) -> void:
 						s.say.append(line)
 		else:
 			print("ASR: %s did not answer (result %d, HTTP %d): %s was heard as sound only" % [asr_url, result, code, speaker])
-		http.queue_free())
-	http.request_raw(asr_url + "/audio/transcriptions", ["Content-Type: multipart/form-data; boundary=" + boundary],
+		http.queue_free()
+		_transcribe_next(speaker))
+	var err := http.request_raw(asr_url + "/audio/transcriptions", ["Content-Type: multipart/form-data; boundary=" + boundary],
 		HTTPClient.METHOD_POST, body)
+	if err != OK:
+		print("ASR: cannot ask %s (error %d): %s was heard as sound only" % [asr_url, err, speaker])
+		http.queue_free()
+		_transcribe_next.call_deferred(speaker)

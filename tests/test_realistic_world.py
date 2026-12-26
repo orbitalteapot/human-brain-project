@@ -310,6 +310,26 @@ def test_nothing_is_downloaded_for_the_house():
     assert "own_assets.py" in world and "--from" in world and "--res" not in step
 
 
+def test_get_godot_finds_the_newest_godot_it_fetched(tmp_path):
+    """bin/ keeps every Godot get_godot.py fetched: after an update the world (and ./hbp,
+    the tests, the system check) run the newest, not the first name in sorted order
+    (4.3 before 4.4.1, 4.10 before 4.9), and an install says where the version it
+    installed is."""
+    sys.path.insert(0, str(PROJECT))
+    try:
+        import get_godot
+    finally:
+        sys.path.remove(str(PROJECT))
+    for version in ("4.3", "4.4.1"):
+        (tmp_path / f"Godot_v{version}-stable_linux.x86_64").write_bytes(b"\x7fELF")
+    assert get_godot.find_binary(tmp_path).name == "Godot_v4.4.1-stable_linux.x86_64"
+    for version in ("4.10", "4.9"):
+        (tmp_path / f"Godot_v{version}-stable_linux.x86_64").write_bytes(b"\x7fELF")
+    assert get_godot.find_binary(tmp_path).name == "Godot_v4.10-stable_linux.x86_64"
+    assert get_godot.find_binary(tmp_path, "4.4.1").name == "Godot_v4.4.1-stable_linux.x86_64"
+    assert get_godot.find_binary(tmp_path, "4.2") is None
+
+
 def test_own_assets_registers_the_owners_files(tmp_path):
     sys.path.insert(0, str(PROJECT))
     try:
