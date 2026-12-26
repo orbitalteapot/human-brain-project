@@ -3,12 +3,17 @@ and scripts/): each test fails without its fix.
 
 * a person met just before a crash keeps an id no one else is given after it
   (``PeopleMemory``: the ids it has given are kept the moment one is given);
+* a life restarted in a container, where it gets the same process id as the life before it,
+  sweeps that life's day frames (``brain/embodiment/life.py``: ``sweep_day_frames``);
 """
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -54,3 +59,32 @@ def test_the_ids_given_are_kept_beside_the_records_and_read_back_with_them(tmp_p
     # A memory with no folder writes nothing (a measure's, a test's).
     PeopleMemory().perceive(name="Anna", when=0.0)
     assert sorted(p.name for p in root.iterdir()) == sorted(["people.json", "views.npz", "issued.json"])
+
+
+# ------------------------------------------------------------------ day frames
+@pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="process start times are read from /proc")
+def test_a_restarted_life_with_the_same_process_id_sweeps_the_frames_of_the_one_before(tmp_path):
+    """In its container the life starts the same way every time, so it gets the same process
+    id as the life before it, which crashed. That life's day frames (up to ~17 GB a day) were
+    taken for this one's own and kept on the life's volume for ever."""
+    from brain.embodiment import life as lives
+    from brain.embodiment.life import OWNER_FILE, Recorder, sweep_day_frames
+
+    from test_world_sight import _cfg
+
+    before = tmp_path / "kit-before"                  # as the life before wrote it, same pid
+    before.mkdir()
+    (before / OWNER_FILE).write_text(f"{os.getpid()}\n")
+    (before / "0.npy").write_bytes(b"\0" * 1024)
+    marked = tmp_path / "kit-marked"                  # same pid, another process's start
+    marked.mkdir()
+    (marked / OWNER_FILE).write_text(f"{os.getpid()}\n0:1\n")
+
+    recorder = Recorder(_cfg(), 0, "kit", limit=6, spill=tmp_path)
+    try:
+        assert not before.exists() and not marked.exists(), "the life before's frames are swept"
+        owner = (recorder.spill / OWNER_FILE).read_text().split()
+        assert owner == [str(os.getpid()), lives._started(os.getpid())]
+        assert sweep_day_frames(tmp_path) == [], "its own folder is never swept"
+    finally:
+        recorder.close()
