@@ -208,7 +208,8 @@ class Destination:
 
 @dataclasses.dataclass
 class Move:
-    """One move: its id, the part, where it goes, and what happened at each step."""
+    """One move: its id, the part, where it goes, and what happened at each step; ``plan``, the
+    placement plan with the part there (the destination starts it so: ``./hbp up`` there reads it)."""
 
     id: str
     role: str
@@ -218,6 +219,7 @@ class Move:
     steps: List[Dict[str, object]] = dataclasses.field(default_factory=list)
     state: str = "planned"           # planned, moving, done, failed (and running where it was)
     head: Dict[str, object] = dataclasses.field(default_factory=dict)
+    plan: Dict[str, object] = dataclasses.field(default_factory=dict)
 
     def said(self, step: str, ok: bool, words: str) -> Dict[str, object]:
         """A step's outcome, kept in order."""
@@ -300,7 +302,7 @@ def run(move: Move, source: Source, destination: Destination, folder: Path,
             raise MoveError(f"putting it in place there: {answer.get('why')}")
         step("swap", True, "the checked copy is now its own there")
         answer = destination.ask("start", {"role": move.role, "card": move.card, "mode": move.mode,
-                                           "head": move.head})
+                                           "head": move.head, "plan": move.plan})
         if not answer.get("ok"):
             raise MoveError(f"starting there: {answer.get('why')}")
         began = time.monotonic()

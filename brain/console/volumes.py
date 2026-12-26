@@ -128,6 +128,10 @@ class DockerSource(MV.Source):
         return self._record(step, data)
 
 
+#: Where the destination keeps its plan as it was before a move's start (``DockerLanding.start``).
+PLAN_BEFORE = "plan-before.json"
+
+
 class DockerLanding:
     """The destination's side of a move, for its agent (the module docstring): ``step`` answers each."""
 
@@ -241,7 +245,21 @@ class DockerLanding:
         return {"ok": True}
 
     def start(self, data: Dict[str, object]) -> Dict[str, object]:
-        """``./hbp up`` here: the part starts from its own volumes."""
+        """``./hbp up`` here: the part starts from its own volumes, as the move places it (``data["plan"]``,
+        the plan with the part here, kept as this machine's copy; the copy it had is set aside, for
+        ``discard`` to put back should the move fail after)."""
+        plan = data.get("plan")
+        if plan:
+            cfg = self._cfg()
+            names = P.names_here((cfg.get("spark") or {}).get("address") or "", self.home)
+            if not isinstance(plan, dict) or P.check(plan) or str(data.get("role")) not in P.placed_here(plan, names):
+                return {"ok": False, "why": "the plan the move sent does not place it here: not started"}
+            before = self.home / "move" / PLAN_BEFORE
+            if not before.exists():
+                from .agent import _private
+
+                _private(before, json.dumps(P.load(self.home)).encode())
+            P.save(self.home, plan, by=f"./hbp move {data.get('role')}, on its way here")
         done = subprocess.run([sys.executable, str(self.H.REPO / "hbp"), "up"], capture_output=True, text=True,
                               stdin=subprocess.DEVNULL, timeout=3600, env=dict(os.environ, HBP_HOME=str(self.home)))
         if done.returncode != 0:
@@ -265,14 +283,24 @@ class DockerLanding:
 
     def discard(self, data: Dict[str, object]) -> Dict[str, object]:
         """The staging volumes and the tars removed (copies: the part's own volumes are untouched where it
-        left). After a failed start, the part stopped here first; its volumes here are kept."""
+        left). After a failed start, the part stopped here first and this machine's plan put back as it
+        was before the move (``start`` set it aside), so no later ``./hbp up`` here starts the copy it
+        kept; its volumes here are kept. After a move that is done (``staging_only``), the plan stays."""
         cfg = self._cfg()
+        before = self.home / "move" / PLAN_BEFORE
         if not data.get("staging_only"):
             role = "brain" if any(v in MV.VOLUMES["brain"] for v in data.get("volumes") or []) else "world"
             services = _services(self.H, cfg, role)
             if services:
                 subprocess.run([*self.H.compose(cfg, self.home, self.H.role_profiles(cfg)), "stop", *services],
                                capture_output=True, text=True, timeout=900)
+            if before.exists():
+                kept = json.loads(before.read_text() or "{}")
+                if kept:
+                    P.save(self.home, kept, by=str(kept.get("by") or "put back after a move that failed"))
+                else:
+                    P.path(self.home).unlink(missing_ok=True)
+        before.unlink(missing_ok=True)
         for volume in data.get("volumes") or []:
             subprocess.run(["docker", "volume", "rm", "-f", self._volume(cfg, str(volume), True)], capture_output=True)
         shutil.rmtree(self.incoming, ignore_errors=True)

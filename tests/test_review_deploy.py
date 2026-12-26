@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import sys
 from pathlib import Path
 
@@ -241,3 +242,70 @@ def test_a_moves_destination_is_told_to_set_up_without_filling_the_volumes_it_mu
 
     said = volumes.DockerLanding(H, tmp_path).check({"role": "world", "volumes": ["world-home"]})
     assert not said["ok"] and "--no-build" in said["why"] and "./hbp build" in said["why"], said
+
+
+def test_a_moved_life_starts_on_its_new_machine_as_the_move_places_it_and_a_failed_one_is_put_back(tmp_path,
+                                                                                                    monkeypatch):
+    """The move's ``start`` step there ran ``./hbp up`` with that machine's copy of the plan as it was,
+    which still placed the brain on the old machine (the main machine saves the new plan only once the
+    move is done): the life started there without its placement (no --compute offload on its card, no
+    lockstep), on a card older than Ampere as a resident brain, and the move failed or ran it wrongly.
+    The move now gives the destination the plan it moves to: ./hbp up there places the life on its card,
+    in its mode; and a move that fails after that puts the destination's plan back as it was, so a
+    later ./hbp up there never starts the copy it kept."""
+    from brain import placement as P
+    from brain.console import move as MV
+    from brain.console import volumes
+
+    home = tmp_path / "laptop"
+    (home / "agent").mkdir(parents=True)
+    (home / "agent" / "agent.json").write_text(json.dumps({"name": "laptop"}))     # ./hbp agent join's
+    old = {"brain": {"machine": "xeon", "mode": "offload", "card": "0"}, "roles": {}, "shards": [], "pace": "lockstep"}
+    P.save(home, old, by="the main machine, through its agent")
+    new = P.assign(old, "brain", {"name": "laptop", "cards": [{"name": "GeForce RTX 2060", "memory": 6 * 2 ** 30,
+                                                                "capability": "7.5"}]}, 0, "offload")
+    seen = []
+
+    def run(command, **kw):
+        if command[-1:] == ["up"]:
+            seen.append(P.load(home))
+        return volumes.subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(volumes.subprocess, "run", run)
+
+    class H:
+        """./hbp on the destination (nothing of it runs here)."""
+
+        REPO = tmp_path
+
+        @staticmethod
+        def load(where):
+            return {"project": "hbp", "roles": ["spark"]}
+
+        @staticmethod
+        def role_profiles(cfg):
+            return ["spark"]
+
+        @staticmethod
+        def compose(cfg, where, profiles):
+            return ["docker", "compose"]
+
+    landing = volumes.DockerLanding(H, home)
+    assert landing.step("start", {"role": "brain", "card": 0, "mode": "offload", "head": {}, "plan": new})["ok"]
+    assert seen and seen[-1]["brain"]["machine"] == "laptop" and seen[-1]["brain"]["mode"] == "offload"
+    assert landing.step("discard", {"volumes": list(MV.VOLUMES["brain"])})["ok"]          # the move failed after
+    assert P.load(home)["brain"]["machine"] == "xeon"
+
+    # The engine gives the destination that plan with its start step.
+    import test_moves
+
+    a, b, _ = test_moves._pair(tmp_path / "pair")
+    there = test_moves.FakeDestination(b)
+    asked = []
+    real = there.ask
+    there.ask = lambda step, data, body=b"": asked.append((step, data)) or real(step, data, body)
+    moving = MV.Move("m", "brain", "laptop", 0, "offload")
+    moving.plan = new
+    MV.run(moving, test_moves.FakeSource(a), there, tmp_path / "pack", say=lambda text: None, sleep=lambda s: None)
+    assert moving.state == "done"
+    assert next(data for step, data in asked if step == "start").get("plan") == new
