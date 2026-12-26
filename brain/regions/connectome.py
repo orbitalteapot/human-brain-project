@@ -486,7 +486,9 @@ TARGET_REGIONS: Dict[str, Tuple[str, ...]] = {
 #: The wiring ``Brain.encode`` and the self-loop already have: never a candidate. Pairs
 #: within one region are excluded too.
 ANATOMY: Tuple[Pair, ...] = (
-    ("vision", "thalamus"), ("hearing", "thalamus"), ("reading", "thalamus"),
+    ("vision", "thalamus"), ("hearing", "thalamus"),        # the senses' gain (not reading:
+                                                            # words take no gain, so a
+                                                            # pathway there may form)
     ("self", "thalamus"),                                   # interoception is relayed
     ("memory", "senses"), ("narrative", "senses"), ("self", "senses"),   # top-down context
     ("workspace", "hippocampus"),

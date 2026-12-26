@@ -8372,10 +8372,6 @@
     "self"
    ],
    [
-    "reading",
-    "thalamus"
-   ],
-   [
     "scene",
     "motor"
    ],
@@ -8448,6 +8444,7 @@
    "hearing->production",
    "hearing->motor",
    "reading->senses",
+   "reading->thalamus",
    "reading->hippocampus",
    "reading->cerebellum",
    "reading->basal_ganglia",
@@ -8522,6 +8519,7 @@
    "hearing->production": 266240,
    "hearing->motor": 266240,
    "reading->senses": 266240,
+   "reading->thalamus": 266240,
    "reading->hippocampus": 266240,
    "reading->cerebellum": 315392,
    "reading->basal_ganglia": 315392,
