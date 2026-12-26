@@ -565,3 +565,29 @@ def test_recall_pads_with_nothing_when_it_has_fewer_memories(tiny):
     assert recalled.shape == (3, 4, tiny.model_dim)
     assert recalled[:, :2].abs().sum() > 0
     assert torch.equal(recalled[:, 2:], torch.zeros(3, 2, tiny.model_dim))
+
+
+# ------------------------------------------------------------------- noise or boredom
+def test_flat_noise_is_noise_and_not_boredom():
+    """``bored_with`` ("nothing left to learn here, because it is already understood") was
+    True for any stream whose error had stopped moving — television static included — and
+    ``is_noise`` was True for any flat stream with an error above zero, a mastered one
+    included. Understood now means low against something: the error it began with (it
+    came down) or the typical error of its other streams (it was easy from the start)."""
+    import math
+
+    from brain.curiosity import Curiosity
+
+    curiosity = Curiosity(warmup_visits=3)
+    for _ in range(60):
+        curiosity.observe("static", 5.0)
+    assert curiosity.is_noise("static") and not curiosity.bored_with("static")
+    for step in range(1500):                              # learned, then nothing left
+        curiosity.observe("lesson", 5.0 * math.exp(-step / 6))
+    assert curiosity.bored_with("lesson") and not curiosity.is_noise("lesson")
+    for _ in range(60):                                   # easy from the start
+        curiosity.observe("wall", 0.001)
+    assert curiosity.bored_with("wall") and not curiosity.is_noise("wall")
+    revived = Curiosity(warmup_visits=3)
+    revived.load_state(curiosity.state())
+    assert revived.bored_with("lesson") and not revived.bored_with("static")

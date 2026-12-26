@@ -31,6 +31,7 @@ class Stream:
     slow: Optional[float] = None
     visits: int = 0
     history: List[float] = field(default_factory=list)
+    first: Optional[float] = None      # the error it began with, to tell learned from noise
 
     @property
     def progress(self) -> float:
@@ -67,6 +68,8 @@ class Curiosity:
         """Record prediction error for one stream; return its learning progress."""
         error = float(error)
         stream = self.streams.setdefault(name, Stream(name))
+        if stream.first is None:
+            stream.first = error
         stream.visits += 1
         stream.fast = error if stream.fast is None else (
             self.fast_decay * stream.fast + (1 - self.fast_decay) * error
@@ -114,27 +117,44 @@ class Curiosity:
         names = candidates if candidates is not None else list(self.streams)
         return sorted(((n, self.progress(n)) for n in names), key=lambda p: p[1], reverse=True)
 
+    #: An error at most this fraction of what it is compared with counts as understood.
+    UNDERSTOOD = 0.5
+
+    def _understood(self, stream: Stream) -> bool:
+        """Whether a stream's error is low against something it can be compared with: the
+        error it began with (it came down), or the typical error of the other streams (it
+        was easy from the start). A flat error alone says neither, and a lone stream that
+        never improved is not called understood."""
+        if stream.error <= 0.0:
+            return True
+        if stream.first is not None and stream.first > 0.0 \
+                and stream.error <= self.UNDERSTOOD * stream.first:
+            return True
+        others = [s.error for s in self.streams.values() if s is not stream and s.fast is not None]
+        return bool(others) and stream.error <= self.UNDERSTOOD * (sum(others) / len(others))
+
     def is_noise(self, name: str, floor: float = 1e-4) -> bool:
-        """High error that will not come down — worth recognizing and ignoring."""
+        """High error that will not come down — worth recognizing and ignoring: no
+        progress, and an error that is not low against anything (``_understood``)."""
         stream = self.streams.get(name)
         if stream is None or stream.visits < self.warmup_visits * 2:
             return False
-        return stream.progress < floor and stream.error > 0.0
+        return stream.progress < floor and stream.error > 0.0 and not self._understood(stream)
 
     def bored_with(self, name: str, floor: float = 1e-4) -> bool:
-        """Nothing left to learn here, because it is already understood."""
+        """Nothing left to learn here, because it is already understood: no progress, and
+        an error that is low (``_understood``). Flat noise is not boredom (``is_noise``)."""
         stream = self.streams.get(name)
         if stream is None or stream.visits < self.warmup_visits * 2:
             return False
-        errors = stream.history
-        typical = sum(errors) / len(errors) if errors else 0.0
-        return stream.progress < floor and typical <= stream.error
+        return stream.progress < floor and self._understood(stream)
 
     def state(self) -> Dict[str, object]:
-        """The averages and visit count of every stream, for saving (the error history is not kept)."""
+        """The averages, visit count and first error of every stream, for saving (the error
+        history is not kept)."""
         return {
             "streams": {
-                name: {"fast": s.fast, "slow": s.slow, "visits": s.visits}
+                name: {"fast": s.fast, "slow": s.slow, "visits": s.visits, "first": s.first}
                 for name, s in self.streams.items()
             }
         }
@@ -147,6 +167,7 @@ class Curiosity:
                 fast=values.get("fast"),
                 slow=values.get("slow"),
                 visits=int(values.get("visits", 0)),
+                first=values.get("first"),
             )
 
     def summary(self, limit: int = 10) -> Dict[str, object]:
