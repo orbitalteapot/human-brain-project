@@ -52,6 +52,7 @@ import base64
 import binascii
 import json
 import secrets
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -146,6 +147,10 @@ class Broadcast:
         self.frame: Dict[str, Any] = {}
         self.version = 0
         self._waiters: List[asyncio.Future] = []
+        # The trainer publishes from its own thread while the browsers wait on the server's
+        # event loop (``brain/cli.py``: ``start_dashboard``), so the frame, its version and
+        # the waiters change together under this lock.
+        self._lock = threading.Lock()
         self.paused = False
         self._pending: List[str] = []
 
@@ -167,27 +172,47 @@ class Broadcast:
         return pending
 
     def publish(self, frame: Dict[str, Any]) -> None:
-        """Make ``frame`` the latest and wake every browser waiting for a new one."""
-        self.frame = frame
-        self.version += 1
-        for waiter in self._waiters:
-            if not waiter.done():
-                waiter.set_result(None)
-        self._waiters.clear()
+        """Make ``frame`` the latest and wake every browser waiting for a new one. Safe to
+        call from any thread."""
+        with self._lock:
+            self.frame = frame
+            self.version += 1
+            waiters, self._waiters = self._waiters, []
+        for waiter in waiters:
+            # A future belongs to the loop that made it, and setting it from another thread
+            # does not wake that loop: the browser would see the frame only when its wait
+            # timed out. So it is woken through its own loop.
+            try:
+                waiter.get_loop().call_soon_threadsafe(_wake, waiter)
+            except RuntimeError:          # the server's loop has closed: nobody is waiting
+                pass
 
     async def wait(self, seen: int, timeout: float = 20.0) -> tuple:
         """``(version, frame)`` as soon as there is a frame newer than version ``seen``, or after
         ``timeout`` seconds whether or not there is (so the event stream can send a keep-alive)."""
-        if self.version != seen:
-            return self.version, self.frame
-        loop = asyncio.get_running_loop()
-        waiter = loop.create_future()
-        self._waiters.append(waiter)
+        with self._lock:
+            if self.version != seen:
+                return self.version, self.frame
+            waiter = asyncio.get_running_loop().create_future()
+            self._waiters.append(waiter)
         try:
             await asyncio.wait_for(waiter, timeout)
         except asyncio.TimeoutError:
             pass
-        return self.version, self.frame
+        finally:
+            # A wait that timed out (or was cancelled) is not left behind for a frame that
+            # may never come: a conversation's page publishes none.
+            with self._lock:
+                if waiter in self._waiters:
+                    self._waiters.remove(waiter)
+        with self._lock:
+            return self.version, self.frame
+
+
+def _wake(waiter: asyncio.Future) -> None:
+    """Resolve a browser's wait, on its own event loop, unless it already ended."""
+    if not waiter.done():
+        waiter.set_result(None)
 
 
 def create_app(
