@@ -8,7 +8,7 @@ harness and the arithmetic; the jobs are measured by the probes in ``lesion_prob
 its ``NODES``), read from there and nowhere else, so a region added to the table is
 lesioned without a change here. A region the brain has and the table does not is still a
 part, under its attribute name (as the map does). ``"region.child"`` names one sub-part
-(``self_system.metacognition``) for a finer lesion. Which modules belong to which region is
+(``anterior_cingulate.metacognition``) for a finer lesion. Which modules belong to which region is
 the map's own rule (``brain_map.owner_map``): the shared lexicon is its own, so silencing
 Broca's area does not take reading's words with it.
 

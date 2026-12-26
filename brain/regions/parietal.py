@@ -25,7 +25,7 @@ now, with its weights.
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Dict, Optional
 
 import torch
 import torch.nn as nn
@@ -81,3 +81,19 @@ class Parietal(nn.Module):
         from ..embodiment.forward import realized
 
         return realized(predicted, counterfactual, actual)
+
+    def felt_agency(self, predicted: Dict[str, torch.Tensor], changes: torch.Tensor, masks: torch.Tensor,
+                    body_changes: torch.Tensor) -> torch.Tensor:
+        """Felt agency, ``[B]`` in [0, 1]: the cerebellum's predictions from its efference copy
+        (``predicted``: ``EfferenceModel``'s, with the action and with none) compared with what it
+        then felt — each thing that moved (``changes`` ``[B, N, C]``, ``masks`` ``[B, N]``) and its
+        own body (``body_changes``) — as how much knowing its action improved the prediction. The
+        cerebellum predicts; this is the comparison (Frith, Blakemore & Wolpert 2000), so a lesion
+        of the parietal cortex leaves it no sense of what it did."""
+        device = predicted["things"].device
+        changes, masks = changes.to(device).float(), masks.to(device).float()
+        moved = masks * (changes.abs().sum(-1) > 1e-3).float()
+        things = self.compare(predicted["things"], predicted["things_null"], changes)
+        body = self.compare(predicted["body"], predicted["body_null"], body_changes.to(device))
+        total = (things * moved).sum(-1) + body
+        return total / (moved.sum(-1) + 1.0)

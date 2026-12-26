@@ -662,6 +662,8 @@ class Brain(nn.Module):
             self.thalamus.gains(carried.get("choice"),
                                 self.basal_forebrain.precision(acetylcholine, sensor_latent.dtype),
                                 sensor_latent))
+        # The relayed body state reaches the workspace through the posterior insula.
+        sensor_latent = self.insula.receive(sensor_latent)
         # <<< anatomy
         brainstem_latent = self.brainstem(telemetry, drives, age_fraction)
 
@@ -755,8 +757,9 @@ class Brain(nn.Module):
         # >>> anatomy: the striatum's input from the cortex that projects to it — the
         # anterior cingulate's control and the default mode's self (both zero at first) —
         # under dopamine's gain (one at first)
-        choice_input = choice_input + (selfhood["control"]["choice"]
-                                       + selfhood["default_mode"]["choice"]).to(choice_input.dtype)
+        motivation = self.hypothalamus.motivate(drives, interoception)
+        choice_input = choice_input + (selfhood["control"]["choice"] + selfhood["default_mode"]["choice"]
+                                       + motivation["choice"]).to(choice_input.dtype)
         vigor = self.vta.invigorate(dopamine, choice_input.dtype)
         if vigor is not None:
             choice_input = choice_input * vigor
@@ -839,6 +842,10 @@ class Brain(nn.Module):
         # >>> anatomy: what the moment hands on, and the self's readings
         self._finish_selfhood(output, selfhood, choice_input, action_logits,
                               dopamine, noradrenaline, acetylcholine)
+        if getattr(self, "motor_cortex", None) is not None:
+            # The hypothalamus's pull on acting: added to the state the motor cortex acts from.
+            acting = output.get("motor_input", output["memory_latent"])
+            output["motor_input"] = acting + motivation["motor"].to(acting.dtype)
         # <<< anatomy
         return output
 

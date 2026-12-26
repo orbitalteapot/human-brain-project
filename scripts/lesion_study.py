@@ -53,9 +53,9 @@ TINY = dict(modalities="text,hearing,vision,scene", model_dim=64, transformer_he
             sequence_length=3, scene_objects=8, negative_queue_size=64, lifetime_experience_hours=1.0,
             episodic_capacity=2000, dropout=0.0, learning_rate=1e-3, warmup_steps=10)
 #: Parts lesioned together as well as alone: two routes the map shows for one thing (the felt
-#: state reaches the workspace through the thalamic relay and through the self's tokens; the
-#: things in view through the eyes and through the scene).
-TOGETHER = ("self_system+thalamus", "visual_cortex+scene_cortex")
+#: state reaches the workspace through the thalamic relay and the insula, which now relays it
+#: on (docs/brain-anatomy.md); the things in view through the eyes and through the scene).
+TOGETHER = ("insula+thalamus", "visual_cortex+scene_cortex")
 #: Rounds of training (each: a world, a film, a text and a speech step): the shortest that gave
 #: signal (``docs/lesions.md``: at 900 rounds the workspace's readout no longer told views or
 #: voices apart across surroundings).
@@ -63,7 +63,7 @@ ROUNDS = 300
 OUT = ROOT / "docs" / "img"
 #: The lesions each experiment measure is run under: the parts that should matter to it, and
 #: some that should not.
-EXPERIMENT_LESIONS = ("self_system", "thalamus", "visual_cortex", "auditory_cortex", "language_cortex",
+EXPERIMENT_LESIONS = ("insula", "self_cortex", "thalamus", "visual_cortex", "auditory_cortex", "language_cortex",
                       "language_production", "scene_cortex", "basal_ganglia", "cerebellum", "hippocampus",
                       "motor_cortex")
 
@@ -228,11 +228,11 @@ def session_for(brain, cfg, payload):
 #: part, so losing it must show), "holds" (it does not, so losing it must not). A lesion not
 #: listed for a measure is run and reported without an expectation.
 EXPECT: Dict[str, Dict[str, str]] = {
-    "selfstate": {"self_system": "changes", "basal_ganglia": "changes", "visual_cortex": "holds",
+    "selfstate": {"insula": "changes", "basal_ganglia": "changes", "visual_cortex": "holds",
                   "auditory_cortex": "holds", "cerebellum": "holds", "motor_cortex": "holds"},
-    "awareness": {"self_system": "changes", "visual_cortex": "holds", "motor_cortex": "holds",
+    "awareness": {"insula": "changes", "visual_cortex": "holds", "motor_cortex": "holds",
                   "basal_ganglia": "holds"},
-    "drift": {"self_system": "changes", "visual_cortex": "holds", "motor_cortex": "holds",
+    "drift": {"insula": "changes", "visual_cortex": "holds", "motor_cortex": "holds",
               "auditory_cortex": "holds"},
     "embodied": {"motor_cortex": "changes", "scene_cortex": "changes", "visual_cortex": "changes",
                  "auditory_cortex": "holds", "language_production": "holds"},
@@ -421,7 +421,7 @@ class ReadsItself(torch.nn.Module):
 
 
 #: The lesions the positive control is run under, and what the self-state measure should do.
-CONTROL_EXPECT = {"self_system": "changes", "self_system.encoder": "changes", "visual_cortex": "holds",
+CONTROL_EXPECT = {"insula": "changes", "insula.encoder": "changes", "visual_cortex": "holds",
                   "auditory_cortex": "holds", "motor_cortex": "holds", "thalamus": "holds"}
 
 
@@ -438,7 +438,7 @@ def positive_control(brain, cfg, quick: bool = False) -> Dict[str, Any]:
 
     built = copy.deepcopy(brain)
     built.basal_ganglia = ReadsItself(built)
-    harness = L.Harness(built, None, subparts=("self_system.encoder",))
+    harness = L.Harness(built, None, subparts=("insula.encoder",))
     permutations = 300 if quick else 1000
 
     def measured():
@@ -471,7 +471,10 @@ def study(cache: Path, rounds: int = ROUNDS, quick: bool = False, measures: bool
 
     began = time.time()
     brain, narrative, cfg, payload, trained = trained_brain(cache, rounds, log=log)
-    subparts = [f"self_system.{name}" for name, _ in brain.self_system.named_children()]
+    # The self's regions' own parts (docs/brain-anatomy.md): what each region holds, apart.
+    subparts = [f"{region}.{name}" for region in ("insula", "amygdala", "anterior_cingulate", "parietal")
+                if getattr(brain, region, None) is not None
+                for name, _ in getattr(brain, region).named_children()]
     harness = L.Harness(brain, narrative, subparts=subparts)
     bench = Bench(brain, cfg, narrative, seed=0)
     keys = harness.keys() + [k for k in TOGETHER if all(p in harness.parts for p in k.split("+"))]

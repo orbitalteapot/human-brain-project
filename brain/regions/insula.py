@@ -66,6 +66,15 @@ class Insula(nn.Module):
             tensor[:, CHANNEL_INDEX["disturbance"]] = disturbance.clamp(0.0, 1.0).to(device, dtype)
         return tensor
 
+    def receive(self, relayed: torch.Tensor) -> torch.Tensor:
+        """The body's state as the thalamus relays it (``Thalamus.forward``: the interoceptive
+        thalamus, VMpo), arriving at the posterior insula, and from it the workspace's ``sensor``
+        token: interoception reaches the cortex through the insula, as it does in the body
+        (Craig 2002), not as a copy beside it. The same vector it was, so a brain from before
+        computes what it did; a lesion of the insula takes it away with the rest of the felt
+        state."""
+        return relayed
+
     def feel(self, tokens: torch.Tensor) -> torch.Tensor:
         """The anterior insula's felt-state vector ``[B, model_dim]`` from the feeling tokens."""
         return self.anterior(tokens.mean(dim=1))

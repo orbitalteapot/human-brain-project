@@ -75,7 +75,7 @@ def test_the_parts_are_the_maps_regions_read_from_its_table(made):
     assert "silenced" in harness.parts["connectome"].how()
     assert "dinov2" not in harness.parts, "grown senses: no frozen encoder to lesion"
     with pytest.raises(KeyError):
-        harness.part("amygdala")
+        harness.part("no_such_region")
 
 
 def test_a_region_added_to_the_table_is_a_part_and_its_probe_stops_waiting(made, monkeypatch):
@@ -92,7 +92,7 @@ def test_a_region_added_to_the_table_is_a_part_and_its_probe_stops_waiting(made,
     harness = L.Harness(brain, narrative)
     assert harness.parts["dopamine"].catalogued and harness.parts["dopamine"].title == "Dopamine"
     table = {k: p.entry for k, p in harness.parts.items()}
-    assert P.homes_of(P.BY_NAME["learning"], table) == ["dopamine"]
+    assert "dopamine" in P.homes_of(P.BY_NAME["learning"], table)       # beside the brain's own VTA
     with harness.recording():
         a = brain.dopamine(torch.randn(3, 4))
     with harness.lesioned("dopamine"):
@@ -105,18 +105,22 @@ def test_probes_wait_for_the_parts_the_map_does_not_have_yet(made):
     harness = L.Harness(brain, narrative)
     table = {k: p.entry for k, p in harness.parts.items()}
     waiting = {p.name for p in P.PROBES if not P.homes_of(p, table)}
-    assert waiting == {"selfother", "selfref", "learning", "surprise", "gain"}
+    assert waiting == set()                       # the anatomy gave every probe its part
     homes = {p.name: P.homes_of(p, table) for p in P.PROBES}
     assert homes["see"] == ["visual_cortex"] and homes["read"] == ["language_cortex"]
-    assert homes["speak"] == ["language_production"] and homes["feel"] == ["self_system"]
-    assert homes["monitor"] == ["self_system"] and homes["agency"] == ["self_system"]
-    assert homes["continuity"] == ["narrative"] and homes["empathy"] == ["social"]
+    assert homes["speak"] == ["language_production"] and homes["feel"] == ["insula"]
+    assert homes["monitor"] == ["anterior_cingulate"] and homes["agency"] == ["parietal"]
+    assert set(homes["continuity"]) == {"narrative", "default_mode", "self_cortex"}
+    assert set(homes["empathy"]) == {"social", "temporoparietal"}
+    assert homes["selfother"] == ["temporoparietal"] and set(homes["selfref"]) == {"self_cortex", "default_mode"}
+    assert homes["learning"] == ["vta"] and homes["surprise"] == ["locus_coeruleus"]
+    assert homes["gain"] == ["basal_forebrain"]
 
 
 # ------------------------------------------------------------------ restored exactly
 def test_every_lesion_restores_the_brain_bit_for_bit(made):
     brain, narrative, _, bench = made
-    harness = L.Harness(brain, narrative, subparts=("self_system.metacognition",))
+    harness = L.Harness(brain, narrative, subparts=("anterior_cingulate.metacognition",))
     inputs = _moment(bench)
     before, before_narrative = _state(brain), _state(narrative)
     classes = {id(m): type(m) for m in brain.modules()}
@@ -125,7 +129,7 @@ def test_every_lesion_restores_the_brain_bit_for_bit(made):
     monitor = dict(vars(brain.self_system.monitor))
     with harness.recording():
         _think(brain, inputs)
-    for key in harness.keys() + ["self_system+thalamus"]:
+    for key in harness.keys() + ["insula+thalamus"]:
         with harness.lesioned(key):
             out = _think(brain, inputs)
             assert all(torch.isfinite(v).all() for v in out.values() if torch.is_tensor(v) and v.is_floating_point()), key
@@ -161,8 +165,13 @@ def test_preserved_undoes_what_happens_inside_it(made):
 #: through the one way into it that makes it).
 OWN_OUTPUT = {
     "visual_cortex": "slots_last", "auditory_cortex": "audio_frames", "language_cortex": "text_tokens",
-    "scene_cortex": "scene_tokens", "social": "other_valence", "prefrontal_cortex": "workspace",
-    "self_system": "self_tokens", "cerebellum": "predicted_next", "hypothalamus": "drive_delta",
+    "scene_cortex": "scene_tokens", "social": None, "prefrontal_cortex": "workspace",
+    # The self's regions (docs/brain-anatomy.md); reading how someone feels is the TPJ's.
+    "insula": "self_tokens", "amygdala": "fast_salience", "anterior_cingulate": "control_state",
+    "parietal": None, "temporoparietal": "other_valence", "self_cortex": "self_cortex",
+    "default_mode": "self_prediction", "vta": "dopamine", "locus_coeruleus": "noradrenaline",
+    "basal_forebrain": "acetylcholine",
+    "cerebellum": "predicted_next", "hypothalamus": "drive_delta",
     "association": None, "inquiry": "question_worth", "basal_ganglia": "action_logits",
     "language_production": "language_logits", "brainstem": None, "thalamus": None, "motor_cortex": None,
     "hippocampus": None, "narrative": None, "connectome": None,
@@ -221,16 +230,16 @@ def test_each_lesion_silences_its_region(made):
 
 def test_a_lesioned_sub_part_and_two_parts_together(made):
     brain, narrative, _, bench = made
-    harness = L.Harness(brain, narrative, subparts=("self_system.metacognition",))
+    harness = L.Harness(brain, narrative, subparts=("anterior_cingulate.metacognition",))
     inputs = _moment(bench, offset=2)
     inputs["interoception"] = torch.rand_like(inputs["interoception"])
     with harness.recording():
         intact = _think(brain, inputs)
-    with harness.lesioned("self_system.metacognition"):
+    with harness.lesioned("anterior_cingulate.metacognition"):
         out = _think(brain, inputs)
     assert not _rows_differ(out["confidence"]) and _rows_differ(intact["confidence"])
     assert torch.equal(out["self_tokens"], intact["self_tokens"]), "the rest of the self is intact"
-    with harness.lesioned("self_system+thalamus"):
+    with harness.lesioned("insula+thalamus"):
         both = _think(brain, inputs)
     assert not _rows_differ(both["self_tokens"])
 
@@ -358,10 +367,11 @@ def test_every_probe_runs_and_the_matrix_is_assembled(made):
         assert all(np.isfinite(score["values"])), probe.name
     harness = L.Harness(brain, narrative)
     result = L.run_matrix(harness, bench, probes=P.chosen(["see", "read", "feel", "act", "agency", "selfref"]),
-                          parts=["visual_cortex", "language_cortex", "cerebellum", "self_system+thalamus"],
+                          parts=["visual_cortex", "language_cortex", "cerebellum", "insula+thalamus"],
                           draws=50, permutations=50)
-    assert set(result["matrix"]) == {"visual_cortex", "language_cortex", "cerebellum", "self_system+thalamus"}
-    assert set(result["probes"]) == {"see", "read", "feel", "act", "agency"} and set(result["waiting"]) == {"selfref"}
+    assert set(result["matrix"]) == {"visual_cortex", "language_cortex", "cerebellum", "insula+thalamus"}
+    assert set(result["probes"]) == {"see", "read", "feel", "act", "agency", "selfref"}
+    assert not result["waiting"]                  # the self cortex and default mode are its parts
     for key, row in result["matrix"].items():
         assert set(row) == set(result["probes"]), key
         for name, cell in row.items():
@@ -397,11 +407,11 @@ def test_the_battery_runs_only_on_a_fork_and_records_the_study(made):
     with pytest.raises(RuntimeError, match="only on a fork"):
         batteries.measure("lesions", batteries.Context(mind=mind, seed=0), args)
     row = batteries.measure("lesions", batteries.Context(mind=mind, seed=0, forked=True),
-                            dict(args, parts=args["parts"] + ["amygdala"],
-                                 together=["self_system+thalamus", "visual_cortex+no_such_part"]))
+                            dict(args, parts=args["parts"] + ["no_such_region"],
+                                 together=["insula+thalamus", "visual_cortex+no_such_part"]))
     assert row["version"].startswith("1+") and set(row["result"]["matrix"]) == {
-        "language_cortex", "self_system", "self_system+thalamus"}
-    assert row["result"]["absent"] == ["amygdala", "visual_cortex+no_such_part"]
+        "language_cortex", "insula", "insula+thalamus"}
+    assert row["result"]["absent"] == ["no_such_region", "visual_cortex+no_such_part"]
     assert set(row["summary"]["parts"]) == set(row["result"]["matrix"])
     json.dumps(row)
 
@@ -449,7 +459,10 @@ def test_the_trained_tiny_brains_parts_have_jobs(tmp_path):
     for key, job in (("visual_cortex", "see"), ("auditory_cortex", "hear"), ("basal_ganglia", "choose"),
                      ("motor_cortex", "act")):
         assert parts[key]["verdict"] == "own job" and job in parts[key]["own"], (key, parts[key])
-    assert parts["cerebellum"]["elsewhere"] == ["agency"], "felt agency is the cerebellum's, not the self's"
+    # The anatomy (docs/brain-anatomy.md): the cerebellum predicts and the parietal cortex
+    # compares, so felt agency is lost with either; the felt state reaches the workspace through
+    # the insula, so losing it costs the self something.
+    assert "agency" in parts["parietal"]["own"] + parts["parietal"].get("elsewhere", [])
     assert parts["prefrontal_cortex"]["verdict"] == "global deficit"
-    assert parts["self_system"]["verdict"] == "no deficit"
+    assert parts["insula"]["verdict"] != "no deficit"
     assert {"parts": ["visual_cortex", "auditory_cortex"], "jobs": ["see", "hear"]} in findings["double_dissociations"]

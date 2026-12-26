@@ -264,7 +264,7 @@ ADDED_SINCE = ("anterior_cingulate.introspection.",
                "temporoparietal.norm.",
                "temporoparietal.attend.", "temporoparietal.other.", "vta.vigor",
                "locus_coeruleus.gain", "basal_forebrain.", "self_cortex.", "default_mode.",
-               "thalamus.gate.",
+               "thalamus.gate.", "hypothalamus.motivation.", "hypothalamus.to_motor.",
                # <<< anatomy
                # >>> body change: the body descriptor's readings (brain/embodiment/bodies.py)
                "scene_cortex.build.", "motor_cortex.build.", "cerebellum.efference.build.",
@@ -347,7 +347,7 @@ def seed_self_cortex(model: nn.Module, state_dict: Dict[str, torch.Tensor],
     wanted = [k for k in target if k.startswith(prefix)]
     if not wanted or any(k.startswith(prefix) for k in state_dict) \
             or not any(k.startswith(source) for k in state_dict):
-        return {}
+        return quiet_new_pathways(state_dict, target) if state_dict else {}
     cortex = getattr(getattr(model, "self_cortex", None), "stack", None)
     workspace = getattr(getattr(model, "prefrontal_cortex", None), "workspace", None)
     if cortex is None or workspace is None or not hasattr(cortex, "layers"):
@@ -385,7 +385,23 @@ def seed_self_cortex(model: nn.Module, state_dict: Dict[str, torch.Tensor],
     if f"{prefix}entry.weight" in target and entry is not None \
             and entry.shape == target[f"{prefix}entry.weight"].shape:
         seeded[f"{prefix}entry.weight"] = entry.clone()
+    seeded.update(quiet_new_pathways(state_dict, target))
     return seeded
+
+
+#: What a new brain starts live and a life that gains it starts at zero: the default mode's
+#: projections into the self tokens, choosing and speech, and the hypothalamus's pull on
+#: choosing and acting (docs/brain-anatomy.md).
+QUIET_FOR_A_LIFE = ("default_mode.to_workspace.", "default_mode.to_choice.", "default_mode.to_speech.",
+                    "hypothalamus.motivation.", "hypothalamus.to_motor.")
+
+
+def quiet_new_pathways(state_dict: Dict[str, torch.Tensor],
+                       target: Dict[str, torch.Tensor]) -> Dict[str, torch.Tensor]:
+    """Zeros for ``QUIET_FOR_A_LIFE`` where ``state_dict`` (a checkpoint) does not have them: a
+    life that gains these pathways computes exactly what it did until they learn."""
+    return {name: torch.zeros_like(value) for name, value in target.items()
+            if name.startswith(QUIET_FOR_A_LIFE) and name not in state_dict}
 # <<< anatomy
 
 

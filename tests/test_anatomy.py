@@ -46,7 +46,7 @@ FIXTURE = Path(__file__).with_name("old_brain_before_anatomy.pt.xz")
 #: What is new with the anatomy (``checkpoint.ADDED_SINCE``'s entries from it).
 NEW = tuple(p for p in ADDED_SINCE if p.split(".")[0] in {
     "insula", "amygdala", "anterior_cingulate", "parietal", "temporoparietal", "vta",
-    "locus_coeruleus", "basal_forebrain", "self_cortex", "default_mode", "thalamus"}
+    "locus_coeruleus", "basal_forebrain", "self_cortex", "default_mode", "thalamus", "hypothalamus"}
     and p != "anterior_cingulate.introspection.")         # introspection came before, trained by its plants
 
 
@@ -167,15 +167,28 @@ def test_the_self_cortex_is_the_donors_layers_as_the_workspace_is(tiny_map):
 
 
 def test_what_starts_new_starts_as_the_identity(tiny_map):
+    """The gains and the cingulate's control start as the identity in every brain. The default
+    mode's projections and the hypothalamus's pull start live in a new brain, so the self has
+    consequences from its first moment, and at zero in a life that gains them."""
+    from brain.checkpoint import QUIET_FOR_A_LIFE
+
     torch.manual_seed(0)
     brain = Brain(tiny_map)
-    zero = [brain.default_mode.to_workspace, brain.default_mode.to_choice, brain.default_mode.to_speech,
-            brain.anterior_cingulate.to_choice, brain.anterior_cingulate.to_workspace.project[-1],
+    zero = [brain.anterior_cingulate.to_choice, brain.anterior_cingulate.to_workspace.project[-1],
             brain.thalamus.gate]
     for layer in zero:
         assert torch.count_nonzero(layer.weight) == 0 and torch.count_nonzero(layer.bias) == 0
     for gain in (brain.vta.vigor, brain.locus_coeruleus.gain, brain.basal_forebrain.gain):
         assert torch.count_nonzero(gain) == 0
+    live = [brain.default_mode.to_workspace, brain.default_mode.to_choice, brain.default_mode.to_speech,
+            brain.hypothalamus.motivation, brain.hypothalamus.to_motor]
+    assert all(torch.count_nonzero(layer.weight) > 0 for layer in live)
+    old = {k: v for k, v in brain.state_dict().items() if not k.startswith(NEW)}
+    gained = Brain(tiny_map)
+    load_compatible(gained, old)
+    for name, value in gained.state_dict().items():
+        if name.startswith(QUIET_FOR_A_LIFE):
+            assert torch.count_nonzero(value) == 0, name
 
 
 # ------------------------------------------------------------------ no dead parameters
@@ -191,6 +204,8 @@ def _moment_losses(brain, cfg, out, inputs):
     loss = loss + out.get("dopamine_rpe", torch.zeros(1)).pow(2).mean()
     if "other_valence" in out:
         loss = loss + out["other_valence"].pow(2).mean()
+    if getattr(brain, "motor_cortex", None) is not None:              # acting, from its body
+        loss = loss + brain.motor_cortex(out)["target_logits"].float().pow(2).mean()
     value, _ = brain.self_system.losses(out["observation"])
     return loss + value
 

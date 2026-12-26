@@ -22,8 +22,12 @@ and the one place the self cortex writes out from:
 * **to speech** (``to_speech``) — added to the state speech's prefix is made from, so it
   speaks from its self.
 
-Each projection out starts at zero: a brain from before, or a new one, computes exactly what
-it did until they learn. **The default mode's gain**: what it writes is at full strength at
+**What it writes has consequences.** In a new brain the projections out start live (a
+linear layer's own initialisation, halved): what the basal ganglia choose from and what
+speech speaks from carry the self cortex's reading of the moment from the first one, so
+silencing the self cortex costs something (``tests/test_anatomy.py``, through the lesion
+harness). A life from before it gets them at zero (``checkpoint.seed_self_cortex``), so it
+computes exactly what it did until they learn. **The default mode's gain**: what it writes is at full strength at
 rest (no words and no world reaching it) and when it chose to ``think`` the moment before,
 and at half strength while it is engaged with the world — a fixed prior from the
 anticorrelation of the default and task networks, not a learned one.
@@ -40,9 +44,17 @@ import torch.nn as nn
 ENGAGED_GAIN = 0.5
 
 
-def _zero(layer: nn.Linear) -> nn.Linear:
-    nn.init.zeros_(layer.weight)
-    nn.init.zeros_(layer.bias)
+#: The projections out (``LIVE``): a linear layer's own initialisation times this in a new
+#: brain; zero in a life that gains them (``checkpoint.seed_self_cortex``).
+LIVE_SCALE = 0.5
+#: The default mode's projections that write into what already worked.
+LIVE = ("to_workspace", "to_choice", "to_speech")
+
+
+def _live(layer: nn.Linear) -> nn.Linear:
+    with torch.no_grad():
+        layer.weight.mul_(LIVE_SCALE)
+        layer.bias.zero_()
     return layer
 
 
@@ -54,9 +66,9 @@ class DefaultMode(nn.Module):
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed((torch.initial_seed() + 0xD3F) % 2**63)
             self.predict = nn.Linear(model_dim, channels)
-            self.to_workspace = _zero(nn.Linear(model_dim, model_dim))
-            self.to_choice = _zero(nn.Linear(model_dim, memory_dim))
-            self.to_speech = _zero(nn.Linear(model_dim, model_dim))
+            self.to_workspace = _live(nn.Linear(model_dim, model_dim))
+            self.to_choice = _live(nn.Linear(model_dim, memory_dim))
+            self.to_speech = _live(nn.Linear(model_dim, model_dim))
 
     @staticmethod
     def gain(engaged: torch.Tensor, thinking: Optional[torch.Tensor]) -> torch.Tensor:

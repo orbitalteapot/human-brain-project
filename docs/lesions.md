@@ -36,7 +36,7 @@ encoders in `NODES`) and from nowhere else. A region added to the table is lesio
 change to the lesion code, and so is a region the brain has that the table does not list
 (under its attribute name). Two finer kinds of lesion are also available:
 
-- `"region.child"` silences one sub-part, such as `self_system.metacognition`;
+- `"region.child"` silences one sub-part, such as `anterior_cingulate.metacognition`;
 - `"a+b"` silences two parts together, for a job that two routes carry.
 
 Which modules belong to which region follows the map's own rule (`brain_map.owner_map`). The
@@ -355,8 +355,8 @@ its findings into the record as a `measure` row, like the other batteries. It ta
 arguments:
 
 - `parts`: which parts (all by default);
-- `together`: pairs lesioned together, such as `"self_system+thalamus"`;
-- `subparts`: finer lesions, such as `"self_system.metacognition"`;
+- `together`: pairs lesioned together, such as `"insula+thalamus"`;
+- `subparts`: finer lesions, such as `"anterior_cingulate.metacognition"`;
 - `probes`: which probes;
 - `beings` and `ticks`: the size of the lived day;
 - `draws` and `permutations`.
