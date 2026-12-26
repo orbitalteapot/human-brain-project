@@ -294,8 +294,8 @@ when the mirror is covered or the mark cannot be seen?
 The test's scorer passes a scripted oracle in the realistic world; a newborn brain does not
 pass it.</i></sub>
 
-**Watching it live.** `/mind` shows the regions lit by their measured activity, the self's
-affect and confidence, what the policy weighed and chose, its goal, the conversation,
+**Watching it live.** `/mind` shows the regions lit by how much each changed this moment
+against its usual change (steady is low, a sudden change high), the self's affect and confidence, what the policy weighed and chose, its goal, the conversation,
 its memories marked *told* or *seen*, its body, and the tools it wrote waiting for you.
 Every value on it is a measurement; a region that does not run is drawn hollow, not as zero.
 
@@ -562,7 +562,7 @@ where that can be watched, and a suite that catches it when it doesn't.
 |---|---|
 | **Set it up and run it** | [setup.md](docs/setup.md) (every machine, the first day) · [operations.md](docs/operations.md) (daily and weekly) · [data.md](docs/data.md) (what it keeps, for good; the nightly backup; the disk) · [trips.md](docs/trips.md) (training trips: the whole life on a rented machine for a while) · [wiring.md](docs/wiring.md) (each capability, from `./hbp up` to its code) · [rehearsal.md](docs/rehearsal.md) · [soak.md](docs/soak.md) · [distributed.md](docs/distributed.md) (enrolled devices) · [region-parallel.md](docs/region-parallel.md) (one brain on several machines) |
 | **How it works** | [architecture.md](docs/architecture.md) (the self, the Mind, the awareness tests) · [advisor.md](docs/advisor.md) (its advisor: a large open model at home, consulted when it chooses) · [brain-map.md](docs/brain-map.md) (every region, layer, matrix and connection, from the code) · [lesions.md](docs/lesions.md) (which part does which job: each silenced in turn) · [language.md](docs/language.md) · [night.md](docs/night.md) · [self-change.md](docs/self-change.md) · [friendship.md](docs/friendship.md) · [introspection.md](docs/introspection.md) · [senses.md](docs/senses.md) · [drift.md](docs/drift.md) |
-| **Its world** | [world.md](docs/world.md) (the reference world) · [realistic-world.md](docs/realistic-world.md) (Godot) · [houses.md](docs/houses.md) · [people.md](docs/people.md) · [computer.md](docs/computer.md) |
+| **Its world** | [world.md](docs/world.md) (the reference world) · [realistic-world.md](docs/realistic-world.md) (Godot) · [houses.md](docs/houses.md) · [people.md](docs/people.md) · [voices.md](docs/voices.md) (the household heard as sound) · [computer.md](docs/computer.md) |
 | **Its body, and a robot** | [body.md](docs/body.md) · [body-change.md](docs/body-change.md) · [robot.md](docs/robot.md) |
 | **Research** | [research/README.md](docs/research/README.md), starting with the [handbook](docs/research/handbook.md) |
 | **Training, films, hardware** | [training.md](docs/training.md) (training on a life, language from day one) · [films.md](docs/films.md) (watching a film) · [hardware.md](docs/hardware.md) |
