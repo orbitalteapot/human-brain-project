@@ -715,6 +715,27 @@ def test_every_store_is_saved_when_one_fails_and_the_failure_is_raised(tmp_path,
     assert saved == ["tools", "policy", "logs"]
 
 
+def test_live_py_saves_the_mind_when_the_sessions_save_fails(tmp_path, monkeypatch):
+    """live.py saved the session and then the Mind, one after the other: a session that could
+    not be saved (a full disk at its episodes) cost the Mind's policy, autobiography, tools
+    and logs too. (Its save was a closure inside main; it is ``save_all`` now.)"""
+    from types import SimpleNamespace
+
+    import live
+
+    saved = []
+    monkeypatch.setattr(live, "save_mind", lambda mind, checkpoint: saved.append("mind"))
+
+    def fails():
+        raise OSError(28, "No space left on device")
+
+    session = SimpleNamespace(autonomy=SimpleNamespace(checkpoint_state=lambda path: saved.append("autonomy")),
+                              save=fails)
+    with pytest.raises(Exception, match="its session"):
+        live.save_all(session, object(), SimpleNamespace(state=tmp_path / "s", checkpoint=tmp_path / "c.pt"))
+    assert saved == ["autonomy", "mind"]
+
+
 # ------------------------------------------------------------------ stopping
 def test_a_life_whose_save_fails_as_it_stops_still_closes(monkeypatch):
     """A stop runs ``save`` and then ``close``; when ``save`` raised (a full disk, at its
