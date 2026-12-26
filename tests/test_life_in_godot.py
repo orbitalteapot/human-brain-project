@@ -65,7 +65,10 @@ def test_a_life_in_the_godot_world(tmp_path):
     from world.api import Action
     from world.visitor import Visitor
 
-    server = GodotWorld(render=True, extra=["--quit-after", "1200", "--admin-token", TOKEN])
+    # --rest-render as the owner's one-machine deployment runs it (docs/first-deployment.md): the
+    # world stops drawing while the being sleeps, so the night can have its card, and draws again
+    # before it wakes; the night below must still pass through, view by view.
+    server = GodotWorld(render=True, extra=["--quit-after", "1200", "--admin-token", TOKEN, "--rest-render"])
     try:
         torch.manual_seed(0)
         cfg = tiny("text,hearing,vision,scene")
@@ -188,3 +191,5 @@ def test_a_life_in_the_godot_world(tmp_path):
         out = server.output()
         server.close()
     assert "SCRIPT ERROR" not in out, out[-4000:]
+    assert "rest-render: every being asleep: no frames drawn" in out, out[-4000:]
+    assert out.index("rest-render: drawing again") > out.index("rest-render: every being asleep"), out[-4000:]
