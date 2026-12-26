@@ -11,6 +11,7 @@ held-out structures, labels what it practised as practised, and leaves it as it 
 
 from __future__ import annotations
 
+import json
 import math
 import random
 import sys
@@ -222,3 +223,39 @@ def test_any_family_answered_by_position_is_not_above_chance():
     entry = battery(items, lambda item: 0, draws=20)["families"]["told"]
     assert entry["accuracy"] == 1.0 and entry["permuted"]["accuracy"] == 0.0
     assert entry["verdict"] != ABOVE
+
+
+def _with_nan():
+    """A held-out battery whose confidence could not be scored (NaN), as a NaN from the
+    model's confidence leaves it."""
+    nan = float("nan")
+    return {"time": 0.0, "held_out": {
+        "families": {"who_said": {"n": 10, "accuracy": 0.6, "chance": 0.5, "p": nan, "verdict": "at chance"}},
+        "confidence": {"n": 10, "auroc": nan, "shuffled": 0.5, "brier": float("inf"), "p": 1.0,
+                       "controls": {"observer": {"auroc": nan, "brier": 0.25}}, "verdict": "at chance"}}}
+
+
+def test_the_battery_log_is_json_with_null_where_a_number_is_not_finite(tmp_path):
+    from brain.eval.selfother import write_result
+
+    def refuse(name):
+        raise ValueError(f"{name} is not JSON")
+
+    path = write_result(tmp_path / "brain.pt.selfother.jsonl", _with_nan())
+    row = json.loads(path.read_text(encoding="utf-8"), parse_constant=refuse)
+    confidence = row["held_out"]["confidence"]
+    assert confidence["auroc"] is None and confidence["brier"] is None
+    assert confidence["controls"]["observer"] == {"auroc": None, "brier": 0.25}
+    assert row["held_out"]["families"]["who_said"]["p"] is None
+
+
+def test_selfcheck_reads_the_battery_log_old_and_new(tmp_path):
+    from brain.eval.selfother import write_result
+
+    old = tmp_path / "old.selfother.jsonl"               # as the log was written before: bare NaN
+    old.write_text(json.dumps(_with_nan()) + "\n", encoding="utf-8")
+    new = write_result(tmp_path / "new.selfother.jsonl", _with_nan())
+    for log in (old, new):
+        shown = "\n".join(P.practice_lines(tmp_path / "none.practice.jsonl", log))
+        assert "who_said" in shown and "60.0%" in shown and "p=–" in shown
+        assert "AUROC – (shuffled 0.500; observer –) · Brier –" in shown

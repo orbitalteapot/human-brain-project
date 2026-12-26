@@ -566,6 +566,38 @@ def _render(html_path: Path, shot: Path, scheme: str) -> dict:
     return json.loads(out.stdout.strip().splitlines()[-1])
 
 
+def _participant_rows(html: str):
+    card = html[html.index("<h2>Participants</h2>"):html.index("<h2>Timeline</h2>")]
+    return {cells[0]: cells for cells in (re.findall(r"<td[^>]*>(.*?)</td>", row)
+                                          for row in re.findall(r"<tr>(.*?)</tr>", card)) if cells}
+
+
+def test_the_participants_consent_column_says_their_consent(life, tmp_path):
+    root, info = life
+    sid = info["sessions"][1]
+    shown = {}
+    for identified in (False, True):
+        path = tmp_path / f"session-{identified}.html"
+        rp.main([sid, "--root", str(root), "--out", str(path)] + (["--identified"] if identified else []))
+        shown[identified] = _participant_rows(path.read_text())
+    header = ["person", "in session as", "registry role", "consent"]
+    assert all(f'scope="col">{name}</th>' in path.read_text() for name in header)
+    from brain.research.participants import CONSENT_VERSION
+
+    agreed = rp._consent({"role": "researcher", "consent": {"text_version": "2"}})   # Anna's, in the registry
+    assert agreed.startswith("version 2")
+    assert shown[True]["Anna"][2:4] == ["researcher", agreed]
+    assert shown[True]["Marit"][2:4] == ["household", "not needed"]
+    assert shown[False]["R01"][3] == agreed and shown[False]["H01"][3] == "not needed"
+    assert rp._consent({"role": "guest", "consent": None, "withdrawn": None}) == "none recorded"
+    assert rp._consent({"role": "guest", "consent": {"text_version": CONSENT_VERSION}}) == f"version {CONSENT_VERSION}"
+    assert rp._consent({"role": "guest", "consent": {"text_version": "0"}, "withdrawn": None}) \
+        == f"version 0 (out of date: version {CONSENT_VERSION} now)"
+    assert rp._consent({"role": "guest", "consent": {"text_version": "2"}, "withdrawn": "2027-02-01"}) \
+        == "withdrawn 2027-02-01"
+    assert rp._consent({}) == ""
+
+
 def test_the_session_report_is_self_contained_and_renders(life, tmp_path):
     root, info = life
     sid = info["sessions"][0]

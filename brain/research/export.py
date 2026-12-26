@@ -127,8 +127,13 @@ def pseudonymise(data: ResearchData) -> ResearchData:
         return data
     names = Pseudonymiser(data.registry, people_seen(data))
     tables = {name: names.frame(getattr(data, name)) for name in TABLES}
+    # What a pseudonymised report says of each person (report._consent): their role, whether
+    # they withdrew, and which version of the consent text they agreed to; not when they
+    # agreed, nor what they agreed may be recorded.
     registry = {names.text(name): {"pseudonym": entry.get("pseudonym"), "role": entry.get("role"),
-                                   "withdrawn": entry.get("withdrawn")}
+                                   "withdrawn": entry.get("withdrawn"),
+                                   "consent": ({"text_version": (entry.get("consent") or {}).get("text_version")}
+                                               if entry.get("consent") else None)}
                 for name, entry in data.registry.items()}
     return replace(data, registry=registry, pseudonymised=True, unregistered=len(names.unregistered), **tables)
 

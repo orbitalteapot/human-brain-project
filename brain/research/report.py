@@ -198,8 +198,7 @@ def _participants(data: ResearchData, info: pd.Series, talk: pd.DataFrame) -> st
     for name in people:
         entry = registry.get(name, {})
         row = stats.get(name)
-        rows.append([name, listed.get(name, "") or "(not listed)", entry.get("role") or "",
-                     "withdrawn " + str(entry["withdrawn"]) if entry.get("withdrawn") else "",  # forgotten since
+        rows.append([name, listed.get(name, "") or "(not listed)", entry.get("role") or "", _consent(entry),
                      row.heard if row else 0, row.said_to if row else 0, row.exchanges if row else 0,
                      f"{row.answered}/{row.prompts}" if row else "–",
                      row.median_latency_s if row else None])
@@ -212,6 +211,26 @@ def _participants(data: ResearchData, info: pd.Series, talk: pd.DataFrame) -> st
             + c.table(["person", "in session as", "registry role", "consent", "lines heard", "lines to them", "exchanges",
                        "prompts answered", "median latency (s)"], rows, numeric=[4, 5, 6, 8])
             + "</section>")
+
+
+def _consent(entry: Dict[str, Any]) -> str:
+    """What the participants registry says of someone's consent (``docs/research/consent.md``):
+    withdrawn, and when (forgotten since); else the version of the consent text they agreed
+    to, said to be out of date when it is not the current one (they agree again before they
+    take part again); else "not needed" for a role that takes part without consent (the
+    owner, the household), or "none recorded" for one that needs it. "" for someone the
+    registry does not have."""
+    from .participants import CONSENT_VERSION, NEEDS_CONSENT
+
+    if not entry:
+        return ""
+    if entry.get("withdrawn"):
+        return f"withdrawn {entry['withdrawn']}"
+    version = str((entry.get("consent") or {}).get("text_version") or "")
+    if version:
+        return f"version {version}" + ("" if version == CONSENT_VERSION else
+                                       f" (out of date: version {CONSENT_VERSION} now)")
+    return "none recorded" if entry.get("role") in NEEDS_CONSENT else "not needed"
 
 
 def _speaker_colors(data: ResearchData) -> Dict[str, str]:
