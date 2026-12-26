@@ -34,7 +34,7 @@ import os
 import sys
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 ROOT = Path(__file__).resolve().parents[1]
 for extra in (ROOT, ROOT / "scripts", ROOT / "tests"):
@@ -45,7 +45,7 @@ import torch  # noqa: E402
 
 #: The tiny brain: the test suite's sizes (``tests/test_embodiment.py``'s ``tiny``), every
 #: sense the life has and a body, grown senses, a learning rate a few hundred CPU steps move.
-TINY = dict(modalities="text,hearing,vision,scene", model_dim=64, transformer_heads=4, memory_dim=96,
+TINY = dict(modalities="text,hearing,vision,scene", rooms="4 social + 2 feeding", model_dim=64, transformer_heads=4, memory_dim=96,
             transformer_layers=1, frame_encoder_layers=1, temporal_encoder_layers=1, auditory_layers=1,
             text_encoder_layers=1, language_production_layers=1, narrative_layers=1, video_frames=2,
             num_object_slots=3, image_size=32, patch_size=8, workspace_audio_tokens=4,
@@ -73,7 +73,8 @@ def tiny_config(**changes):
     """The tiny brain's configuration."""
     from brain.config import Config
 
-    return dataclasses.replace(Config(), **{**TINY, **changes})
+    settings = {k: v for k, v in {**TINY, **changes}.items() if k != "rooms"}
+    return dataclasses.replace(Config(), **settings)
 
 
 def corpora(folder: Path) -> Dict[str, Path]:
@@ -139,8 +140,12 @@ def train(cache: Path, rounds: int = ROUNDS, seed: int = 0, log: Callable[[str],
     trainer = LifespanTrainer(Brain(cfg), cfg, torch.device("cpu"), total_steps=4 * rounds,
                               curriculum=Curriculum(cfg))
     trainer.curriculum.experience_seconds = cfg.target_experience_seconds * 0.9   # every gate open
+    # Four rooms with the person (talk, her moods, things moved) and two kitchens where it gets
+    # hungry fast and the caregiver feeds it (``FakeWorld.feeding``, as the feeding tests live):
+    # without them hunger was rare, and nothing taught its aim to follow it.
     worlds = [FakeWorld(seed=i, render=True, chatter=0.3, person_moves=0.2, social=True,
                         hunger_rate=0.004) for i in range(4)]
+    worlds += [FakeWorld.feeding(seed=10 + i, render=True) for i in range(2)]
     life = Life(trainer, worlds, guidance=0.5)
     loaders = {
         "media": DataLoader(MediaWindowDataset(data["film"], cfg, sequence_length=3), batch_size=2),
@@ -212,6 +217,18 @@ def trained_brain(cache: Path, rounds: int = ROUNDS, log: Callable[[str], None] 
     return load(cache)
 
 
+def bench_for(brain, narrative, cfg, payload):
+    """The probes' bench for the trained brain, as it lives: its world model's EMA copy to grade
+    predictions against, and the telemetry, drives and age a conversation carries for it."""
+    from brain.eval.lesion_probes import Bench
+    from brain.interface.continuity import Continuity, Life
+    from brain.memory import MindState
+
+    life = Life.from_checkpoint(payload, cfg, torch.device("cpu"), model=brain, target=True)
+    context = Continuity(cfg, life).inputs(MindState(), 1, torch.device("cpu"), cfg.torch_dtype)
+    return Bench(brain, cfg, narrative, seed=0, target=life.target, context=context)
+
+
 # ------------------------------------------------------------------ the experiment's measures
 def session_for(brain, cfg, payload):
     """A conversation with the trained brain (the life it was trained in carried)."""
@@ -248,10 +265,10 @@ def experiment_measures(brain, narrative, cfg, payload, lesions: Sequence[str] =
     number and verdict, with whether it moved as it should (``EXPECT``). The means each lesion
     gives are recorded over the probes' moments and the measures' own, intact."""
     from brain.eval import lesions as L
-    from brain.eval.lesion_probes import PROBES, Bench
+    from brain.eval.lesion_probes import PROBES
 
     harness = L.Harness(brain, narrative)
-    bench = Bench(brain, cfg, narrative, seed=0)
+    bench = bench_for(brain, narrative, cfg, payload)
     with harness.recording():
         for probe in PROBES:
             if not probe.costly:
@@ -328,8 +345,14 @@ def headline(name: str, result: Dict[str, Any]) -> Dict[str, Any]:
     if name == "memory":
         curve = (result.get("forgetting") or {}).get("curve") or {}
         values = [row.get("hybrid") for row in curve.values() if row.get("hybrid") is not None]
-        return {"value": sum(values) / len(values) if values else None,
-                "what": "exact recall over the forgetting curve (the life-memory system)"}
+        hippocampus = result.get("hippocampus") or {}
+        return {"value": hippocampus.get("recall"),
+                "verdict": None if "recall" not in hippocampus else
+                ("above chance" if hippocampus.get("above_chance") else "at chance"),
+                "chance": hippocampus.get("chance"),
+                "life_memory": sum(values) / len(values) if values else None,
+                "what": "its hippocampus recalling the episode a cue came from (the brain's own memory); "
+                        "beside it, exact recall over the life-memory system's forgetting curve"}
     return {}
 
 
@@ -385,9 +408,10 @@ def _changed(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
 
 class ReadsItself(torch.nn.Module):
     """The positive control for the self-state measure (as ``tests/test_selfstate.py`` builds it,
-    but choosing by the reading alone: the trained tiny brain's own policy puts all its weight on
-    one action, which no reading added to it moves): a linear reading of the mean self token the
-    workspace was given this moment, so its self-state drives its choices by construction."""
+    but reading how the self tokens differ from a default self-state's, scaled to unit length:
+    the trained tiny brain's self tokens differ so little from state to state that a reading of
+    their raw mean chooses the same for every state): a linear reading of the mean self token
+    the workspace was given this moment, so its self-state drives its choices by construction."""
 
     def __init__(self, model, gain: float = 3.0, seed: int = 1):
         super().__init__()
@@ -467,13 +491,12 @@ def study(cache: Path, rounds: int = ROUNDS, quick: bool = False, measures: bool
     """Train (or reuse) the tiny brain, run the matrix (and the self-system's parts, and the
     experiment's measures under lesions); the whole result."""
     from brain.eval import lesions as L
-    from brain.eval.lesion_probes import Bench
 
     began = time.time()
     brain, narrative, cfg, payload, trained = trained_brain(cache, rounds, log=log)
     subparts = [f"self_system.{name}" for name, _ in brain.self_system.named_children()]
     harness = L.Harness(brain, narrative, subparts=subparts)
-    bench = Bench(brain, cfg, narrative, seed=0)
+    bench = bench_for(brain, narrative, cfg, payload)
     keys = harness.keys() + [k for k in TOGETHER if all(p in harness.parts for p in k.split("+"))]
     matrix = L.run_matrix(harness, bench, parts=keys, draws=500 if quick else L.DRAWS,
                           permutations=500 if quick else L.PERMUTATIONS, log=log)
@@ -523,7 +546,24 @@ def draw(data: Dict[str, Any], theme: str) -> str:
     findings = data["findings"]["parts"]
     left, top, cell_w, cell_h, verdict_w = 230, 150, 62, 26, 300
     width = int(left + cell_w * len(probes) + verdict_w + 30)
-    height = int(top + cell_h * len(parts) + 150)
+    # Below the matrix: the probes still waiting for their part, those not measured, and the
+    # double dissociations, each wrapped to the picture's width.
+    footer: List[Tuple[str, bool]] = []
+    waiting = data.get("waiting") or {}
+    if waiting:
+        footer += [(line, False) for line in bd.wrap(
+            "Waiting for their part: " + "; ".join(f"{n} ({' / '.join(w['waits_for'][:2])})"
+                                                   for n, w in waiting.items()), width - 48, 11.5)]
+    for name, p in data["probes"].items():
+        if p.get("missing"):
+            footer += [(line, False) for line in bd.wrap(f"{name}: not measured, {p['missing']}", width - 48, 11.5)]
+    dds = data["findings"].get("double_dissociations") or []
+    if dds:
+        footer += [(line, True) for line in bd.wrap(
+            f"Double dissociations ({len(dds)}): " + "; ".join(
+                f"{d['parts'][0]} / {d['parts'][1]} on {d['jobs'][0]} / {d['jobs'][1]}" for d in dds),
+            width - 48, 11.5)]
+    height = int(top + cell_h * len(parts) + 40 + 18 * len(footer) + 20)
     svg = bd.Svg(width, height, theme, "Lesions: which part does which job",
                  "A row per part of the brain's map, a column per probe; each cell the share of the intact "
                  "brain's above-chance score its lesion costs.")
@@ -556,8 +596,10 @@ def draw(data: Dict[str, Any], theme: str) -> str:
             cell = row.get(name) or {}
             deficit = cell.get("deficit")
             home = key in data["probes"][name]["homes"]
+            ink = t["ink"]
             if deficit is None:
-                svg.rect(x + 1, y + 1, cell_w - 2, cell_h - 2, r=3, fill=t["band"], layer="back")
+                svg.rect(x + 1, y + 1, cell_w - 2, cell_h - 2, r=3, fill=t["band"], stroke=t["stroke"],
+                         sw=0.8, layer="back")
                 svg.text(x + cell_w / 2, y + cell_h * 0.66, "—", 10, fill=t["ink2"], anchor="middle")
             else:
                 share = max(0.0, min(1.0, float(deficit)))
@@ -570,7 +612,8 @@ def draw(data: Dict[str, Any], theme: str) -> str:
                 ink = "#ffffff" if share > 0.55 else t["ink"]
                 svg.text(x + cell_w / 2, y + cell_h * 0.66, f"{deficit:.2f}", 10.5, fill=ink, anchor="middle")
             if home:
-                svg.text(x + 6, y + 10, "▲", 7, fill=t["ink"], anchor="middle")
+                svg.text(x + 9, y + cell_h * 0.66, "▲", 8, fill=ink if deficit is not None else t["ink"],
+                         anchor="middle")
         verdict = findings.get(key, {})
         words = verdict.get("verdict", "")
         detail = verdict.get("own") or verdict.get("elsewhere") or verdict.get("hits") or []
@@ -578,20 +621,9 @@ def draw(data: Dict[str, Any], theme: str) -> str:
         svg.text(left + cell_w * len(probes) + 12, y + cell_h * 0.66, bd.fit(text, verdict_w - 10, 11), 11,
                  fill=t["ink2"] if words in ("no deficit",) else t["ink"])
     y = top + cell_h * len(parts) + 30
-    waiting = data.get("waiting") or {}
-    if waiting:
-        svg.text(24, y, "Waiting for their part: " + ", ".join(f"{n} ({' / '.join(w['waits_for'][:2])})"
-                                                              for n, w in waiting.items()), 11.5, fill=t["ink2"])
-        y += 20
-    missing = {n: p["missing"] for n, p in data["probes"].items() if p.get("missing")}
-    for name, why in missing.items():
-        svg.text(24, y, f"{name}: not measured — {why}", 11.5, fill=t["ink2"])
+    for line, ink in footer:
+        svg.text(24, y, line, 11.5, fill=t["ink"] if ink else t["ink2"])
         y += 18
-    dds = data["findings"].get("double_dissociations") or []
-    if dds:
-        svg.text(24, y, "Double dissociations: " + "; ".join(f"{d['parts'][0]}/{d['parts'][1]} on "
-                                                             f"{d['jobs'][0]}/{d['jobs'][1]}" for d in dds[:6]),
-                 11.5)
     return svg.render()
 
 

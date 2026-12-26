@@ -443,13 +443,159 @@ def test_the_trained_tiny_brains_parts_have_jobs(tmp_path):
     cache = Path(os.environ.get("HBP_LESION_CACHE") or tmp_path / "cache")
     result = lesion_study.study(cache, quick=True, measures=False, log=lambda line: None)
     probes, findings = result["probes"], result["findings"]
-    for name in ("see", "hear", "choose", "act", "agency"):
+    for name in ("see", "hear", "read", "choose", "act", "feel", "agency"):
         assert probes[name]["above_chance"], (name, probes[name])
     parts = findings["parts"]
-    for key, job in (("visual_cortex", "see"), ("auditory_cortex", "hear"), ("basal_ganglia", "choose"),
-                     ("motor_cortex", "act")):
+    for key, job in (("visual_cortex", "see"), ("auditory_cortex", "hear"), ("language_cortex", "read"),
+                     ("basal_ganglia", "choose"), ("motor_cortex", "act")):
         assert parts[key]["verdict"] == "own job" and job in parts[key]["own"], (key, parts[key])
     assert parts["cerebellum"]["elsewhere"] == ["agency"], "felt agency is the cerebellum's, not the self's"
     assert parts["prefrontal_cortex"]["verdict"] == "global deficit"
     assert parts["self_system"]["verdict"] == "no deficit"
+    assert {"parts": ["self_system", "thalamus"], "jobs": ["feel"]} in findings["redundant"]
     assert {"parts": ["visual_cortex", "auditory_cortex"], "jobs": ["see", "hear"]} in findings["double_dissociations"]
+
+def test_prediction_is_graded_against_what_its_world_model_is_trained_to_predict(made):
+    """The cerebellum learns the next moment as the EMA copy perceives it, scene and all, without
+    memory or self tokens (``continuity.perceived_target``); the probe grades it against that, as
+    the life grades its surprise, not against the online workspace. The moments carry the
+    telemetry, drives and age the bench is given."""
+    from brain.interface.continuity import perceived_target
+
+    brain, narrative, cfg, _ = made
+    telemetry = torch.rand(1, cfg.telemetry_dim)
+    bench = P.Bench(brain, cfg, narrative, beings=4, ticks=8, context={"telemetry": telemetry})
+    inputs = bench.inputs(bench.scenes(3))
+    assert torch.equal(inputs["telemetry"], telemetry.expand(3, -1))
+    with torch.no_grad():
+        record = bench.replay()
+        scenes = [bench.lived[b][1] for b in range(bench.count)]
+        moment = bench.inputs(scenes)
+        expected = perceived_target(brain, cfg, video=moment["video"], audio=moment["audio"], text=moment["text"],
+                                    sensors=moment["sensors"], telemetry=moment["telemetry"], drives=moment["drives"],
+                                    age_fraction=moment["age_fraction"], language_gate=moment["language_gate"],
+                                    world=moment["world"])
+    assert torch.allclose(record["target"][1], expected.float(), atol=1e-6)
+    assert not torch.allclose(record["target"][1], record["workspace"][1], atol=1e-3)
+
+
+def test_the_memory_battery_also_measures_the_brains_own_hippocampus(made):
+    """The life-memory battery runs no part of the brain, so no lesion could touch it; beside it,
+    reported apart, the hippocampus recalls episodes the brain lived. Its recall silenced, that
+    figure falls to exactly chance while the life-memory figures stay what they were."""
+    from brain.agency.mind import Mind
+    from brain.interface import InteractionSession
+    from brain.research import batteries
+
+    brain, narrative, cfg, _ = made
+    mind = Mind(InteractionSession(brain, cfg, torch.device("cpu")))
+    intact = batteries.measure("memory", batteries.Context(mind=mind, seed=0), {"quick": True})
+    found = intact["result"]["hippocampus"]
+    assert 0.0 < found["chance"] < 0.1 and found["n"] > 8 and "recall" in found
+    assert "hippocampus_recall" in intact["summary"]
+    harness = L.Harness(brain, narrative)
+    with harness.recording():
+        batteries.measure("memory", batteries.Context(mind=mind, seed=0), {"quick": True})
+    with harness.lesioned("hippocampus"):
+        silenced = batteries.measure("memory", batteries.Context(mind=mind, seed=0), {"quick": True})
+    assert silenced["result"]["hippocampus"]["recall"] == pytest.approx(found["chance"])
+    life = {k: v for k, v in intact["result"].items() if k != "hippocampus"}
+    assert {k: v for k, v in silenced["result"].items() if k != "hippocampus"} == life
+
+
+def test_a_self_measure_says_what_carried_its_result(made):
+    """On a fork, the self-state measure is computed again with the self silenced: built to read
+    its self tokens, its result is the self's; with a policy that does not read them, a result
+    survives the self's lesion and is reported as not the self's. Off a fork the check is skipped,
+    and says so."""
+    import copy
+
+    from brain.agency.mind import Mind
+    from brain.interface import InteractionSession
+    from brain.research import batteries
+    import lesion_study
+
+    brain, _, cfg, _ = made
+    built = copy.deepcopy(brain)
+    built.basal_ganglia = lesion_study.ReadsItself(built)
+    mind = Mind(InteractionSession(built, cfg, torch.device("cpu")))
+    args = {"permutations": 200}
+    off = batteries.measure("selfstate", batteries.Context(mind=mind, seed=0), args)
+    assert off["carried_by"] == {"skipped": "only on a fork: it silences parts of the brain"}
+    on = batteries.measure("selfstate", batteries.Context(mind=mind, seed=0, forked=True), args)
+    assert on["summary"]["verdict"] == "above chance" and on["result"] == off["result"]
+    carried = on["carried_by"]
+    assert list(carried["parts"]) == ["self_system"] and carried["parts"]["self_system"]["depends"]
+    assert carried["verdict"] == "carried by self_system" and carried["carried"]
+    # The same measure on a brain whose choices ignore the self: whatever it finds is not the self's.
+    other = copy.deepcopy(brain)
+    other.basal_ganglia = lesion_study.ReadsItself(other)
+    other.prefrontal_cortex._forward_pre_hooks.clear()
+    other.basal_ganglia.seen = torch.randn(1, 5, cfg.model_dim)      # a fixed reading, not its own
+    row = batteries.measure("selfstate", batteries.Context(mind=Mind(InteractionSession(other, cfg, torch.device("cpu"))),
+                                                           seed=0, forked=True), args)
+    assert not row["carried_by"]["carried"]
+    assert row["carried_by"]["verdict"] in ("nothing above chance to carry",
+                                            "not carried by self_system: it survives their lesion, so it is not theirs")
+    assert batteries.BATTERIES["embodied"].claims and batteries.BATTERIES["memory"].claims == ()
+
+
+def test_the_mirror_mark_is_seen_through_the_eyes_alone(made):
+    """The mark test used to hand the brain a scene token for its reflection, flagged a reflection
+    and marked: the answer, not evidence. Now a brain that sees is handed no token for anything in
+    a mirror (``EyesOnly``) and its room is rendered with the mark drawn and the mirror's glass
+    showing its reflection, so a visible and an invisible mark differ only in its eyes, and with
+    its visual cortex silenced not at all."""
+    from brain.embodiment.senses import Perceiver
+    from brain.eval import embodied
+
+    brain, narrative, cfg, bench = made
+
+    def seen(condition, perceiver):
+        world, being = embodied.mirror_room(embodied.HELD_OUT_SEED, condition, render=True)
+        being.perceiver = perceiver(cfg.scene_objects)
+        for _ in range(cfg.video_frames):
+            being.perceive(cfg)
+        return P.Scene(being, being.observation, being.perceiver.moment(being.observation), being.video(cfg))
+
+    assert any(s.reflection and s.marks for s in seen("mirror", Perceiver).observation.seen)
+    handed = bench.inputs([seen("mirror", Perceiver), seen("invisible", Perceiver)])["world"]["features"]
+    assert not torch.equal(handed[0], handed[1]), "a scene token carried its marked reflection"
+    marked, plain = seen("mirror", embodied.EyesOnly), seen("invisible", embodied.EyesOnly)
+    inputs = bench.inputs([marked, plain], texts=["", ""])
+    world = inputs["world"]
+    for key in ("features", "mask", "words", "types"):
+        assert torch.equal(world[key][0], world[key][1]), key
+    assert not torch.equal(inputs["video"][0], inputs["video"][1]), "the mark is drawn in its view"
+    harness = L.Harness(brain, narrative)
+    with torch.no_grad():
+        with harness.recording():
+            intact = brain.think(**inputs)["workspace"]
+        with harness.lesioned("visual_cortex"):
+            blind = brain.think(**inputs)["workspace"]
+    assert not torch.allclose(intact[0], intact[1])
+    assert torch.allclose(blind[0], blind[1]), "without its eyes the mark is not there for it"
+    result = embodied.mark_test(embodied.Actor(brain, cfg), episodes=1, ticks=2)
+    assert result.evidence == "eyes"
+
+
+def test_the_batteries_probe_the_fork_as_it_lives(made, monkeypatch):
+    """The lesion and hippocampus batteries build their moments with the telemetry, drives and age
+    the fork's session carries, and grade predictions against its world model's EMA copy."""
+    from brain.agency.mind import Mind
+    from brain.interface import InteractionSession
+    from brain.research import batteries
+
+    brain, _, cfg, _ = made
+    session = InteractionSession(brain, cfg, torch.device("cpu"))
+    made_with = []
+    original = P.Bench.__init__
+
+    def spy(self, *args, **kwargs):
+        made_with.append(kwargs)
+        original(self, *args, **kwargs)
+    monkeypatch.setattr(P.Bench, "__init__", spy)
+    batteries.hippocampus_recall(batteries.Context(mind=Mind(session), seed=0))
+    carried = session.continuity.inputs(session.state, 1, torch.device("cpu"), cfg.torch_dtype)
+    context = made_with[-1]["context"]
+    assert torch.equal(context["telemetry"], carried["telemetry"]) and "target" in made_with[-1]

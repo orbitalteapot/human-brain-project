@@ -1046,3 +1046,24 @@ def test_godot_renders_the_lit_screen():
         out = server.output()
         server.close()
     assert "SCRIPT ERROR" not in out, out[-4000:]
+
+
+def test_a_dns_server_that_never_answers_does_not_take_the_next_ones_turn():
+    """A server that is up but silent (no answer, no refusal) must not use the whole look-up's
+    time: each server gets its share, so the next is asked in time. Before, the first silent
+    server waited out the deadline and the working one was never asked."""
+    from world.web_gateway import DnsResolver
+
+    dns = FakeDns()
+    silent = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    silent.bind(("127.0.0.1", 0))                       # open, and never answers
+    try:
+        resolver = DnsResolver([f"127.0.0.1:{silent.getsockname()[1]}", f"127.0.0.1:{dns.port}"],
+                               timeout=3.0)
+        started = time.monotonic()
+        found = resolver("web.test", 80)
+        assert (socket.AF_INET, ("127.0.0.1", 80)) in found
+        assert time.monotonic() - started < 3.0
+    finally:
+        silent.close()
+        dns.close()

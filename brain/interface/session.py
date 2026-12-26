@@ -253,7 +253,8 @@ class InteractionSession:
             # predict it (perception alone, through its target modules); the online
             # workspace, memory and all, only where that cannot be had (borrowed senses).
             actual = self.continuity.target(self.model, carried, video=video, audio=audio,
-                                            text=tokens, sensors=sensors, language_gate=gate)
+                                            text=tokens, sensors=sensors, language_gate=gate,
+                                            world=self.world)
             if actual is None or actual.shape != previous.shape:
                 actual = outputs["workspace"]
             # <<< continuity
