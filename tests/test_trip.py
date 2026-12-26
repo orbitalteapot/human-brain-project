@@ -68,8 +68,8 @@ def _people(folder: Path, seed: int = 0) -> None:
 
     people = PeopleMemory(folder)
     people.enrol_owner("Kari", voice(), embed=embed, faces=face())
-    people.enrol("Anna", voice(), embed=embed, faces=face())        # consented to version 2
-    people.enrol("Bo", voice(), embed=embed, faces=face())          # consented to version 3
+    people.enrol("Anna", voice(), embed=embed, faces=face())        # registered without a consent record
+    people.enrol("Bo", voice(), embed=embed, faces=face())          # consented
     people.save()
 
 
@@ -107,14 +107,15 @@ def _life(life: Path) -> None:
 def _record(record: Path) -> None:
     registry = Registry.at(record)
     registry.add("Kari", "owner")
-    registry.add("Anna", "researcher", text_version="2")
-    registry.add("Bo", "researcher", text_version="3")
+    registry.add("Anna", "researcher", text_version="1")
+    registry.people["Anna"]["consent"] = None          # an entry without a consent record (made by hand)
+    registry.add("Bo", "researcher", text_version="1")
     registry.save()
     (record / ".token").write_text("r" * 43)
     (record / "join").mkdir()
     (record / "join" / "R01.token").write_text("j" * 43)
     with ResearchRecord(record) as record_:
-        record_.event("heard", {"text": "hello there", "speaker": "Anna"}, who="Anna")
+        record_.event("heard", {"text": "hello there", "speaker": "Bo"}, who="Bo")
         record_.event("said", {"text": "hello Anna", "to": "Anna"}, who="entity")
 
 
@@ -131,19 +132,20 @@ def _socket(base: Path) -> Path:
 
 
 # ------------------------------------------------------------------ consent and the record
-def test_who_may_go_on_a_trip_is_their_consent_texts_to_say(tmp_path, capsys):
-    """Version 3 adds training trips; version 2 still lets someone take part, and keeps their
-    biometric data at home on a trip. The owner and the household need no consent."""
-    assert trip_consent({"role": "researcher", "consent": {"text_version": "3"}})
-    assert not trip_consent({"role": "guest", "consent": {"text_version": "2"}})
+def test_who_may_go_on_a_trip_is_whoever_consented(tmp_path, capsys):
+    """The consent text includes training trips: a researcher or guest with a consent record
+    goes whole, even once that consent is out of date (what was kept, was kept under it); one
+    without a consent record does not. The owner and the household need no consent."""
+    assert trip_consent({"role": "researcher", "consent": {"text_version": "1"}})
+    assert trip_consent({"role": "guest", "consent": {"text_version": "0"}})     # a text since replaced
+    assert not trip_consent({"role": "guest", "consent": None})
     assert trip_consent({"role": "owner"}) and trip_consent({"role": "household"})
     _record(tmp_path)
-    assert Registry.at(tmp_path).allows("Anna")[0]                  # version 2 takes part as before
+    assert Registry.at(tmp_path).allows("Bo")[0] and not Registry.at(tmp_path).allows("Anna")[0]
     assert participants_main(["--root", str(tmp_path), "list"]) == 0
-    listed = capsys.readouterr().out
-    assert "v2 (no trips)" in listed and "v3 (no trips)" not in listed
+    assert "(no trips)" not in capsys.readouterr().out
     text = (REPO / "docs" / "research" / "consent.md").read_text()
-    assert "Version 3," in text and "Training trips" in text and "Changes from version 2" in text
+    assert "Version 1," in text and "Training trips" in text and "Changes from version" not in text
     assert "not encrypted while it is stored there" in text
 
 
@@ -202,7 +204,7 @@ def test_a_round_trip_where_nothing_trained_brings_everything_back_byte_for_byte
     before = {"life": trip.manifest("life", life), "record": trip.manifest("record", record)}
     days_before = {p.name: p.read_bytes() for p in (record / "days").glob("*.jsonl")}
     plan = trip.plan(life, record)
-    assert plan["held"] == ["R01"] and [p["pseudonym"] for p in plan["older"]] == ["R01"]
+    assert plan["held"] == ["R01"] and [p["pseudonym"] for p in plan["unconsented"]] == ["R01"]
     info = trip.pack(life, record, tmp_path / "out", plan, held=tmp_path / "held")
     assert "Anna" not in json.dumps(info) and "Anna" not in (tmp_path / "held" / "held.json").read_text()
 
@@ -220,7 +222,7 @@ def test_a_round_trip_where_nothing_trained_brings_everything_back_byte_for_byte
         assert writer.paused["rule"] == "trip"                        # the pause went with it
         writer.trip("arrived", {"host": HOST})
         writer.event("night", {"phase": "report", "accelerated": True, "trip": HOST})
-    trip.pack(there_life, there_record, tmp_path / "back", {"held": [], "older": []})
+    trip.pack(there_life, there_record, tmp_path / "back", {"held": [], "unconsented": []})
 
     # Home again: landed over what was here, what stays home kept, what was held back put back.
     trip.land(tmp_path / "back", "life", life)
@@ -263,14 +265,14 @@ def test_older_consent_biometrics_stay_home_unless_the_owner_sends_them(tmp_path
 
     # With --include-all-biometrics, hers go too.
     everyone = trip.plan(life, record, include_all=True)
-    assert everyone["held"] == [] and everyone["older"][0]["pseudonym"] == "R01"
+    assert everyone["held"] == [] and everyone["unconsented"][0]["pseudonym"] == "R01"
     trip.pack(life, record, tmp_path / "out2", everyone)
     trip.land(tmp_path / "out2", "life", tmp_path / "there2")
     assert _people_views(tmp_path / "there2", people) == _people_views(life, people)
 
 
 def test_people_who_never_consented_keep_their_voice_and_face_at_home_too(tmp_path, capsys):
-    """Everyone but the owner, the household (AI roles) and those who agreed to version 3: a
+    """Everyone but the owner, the household (AI roles) and those who consented: a
     stranger it met, someone met before their name was known, a guest never registered. Counted,
     never named; all of it goes only on the owner's word (--include-all-biometrics)."""
     life, record = tmp_path / "life", tmp_path / "record"
@@ -292,7 +294,7 @@ def test_people_who_never_consented_keep_their_voice_and_face_at_home_too(tmp_pa
     assert the_plan["unregistered"]["views"]["face_views"] == 2 and trip.public(the_plan)["held_unregistered"]
     told = "\n".join(hbp.say_held(trip.public(the_plan), include=False))         # ./hbp trip out's words
     assert "2 people-memory record(s) of people it met who are not registered" in told and "2 face views" in told
-    assert "R01 (researcher, version 2)" in told and not any(n in told for n in ("Sven", "Ylva", "Anna"))
+    assert "R01 (researcher, registered without a consent record)" in told and not any(n in told for n in ("Sven", "Ylva", "Anna"))
     trip.pack(life, record, tmp_path / "out", the_plan, held=tmp_path / "held")
     trip.land(tmp_path / "out", "life", tmp_path / "there")
     sent = PeopleMemory.load(tmp_path / "there" / trip.CLONE / "checkpoints" / "memory" / "people")
@@ -318,7 +320,7 @@ def test_what_trained_on_the_trip_comes_home_with_what_was_held_back_merged_in(t
     import torch
 
     torch.save({"model": {"w": torch.arange(4.0) + 1}, "steps": 9}, there / trip.CLONE / "checkpoints" / "life.pt")
-    trip.pack(there, tmp_path / "there-record", tmp_path / "back", {"held": [], "older": []})
+    trip.pack(there, tmp_path / "there-record", tmp_path / "back", {"held": [], "unconsented": []})
     trip.land(tmp_path / "back", "life", life)
     trip.land(tmp_path / "back", "record", record)
     assert trip.put_back(tmp_path / "held", life)["merged"] >= 1
@@ -458,7 +460,7 @@ if "./hbp trip" in script:
         if os.environ.get("FAKE_BREAK") == "leave":                # a row rewritten there: the chain breaks
             for day in (volumes / "record" / "days").glob("*.jsonl"):
                 day.write_text(day.read_text().replace("hello there", "HELLO there"))
-        trip.pack(volumes / "life-home", volumes / "record", folder / "back", {"held": [], "older": []})
+        trip.pack(volumes / "life-home", volumes / "record", folder / "back", {"held": [], "unconsented": []})
     elif action == "clear":
         shutil.rmtree(volumes, ignore_errors=True)
     if "--detach" in step:
@@ -618,7 +620,7 @@ def test_trip_out_and_home_through_the_gateway_recorded_held_back_and_cleared(sp
     before = trip.manifest("life", life)
     assert hbp.main(["trip", "out", "--host", HOST, "--hours", "48"]) == 0
     said = capsys.readouterr().out
-    assert "R01 (researcher, version 2)" in said and "stay at home" in said and "WORDS go" in said
+    assert "R01 (researcher, registered without a consent record)" in said and "stay at home" in said and "WORDS go" in said
     rented = tmp_path / "rented"
     # The pack went through the gateway PC: every connection to the rented machine jumps there.
     remote = _remote_log(tmp_path)
@@ -768,15 +770,15 @@ def test_a_trip_that_cannot_start_there_does_not_leave_and_leaves_nothing_there(
     assert trip_rows[1]["data"]["left"] is False and pause_of(spark.volumes / "record") is None
 
 
-def test_with_older_consent_included_everything_goes_and_the_remote_copy_may_be_kept(spark, tmp_path, capsys):
+def test_with_all_biometrics_included_everything_goes_and_the_remote_copy_may_be_kept(spark, tmp_path, capsys):
     life = spark.volumes / "life-home"
     people = f"{trip.CLONE}/checkpoints/memory/people"
-    assert hbp.main(["trip", "out", "--host", HOST, "--include-older-consent"]) == 0      # the old name still works
+    assert hbp.main(["trip", "out", "--host", HOST, "--include-all-biometrics"]) == 0
     assert "GO too" in capsys.readouterr().out
     assert _people_views(tmp_path / "rented" / ".docker-volumes" / "life-home", people) == _people_views(life, people)
     out = [r for r in rows(spark.volumes / "record") if r["kind"] == "trip.out"][0]
     assert out["data"]["include_all_biometrics"] is True and out["data"]["held_back"] == []
-    assert out["data"]["older_consent"] == ["R01"]
+    assert out["data"]["unconsented"] == ["R01"]
     assert hbp.main(["trip", "home", "--keep-remote"]) == 0
     assert "KEPT" in capsys.readouterr().out
     assert (tmp_path / "rented" / "hbp-trip").exists()

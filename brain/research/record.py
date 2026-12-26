@@ -124,9 +124,10 @@ fields they do not know, and the writer may add more):
   The writer's own row, never the life's.
 * ``trip.out`` — the owner sent the life on a training trip to a rented machine
   (``./hbp trip out``, ``docs/trips.md``): ``{"host"*, "why"* ("a training trip to HOST"),
-  "path", "until", "goes", "held_back": [{"pseudonym", "role", "consent_version", "views"}]
-  (people whose biometric data stayed at home: by pseudonym, never by name),
-  "include_older_consent": bool, "words_go", "sessions"`` (the research sessions it
+  "path", "until", "goes", "held_back": [{"pseudonym", "role", "views"}] (people whose
+  biometric data stayed at home: by pseudonym, never by name), "held_back_unregistered"
+  (people it met who are not registered: counts only), "include_all_biometrics": bool,
+  "unconsented", "unregistered_records", "words_go", "sessions"`` (the research sessions it
   ended)``}``. It pauses research sessions like a welfare row (below), and no night lifts
   that pause: only the life's return does. The writer's own row, on the owner's word.
 * ``trip.arrived`` — the life arrived on the rented machine and its record goes on there,

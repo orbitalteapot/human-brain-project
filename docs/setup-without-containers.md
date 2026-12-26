@@ -548,7 +548,7 @@ In this order:
    for the owner's page token: paste the contents of `research/.page-token` on the Spark
    (`~/.config/hbp/page-token` once the life has its own account).
    Researchers: on the Spark, `python -m brain.research.participants add NAME --role
-   researcher --consent-version 3` for each. Give them their join token file
+   researcher --consent-version 1` for each. Give them their join token file
    (`research/join/R0n.token`) and a copy of `research/.token`. Copy `research/visitors.json`
    to the world PC's `world/visitors.json` (`docs/research/visiting.md`).
 10. When the log says it lives in real time (`living in real time (2 accelerated day(s)

@@ -217,11 +217,10 @@ def _consent(entry: Dict[str, Any]) -> str:
     """What the participants registry says of someone's consent (``docs/research/consent.md``):
     withdrawn, and when (forgotten since); else the version of the consent text they agreed
     to, said to be out of date when it is not one they take part under (they agree again
-    before they take part again), or not for training trips when it predates them (version
-    2); else "not needed" for a role that takes part without consent (the owner, the
-    household), or "none recorded" for one that needs it. "" for someone the registry does
-    not have."""
-    from .participants import AGREEABLE, CONSENT_VERSION, NEEDS_CONSENT, trip_consent
+    before they take part again); else "not needed" for a role that takes part without
+    consent (the owner, the household), or "none recorded" for one that needs it. "" for
+    someone the registry does not have."""
+    from .participants import AGREEABLE, CONSENT_VERSION, NEEDS_CONSENT
 
     if not entry:
         return ""
@@ -231,7 +230,7 @@ def _consent(entry: Dict[str, Any]) -> str:
     if version:
         if version not in AGREEABLE:
             return f"version {version} (out of date: version {CONSENT_VERSION} now)"
-        return f"version {version}" + ("" if trip_consent(entry) else " (not for training trips)")
+        return f"version {version}"
     return "none recorded" if entry.get("role") in NEEDS_CONSENT else "not needed"
 
 

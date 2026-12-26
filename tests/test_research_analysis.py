@@ -584,8 +584,8 @@ def test_the_participants_consent_column_says_their_consent(life, tmp_path):
     assert all(f'scope="col">{name}</th>' in path.read_text() for name in header)
     from brain.research.participants import CONSENT_VERSION
 
-    agreed = rp._consent({"role": "researcher", "consent": {"text_version": "2"}})   # Anna's, in the registry
-    assert agreed.startswith("version 2")
+    agreed = rp._consent({"role": "researcher", "consent": {"text_version": "1"}})   # Anna's, in the registry
+    assert agreed == "version 1"
     assert shown[True]["Anna"][2:4] == ["researcher", agreed]
     assert shown[True]["Marit"][2:4] == ["household", "not needed"]
     assert shown[False]["R01"][3] == agreed and shown[False]["H01"][3] == "not needed"
@@ -593,7 +593,7 @@ def test_the_participants_consent_column_says_their_consent(life, tmp_path):
     assert rp._consent({"role": "guest", "consent": {"text_version": CONSENT_VERSION}}) == f"version {CONSENT_VERSION}"
     assert rp._consent({"role": "guest", "consent": {"text_version": "0"}, "withdrawn": None}) \
         == f"version 0 (out of date: version {CONSENT_VERSION} now)"
-    assert rp._consent({"role": "guest", "consent": {"text_version": "2"}, "withdrawn": "2027-02-01"}) \
+    assert rp._consent({"role": "guest", "consent": {"text_version": "1"}, "withdrawn": "2027-02-01"}) \
         == "withdrawn 2027-02-01"
     assert rp._consent({}) == ""
 

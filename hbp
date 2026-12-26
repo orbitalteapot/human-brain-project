@@ -4484,22 +4484,21 @@ def plan_words(done: subprocess.CompletedProcess) -> dict:
 
 
 def say_held(plan: dict, include: bool) -> List[str]:
-    """Whose voice and face stay home on this trip, in words: the registered whose consent
-    predates trips by pseudonym, the unregistered as counts (never a name), and that everyone's
+    """Whose voice and face stay home on this trip, in words: anyone registered without a
+    consent record by pseudonym, the unregistered as counts (never a name), and that everyone's
     words go all the same."""
-    older, unregistered = plan.get("older") or [], plan.get("unregistered") or {}
+    unconsented, unregistered = plan.get("unconsented") or [], plan.get("unregistered") or {}
 
     def counts(views: dict) -> str:
         return (f"{views.get('voice_views', 0)} voice views, {views.get('face_views', 0)} face views, "
                 f"{views.get('voice_prints', 0)} voice prints")
 
-    if not older and not unregistered.get("records"):
-        return ["Everyone it knows by voice or face is the owner, the household, or agreed to training trips "
-                "(consent text version 3): all of it goes."]
-    lines = ["Not covered by a consent to training trips (consent text version "
-             f"{plan.get('trip_consent_version', '3')}):"]
-    for person in older:
-        lines.append(f"  {person.get('pseudonym')} ({person.get('role')}, version {person.get('consent_version')}): "
+    if not unconsented and not unregistered.get("records"):
+        return ["Everyone it knows by voice or face is the owner, the household, or consented (the consent text "
+                "includes training trips): all of it goes."]
+    lines = ["Not covered by a consent (the consent text includes training trips):"]
+    for person in unconsented:
+        lines.append(f"  {person.get('pseudonym')} ({person.get('role')}, registered without a consent record): "
                      f"{counts(person.get('views') or {})}")
     if unregistered.get("records"):
         lines.append(f"  {unregistered['records']} people-memory record(s) of people it met who are not registered (a "
@@ -4709,10 +4708,10 @@ def trip_out(args) -> int:
     goes = ("the life's home (its clone, checkpoint and sidecars, every memory folder, its journal, workspace and "
             "forks) and the record with its chain; not its keys and tokens, nor the books fetched there again")
     row_data = {**{k: about[k] for k in ("path", "until", "via")}, "goes": goes, "held_back": [
-        {k: p.get(k) for k in ("pseudonym", "role", "consent_version", "views")} for p in plan.get("older") or []
+        {k: p.get(k) for k in ("pseudonym", "role", "views")} for p in plan.get("unconsented") or []
         if p.get("pseudonym") in (plan.get("held") or [])],
         "held_back_unregistered": (plan.get("unregistered") or {}) if plan.get("held_unregistered") else {},
-        "include_all_biometrics": include, "older_consent": [p.get("pseudonym") for p in plan.get("older") or []],
+        "include_all_biometrics": include, "unconsented": [p.get("pseudonym") for p in plan.get("unconsented") or []],
         "unregistered_records": (plan.get("unregistered") or {}).get("records", 0),
         "words_go": "their words go with it, in its life memory, its journal and the record"}
     # 2. The record says why (it pauses research until the life is back); then everything stops.
@@ -6375,9 +6374,9 @@ the Spark, the world PC, the anchors' machine; not the gateway PC."""))
                                                   "(08:00, 2027-01-10 08:00); default: until ./hbp trip home")
     tr.add_argument("--via", default="", help="the machine with the internet to go through (default: the gateway PC, "
                                               "./hbp setup spark --gateway); the Spark never goes out itself")
-    tr.add_argument("--include-all-biometrics", "--include-older-consent", dest="include_all_biometrics",
+    tr.add_argument("--include-all-biometrics", dest="include_all_biometrics",
                     action="store_true", help="out: send everyone's voice prints and face views too, also of people "
-                                              "whose consent predates trips or who never registered")
+                                              "who never consented")
     tr.add_argument("--keep-remote", action="store_true", help="home: keep the copy on the rented machine")
     tr.add_argument("--force", action="store_true", help="home: take it as it came back though a check failed")
     tr.add_argument("--now", action="store_true", help="home: even inside its night (that night there is cut short)")

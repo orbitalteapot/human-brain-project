@@ -75,7 +75,7 @@ REGISTRY = {
     "people": {
         OWNER: {"pseudonym": "O01", "role": "owner", "consent": None, "withdrawn": None},
         RESEARCHER: {"pseudonym": "R01", "role": "researcher",
-                     "consent": {"date": "2027-02-27", "text_version": "2",
+                     "consent": {"date": "2027-02-27", "text_version": "1",
                                  "recorded": ["words", "voice", "face", "movement"]}, "withdrawn": None},
     },
 }

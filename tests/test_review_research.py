@@ -77,7 +77,7 @@ def test_withdrawing_forgets_the_nicknames_the_registry_lists(tmp_path):
 
     root = tmp_path / "research"
     registry = parts.Registry.at(root)
-    registry.add("Anna", "researcher", consent_date="2027-01-04", text_version="2")
+    registry.add("Anna", "researcher", consent_date="2027-01-04", text_version="1")
     registry.people["Anna"]["aliases"] = ["Annie"]
     registry.save()
     clock = Clock(time.time() - 3600)
@@ -235,7 +235,7 @@ def test_forgetting_finds_every_spelling_of_a_name(tmp_path):
     nfd = unicodedata.normalize("NFD", "José Weiß")
     root = tmp_path / "research"
     registry = parts.Registry.at(root)
-    registry.add("José Weiß", "researcher", consent_date="2027-01-04", text_version="2")
+    registry.add("José Weiß", "researcher", consent_date="2027-01-04", text_version="1")
     registry.save()
     assert registry.find("JOSE WEISS")[0] == "José Weiß" and registry.find(nfd)[0] == "José Weiß"
     names = ex.Pseudonymiser(registry.people)
@@ -265,15 +265,16 @@ def test_forgetting_finds_every_spelling_of_a_name(tmp_path):
 # ------------------------------------------------------------------ consent
 def _consenting_registry(root: Path):
     """A registry with Anna (agreed to everything), Gina (a guest who agreed to her movement
-    only), Vera (agreed to her words only) and Olav (agreed to version 1 of the consent text)."""
+    only), Vera (agreed to her words only) and Olav (agreed to a text older than any one takes part
+    under: a stand-in, since there has been one version so far)."""
     from brain.research import participants as parts
 
     registry = parts.Registry.at(root)
-    registry.add("Anna", "researcher", consent_date="2027-01-04", text_version="2")
-    registry.add("Gina", "guest", consent_date="2027-01-04", text_version="2", recorded=["movement"])
-    registry.add("Vera", "guest", consent_date="2027-01-04", text_version="2", recorded=["words"])
-    registry.add("Olav", "guest", consent_date="2027-01-04", text_version="2")
-    registry.people["Olav"]["consent"]["text_version"] = "1"
+    registry.add("Anna", "researcher", consent_date="2027-01-04", text_version="1")
+    registry.add("Gina", "guest", consent_date="2027-01-04", text_version="1", recorded=["movement"])
+    registry.add("Vera", "guest", consent_date="2027-01-04", text_version="1", recorded=["words"])
+    registry.add("Olav", "guest", consent_date="2027-01-04", text_version="1")
+    registry.people["Olav"]["consent"]["text_version"] = "0"
     for name in ("Anna", "Gina", "Vera", "Olav"):
         parts.issue_join_token(registry, name, root)
     registry.save()
@@ -355,7 +356,7 @@ def test_who_may_not_visit_in_person_is_refused_at_the_door(tmp_path):
     rules = JoinRules("admin-token", visitors_file=path, allow_guests=True)
     token = (root / "join" / "R01.token").read_text().strip()
     assert rules.admit("visitor", "Anna", token).ok
-    for name, pseudonym, why in (("Vera", "G02", "movement"), ("Olav", "G03", "version 2")):
+    for name, pseudonym, why in (("Vera", "G02", "movement"), ("Olav", "G03", "version 1")):
         mine = (root / "join" / f"{pseudonym}.token").read_text().strip()
         verdict = rules.admit("visitor", name, mine)
         assert not verdict.ok and why in verdict.error
@@ -453,7 +454,7 @@ def test_a_forks_deposit_begun_before_a_forgetting_is_not_kept(tmp_path):
 
     root = tmp_path / "research"
     registry = parts.Registry.at(root)
-    registry.add("Anna", "researcher", consent_date="2027-01-04", text_version="2")
+    registry.add("Anna", "researcher", consent_date="2027-01-04", text_version="1")
     registry.save()
     fork = tmp_path / "fork" / "research"
     with rec.ResearchRecord(fork, clock=Clock(time.time() - 600), provenance_of={}) as record:
@@ -530,7 +531,7 @@ def test_the_registry_is_never_written_through_a_link_and_session_files_are_sync
 
     root = tmp_path / "research"
     registry = parts.Registry.at(root)
-    registry.add("Anna", "researcher", consent_date="2027-01-04", text_version="2")
+    registry.add("Anna", "researcher", consent_date="2027-01-04", text_version="1")
     elsewhere = tmp_path / "elsewhere.json"
     elsewhere.write_text("")
     root.mkdir()

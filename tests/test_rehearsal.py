@@ -176,7 +176,7 @@ def test_the_re_consent_refusal_says_who_records_it_and_where():
     from brain.research.participants import CONSENT_VERSION, consent_outdated
 
     said = consent_outdated({"pseudonym": "G02", "role": "guest",
-                             "consent": {"text_version": "1", "date": "2026-12-24"}})
+                             "consent": {"text_version": "0", "date": "2026-12-24"}})
     assert f"consent NAME --consent-version {CONSENT_VERSION}" in said
     assert "sudo -u hbp-record" in said and "--root /srv/hbp/research" in said
 
