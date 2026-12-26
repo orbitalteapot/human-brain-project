@@ -135,7 +135,7 @@ from typing import Any, Dict, Optional
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from .api import MAX_VIEW, TICK_SECONDS, VERBS, Action
+from .api import TICK_SECONDS, VERBS, Action, checked_size
 from .home_network import home_peer, not_home_ranges, own_ranges, same_origin, trusted_host
 from .join_tokens import (MAX_FAILURES, MAX_SESSIONS, TRUSTED_BUDGET, VISITOR_BUDGET, Budget, JoinRules,
                           VISITORS_FILE, clean_name, refusal as join_refusal, refused_for_token, token_refusal)
@@ -151,13 +151,7 @@ VISITOR_SAYS = 16
 def _size(message: Dict[str, Any], key: str) -> int:
     """A size a being asks for at its join (``view``, ``media``): a whole number of pixels from
     0 to ``MAX_VIEW``; ValueError for anything else."""
-    value = message.get(key) or 0
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) \
-            or value != int(value):
-        raise ValueError(f"{key} is a whole number of pixels, not {value!r}")
-    if not 0 <= value <= MAX_VIEW:
-        raise ValueError(f"{key} is at most {MAX_VIEW} pixels a side (asked {int(value)})")
-    return int(value)
+    return checked_size(message.get(key) or 0, key)
 
 
 def refusal(client: Optional[str], headers) -> Optional[str]:
