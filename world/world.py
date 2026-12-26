@@ -1633,7 +1633,11 @@ class World(WorldClient):
         self._fall_asleep(agent, "you fell asleep")
 
     def _fall_asleep(self, agent: Agent, text: str) -> None:
+        """It falls asleep (or a robot body shuts down): what it was doing stops, and so does
+        its walking (a sleeper's action is not applied, so a speed left as it was would walk on:
+        footsteps, a walker's draw, never still at a charger)."""
         agent.skill, agent.queued = None, None
+        agent.speed, agent.bumping = 0.0, None
         agent.asleep = True
         agent.gesture = ""
         agent.gaze_yaw = agent.gaze_pitch = 0.0

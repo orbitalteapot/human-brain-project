@@ -795,3 +795,29 @@ def test_a_detection_off_the_axis_is_placed_at_its_true_elevation():
     assert found is not None
     assert abs(found[0] - bearing) < 1e-6
     assert abs(found[1] - elevation) < 1e-6, f"{math.degrees(found[1]):.2f} degrees, not -25"
+
+
+def test_a_robot_body_that_shuts_down_walking_is_carried_to_its_charger_once_and_charges():
+    """Falling asleep left a body's speed as it was: a robot body whose battery ran out while
+    it walked kept "walking" for ever (footsteps, a walker's draw on the battery), so it was
+    never still at its charger and never charged; and the rescue that carried it there was
+    done again every tick after, each time said."""
+    from world import sensing
+    from world.api import Action
+
+    world = World(seed=0, start="12:00", people=False, body="optimus_like")
+    world.join("Ada")
+    agent = world.agent("Ada")
+    for _ in range(3):
+        world.act("Ada", Action(forward=1.0))
+    senses = sensing.of(agent)
+    senses.robot.soc = 0.0
+    world.act("Ada", Action(forward=1.0))
+    assert agent.asleep and senses.shut_down
+    world.act("Ada", Action())
+    assert agent.speed == 0.0, "a body shut down still walks"
+    told = []
+    for _ in range(int(sensing.RESCUE_SECONDS / 0.2) + 100):
+        told += [e for e in world.act("Ada", Action()).events if "carried you" in e]
+    assert len(told) == 1, f"carried {len(told)} times"
+    assert senses.robot.charging
