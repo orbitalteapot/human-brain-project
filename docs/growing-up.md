@@ -151,6 +151,15 @@ ends of every night; around a switch of senses; and around a move, by hand:
     python -m brain.eval.continuity_of_self check --checkpoint C --state S --against before.json  # after
     python -m brain.eval.continuity_of_self nights --checkpoint C       # its measured nights, thresholds
 
+**The days between nights are measured too.** By day two small parts of its brain learn from each
+moment ([brain-anatomy.md](brain-anatomy.md#day-learning): a bounded change the next night checks
+and keeps or drops), its policy learns from conversation, and it meets people. The night's evening
+is measured after that check, so a night's own change never holds the day's. The battery keeps the
+being as each night left it (`<checkpoint>.continuity.morning.json`) and, as the next night begins,
+writes the day between them (`kind: "day"`). A night and a growth step are judged against the
+nights alone, as before; a `check` after a move that spans nights of its life takes `--days N`, and
+each day adds twice the most an ordinary day changed each measure to its thresholds.
+
 Every row goes to the research record as a `measure` row named `continuity_of_self` (each
 change, the thresholds, whether it passed and whether it was undone, and the verdict in words).
 
