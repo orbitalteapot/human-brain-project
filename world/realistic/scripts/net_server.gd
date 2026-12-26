@@ -26,7 +26,9 @@
 #             millimetres (0 = no reading); join with "sensors": name or section -> its body's
 #             sensors (scripts/sensors.gd: camera model, depth, acoustics, touch, battery)
 #   being     join with "audio": true -> {"type": "audio", speaker, rate, loudness, bearing} + binary PCM16
-#             (the owner's voice; with --voices the people's too: scripts/voices.gd)
+#             (the owner's voice; with --voices the people's and its own too: scripts/voices.gd)
+#   visitor   join with "audio": true -> after each "tick", {"type": "audio", speaker, from, rate,
+#             loudness, bearing} + binary PCM16: the voices it heard (--voices), to play
 #             join with "unnamed": true: a being with no name yet (its name is a handle no one calls it by)
 #             -> {"type": "rename", "name": "Nova"} <- {"type": "renamed", "name": "Nova"}: it was given a name
 #   admin     {"type": "scenario"|"scenario_result"|"ask"|"advance"|"snapshot"|"set_time"|"log"|
@@ -477,8 +479,26 @@ func _observe() -> void:
 		if state == null:
 			state = world.snapshot()
 		var obs: Dictionary = world.observe(s.name)
-		_send_text(s, {"type": "tick", "state": state, "you": world.agent(s.name).id, "heard": obs["heard"],
+		var me = world.agent(s.name)
+		_send_text(s, {"type": "tick", "state": state, "you": me.id, "heard": obs["heard"],
 			"events": obs["events"], "sounds": obs["sounds"], "media": obs.get("media", [])})
+		_send_voices(s, me)
+
+
+## The voices a visitor heard since its last tick (world.gd _sound_from: the household's and a
+## being's lines, with --voices), each announced and then its PCM16, for a visit client that
+## joined with "audio": true to play from where it was said; a visitor that did not ask is sent
+## none (and keeps none).
+func _send_voices(s, me) -> void:
+	var pieces: Array = world.heard_audio.get(me.id, [])
+	world.heard_audio.erase(me.id)
+	if not s.audio or s.ws.get_ready_state() != WebSocketPeer.STATE_OPEN:
+		return
+	for item in pieces.slice(maxi(pieces.size() - 8, 0)):    # the newest few: a visitor away long hears what is now
+		var pcm: PackedByteArray = item["pcm"]
+		s.ws.send_text(JSON.stringify({"type": "audio", "speaker": item.get("speaker", ""), "from": item.get("from", ""),
+			"rate": item["rate"], "loudness": item["loudness"], "bearing": item["bearing"], "bytes": pcm.size()}))
+		s.ws.put_packet(pcm)
 
 
 ## Adds a tick's cost to the --timing sums (its step, its observations, and the wait since

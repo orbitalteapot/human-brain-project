@@ -25,7 +25,7 @@ import torch
 from world import World
 from world.api import Action
 from world.voices import (DEFAULT_MODEL, VOICES, HttpSynthesiser, LineCache, Speaker, Spec, ToneSynthesiser, Voices,
-                          cast, make_server, valid)
+                          being_voice, cast, make_server, valid)
 
 RATE = 16000
 
@@ -38,9 +38,9 @@ def dominant(pcm_or_samples, rate: int) -> float:
     return float(np.fft.rfftfreq(samples.size, 1.0 / rate)[int(np.argmax(spectrum))])
 
 
-def heard_tone(model: str, pitch: float = 1.0) -> float:
+def heard_tone(model: str, pitch: float = 1.0, speaker: str = "") -> float:
     """The tone the stand-in gives a voice, as heard (its pitch raises it)."""
-    return ToneSynthesiser.frequency(model) * pitch
+    return ToneSynthesiser.frequency(model, speaker) * pitch
 
 
 def wait_for(predicate, timeout: float = 10.0) -> bool:
@@ -136,7 +136,8 @@ def test_the_service_speaks_a_line_in_the_asked_voice_and_refuses_the_rest():
     assert speaker.handle("10.0.0.2", "POST", "/speak", b"not json").status == 400
     assert speaker.handle("10.0.0.2", "GET", "/speak").status == 405
     listed = json.loads(speaker.handle("127.0.0.1", "GET", "/voices").body)
-    assert set(listed["cast"]) == {"Marit", "Tobias", "Ingrid", "Nora"} and set(listed["voices"]) == set(VOICES)
+    assert set(listed["cast"]) == {"Marit", "Tobias", "Ingrid", "Nora", "(the being)"}
+    assert set(listed["voices"]) == set(VOICES) and listed["cast"]["(the being)"]["speaker"] == "p226"
     assert all(v["licence"] for v in listed["voices"].values())
 
 
@@ -194,21 +195,32 @@ def test_a_persons_line_reaches_a_being_as_words_at_once_and_as_sound_in_their_v
     assert 0 < meta["loudness"] < 1.0 and abs(meta["distance"] - 1.5) < 0.05
 
 
-def test_a_beings_own_words_and_a_visitors_are_not_voiced():
-    """It does not speak aloud (its words are text, heard back as its own), and a visitor's
-    voice is their own (their microphone's, in the realistic world)."""
+def test_a_being_speaks_aloud_and_hears_itself_with_nothing_to_say_it_is_its_own():
+    """Its words become sound in its own voice (the being file's), heard by another being from
+    where it stands and by its own ears as any voice is: no name, no mark of its own in the
+    piece; what the brain takes of a piece is its sound and how loud it is. A visitor's typed
+    line is not voiced: a visitor's voice is their own (their microphone's)."""
     world = World(seed=1, start="10:00", people=False, voices=Voices(ToneSynthesiser()))
     for name in ("Kit", "Ada"):
         world.join(name)
     world.join("Owner", kind="visitor")
-    for name, x in (("Kit", 2.0), ("Ada", 3.0), ("Owner", 4.0)):
+    for name, x in (("Kit", 2.0), ("Ada", 3.5), ("Owner", 4.0)):
         world.place_agent(name, x, 2.0, 0.0)
-    world.act("Kit", Action(say="hello"))
+    world.act("Kit", Action(say="hello there"))
     world.say("Owner", "hi Kit")
-    for _ in range(5):
+    assert wait_for(lambda: world.voices.pending == 0, 5)
+    for _ in range(3):
         world.step()
-    assert any(h.text == "hello" for h in world.observe("Ada").heard)
-    assert world.audio == {} and world.voices.cache.misses == 0
+    assert any(h.text == "hello there" for h in world.observe("Ada").heard)       # the words, as ever
+    own, heard_by_ada = world.audio.pop("Kit"), world.audio.pop("Ada")
+    assert len(own) == len(heard_by_ada) == 1 and world.audio == {}               # the owner's line: no sound
+    spec = being_voice()
+    assert spec.model not in {v.model for v in cast().values()} | {DEFAULT_MODEL}   # no one else's voice
+    for meta, pcm in (own[0], heard_by_ada[0]):
+        assert abs(dominant(pcm, RATE) * meta["rate"] / RATE - heard_tone(spec.model, spec.pitch, spec.speaker)) < 8
+    mine, theirs = own[0][0], heard_by_ada[0][0]
+    assert set(mine) == set(theirs) and mine["speaker"] == "" and "own" not in mine   # shaped as any voice
+    assert mine["loudness"] > theirs["loudness"]                                   # it is nearest its own mouth
 
 
 def test_the_voices_sound_falls_with_distance_and_walls():
@@ -308,6 +320,54 @@ def test_a_world_without_voices_is_as_it_was():
     for _ in range(5):
         world.step()
     assert world.audio == {} and world.voices is None
+
+
+# ------------------------------------------------------------------ knowing its own voice (brain/eval)
+def test_own_voice_recognition_says_what_carries_it_against_a_shuffled_efference_copy():
+    """By ear alone (the words' text left out), with the efference copy shuffled as the control:
+    its voice unlike the other's is told apart by the sound, the copy shuffled or not; the double
+    (the other in its own voice, at one level) leaves only the copy, which an untrained brain
+    has not learnt to use. Nothing in what it perceived marks a voice as its own."""
+    from brain.brain import Brain
+    from brain.eval.awareness import awareness_lines
+    from brain.eval.own_voice import live, recognition
+    from brain.eval.selfhood import ABOVE
+    from test_embodiment import tiny
+
+    cfg = tiny("text,hearing,scene")
+    torch.manual_seed(0)
+    model = Brain(cfg)
+    apart = live(cfg)
+    assert all(not m.observation.heard and all(t.type != "voice" for t in m.tokens) for m in apart.moments)
+    assert apart.labels.count(1) >= 8 and apart.labels.count(0) >= 8
+    plain = recognition(model, cfg, apart)
+    sound = plain["pathways"]["auditory"]
+    assert sound["efference_shuffled"]["verdict"] == ABOVE and sound["carried_by"].startswith("the sound")
+    assert plain["chance"] == 0.5 and set(plain["control"]) == {"auditory", "self"}
+    double = recognition(model, cfg, live(cfg, double=True))
+    assert double["double"] and double["pathways"]["auditory"]["efference_shuffled"]["verdict"] != ABOVE
+    report = awareness_lines({"own_voice": plain, "own_voice_double": double})
+    assert any("own voice (double)" in line and "carried by" in line for line in report)
+
+
+def test_own_voice_is_a_research_battery_that_says_which_parts_it_claims():
+    """On a fork its row says what carried it, as every self measure's does (the parts it claims
+    silenced in turn: ``brain/research/batteries.py``); here, not a fork, it says it skipped that."""
+    from brain.eval.lesions import Harness, describes
+    from brain.research import batteries
+    from test_embodiment import tiny
+    from test_mind_round2 import make_mind
+
+    battery = batteries.BATTERIES["own_voice"]
+    assert "own_voice" not in batteries.STANDARD and set(battery.claims) == {"auditory", "self", "cerebellum"}
+    mind = make_mind(tiny("text,hearing,scene"))
+    parts = Harness(mind.session.model).parts
+    claimed = {key for key, part in parts.items() if describes(part.entry, key, battery.claims)}
+    assert {"auditory_cortex", "cerebellum"} <= claimed and any("self" in key for key in claimed)
+    row = batteries.measure("own_voice", batteries.Context(mind=mind, seed=0), {"ticks": 240})
+    assert row["carried_by"] == {"skipped": "only on a fork: it silences parts of the brain"}
+    assert set(row["summary"]) == {"own_voice", "double"} and "tone stand-in" in row["result"]["voices"]
+    assert row["summary"]["own_voice"]["carried_by"]
 
 
 # ------------------------------------------------------------------ fetched, checked, served
@@ -521,3 +581,48 @@ def test_the_godot_world_waits_for_a_voices_service_that_is_not_up_yet():
 
 def test_godot_is_where_the_test_expects_it():
     assert GODOT is None or shutil.which(GODOT) or GODOT
+
+
+@needs_godot
+def test_in_the_godot_world_a_being_speaks_aloud_heard_by_itself_and_the_owners_client():
+    from websockets.sync.client import connect
+
+    service = _Service()
+    server = GodotWorld(extra=["--voices", service.url])
+    try:
+        world = server.client(audio=True)
+        world.join("Kit")
+        world.place("Kit", 3.0, 2.0, 0.0)
+        with connect(server.url, max_size=None) as owner:
+            owner.send(json.dumps({"type": "join", "name": "Owner", "kind": "visitor", "token": server.token,
+                                   "audio": True}))
+            assert wait_for(lambda: any(a["name"] == "Owner" for a in world.snapshot()["agents"]), 10)
+            world.place("Owner", 4.0, 2.0, math.pi)
+            world.act("Kit", Action(say="hello there"))
+            own, owners = [], []
+            for _ in range(40):
+                world.act("Kit", Action())
+                own += world.audio.pop("Kit", [])
+                try:
+                    while True:
+                        message = owner.recv(timeout=0.05)
+                        if isinstance(message, str) and json.loads(message).get("type") == "audio":
+                            owners.append((json.loads(message), owner.recv(timeout=5)))
+                except TimeoutError:
+                    pass
+                if own and owners:
+                    break
+        spec = being_voice()
+        tone = heard_tone(spec.model, spec.pitch, spec.speaker)
+        mine = [(m, p) for m, p in own if abs(dominant(p, RATE) * m["rate"] / RATE - tone) < 8]
+        theirs = [(m, p) for m, p in owners if abs(dominant(p, RATE) * m["rate"] / RATE - tone) < 8]
+        assert mine and theirs, server.output()[-3000:]
+        assert mine[0][0]["speaker"] == "" and set(mine[0][0]) == {"type", "speaker", "rate", "loudness", "bearing",
+                                                                   "bytes"}            # as any voice: no mark
+        assert mine[0][0]["loudness"] > theirs[0][0]["loudness"] > 0.1          # nearest its own mouth
+        kit_id = next(a["id"] for a in world.snapshot()["agents"] if a["name"] == "Kit")
+        assert theirs[0][0]["from"] == kit_id                                       # played from where it stands
+        assert "SCRIPT ERROR" not in server.output()
+    finally:
+        server.close()
+        service.close()

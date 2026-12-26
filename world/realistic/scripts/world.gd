@@ -1991,7 +1991,7 @@ func _say(a, text: String, source: String = "", confidence = null) -> void:
 	if said["source"] == "speech" and typeof(confidence) in [TYPE_INT, TYPE_FLOAT]:
 		said["confidence"] = snappedf(clampf(float(confidence), 0.0, 1.0), 0.001)
 	_speech.append(said)
-	if voices != null and a.kind == "person":
+	if voices != null and (a.kind == "person" or a.kind == "being"):
 		voices.speak(a, cleaned, float(origin[1]))     # its sound comes when it is made
 	a.speaking_until = tick + maxi(2, int(cleaned.split(" ", false).size() / 2.5 / C.TICK_SECONDS))
 	transcript.append([tick, a.name, cleaned])
@@ -2163,21 +2163,39 @@ func deliver_audio(speaker_name: String, pcm: PackedByteArray, rate: int) -> voi
 		_sound_from(s, pcm, rate, 1.0)
 
 
-## A person's voice as sound (scripts/voices.gd: their line, made), from where they stand now,
-## as loud as the line was said ("!" is louder): heard as the owner's voice is. A speaker who
-## has left is heard no more.
+## A voice as sound (scripts/voices.gd: a person's or a being's line, made), from where they
+## stand now, as loud as the line was said ("!" is louder): heard as the owner's voice is, and
+## by the speaker itself when it is a being, through its own ears. A speaker who has left is
+## heard no more.
 func deliver_voice(speaker_id: String, pcm: PackedByteArray, rate: int, source: float) -> void:
 	var s = agents.get(speaker_id, null)
 	if s != null and s.present:
 		_sound_from(s, pcm, rate, source)
 
 
-## A voice's sound from ``s`` to every being in earshot but itself: attenuated by distance and
-## walls (``loudness``), from where (``bearing``), named only to a being that knows them, through
-## its own ears (Sensors.hear_audio, API 3); a sleeper hears only what would wake it.
+## A voice's sound from ``s`` to every being in earshot: attenuated by distance and walls
+## (``loudness``), from where (``bearing``), named only to a being that knows them, through its
+## own ears (Sensors.hear_audio, API 3); a sleeper hears only what would wake it. A being hears
+## its own voice too, as its own ears do (Sensors.own_voice: at its head, or from its
+## microphones), unnamed: nothing in the sound says whose it is. A visitor (the owner's visit
+## client) is sent every voice but their own, with where it came from, to play it there.
 func _sound_from(s, pcm: PackedByteArray, rate: int, source: float) -> void:
 	for l in agents.values():
-		if not l.present or l.kind != "being" or l.id == s.id:
+		if not l.present or l.id == s.id and l.kind != "being":
+			continue
+		if l.kind == "visitor":
+			var heard_level = loudness(s.x, s.y, l.x, l.y, source)
+			if heard_level >= C.SOUND_LOUDNESS:
+				heard_audio.get_or_add(l.id, []).append({"speaker": s.name if l.known.has(s.id) else "",
+					"from": s.id, "rate": rate, "loudness": C.r4(heard_level), "bearing": C.r4(_bearing(l, s.x, s.y)),
+					"pcm": pcm})
+			continue
+		if l.kind != "being":
+			continue
+		if l.id == s.id:                         # its own voice, through its own ears
+			var own: Dictionary = Sensors.own_voice(l, "", source)
+			heard_audio.get_or_add(l.id, []).append({"speaker": "", "rate": rate, "loudness": own["loudness"],
+				"bearing": 0.0, "pcm": pcm})
 			continue
 		var level = loudness(s.x, s.y, l.x, l.y, source)
 		if level < C.SOUND_LOUDNESS or (l.asleep and level < C.WAKE_LOUDNESS):
@@ -2697,12 +2715,18 @@ const HEAD_RADIUS := 0.11        # a head, for its face's box in a view (world/w
 
 ## Where other's face is in the square view from eye, looking along yaw with gaze pitch:
 ## [left, top, right, bottom] as fractions of the view's side (API 3, Seen.face). This world's
-## camera turns with the gaze (a pinhole), so the head's centre is projected through it; [] when
-## there is no face to see: turned away, lying or fallen, or not in front of the eye.
+## camera turns with the gaze (a pinhole), so the head's centre is projected through it, at its
+## head (eye_point: on the pillow when it lies); [] when there is no face to see: turned away,
+## lying or fallen with the eye not above its face (a face turned up is seen from above), or not
+## in front of the eye.
 static func face_box(other, facing: float, eye: Vector3, yaw: float, pitch: float, fov: float) -> Array:
-	if absf(facing) >= PI / 2.0 or other.posture == "lying" or other.posture == "fallen":
+	var head: Vector3 = other.eye_point()
+	if other.posture == "lying" or other.posture == "fallen":
+		if eye.z < head.z + 0.3:
+			return []
+	elif absf(facing) >= PI / 2.0:
 		return []
-	var d := Vector3(other.x - eye.x, other.y - eye.y, other.eye_z() + 0.02 - eye.z)
+	var d := Vector3(head.x - eye.x, head.y - eye.y, head.z + 0.02 - eye.z)
 	var forward := Vector3(cos(yaw) * cos(pitch), sin(yaw) * cos(pitch), sin(pitch))
 	var left := Vector3(-sin(yaw), cos(yaw), 0.0)
 	var up := forward.cross(left)
@@ -2734,10 +2758,11 @@ func perceive(observer, fov: float = C.FIELD_OF_VIEW, vfov: float = -1.0, with_m
 		return []
 	if vfov < 0.0:
 		vfov = fov
-	var ex: float = observer.x
-	var ey: float = observer.y
-	var ez: float = observer.eye_z()
-	var yaw: float = observer.heading + observer.gaze_yaw
+	var eye_at: Vector3 = observer.eye_point()          # at its head, lying too
+	var ex: float = eye_at.x
+	var ey: float = eye_at.y
+	var ez: float = eye_at.z
+	var yaw: float = observer.eye_yaw()
 	var pitch: float = observer.gaze_pitch
 	var half_h = fov * 0.5
 	var half_v = vfov * 0.5
@@ -2989,7 +3014,14 @@ func prepare_view(a) -> bool:
 	if a.eyes == null or a.view_size <= 0 or a.asleep:
 		return false
 	var body = a.body
-	a.eyes.aim(body.eye_transform(a.gaze_yaw, a.gaze_pitch, a.eye_z() - a.base_z()))
+	if a.posture == "lying" or a.posture == "fallen":
+		# Lying, its eyes are at its head, looking from there back along its body (eye_point,
+		# eye_yaw), as perceive has them.
+		var at: Vector3 = a.eye_point()
+		a.eyes.aim(Transform3D(Basis.from_euler(Vector3(a.gaze_pitch, C.heading_to_yaw(a.eye_yaw()), 0.0)),
+			C.p2g(at.x, at.y, at.z)))
+	else:
+		a.eyes.aim(body.eye_transform(a.gaze_yaw, a.gaze_pitch, a.eye_z() - a.base_z()))
 	a.eyes.sense(tick, a.heading + a.gaze_yaw, a.gaze_pitch)     # API 3: motion blur
 	a.eyes.request()
 	return true

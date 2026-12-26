@@ -1,6 +1,8 @@
 # Plain state of bodies and things (no engine nodes in the logic, only references to them).
 extends RefCounted
 
+const C = preload("res://scripts/consts.gd")
+
 
 ## A mark put on a body, as in the mirror test: what it is ("red spot") and where
 ## ("forehead"). Only a mirror or another's eyes show it to its wearer; a sham mark is felt
@@ -163,13 +165,27 @@ class Agent:
 			return seat_z + 0.15
 		return 0.2
 
+	## Where its eyes are (plan metres): above where it stands or sits; lying or fallen, at its
+	## head, C.LYING_HEAD of its height along its heading from where it lies.
+	func eye_point() -> Vector3:
+		if posture == "lying" or posture == "fallen":
+			var along: float = C.LYING_HEAD * height
+			return Vector3(x + along * cos(heading), y + along * sin(heading), eye_z())
+		return Vector3(x, y, eye_z())
+
+	## Where its eyes look, across: its heading turned by its gaze; lying or fallen, from its head
+	## back along its body toward its feet (as a room is seen from a pillow), turned by its gaze.
+	func eye_yaw() -> float:
+		var lying := posture == "lying" or posture == "fallen"
+		return heading + (PI if lying else 0.0) + gaze_yaw
+
 	## The points of its body that another's line of sight is checked against: its eyes, and
 	## its torso (a little above halfway from its base to its eyes; just above the floor or
 	## bed when lying or fallen).
 	func points() -> Array:
 		var eye = eye_z()
 		if posture == "lying" or posture == "fallen":
-			return [Vector3(x, y, eye), Vector3(x, y, seat_z + 0.12)]
+			return [eye_point(), Vector3(x, y, seat_z + 0.12)]
 		return [Vector3(x, y, eye), Vector3(x, y, seat_z + 0.55 * (eye - seat_z))]
 
 	## Where a hand holds things: the main hand (0) in front, the second (1) to its left.

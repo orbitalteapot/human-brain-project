@@ -1,14 +1,17 @@
-# The household's voices in the realistic world (--voices URL): a line a person says is
-# heard as sound as well as words. The words go as ever (world.gd _say, _deliver: the
-# scene cortex's text); the line is also sent to the voices service (python -m world.voices
-# serve, the voices container: Piper on the CPU, on the home network only), and when its
-# sound comes back the world delivers it to every being in earshot from where the speaker
-# stands then, as loud as their words would be there (distance and walls, world.gd
-# deliver_voice), as the owner's voice is delivered. The world never waits for it: requests
-# run beside the ticks (HTTPRequest), lockstep or not, and a line's sound is ready when it is.
+# The voices in the realistic world (--voices URL): a line a person or a being says is heard
+# as sound as well as words. The words go as ever (world.gd _say, _deliver: the scene cortex's
+# text); the line is also sent to the voices service (python -m world.voices serve, the voices
+# container: Piper on the CPU, on the home network only), and when its sound comes back the
+# world delivers it to every being in earshot from where the speaker stands then, as loud as
+# their words would be there (distance and walls, world.gd deliver_voice), as the owner's
+# voice is delivered; a being that spoke hears its own voice through its own ears, and the
+# owner's visit client hears every voice from where it was said. The world never waits for
+# it: requests run beside the ticks (HTTPRequest), lockstep or not, and a line's sound is
+# ready when it is.
 #
 # Each person speaks with their card's voice (world/household.json "voice": a model, its
-# pitch and pace); anyone else who speaks as a person with the service's default. Lines are
+# pitch and pace); a being with its own (world/being.json "voice", scripts/being.gd); anyone
+# else who speaks as a person with the service's default. Lines are
 # cached here by their text and voice (and in the service), so a line said again is heard
 # at once. At most MAX_BUSY lines are made at once and MAX_WAITING wait; a line past them is
 # heard as words only, and said so. A service that is not up yet (its name does not resolve),
@@ -18,6 +21,7 @@ extends Node
 
 const Address = preload("res://scripts/address.gd")
 const People = preload("res://scripts/people.gd")
+const Being = preload("res://scripts/being.gd")
 
 const MAX_BUSY := 2
 const MAX_WAITING := 32
@@ -79,21 +83,22 @@ func _look_up() -> void:
 		state = "refused"
 
 
-## A person's line, to be heard as sound too (world.gd _say calls this for a person): their
-## card's voice, the line's loudness at their mouth; from the cache at once when it was made
-## before, else asked of the service.
+## A line, to be heard as sound too (world.gd _say calls this for a person or a being): a
+## person's card's voice, a being's own (the being file's), the line's loudness at their mouth;
+## from the cache at once when it was made before, else asked of the service.
 func speak(a, text: String, loudness: float) -> void:
 	if (state == "waiting" or _stale) and Time.get_ticks_msec() - _checked_at >= RECHECK_MSEC:
 		_look_up()
 	if state != "on" or text == "":
 		return
 	var voice: Dictionary = {}
-	var given = People.card(a.name).get("voice", {})
+	var given = Being.voice() if a.kind == "being" else People.card(a.name).get("voice", {})
 	if given is Dictionary:
 		voice = given
 	elif given is String and given != "":
 		voice = {"model": given}
-	var key := JSON.stringify([voice.get("model", ""), voice.get("pitch", 1.0), voice.get("pace", 1.0), text]).sha256_text()
+	var key := JSON.stringify([voice.get("model", ""), voice.get("speaker", ""), voice.get("pitch", 1.0),
+		voice.get("pace", 1.0), text]).sha256_text()
 	if _cache.has(key):
 		_order.erase(key)
 		_order.append(key)
