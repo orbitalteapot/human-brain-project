@@ -698,6 +698,40 @@ def test_a_return_that_cannot_start_here_goes_back_to_how_home_was(spark, tmp_pa
     assert not (tmp_path / "rented" / "hbp-trip").exists()
 
 
+def test_the_copy_kept_from_before_a_return_is_never_packed_again_over_nor_deleted(spark, tmp_path, monkeypatch,
+                                                                                   capsys):
+    """The copy of home kept as a return begins (trip/before) is what home goes back to, and what
+    the owner is told is kept until they delete it. A return that stopped after making it (its
+    swap cut off half way) is taken up again with that copy, never one packed again from a home
+    half swapped; and the next trip's return moves an earlier trip's copy aside, never deletes it."""
+    import time
+
+    stage = tmp_path / "hbp" / "trip"
+    assert hbp.main(["trip", "out", "--host", HOST]) == 0
+    home = _home_as_it_is(spark)
+    real = trip.swap_in
+
+    def cut_off(volume, staged, root):
+        trip._wipe(volume, root)                                       # cleared, then the disk failed
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(trip, "swap_in", cut_off)
+    with pytest.raises(SystemExit):
+        hbp.main(["trip", "home"])
+    assert _home_as_it_is(spark)["life"] != home["life"]                 # home half swapped
+    monkeypatch.setattr(trip, "swap_in", real)
+    assert hbp.main(["trip", "home"]) == 0
+    first = json.loads((stage / "before" / "trip.json").read_text())
+    assert first["manifest"] == home, "the copy kept is home as it was, not the half-swapped home"
+    capsys.readouterr()
+    time.sleep(1.1)                                                    # the next trip leaves a second later
+    assert hbp.main(["trip", "out", "--host", HOST]) == 0
+    assert hbp.main(["trip", "home"]) == 0
+    assert "still kept, moved to" in capsys.readouterr().out
+    kept = {json.loads((folder / "trip.json").read_text())["packed"] for folder in stage.glob("before*")}
+    assert first["packed"] in kept and len(kept) == 2, "the earlier trip's copy too"
+
+
 def test_a_dropped_connection_does_not_stop_a_trip_it_waits_and_goes_on(spark, tmp_path, monkeypatch, capsys):
     """The rented machine's long steps run detached there; a dropped ssh session (starting a step,
     polling it, copying) is waited out, and the trip goes on."""
