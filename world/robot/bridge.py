@@ -64,7 +64,7 @@ from ..sensors import Feeling, depth_for_view, part_of, sensor_spec
 from ..world import BACK_SPEED, STRAFE_SPEED, TURN_RATE, WALK_SPEED
 from .computer import VERBS as COMPUTER_VERBS, DeskComputer
 from .driver import RobotDriver, Sensing, Skill, SkillResult, Target, describe_skill
-from .perception import PEOPLE, Perception, Tracker, load_detector, square_view
+from .perception import PEOPLE, Perception, Tracker, load_detector, square_frame, square_view
 from .safety import SafetyConfig, SafetyLayer, check_protected
 
 PathLike = Union[str, Path]
@@ -565,6 +565,11 @@ class RobotWorld(WorldClient):
                           media=self.computer.media(),
                           depth=depth, depth_size=self.view_size if depth is not None else 0, camera=camera,
                           limited=self._limited)
+        if view is not None and frame is not None and min(frame.width, frame.height) > self.view_size \
+                and any(s.face for s in seen):
+            # A face in view and a camera sharper than the view: its own square, for the
+            # face's crop (in this process only; never sent, ``Observation.to_dict``).
+            obs.full_view = square_frame(frame)
         if self.trace is not None:
             self.trace.write(self, sensing, obs, results)
         return obs

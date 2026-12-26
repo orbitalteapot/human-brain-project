@@ -510,3 +510,29 @@ def test_the_eyes_render_the_same_world_lit_as_it_is():
     redness = lambda img: ((img[..., 0].astype(int) > img[..., 1].astype(int) + 50)
                            & (img[..., 0].astype(int) > img[..., 2].astype(int) + 50)).sum()
     assert redness(marked) > redness(day)                      # the mark shows in the mirror
+
+
+# --------------------------------------------------------------------- sharper eyes --
+@pytest.mark.parametrize("where", [(6.0, 5.6, math.pi / 2, "mirror"), (2.5, 2.0, -math.pi / 2, "glass")])
+def test_the_eye_at_448_px_draws_at_224_px_what_it_drew_twice_as_finely(where):
+    """The presets that borrow vision see at 448 px: the mirror's reflection and the window
+    glass are where they were at 224 px — the masks at 448, taken 2x2, are the masks at
+    224 exactly — and the picture is the same picture, finer; what the world says it sees
+    (things, faces, the mirror's marks) is in metres and does not change with the size."""
+    x, y, heading, kind = where
+    drawn = {}
+    for size in (224, 448):
+        world = quiet(eyes=True, view_size=size, people=True)
+        world.join("Ada")
+        obs = face(world, "Ada", x, y, heading)
+        assert obs.view_size == size and len(obs.view) == size * size * 3
+        image, _, glass, mirror = world._renderer.render(world.agent("Ada"), size, extras=True)
+        drawn[size] = (image, glass, mirror, [(s.id, s.reflection, tuple(s.face), s.distance) for s in obs.seen])
+    (image, glass, mirror, said), (fine, fine_glass, fine_mirror, fine_said) = drawn[224], drawn[448]
+    mask = {"mirror": (mirror, fine_mirror), "glass": (glass, fine_glass)}[kind]
+    assert mask[0].sum() > 1000, f"the {kind} is in view"
+    for small, big in ((glass, fine_glass), (mirror, fine_mirror)):
+        assert np.array_equal(big.reshape(224, 2, 224, 2).mean(axis=(1, 3)) >= 0.5, small)
+    pooled = fine.reshape(224, 2, 224, 2, 3).astype(float).mean(axis=(1, 3))
+    assert np.abs(pooled - image.astype(float)).mean() < 2.0
+    assert said == fine_said

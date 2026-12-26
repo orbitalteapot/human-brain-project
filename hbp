@@ -2372,7 +2372,8 @@ def cmd_grow(args) -> int:
     if args.status:
         words = ["status"]
     else:
-        words = ["grow", *(["--plan"] if args.plan else []), "--per-night", str(args.per_night)]
+        words = ["grow", *(["--plan"] if args.plan else []), *(["--sight"] if args.sight else []),
+                 "--per-night", str(args.per_night)]
         if args.memory_budget_gb:
             words += ["--memory-budget-gb", str(args.memory_budget_gb)]
         words += core_words(cfg)          # every core shard that answers the core door now counts
@@ -4980,6 +4981,9 @@ the Spark, the world PC, the anchors' machine; not the gateway PC."""))
     gr.add_argument("--plan", action="store_true", help="show the plan; change nothing")
     gr.add_argument("--status", action="store_true", help="how far the growth you asked for has come")
     gr.add_argument("--per-night", type=int, default=1, help="growth steps a night takes (1)")
+    gr.add_argument("--sight", action="store_true",
+                    help="sharper sight too: its scene grid 8x8 -> 16x16 (brain/growth/ops.py: sharpen), "
+                         "when the Spark's budget allows it now (--plan shows whether it does)")
     gr.add_argument("--memory-budget-gb", type=float, default=None,
                     help="your limit on its training state (it can only lower the measured budget)")
     gr.set_defaults(func=cmd_grow)

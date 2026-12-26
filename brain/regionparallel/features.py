@@ -139,6 +139,20 @@ class _Worker:
         return (self.rate or 0.0) if rates_known else self.prior
 
 
+def _odd_geometry(spec: dict, said: Optional[dict]) -> str:
+    """Why a host's vision encoder does not read frames as ``spec`` asks (its size, its
+    pool), or "" — also when the host does not say (the fingerprint, which holds both, is
+    checked then)."""
+    if not isinstance(said, dict) or spec.get("kind") != "dinov2":
+        return ""
+    for name in ("image_size", "pool"):
+        if name in said and name in spec and int(said[name]) != int(spec[name]):
+            return (f"its vision encoder reads frames at {said.get('image_size')} px pooled "
+                    f"{said.get('pool')}x{said.get('pool')}, not the {spec.get('image_size')} px "
+                    f"pooled {spec.get('pool')}x{spec.get('pool')} asked for")
+    return ""
+
+
 def can_hold(capabilities: dict, spec: dict) -> Tuple[bool, str]:
     """Whether a host can hold an encoder: its largest GPU in fp16, else half its RAM
     in fp32 (on the CPU, slower). A stand-in is small enough for anything."""
@@ -280,6 +294,43 @@ class FeaturePool:
     def encode(self, ids: Sequence[Sequence[WindowId]], timeout: Optional[float] = None):
         """``encode(window_ids) -> features``: what a sense asks for, synchronously."""
         return self.collect(self.submit_ids(ids), timeout)
+
+    def respecify(self, specs: Dict[str, dict], cfg=None) -> List[str]:
+        """Serve ``specs`` from now on — a brain's scene grid grew, or the growth was taken
+        back (``brain/growth/ops.py``, ``sharpen``): each changed encoder is asked of every
+        host again, and its fingerprint taken afresh from the first host that serves it
+        (the weights are the same; the function is not). Shards already sent finish as they
+        were asked. Returns the encoders that changed."""
+        from dataclasses import asdict
+
+        from .encoders import key
+
+        with self._lock:
+            changed = [n for n in set(specs) | set(self.specs)
+                       if key(specs.get(n) or {}) != key(self.specs.get(n) or {})]
+            if not changed:
+                return []
+            self.specs = dict(specs)
+            if cfg is not None:
+                self.cfg = cfg
+            for name in changed:
+                self.reference.pop(name, None)
+                for refused in [k for k in self.refused if k.endswith(f"/{name}")]:
+                    del self.refused[refused]
+            workers = [w for w in self.workers.values() if not w.gone]
+            for worker in workers:
+                for name in changed:
+                    worker.encoders.pop(name, None)
+                worker.ready = bool(worker.encoders)
+        for worker in workers:
+            serve = {e: s for e, s in self.specs.items() if can_hold(worker.session.capabilities, s)[0]}
+            try:
+                worker.session.send("serve", encoders=serve, cfg=asdict(self.cfg), raw_only=self.raw_only)
+            except (OSError, ValueError):
+                self._lost(worker, "could not be told what to serve")
+        self.log(f"Senses: the hosts are asked for {', '.join(sorted(changed))} as it is now.")
+        self._wake.set()
+        return changed
 
     def serving(self, encoder: str) -> bool:
         """Whether a connected host serves ``encoder`` now (or this machine may)."""
@@ -453,15 +504,24 @@ class FeaturePool:
         kind = header.get("type")
         if kind == "serving":
             digests = header.get("encoders") or {}
+            geometry = header.get("geometry") or {}
             accepted = {}
             for encoder, digest in digests.items():
+                odd = _odd_geometry(self.specs.get(encoder) or {}, geometry.get(encoder))
+                if odd:
+                    # It does not read frames as asked (a host of other code): its features
+                    # would be another sense, whatever its weights.
+                    self.refused[f"{worker.name}/{encoder}"] = odd
+                    self.log(f"!! {worker.name}: {odd}; not used for {encoder}")
+                    continue
                 reference = self.reference.setdefault(encoder, digest)
                 if digest == reference:
                     accepted[encoder] = digest
                 else:
                     self.refused[f"{worker.name}/{encoder}"] = (
-                        f"its {encoder} encoder's weights differ from the other hosts' "
-                        f"({digest} ≠ {reference})")
+                        f"its {encoder} encoder is not the other hosts' function: its weights, "
+                        f"or the size it reads frames at and its pool, differ ({digest} ≠ "
+                        f"{reference})")
                     self.log(f"!! {worker.name}: {self.refused[f'{worker.name}/{encoder}']}; "
                              f"not used for {encoder}")
             for encoder, reason in (header.get("failed") or {}).items():

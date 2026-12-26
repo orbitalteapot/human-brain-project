@@ -269,6 +269,8 @@ and the rendered views are byte-identical):
 | one being, empty house | 4,500 ticks/s | 5,900 ticks/s |
 | a 224×224 view (rendering is most of the tick) | 9.3 ms a tick | 3.9 ms a tick |
 | one 224×224 view facing the hall mirror (two passes) | 24.5 ms | 5.8 ms |
+| a 448×448 view, the presets' eye since sight was made sharper (`bench.py world --views 448`) | | 16.3 ms a tick (4.5 at 224 on the same run) |
+| one 448×448 view facing the hall mirror | | 30.9 ms (9.7 at 224) |
 
 What changed: a person's routine no longer seeds a random generator every tick; furniture's
 measures and the rooms' lookups are kept; a look gathers the house's lights once, tests its

@@ -24,7 +24,9 @@ fingerprints between a checkpoint and the hosts.
 
 from __future__ import annotations
 
+import hashlib
 import time
+from collections import OrderedDict
 from typing import Callable, Dict, List, Optional
 
 import torch
@@ -45,6 +47,72 @@ def describe_choice(encode_here: bool, hosts: bool) -> str:
             "does; this machine never runs a frozen encoder")
 
 
+class FrameMemo:
+    """The vision encoder's features of frames it was just asked for, by the frames' bytes.
+
+    DINOv2 sees each frame of a window alone, so a frame's features do not depend on the
+    window it came in. A live tick's window holds the newest frame and the seven before it,
+    which the last tick's window held too; a relived stretch's windows share their frames
+    the same way. Without this every frame went to the hosts eight times — at 448 px, 9.6 MB
+    and 5.8 TFLOP (DINOv2-L) a tick where one new frame is 1.2 MB and 0.72. Exact: a frame
+    is remembered by all of its bytes as they would go to the encoder, and only its own
+    features are kept (the most recent ``capacity`` frames: ~70 MB at DINOv2-L's width)."""
+
+    def __init__(self, capacity: int = 512):
+        self.capacity = max(1, int(capacity))
+        self.kept: "OrderedDict[bytes, Dict[str, torch.Tensor]]" = OrderedDict()
+        self.hits = 0
+        self.misses = 0
+
+    @staticmethod
+    def key(frame: torch.Tensor) -> bytes:
+        data = frame.detach().cpu().contiguous().reshape(-1).view(torch.uint8)
+        return hashlib.blake2b(memoryview(data.numpy()), digest_size=16).digest() + \
+            str(frame.dtype).encode()
+
+    def encode(self, video: torch.Tensor, ask: Callable[[torch.Tensor], Optional[Dict[str, torch.Tensor]]]
+               ) -> Optional[Dict[str, torch.Tensor]]:
+        """``video [..., T, 3, H, W]`` as the encoder would give it (``patches [..., T, P, D]``,
+        ``cls [..., T, D]``), asking ``ask`` (``[1, n, 3, H, W]`` → features) only for the
+        frames not remembered; None when ``ask`` gives nothing (no host now)."""
+        lead = video.shape[:-3]
+        flat = video.reshape(-1, *video.shape[-3:])
+        keys = [self.key(frame) for frame in flat]
+        missing: Dict[bytes, int] = {}
+        for index, key in enumerate(keys):
+            if key not in self.kept and key not in missing:
+                missing[key] = index
+        self.hits += len(keys) - len(missing)
+        self.misses += len(missing)
+        fresh: Dict[bytes, Dict[str, torch.Tensor]] = {}
+        if missing:
+            rows = list(missing.values())
+            got = ask(flat[rows].reshape(1, len(rows), *flat.shape[1:]))
+            if got is None:
+                return None
+            for slot, key in enumerate(missing):
+                fresh[key] = {name: value.reshape(len(rows), *value.shape[2:])[slot].detach().cpu().clone()
+                              for name, value in got.items()}
+        parts = []
+        for key in keys:
+            features = fresh.get(key) or self.kept[key]
+            parts.append(features)
+        for key, features in fresh.items():
+            self.kept[key] = features
+        for key in keys:
+            if key in self.kept:
+                self.kept.move_to_end(key)
+        while len(self.kept) > self.capacity:
+            self.kept.popitem(last=False)
+        return {name: torch.stack([part[name] for part in parts]).reshape(*lead, *parts[0][name].shape)
+                for name in parts[0]}
+
+
+def _frames(modality: str, raw: torch.Tensor) -> bool:
+    """Whether ``raw`` is a vision window ``[B, T, 3, H, W]`` (what ``FrameMemo`` takes)."""
+    return modality == frozen.VISION and raw.dim() == 5
+
+
 class LocalFeatures:
     """The frozen encoders on this machine — the owner's explicit choice only."""
 
@@ -55,6 +123,7 @@ class LocalFeatures:
         self.device = torch.device(device)
         self.chunk = max(1, int(chunk))
         self.encoders: Dict[str, object] = {}
+        self.memo = FrameMemo()
 
     def encoder(self, modality: str):
         if modality not in self.encoders:
@@ -64,11 +133,25 @@ class LocalFeatures:
     def available(self, modality: str) -> bool:
         return modality in self.specs
 
+    def respecify(self, specs: Dict[str, dict], cfg=None) -> List[str]:
+        """Encode with ``specs`` from now on (its scene grid grew, or the growth was taken
+        back: ``brain/growth/ops.py``, ``sharpen``). Returns the encoders that changed."""
+        changed = [n for n in set(specs) | set(self.specs)
+                   if frozen.key(specs.get(n) or {}) != frozen.key(self.specs.get(n) or {})]
+        self.specs = dict(specs)
+        for name in changed:
+            self.encoders.pop(name, None)
+        if frozen.VISION in changed:
+            self.memo = FrameMemo(self.memo.capacity)
+        return changed
+
     def encode(self, modality: str, raw: torch.Tensor, long: bool = False,
                wait: bool = False) -> Optional[Dict[str, torch.Tensor]]:
         encoder = self.encoder(modality)
         if modality == frozen.HEARING and long:
             out = encoder.long(raw.reshape(-1, raw.shape[-1]))
+        elif _frames(modality, raw):
+            out = self.memo.encode(raw.detach().float(), encoder.features)
         else:
             out = encoder.features(raw)
         # A copy outside inference mode, on the caller's device: trainable layers take
@@ -124,6 +207,7 @@ class HostFeatures:
         self.pause_after = pause_after
         self.paused: Optional[float] = None
         self.pauses = 0
+        self.memo = FrameMemo()
 
     @property
     def specs(self) -> Dict[str, dict]:
@@ -131,6 +215,13 @@ class HostFeatures:
 
     def available(self, modality: str) -> bool:
         return self.pool.serving(modality)
+
+    def respecify(self, specs: Dict[str, dict], cfg=None) -> List[str]:
+        """The hosts serve ``specs`` from now on (``FeaturePool.respecify``)."""
+        changed = self.pool.respecify(specs, cfg)
+        if frozen.VISION in changed:
+            self.memo = FrameMemo(self.memo.capacity)
+        return changed
 
     # ------------------------------------------------------------- training
     def _waiting(self, what: str):
@@ -180,24 +271,31 @@ class HostFeatures:
         if modality == frozen.HEARING:
             tensor = tensor.reshape(-1, tensor.shape[-1])
         tensor = tensor.to(torch.float16 if modality == frozen.VISION else torch.float32)
-        if not wait:
-            try:
-                out = self.pool.raw(modality, tensor, wait=False, timeout=30.0)
-            except (TimeoutError, Exception):      # a host that left mid-request
-                return None
+        if _frames(modality, tensor):
+            # Only the frames it has not just seen go to a host (``FrameMemo``).
+            out = self.memo.encode(tensor.cpu(), lambda part: self._ask(modality, part, wait))
         else:
-            try:
-                out = self.pool.raw(modality, tensor, timeout=self.pause_after)
-            except TimeoutError:
-                self._waiting(f"{modality} features")
-                out = self.pool.raw(modality, tensor)
-            self._resumed()
+            out = self._ask(modality, tensor, wait)
         if out is None:
             return None
         if modality == frozen.HEARING and not long:
             # A window's worth: the same positions a media window has.
             out = {"frames": out["frames"][:, : frozen.frames_per_window(self.specs[modality])]}
         return {k: v.to(raw.device) for k, v in out.items()}
+
+    def _ask(self, modality: str, tensor: torch.Tensor, wait: bool):
+        if not wait:
+            try:
+                return self.pool.raw(modality, tensor, wait=False, timeout=30.0)
+            except (TimeoutError, Exception):      # a host that left mid-request
+                return None
+        try:
+            out = self.pool.raw(modality, tensor, timeout=self.pause_after)
+        except TimeoutError:
+            self._waiting(f"{modality} features")
+            out = self.pool.raw(modality, tensor)
+        self._resumed()
+        return out
 
     def digests(self) -> Dict[str, str]:
         return dict(self.pool.reference)

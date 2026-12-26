@@ -69,8 +69,19 @@ class Config:
     # A model name, ``stand-in[:width[:seed]]``, or a JSON spec, like the encoders above.
     speaker_encoder: str = "microsoft/wavlm-base-plus-sv"
     # <<< speaker
-    # DINOv2's 16x16 patch grid at 224 px, average-pooled 2x2: 64 tokens a frame.
-    vision_pool: int = 2
+    # The scene grid the brain sees: DINOv2's patch grid average-pooled to ``vision_grid``
+    # patches a side (8: 64 tokens a frame). The pool follows the image size — at 224 px
+    # DINOv2's 16x16 patches are pooled 2x2, at 448 px its 32x32 pooled 4x4 — so sharper
+    # sight is the same brain (``brain/regions/frozen.py``: ``vision_pool_for``). 16 is the
+    # finer grid a brain may grow into (``brain/growth/ops.py``: ``sharpen``, at 448 px
+    # pooled 2x2), never a preset's default. ``vision_pool`` > 0 fixes the pool instead:
+    # what a config written before the grid was a setting says (2, at 224 px).
+    vision_grid: int = 8
+    vision_pool: int = 0
+    # A brain whose scene grid grew (``sharpen``): the grid it grew from, whose tokens its
+    # finer ones begin as (a learned gate opens them to the finer detail); 0 when it was
+    # made at ``vision_grid``.
+    vision_grid_from: int = 0
     # Whisper's 50 positions a second, pooled 4x: 12.5 a second, 25 per window.
     hearing_pool: int = 4
     # Depth of the trainable transformer over Whisper's positions.
@@ -373,8 +384,14 @@ class Config:
             raise ValueError("sequence_length must be positive")
         if self.senses not in SENSES:
             raise ValueError(f"senses must be one of {SENSES}, not {self.senses!r}")
-        if self.ctc_upsample < 1 or self.vision_pool < 1 or self.hearing_pool < 1:
-            raise ValueError("ctc_upsample, vision_pool and hearing_pool must be positive")
+        if self.ctc_upsample < 1 or self.hearing_pool < 1:
+            raise ValueError("ctc_upsample and hearing_pool must be positive")
+        if self.vision_grid < 1 or self.vision_pool < 0 or self.vision_grid_from < 0:
+            raise ValueError("vision_grid must be positive; vision_pool and vision_grid_from "
+                             "0 (follow the image size; made at this grid) or positive")
+        if self.vision_grid_from and self.vision_grid != 2 * self.vision_grid_from:
+            raise ValueError("a grown scene grid is twice the grid it grew from "
+                             f"({self.vision_grid} from {self.vision_grid_from})")
         if self.teacher_max_gb < 0:
             # Caught here rather than at load time, which is after the brain is built:
             # a typo should not cost the minutes it takes to get there.
@@ -494,11 +511,13 @@ class Config:
 # episodic stores (``brain.hardware.life_plan``, docs/hardware.md has the table).
 
 #: What the presets from 16 GB up share: borrowed senses — frozen DINOv2 ViT-B/14 and
-#: Whisper large-v3-turbo's encoder on the feature hosts, read at 224 px. Their notes'
-#: memory (``brain.hardware.training_memory``: state, activations, the full episodic
-#: bank, features in flight) is an upper bound: the per-window activation figure was
-#: measured on grown senses, whose frame encoder borrowed vision does not have.
-BORROWED = {"senses": "pretrained", "image_size": 224}
+#: Whisper large-v3-turbo's encoder on the feature hosts, DINOv2 reading each frame at
+#: 448 px (32x32 patches, pooled 4x4 to the brain's 8x8 scene grid: the brain and its
+#: tokens are what they were at 224 px, its sight twice as sharp — docs/senses.md). Their
+#: notes' memory (``brain.hardware.training_memory``: state, activations, the full
+#: episodic bank, features in flight) is an upper bound: the per-window activation figure
+#: was measured on grown senses, whose frame encoder borrowed vision does not have.
+BORROWED = {"senses": "pretrained", "image_size": 448}
 
 PRESETS = {
     # Small cards. Shallower as well as narrower: at a few hundred million parameters

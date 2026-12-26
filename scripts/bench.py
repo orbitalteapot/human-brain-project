@@ -11,7 +11,8 @@ Parts (all by default, ``godot`` when a Godot binary is found):
 
 * ``world`` — the fast reference world (``world/world.py``), ticks a second: one being and the
   household on a summer morning, on a busy evening, on a winter afternoon with a date and
-  weather (the lamps lit), an empty house; and with a rendered 224x224 view (``world/eyes.py``).
+  weather (the lamps lit), an empty house; and with a rendered view (``world/eyes.py``) at
+  224x224 and at 448x448, the size the presets that borrow vision see at (``--views``).
 * ``life`` — a life's tick end to end (``live_in_world.Living.tick``: the senses, the brain's
   forward pass, the Mind, the research record), in the in-process reference house, ms a tick.
 * ``accelerated`` — one step of its accelerated infancy (``brain/embodiment/growing.py``:
@@ -20,7 +21,9 @@ Parts (all by default, ``godot`` when a Godot binary is found):
   of its night (``live_in_world.Living._phases``) runs with the budget a night compressed into
   ``--night-minutes`` gives it: seconds each, and what it did (its steps are in the summary).
 * ``godot`` — the realistic world (Godot, headless, ``--pace lockstep``, no view): a being
-  acting at once, ms an act, and the world's own step and observations (``--timing``).
+  acting at once, ms an act, and the world's own step and observations (``--timing``);
+  with ``--godot-view N`` its eye renders an N x N view (under ``xvfb-run`` with OpenGL:
+  on a machine without a GPU that is software rendering, an upper bound).
 
 The brain is the tiny one the tests and the soak use (``tests/test_embodiment.py`` ``tiny()``,
 64 wide, ~1M parameters) on the CPU, unless ``--preset`` names another (its checkpoint is
@@ -160,9 +163,8 @@ def bench_world(args, clock: Clock) -> Dict[str, Any]:
         ("a winter afternoon (2027-01-15, weather), 16:30",
          dict(seed=0, date="2027-01-15", start="16:30", weather=True), args.world_ticks),
         ("one being, empty house", dict(seed=0, people=False), args.world_ticks),
-        ("one being and the household, a 224x224 view", dict(seed=0, eyes=True, view_size=224),
-         max(args.world_ticks // 10, 50)),
-    ]
+    ] + [(f"one being and the household, a {size}x{size} view", dict(seed=0, eyes=True, view_size=size),
+          max(args.world_ticks // (10 * max(size // 224, 1) ** 2), 25)) for size in args.views]
     rng = random.Random(1)
     actions = [Action(forward=rng.choice([0.0, 1.0, 1.0, 0.5]), turn=rng.uniform(-1.0, 1.0))
                for _ in range(997)]
@@ -297,7 +299,12 @@ def bench_godot(args) -> Dict[str, Any]:
         port = probe.getsockname()[1]
     token = folder / "admin-token"
     log = open(folder / "godot.log", "w+")
-    command = [binary, "--headless", "--path", str(REPO / "world" / "realistic"), "--", "--server",
+    view = int(getattr(args, "godot_view", 0) or 0)
+    command = [binary, "--headless", "--path", str(REPO / "world" / "realistic")]
+    if view:                     # its eye drawn: a display and OpenGL (software without a GPU)
+        command = ["xvfb-run", "-a", "-s", "-screen 0 1280x720x24", binary, "--path",
+                   str(REPO / "world" / "realistic"), "--rendering-driver", "opengl3"]
+    command += ["--", "--server",
                "--clock", "sim", "--start", "09:00", "--pace", "lockstep", "--port", str(port),
                "--timing", "100", "--quit-after", "900", "--admin-token-file", str(token),
                "--being-token-file", str(folder / "being-token"),
@@ -310,8 +317,11 @@ def bench_godot(args) -> Dict[str, Any]:
                 log.seek(0)
                 raise RuntimeError("the Godot world did not start:\n" + log.read()[-2000:])
             time.sleep(0.2)
-        world = RealisticWorld(f"ws://127.0.0.1:{port}/ws", admin_token=token.read_text().strip(), timeout=60)
+        world = RealisticWorld(f"ws://127.0.0.1:{port}/ws", admin_token=token.read_text().strip(),
+                               timeout=600, view_size=view)
         world.join("Ada")
+        if view:
+            world.place("Ada", 6.0, 5.6, 1.5708)          # the hall, the mirror in view (two passes)
         rng = random.Random(1)
         for _ in range(20):
             world.act("Ada", Action(forward=1.0, turn=rng.uniform(-1.0, 1.0)))
@@ -338,9 +348,10 @@ def bench_godot(args) -> Dict[str, Any]:
     step = statistics.mean(t["step_ms"] for t in timing) if timing else float("nan")
     send = statistics.mean(t["observe_send_ms"] for t in timing) if timing else float("nan")
     median = 1000 * statistics.median(times)
-    say(f"  godot  lockstep, headless, no view: {len(times) / sum(times):.1f} ticks/s · an act {median:.1f} ms "
+    how = f"a {view}x{view} view under xvfb" if view else "headless, no view"
+    say(f"  godot  lockstep, {how}: {len(times) / sum(times):.1f} ticks/s · an act {median:.1f} ms "
         f"(median) · the world's step {step:.2f} ms, its observations {send:.2f} ms")
-    return {"ticks_per_second": round(len(times) / sum(times), 1), "act_ms_median": round(median, 2),
+    return {"view": view, "ticks_per_second": round(len(times) / sum(times), 1), "act_ms_median": round(median, 2),
             "step_ms": round(step, 3), "observe_send_ms": round(send, 3)}
 
 
@@ -370,6 +381,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--night-minutes", type=float, default=3.0, help="the night compressed into this")
     parser.add_argument("--godot", default=None, help="the Godot binary")
     parser.add_argument("--godot-ticks", type=int, default=300)
+    parser.add_argument("--godot-view", type=int, default=0,
+                        help="the Godot being's eye, pixels a side (0: none, headless)")
+    parser.add_argument("--views", type=lambda v: [int(x) for x in v.split(",") if x], default=[224, 448],
+                        help="the reference world's rendered views, pixels a side (default 224,448)")
     parser.add_argument("--tmp", default=None, help="where the temporary lives go")
     parser.add_argument("--json", default=None, help="also write the numbers here")
     args = parser.parse_args(argv)

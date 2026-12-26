@@ -6,7 +6,7 @@ and after, the way ``body_change.py`` holds a change of body to it:
 
 * **carried** — every tensor it had is still there (model and slow copy): unchanged, or,
   where it grew wider, with every value it had in place and only new rows or columns
-  added; the only new tensors are the grown layers';
+  added; the only new tensors are the grown layers' (and a finer scene grid's gate);
 * **autobiography** — every episode it held, in order, and the growth told as growth;
 * **identity** — its name, as ``body_change.identity`` reads it;
 * **self-predictions** — on moments without a world, its self-system's confidence,
@@ -26,6 +26,9 @@ from .body_change import Check, Report, identity, self_predictions
 
 #: Growth sums over more terms (zeros among them), so a result may round differently.
 TOLERANCE = 1e-5
+#: Where a growth's new tensors may be: a workspace layer (deeper), a finer scene grid's
+#: gate (``brain/growth/ops.py``: ``sharpen``).
+GROWN = (".workspace.layers.", "visual_cortex.detail")
 
 
 def _prefix(old: torch.Tensor, new: torch.Tensor) -> bool:
@@ -56,7 +59,7 @@ def carried(before: dict, after: dict) -> Check:
             else:
                 changed.append(name)
         added += [n for n in new if n not in old]
-    stray = [n for n in added if ".workspace.layers." not in n]
+    stray = [n for n in added if not any(part in n for part in GROWN)]
     ok = not changed and not missing and not stray
     detail = (f"{kept} tensors identical, {widened} widened with every value in place, "
               f"{len(added)} new (the grown layers')")

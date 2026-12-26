@@ -44,13 +44,14 @@ python scripts/brain_map.py --preset spark-max --out /tmp/map/ --png  # another 
 </picture>
 
 - **Outside the brain.** The world gives it, each 2 s window:
-  - 8 frames at 224 px;
+  - 8 frames at 448 px;
   - 32,000 samples of sound;
   - the words it reads or hears;
   - the things, voices and sounds it perceives, its body, and its last action;
   - its measured state: telemetry, drives, age, and its own 24 interoceptive channels.
-- **Frozen, on a GPU PC.** DINOv2-B turns each frame into a 16 × 16 patch grid, pooled
-  2 × 2 to 8 × 8: 64 patches × 768, plus the CLS token. Whisper's encoder turns the
+- **Frozen, on a GPU PC.** DINOv2-B turns each frame into a 32 × 32 patch grid, pooled
+  4 × 4 to 8 × 8: 64 patches × 768, plus the CLS token (the pool follows the image size to
+  the brain's scene grid: at 224 px it was 16 × 16 pooled 2 × 2). Whisper's encoder turns the
   window into 25 positions × 1280. Neither is part of the brain or trained.
 - **Senses and relay.**
   - Slot attention groups the patches into 12 object slots of 2048, carried from frame

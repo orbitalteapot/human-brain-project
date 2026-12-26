@@ -72,8 +72,9 @@ def test_stand_ins_have_the_pretrained_shapes_and_are_one_function_everywhere():
     other = build_encoder({**SPECS["vision"], "seed": 1})
     assert other.digest() != vision.digest()
 
-    # The owner's encoders, on the wire: DINOv2-B at 224 px is 64+1 tokens of 768 per
-    # frame, Whisper large-v3-turbo 25 frames of 1280 per 2 s window, in fp16.
+    # The owner's encoders, on the wire: DINOv2-B at 448 px pooled 4x4 (as at 224 px pooled
+    # 2x2) is 64+1 tokens of 768 per frame, Whisper large-v3-turbo 25 frames of 1280 per
+    # 2 s window, in fp16.
     real = pretrained_specs()
     assert feature_bytes(real["vision"], Config()) == 2 * 8 * 65 * 768
     assert feature_bytes(real["hearing"], Config()) == 2 * 25 * 1280
@@ -122,6 +123,33 @@ def test_shards_in_flight_follow_measured_throughput(tmp_path):
     pool._dispatch()
     assert not any(kind == "encode" for kind, _ in odd.sent)
     assert "differ" in pool.refused["odd/vision"]
+
+
+def test_a_host_reading_frames_at_another_size_is_never_one_sense_with_the_others(tmp_path):
+    """A 224 px host beside a 448 px one would be one sense seeing two worlds: the size and
+    the pool are in the fingerprint, and a host that says it reads frames otherwise than it
+    was asked is refused even before its fingerprint is compared."""
+    big = {**SPECS["vision"], "image_size": 56, "pool": 4}          # 8x8 patches pooled to 2x2
+    small = {**SPECS["vision"], "image_size": 28, "pool": 2}        # 4x4 pooled to 2x2
+    a, b = build_encoder(big), build_encoder(small)
+    assert (a.side, b.side) == (2, 2), "the same scene grid"
+    assert a.digest() != b.digest(), "the same weights, another function"
+    assert build_encoder(dict(big)).digest() == a.digest()
+    video = tmp_path / "film.mp4"
+    video.write_bytes(b"x" * 10)
+    first, second, third = FakeSession("first", 1.0), FakeSession("second", 1.0), FakeSession("third", 1.0)
+    server = SimpleNamespace(_cond=__import__("threading").Condition(),
+                             sessions={"first": first, "second": second, "third": third})
+    pool = FeaturePool(server, {"vision": big}, video, CFG, log=lambda _: None)
+    pool._discover()
+    first.listener({"type": "serving", "encoders": {"vision": a.digest()},
+                    "geometry": {"vision": {"image_size": 56, "pool": 4, "side": 2}}}, b"")
+    second.listener({"type": "serving", "encoders": {"vision": a.digest()},
+                     "geometry": {"vision": {"image_size": 28, "pool": 2, "side": 2}}}, b"")
+    third.listener({"type": "serving", "encoders": {"vision": b.digest()}}, b"")
+    assert pool.serving("vision") and "first/vision" not in pool.refused
+    assert "28 px" in pool.refused["second/vision"] and "56 px" in pool.refused["second/vision"]
+    assert "size it reads frames at" in pool.refused["third/vision"]
 
 
 # --------------------------------------------------------------- real hosts

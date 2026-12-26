@@ -241,6 +241,21 @@ skin, light brown hair and green eyes. Anyone without a look of their own, a vis
 drawn by their name, never with the skin and hair of the being or of one of the house
 (`world/being.py` `Looks`; `tests/looks.json` holds both worlds to it).
 
+How large a face is in its eyes, measured in the reference world (a face turned towards
+it, square 90-degree eye; `Seen.face`'s box):
+
+| distance | at 224 px (before) | at 448 px (the presets that borrow vision now) |
+|---|---|---|
+| 1 m | 24.6 px across | 49.3 px |
+| 2.5 m | 9.9 px | 19.7 px |
+| 4 m | 6.2 px: too small to look at | 12.3 px |
+
+A face narrower than 8 pixels of the eye's frame is not looked at (`faces.MIN_PIXELS`): a
+floor on what the frame holds, kept in pixels and not lowered, since nothing measured
+DINOv2 on smaller faces. With the sharper eye it makes out faces to about 6 m rather than
+3. The crop, grown 15% a side, is resized to DINOv2's input (448 px) as DINOv2 itself
+resizes, so the hosts are given exactly what they read.
+
 ## How it comes to like them, and how they feel
 
 It is not told whom to like. Each person's bond with it is learned from its own
