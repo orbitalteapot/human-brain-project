@@ -1852,7 +1852,40 @@ class LifespanTrainer:
         if terms is not None:
             for name, value in collected.items():
                 terms[name] = value / max(len(observations), 1)
+            ranking = self._confidence_ranking(observations)
+            if ranking is not None:
+                terms["self.discrimination"] = self.cfg.confidence_ranking_weight * ranking
         return total / max(len(observations), 1), merged
+
+    def _confidence_ranking(self, observations) -> Optional[torch.Tensor]:
+        """The anterior cingulate's confidence ordering its answers as their correctness orders them:
+        over every pair of the step's labelled answers (every window, every row) whose share of
+        right tokens differs by more than ``RANKING_MARGIN``, a logistic loss on the difference of
+        their confidence logits (a pairwise ranking loss, Burges et al. 2005). The confidence loss
+        asks each answer's confidence to match its correctness on average (calibration); this asks
+        it to tell its better answers from its worse ones (metacognitive sensitivity, the type-2
+        AUROC of Fleming & Lau 2014), which is what a monitor of its own performance is for. None
+        with fewer than two such answers."""
+        logits, correct = [], []
+        for observation in observations:
+            meta, right, labelled = (observation.get("metacognition"), observation.get("correct"),
+                                     observation.get("labelled"))
+            if meta is None or right is None or labelled is None or not bool(labelled.any()):
+                continue
+            keep = labelled.reshape(-1).to(meta["logit"].device, torch.bool)
+            logits.append(meta["logit"].reshape(-1)[keep].float())
+            correct.append(right.reshape(-1).to(meta["logit"].device)[keep].float())
+        if not logits:
+            return None
+        logit, right = torch.cat(logits), torch.cat(correct).detach()
+        better = (right.unsqueeze(1) - right.unsqueeze(0)) > self.RANKING_MARGIN
+        if not bool(better.any()):
+            return None
+        difference = logit.unsqueeze(1) - logit.unsqueeze(0)
+        return F.softplus(-difference[better]).mean()
+
+    #: How much better one answer must be than another for its confidence to be asked to be higher.
+    RANKING_MARGIN = 0.05
 
     @torch.no_grad()
     def _remember_self(self, observations) -> None:

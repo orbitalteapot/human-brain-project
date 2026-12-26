@@ -350,3 +350,46 @@ def test_dopamine_is_the_striatums_teaching_signal():
     trainer._optimize = take
     life_for(trainer).step()
     assert any(g is not None and float(g.abs().sum()) > 0 for g in grads["g"])
+
+
+# ------------------------------------------------------------------ the cingulate's ranking
+def test_confidence_is_asked_to_order_answers_as_their_correctness_does():
+    trainer = trainer_for(tiny())
+    logit = torch.tensor([2.0, -1.0, 0.0], requires_grad=True)
+    observations = [{"metacognition": {"logit": logit}, "correct": torch.tensor([0.9, 0.1, 0.5]),
+                     "labelled": torch.tensor([True, True, True])}]
+    loss = trainer._confidence_ranking(observations)
+    loss.backward()
+    assert float(loss) < 0.2                          # already ordered: little to learn
+    wrong = torch.tensor([-1.0, 2.0, 0.0], requires_grad=True)
+    reversed_loss = trainer._confidence_ranking(
+        [{"metacognition": {"logit": wrong}, "correct": torch.tensor([0.9, 0.1, 0.5]),
+          "labelled": torch.tensor([True, True, True])}])
+    reversed_loss.backward()
+    assert float(reversed_loss) > float(loss) and float(wrong.grad[0]) < 0 < float(wrong.grad[1])
+    # Answers that are all as right as each other, or unlabelled, ask nothing.
+    assert trainer._confidence_ranking([{"metacognition": {"logit": logit}, "correct": torch.full((3,), 0.5),
+                                         "labelled": torch.tensor([True, True, True])}]) is None
+    assert trainer._confidence_ranking([{"metacognition": {"logit": logit}, "correct": torch.tensor([0.9, 0.1, 0.5]),
+                                         "labelled": torch.tensor([False, False, False])}]) is None
+
+
+# ------------------------------------------------------------------ more moods
+def test_a_rooms_person_can_be_low_or_cheerful_moody_and_quick_to_settle():
+    from world.moods import Mood
+
+    low, high = FakeWorld(seed=3, temperament=-0.5), FakeWorld(seed=3, temperament=0.6)
+    assert low.person.mood.valence == -0.5 and high.person.mood.valence == 0.6
+    assert FakeWorld(seed=3).person.mood.set_point == Mood.of(seed=1003).set_point   # as anyone, by default
+    mood = Mood.of(seed=1, set_point=0.0, answer_spacing=60.0, settle_seconds=30.0)
+    mood.answered()
+    lifted = mood.valence
+    mood.answered()                                    # again within the minute: no further lift
+    assert lifted == pytest.approx(0.05) and mood.valence == lifted
+    mood.step(61.0)
+    mood.answered()
+    assert mood.valence > 0.0 and mood.lifted_at == mood.clock
+    everyone = Mood.of(seed=1, set_point=0.0)
+    everyone.answered()
+    everyone.answered()
+    assert everyone.valence == pytest.approx(0.10)     # by default every answer lifts, as it did
