@@ -1700,6 +1700,20 @@ class Living:
                     self.research.close()
 
 
+def save_and_close(living) -> None:
+    """However a life ends: what it lives with is saved (``Living.save``), and then it leaves
+    the world and its memory and record are closed (``Living.close``) even when the save
+    failed (a full disk, a store that would not write). Closing saves its people memory and
+    flushes its lifelog to the disk, writes the record's ``life.stop`` and lets the writer's
+    locks go; a failed save used to skip all of it, so a stop that could not write the
+    biggest file (its episodes) lost the people it had met since the night too. The save's
+    error is raised after."""
+    try:
+        living.save()
+    finally:
+        living.close()
+
+
 def kept_file(args, name: str) -> Path:
     """A file of what the life keeps with its life memory: ``<state dir>/memory/<name>``
     (``brain.memory.recollection.beside``), which a fork copies and forgetting sweeps."""
@@ -1916,8 +1930,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except KeyboardInterrupt:
         pass
     finally:
-        living.save()
-        living.close()
+        save_and_close(living)
     return 0
 
 

@@ -305,8 +305,7 @@ def live(args, cfg, device, research=None) -> int:
     except KeyboardInterrupt:
         pass
     finally:
-        living.save()
-        living.close()
+        live_in_world.save_and_close(living)        # closed even when the save failed
     return 0
 
 

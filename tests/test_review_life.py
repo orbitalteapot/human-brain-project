@@ -8,7 +8,9 @@ and scripts/): each test fails without its fix.
 * the toolbox keeps the newest results of its calls, not every one its life made
   (``ToolBox.history``);
 * the ``change`` action reads and offers its voice only files it may change, never a
-  protected one nor one outside its repository (``Mind._change_own_code``).
+  protected one nor one outside its repository (``Mind._change_own_code``);
+* a life whose save fails as it stops still leaves the world and closes its memory and its
+  record (``live_in_world.save_and_close``, for ``live_in_world.py`` and ``run_life.py``).
 """
 
 from __future__ import annotations
@@ -142,3 +144,37 @@ def test_its_voice_is_shown_only_files_it_may_change(tmp_path, monkeypatch):
         assert said == "[change] the voice did not pick a file it may change", picked
         assert len(voice.prompts) == 1 and "OWNER'S KEY" not in "".join(voice.prompts)
         assert mind.last_change is None
+
+
+# ------------------------------------------------------------------ stopping
+def test_a_life_whose_save_fails_as_it_stops_still_closes(monkeypatch):
+    """A stop runs ``save`` and then ``close``; when ``save`` raised (a full disk, at its
+    episodes, the biggest file), ``close`` never ran: its people memory (saved after the
+    episodes) was lost, its lifelog not flushed to the disk, the record's ``life.stop`` never
+    written, and its body left standing in the world."""
+    import argparse
+
+    import live_in_world
+    import run_life
+
+    done = []
+
+    class Living:
+        def __init__(self, *args, **kwargs):
+            self.research = None
+
+        def run(self, ticks=None):
+            done.append("lived")
+
+        def save(self):
+            done.append("save")
+            raise OSError(28, "No space left on device")
+
+        def close(self, reason="closed"):
+            done.append("closed")
+
+    monkeypatch.setattr(live_in_world, "Living", Living)
+    args = argparse.Namespace(port=0, ticks=1)
+    with pytest.raises(OSError):
+        run_life.live(args, None, None)
+    assert done == ["lived", "save", "closed"]
