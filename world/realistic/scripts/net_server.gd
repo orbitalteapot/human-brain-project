@@ -126,6 +126,11 @@ var _first_act_ms := 0             # when a being first acted for the coming tic
 var _held := false
 
 
+## One connection and what it is: the being's, a visitor's, a person-runner's (``kind``
+## "host") or an admin client's (no kind until it joins). It keeps the WebSocket and its
+## door, what was asked for at the join (view, audio, film frames, depth), the action, input
+## and words waiting for the next tick, what is held back while a view is being drawn, and
+## its message and sound budgets.
 class Session:
 	var ws: WebSocketPeer
 	var name = ""
@@ -157,6 +162,11 @@ class Session:
 	var failures = 0
 
 
+## Starts serving the world: the admin and being tokens (read from their owner-only files,
+## or made there), who may join (net_join.gd), the door's loopback (net_gate.gd), the ASR
+## host when it is on the home network, and the listening socket. The world is driven by
+## this node from now on (``world.driven``). Views are read after each frame is drawn
+## (``_on_frame_drawn``). False, with the error said, when it cannot serve.
 func start(the_world, options: Dictionary) -> bool:
 	world = the_world
 	world.driven = true
@@ -219,10 +229,10 @@ func start(the_world, options: Dictionary) -> bool:
 	return true
 
 
+## The admin token when none was given: the one in the owner's token file if there is
+## one, else a new random one written there. The file is made readable and writable by
+## its owner only (0600) before the token goes into it.
 static func _owner_token(path: String) -> String:
-	# The admin token when none was given: the one in the owner's token file if there is
-	# one, else a new random one written there. The file is made readable and writable by
-	# its owner only (0600) before the token goes into it.
 	var token := ""
 	if NetJoin.is_link(path):
 		# FileAccess follows links: whoever planted one would choose the token, or have it
@@ -252,6 +262,9 @@ static func _owner_token(path: String) -> String:
 
 
 # ----------------------------------------------------------------- the clock --
+## Every physics frame: reads the sockets, and moves the world on. Real time: as many ticks
+## as the time passed at ``speed`` makes (at most 20 a frame; a world that falls further
+## behind drops the rest rather than racing to catch up). Lockstep: ``_lockstep`` decides.
 func _physics_process(delta: float) -> void:
 	_poll()
 	if pace == "lockstep":
@@ -267,6 +280,8 @@ func _physics_process(delta: float) -> void:
 		_acc = 0.0
 
 
+## Every frame: under lockstep, reads the sockets and ticks as soon as every being has acted
+## (see below); and every 15 frames the window's status line.
 func _process(_delta: float) -> void:
 	if pace == "lockstep":
 		# Lockstep ticks as soon as every connected being has acted, not at the next physics
@@ -286,6 +301,11 @@ func _process(_delta: float) -> void:
 			port, pace, ", ".join(names) if not names.is_empty() else "nobody"]
 
 
+## Lockstep's rule for when to tick: once every connected being has acted for the coming
+## tick. A tick held for the library (``_held``) sends its observations once the library has
+## answered. A being that has not acted ``lockstep_patience`` seconds after the first of the
+## others did is left out until it acts again. A tick waits while the library is still
+## sending what it needs (the catalogue, a film's dialogue, a book's pages).
 func _lockstep() -> void:
 	if _held:
 		if world.activities != null and world.activities.waiting():
@@ -325,6 +345,10 @@ func _connected_beings() -> Array:
 	return out
 
 
+## One world tick: each being's action and each visitor's input, words and verb are handed
+## to the world, the world steps, a scenario moves on, and the tick's observations go out
+## (``_observe``), unless, in lockstep, a film's frame or new dialogue is still on its way
+## from the library: then they wait (``_held``) until ``_lockstep`` sees it has come.
 func tick() -> void:
 	for s in sessions:
 		if s.name == "" or world.agent(s.name) == null:
@@ -359,8 +383,12 @@ func tick() -> void:
 	_observe()
 
 
+## The tick's observations: the beings', the hosted people's perceptions, the visitors' ticks.
+##
+## A being gets its observation (its view, if any, after the next frame is drawn); a hosted
+## person a perception every ``every`` ticks, or at once when someone speaks to them; a
+## visitor the world's state and what it heard.
 func _observe() -> void:
-	# The tick's observations: the beings', the hosted people's perceptions, the visitors' ticks.
 	for s in sessions:
 		if s.kind == "being" and s.waiting:
 			s.waiting = false
@@ -388,6 +416,8 @@ func _observe() -> void:
 			"events": obs["events"], "sounds": obs["sounds"], "media": obs.get("media", [])})
 
 
+## Adds a tick's cost to the --timing sums (its step, its observations, and the wait since
+## the last one) and prints their means every ``timing_every`` ticks.
 func _timed(began: int, stepped: int, sent: int) -> void:
 	var t: Dictionary = _timing
 	if t["last"] > 0:
@@ -412,6 +442,8 @@ func _flush(s) -> void:
 		s.door.pump_out()
 
 
+## Sends a JSON message, or keeps it in the session's outbox while an observation with a
+## view is being drawn, so messages never overtake that observation.
 func _send_text(s, message: Dictionary) -> void:
 	var text = JSON.stringify(message)
 	if s.holding_for_view > 0:
@@ -420,6 +452,10 @@ func _send_text(s, message: Dictionary) -> void:
 		s.ws.send_text(text)
 
 
+## Builds a being's observation and sends it: at once with no view (or a dark one asleep);
+## otherwise its eyes are asked for a frame and the observation waits in the capture queue
+## until that frame has been drawn. Film frames go only to a being that asked for them; a
+## running scenario records each observation.
 func _send_observation(s) -> void:
 	var a = world.agent(s.name)
 	if a == null:
@@ -446,6 +482,9 @@ func _send_observation(s) -> void:
 		_flush_message(s, obs, PackedByteArray(), audio)
 
 
+## Sends an observation: the JSON message, then the binary frames it announces in order (the
+## view, depth when asked for and the right size, the film frames), then each piece of sound
+## heard with its own header. A view that did not come is announced as none.
 func _flush_message(s, obs: Dictionary, view: PackedByteArray, audio: Array,
 		depth: PackedByteArray = PackedByteArray()) -> void:
 	if s.ws.get_ready_state() != WebSocketPeer.STATE_OPEN:
@@ -474,6 +513,9 @@ func _flush_message(s, obs: Dictionary, view: PackedByteArray, audio: Array,
 			s.ws.put_packet(item["pcm"])
 
 
+## After each frame is drawn: every view asked for before this frame is read (and its
+## depth), its observation is sent, and a session with no views still pending gets the
+## messages held behind them, sent at once.
 func _on_frame_drawn() -> void:
 	if _capture_queue.is_empty():
 		return
@@ -504,6 +546,10 @@ func _on_frame_drawn() -> void:
 
 
 # --------------------------------------------------------------- receiving --
+## Reads the sockets (called every frame): new connections go to the door, doors it lets in
+## become sessions on Godot's WebSocketPeer, each session's messages are read within its
+## budget and handled, and closed sessions are taken away (a visitor's avatar leaves; a
+## hosted person goes back to their routine; a being's body stays, for it to join again).
 func _poll() -> void:
 	while server.is_connection_available():
 		gate.knock(server.take_connection(), sessions.size() < max_sessions)    # net_gate.gd
@@ -556,6 +602,9 @@ func _poll() -> void:
 		# a being's body stays: joining again with the same name takes it back
 
 
+## One message from a session: joins (checked by net_join.gd), actions, renames, a visitor's
+## input, words, verbs, pose, voice and remote, a person-runner's messages, and everything
+## else as an admin message.
 func _handle(s, m: Dictionary) -> void:
 	var t = str(m.get("type", ""))
 	match t:
@@ -708,8 +757,8 @@ func _handle(s, m: Dictionary) -> void:
 			_admin(s, t, m)
 
 
+## A hosted person's goal, words, or release (see _host).
 func _host_message(s, t: String, m: Dictionary) -> void:
-	# A hosted person's goal, words, or release (see _host).
 	if s.kind != "host" or s.name == "" or world.agent(s.name) == null:
 		_send_text(s, {"type": "error", "error": "not hosting anyone"})
 		return
@@ -736,11 +785,15 @@ func _host_message(s, t: String, m: Dictionary) -> void:
 		_send_text(s, {"type": "released", "name": who})
 
 
+## A session's budget: messages (a visitor's or an unknown connection's 250 a second, up to
+## 500 at once: the visit client sends ~70 a second while its owner talks; the being's, a
+## host's or the owner's 2000, up to 4000; a binary frame costs a tenth), or a visitor's
+## sound in bytes (128 KB a second, up to 512 KB at once).
+##
+## A token bucket: the allowance refills with the time since the last message and is spent
+## by each one; false when it has run out (a message over budget closes the session, sound
+## over budget is dropped).
 func _spend(s, cost: float, sound: bool = false) -> bool:
-	# A session's budget: messages (a visitor's or an unknown connection's 250 a second, up to
-	# 500 at once: the visit client sends ~70 a second while its owner talks; the being's, a
-	# host's or the owner's 2000, up to 4000; a binary frame costs a tenth), or a visitor's
-	# sound in bytes (128 KB a second, up to 512 KB at once).
 	var now := Time.get_ticks_msec()
 	var seconds := float(now - s.at) * 0.001
 	s.at = now
@@ -759,6 +812,9 @@ func _spend(s, cost: float, sound: bool = false) -> bool:
 	return true
 
 
+## A binary frame: a visitor's piece of voice (announced by an "audio" message), heard at
+## once by the beings that listen and kept for transcription (at most the last minute at 16
+## kHz). Sound past its budget is dropped.
 func _binary(s, packet: PackedByteArray) -> void:
 	if s.kind != "visitor" or not s.expect_audio:
 		return
@@ -772,8 +828,12 @@ func _binary(s, packet: PackedByteArray) -> void:
 
 
 # ------------------------------------------------------------------ hosting --
+## A person-runner takes one of the people: the owner's admin token only.
+##
+## It is sent the person's card, goals, the rule about what they are, the hosting settings,
+## the places and rooms they may name, and what they can do; the person's routine stops
+## while they are hosted.
 func _host(s, m: Dictionary) -> void:
-	# A person-runner takes one of the people: the owner's admin token only.
 	if not join.is_admin(str(m.get("token", ""))):
 		s.failures += 1
 		_send_text(s, {"type": "error", "error": "hosting people wants the admin token", "refused": "token"})
@@ -818,6 +878,8 @@ func _host(s, m: Dictionary) -> void:
 		"tick_seconds": C.TICK_SECONDS, "world": "realistic"})
 
 
+## The person goes back to their routine and the templates, unless another runner hosts them
+## now.
 func _release(who: String) -> void:
 	for other in sessions:
 		if other.kind == "host" and other.name == who and other.ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
@@ -828,6 +890,12 @@ func _release(who: String) -> void:
 
 
 # ------------------------------------------------------------------- admin --
+## An admin message: "hello" for anyone, everything else with the admin token (or the
+## being's token for what BEING_MAY lets it do). The reply has the message's type and id; an
+## unknown type is an error. These are the evaluator's and the owner's: scenarios and their
+## results, questions to the people, advancing the clock, snapshots, the household and its
+## modes, setting the time, the log, marks, mirrors, needs, placing bodies, the remote and
+## the catalogue.
 func _admin(s, t: String, m: Dictionary) -> void:
 	var reply = {"type": t, "id": m.get("id", null)}
 	if t != "hello" and not join.is_admin(str(m.get("token", ""))) and not join.being_may(t, m):
@@ -949,6 +1017,7 @@ func _admin(s, t: String, m: Dictionary) -> void:
 
 
 # -------------------------------------------------------------- the owner's voice --
+## PCM16 mono sound in a WAV file's bytes, as a transcription endpoint takes it.
 static func wav(pcm: PackedByteArray, rate: int) -> PackedByteArray:
 	var b = StreamPeerBuffer.new()
 	b.big_endian = false
@@ -968,12 +1037,15 @@ static func wav(pcm: PackedByteArray, rate: int) -> PackedByteArray:
 	return b.data_array
 
 
+## An OpenAI-compatible transcription endpoint (python -m world.asr_host on the GPU PC;
+## faster-whisper-server, speaches, ...): the words become speech in the world, heard
+## like any voice, marked as speech with how sure the host was ("confidence", when it
+## says: another server's verbose_json has none, and the line then carries none). The
+## host has already dropped what it judged silence or a repetition loop.
+##
+## The request runs while the world goes on; the words, when they come, are said by the
+## speaker at their next tick.
 func _transcribe(speaker: String, pcm: PackedByteArray, rate: int) -> void:
-	# An OpenAI-compatible transcription endpoint (python -m world.asr_host on the GPU PC;
-	# faster-whisper-server, speaches, ...): the words become speech in the world, heard
-	# like any voice, marked as speech with how sure the host was ("confidence", when it
-	# says: another server's verbose_json has none, and the line then carries none). The
-	# host has already dropped what it judged silence or a repetition loop.
 	if asr_url == "":
 		return
 	var boundary = "----hbp%d" % Time.get_ticks_usec()

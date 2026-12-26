@@ -72,6 +72,10 @@ var _house_key := "designed"
 var _mirror_views: Array = []
 
 
+## Starts the visit: the house drawn here from the designed house's description (replaced
+## when the world says it is another, ``_house_changed``), the sky, the owner's body and
+## camera, the talk log and help, the activities' side, the researcher's side when
+## --research is given, VR and the microphone when asked, then the connection to the world.
 func start(address: String, options: Dictionary) -> void:
 	args = options
 	my_name = str(options.get("name", "Owner"))
@@ -110,6 +114,8 @@ func start(address: String, options: Dictionary) -> void:
 	_connect()
 
 
+## Opens the WebSocket to the world (again after it went away); the join is sent once it is
+## open (``_poll``).
 func _connect() -> void:
 	ws = WebSocketPeer.new()
 	ws.inbound_buffer_size = 8 * 1024 * 1024
@@ -119,17 +125,17 @@ func _connect() -> void:
 	_log("[i]connecting to %s ...[/i]" % url if err == OK else "[color=red]cannot connect to %s[/color]" % url)
 
 
+## A token file of its own (FileAccess follows links: a link is not read).
 static func _token_in(path: String) -> String:
-	# A token file of its own (FileAccess follows links: a link is not read).
 	var dir := DirAccess.open(path.get_base_dir())
 	if path == "" or not FileAccess.file_exists(path) or (dir != null and dir.is_link(path.get_file())):
 		return ""
 	return FileAccess.get_file_as_string(path).strip_edges()
 
 
+## --join-token-file; else the world's admin token on this PC (the owner, --local: the
+## --admin-token it was started with, or its admin token file).
 func _join_token(options: Dictionary) -> String:
-	# --join-token-file; else the world's admin token on this PC (the owner, --local: the
-	# --admin-token it was started with, or its admin token file).
 	if options.has("join_token_file"):
 		var given := _token_in(str(options["join_token_file"]))
 		if given == "":
@@ -140,17 +146,23 @@ func _join_token(options: Dictionary) -> String:
 	return _token_in(str(options.get("admin_token_file", ProjectSettings.globalize_path("res://.admin-token"))))
 
 
+## Sends a message to the world, when connected.
 func _send(message: Dictionary) -> void:
 	if ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
 		ws.send_text(JSON.stringify(message))
 
 
+## Frees the models the assets loaded, which live outside the tree.
 func _exit_tree() -> void:
 	if assets != null:
 		assets.free_all()
 
 
 # --------------------------------------------------------------------- the body --
+## Makes the owner's body: a capsule that collides with walls, glass and other bodies (it
+## walks for real, here), placed where visitors appear (or --at), its figure (seen in third
+## person and by others through the world), and the camera, with the mirrors' reflections
+## for it.
 func _make_player() -> void:
 	player = CharacterBody3D.new()
 	player.name = "you"
@@ -185,6 +197,8 @@ func _make_player() -> void:
 	_apply_camera_mask()
 
 
+## A reflection of every mirror for the owner's camera, made again when the house is drawn
+## again.
 func _mirror_views_for(the_builder) -> void:
 	for mv in _mirror_views:
 		mv.queue_free()
@@ -196,9 +210,12 @@ func _mirror_views_for(the_builder) -> void:
 		_mirror_views.append(mv)
 
 
+## The world is another house than the one drawn here (an imported home; the day's
+## variation): draw that one instead (scripts/house.gd).
+##
+## A varied house is generated here from the world's seed and day, the same record the world
+## made. The old house's nodes and the things drawn in it go.
 func _house_changed(info: Dictionary, key: String) -> void:
-	# The world is another house than the one drawn here (an imported home; the day's
-	# variation): draw that one instead (scripts/house.gd).
 	if not info.is_empty():
 		_house = info
 	var base: Dictionary = _house.get("base", {})
@@ -233,8 +250,8 @@ func _house_changed(info: Dictionary, key: String) -> void:
 	print("visit: the world is ", said, "; drawn with ", layout.furniture.size(), " pieces of furniture")
 
 
+## --at x,y,heading[,pitch]: start somewhere else (screenshots, tests).
 func options_pos() -> bool:
-	# --at x,y,heading[,pitch]: start somewhere else (screenshots, tests).
 	if not args.has("at"):
 		return false
 	var v := str(args["at"]).split(",")
@@ -244,6 +261,8 @@ func options_pos() -> bool:
 	return true
 
 
+## What the owner's camera sees: what eyes in view slot 0 see, and in third person its own
+## head too.
 func _apply_camera_mask() -> void:
 	var mask = Eyes.eye_mask(0)
 	if third_person:
@@ -251,10 +270,15 @@ func _apply_camera_mask() -> void:
 	cam.cull_mask = mask
 
 
+## Whether the world has the owner on furniture (or fallen): then the world places the body.
 func _seated() -> bool:
 	return not server_pose.is_empty() and str(server_pose.get("posture", "standing")) != "standing"
 
 
+## Every physics frame: reads the socket, walks the owner's body (keys, or the left stick in
+## VR; on furniture it follows where the world put it), places the figure and camera, and
+## sends the owner's pose ten times a second; with the microphone held, sends the voice
+## captured since.
 func _physics_process(delta: float) -> void:
 	_poll()
 	if _seated():
@@ -303,6 +327,9 @@ func _physics_process(delta: float) -> void:
 		_stream_mic()
 
 
+## Puts the camera at the owner's eyes (10 cm forward of the body's centre), or in third
+## person 2.6 m behind and 0.5 m above them, drawn in to 0.2 m short of a wall in between.
+## Nothing in VR: the headset places it.
 func _place_camera() -> void:
 	if xr:
 		return
@@ -322,6 +349,7 @@ func _place_camera() -> void:
 		cam.global_transform = Transform3D(basis, eye + flat * 0.1)
 
 
+## The owner's eye height above where the body is, by posture.
 func _eye_height() -> float:
 	match str(server_pose.get("posture", "standing")):
 		"sitting":
@@ -334,6 +362,8 @@ func _eye_height() -> float:
 
 
 # ------------------------------------------------------------------- the server --
+## Reads the socket each physics frame: sends the join once connected, handles each message,
+## and when the world has gone, tries again every 2 seconds.
 func _poll() -> void:
 	ws.poll()
 	var st := ws.get_ready_state()
@@ -361,6 +391,8 @@ func _poll() -> void:
 			_connect()
 
 
+## A message from the world: "joined" (the name given, the house), "tick" (the world's
+## state, what was heard, events, the media), "error", and the remote's replies.
 func _handle(m: Dictionary) -> void:
 	match str(m.get("type", "")):
 		"joined":
@@ -392,6 +424,8 @@ func _handle(m: Dictionary) -> void:
 			media_view.on_message(m)
 
 
+## A line heard: written in the talk log, and with --tts spoken aloud, each speaker in a
+## voice of their own.
 func _on_heard(h: Dictionary) -> void:
 	var who := str(h.get("speaker", ""))
 	if who == "":
@@ -411,10 +445,10 @@ func _on_heard(h: Dictionary) -> void:
 			DisplayServer.tts_speak(text, _tts_voices[who], int(clampf(float(h.get("loudness", 1.0)), 0.2, 1.0) * 100))
 
 
+## A line recognised from a voice (source "speech") says so, with how sure the ASR host
+## was (world/asr_host.py, 0..1). Below 0.5 the entity hears it marked unclear
+## (brain/embodiment/senses.py), and so it says "unsure" here.
 static func _voice_note(h: Dictionary) -> String:
-	# A line recognised from a voice (source "speech") says so, with how sure the ASR host
-	# was (world/asr_host.py, 0..1). Below 0.5 the entity hears it marked unclear
-	# (brain/embodiment/senses.py), and so it says "unsure" here.
 	if str(h.get("source", "")) != "speech":
 		return ""
 	var sure = h.get("confidence", null)
@@ -423,9 +457,15 @@ static func _voice_note(h: Dictionary) -> String:
 	return " [color=#9ab](voice, confidence %.2f%s)[/color]" % [float(sure), ": unsure" if float(sure) < 0.5 else ""]
 
 
+## The world says which sun it has (the real one where the house is, with a date) and what
+## the garden looks like; a world that does not say keeps this client's --sun, as before.
+##
+## Everything else in the tick follows: doors, mirrors, fires, lamps, the fridge's door,
+## every body (made when first seen, posed as the world says, its hand where it holds
+## something) and every thing (eased toward where the world says it is, hidden in a shut
+## box, with its lamp, lid and water as they are). Bodies and things the world no longer
+## lists go.
 func _apply_state() -> void:
-	# The world says which sun it has (the real one where the house is, with a date) and what
-	# the garden looks like; a world that does not say keeps this client's --sun, as before.
 	var said: Dictionary = state.get("sky", {})
 	var falling := bool(state.get("raining", false))
 	if not said.is_empty():
@@ -548,11 +588,13 @@ func _apply_state() -> void:
 		str(_zone_of_me()), "   (raining)" if bool(state.get("raining", false)) else ""]
 
 
+## The zone the owner stands in.
 func _zone_of_me() -> String:
 	var p := C.g2p(player.global_position)
 	return layout.zone_at(Vector2(p.x, p.y))
 
 
+## The Godot position of what an id names (``_plan_point``), or null.
 func _point_of(id):
 	if id == null:
 		return null
@@ -560,6 +602,9 @@ func _point_of(id):
 	return C.p2g(p.x, p.y, p.z) if p != null else null
 
 
+## A plan point for what an id names: a thing (just above it), a body (at chest height),
+## furniture (near its top), a door or a mirror (their middle); null when it names nothing
+## here.
 func _plan_point(id: String):
 	for t in state.get("things", []):
 		if t["id"] == id:
@@ -582,8 +627,9 @@ func _plan_point(id: String):
 
 
 # ---------------------------------------------------------------------- doing --
+## What the crosshair is on: of the things, bodies, furniture, doors and mirrors within 3 m,
+## the one nearest the line of sight, if it is within 12 degrees of it; "" for nothing.
 func _aimed() -> String:
-	# What the crosshair is on: the nearest candidate within 3 m and 12 degrees.
 	var eye := cam.global_position
 	var fwd := -cam.global_transform.basis.z
 	var best := ""
@@ -613,6 +659,7 @@ func _aimed() -> String:
 	return best
 
 
+## How the hint names what is aimed at: a body's name, "the cup", "the sofa", "the door".
 func _name_of(id: String) -> String:
 	for a in state.get("agents", []):
 		if a["id"] == id:
@@ -627,13 +674,19 @@ func _name_of(id: String) -> String:
 	return "the " + id
 
 
+## What the owner holds, as the world says, or "".
 func _holding() -> String:
 	var h = server_pose.get("holding", null)
 	return str(h) if h != null else ""
 
 
+## The obvious verb for what is aimed at.
+##
+## The activities' verb first (watch, cook, listen, play); with something in hand, put it on
+## what is aimed at (or drop it on nothing); a door or a box opens or shuts; a lamp is
+## touched; a thing is picked up; a fridge opens or shuts; a bed is lain on, a seat sat on,
+## a tap drunk from; anything else touched.
 func _use(target: String) -> void:
-	# The obvious verb for what is aimed at.
 	var special = media_view.use(target, _holding())
 	if special != null:
 		_verb(special[0], special[1])
@@ -675,16 +728,21 @@ func _use(target: String) -> void:
 	_verb("touch", target)
 
 
+## Sends a verb with its target.
 func _verb(verb: String, target) -> void:
 	_send({"type": "verb", "verb": verb, "target": target})
 
 
+## Shows what E would use: the name of what the crosshair is on.
 func _update_hint() -> void:
 	var t := _aimed()
 	hint.text = ("E: %s" % _name_of(t)) if t != "" else ""
 
 
 # --------------------------------------------------------------------- input --
+## The owner's keys and mouse (see the top of this file): the mouse turns and tilts the view
+## while captured (a click captures it); keys go to the researcher's side first, then the
+## activities', then the visit's own. Nothing while the owner is typing.
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		yaw -= event.relative.x * 0.0025
@@ -732,10 +790,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		_end_talk()
 
 
+## Whether the owner is typing (in the talk box, or the researcher's note): keys are text
+## then.
 func _typing() -> bool:
 	return chat_edit.has_focus() or (research != null and research.typing())
 
 
+## Says what the owner typed, and closes the talk box.
 func _on_chat(text: String) -> void:
 	text = text.strip_edges()
 	if text != "":
@@ -746,6 +807,8 @@ func _on_chat(text: String) -> void:
 
 
 # ------------------------------------------------------------------------ ui --
+## Makes the screen's parts: the crosshair, the talk log and the talk box, the status line,
+## the hint, and the help (put away for a --screenshot).
 func _make_ui() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
@@ -800,6 +863,7 @@ func _make_ui() -> void:
 var _markup: RegEx = null
 
 
+## Adds a line to the talk log, and prints it to the terminal without its markup.
 func _log(text: String) -> void:
 	if chat_log != null:
 		chat_log.append_text(text + "\n")
@@ -810,6 +874,8 @@ func _log(text: String) -> void:
 
 
 # ------------------------------------------------------------- the owner's voice --
+## Starts listening to the microphone: a muted bus with a capture effect, so the voice is
+## taken but not played back.
 func _start_mic() -> void:
 	_mic_bus = AudioServer.bus_count
 	AudioServer.add_bus(_mic_bus)
@@ -825,6 +891,7 @@ func _start_mic() -> void:
 	_log("[i]microphone ready: hold V to speak[/i]")
 
 
+## V pressed: the voice from now is captured.
 func _begin_talk() -> void:
 	if _capture == null:
 		return
@@ -832,6 +899,8 @@ func _begin_talk() -> void:
 	_talking = true
 
 
+## V released: the rest of the voice is sent, then "audio_end" (the world transcribes the
+## utterance when it has an ASR host).
 func _end_talk() -> void:
 	if not _talking:
 		return
@@ -840,6 +909,8 @@ func _end_talk() -> void:
 	_send({"type": "audio_end"})
 
 
+## Sends the voice captured since the last call as 16 kHz PCM16 mono (the two channels
+## averaged, every n-th sample taken), announced by an "audio" message.
 func _stream_mic() -> void:
 	var frames := _capture.get_frames_available()
 	if frames <= 0:
@@ -860,6 +931,9 @@ func _stream_mic() -> void:
 
 
 # ------------------------------------------------------------------------- VR --
+## Starts VR with OpenXR (Godot must run with --xr-mode on): the headset's camera and both
+## hands' controllers. Without a running headset it says so and the visit stays on the
+## screen.
 func _start_vr() -> void:
 	var iface := XRServer.find_interface("OpenXR")
 	if iface == null or not iface.is_initialized():
@@ -881,6 +955,7 @@ func _start_vr() -> void:
 	_log("[i]VR: left stick walks, right trigger uses what you look at[/i]")
 
 
+## A VR controller's stick (the hand's "primary"), or zero.
 func _xr_stick(hand: String) -> Vector2:
 	if not has_meta("xr_origin"):
 		return Vector2.ZERO
@@ -888,6 +963,9 @@ func _xr_stick(hand: String) -> Vector2:
 	return ctl.get_vector2("primary") if ctl != null else Vector2.ZERO
 
 
+## Each frame: the fires flicker; a --screenshot is saved once, after --screenshot-after
+## seconds (6 by default); in VR the origin follows the body, the right trigger uses what is
+## aimed at, and the owner's heading follows the headset.
 func _process(_delta: float) -> void:
 	builder.flicker(Time.get_ticks_msec() / 1000.0)
 	if args.has("screenshot") and not has_meta("shot") and Time.get_ticks_msec() > 1000.0 * float(args.get("screenshot_after", 6.0)):
