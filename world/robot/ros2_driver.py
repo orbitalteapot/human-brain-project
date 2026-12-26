@@ -28,6 +28,11 @@ safety layer stops and latches the body until a person resets it. ``connect`` wa
 ``estop_wait`` seconds (``ESTOP_WAIT``, 5 s) for the first message; the robot role
 (``world/robot/serve.py``) refuses to serve a body whose e-stop it still cannot read then
 (``estop_known``).
+
+**A walk holds for its own time.** A walk's velocity is published once and kept by the
+robot's controller; the driver itself publishes a zero velocity when the walk's ``ttl``
+(0.5 s from the bridge) has passed without a newer command for the base (``_lapse``), so
+the body does not rely on the safety layer's heartbeat watchdog alone to stop walking.
 """
 
 from __future__ import annotations
@@ -142,6 +147,7 @@ class Ros2Driver(RobotDriver):
         self._arrived: Dict[str, float] = {}                        # topic key -> when its newest came
         self.estop_wait, self.estop_timeout = float(estop_wait), float(estop_timeout)
         self.clock = clock
+        self._base = 0                                              # commands to the base so far
         self._words: List[Heard] = []
         self._pcm = bytearray()
         self._goals: Dict[str, Tuple[Skill, Any, float]] = {}      # skill id -> (skill, goal handle, started)
@@ -437,8 +443,11 @@ class Ros2Driver(RobotDriver):
             self.stop("asked to stop")
             return
         if skill.name == "walk":
-            self._twist(*skill.velocity)
+            self._walk(skill)
             return
+        if skill.channel == "base":
+            with self._lock:
+                self._base += 1                                     # a newer command: no walk lapses into it
         if skill.name == "say":
             message = self._types["String"]()
             message.data = skill.text
@@ -455,6 +464,25 @@ class Ros2Driver(RobotDriver):
         with self._lock:
             self._goals[skill.id] = (skill, future, time.monotonic())
             self._channel[skill.channel] = skill.id
+
+    def _walk(self, skill: Skill) -> None:
+        """Publish a walk's velocity, and a zero velocity when its ``ttl`` has passed without a
+        newer command for the base."""
+        with self._lock:
+            self._base += 1
+            ident = self._base
+        self._twist(*skill.velocity)
+        if any(skill.velocity):
+            timer = threading.Timer(max(float(skill.ttl), 0.0), self._lapse, args=(ident,))
+            timer.daemon = True
+            timer.start()
+
+    def _lapse(self, ident: int) -> None:
+        """A walk's time is up: stop it, unless a newer command for the base came since."""
+        with self._lock:
+            latest = self._base == ident
+        if latest and self.node is not None:                        # not after the node is gone
+            self._twist(0.0, 0.0, 0.0)
 
     def _goal(self, skill: Skill):
         """The action client's key and the goal for ``skill``: a configured skill action, its goal

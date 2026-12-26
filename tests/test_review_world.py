@@ -476,3 +476,24 @@ class SilentEstop(SimDriver):
 
     def estop_known(self) -> bool:
         return False
+
+
+def test_a_ros2_walk_stops_when_its_time_is_up(monkeypatch):
+    """A walk was published once as a velocity and kept by the robot's controller until the
+    next command: only the safety layer's heartbeat watchdog stopped a body whose brain went
+    quiet. The driver now stops a walk itself when its ``ttl`` passes without a newer one."""
+    from world.robot.driver import Skill
+
+    driver = _ros2(monkeypatch)
+    driver.node = object()                                      # connected, as far as this is concerned
+    sent = []
+    driver._twist = lambda *velocity: sent.append(velocity)
+    driver.start(Skill("walk", velocity=(0.3, 0.0, 0.0), ttl=0.1))
+    assert _wait(lambda: sent[-1] == (0.0, 0.0, 0.0), 2.0), sent
+    sent.clear()
+    driver.start(Skill("walk", velocity=(0.3, 0.0, 0.0), ttl=0.4))
+    time.sleep(0.2)
+    driver.start(Skill("walk", velocity=(0.2, 0.0, 0.0), ttl=0.4))    # renewed in time
+    time.sleep(0.3)
+    assert sent[-1] == (0.2, 0.0, 0.0), "a renewed walk was stopped by the one before it"
+    assert _wait(lambda: sent[-1] == (0.0, 0.0, 0.0), 2.0)
