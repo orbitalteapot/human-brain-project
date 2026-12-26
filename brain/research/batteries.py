@@ -325,7 +325,7 @@ def hippocampus_recall(ctx: Context) -> Dict[str, Any]:
         return {"missing": "this brain has no hippocampus"}
     life = getattr(getattr(ctx.session, "continuity", None), "life", None)
     bench = Bench(model, ctx.cfg, getattr(life, "narrative", None), seed=ctx.seed,
-                  target=getattr(life, "target", None))
+                  target=getattr(life, "target", None), context=_lived_context(ctx))
     score = bench.score(BY_NAME["recall"])
     if score.get("missing"):
         return {"missing": score["missing"]}
@@ -445,13 +445,24 @@ def _lesions(ctx: Context, args: Dict[str, Any]) -> Dict[str, Any]:
     narrative = getattr(life, "narrative", None)
     harness = L.Harness(ctx.model, narrative, subparts=tuple(args["subparts"] or ()))
     bench = Bench(ctx.model, ctx.cfg, narrative, seed=ctx.seed, beings=int(args["beings"]),
-                  ticks=int(args["ticks"]))
+                  ticks=int(args["ticks"]), target=getattr(life, "target", None), context=_lived_context(ctx))
     asked = list(args["parts"] or harness.keys()) + list(args["together"] or ())
     keys = [k for k in asked if all(part in harness.parts or part in harness.keys() for part in k.split("+"))]
     result = L.run_matrix(harness, bench, probes=chosen(args["probes"]), parts=keys,
                           draws=int(args["draws"]), permutations=int(args["permutations"]), seed=ctx.seed)
     result["absent"] = [k for k in asked if k not in keys]     # parts this brain was made without
     return L.jsonable(result)
+
+
+def _lived_context(ctx: Context) -> Optional[Dict[str, Any]]:
+    """The telemetry, drives and age the fork's session carries (``Continuity.inputs``), for the
+    probes' moments; None where the session has no continuity."""
+    session = ctx.session
+    continuity = getattr(session, "continuity", None)
+    if continuity is None:
+        return None
+    parameter = next(ctx.model.parameters())
+    return continuity.inputs(session.state, 1, parameter.device, parameter.dtype)
 
 
 def _lesions_summary(result: Dict[str, Any]) -> Dict[str, Any]:

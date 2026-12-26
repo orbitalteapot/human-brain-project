@@ -577,3 +577,25 @@ def test_the_mirror_mark_is_seen_through_the_eyes_alone(made):
     assert torch.allclose(blind[0], blind[1]), "without its eyes the mark is not there for it"
     result = embodied.mark_test(embodied.Actor(brain, cfg), episodes=1, ticks=2)
     assert result.evidence == "eyes"
+
+
+def test_the_batteries_probe_the_fork_as_it_lives(made, monkeypatch):
+    """The lesion and hippocampus batteries build their moments with the telemetry, drives and age
+    the fork's session carries, and grade predictions against its world model's EMA copy."""
+    from brain.agency.mind import Mind
+    from brain.interface import InteractionSession
+    from brain.research import batteries
+
+    brain, _, cfg, _ = made
+    session = InteractionSession(brain, cfg, torch.device("cpu"))
+    made_with = []
+    original = P.Bench.__init__
+
+    def spy(self, *args, **kwargs):
+        made_with.append(kwargs)
+        original(self, *args, **kwargs)
+    monkeypatch.setattr(P.Bench, "__init__", spy)
+    batteries.hippocampus_recall(batteries.Context(mind=Mind(session), seed=0))
+    carried = session.continuity.inputs(session.state, 1, torch.device("cpu"), cfg.torch_dtype)
+    context = made_with[-1]["context"]
+    assert torch.equal(context["telemetry"], carried["telemetry"]) and "target" in made_with[-1]
