@@ -13,10 +13,10 @@ from pathlib import Path
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_cpu_life import brain_pair  # noqa: E402
+from test_cpu_life import brain_pair, donor_cfg  # noqa: E402
 
 from brain import offload  # noqa: E402
-from brain.growth import ops  # noqa: E402
+from brain.growth import ops, speed  # noqa: E402
 
 
 def _speech_layer(model):
@@ -122,3 +122,24 @@ def test_a_backward_pass_that_failed_does_not_stop_the_layers_on_the_card_learni
         if a.grad is not None:
             assert torch.allclose(a.grad, b.grad, rtol=1e-5, atol=1e-7), name
     assert not card._kept and card._kept_bytes == 0
+
+
+def test_a_measurement_lets_go_of_the_card_before_the_next_one_measures_its_room():
+    # ./hbp fit --measure times a night window, then tunes the night's rows, then the infancy's
+    # beings, each with an offload of its own. One left holding its resident copies (its units
+    # keep it alive: their forward is its method) takes the card's memory from the next, which
+    # measures its room from what the card has free (Offload._rooms) and streams what it would
+    # have kept: it times another placement than the life's.
+    made = []
+
+    def install(model):
+        made.append(offload.Offload("cpu", stream_dtype=None).attach(model))
+        return made[-1]
+
+    cfg = donor_cfg()
+    speed.time_night(cfg, windows=2, steps=1, offload=install)
+    speed.tune_night(cfg, choices=(1,), offload=install, log=lambda _: None)
+    speed.tune_infancy(cfg, choices=(1,), offload=install, log=lambda _: None)
+    assert len(made) == 3
+    for each in made:
+        assert not each.units and each.resident_bytes == 0
