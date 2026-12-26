@@ -32,7 +32,8 @@ from typing import Callable, Deque, Dict, List, Optional, Tuple
 import numpy as np
 
 from . import seasons, sensing
-from .api import TICK_SECONDS, VERBS, Action, Body, Heard, Observation, Seen, Sound, WorldClient
+from .api import (TICK_SECONDS, VERBS, Action, Body, Heard, Observation, Seen, Sound, WorldClient,
+                  checked_size)
 from .being import Look, Looks, load_look
 from .being import shown as shown_look
 from .bodies import BodySpec, load_body, object_info
@@ -379,7 +380,7 @@ class World(WorldClient):
         # Its own copy of the house: worlds built from one Place do not share its doors.
         self.place = place.own() if place is not None else default_place()
         self.eyes = eyes
-        self.view_size = view_size
+        self.view_size = checked_size(view_size, "view_size")
         self.reveal_reflections = reveal_reflections
         self.weather = weather
         self.body = load_body(body)          # API 3: a being's body, unless it joins with another
@@ -2418,8 +2419,9 @@ class World(WorldClient):
         return self._renderer.render(agent, size).tobytes()
 
     def set_view(self, name: str, size: int = 224) -> None:
-        """Give (size > 0) or take away (0) one body's rendered view."""
-        self.agent(name).view_size = size
+        """Give (size > 0) or take away (0) one body's rendered view. ValueError for a size
+        that is not a whole number of pixels up to ``MAX_VIEW`` (``api.checked_size``)."""
+        self.agent(name).view_size = checked_size(size, "view")
 
     def set_sensors(self, name: str, sensors=None) -> None:
         """API 3: give one being the sensors of a body (``world/sensors.py``: a name, a
@@ -2427,7 +2429,10 @@ class World(WorldClient):
         sensing.attach(self, self.agent(name), sensors)
 
     def set_depth(self, name: str, on: bool = True) -> None:
-        """API 3: give (or take away) one being's depth image, aligned with its view."""
+        """API 3: give (or take away) one being's depth image, aligned with its view (so of
+        its view's size). ValueError for an ``on`` that is not yes or no."""
+        if not isinstance(on, (bool, int)) or on not in (0, 1):
+            raise ValueError(f"depth is on or off (True or False), not {on!r}")
         agent = self.agent(name)
         senses = sensing.of(agent)
         if senses is None:
@@ -2442,7 +2447,9 @@ class World(WorldClient):
         return sensing.press(self, name, part, force, other, impact)
 
     def set_media(self, name: str, size: int = 224) -> None:
-        """The size of the film frames this body is given while it watches (0: none)."""
+        """The size of the film frames this body is given while it watches (0: none).
+        ValueError for a size past ``MAX_VIEW`` or not a whole number (``api.checked_size``)."""
+        size = checked_size(size, "media")
         if self.activities is not None:
             self.activities.set_frame_size(self.agent(name), size)
 

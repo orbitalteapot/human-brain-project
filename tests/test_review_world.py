@@ -821,3 +821,23 @@ def test_a_robot_body_that_shuts_down_walking_is_carried_to_its_charger_once_and
         told += [e for e in world.act("Ada", Action()).events if "carried you" in e]
     assert len(told) == 1, f"carried {len(told)} times"
     assert senses.robot.charging
+
+
+def test_a_world_in_process_takes_no_view_past_the_largest_any_use_needs():
+    """The size cap held on the socket only: code calling ``World.set_view``, ``set_media`` or
+    ``set_depth`` in process (the life beside its world) could still ask for a 30,000 px view,
+    a size that is no number, or depth "maybe". Each is refused there too."""
+    world = World(seed=0, start="12:00", people=False)
+    world.join("Ada")
+    joined = world.agent("Ada").view_size
+    for setter, value in ((world.set_view, 1100), (world.set_view, -1), (world.set_view, 64.5),
+                          (world.set_view, "large"), (world.set_view, float("nan")), (world.set_view, True),
+                          (world.set_media, 10 ** 6), (world.set_depth, "maybe")):
+        with pytest.raises(ValueError):
+            setter("Ada", value)
+    assert world.agent("Ada").view_size == joined                  # what it joined with, unchanged
+    world.set_view("Ada", 64)
+    world.set_depth("Ada", False)
+    assert world.observe("Ada").view_size == 64
+    with pytest.raises(ValueError):
+        World(seed=0, view_size=5000)
