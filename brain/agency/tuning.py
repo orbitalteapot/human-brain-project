@@ -18,11 +18,12 @@ the plan is what it learned (journal loss down, in nats) minus a heavy penalty f
 forgetting, so a plan that learns fast by overwriting is valued below one that learns
 slowly and keeps the rest.
 
-**Growing**, three ways (``brain/growth/ops.py``, each keeping what the brain computes
+**Growing**, five ways (``brain/growth/ops.py``, each keeping what the brain computes
 at the moment it grows): its workspace gains a layer born as the identity (``grow``),
 its workspace's feed-forward gains units whose outgoing weights start at zero
-(``widen``), or its episodic stores may hold more (``remember``, only when they are
-nearly full). The optimizer keeps every existing parameter's statistics; the slow-moving
+(``widen``), its self cortex does either (``grow_self``, ``widen_self``:
+docs/brain-anatomy.md), or its episodic stores may hold more (``remember``, only when they
+are nearly full). The optimizer keeps every existing parameter's statistics; the slow-moving
 target copy grows with it. The night's text steps never pass through the workspace, so
 the round reads its rows as *moments* too, as the connect phase does
 (``brain/connectome_training.py``): after every text step, a step on the same rows that
@@ -75,10 +76,14 @@ PLANS: Dict[str, Plan] = {
     "grow": Plan(lr_scale=1.0, journal_share=0.25, steps=300, grow="deepen"),
     "widen": Plan(lr_scale=1.0, journal_share=0.25, steps=300, grow="widen"),
     "remember": Plan(lr_scale=1.0, journal_share=0.25, steps=200, grow="memory"),
+    # The self cortex grows the same ways, and is kept only where it helped (docs/brain-anatomy.md).
+    "grow_self": Plan(lr_scale=1.0, journal_share=0.25, steps=300, grow="deepen_self"),
+    "widen_self": Plan(lr_scale=1.0, journal_share=0.25, steps=300, grow="widen_self"),
 }
 #: The plans that grow it, in the order an untried one is offered.
 GROWTH_PLANS = tuple(name for name, plan in PLANS.items() if plan.grow)
-GROWTH_LABEL = {"deepen": "+1 layer", "widen": "+units", "memory": "+memory"}
+GROWTH_LABEL = {"deepen": "+1 layer", "widen": "+units", "memory": "+memory",
+                "deepen_self": "+1 self", "widen_self": "+self units"}
 FORGETTING_PENALTY = 10.0      # nats of credit lost per unit of relative forgetting
 PLATEAU = 0.01                 # learned below this (nats) counts as practice not paying
 #: Weights + gradients + 8-bit Adam moments + the slow copy, in bf16: the presets' figure. A
@@ -164,13 +169,17 @@ class Tuner:
         """Whether it may grow ``kind`` now (``brain/growth/ops.py``'s kinds), and why."""
         from ..growth import ops
 
-        stack = getattr(model.prefrontal_cortex, "workspace", None)
-        if not hasattr(stack, "layers"):
-            return False, "its workspace is not a stack it can extend"
+        part = "self" if kind.endswith("_self") else "workspace"
+        kind = kind[: -len("_self")] if part == "self" else kind
+        region, attribute = ops.STACKS[part]
+        stack = getattr(getattr(model, region, None), attribute, None)
+        words = ops.STACK_WORDS[part]
+        if not hasattr(stack, "layers") or not len(stack.layers):
+            return False, f"{words} is not a stack it can extend"
         if kind == "deepen":
-            layers = ops.layer_count(model)
+            layers = ops.layer_count(model) if part == "workspace" else len(stack.layers)
             if layers >= self.max_layers:
-                return False, f"its workspace already has {layers} layers, the most allowed"
+                return False, f"{words} already has {layers} layers, the most allowed"
             per_layer = sum(p.numel() for p in stack.layers[-1].parameters())
             act = self.budget.layer_activation if self.budget is not None else 0.0
             able, why = self._fits(per_layer, act, what="a layer")
@@ -184,12 +193,12 @@ class Tuner:
             ffn = getattr(stack.layers[-1], "ffn", None)
             down = getattr(ffn, "down_proj", None)
             if down is None:
-                return False, "its workspace has no gated feed-forward to widen"
+                return False, f"{words} has no gated feed-forward to widen"
             hidden, dim = down.weight.shape[1], down.weight.shape[0]
             units = ops.widen_step(hidden)
             if hidden + units > ops.MAX_WIDTH_RATIO * ops.default_hidden(dim):
-                return False, f"its workspace's feed-forward is already {hidden} units, the widest allowed"
-            count = 3 * dim * units * ops.layer_count(model)
+                return False, f"{words}'s feed-forward is already {hidden} units, the widest allowed"
+            count = 3 * dim * units * (ops.layer_count(model) if part == "workspace" else len(stack.layers))
             act = self.budget.unit_activation * units if self.budget is not None else 0.0
             able, why = self._fits(count, act, what=f"{units} more units a layer")
         elif kind == "memory":

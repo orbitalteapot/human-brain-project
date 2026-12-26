@@ -559,7 +559,8 @@ def test_think_runs_every_region_it_has(tmp_path):
     active = brain.active_regions(outputs)
     assert not active["visual_cortex"] and not active["auditory_cortex"]
     for region in ("language_cortex", "prefrontal_cortex", "hippocampus", "cerebellum",
-                   "basal_ganglia", "self_system", "inquiry", "language_production"):
+                   "basal_ganglia", "insula", "anterior_cingulate", "self_cortex", "inquiry",
+                   "language_production"):
         assert active[region], region
     with pytest.raises(RuntimeError, match="without hearing"):
         brain.hear(torch.zeros(1, 1000))

@@ -660,7 +660,7 @@ class Brain(nn.Module):
         attended_seen, attended_heard, sensor_latent = self.thalamus.relay_gained(
             attended_seen, attended_heard, sensor_latent,
             self.thalamus.gains(carried.get("choice"),
-                                self.basal_forebrain.precision(acetylcholine, sensor_latent),
+                                self.basal_forebrain.precision(acetylcholine, sensor_latent.dtype),
                                 sensor_latent))
         # <<< anatomy
         brainstem_latent = self.brainstem(telemetry, drives, age_fraction)
@@ -709,11 +709,23 @@ class Brain(nn.Module):
             if wiring is not None:
                 self_tokens = wiring.into("self", self_tokens)       # connectome
 
-        def modulate(tokens, spans):                                 # anatomy
-            # Noradrenaline's gain per stream; the anterior cingulate's control of the last
-            # moment as a gain and shift per channel (both the identity at first).
-            tokens = self.locus_coeruleus.gain_workspace(tokens, spans, noradrenaline)
-            return self.anterior_cingulate.bias_workspace(tokens, carried.get("control"))
+        # >>> anatomy: noradrenaline's gain per stream and the anterior cingulate's control of
+        # the last moment as a gain and shift per channel, on the workspace's input (both the
+        # identity at first)
+        streams = self.locus_coeruleus.stream_gains(noradrenaline, dtype)
+        bias = self.anterior_cingulate.bias_workspace(carried.get("control"))
+
+        def modulate(tokens, spans):
+            if streams is not None:
+                factor = torch.ones(tokens.shape[:2], device=tokens.device, dtype=tokens.dtype)
+                for index, name in enumerate(self.locus_coeruleus.streams):
+                    if name in spans:
+                        factor[:, slice(*spans[name])] = streams[:, index : index + 1].to(tokens.dtype)
+                tokens = tokens * factor.unsqueeze(-1)
+            if bias is not None:
+                tokens = tokens * bias[0].to(tokens.dtype).unsqueeze(1) + bias[1].to(tokens.dtype).unsqueeze(1)
+            return tokens
+        # <<< anatomy
 
         # A sense the brain was made without hands the workspace no stream at all.
         workspace = self.prefrontal_cortex(
@@ -745,7 +757,9 @@ class Brain(nn.Module):
         # under dopamine's gain (one at first)
         choice_input = choice_input + (selfhood["control"]["choice"]
                                        + selfhood["default_mode"]["choice"]).to(choice_input.dtype)
-        choice_input = self.vta.invigorate(choice_input, dopamine)
+        vigor = self.vta.invigorate(dopamine, choice_input.dtype)
+        if vigor is not None:
+            choice_input = choice_input * vigor
         # <<< anatomy
         action_logits, value = self.basal_ganglia(choice_input)
         drive = self.hypothalamus.regulate(

@@ -25,7 +25,7 @@ and sorted three ways:
 *provenance* tracked (a ``TorchFunctionMode`` that carries, through every operation, which
 region last produced the tensor), and every entry into a region — a method of the region
 or a call to one of its modules from outside it — records where each tensor it receives
-came from. The pass is a life's moment as ``Brain.think`` runs it, all regions at once,
+came from. The pass is a life's moment as ``Brain.moment`` runs it, all regions at once,
 twice (so what a moment hands the next is seen: memory, the narrative, the felt state, the
 last prediction, the efference copy), with the policy and the outputs: the motor
 cortex's action, the cerebellum's efference model, Broca's words, the event boundary,
@@ -1145,7 +1145,8 @@ def moment_inputs(cfg, device: str, batch: int, generator: Optional[torch.Genera
 
 def live_two_moments(brain, narrative, cfg, device: str, tracer: Tracer,
                      processes: "_Processes") -> Dict[str, Any]:
-    """Two moments of a life, as ``Brain.think`` runs them, with what happens between.
+    """Two moments of a life, as ``Brain.moment`` runs them (the one function every lived moment
+    goes through), with what happens between.
 
     Moment 1 is a first moment (no memory, narrative or prediction yet). After it: the
     motor cortex acts and the cerebellum's efference model predicts what that will change
@@ -1184,8 +1185,7 @@ def live_two_moments(brain, narrative, cfg, device: str, tracer: Tracer,
                          previous_prediction=previous["predicted_next"],
                          affect_gain=previous["gain"], previous=previous.get("sources"))
             senses["interoception"] = previous["interoception_next"]
-        out = brain.think(text_target=text_target, **senses, **extra)
-        observation = tracer.returns.get(("self_system", "observe"))
+        out = brain.moment(text_target=text_target, **senses, **extra)
         outputs[moment] = out
         # The policy and the outputs of the moment.
         acted = brain.motor_cortex.act(out, greedy=True)
@@ -1203,7 +1203,7 @@ def live_two_moments(brain, narrative, cfg, device: str, tracer: Tracer,
         previous = {"memory": out["memory"], "predicted_next": out["predicted_next"],
                     "drive_delta": out["drive_delta"],
                     "interoception_next": out["interoception_next"], "efference": copy,
-                    "gain": observation["gain"] if observation else None,
+                    "gain": out.get("affect_gain"),
                     "sources": out.get("sources")}
     return outputs
 

@@ -489,7 +489,7 @@ def test_gradients_reach_every_region(small):
     )
     loss.backward()
     for region in ("visual_cortex", "auditory_cortex", "prefrontal_cortex", "hippocampus",
-                   "basal_ganglia", "self_system", "hypothalamus", "thalamus", "brainstem"):
+                   "basal_ganglia", "insula", "hypothalamus", "thalamus", "brainstem"):
         module = getattr(model, region)
         assert any(
             p.grad is not None and float(p.grad.abs().sum()) > 0 for p in module.parameters()
@@ -538,4 +538,5 @@ def test_the_self_system_keeps_learning_while_awake(small):
     """Confidence and affect must track the situation, not lag a sleep cycle behind."""
     from brain.autonomy.consolidate import AWAKE_PLASTIC
 
-    assert "self_system" in AWAKE_PLASTIC
+    for region in ("insula", "amygdala", "anterior_cingulate", "parietal"):   # the self's parts
+        assert region in AWAKE_PLASTIC

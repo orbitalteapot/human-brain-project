@@ -253,7 +253,7 @@ def test_dopamine_has_the_sign_of_the_reward_prediction_error():
     better = InteroceptiveState(progress_error=-0.05).to_tensor(1)        # progress beyond expected
     worse = InteroceptiveState(progress_error=0.05).to_tensor(1)
     assert float(vta.level(better)) > 0 > float(vta.level(worse))
-    assert float(vta.phasic(0.02, torch.zeros(1))) > 0 > float(vta.phasic(-0.02, torch.zeros(1)))
+    assert float(vta.phasic(0.02, 1)) > 0 > float(vta.phasic(-0.02, 1))
     assert float(vta.level(InteroceptiveState().to_tensor(1))) == 0.0
 
 
@@ -278,7 +278,7 @@ def test_the_affect_is_anchored_to_the_nuclei(tiny_map):
     """Valence's target is dopamine's phasic error, arousal's noradrenaline's response."""
     brain = Brain(tiny_map).eval()
     targets = brain.self_system._affect_targets(torch.tensor([2.0, -2.0]), 0.03, 0.01)
-    assert torch.equal(targets["valence"], brain.vta.phasic(0.02, torch.zeros(2)))
+    assert torch.equal(targets["valence"], brain.vta.phasic(0.02, 2))
     assert torch.equal(targets["arousal"], brain.locus_coeruleus.phasic(torch.tensor([2.0, -2.0])))
 
 
@@ -458,3 +458,35 @@ def test_every_region_runs_in_the_practice_life():
         life.step()
     missing = _table() - used.used - set(NOT_IN_A_FEW_MOMENTS)
     assert not missing, sorted(missing)
+
+
+# ------------------------------------------------------------------ it grows
+def test_the_self_cortex_grows_keeping_what_it_computes():
+    """The night's growth reaches the self cortex: a layer born as the identity, units whose
+    outgoing weights start at zero; the brain rebuilds at its grown shape."""
+    from brain.agency.tuning import GROWTH_PLANS, PLANS
+    from brain.curriculum import Curriculum
+    from brain.growth import ops
+    from brain.training import LifespanTrainer
+
+    cfg = dataclasses.replace(_life_cfg(), modalities="text", dropout=0.0, use_8bit_optimizer=False)
+    torch.manual_seed(0)
+    trainer = LifespanTrainer(Brain(cfg), cfg, torch.device("cpu"), total_steps=200,
+                              curriculum=Curriculum(cfg))
+    stack = trainer.model.self_cortex.stack
+    x = torch.randn(2, 9, cfg.model_dim)
+    trainer.model.eval()
+    with torch.no_grad():
+        before = stack(x)
+    layers = len(stack.layers)
+    growth = ops.grow(trainer, "deepen_self")
+    assert growth.kind == "deepen_self" and cfg.self_cortex_layers == layers + 1
+    with torch.no_grad():
+        assert torch.equal(stack(x), before)
+    growth = ops.grow(trainer, "widen_self", fold=True)
+    assert cfg.self_cortex_ffn_hidden == growth.after["ffn_hidden"]
+    with torch.no_grad():
+        assert torch.allclose(stack(x), before, atol=1e-5, rtol=0)
+    again = Brain(cfg)
+    again.load_state_dict(trainer.model.state_dict())
+    assert {PLANS[p].grow for p in GROWTH_PLANS} >= {"deepen_self", "widen_self"}

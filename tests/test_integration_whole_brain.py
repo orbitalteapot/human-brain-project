@@ -62,12 +62,12 @@ def test_every_region_is_active_in_one_pass(brain, cfg):
     active = brain.active_regions(outputs)
     dormant = [name for name, running in active.items() if not running]
     assert not dormant, f"dormant regions: {dormant}"
-    # Fourteen. The vocal cortex is gone (no motor output) and so is the amygdala,
-    # whose affect head took zero gradient from any loss and which the self-system
-    # replaces with one that is trained and that changes behaviour.
-    assert len(active) == 14
+    # Twenty-three. The vocal cortex is gone (no motor output); the self is ten regions of
+    # its own (docs/brain-anatomy.md): the insula, amygdala, anterior cingulate, parietal
+    # cortex, temporoparietal junction, its cortex and default mode, and three nuclei.
+    assert len(active) == 23
     assert "vocal_cortex" not in active
-    assert active["self_system"], "the interoceptive pathway must run on every think()"
+    assert active["insula"], "the interoceptive pathway must run on every think()"
 
 
 def test_think_reports_how_it_is(brain, cfg):

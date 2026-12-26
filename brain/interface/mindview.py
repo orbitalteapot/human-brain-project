@@ -41,7 +41,18 @@ REGIONS: Dict[str, Dict[str, object]] = {
     "hippocampus":         {"label": "Memory",            "x": 0.47, "y": 0.74, "group": "memory"},
     "cerebellum":          {"label": "Prediction",        "x": 0.66, "y": 0.14, "group": "core"},
     "hypothalamus":        {"label": "Drives",            "x": 0.66, "y": 0.90, "group": "self"},
-    "self_system":         {"label": "Self",              "x": 0.70, "y": 0.58, "group": "self"},
+    # The self's regions (docs/brain-anatomy.md): the felt state, appraisal, monitoring and
+    # control, agency, self and other, its cortex and self-model, and the neuromodulators.
+    "insula":              {"label": "Insula",            "x": 0.70, "y": 0.62, "group": "self"},
+    "amygdala":            {"label": "Amygdala",          "x": 0.58, "y": 0.62, "group": "self"},
+    "anterior_cingulate":  {"label": "Cingulate",         "x": 0.70, "y": 0.34, "group": "self"},
+    "parietal":            {"label": "Parietal",          "x": 0.78, "y": 0.42, "group": "self"},
+    "temporoparietal":     {"label": "Self/other",        "x": 0.78, "y": 0.72, "group": "self"},
+    "self_cortex":         {"label": "Self cortex",       "x": 0.60, "y": 0.50, "group": "self"},
+    "default_mode":        {"label": "Default mode",      "x": 0.76, "y": 0.56, "group": "self"},
+    "vta":                 {"label": "Dopamine",          "x": 0.44, "y": 0.96, "group": "relay"},
+    "locus_coeruleus":     {"label": "Noradrenaline",     "x": 0.56, "y": 0.96, "group": "relay"},
+    "basal_forebrain":     {"label": "Acetylcholine",     "x": 0.20, "y": 0.66, "group": "relay"},
     "inquiry":             {"label": "Curiosity",         "x": 0.86, "y": 0.22, "group": "choose"},
     "basal_ganglia":       {"label": "Choosing",          "x": 0.88, "y": 0.50, "group": "choose"},
     "language_production": {"label": "Speaking",          "x": 0.88, "y": 0.80, "group": "choose"},
@@ -52,32 +63,56 @@ EDGES: List[List[str]] = [
     ["visual_cortex", "prefrontal_cortex"], ["auditory_cortex", "prefrontal_cortex"],
     ["language_cortex", "prefrontal_cortex"], ["thalamus", "prefrontal_cortex"],
     ["brainstem", "prefrontal_cortex"],
-    # association: word-to-object binding, a training objective; nothing in a moment
-    # reads it back (docs/brain-map.md), so it has no edge out
+    # association: word-to-object binding
     ["visual_cortex", "association"], ["language_cortex", "association"],
     # memory: updated from the workspace, recalled into it, read by everything after it
     ["prefrontal_cortex", "hippocampus"], ["hippocampus", "prefrontal_cortex"],
     ["hippocampus", "thalamus"],                  # top-down context: the gain on the senses
-    ["hippocampus", "cerebellum"], ["hippocampus", "self_system"],
-    ["hippocampus", "basal_ganglia"], ["hippocampus", "hypothalamus"],
+    ["hippocampus", "cerebellum"], ["hippocampus", "basal_ganglia"], ["hippocampus", "hypothalamus"],
     ["hippocampus", "inquiry"], ["hippocampus", "language_production"],
-    # prediction and the self
+    ["hippocampus", "amygdala"], ["hippocampus", "anterior_cingulate"], ["hippocampus", "parietal"],
+    ["hippocampus", "self_cortex"],               # hippocampus -> mPFC
+    # prediction
     ["prefrontal_cortex", "cerebellum"],          # surprise: the guess against the workspace
-    ["cerebellum", "self_system"], ["prefrontal_cortex", "self_system"],
-    ["basal_ganglia", "self_system"], ["language_production", "self_system"],
-    ["self_system", "prefrontal_cortex"], ["self_system", "thalamus"],
+    ["cerebellum", "locus_coeruleus"],            # surprise -> noradrenaline
+    # the felt state (insula), next moment: the self tokens, the relay, the nuclei, the cingulate
+    ["insula", "prefrontal_cortex"], ["insula", "thalamus"], ["insula", "vta"],
+    ["insula", "locus_coeruleus"], ["insula", "basal_forebrain"], ["insula", "anterior_cingulate"],
+    ["insula", "parietal"], ["insula", "temporoparietal"], ["insula", "self_cortex"],
+    # the amygdala: from the workspace's percepts, memory and the appraisals; to the senses' gain
+    ["prefrontal_cortex", "amygdala"], ["parietal", "amygdala"], ["anterior_cingulate", "amygdala"],
+    ["vta", "amygdala"], ["locus_coeruleus", "amygdala"], ["amygdala", "thalamus"],
+    ["amygdala", "locus_coeruleus"], ["amygdala", "self_cortex"],
+    # the anterior cingulate: monitoring, and control to the striatum and the workspace
+    ["prefrontal_cortex", "anterior_cingulate"], ["language_production", "anterior_cingulate"],
+    ["basal_ganglia", "anterior_cingulate"], ["anterior_cingulate", "insula"],
+    ["anterior_cingulate", "basal_ganglia"], ["anterior_cingulate", "prefrontal_cortex"],
+    ["anterior_cingulate", "self_cortex"],
+    # the parietal cortex and the temporoparietal junction
+    ["basal_ganglia", "parietal"], ["parietal", "self_cortex"],
+    ["prefrontal_cortex", "temporoparietal"], ["temporoparietal", "self_cortex"],
+    # the self cortex and the default mode
+    ["prefrontal_cortex", "self_cortex"], ["self_cortex", "default_mode"],
+    ["basal_ganglia", "default_mode"], ["default_mode", "prefrontal_cortex"],
+    ["default_mode", "basal_ganglia"], ["default_mode", "language_production"],
+    # the neuromodulators' broadcast
+    ["vta", "basal_ganglia"], ["locus_coeruleus", "prefrontal_cortex"],
+    ["prefrontal_cortex", "locus_coeruleus"], ["basal_forebrain", "thalamus"],
+    # choosing and the relay: the basal ganglia's loop through the thalamus
+    ["basal_ganglia", "thalamus"],
     ["hypothalamus", "brainstem"],                # the regulated drives, next moment
     # asking and speaking
     ["visual_cortex", "inquiry"], ["prefrontal_cortex", "language_production"],
     # only a conversation's loop (LIVE_EDGES)
-    ["self_system", "basal_ganglia"], ["hypothalamus", "self_system"],
+    ["locus_coeruleus", "basal_ganglia"], ["hypothalamus", "insula"],
 ]
 #: Drawn edges a conversation's loop makes that ``Brain.think`` — which the brain map
 #: traces — does not, and where.
 LIVE_EDGES: Dict[tuple, str] = {
-    ("self_system", "basal_ganglia"): "Mind.decide: the affect's temperature divides the policy's logits",
-    ("hypothalamus", "self_system"): "InteractionSession.perceive: the self-loop reads the drives "
-                                     "the hypothalamus regulated and the progress it expects",
+    ("locus_coeruleus", "basal_ganglia"): "Mind.decide: noradrenaline's exploration temperature divides "
+                                          "the policy's logits",
+    ("hypothalamus", "insula"): "InteractionSession.perceive: the self-loop reads the drives the "
+                                "hypothalamus regulated and the progress it expects",
 }
 
 
@@ -147,7 +182,9 @@ class RegionProbe:
     """Activity of each region, measured where its work actually runs.
 
     ``BrainProbe`` hooks each region's ``forward``. Several regions do their work
-    through other methods — the self through ``observe``, prediction through
+    through other methods — the self's regions through the self-loop's ``observe`` and their
+    own methods (a nucleus with no submodule is never measured: its gains are parameters
+    alone), prediction through
     ``predict_next_passive``, association through its projectors — so their
     ``forward`` never runs and a forward-only probe reads them as idle, which a picture
     would then show as a quiet self. Here each region's own module *and* its direct

@@ -29,6 +29,7 @@ from typing import Optional
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from ..selfhood.agency import AgencyModel
 from ..selfhood.interoception import CHANNEL_INDEX, widen
@@ -49,25 +50,29 @@ class Parietal(nn.Module):
         self.action_dim, self.efference = int(action_dim), int(efference)
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed((torch.initial_seed() + 0x9A) % 2**63)
-            self.schema = nn.Sequential(nn.Linear(action_dim + len(SCHEMA) + self.efference, model_dim),
-                                        nn.GELU(), nn.LayerNorm(model_dim))
+            self.schema = nn.Linear(action_dim + len(SCHEMA), model_dim)
+            self.schema_norm = nn.LayerNorm(model_dim)
+            # A body's efference copy has its own input, so a brain that gains a body gains
+            # this and keeps the rest as it was.
+            if self.efference:
+                self.efference_in = nn.Linear(self.efference, model_dim)
 
     def sense(self, choice: Optional[torch.Tensor], state: Optional[torch.Tensor],
               efference: Optional[torch.Tensor], batch: int, device) -> torch.Tensor:
         """The body-schema token ``[B, model_dim]``: the last ``choice`` (probabilities over the
         actions), the felt body channels of ``state`` and the body's ``efference`` copy; each
         absent one is zeros."""
-        dtype = self.schema[0].weight.dtype
+        dtype = self.schema.weight.dtype
         parts = [choice.to(device, dtype) if choice is not None
                  else torch.zeros(batch, self.action_dim, device=device, dtype=dtype)]
         if state is not None:
             parts.append(widen(state)[..., [CHANNEL_INDEX[c] for c in SCHEMA]].to(device, dtype))
         else:
             parts.append(torch.zeros(batch, len(SCHEMA), device=device, dtype=dtype))
-        if self.efference:
-            parts.append(efference.to(device, dtype) if efference is not None
-                         else torch.zeros(batch, self.efference, device=device, dtype=dtype))
-        return self.schema(torch.cat(parts, dim=-1))
+        hidden = self.schema(torch.cat(parts, dim=-1))
+        if self.efference and efference is not None:
+            hidden = hidden + self.efference_in(efference.to(device, dtype))
+        return self.schema_norm(F.gelu(hidden))
 
     @staticmethod
     def compare(predicted: torch.Tensor, counterfactual: torch.Tensor, actual: torch.Tensor) -> torch.Tensor:

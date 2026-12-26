@@ -39,7 +39,7 @@ each is trained by the losses its target serves.
 
 from __future__ import annotations
 
-from typing import Callable, Dict, Optional, Sequence, Tuple
+from typing import Callable, Optional, Sequence, Tuple
 
 import torch
 import torch.nn as nn
@@ -95,15 +95,17 @@ class VentralTegmental(Float32Scales, nn.Module):
         self.vigor = nn.Parameter(torch.zeros(memory_dim))
 
     @torch.no_grad()
-    def phasic(self, rpe: float, like: torch.Tensor) -> torch.Tensor:
+    def phasic(self, rpe: float, rows: int, device=None) -> torch.Tensor:
         """The phasic burst or dip for a reward prediction error ``rpe`` (progress less what was
-        expected), in [-1, 1], shaped as ``like``: ``tanh(rpe / (2 x rpe_scale))``. The scale
-        learns, only while training, how large an error is for this being."""
-        with torch.autocast(device_type=like.device.type, enabled=False):
+        expected), in [-1, 1], one per row (``[rows]``, float32): ``tanh(rpe / (2 x
+        rpe_scale))``. The scale learns, only while training, how large an error is for this
+        being."""
+        device = torch.device(device) if device is not None else self.rpe_scale.device
+        with torch.autocast(device_type=device.type, enabled=False):
             if self.training:
                 self.rpe_scale.mul_(0.99).add_(0.01 * abs(float(rpe))).clamp_(min=1e-4)
-            scale = self.rpe_scale.to(like.device, torch.float32)
-            return torch.full_like(like, float(rpe), dtype=torch.float32).div(2.0 * scale).tanh()
+            scale = self.rpe_scale.to(device, torch.float32)
+            return torch.full((int(rows),), float(rpe), device=device, dtype=torch.float32).div(2.0 * scale).tanh()
 
     def level(self, felt: Optional[torch.Tensor]) -> Optional[torch.Tensor]:
         """Dopamine at the start of a moment, ``[B]`` in [-1, 1]: the last moment's error
@@ -114,12 +116,12 @@ class VentralTegmental(Float32Scales, nn.Module):
             return None
         return (-error / (2.0 * self.rpe_scale.to(error.device, torch.float32))).tanh()
 
-    def invigorate(self, choice_input: torch.Tensor, dopamine: Optional[torch.Tensor]) -> torch.Tensor:
-        """The striatum's input under dopamine: ``x * (1 + vigor * dopamine)``, per feature."""
+    def invigorate(self, dopamine: Optional[torch.Tensor], dtype: torch.dtype) -> Optional[torch.Tensor]:
+        """Dopamine's gain on the striatum's input, ``[B, memory_dim]``: ``1 + vigor x dopamine``
+        per feature (the identity at first); None without dopamine."""
         if dopamine is None:
-            return choice_input
-        gain = 1.0 + self.vigor.to(choice_input.dtype) * dopamine.to(choice_input.dtype).unsqueeze(-1)
-        return choice_input * gain
+            return None
+        return 1.0 + self.vigor.to(dtype) * dopamine.to(dtype).unsqueeze(-1)
 
 
 class LocusCoeruleus(Float32Scales, nn.Module):
@@ -165,18 +167,13 @@ class LocusCoeruleus(Float32Scales, nn.Module):
         valence and arousal), centred on 1.0: neutral affect leaves choosing as it was."""
         return 1.0 + self.temperature(felt).squeeze(-1) - 0.6931472
 
-    def gain_workspace(self, tokens: torch.Tensor, spans: Dict[str, Tuple[int, int]],
-                       noradrenaline: Optional[torch.Tensor]) -> torch.Tensor:
-        """The workspace's tokens under noradrenaline: each stream times ``1 + gain x NE``."""
+    def stream_gains(self, noradrenaline: Optional[torch.Tensor], dtype: torch.dtype) -> Optional[torch.Tensor]:
+        """Noradrenaline's gain on each of the workspace's streams (``streams``, in their order),
+        ``[B, len(streams)]``: ``1 + gain x NE`` (the identity at first); None without it. The
+        workspace multiplies each stream's tokens by theirs (``Brain.encode``)."""
         if noradrenaline is None:
-            return tokens
-        factor = torch.ones(tokens.shape[0], tokens.shape[1], device=tokens.device, dtype=tokens.dtype)
-        level = noradrenaline.to(tokens.dtype)
-        for index, name in enumerate(self.streams):
-            if name in spans:
-                start, stop = spans[name]
-                factor[:, start:stop] = (1.0 + self.gain[index].to(tokens.dtype) * level).unsqueeze(-1)
-        return tokens * factor.unsqueeze(-1)
+            return None
+        return 1.0 + self.gain.to(dtype) * noradrenaline.to(dtype).unsqueeze(-1)
 
 
 class BasalForebrain(nn.Module):
@@ -195,8 +192,8 @@ class BasalForebrain(nn.Module):
         confidence = _channel(felt, "confidence")
         return None if confidence is None else (1.0 - 2.0 * confidence).clamp(-1.0, 1.0)
 
-    def precision(self, acetylcholine: Optional[torch.Tensor], like: torch.Tensor) -> Optional[torch.Tensor]:
+    def precision(self, acetylcholine: Optional[torch.Tensor], dtype: torch.dtype) -> Optional[torch.Tensor]:
         """``[B, len(relayed)]``: each relayed stream's gain ``1 + gain x ACh``; None without ACh."""
         if acetylcholine is None:
             return None
-        return 1.0 + self.gain.to(like.dtype) * acetylcholine.to(like.dtype).unsqueeze(-1)
+        return 1.0 + self.gain.to(dtype) * acetylcholine.to(dtype).unsqueeze(-1)

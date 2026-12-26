@@ -112,18 +112,29 @@ before the whole mind runs, which is roughly the order it happens in anyway.
 | [`PrefrontalCortex`](../brain/regions/prefrontal_cortex.py) | Prefrontal cortex | **Token workspace** — binds words to things |
 | [`Hippocampus`](../brain/regions/hippocampus.py) | Hippocampus | Recurrent trace + episodic recall |
 | [`BasalGanglia`](../brain/regions/basal_ganglia.py) | Basal ganglia | **Epistemic** action, eight of them: attend / ask / consult / use_tool / read / replay / report / think |
-| [`AffectCore`](../brain/selfhood/affect.py) | Amygdala | Core affect from appraisal — and it changes what is attended to and remembered |
-| [`Metacognition`](../brain/selfhood/metacognition.py) | — | How confident it is that its own answer is right |
-| [`InteroceptiveEncoder`](../brain/selfhood/interoception.py) | Insula (loosely) | Its own state, as workspace tokens |
+| [`Insula`](../brain/regions/insula.py) | Insula | The felt state: measured, as the workspace's self tokens, and felt as one vector |
+| [`Amygdala`](../brain/regions/amygdala.py) | Amygdala | A fast route over the percepts; core affect from appraisal — and it changes what is attended to and remembered |
+| [`AnteriorCingulate`](../brain/regions/cingulate.py) | Anterior cingulate | How confident it is that its own answer is right; the sense that something is off; control to choosing and the workspace |
+| [`Parietal`](../brain/regions/parietal.py) | Parietal cortex | Agency (what its own choice changes) and the body schema |
+| [`TemporoparietalJunction`](../brain/regions/temporoparietal.py) | Temporoparietal junction | Self and other; with a body, how someone feels |
+| [`SelfCortex`](../brain/regions/self_cortex.py) | Default-mode and salience networks' cortex | The self's own cortex: the donor's layers, as deep as the workspace |
+| [`DefaultMode`](../brain/regions/default_mode.py) | Medial prefrontal and posterior cingulate | The self-model; writes into the self tokens, choosing and speech |
+| [`VentralTegmental`, `LocusCoeruleus`, `BasalForebrain`](../brain/regions/neuromodulators.py) | VTA/SNc, locus coeruleus, basal forebrain | Dopamine, noradrenaline, acetylcholine: broadcast gains |
 | [`Hypothalamus`](../brain/regions/hypothalamus.py) | Hypothalamus | Curiosity, boredom, sleep pressure |
 | [`Cerebellum`](../brain/regions/cerebellum.py) | Cerebellum | World model; supplies surprise |
 | [`AssociationCortex`](../brain/regions/association_cortex.py) | Association cortex | Word ↔ object binding |
 | [`InquiryCortex`](../brain/regions/inquiry.py) | — | Turns uncertainty into a question |
 | [`NarrativeCortex`](../brain/memory/narrative.py) | — | The slow timescale a plot lives on |
 | [`SceneCortex`](../brain/embodiment/scene.py) | Dorsal stream, body schema | With a body: each thing, voice and sound it perceives, its body and its last action, as workspace tokens |
-| [`SocialCortex`](../brain/selfhood/empathy.py) | — | With a body: each person's bond added to their token; how they seem to feel |
+| [`SocialCortex`](../brain/selfhood/empathy.py) | Orbitofrontal / ventromedial PFC | With a body: each person's bond added to their token |
 | [`MotorCortex`](../brain/regions/motor_cortex.py) | Motor cortex | With a body: what to aim at, how to move, which verb, whether to speak — every moment |
 | [`Connectome`](../brain/regions/connectome.py) | Long-range white matter | Pathways between regions, formed and pruned at night |
+
+**Each part has its own job, as in a human brain.** The audit of every module against the
+structure it stands for, the self split into its regions, the self's own cortex, the
+neuromodulators, the loops and every pathway's anatomical basis — and what is deliberately
+not human-like — are in **[brain-anatomy.md](brain-anatomy.md)**. The table of regions with
+stable keys is `scripts/brain_map.py`'s.
 
 **A motor cortex only with a body.** A brain made without the `scene` modality has no
 body, so it has no motor cortex and nothing inherits its role: there are no limbs to
@@ -223,12 +234,17 @@ Other considerations:
 
 ### Running as one brain
 
-`Brain.encode` stops at the workspace, which is right for a trainer scoring a subset of
-objectives and wrong for a brain meant to be running whole — it leaves several regions
-dormant. **`Brain.think` runs all fourteen at once**, and returns
-`active_regions()` so you can check.
+`Brain.encode` stops at the workspace's readers, which is right for a trainer scoring a
+subset of objectives and wrong for a brain meant to be running whole — it leaves several
+regions dormant. **`Brain.moment` (formerly `think`) runs all of them, in their anatomical
+order**, and it is the one function every lived moment goes through: a conversation, the
+practice and infancy lives, the brain map and the evaluators
+([brain-anatomy.md](brain-anatomy.md#one-moment-of-the-brain)). `active_regions()` says which
+ran.
 
-Four connections make it an integrated system rather than fourteen things in a row:
+Four connections make it an integrated system rather than its regions in a row (the loops
+through the basal ganglia, the cingulate and the default mode are in
+[brain-anatomy.md](brain-anatomy.md#the-pathways-added-each-with-its-anatomical-basis)):
 
 | Connection | Why it matters |
 |---|---|

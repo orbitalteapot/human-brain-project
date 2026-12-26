@@ -358,7 +358,7 @@ def training_memory(cfg, batch: int, eight_bit: bool = True, encoders_here: bool
 #: (Qwen/Qwen3.5-0.8B-Base, -2B-Base, -4B-Base and -9B, December 2026): width, feed-forward,
 #: layers, attention and key/value heads, linear-attention heads, tied embeddings. The 2B's
 #: reproduces the project's count for ``spark-donor`` (4.08B with the body a life gives it,
-#: 3.99B without).
+#: 3.99B without, before the self had a cortex of its own; 5.06B with it).
 #: ``brain.hardware.sized`` prefers a cached config to this table whenever there is one.
 DONOR_SHAPES = {
     # The family's smallest (``small-donor``; also the small cards' teacher in
@@ -570,11 +570,31 @@ def grid_activation_bytes(cfg, windows: int) -> float:
     return windows * max(fit["g0"] + fit["g1"] * float(cfg.model_dim) + fit["g2"] * width, 0.0)
 
 
+#: Tokens the self cortex reads a moment beside the workspace's pooled ones
+#: (``brain/regions/self_cortex.py``): memory, the narrative, five regions' tokens, its five
+#: queries.
+SELF_CORTEX_TOKENS = 12
+
+
+def self_cortex_activation_bytes(cfg, windows: int) -> float:
+    """What the self cortex adds to a step's activations over ``windows`` windows, which the
+    measured fits (taken before it existed) do not hold: with recompute, each layer's input
+    kept for the backward pass, and one layer's internals (about ten times its input) while it
+    is recomputed. Its sequence is short (the workspace pooled to ``self_cortex_pool``, and
+    ``SELF_CORTEX_TOKENS``), so this is a few hundredths of the whole."""
+    layers = int(getattr(cfg, "self_cortex_layers", -1))
+    layers = int(cfg.transformer_layers) if layers < 0 else layers
+    tokens = int(getattr(cfg, "self_cortex_pool", 16)) + SELF_CORTEX_TOKENS
+    width = 2.0 if getattr(cfg, "param_dtype", "bf16") == "bf16" else 4.0
+    return float(windows * tokens * int(cfg.model_dim) * width * (layers + 10)) if layers else 0.0
+
+
 def activation_bytes(cfg, windows: int) -> float:
-    """Activation bytes of a media (or world) step over ``windows`` windows."""
+    """Activation bytes of a media (or world) step over ``windows`` windows (the self cortex's
+    counted on top of the fits: ``self_cortex_activation_bytes``)."""
     depth = _donor_depth(cfg)
     fit = ACTIVATION_FITS.get(depth) if depth else None
-    grid = grid_activation_bytes(cfg, windows)
+    grid = grid_activation_bytes(cfg, windows) + self_cortex_activation_bytes(cfg, windows)
     if fit is None:
         return ACTIVATION_PER_WINDOW * (cfg.model_dim / 1152) ** 0.6 * windows * _compute_share(cfg) + grid
     from .data.tokenizer import tokenizer_for

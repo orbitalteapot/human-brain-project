@@ -105,9 +105,12 @@ class AnteriorCingulate(nn.Module):
         return {"control": control, "conflict": conflict, "token": self.token(control),
                 "choice": self.to_choice(control)}
 
-    def bias_workspace(self, tokens: torch.Tensor, control: Optional[torch.Tensor]) -> torch.Tensor:
-        """The workspace's input tokens under the last moment's ``control``: a gain and shift per
-        channel (``TopDownModulation``), the identity at first."""
+    def bias_workspace(self, control: Optional[torch.Tensor]):
+        """What the last moment's ``control`` asks of the workspace: a gain and a shift per channel,
+        ``([B, D], [B, D])`` (``TopDownModulation``'s: one and zero at first), applied to its input
+        tokens; None without control."""
         if control is None:
-            return tokens
-        return self.to_workspace(tokens, control.to(tokens.dtype))
+            return None
+        modulation = self.to_workspace
+        gain, shift = modulation.project(control.to(self.token.weight.dtype)).chunk(2, dim=-1)
+        return 1.0 + modulation.strength * torch.tanh(gain), modulation.strength * shift

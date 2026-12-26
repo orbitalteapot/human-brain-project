@@ -270,7 +270,9 @@ def test_a_conversation_carries_the_previous_moment(tiny, tmp_path):
     session = InteractionSession(brain, tiny, torch.device("cpu"), ear_backend="learned",
                                  state_path=tmp_path / "mind.state")
     first = session.perceive("hello there")
-    assert "production_state" not in first               # a first moment carries nothing
+    # A first moment carries nothing: speech's state is memory's readout (the default mode,
+    # which also writes there, adds zero at birth).
+    assert torch.equal(first["production_state"], first["memory_latent"])
     assert set(session.state.sources) >= {"reading"}
     second = session.respond("how are you")
     assert second["reply"] is not None

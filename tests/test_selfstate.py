@@ -49,6 +49,12 @@ class ReadsItself(torch.nn.Module):
             logits = logits + self.gain * (self.seen.float().mean(1) @ self.read).to(logits.dtype)
         return logits, value
 
+    def policy(self, memory, temperature: float = 1.0):
+        logits, value = self(memory)
+        probabilities = (logits / max(temperature, 1e-6)).softmax(dim=-1)
+        return {"logits": logits, "value": value, "probabilities": probabilities,
+                "choice": probabilities.argmax(dim=-1)}
+
 
 def _reads_itself(seed: int = 0):
     session = _session(seed)

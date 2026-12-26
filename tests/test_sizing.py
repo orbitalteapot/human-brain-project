@@ -48,9 +48,11 @@ def plans():
 
 # ------------------------------------------------------------------ the Spark
 def test_the_spark_presets_count_what_their_notes_say(plans):
-    assert 3.9e9 < plans["spark-donor"]["trainable"] < 4.2e9
+    # The self's cortex (docs/brain-anatomy.md): spark-donor's 16 layers more; spark-max's
+    # 16 association layers shared evenly with it, so it grows less than spark-donor did.
+    assert 4.9e9 < plans["spark-donor"]["trainable"] < 5.2e9
     assert 7.8e9 < plans["spark-max"]["trainable"] < 8.4e9
-    assert plans["spark-max"]["trainable"] > 1.9 * plans["spark-donor"]["trainable"]
+    assert plans["spark-max"]["trainable"] > 1.5 * plans["spark-donor"]["trainable"]
     assert plans["spark-max"]["model_dim"] == DONOR_SHAPES["4B"]["hidden"]
 
 

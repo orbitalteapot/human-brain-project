@@ -402,6 +402,25 @@ class Map:
             return edge["shapes"].get(str(moment), edge["shapes"].get(moment, edge["shape"]))
         return edge["shape"]
 
+    def flow(self, name: str, skip: Sequence[str] = (), loop: bool = True) -> List[Tuple[str, str, List[str]]]:
+        """A region's traced connections as two box lines, each carrying its pairs: what comes in
+        (``in: ...``) and where it goes (``→ ...``), by the regions' titles (``skip``: drawn
+        elsewhere already; ``loop``: say what it hands itself next moment, where no loop is drawn)."""
+        def title(key: str) -> str:
+            region = self.regions.get(key)
+            return region["title"] if region else key.replace("_", " ")
+
+        sources = sorted({a for a, b in self.pairs if b == name and a != name and a not in skip})
+        targets = sorted({b for a, b in self.pairs if a == name and b != name and b not in skip})
+        lines: List[Tuple[str, str, List[str]]] = []
+        if sources:
+            lines.append(("in: " + ", ".join(title(a) for a in sources), "in", [pair(a, name) for a in sources]))
+        if targets:
+            lines.append(("→ " + ", ".join(title(b) for b in targets), "in", [pair(name, b) for b in targets]))
+        if loop and (name, name) in self.pairs:
+            lines.append(("↺ and itself, next moment", "next", [pair(name, name)]))
+        return lines
+
     def has(self, a: str, b: str) -> bool:
         """Whether any connection from ``a`` to ``b`` was traced."""
         return bool(self.pairs.get((a, b)))
@@ -617,7 +636,16 @@ def draw_perception(data: Dict[str, Any], theme: str) -> Svg:
     context = svg.box("context", 440, gy, 190, "Last moment's context", kind=None, title_size=13,
                       lines=[(f"memory + narrative + affect gain: one {D} vector (picture 2)", "small")])
     svg.path([(context.x, gain.y + 34), (gain.right + 1, gain.y + 34)], "topdown",
-             pairs=[pair("hippocampus", "thalamus"), pair("narrative", "thalamus"), pair("self_system", "thalamus")])
+             pairs=[pair("hippocampus", "thalamus"), pair("narrative", "thalamus"), pair("amygdala", "thalamus")])
+    # the loop through the basal ganglia and acetylcholine's precision, at the relay
+    loop = svg.box("thalamus_loop", context.right + 14, gy, 300, "The relay's gain, next moment", kind=None,
+                   title_size=13,
+                   lines=[("× (1 + tanh) of the basal ganglia's last choice (their loop through the thalamus), "
+                           "× acetylcholine's precision: on the slots, the frames, the relayed state", "small",
+                           [pair("basal_ganglia", "thalamus"), pair("basal_forebrain", "thalamus")])])
+    svg.path([(loop.x, loop.y + 30), (context.right + 4, loop.y + 30), (context.right + 4, gain.y + 50),
+              (gain.right + 1, gain.y + 50)],
+             pairs=[pair("basal_ganglia", "thalamus"), pair("basal_forebrain", "thalamus")])
 
     # the token sequence, and a lane above it for each stream coming down to it: the
     # leftmost first, so no stream's path crosses another's
@@ -685,7 +713,9 @@ def draw_perception(data: Dict[str, Any], theme: str) -> Svg:
     lay(x + 6, world.bottom + 14, [dims(m.shape("world", "social", "bonds")), "bonds"])
     y = world.y + 26
     svg.path([(world.right, y), (state.x - 1, y)],
-             pairs=[pair("world", "thalamus"), pair("world", "brainstem"), pair("world", "self_system")])
+             pairs=[pair("world", "thalamus"), pair("world", "brainstem"), pair("world", "insula")]
+             + [pair("world", r) for r in ("vta", "locus_coeruleus", "basal_forebrain", "parietal",
+                                          "anterior_cingulate") if m.has("world", r)])
     x = relay.at("bottom", 0.12)[0]
     vpath([(x, state.bottom), (x, relay.y - 1)], [pair("body_state", "thalamus")])
     channels = m.shape("body_state", "thalamus")[0]
@@ -765,8 +795,9 @@ def draw_perception(data: Dict[str, Any], theme: str) -> Svg:
     mem_box = svg.box("hippocampus_below", mem_x, py, 140, "Memory", kind="store", title_size=13,
                       lines=[(f"{c['workspace_memory_tokens']} recalled, {life} from its life memory, "
                               f"1 narrative (picture 2)", "small")])
-    self_box = svg.box("self_system_below", self_x, py, 150, "Self", kind="grown", title_size=13,
-                       lines=[("certainty, novelty, progress, affect, condition (picture 2)", "small")])
+    self_box = svg.box("insula_below", self_x, py, 150, "Insula + default mode", kind="grown", title_size=13,
+                       lines=[("feeling tokens: certainty, novelty, progress, affect, condition; plus what "
+                               "the self cortex made of itself (picture 2)", "small")])
 
     def up(x_to: float, pill: Box, pairs: Sequence[str]):
         x_from = min(max(x_to, pill.x + 20), pill.right - 20)
@@ -776,7 +807,13 @@ def draw_perception(data: Dict[str, Any], theme: str) -> Svg:
         svg.path(pts, pairs=pairs)
 
     up(mid("memory"), mem_box, [pair("hippocampus", "prefrontal_cortex"), pair("narrative", "prefrontal_cortex")])
-    up(mid("self"), self_box, [pair("self_system", "prefrontal_cortex")])
+    up(mid("self"), self_box, [pair("insula", "prefrontal_cortex"), pair("default_mode", "prefrontal_cortex")])
+    # noradrenaline and the cingulate's control: a gain on the sequence before the stack
+    gx = head.x + 300
+    svg.path([(gx, head.y - 1), (gx, bar_y + 40)], "topdown",
+             pairs=[pair("locus_coeruleus", "prefrontal_cortex"), pair("anterior_cingulate", "prefrontal_cortex")],
+             arrow=False)
+    lay(gx + 6, bar_y + 66, ["× noradrenaline per stream, × (1 + g) + s from", "the cingulate's control (picture 2)"])
     lay(mid("memory") - 6, bar_y + 54, [f"{memory_n} × {D}"], anchor="end")
     lay(mid("self") + 6, bar_y + 54, [f"{c['workspace_self_tokens']} × {D}"])
     note = svg.box("first_moment", head.right + 14, py, 156, "A first moment", kind=None, title_size=13,
@@ -829,7 +866,7 @@ def draw_mind(data: Dict[str, Any], theme: str) -> Svg:
     m = Map(data)
     c = m.config
     D, M = c["model_dim"], c["memory_dim"]
-    svg = Svg(W, 1500, theme, "The brain's map, 2 of 4: from the workspace to choosing and acting",
+    svg = Svg(W, 2400, theme, "The brain's map, 2 of 4: from the workspace to choosing and acting",
               "Read from the code by scripts/brain_map.py: memory, the narrative, prediction, the self, drives, "
               "choosing, speaking and the motor cortex, what each moment carries to the next, the instruments "
               "the policy picks up, and the pathways the night may form.")
@@ -859,7 +896,7 @@ def draw_mind(data: Dict[str, Any], theme: str) -> Svg:
     prediction = m.shape("cerebellum", "cerebellum", "predicted")
     narrative_parts = {p["path"]: p for p in m.regions["narrative"]["parts"]}
     cerebellum_parts = {p["path"]: p for p in m.regions["cerebellum"]["parts"]}
-    self_parts = {p["path"]: p for p in m.regions["self_system"]["parts"]}
+    insula_parts = {p["path"]: p for p in m.regions["insula"]["parts"]}
     slots = m.shape("visual_cortex", "association", "object_slots")
     words_in = m.shape("language_cortex", "association", "text_tokens")
     visual_key = m.shape("visual_cortex", "episodic_store", "visual")
@@ -898,16 +935,14 @@ def draw_mind(data: Dict[str, Any], theme: str) -> Svg:
                     (f"↺ this prediction {dims(prediction)} → next moment's surprise", "next")]),
         dict(name="curiosity", x=352, w=140, title="Curiosity", kind="process",
              lines=[("learning progress: how fast surprise falls", "ink2")]),
-        dict(name="self_system", x=520, w=364, title="Self · insula, amygdala, metacognition",
-             kind=m.kind("self_system"),
-             lines=[(f"interoception: 24 channels → 5 tokens ({count(self_parts['encoder']['parameters'])}) · "
-                     f"affect: valence, arousal, salience, a gain {D} ({count(self_parts['affect']['parameters'])}) · "
-                     f"agency ({count(self_parts['agency']['parameters'])}) · metacognition · introspection", "ink"),
-                    (f"in: its state in {m.shape('body_state', 'self_system', 'state')[0]} channels (its body's "
-                     f"from its world), then its own reading", "in",
-                     [pair("body_state", "self_system"), pair("world", "self_system")]),
-                    m.status_line("self_system"),
-                    ("↺ 24 channels → its tokens and the relay; the gain → the senses' context, next moment", "next")]),
+        dict(name="insula", x=520, w=364, title="Insula · the felt state",
+             kind=m.kind("insula"),
+             lines=[(f"its monitor: {m.shape('body_state', 'insula')[0]} measured channels → "
+                     f"5 feeling tokens ({count(insula_parts['encoder']['parameters'])}); the anterior insula's "
+                     f"felt vector {D} ({count(insula_parts['anterior']['parameters'])})", "ink"),
+                    *m.flow("insula", loop=False),
+                    m.status_line("insula"),
+                    ("↺ the felt state → its tokens, the relay and the nuclei, next moment", "next")]),
         dict(name="hypothalamus", x=928, w=150, title="Drives · hypothalamus", kind=m.kind("hypothalamus"),
              lines=[("curiosity, boredom, sleep pressure", "ink2"), m.status_line("hypothalamus"),
                     ("↺ the change → next moment's drives", "next")]),
@@ -962,11 +997,13 @@ def draw_mind(data: Dict[str, Any], theme: str) -> Svg:
     row4 += [dict(name="action", x=928, w=150, title="The action sent", kind="process",
                   lines=[(f"its efference copy, {dims(efference)} numbers", "ink2"),
                          ("↺ → its scene's last-action token, next moment", "next")]),
-             dict(name="social", x=1092, w=144, title="Bonds · feelings", kind=m.kind("social"),
-                  lines=[("how each person seems to feel, −1 to 1", "ink2"),
-                         (f"in: what they said, {dims(m.shape('world', 'lexicon'))} ids through the lexicon; "
-                          f"their cues {dims(m.shape('world', 'social', 'cues'))}", "in",
-                          [pair("world", "lexicon"), pair("lexicon", "social"), pair("world", "social")])])]
+             dict(name="social", x=1092, w=144, title="Bonds", kind=m.kind("social"),
+                  lines=[("what each person is to it: their bond, added to their token", "ink2"),
+                         (f"in: the bonds {dims(m.shape('world', 'social', 'bonds'))}; how they feel is the "
+                          f"temporoparietal junction's (below): what they said, "
+                          f"{dims(m.shape('world', 'lexicon'))} ids through the lexicon, their cues", "in",
+                          [pair("world", "lexicon"), pair("lexicon", "temporoparietal"), pair("world", "social"),
+                           pair("world", "temporoparietal")])])]
 
     y1 = bar_bottom + 96
     h1 = svg.tallest(row1)
@@ -986,7 +1023,7 @@ def draw_mind(data: Dict[str, Any], theme: str) -> Svg:
         b.update(more)
     mem, store, lifebox, seg, narr = (b[k] for k in ("hippocampus", "episodic_store", "life_memory",
                                                      "event_segmenter", "narrative"))
-    pred, cur, selfb, drives, assoc = (b[k] for k in ("cerebellum", "curiosity", "self_system",
+    pred, cur, selfb, drives, assoc = (b[k] for k in ("cerebellum", "curiosity", "insula",
                                                       "hypothalamus", "association"))
     choose, inq, speak, motor = (b[k] for k in ("basal_ganglia", "inquiry", "language_production",
                                                 "motor_cortex"))
@@ -1004,12 +1041,11 @@ def draw_mind(data: Dict[str, Any], theme: str) -> Svg:
              pairs=[pair("prefrontal_cortex", "hippocampus")])
     svg.path([(300, yr), (300, mem.y - 1)], pairs=[pair("prefrontal_cortex", "hippocampus")])
     svg.path([(178, yr), (178, pred.y - 1)], pairs=[pair("prefrontal_cortex", "cerebellum")])
-    svg.path([(714, yr), (714, selfb.y - 1)], pairs=[pair("prefrontal_cortex", "self_system")])
     svg.path([(912, yr), (912, motor.y + 26), (motor.x - 1, motor.y + 26)],
              pairs=[pair("prefrontal_cortex", "motor_cortex")])
-    lay(320, yr - 6, [f"the readout, LayerNorm(CLS): {dims(readout)} → memory, prediction, the self, motor"])
+    lay(320, yr - 6, [f"the readout, LayerNorm(CLS): {dims(readout)} → memory, prediction, motor; "
+                      f"its tokens → the self's regions (below)"])
     lay(184, yr + 15, ["what surprise", "is measured against"], size=11)
-    lay(720, yr + 15, ["→ the self (introspection)"], size=11)
     # 2. all its tokens -> speaking
     ctx = m.shape("prefrontal_cortex", "language_production", "context", moment=2)
     tx = 896
@@ -1018,16 +1054,16 @@ def draw_mind(data: Dict[str, Any], theme: str) -> Svg:
     lay(tx + 6, yr - 4, [f"all {dims(ctx)} → speaking"], size=11)   # between the scene's lane and the readout's
     # 3. the things and its body, as the workspace holds them -> motor; people -> feelings
     things = m.shape("prefrontal_cortex", "motor_cortex", "scene_things")
-    persons = m.shape("prefrontal_cortex", "social", "tokens")
+    persons = m.shape("prefrontal_cortex", "temporoparietal", "tokens")
     sx = spans["scene"][1] - 24
     rx = W - 28
     svg.path([(sx, bar_bottom), (sx, bar_bottom + 10), (rx, bar_bottom + 10), (rx, motor.y + 46),
               (motor.right + 1, motor.y + 46)],
              pairs=[pair("prefrontal_cortex", "motor_cortex"), pair("scene_cortex", "motor_cortex")])
     svg.path([(rx, motor.y + 46), (rx, feel.y + 24), (feel.right + 1, feel.y + 24)],
-             pairs=[pair("prefrontal_cortex", "social")])
+             pairs=[pair("prefrontal_cortex", "temporoparietal")])
     lay(rx - 6, yr + 20, [f"things {dims(things)}, its body {D} → motor",
-                          f"people {dims(persons)} → feelings"], anchor="end", size=11)
+                          f"all {dims(persons)} → self and other"], anchor="end", size=11)
 
     # 4. memory and its stores
     y = mem.y + 24
@@ -1052,11 +1088,9 @@ def draw_mind(data: Dict[str, Any], theme: str) -> Svg:
     svg.path([(cb, mem.bottom), (cb, choose.y + 30), (choose.right + 1, choose.y + 30)],
              pairs=[pair("hippocampus", "basal_ganglia")])
     lane12 = y2 - 16
-    svg.path([(466, mem.bottom), (466, lane12), (560, lane12), (560, selfb.y - 1)],
-             pairs=[pair("hippocampus", "self_system")])
-    svg.path([(560, lane12), (960, lane12), (960, drives.y - 1)], pairs=[pair("hippocampus", "hypothalamus")])
+    svg.path([(466, mem.bottom), (466, lane12), (960, lane12), (960, drives.y - 1)],
+             pairs=[pair("hippocampus", "hypothalamus")])
     lay(966, lane12 - 5, [f"memory {dims(state)}"], size=11)
-    lay(566, lane12 - 5, [f"memory {dims(state)}"], size=11)
     cc = 506
     svg.path([(mem.right, mem.bottom - 12), (cc, mem.bottom - 12), (cc, inq.y + 30), (inq.right + 1, inq.y + 30)],
              pairs=[pair("hippocampus", "inquiry")])
@@ -1074,20 +1108,6 @@ def draw_mind(data: Dict[str, Any], theme: str) -> Svg:
     svg.path([(310, pred.y), (310, lane12s), (seg.cx, lane12s), (seg.cx, seg.bottom + 1)],
              pairs=[pair("cerebellum", "event_segmenter")])
     lay(seg.cx + 6, seg.bottom + 15, ["surprise (1 number)"], size=11)
-    ya = pred.bottom + 16
-    svg.path([(300, pred.bottom), (300, ya), (600, ya), (600, selfb.bottom + 1)],
-             pairs=[pair("cerebellum", "self_system")])
-    lay(cb + 8, ya - 4, ["surprise"], size=11)
-    yb = pred.bottom + 34
-    svg.path([(280, choose.y), (280, yb), (650, yb), (650, selfb.bottom + 1)],
-             pairs=[pair("basal_ganglia", "self_system")])
-    lay(656, yb - 4, ["its choice"], size=11)
-    # what metacognition judges: the answer it gives this moment
-    evidence = m.shape("language_production", "self_system", "evidence")
-    ex = 836
-    svg.path([(ex, speak.y), (ex, selfb.bottom + 1)], pairs=[pair("language_production", "self_system")])
-    lay(ex - 6, selfb.bottom + 15, [f"its answer: {dims(evidence)} numbers", "→ metacognition"],
-        anchor="end", size=11)
 
     # 7. the motor cortex acts: the action, its efference copy to the cerebellum
     svg.path([(motor.x + 70, motor.bottom), (motor.x + 70, action.y - 1)], pairs=[pair("motor_cortex", "action")])
@@ -1120,10 +1140,70 @@ def draw_mind(data: Dict[str, Any], theme: str) -> Svg:
 
     # loops for what is carried, on the boxes that carry it
     loop(pred, [pair("cerebellum", "cerebellum")], dx=200)
-    loop(selfb, [pair("self_system", "self_system"), pair("self_system", "thalamus")], dx=300)
+    loop(selfb, [pair("insula", "insula"), pair("insula", "thalamus")], dx=300)
     loop(drives, [pair("hypothalamus", "brainstem")], dx=110)
 
-    svg.h = int(y4 + h4 + 50)
+    # 9. the self's regions, its cortex and the neuromodulators (docs/brain-anatomy.md): each
+    # with what comes in and where it goes, every traced connection named on its box
+    y5 = y4 + h4 + 66
+    regions5 = [
+        dict(name="amygdala", x=24, w=290, title="Amygdala", kind=m.kind("amygdala"),
+             lines=[("fast: how salient the percepts are, which carry it; slow: the appraisal into valence, "
+                     "arousal, salience (what memory keeps) and the senses' gain", "ink2"),
+                    *m.flow("amygdala"), m.status_line("amygdala")]),
+        dict(name="anterior_cingulate", x=330, w=290, title="Anterior cingulate", kind=m.kind("anterior_cingulate"),
+             lines=[("metacognition: is its answer right; the sense that something is off; conflict; "
+                     "control to the striatum now and the workspace next", "ink2"),
+                    *m.flow("anterior_cingulate"), m.status_line("anterior_cingulate")]),
+        dict(name="parietal", x=636, w=290, title="Parietal · body and agency", kind=m.kind("parietal"),
+             lines=[("what its choice changes (two predictions: with it and without); its body schema "
+                     "and last choice as a token", "ink2"),
+                    *m.flow("parietal"), m.status_line("parietal")]),
+        dict(name="temporoparietal", x=942, w=294, title="Temporoparietal junction", kind=m.kind("temporoparietal"),
+             lines=[("the other as seen from the self, and how they differ; how someone feels", "ink2"),
+                    *m.flow("temporoparietal"), m.status_line("temporoparietal")]),
+    ]
+    h5 = svg.tallest(regions5)
+    y6 = y5 + h5 + 66
+    regions6 = [
+        dict(name="self_cortex", x=24, w=600, title="Self cortex · the default-mode and salience networks' cortex",
+             kind=m.kind("self_cortex"), share=m.share("self_cortex"),
+             lines=m.region_lines("self_cortex") +
+             [(f"one causal sequence: the workspace pooled to {c.get('self_cortex_pool', 16)}, memory, the "
+               f"narrative, the five regions' tokens, then 5 queries", "ink2"),
+              *m.flow("self_cortex"), m.status_line("self_cortex")]),
+        dict(name="default_mode", x=640, w=596, title="Default mode · medial prefrontal and posterior cingulate",
+             kind=m.kind("default_mode"),
+             lines=[(f"the self-model: its own coming felt state ({m.shape('self_cortex', 'default_mode')[0]} "
+                     f"queries → 24 channels); writes into the self tokens (next moment), the choice and "
+                     f"speech, from zero; full strength at rest or thinking, half while engaged", "ink2"),
+                    *m.flow("default_mode"), m.status_line("default_mode")]),
+    ]
+    h6 = svg.tallest(regions6)
+    y7 = y6 + h6 + 66
+    regions7 = [
+        dict(name="vta", x=24, w=390, title="Dopamine · VTA and substantia nigra", kind=m.kind("vta"),
+             lines=[("the reward prediction error: valence's anchor; × (1 + vigor · DA) on the striatum's input",
+                     "ink2"), *m.flow("vta"), m.status_line("vta")]),
+        dict(name="locus_coeruleus", x=430, w=390, title="Noradrenaline · locus coeruleus",
+             kind=m.kind("locus_coeruleus"),
+             lines=[("surprise against its baseline: arousal's anchor; gain per workspace stream; "
+                     "exploration's temperature", "ink2"), *m.flow("locus_coeruleus"),
+                    m.status_line("locus_coeruleus")]),
+        dict(name="basal_forebrain", x=836, w=400, title="Acetylcholine · basal forebrain",
+             kind=m.kind("basal_forebrain"),
+             lines=[("expected uncertainty (1 − its felt confidence): the precision of what the thalamus "
+                     "relays", "ink2"), *m.flow("basal_forebrain"), m.status_line("basal_forebrain")]),
+    ]
+    h7 = svg.tallest(regions7)
+    svg.band(y5 - 26, h5 + 36, "The self's regions")
+    svg.band(y6 - 26, h6 + 36, "The self's cortex")
+    svg.band(y7 - 26, h7 + 36, "Neuromodulators: a broadcast, read from the felt state")
+    svg.row(y5, regions5)
+    svg.row(y6, regions6)
+    svg.row(y7, regions7)
+
+    svg.h = int(y7 + h7 + 50)
     connectome_panel(svg, m, svg.h - 6)
     return svg
 

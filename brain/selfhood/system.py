@@ -54,10 +54,7 @@ from .affect import (
     affect_anchor_loss, appraisal_forecast_loss, prosody_loss, salience_loss, salience_target,
 )
 from .agency import agency_loss, realized_control
-from .interoception import (
-    CHANNEL_INDEX,
-    InteroceptiveState,
-)
+from .interoception import InteroceptiveState
 from .introspection import introspection_loss
 from .metacognition import confidence_loss, error_forecast_loss
 
@@ -357,10 +354,7 @@ class SelfSystem(nn.Module):
             embodiment=embodiment,
             disturbance=float(disturbance.mean()),
         )
-        tensor = state.to_tensor(batch, device, memory.dtype)
-        if disturbance.numel() == batch:
-            tensor[:, CHANNEL_INDEX["disturbance"]] = disturbance.clamp(0.0, 1.0).to(
-                device, memory.dtype)
+        tensor = self.insula.felt_state(state, disturbance, batch, device, memory.dtype)
 
         previous, self._last_appraisal = self._last_appraisal, affect["appraisal"].detach()
         moment = moment or {}
@@ -409,7 +403,7 @@ class SelfSystem(nn.Module):
         in bf16 would put back exactly the rounding the float32 buffers exist to avoid.
         """
         surprise = surprise.detach().float()
-        valence = self.vta.phasic(float(progress) - float(expected), surprise)
+        valence = self.vta.phasic(float(progress) - float(expected), surprise.numel(), surprise.device)
         arousal = self.locus_coeruleus.phasic(surprise)
         return {"valence": valence, "arousal": arousal}
 
