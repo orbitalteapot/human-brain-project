@@ -37,11 +37,12 @@
   "workspace_text_tokens": 32,
   "workspace_memory_tokens": 8,
   "workspace_self_tokens": 5,
+  "workspace_order": "auto",
   "scene_objects": 16,
   "scene_word_tokens": 8,
   "action_dim": 8,
   "drive_dim": 3,
-  "sensor_dim": 16,
+  "sensor_dim": 24,
   "telemetry_dim": 8,
   "episodic_capacity": 1000000,
   "tokenizer": "hf:Qwen/Qwen3.5-9B",
@@ -102,9 +103,9 @@
   "vocab_size": 248320
  },
  "totals": {
-  "parameters": 4079648997,
-  "trainable": 4079648997,
-  "grown": 1053437509,
+  "parameters": 4079665381,
+  "trainable": 4079665381,
+  "grown": 1053453893,
   "inherited": 3026211488,
   "frozen_in_brain": 0,
   "frozen_off_spark": 822700000,
@@ -1657,11 +1658,11 @@
    "band": "relay",
    "does": "relays interoception; top-down gain on the senses' tokens",
    "uncatalogued": false,
-   "parameters": 25217024,
-   "grown": 25217024,
+   "parameters": 25233408,
+   "grown": 25233408,
    "inherited": 0,
    "frozen": 0,
-   "trainable": 25217024,
+   "trainable": 25233408,
    "status": "grown",
    "where": "Spark",
    "stacks": [],
@@ -1670,9 +1671,9 @@
      "name": "relay.0.weight",
      "shape": [
       2048,
-      16
+      24
      ],
-     "parameters": 32768,
+     "parameters": 49152,
      "status": "grown"
     },
     {
@@ -1772,8 +1773,8 @@
     {
      "path": "relay",
      "type": "Sequential",
-     "describe": "Linear 16 \u2192 2048",
-     "parameters": 38912,
+     "describe": "Linear 24 \u2192 2048",
+     "parameters": 55296,
      "status": "grown"
     },
     {
@@ -3814,7 +3815,7 @@
    "title": "Association",
    "area": "association cortex",
    "band": "self",
-   "does": "which word is about which object",
+   "does": "which word is about which object: a training objective",
    "uncatalogued": false,
    "parameters": 20981760,
    "grown": 20981760,
@@ -6647,125 +6648,6 @@
   },
   {
    "from": "hippocampus",
-   "to": "self_system",
-   "via": "SelfSystem.observe",
-   "arg": "memory",
-   "delayed": false,
-   "return": false,
-   "shape": [
-    2816
-   ],
-   "shapes": {
-    "1": [
-     2816
-    ],
-    "2": [
-     2816
-    ]
-   },
-   "batched": true,
-   "dtype": "float32",
-   "moments": [
-    1,
-    2
-   ]
-  },
-  {
-   "from": "basal_ganglia",
-   "to": "self_system",
-   "via": "SelfSystem.observe",
-   "arg": "action",
-   "delayed": false,
-   "return": false,
-   "shape": [],
-   "shapes": {
-    "1": [],
-    "2": []
-   },
-   "batched": true,
-   "dtype": "int64",
-   "moments": [
-    1,
-    2
-   ]
-  },
-  {
-   "from": "prefrontal_cortex",
-   "to": "self_system",
-   "via": "SelfSystem.observe",
-   "arg": "workspace",
-   "delayed": false,
-   "return": false,
-   "shape": [
-    2048
-   ],
-   "shapes": {
-    "1": [
-     2048
-    ],
-    "2": [
-     2048
-    ]
-   },
-   "batched": true,
-   "dtype": "float32",
-   "moments": [
-    1,
-    2
-   ]
-  },
-  {
-   "from": "hippocampus",
-   "to": "inquiry",
-   "via": "InquiryCortex.forward",
-   "arg": "state",
-   "delayed": false,
-   "return": false,
-   "shape": [
-    2048
-   ],
-   "shapes": {
-    "1": [
-     2048
-    ],
-    "2": [
-     2048
-    ]
-   },
-   "batched": true,
-   "dtype": "float32",
-   "moments": [
-    1,
-    2
-   ]
-  },
-  {
-   "from": "visual_cortex",
-   "to": "inquiry",
-   "via": "InquiryCortex.forward",
-   "arg": "entity",
-   "delayed": false,
-   "return": false,
-   "shape": [
-    2048
-   ],
-   "shapes": {
-    "1": [
-     2048
-    ],
-    "2": [
-     2048
-    ]
-   },
-   "batched": true,
-   "dtype": "float32",
-   "moments": [
-    1,
-    2
-   ]
-  },
-  {
-   "from": "hippocampus",
    "to": "language_production",
    "via": "GraftedSpeech.forward",
    "arg": "state",
@@ -6868,6 +6750,150 @@
    "arg": "\u2192 out",
    "delayed": false,
    "return": true,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "1": [
+     2048
+    ],
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "self_system",
+   "via": "SelfSystem.observe",
+   "arg": "memory",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2816
+   ],
+   "shapes": {
+    "1": [
+     2816
+    ],
+    "2": [
+     2816
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "basal_ganglia",
+   "to": "self_system",
+   "via": "SelfSystem.observe",
+   "arg": "action",
+   "delayed": false,
+   "return": false,
+   "shape": [],
+   "shapes": {
+    "1": [],
+    "2": []
+   },
+   "batched": true,
+   "dtype": "int64",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "language_production",
+   "to": "self_system",
+   "via": "SelfSystem.observe",
+   "arg": "evidence",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    4
+   ],
+   "shapes": {
+    "1": [
+     4
+    ],
+    "2": [
+     4
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "prefrontal_cortex",
+   "to": "self_system",
+   "via": "SelfSystem.observe",
+   "arg": "workspace",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "1": [
+     2048
+    ],
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "inquiry",
+   "via": "InquiryCortex.forward",
+   "arg": "state",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "1": [
+     2048
+    ],
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "visual_cortex",
+   "to": "inquiry",
+   "via": "InquiryCortex.forward",
+   "arg": "entity",
+   "delayed": false,
+   "return": false,
    "shape": [
     2048
    ],
@@ -8145,6 +8171,7 @@
    "full_attention"
   ],
   "causal": true,
+  "order": "percepts-first",
   "entry_norm": true,
   "scene_tokens": 18
  },
@@ -8590,6 +8617,53 @@
   },
   "when": "at night (01:00-05:00), where the day's gradient evidence is several times above chance; pruned when it never comes to matter (brain/connectome_training.py)"
  },
+ "workspace_sequence": [
+  {
+   "stream": "slots",
+   "start": 0,
+   "count": 12
+  },
+  {
+   "stream": "audio",
+   "start": 12,
+   "count": 16
+  },
+  {
+   "stream": "scene",
+   "start": 28,
+   "count": 18
+  },
+  {
+   "stream": "sensor",
+   "start": 46,
+   "count": 1
+  },
+  {
+   "stream": "brainstem",
+   "start": 47,
+   "count": 1
+  },
+  {
+   "stream": "text",
+   "start": 48,
+   "count": 32
+  },
+  {
+   "stream": "memory",
+   "start": 80,
+   "count": 12
+  },
+  {
+   "stream": "self",
+   "start": 92,
+   "count": 5
+  },
+  {
+   "stream": "cls",
+   "start": 97,
+   "count": 1
+  }
+ ],
  "actions": [
   "attend",
   "ask",
@@ -8976,6 +9050,16 @@
    }
   },
   {
+   "region": "language_production",
+   "via": "GraftedSpeech.forward",
+   "outputs": {
+    "out": [
+     257,
+     248320
+    ]
+   }
+  },
+  {
    "region": "self_system",
    "via": "SelfSystem.observe",
    "outputs": {
@@ -9005,6 +9089,9 @@
      2816
     ],
     "agency.control": [],
+    "metacognition.logit": [],
+    "metacognition.confidence": [],
+    "metacognition.expected_error": [],
     "introspection.logits": [
      5
     ],
@@ -9033,16 +9120,6 @@
      2048
     ],
     "worth": []
-   }
-  },
-  {
-   "region": "language_production",
-   "via": "GraftedSpeech.forward",
-   "outputs": {
-    "out": [
-     257,
-     248320
-    ]
    }
   },
   {
@@ -9189,6 +9266,7 @@
   "same_connections": true,
   "only_at_full_size": [],
   "only_in_tiny": [],
+  "same_order": true,
   "tiny_shapes": {
    "camera->dinov2|dinov2|video|0|0": [
     4,
@@ -9388,19 +9466,6 @@
    "hippocampus->basal_ganglia|BasalGanglia.policy|memory|0|0": [
     40
    ],
-   "hippocampus->self_system|SelfSystem.observe|memory|0|0": [
-    40
-   ],
-   "basal_ganglia->self_system|SelfSystem.observe|action|0|0": [],
-   "prefrontal_cortex->self_system|SelfSystem.observe|workspace|0|0": [
-    48
-   ],
-   "hippocampus->inquiry|InquiryCortex.forward|state|0|0": [
-    48
-   ],
-   "visual_cortex->inquiry|InquiryCortex.forward|entity|0|0": [
-    48
-   ],
    "hippocampus->language_production|GraftedSpeech.forward|state|0|0": [
     48
    ],
@@ -9413,6 +9478,22 @@
    ],
    "language_production->lexicon|Embedding (embedding)|input|0|0": [],
    "lexicon->language_production|Embedding (embedding)|\u2192 out|0|1": [
+    48
+   ],
+   "hippocampus->self_system|SelfSystem.observe|memory|0|0": [
+    40
+   ],
+   "basal_ganglia->self_system|SelfSystem.observe|action|0|0": [],
+   "language_production->self_system|SelfSystem.observe|evidence|0|0": [
+    4
+   ],
+   "prefrontal_cortex->self_system|SelfSystem.observe|workspace|0|0": [
+    48
+   ],
+   "hippocampus->inquiry|InquiryCortex.forward|state|0|0": [
+    48
+   ],
+   "visual_cortex->inquiry|InquiryCortex.forward|entity|0|0": [
     48
    ],
    "hippocampus->motor_cortex|MotorCortex.act|outputs.memory_latent|0|0": [

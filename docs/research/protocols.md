@@ -348,7 +348,7 @@ be late or be changed without touching the life.
 runs on the GPU in real time (5 ticks a second); a battery on the same GPU would take its
 kernels' turns for as long as it ran.
 
-What it costs on the Spark (`spark-donor`, 3.99B parameters), estimated from the counts
+What it costs on the Spark (`spark-donor`, 4.08B parameters), estimated from the counts
 above — the passes scale with the brain, the readers and the memory battery do not:
 
 | | per pass | standard battery |

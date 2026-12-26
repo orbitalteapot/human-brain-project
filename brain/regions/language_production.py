@@ -180,6 +180,7 @@ class LanguageProductionCortex(nn.Module):
         present: torch.Tensor,
         context: Optional[torch.Tensor] = None,
         chunk: int = 64,
+        with_loss: bool = True,
     ) -> Dict[str, torch.Tensor]:
         """Describing the moment, once: the loss, whether it was right, and how sure.
 
@@ -198,6 +199,9 @@ class LanguageProductionCortex(nn.Module):
           *observation* of the answer and carries no gradient: otherwise the confidence
           loss could reshape the language model's distribution to make its own
           confidence easier to predict.
+
+        ``with_loss=False``: only what is read off the answer (``loss`` is None) — what
+        ``Brain.think`` asks when it judges its own attempt at the words it perceived.
         """
         from torch.utils.checkpoint import checkpoint
 
@@ -219,7 +223,9 @@ class LanguageProductionCortex(nn.Module):
                 ignore_index=-100, reduction="sum",
             )
 
-        if count == 0:
+        if not with_loss:
+            loss = None
+        elif count == 0:
             loss = hidden.sum() * 0.0
         else:
             total = hidden.new_zeros((), dtype=torch.float32)

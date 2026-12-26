@@ -96,11 +96,9 @@ def body_of(payload: dict) -> bodies.BodyDescriptor:
 
 
 def _config(payload: dict):
-    from ..config import Config
+    from ..config import config_from_stored
 
-    stored = payload.get("config") or {}
-    known = {f.name for f in dataclasses.fields(Config)}
-    return Config(**{k: v for k, v in stored.items() if k in known})
+    return config_from_stored(payload.get("config") or {})
 
 
 # ------------------------------------------------------------------ senses

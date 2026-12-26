@@ -86,11 +86,9 @@ def test_what_is_inherited_is_what_the_donor_graft_copies(tiny, model):
 
     table = {name: inherited for name, _, inherited in donor.parameter_table(brain)}
     regions = {r["name"]: r for r in data["regions"]}
-    # graft also copies speech's final norm (``speaking.norm``), which the table leaves out.
-    norm = brain.language_production.norm.weight.numel()
-    assert regions["language_production"]["inherited"] == table["language_production"] + norm
-    for name in ("language_cortex", "prefrontal_cortex"):
-        assert regions[name]["inherited"] == table[name]
+    # Speech's final norm (``speaking.norm``) is in both: graft copies it.
+    for name in ("language_production", "language_cortex", "prefrontal_cortex"):
+        assert regions[name]["inherited"] == table[name], name
     assert data["totals"]["inherited"] == sum(r["inherited"] for r in regions.values())
 
 

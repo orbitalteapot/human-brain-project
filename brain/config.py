@@ -37,6 +37,35 @@ KNOWN_MODALITIES = MODALITIES + EMBODIED
 # here to keep this module free of brain.eval; a test asserts the two are equal.
 PERTURBATION_KINDS = ("noise", "foreign", "amplify")
 
+#: The workspace's token sequence, stream by stream, in the order the streams enter it
+#: (``PrefrontalCortex``). With an inherited language the stack is causal (Gated DeltaNet
+#: cannot read the future, and its attention layers were trained causal), so a token
+#: reads only those before it and the order is what each stream can see:
+#:
+#: * ``percepts-first`` — what it perceives, then what it reads and hears said, then what
+#:   it recalls, then itself, then the readout. The object slots, sounds, the scene's
+#:   things, the relay and the brainstem come first: perception is not conditioned on
+#:   the words. The words come next, so each can attend to the objects and things it
+#:   names. Memory then reads both. The self comes after all of them — how it is,
+#:   read against what it perceives, is told and recalls — and the CLS last, reading
+#:   everything. Measured on the tiny brain (docs/brain-map.md): the self's tokens now
+#:   depend on the scene, the relay and the brainstem, which they could not before.
+#: * ``legacy`` — the order before (slots, audio, words, memory, self, scene, relay,
+#:   brainstem, CLS): in a causal workspace the self saw none of the scene, relay or
+#:   brainstem, and the words none of the scene's things.
+#:
+#: ``auto`` (``Config.workspace_order``'s default) is ``percepts-first`` for a causal
+#: workspace and ``legacy`` for a grown one. A grown workspace is bidirectional, so every
+#: token sees every other in any order; there the order moves only rotary distances, and
+#: it stays as it was. ``scene`` is a body's stream (``brain/embodiment/scene.py``): absent
+#: without one.
+WORKSPACE_ORDERS = {
+    "percepts-first": ("slots", "audio", "scene", "sensor", "brainstem",
+                       "text", "memory", "self", "cls"),
+    "legacy": ("slots", "audio", "text", "memory", "self", "scene",
+               "sensor", "brainstem", "cls"),
+}
+
 
 @dataclass
 class Config:
@@ -185,7 +214,15 @@ class Config:
     # auditory cortex acoustic structure.
     audio_mask_ratio: float = 0.15
 
-    sensor_dim: int = 16
+    # The thalamic relay's width: every interoceptive channel
+    # (``brain/selfhood/interoception.py`` CHANNELS, 24). It was 16, the length of the
+    # channel list when the relay was wired, so once channels were appended the relay
+    # dropped the last 8 — parts and compute available, the sense of disturbance, and
+    # the five body channels the world writes. The thalamus refuses fewer than there are
+    # channels; a checkpoint made at 16 is widened when its config is read
+    # (``config_from_stored``) and its relay carried with zero columns
+    # (``checkpoint.migrate_interoception``), so it computes exactly what it did.
+    sensor_dim: int = 24
     telemetry_dim: int = 8
     drive_dim: int = 3
 
@@ -413,6 +450,9 @@ class Config:
                              f"not {sorted(unknown)}")
         if not 0.0 <= self.introspection_strength_min <= self.introspection_strength_max:
             raise ValueError("introspection strengths must satisfy 0 <= min <= max")
+        if self.workspace_order != "auto" and self.workspace_order not in WORKSPACE_ORDERS:
+            raise ValueError(f"workspace_order must be auto or one of {sorted(WORKSPACE_ORDERS)}, "
+                             f"not {self.workspace_order!r}")
 
     @property
     def has_vision(self) -> bool:
@@ -456,6 +496,15 @@ class Config:
     # rather than imported to keep brain.config free of a dependency on brain.selfhood,
     # which imports torch modules; asserted equal by a test so the two cannot drift.
     workspace_self_tokens: int = 5
+
+    # The order the streams enter the workspace's sequence (``WORKSPACE_ORDERS`` above,
+    # ``PrefrontalCortex``; docs/developmental-brain.md, "The workspace's order"). With an
+    # inherited language the workspace is causal — each token reads only those before
+    # it — so the order decides what each stream can see. ``auto``: ``percepts-first``
+    # for a causal workspace, the order as it was (``legacy``) for a bidirectional one. A
+    # checkpoint saved before this field keeps ``legacy`` (``config_from_stored``);
+    # ``--set workspace_order=percepts-first`` moves one (its workspace then relearns).
+    workspace_order: str = "auto"
 
     @property
     def workspace_tokens(self) -> int:
@@ -618,9 +667,11 @@ PRESETS = {
     # docs/friendship.md); the chat model is ``spark-donor-chat``. Speech takes its
     # whole 24-layer decoder and head, reading its first 4 layers, the workspace 16 of
     # them evenly spaced; the rest of the brain is grown at that width. Counted on the
-    # meta device: 3.99B trainable with the full 248k vocabulary (3.61B with a 64k sub:
-    # cut), 3.03B of it inherited; ~69 GB of 128 at batch 10 x 16. The donor's config is
-    # read when the run starts (the width follows it) and the real figures printed.
+    # meta device: 4.08B trainable with the full 248k vocabulary and the body a life
+    # gives it (scene and motor cortices, bonds, the efference model: 0.09B; 3.99B
+    # without, 3.61B with a 64k sub: cut), 3.03B of it inherited; ~69 GB of 128 at
+    # batch 10 x 16. The donor's config is read when the run starts (the width follows
+    # it) and the real figures printed.
     "spark-donor": {
         "config": {"model_dim": 2048, "memory_dim": 2816, "sequence_length": 16,
                    "episodic_capacity": 1000000, **BORROWED, "transformer_layers": 16,
@@ -628,7 +679,7 @@ PRESETS = {
                    "borrowed_hearing_layers": 3, "cerebellum_layers": 2,
                    "narrative_layers": 4, "language_init": "donor:Qwen/Qwen3.5-2B-Base"},
         "batch_size": 10,
-        "note": "3.99B trainable (3.03B inherited from Qwen3.5-2B-Base, the plain model: "
+        "note": "4.08B trainable with its body (3.03B inherited from Qwen3.5-2B-Base, the plain model: "
                 "speech its 24 layers, reading 4, the workspace 16; the self grown) · senses "
                 "above frozen DINOv2-B and Whisper-turbo (on feature hosts) · <=70 GB of 128 · "
                 "160 windows/step",
@@ -759,11 +810,53 @@ def write_config_sidecar(cfg: Config, checkpoint: Union[str, Path]) -> None:
     _sidecar(checkpoint).write_text(json.dumps(dataclasses.asdict(cfg), indent=2))
 
 
-def read_config_sidecar(checkpoint: Union[str, Path]) -> Optional[Config]:
-    """Load a Config saved beside a checkpoint, ignoring unknown fields; None if absent."""
+#: Fields added after brains had been saved, whose default for a NEW brain is not what an
+#: older one learned with: the value a stored config without the field is read as.
+STORED_BEFORE = {"workspace_order": "legacy"}
+
+
+def config_from_stored(data: dict, notes: Optional[list] = None) -> Config:
+    """The Config a stored one (a sidecar, a checkpoint's ``config``) describes, as this
+    code builds it; unknown fields are ignored. ``notes`` collects, in words, what was
+    carried forward:
+
+    * the thalamic relay is widened to every interoceptive channel (``sensor_dim``): the
+      checkpoint's relay weight is carried with zero columns for the channels it did
+      not read (``checkpoint.migrate_interoception``), so it computes what it did and
+      learns to read the rest;
+    * a brain saved before ``workspace_order`` existed keeps the order it learned in
+      (``legacy``), said, never moved silently: a causal workspace given a new order
+      would compute something else from the same weights.
+    """
+    fields = {f.name for f in dataclasses.fields(Config)}
+    data = {k: v for k, v in dict(data).items() if k in fields}
+    for name, value in STORED_BEFORE.items():
+        if name not in data:
+            data[name] = value
+            # Said only where it changes something: a causal (inherited) workspace. A
+            # grown one is bidirectional and reads ``legacy`` under ``auto`` too.
+            if notes is not None and name == "workspace_order" and data.get("language_init"):
+                notes.append(
+                    "Workspace order: this brain was made before the order changed, so its "
+                    "workspace keeps the order it learned in (legacy: the self before the "
+                    "scene, the relay and the brainstem). A new life reads percepts first; "
+                    "--set workspace_order=percepts-first moves this one, and its workspace "
+                    "relearns (docs/developmental-brain.md).")
+    from .selfhood.interoception import CHANNELS
+
+    width = int(data.get("sensor_dim", len(CHANNELS)))
+    if width < len(CHANNELS):
+        data["sensor_dim"] = len(CHANNELS)
+        if notes is not None:
+            notes.append(
+                f"Thalamic relay: widened from {width} to all {len(CHANNELS)} interoceptive "
+                f"channels; the ones it did not read start with no effect and are learned.")
+    return Config(**data)
+
+
+def read_config_sidecar(checkpoint: Union[str, Path], notes: Optional[list] = None) -> Optional[Config]:
+    """Load a Config saved beside a checkpoint (``config_from_stored``); None if absent."""
     path = _sidecar(checkpoint)
     if not path.exists():
         return None
-    data = json.loads(path.read_text())
-    fields = {f.name for f in dataclasses.fields(Config)}
-    return Config(**{k: v for k, v in data.items() if k in fields})
+    return config_from_stored(json.loads(path.read_text()), notes)

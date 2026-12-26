@@ -160,9 +160,10 @@ def migrate_interoception(
     the new channels read, a migrated brain perceives what it did before. They are not
     dead: training feeds the body channels a constant 1.0 and the disturbance channel
     the introspective head's probability, never exactly zero, so they take gradient
-    from the first step. The thalamic relay is covered too, for a config whose
-    ``sensor_dim`` grew; at the default it keeps its width and reads the first
-    ``sensor_dim`` channels.
+    from the first step. The thalamic relay is covered too: it reads every channel now
+    (``sensor_dim`` 24), and a checkpoint made when it read the first 16 has its config
+    widened when it is read (``config.config_from_stored``) and its relay's weight
+    carried here, the 8 channels it never read starting at zero.
     """
     names = _interoceptive_inputs()
     migrated = dict(state_dict)

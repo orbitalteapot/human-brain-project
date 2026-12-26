@@ -88,7 +88,8 @@ vocabulary (with a 64k `sub:` cut, 3.61B and 2.65B):
 | vision above DINOv2 / hearing above Whisper | 0.33B | — |
 | hippocampus | 0.10B | — |
 | self, thalamus, association, inquiry, choosing, drives | 0.10B | — |
-| **total** | **3.99B** | **3.03B** |
+| its body: scene and motor cortices, bonds, the cerebellum's efference model | 0.09B | — |
+| **total** | **4.08B** (3.99B without a body) | **3.03B** |
 
 (The grown Spark is 4.83B with the same vocabulary.) Training memory at batch 10 × 16
 windows: ~69 GB of 128 by `brain.hardware.training_memory` — whose activation figure

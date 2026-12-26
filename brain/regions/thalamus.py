@@ -47,12 +47,33 @@ from .modulation import TopDownModulation
 class Thalamus(nn.Module):
     """Interoceptive channels to one cortical vector."""
 
+    #: The relay's width when it was wired: the channel list's length then.
+    WIRED = 16
+
     def __init__(self, cfg: Config):
         super().__init__()
+        from ..selfhood.interoception import CHANNELS, _grown_linear
+
         dim = cfg.model_dim
+        # Every interoceptive channel. At 16 (the channel list's length when the relay
+        # was wired) it dropped the 8 appended since: parts and compute available, the
+        # sense of disturbance, and the body's energy, rest, warmth, pain and health
+        # that a world writes. None of them is one a relay should not carry.
+        if cfg.sensor_dim < len(CHANNELS):
+            raise ValueError(
+                f"sensor_dim {cfg.sensor_dim} is narrower than the {len(CHANNELS)} "
+                f"interoceptive channels: the relay would drop {', '.join(CHANNELS[cfg.sensor_dim:])}. "
+                f"A checkpoint made narrower is widened when its config is read "
+                f"(brain.config.config_from_stored).")
         self.channels = cfg.sensor_dim
+        # The columns past the first 16 start at zero, as the self's appended channels do
+        # (``InteroceptiveEncoder.APPENDED``): a new brain's relay starts as the 16-wide one
+        # did, every other region draws exactly what it drew before, and a checkpoint made
+        # at 16 is carried into the same shape (``checkpoint.migrate_interoception``). They
+        # are not dead: those channels are never all zero, so their columns take gradient.
         self.relay = nn.Sequential(
-            nn.Linear(cfg.sensor_dim, dim), nn.GELU(), nn.LayerNorm(dim)
+            _grown_linear(cfg.sensor_dim, cfg.sensor_dim - self.WIRED, dim), nn.GELU(),
+            nn.LayerNorm(dim)
         )
         if getattr(cfg, "senses", "grown") == "pretrained":
             # Identity at first (zero-initialised), as the grown senses' modulation is.
@@ -78,9 +99,10 @@ class Thalamus(nn.Module):
     def forward(self, sensors: torch.Tensor) -> torch.Tensor:
         """``sensors`` is ``[B, sensor_dim]`` of measured interoceptive channels.
 
-        Narrower or wider input is padded or truncated rather than rejected, so the
-        channel list in ``brain/selfhood/interoception.py`` can grow by one without
-        invalidating every checkpoint ever written.
+        Narrower input (an older carried state) is padded with zeros, and a relay
+        wider than the channel list (``sensor_dim`` above it) reads zeros past the last
+        channel. Wider input than the relay cannot come from the channel list, which the
+        relay is built at least as wide as.
         """
         if sensors.shape[-1] != self.channels:
             fitted = sensors.new_zeros(*sensors.shape[:-1], self.channels)

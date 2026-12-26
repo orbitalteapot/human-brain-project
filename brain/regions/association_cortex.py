@@ -5,8 +5,19 @@ entire utterance against one vector per object, which could at best learn a scen
 topic match — there was no representation of an individual word to bind with.
 
 Binding now happens token to slot: every word attends over every object, and the
-alignment that falls out is the grounding. That matrix is also what the interface draws
-as a heatmap, and what tells the inquiry cortex which word has nothing to point at.
+alignment that falls out is the grounding.
+
+**An objective, not a stage of the moment.** Nothing in a moment reads what this region
+computes: ``Brain.think`` reports the alignment (``word_object_alignment``,
+``binding_strength``) and a conversation's moment does not run it. What it is for is
+training: the grounding loss (``LifespanTrainer``: the grounded utterance against what
+was said) and the audio-visual one send their gradient into the object slots and the
+word tokens the workspace attends over, so the representations the workspace binds are
+shaped to be bindable. Feeding its alignment back into the workspace was considered and
+not done (docs/brain-map.md): the grounded words are a softmax-weighted mixture of the
+slots, so a token of them adds no information the workspace lacks — the words follow
+the objects in its sequence and attend to them in every layer — and it would add a
+stream the introspective test and the thalamic gain do not cover.
 """
 
 from __future__ import annotations

@@ -2034,14 +2034,12 @@ class LifespanTrainer:
         """The checkpoint's optimizer state re-laid for this trainer's groups by
         parameter name — every core parameter keeps its moments when the senses
         around it were replaced. None when the old layout cannot be rebuilt."""
-        from dataclasses import fields as dataclass_fields
-
+        from .config import config_from_stored
         from .regionparallel import assemble
 
         stored = checkpoint.get("config") or {}
-        known = {f.name for f in dataclass_fields(Config)}
         try:
-            old = Config(**{k: v for k, v in stored.items() if k in known})
+            old = config_from_stored(stored)
             return assemble.merge_optimizer_states(
                 [(_with_pathways(layout_before(assemble.layout(old), checkpoint["model"]), checkpoint),
                   checkpoint["optimizer"])], self._group_names)
