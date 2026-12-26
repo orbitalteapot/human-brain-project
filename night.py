@@ -113,7 +113,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         help="where the helpers it writes live (as talk.py)")
     parser.add_argument("--voice", default="",
                         help="a borrowed model it may write helpers and code changes with")
-    parser.add_argument("--self-change", choices=["auto", "propose", "off"], default="auto")
+    parser.add_argument("--self-change", choices=["auto", "propose", "off"], default="auto",
+                        help="how changes to its code are kept; it can only lower the mode of the gate's own "
+                             "process ($HBP_SELFCHANGE_SOCKET), without which self-change is off")
     parser.add_argument("--self-approve-tools", choices=["on", "off"], default="on")
     parser.add_argument("--code-writer", default=None, metavar="SOCKET",
                         help="who writes its code changes: the code relay's socket (world/code_relay.py; the "
@@ -214,7 +216,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     # >>> improve: brain/agency/improve.py
     from brain.agency.build import load_instrument
     from brain.agency.improve import improve_phase
-    from brain.guard.selfchange import SelfChange
+    from brain.guard.gatekeeper import connect
     from world.code_relay import CodeWriterClient
 
     repo = Path(__file__).resolve().parent
@@ -222,7 +224,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         trainer, journal, corpus, episodic, trainer.self_model, checkpoint=args.checkpoint,
         state=args.state, workspace=args.workspace, tuner=tuner,
         voice=load_instrument(args.voice, str(device)) if args.voice else None,
-        gate=SelfChange(repo, mode=args.self_change) if (repo / ".git").exists() else None,
+        # Its code changes go to the gate's own process, as another account (off, and why, without one).
+        gate=connect(repo, mode=args.self_change, log=print),
         self_approval=args.self_approve_tools == "on",
         hidden=[p for p in (args.checkpoint.resolve().parent, args.corpora.resolve(), repo) if p.exists()],
         log=print, code_writer=CodeWriterClient(args.code_writer) if args.code_writer else None, **common)

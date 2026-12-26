@@ -396,21 +396,40 @@ def test_a_change_tested_in_the_gate_container_is_kept_by_itself(place, tmp_path
     assert "the gate container does not answer" in change.detail
 
 
-def test_the_life_says_at_its_start_where_its_changes_are_tested(monkeypatch):
+def test_the_life_says_at_its_start_where_its_changes_are_tested(monkeypatch, place, tmp_path):
+    """The gate's own process (brain/guard/gatekeeper.py) says where a change's tests run; the life
+    says it at its start, and what becomes of a helper it writes (its own containment)."""
     import live_in_world
 
+    from brain.guard import gatekeeper
+
+    repo = tmp_path / "being"
+    (repo / "brain").mkdir(parents=True)
+    (repo / "brain" / "__init__.py").write_text("")
+    for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=O", "-c", "user.email=o@x", "commit", "-qm", "s"]):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+    engine = SelfChange(repo, mode="auto", record=tmp_path / "changes.jsonl", work=tmp_path / "candidates")
+    (place / "run" / "sc").mkdir()
+    server = gatekeeper.GateServer(engine, place / "run" / "sc" / "s.sock", life_uids=[os.getuid()],
+                                   log=lambda text: None).start()
+    monkeypatch.setenv(gatekeeper.SOCKET_ENV, str(place / "run" / "sc" / "s.sock"))
+    monkeypatch.setattr(gatekeeper, "writable_code", lambda repo, skip=(): "")    # read-only to it, as in its container
     said = []
     args = SimpleNamespace(self_change=None, world="ws://world:8800", self_approve_tools="on")
     covered = "it cannot mount a /proc of its own here: ... /proc/driver/nvidia is mounted over it"
-    monkeypatch.setattr(containment, "choose", lambda: containment.Where(
-        containment.GATE, f"its own containment does not hold here ({covered}); the gate container's does (held: ...)"))
-    assert live_in_world.say_self_change(args, log=said.append) == "auto"
-    assert said[-1].startswith("[self-change] containment holds in the gate container, not here (")
-    assert covered in said[-1] and "run contained there, is kept (auto)" in said[-1]
-    assert "a helper it writes waits for the owner" in said[-1]
-    monkeypatch.setattr(containment, "choose", lambda: containment.Where("", covered + "; and the gate container: ..."))
-    assert live_in_world.say_self_change(args, log=said.append) == "propose"
-    assert said[-1].startswith("[self-change] containment does NOT hold here (") and "waits for the owner" in said[-1]
+    monkeypatch.setattr(containment, "available", lambda: (False, covered))
+    try:
+        monkeypatch.setattr(containment, "choose", lambda: containment.Where(
+            containment.GATE, f"its own containment does not hold here ({covered}); the gate container's does"))
+        assert live_in_world.say_self_change(args, log=said.append) == "auto"
+        assert "run contained in the gate container, is kept by the gate (auto)" in said[-2]
+        assert covered in said[-1] and "a helper it writes waits for the owner" in said[-1]
+        monkeypatch.setattr(containment, "choose", lambda: containment.Where("", covered + "; and the gate container: ..."))
+        assert live_in_world.say_self_change(args, log=said.append) == "propose"
+        assert said[-2].startswith("[self-change] a change to its code waits for the owner (propose: containment is "
+                                   "not available")
+    finally:
+        server.stop()
 
 
 def test_system_check_counts_the_gate_containers_containment(monkeypatch):
@@ -420,10 +439,10 @@ def test_system_check_counts_the_gate_containers_containment(monkeypatch):
     monkeypatch.setattr(system_check, "in_containers", lambda: True)
     monkeypatch.setattr(system_check.os, "getuid", lambda: 10001)
     monkeypatch.setattr(containment, "available", lambda: (False, covered))
-    monkeypatch.setattr(containment, "choose", lambda: containment.Where(containment.GATE, "held there"))
+    monkeypatch.setattr(system_check, "gate_where", lambda: (containment.GATE, "held there"))   # the gate's own answer
     checklist = system_check.Checklist()
     system_check.check_containment(checklist)
     assert checklist.checks[-1].state == system_check.OK and "in the gate container" in checklist.checks[-1].detail
-    monkeypatch.setattr(containment, "choose", lambda: containment.Where("", covered + "; and the gate container: no"))
+    monkeypatch.setattr(system_check, "gate_where", lambda: ("", covered + "; and the gate container: no"))
     system_check.check_containment(checklist)
     assert checklist.checks[-1].state == system_check.FAIL and "and the gate container: no" in checklist.checks[-1].detail

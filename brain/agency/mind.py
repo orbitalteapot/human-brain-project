@@ -1271,13 +1271,20 @@ class Mind:
     def _change_own_code(self, reason: str) -> str:
         """The ``change`` action: its voice picks up to two files it may change, writes the
         smallest diff that serves the reason (asked of it, or its goal), and the self-change gate
-        (``brain/guard/selfchange.py``) decides what becomes of it. What happened is remembered as
-        an attempt to change itself. Returns it, as said back."""
+        (``brain/guard/selfchange.py``, in a process of its own: ``gatekeeper.py``) decides what
+        becomes of it. What happened is remembered as an attempt to change itself. Returns it, as
+        said back."""
         from ..guard.selfchange import editable_files, extract_diff
 
         gate = self.selfchange
         if gate is None:
             return "[change] it has no way to change its code here (no gate is set up)"
+        # The gate is a process of its own (brain/guard/gatekeeper.py); where it does not answer,
+        # or self-change is off here, no diff is written for nothing.
+        unavailable = getattr(gate, "unavailable", None)
+        closed = unavailable() if callable(unavailable) else ""
+        if closed:
+            return f"[change] it cannot change its code now: {closed}"
         if self.instruments.voice is None:
             return "[change] it has no voice to write code with"
         why = reason.strip() or (

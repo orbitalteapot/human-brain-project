@@ -521,28 +521,44 @@ def in_containers() -> bool:
     return bool(os.environ.get("HBP_CONTAINER"))
 
 
+def gate_where() -> Optional[Tuple[str, str]]:
+    """Where the self-change gate's own process (brain/guard/gatekeeper.py) runs a change's tests
+    and why, as it says itself: ("here" | "gate container" | "", why). None where no gate process is
+    named for this life ($HBP_SELFCHANGE_SOCKET); ("", why) where it does not answer."""
+    from brain.guard import gatekeeper
+
+    path = os.environ.get(gatekeeper.SOCKET_ENV)
+    if not path:
+        return None
+    try:
+        status = gatekeeper.GateClient(path, Path.cwd()).status()
+    except gatekeeper.GateError as error:
+        return "", str(error)
+    return str(status.get("where") or ""), str(status.get("where_why") or status.get("why") or "")
+
+
 def check_containment(checklist: Checklist) -> None:
-    """Whether the self-change gate's sandbox holds where its changes are tested: here
-    (probed), or, in containers, in the gate container beside the life. Skipped in any container but the
-    life's: ./hbp check probes the life's own."""
+    """Whether the self-change gate's sandbox holds where its changes are tested: where the gate's
+    own process says (in containers, the gate container beside the life), or, without one, here
+    (probed: the accounts' gate runs on this machine). Skipped in any container but the life's:
+    ./hbp check asks the gate itself."""
     from brain.guard import containment
 
     if in_containers() and os.getuid() != 10001:
-        checklist.add("containment", SKIP, "in containers the self-change sandbox is the life's own: "
-                      "./hbp check probes it in the life's container")
+        checklist.add("containment", SKIP, "in containers the self-change gate is a process of its own: "
+                      "./hbp check asks it, and probes the life's own sandbox for its helpers")
         return
 
+    gate = gate_where()
+    if gate is not None and gate[0]:
+        checklist.add("containment", OK, f"its changes are tested {'in the gate container' if gate[0] == containment.GATE else 'by the gate'}: "
+                      f"{gate[1]}")
+        return
     held, why = containment.available()
-    if not held and in_containers():
-        # The life's own does not hold (a GPU driver's mount over its /proc): the gate container
-        # beside it takes the gate's contained runs where its own holds.
-        where = containment.choose()
-        if where:
-            checklist.add("containment", OK, f"in the gate container: {where.why}")
-            return
-        why = where.why
+    if gate is not None:
+        held, why = False, gate[1] or why
     if in_containers():
-        hint = ("The life's container needs the gate's sandbox profiles: ./hbp setup spark (on by default: "
+        hint = ("The gate container needs the gate's sandbox profiles: ./hbp setup spark (on by default: "
                 "deploy/compose.selfchange.yaml), then ./hbp up; ./hbp check says what is missing "
                 "(docs/self-change.md).")
     else:

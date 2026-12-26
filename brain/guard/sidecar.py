@@ -224,10 +224,15 @@ def _remove(path: Path) -> None:
         shutil.rmtree(path, onerror=again)
 
 
-# ------------------------------------------------------------------ the life's side
+# ------------------------------------------------------------------ the asking side
 #: Staging runs in a child of its own with umask 027: the stage is the gate's group's (its
-#: folder is setgid), so what the life puts there is readable by the gate and no one else's.
-_STAGE_CHILD = ("import sys; sys.path.insert(0, sys.argv[1]); from brain.guard.sidecar import copy_tree; "
+#: folder is setgid), so what is put there is readable by the gate container and no one else's.
+#: The child reads this file from brain/guard/ alone (as gatekeeper.load_guard does), never
+#: through the package ``brain``, whose ``__init__`` is the being's to change.
+_STAGE_CHILD = ("import sys, importlib.util as u; f = sys.argv[1]; "
+                "s = u.spec_from_file_location('hbp_guard', f + '/__init__.py', submodule_search_locations=[f]); "
+                "p = u.module_from_spec(s); sys.modules['hbp_guard'] = p; s.loader.exec_module(p); "
+                "from hbp_guard.sidecar import copy_tree; "
                 "copy_tree(sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]))")
 
 
@@ -279,8 +284,8 @@ class Sidecar:
     def stage_box(self, box: Path) -> str:
         """A copy of ``box`` in the stage, readable by the gate's group: the job's name."""
         job = uuid.uuid4().hex[:16]
-        repository = containment.REPOSITORY
-        done = subprocess.run([sys.executable, "-I", "-c", _STAGE_CHILD, str(repository), str(box),
+        guard = Path(__file__).resolve().parent
+        done = subprocess.run([sys.executable, "-I", "-c", _STAGE_CHILD, str(guard), str(box),
                                str(self.stage / job), str(MAX_BYTES), str(MAX_FILES)],
                               capture_output=True, text=True, umask=0o027, timeout=STAGING_SECONDS)
         if done.returncode != 0:

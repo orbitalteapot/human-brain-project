@@ -316,20 +316,24 @@ def test_the_probe_names_what_covers_proc(tmp_path):
 
 # ------------------------------------------------------------------ the life says it at its start
 def test_the_life_says_at_its_start_whether_its_changes_are_its_own(monkeypatch):
+    """Its code changes are the gate's own process's to decide (brain/guard/gatekeeper.py): with none
+    for it, self-change is off, and it says so loudly; its helpers run in its own containment."""
     sys.path.insert(0, str(REPO))
     import live_in_world
-    from brain.guard import containment
+    from brain.guard import containment, gatekeeper
 
     from types import SimpleNamespace
 
     said = []
+    monkeypatch.delenv(gatekeeper.SOCKET_ENV, raising=False)
     monkeypatch.setattr(containment, "available", lambda: (True, "held: ..."))
     args = SimpleNamespace(self_change=None, world="ws://world:8800", self_approve_tools="on")
-    assert live_in_world.say_self_change(args, log=said.append) == "auto"
-    assert "containment holds" in said[-1] and "(auto)" in said[-1]
+    assert live_in_world.say_self_change(args, log=said.append) == "off"
+    assert said[0].startswith("[self-change] OFF: no gate process is set up for this life")
+    assert "a helper it approves itself runs contained" in said[-1]
     monkeypatch.setattr(containment, "available", lambda: (False, "namespaces are not allowed here (unshare: ...)"))
-    assert live_in_world.say_self_change(args, log=said.append) == "propose"
+    assert live_in_world.say_self_change(args, log=said.append) == "off"
     assert "does NOT hold here (namespaces are not allowed here" in said[-1] and "waits for the owner" in said[-1]
-    args = SimpleNamespace(self_change="propose", world="ws://world:8800", self_approve_tools="off")
-    assert live_in_world.say_self_change(args, log=said.append) == "propose"
-    assert said[-1].startswith("[self-change] propose, as the owner set it")
+    args = SimpleNamespace(self_change="off", world="ws://world:8800", self_approve_tools="off")
+    assert live_in_world.say_self_change(args, log=said.append) == "off"
+    assert said[-1] == "[self-change] off, as the owner set it (--self-change off)"
