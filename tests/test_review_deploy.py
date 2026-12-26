@@ -75,3 +75,38 @@ def test_enrol_on_one_machine_starts_the_feature_host_that_makes_the_voice_print
     assert any("features" in c[c.index("up"):] for c in started), started
     words = ran[enrol]
     assert "--feature-wait" in words and float(words[words.index("--feature-wait") + 1]) >= 60
+
+
+# ------------------------------------------------------------------ step 4: ./hbp fit --measure --apply
+def _measured(fastest_card):
+    """What ``fit --measure`` found on the owner's PC: the CPU, then the offload path on each card, the
+    one on ``fastest_card`` a little faster (the 1070 can time faster than the 1080, as when the 1080
+    drives the desktop's display, or its slot is the slower one)."""
+    from brain.growth import speed
+
+    rows = [{"label": "cpu", "card": None, **speed.Speed("cpu", 2.5, 15.0, "measured").as_dict()}]
+    for card in (0, 1):
+        moment = 0.30 if card == fastest_card else 0.34
+        rows.append({"label": f"offload on card {card}", "card": card,
+                     **speed.Speed("offload:cuda:0", moment, 3.0, "measured").as_dict()})
+    return rows
+
+
+def test_fit_measure_apply_never_puts_the_brains_day_card_on_the_worlds(tmp_path, monkeypatch, capsys):
+    """Step 4: ``./hbp fit --measure --apply`` "takes the fastest path". It took the fastest card as the
+    brain's day card even where that card is the world's (card 1, the 1070: fit places the world there,
+    6 of its 8 GB), so by day the brain's offloaded layers and the world's rendering shared one 8 GB card
+    (CUDA out of memory for one of them, as the guide's table says) and the world lost --rest-render. The
+    brain's day card is the fastest card no other part runs on here; a faster one that is another part's
+    is said, not taken."""
+    _set_up_the_pc(tmp_path, monkeypatch)
+    monkeypatch.setattr(hbp, "fit_measure", lambda cfg, docker, preset: _measured(1))
+    monkeypatch.setattr(hbp, "measure_advisor", lambda cfg, docker, advisor: None)
+    code, _ = _run(tmp_path, monkeypatch, "fit", "--measure", "--apply", "--yes")
+    assert code == 0
+    plan = hbp.load_placement(tmp_path / "hbp")
+    world = plan["roles"]["world"]
+    assert world["machine"] == plan["brain"]["machine"] == "owner"
+    assert plan["brain"]["mode"] == "offload" and plan["brain"]["card"] != world["card"], plan
+    out = capsys.readouterr().out
+    assert "the world's" in out
