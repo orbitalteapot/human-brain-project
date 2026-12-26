@@ -33,18 +33,21 @@ var _withdrawn: Dictionary = {}         # digest -> true
 var _stamp := -2
 
 
+## A token's SHA-256 (hex), the surrounding whitespace ignored; "" for no token.
 static func digest(token: String) -> String:
 	var t := token.strip_edges()
 	return t.sha256_text() if t != "" else ""
 
 
+## Whether a token is the one whose digest is stored (never for an empty token or nothing
+## stored).
 static func same(token: String, stored: String) -> bool:
 	var d := digest(token)
 	return d != "" and stored != "" and d == stored
 
 
-# A name as the visitors file keeps the names of people who withdrew: SHA-256 of
-# "salt:name", the name stripped and lower-cased (world/join_tokens.py, name_digest).
+## A name as the visitors file keeps the names of people who withdrew: SHA-256 of
+## "salt:name", the name stripped and lower-cased (world/join_tokens.py, name_digest).
 static func name_digest(name_: String, salt: String) -> String:
 	var folded := name_.strip_edges().to_lower()
 	if folded == "" or salt == "":
@@ -52,6 +55,7 @@ static func name_digest(name_: String, salt: String) -> String:
 	return (salt + ":" + folded).sha256_text()
 
 
+## Whether a name is a guest's ("guest 3", any case), which no one else may take.
 static func is_guest_name(name_: String) -> bool:
 	var low := name_.strip_edges().to_lower()
 	if not low.begins_with("guest"):
@@ -60,6 +64,8 @@ static func is_guest_name(name_: String) -> bool:
 	return rest != "" and rest.is_valid_int()
 
 
+## Keeps the digests of the admin and being tokens (never the tokens), the visitors file's
+## path, and whether guests may join.
 func setup(admin_token: String, being_token: String, visitors_path: String, guests_allowed: bool) -> void:
 	admin_digest = digest(admin_token)
 	being_digest = digest(being_token)
@@ -67,6 +73,7 @@ func setup(admin_token: String, being_token: String, visitors_path: String, gues
 	allow_guests = guests_allowed
 
 
+## Whether a token is the admin token.
 func is_admin(token: String) -> bool:
 	return same(token, admin_digest)
 
@@ -76,19 +83,25 @@ func is_admin(token: String) -> bool:
 const BEING_MAY := {"snapshots": ["begin", "end", "status"]}
 
 
+## Whether an admin message of type ``t`` may be sent with the being's token: only
+## ``BEING_MAY``'s operations, with the right token.
 func being_may(t: String, m: Dictionary) -> bool:
 	if not BEING_MAY.has(t):
 		return false
 	return str(m.get("op", "status")) in BEING_MAY[t] and same(str(m.get("token", "")), being_digest)
 
 
+## Whether the file at ``path`` is a symbolic link.
 static func is_link(path: String) -> bool:
 	var dir := DirAccess.open(path.get_base_dir())
 	return dir != null and dir.is_link(path.get_file())
 
 
+## The visitors file's names, {lower-case name: [name, sha256 of their join token]}, and its
+## withdrawn names' digests kept beside them. The file is read again whenever its text has
+## changed (joins are rare and the file is small). A symbolic link is not followed and a
+## file that is not a visitors file lists no one; ``problem`` says why.
 func visitors() -> Dictionary:
-	# Read again whenever the file's text changed (joins are rare; the file is small).
 	var text := ""
 	var link := false
 	if visitors_file != "" and FileAccess.file_exists(visitors_file):
@@ -127,26 +140,29 @@ func visitors() -> Dictionary:
 	return _table
 
 
+## The name of someone who withdrew, and not listed as a visitor again.
 func withdrew(name_: String) -> bool:
-	# The name of someone who withdrew, and not listed as a visitor again.
 	if visitors().has(name_.strip_edges().to_lower()):
 		return false
 	var d := name_digest(name_, _withdrawn_salt)
 	return d != "" and _withdrawn.has(d)
 
 
+## Whether the visitors file lists the name.
 func registered(name_: String) -> bool:
 	return visitors().has(name_.strip_edges().to_lower())
 
 
+## A name the being may not take: a visitor's or a guest's.
 func taken(name_: String) -> bool:
-	# A name the being may not take: a visitor's or a guest's.
 	return registered(name_) or is_guest_name(name_)
 
 
+## Who a join (``kind`` "being" or "visitor", the name asked for, the token given) joins as,
+## by the rules at the top of this file: {"name": the name to join as, "admin", "guest"} or
+## {"error": why, "token": false when it was refused for something other than its token}.
+## The name is cut to 40 characters; each guest admitted takes the next number.
 func admit(kind: String, name_: String, token: String) -> Dictionary:
-	# {"name": the name to join as, "admin", "guest"} or {"error": why, "token": false when it
-	# was refused for something other than its token}.
 	var wanted := name_.strip_edges().left(40)
 	var admin := is_admin(token)
 	if kind == "being":

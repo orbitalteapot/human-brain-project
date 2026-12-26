@@ -74,36 +74,46 @@ const V_MIRROR_BASE := 12          # 12..19: the mirror surface seen by viewer s
 const MAX_VIEW_SLOTS := 8
 
 
+## A plan point (x east, y north, z up) as a Godot position.
 static func p2g(x: float, y: float, z: float = 0.0) -> Vector3:
 	return Vector3(x, z, -y)
 
 
+## A Godot position as a plan point: the inverse of ``p2g``.
 static func g2p(v: Vector3) -> Vector3:
 	return Vector3(v.x, -v.z, v.y)
 
 
+## The Godot ``rotation.y`` that makes a node's forward (-Z) point along a plan heading.
 static func heading_to_yaw(heading: float) -> float:
-	# Godot rotation.y that makes -Z point along the plan heading.
 	return heading - PI / 2.0
 
 
+## An angle brought into -PI..PI, so headings and turns compare and print the same way
+## however often a body has turned.
 static func wrap(angle: float) -> float:
 	return fposmod(angle + PI, TAU) - PI
 
 
+## A value rounded to 0.0001, as positions and angles are sent to clients (short, and equal
+## on every run).
 static func r4(value: float) -> float:
 	return snappedf(value, 0.0001)
 
 
+## Hermite smoothstep: 0 below ``edge0``, 1 above ``edge1``, and an S-curve between.
 static func smooth(edge0: float, edge1: float, x: float) -> float:
 	var t = clampf((x - edge0) / (edge1 - edge0), 0.0, 1.0)
 	return t * t * (3.0 - 2.0 * t)
 
 
+## The bit of a 1-based layer number, as Godot's layer masks want it.
 static func bit(layer: int) -> int:
 	return 1 << (layer - 1)
 
 
+## A colour from data: a Color as it is, an [r, g, b] array as a Color, anything else mid
+## grey.
 static func color_of(value) -> Color:
 	if value is Color:
 		return value
@@ -112,10 +122,13 @@ static func color_of(value) -> Color:
 	return Color(0.5, 0.5, 0.5)
 
 
+## A two-number array from data as a Vector2.
 static func v2(value) -> Vector2:
 	return Vector2(float(value[0]), float(value[1]))
 
 
+## The words of a line, lower-cased, with punctuation and a possessive "'s" taken off: what
+## people match what is said to them against (a question, their own name).
 static func words(text: String) -> PackedStringArray:
 	var cleaned = text.to_lower()
 	for ch in [",", ".", "!", "?", ";", ":", "\"", "(", ")"]:
@@ -127,6 +140,7 @@ static func words(text: String) -> PackedStringArray:
 	return out
 
 
+## The distance from a point to the nearest point of the segment from ``a`` to ``b``.
 static func point_segment_distance(p: Vector2, a: Vector2, b: Vector2) -> float:
 	var ab = b - a
 	var l2 = ab.length_squared()
@@ -136,12 +150,15 @@ static func point_segment_distance(p: Vector2, a: Vector2, b: Vector2) -> float:
 	return p.distance_to(a + ab * t)
 
 
+## The distance from a point to an axis-aligned rectangle (0 inside it).
 static func point_rect_distance(p: Vector2, x0: float, y0: float, x1: float, y1: float) -> float:
 	var dx = maxf(maxf(x0 - p.x, 0.0), p.x - x1)
 	var dy = maxf(maxf(y0 - p.y, 0.0), p.y - y1)
 	return sqrt(dx * dx + dy * dy)
 
 
+## The time of day as people say it, to the nearest quarter hour: "half past seven",
+## "quarter to eight", "twelve o'clock".
 static func clock_words(hours: float) -> String:
 	var h = int(floor(hours)) % 24
 	var m = int(round((hours - floor(hours)) * 60.0 / 15.0)) * 15

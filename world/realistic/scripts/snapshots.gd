@@ -44,6 +44,10 @@ var _house_key := ""
 var _closed := false
 
 
+## Starts recording from the command line's options: the folder (a relative path is the
+## caller's, not Godot's project folder), the rate in frames per second of world time (a
+## frame every ``every`` ticks) and when to record. It records on the world's ``ticked``
+## signal, after each tick's step.
 func setup(the_world, args: Dictionary) -> Node:
 	world = the_world
 	name = "Snapshots"
@@ -65,23 +69,29 @@ func setup(the_world, args: Dictionary) -> Node:
 	return self
 
 
+## Whether frames are being written now: always, or while a research session is open.
 func recording() -> bool:
 	return mode == "always" or not open_sessions.is_empty()
 
 
 # -------------------------------------------------------------------- the state --
+## A position in metres as whole centimetres, as the format keeps it.
 static func qp(v: float) -> int:
 	return roundi(v * 100.0)
 
 
+## An angle as whole milliradians in -PI..PI, as the format keeps it.
 static func qa(v: float) -> int:
 	return roundi(atan2(sin(v), cos(v)) * 1000.0)
 
 
+## A colour as [r, g, b] rounded to 0.01.
 static func rgb(c: Color) -> Array:
 	return [snappedf(c.r, 0.01), snappedf(c.g, 0.01), snappedf(c.b, 0.01)]
 
 
+## A short name for a day's variation (house, seed, day, level and a hash of the whole), as
+## world/snapshots.py makes it: a change of key starts a new segment. "" for none.
 static func variation_key(variation) -> String:
 	if variation == null or (variation is Dictionary and variation.is_empty()):
 		return ""
@@ -96,9 +106,9 @@ static func variation_key(variation) -> String:
 	return str(variation)
 
 
+## Which house (the designed one or an imported home, scripts/house.gd's world.house) and
+## today's variation, if it is varied.
 func _house_of() -> Dictionary:
-	# Which house (the designed one or an imported home, scripts/house.gd's world.house) and
-	# today's variation, if it is varied.
 	var h: Dictionary = world.house if world.house is Dictionary else {}
 	var data: Dictionary = world.layout.data
 	var variation = h.get("variation", data.get("variation", null))
@@ -110,8 +120,8 @@ func _house_of() -> Dictionary:
 		"variation": variation, "key": variation_key(variation)}
 
 
+## The house from above, in world/place.py Place.to_dict's shape.
 func plan() -> Dictionary:
-	# The house from above, in world/place.py Place.to_dict's shape.
 	var layout = world.layout
 	var walls := []
 	for p in layout.pieces:
@@ -137,6 +147,9 @@ func plan() -> Dictionary:
 		"bounds": layout.bounds}
 
 
+## The world's state for one frame: the clock, day, sun, rain and season (``env``), and each
+## body, thing, door, mirror, light and player of films or music, with positions and angles
+## quantised (``qp``, ``qa``). Read only: nothing in the world changes.
 func state() -> Dictionary:
 	var tick: int = world.tick
 	var env := {"clock": int(round(fmod(world.seconds(), 86400.0))) % 86400, "day": world.day(),
@@ -196,6 +209,9 @@ func state() -> Dictionary:
 		"media": media}
 
 
+## What changed from one frame's state to the next: in each category, the records that are
+## new, the fields of a record that changed (a field gone is null), and the records gone
+## (null). ``env`` lists only its changed keys.
 static func diff(before, now: Dictionary) -> Dictionary:
 	var out := {}
 	var old_all: Dictionary = before if before is Dictionary else {}
@@ -235,6 +251,8 @@ static func diff(before, now: Dictionary) -> Dictionary:
 
 
 # -------------------------------------------------------------------- writing --
+## On a tick that falls on the rate, while recording: writes a frame, with the house as it
+## is today when a new day has varied it.
 func _on_tick(tick: int) -> void:
 	if _closed or not recording() or tick % every != 0:
 		return
@@ -242,6 +260,10 @@ func _on_tick(tick: int) -> void:
 	record(tick, state(), house)
 
 
+## Writes one frame. A keyframe (the whole state) starts each segment and comes every
+## ``keyframe_every`` seconds of frames; the frames between carry only the ``diff`` from the
+## frame before. A segment is sealed and a new one begun when the house's variation changes
+## or the segment is ``rotate_every`` seconds old.
 func record(tick: int, s: Dictionary, house: Dictionary = {}) -> void:
 	var t := Time.get_unix_time_from_system()
 	if not house.is_empty() and str(house.get("key", "")) != _house_key and _file != null:
@@ -272,6 +294,8 @@ func record(tick: int, s: Dictionary, house: Dictionary = {}) -> void:
 	_write(line)
 
 
+## Begins a new segment file, named by the time and tick it begins at, with a head line
+## saying the format, the rates, the open sessions, the house and its plan.
 func _open(tick: int, t: float) -> void:
 	var stamp := Time.get_datetime_string_from_unix_time(int(t)).replace("-", "").replace(":", "").replace("T", "-")
 	var stem := "snap-%s-t%d" % [stamp, tick]
@@ -300,6 +324,8 @@ func _open(tick: int, t: float) -> void:
 		"variation": _house.get("variation", null), "plan": plan()}, true)
 
 
+## Queues a line for the segment; the queue goes to the file as one gzip member (``_flush``)
+## every ``flush_every`` seconds, at 2000 lines, or when forced.
 func _write(line: Dictionary, force: bool = false) -> void:
 	if _file == null:
 		return
@@ -308,6 +334,8 @@ func _write(line: Dictionary, force: bool = false) -> void:
 		_flush()
 
 
+## Writes the queued lines as one gzip member (a reader can read up to the last whole member
+## of a segment still being written), and adds it to the segment's SHA-256.
 func _flush() -> void:
 	if _file == null or _buffer.is_empty():
 		return
@@ -320,6 +348,9 @@ func _flush() -> void:
 	_flushed_at = Time.get_ticks_msec()
 
 
+## Ends the segment: an end line, the file closed, and its record (SHA-256, size, frames,
+## ticks, times, sessions) appended to index.jsonl and kept for each session it holds. {}
+## when no segment is open.
 func _seal() -> Dictionary:
 	if _file == null:
 		return {}
@@ -349,6 +380,8 @@ func _seal() -> Dictionary:
 	return info
 
 
+## A research session begins: the open segment is sealed, so each segment's sessions are
+## known when it begins.
 func begin_session(sid: String) -> Dictionary:
 	if not open_sessions.has(sid):
 		_seal()
@@ -358,6 +391,9 @@ func begin_session(sid: String) -> Dictionary:
 	return {"recording": recording(), "session": sid}
 
 
+## A research session ends: a line marks the end in the open segment, which is sealed, and
+## the segments that held the session and were not given out before are returned (the life
+## writes them into the research record).
 func end_session(sid: String) -> Array:
 	if _file != null and _seg["sessions"].has(sid):
 		_buffer.append(JSON.stringify({"k": "session", "n": _seg["last_tick"],
@@ -373,14 +409,16 @@ func end_session(sid: String) -> Array:
 	return out
 
 
+## What it is doing, for the admin "snapshots" status: the folder, mode, rate, whether it is
+## recording, the sessions open, the segment being written and how much has been written.
 func status() -> Dictionary:
 	return {"directory": directory, "mode": mode, "rate": rate, "recording": recording(), "sessions": open_sessions,
 		"segment": _seg.get("file", null), "frames": _seg.get("frames", 0), "sealed": sealed.size(),
 		"frames_written": frames_written}
 
 
+## The net server's "snapshots" admin message.
 func admin(m: Dictionary) -> Dictionary:
-	# The net server's "snapshots" admin message.
 	match str(m.get("op", "status")):
 		"begin":
 			return begin_session(str(m.get("session", "")))
@@ -390,6 +428,7 @@ func admin(m: Dictionary) -> Dictionary:
 			return status()
 
 
+## Seals the open segment and stops; the segments sealed in this run.
 func close() -> Array:
 	if not _closed:
 		_seal()
@@ -397,6 +436,8 @@ func close() -> Array:
 	return sealed
 
 
+## Seals the open segment when the node is freed, leaves the tree, or the window is closed,
+## so a segment is never left without its end and its index entry.
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE or what == NOTIFICATION_EXIT_TREE or what == NOTIFICATION_WM_CLOSE_REQUEST:
 		close()

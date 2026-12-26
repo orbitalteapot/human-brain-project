@@ -18,9 +18,9 @@ const Layout = preload("res://scripts/layout.gd")
 const V = preload("res://scripts/variation.gd")
 
 
+## The description of the designed house, or of an imported home (a name under homes/,
+## or a path to a home's folder or its house.json).
 static func home_file(home: String) -> String:
-	# The description of the designed house, or of an imported home (a name under homes/,
-	# or a path to a home's folder or its house.json).
 	if home == "" or home == "designed":
 		return "res://data/house.json"
 	if home.ends_with(".json") and FileAccess.file_exists(home):
@@ -30,6 +30,9 @@ static func home_file(home: String) -> String:
 	return "res://homes/%s/house.json" % home
 
 
+## The house description (house.json) of the designed house or an imported home, named after
+## its folder when it does not name itself; {} (and an error saying how to import one) when
+## there is none.
 static func read(home: String) -> Dictionary:
 	var path = home_file(home)
 	var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
@@ -41,8 +44,12 @@ static func read(home: String) -> Dictionary:
 	return parsed
 
 
+## The layout the world is built from: the house (or home), varied for today if asked.
+##
+## It sets ``world.house`` (see the top of this file). A home that cannot be read falls back
+## to the designed house, and a home whose house.json says "household": false is lived in
+## without the household.
 static func prepare(world, opts: Dictionary) -> Object:
-	# The layout the world is built from: the house (or home), varied for today if asked.
 	var home = str(opts.get("home", ""))
 	var base = read(home)
 	if base.is_empty():
@@ -71,8 +78,8 @@ static func prepare(world, opts: Dictionary) -> Object:
 	return layout
 
 
+## The day's materials: a role drawn with another role's material, a shade per role.
 static func style_assets(assets, variation: Dictionary) -> void:
-	# The day's materials: a role drawn with another role's material, a shade per role.
 	var mats: Dictionary = variation.get("materials", {})
 	var remap = {}
 	var shades = {}
@@ -90,13 +97,15 @@ static func style_assets(assets, variation: Dictionary) -> void:
 	assets.role_shades = shades
 
 
+## The day's materials and light, once the house is built (and after each new variation).
 static func styled(world) -> void:
-	# The day's materials and light, once the house is built (and after each new variation).
 	var variation: Dictionary = world.house.get("variation", {})
 	style_assets(world.assets, variation)
 	world.builder.restyle(world.layout)
 	var lighting: Dictionary = variation.get("lighting", {})
 	world.sky.lighting = lighting
+	# The lamps' warm white is drawn for a 2900 K bulb; the day's variation may choose
+	# another.
 	var lamp_tint = V.retint(Color(1.0, 0.82, 0.6), float(lighting.get("lamp_kelvin", 2900.0)), 2900.0)
 	var intensity = float(lighting.get("intensity", 1.0))
 	for t in world.things.values():
@@ -114,6 +123,8 @@ static func styled(world) -> void:
 	world.builder.set_season(world.season_view())   # snow, the tree, the flag (visual)
 
 
+## Keeps today's variation in the house's history (the last 30) and logs and prints it;
+## nothing when the house is not varied.
 static func logged(world) -> void:
 	var variation: Dictionary = world.house.get("variation", {})
 	if variation.is_empty():
@@ -127,16 +138,16 @@ static func logged(world) -> void:
 		variation["clutter"].size(), JSON.stringify(variation["doors"])])
 
 
+## What hello reports: the house, where it came from, and today's variation (or none).
 static func info(world) -> Dictionary:
-	# What hello reports: the house, where it came from, and today's variation (or none).
 	var h: Dictionary = world.house
 	return {"name": h.get("name", "designed"), "source": h.get("source", {}), "vary": h.get("vary", {}),
 		"variation": h.get("variation", {}) if not h.get("variation", {}).is_empty() else null}
 
 
+## What a visit client needs to draw the same house: which, its description when it is an
+## imported home (the visiting PC may not have its folder), and how it is varied.
 static func for_visitor(world) -> Dictionary:
-	# What a visit client needs to draw the same house: which, its description when it is an
-	# imported home (the visiting PC may not have its folder), and how it is varied.
 	var h: Dictionary = world.house
 	var out = {"name": h.get("name", "designed"), "key": key(world), "vary": h.get("vary", {}),
 		"variation": h.get("variation", {})}
@@ -145,6 +156,9 @@ static func for_visitor(world) -> Dictionary:
 	return out
 
 
+## A name for the house as it is drawn today ("designed", or "name/seed/day/level" when
+## varied): the world's snapshots carry it, and a visit client rebuilds its house when it
+## changes.
 static func key(world) -> String:
 	var v: Dictionary = world.house.get("variation", {})
 	if v.is_empty():
@@ -152,9 +166,9 @@ static func key(world) -> String:
 	return "%s/%d/%d/%s" % [world.house.get("name", "designed"), int(v["seed"]), int(v["day"]), str(v["level"])]
 
 
+## A new world day: the house varied anew, in place (what someone sits on, holds or stands
+## in the way of stays as it is).
 static func daily(world) -> void:
-	# A new world day: the house varied anew, in place (what someone sits on, holds or stands
-	# in the way of stays as it is).
 	var h: Dictionary = world.house
 	if h.get("vary", {}).is_empty() or str(h["vary"].get("every", "day")) != "day":
 		return
@@ -178,6 +192,13 @@ static func daily(world) -> void:
 	logged(world)
 
 
+## Puts a new day's variation into the house already built, without rebuilding it. Furniture
+## moves to its new place unless someone sits on it or stands where it would go (then it is
+## kept, and the variation says why); every piece is redrawn, moved or recoloured; things
+## resting on a moved piece move with it. Doors open or close as varied when no one is
+## within 0.8 m of the doorway (a locked door stays as it is), lamps light as varied,
+## yesterday's clutter that no one holds goes and today's is put down, and the layout's
+## things list becomes the varied one.
 static func _refurnish(world, data: Dictionary, variation: Dictionary) -> void:
 	var occupied = {}
 	for a in world.agents.values():
@@ -219,6 +240,8 @@ static func _refurnish(world, data: Dictionary, variation: Dictionary) -> void:
 	for t in world.things.values():
 		var on = str(t.on)
 		var guard = 0
+		# Down through the containers it is in (at most 8 deep) to the furniture they stand
+		# on.
 		while world.things.has(on) and guard < 8:
 			on = str(world.things[on].on)
 			guard += 1

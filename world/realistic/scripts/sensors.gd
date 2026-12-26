@@ -33,6 +33,8 @@ static var _data: Dictionary = {}
 
 
 # ------------------------------------------------------------------------- specs --
+## The named sensor specs ("ideal", "current", "optimus_like", ...) from data/sensors.json,
+## read once.
 static func specs() -> Dictionary:
 	if _data.is_empty():
 		var text = FileAccess.get_file_as_string(DATA_PATH)
@@ -41,6 +43,8 @@ static func specs() -> Dictionary:
 	return _data.get("specs", {})
 
 
+## ``over`` laid on a copy of ``base``, section by section (nested Dictionaries merged,
+## anything else replaced).
 static func merge(base: Dictionary, over: Dictionary) -> Dictionary:
 	var out: Dictionary = base.duplicate(true)
 	for k in over:
@@ -51,9 +55,9 @@ static func merge(base: Dictionary, over: Dictionary) -> Dictionary:
 	return out
 
 
+## A name ("ideal", "current", "optimus_like"), a sensors section (with "base"), a body
+## spec with a "sensors" section, or null (ideal).
 static func spec(value) -> Dictionary:
-	# A name ("ideal", "current", "optimus_like"), a sensors section (with "base"), a body
-	# spec with a "sensors" section, or null (ideal).
 	var all: Dictionary = specs()
 	if value == null or (value is String and value == ""):
 		return all.get("ideal", {}).duplicate(true)
@@ -72,10 +76,13 @@ static func spec(value) -> Dictionary:
 	return all.get("ideal", {}).duplicate(true)
 
 
+## Whether a spec is the ideal one (no camera model, no noise, no body).
 static func is_ideal(s: Dictionary) -> bool:
 	return str(s.get("name", "ideal")) == "ideal"
 
 
+## Whether a camera spec changes nothing of the render: no distortion, vignetting, noise,
+## auto-exposure, white balance or motion blur.
 static func camera_ideal(cam: Dictionary) -> bool:
 	return float(cam.get("k1", 0.0)) == 0.0 and float(cam.get("k2", 0.0)) == 0.0 \
 		and float(cam.get("vignetting", 0.0)) == 0.0 and float(cam.get("ae_time_constant_s", 0.0)) == 0.0 \
@@ -84,12 +91,16 @@ static func camera_ideal(cam: Dictionary) -> bool:
 
 
 # -------------------------------------------------------------------------- lens --
+## The field of view of the square view cut from the camera's picture: its horizontal or
+## vertical field, whichever is narrower.
 static func square_fov(cam: Dictionary) -> float:
 	var half = deg_to_rad(float(cam.get("hfov_deg", 90.0))) / 2.0
 	var vertical = atan(tan(half) * float(cam.get("height", 1)) / maxf(float(cam.get("width", 1)), 1.0))
 	return 2.0 * minf(half, vertical)
 
 
+## The undistorted radius whose distorted radius (Brown's model, r(1 + k1 r^2 + k2 r^4)) is
+## ``rd``, by twelve Newton steps.
 static func undistort_radius(rd: float, k1: float, k2: float) -> float:
 	var r = rd
 	for _i in 12:
@@ -100,8 +111,12 @@ static func undistort_radius(rd: float, k1: float, k2: float) -> float:
 	return r
 
 
+## The square view's geometry, as world/sensors.py's Lens.
+##
+## The pinhole render is wider than the view by as much as the distortion pulls in its
+## corners, so the distorted view has picture everywhere; its size in pixels is kept even
+## (the depth is packed two pixels per texel).
 static func lens(cam: Dictionary, size: int) -> Dictionary:
-	# The square view's geometry, as world/sensors.py's Lens.
 	var k1 = float(cam.get("k1", 0.0))
 	var k2 = float(cam.get("k2", 0.0))
 	var edge_u = tan(square_fov(cam) / 2.0)
@@ -114,6 +129,8 @@ static func lens(cam: Dictionary, size: int) -> Dictionary:
 		"render_fov": 2.0 * atan(extent), "render_size": rendered, "size": size, "k1": k1, "k2": k2}
 
 
+## What an observation says of its camera's optics: the field of view, the distortion, the
+## stereo baseline and the depth range.
 static func optics(s: Dictionary) -> Dictionary:
 	var cam: Dictionary = s.get("camera", {})
 	var d: Dictionary = s.get("depth", {})
@@ -122,28 +139,38 @@ static func optics(s: Dictionary) -> Dictionary:
 		"depth_max": float(d.get("max_m", 25.0))}
 
 
+## The depth shader's number for a depth mode: -1 none, 0 ideal, 1 active (time of flight or
+## structured light), 2 stereo.
 static func depth_mode(mode: String) -> int:
 	return {"none": -1, "ideal": 0, "active": 1, "stereo": 2}.get(mode, 0)
 
 
 # ------------------------------------------------------------------------- touch --
+## A thing's mass in kg for touch: from MASSES by kind, else what its size gives (between 50
+## g and 10 kg).
 static func mass_of(kind: String, size: float) -> float:
 	if MASSES.has(kind):
 		return float(MASSES[kind])
 	return clampf(300.0 * pow(maxf(size, 0.02), 3), 0.05, 10.0)
 
 
+## The force a hand grips a thing with: enough to hold its weight by friction between two
+## fingers, times a safety margin, never more than the hand's most.
 static func grip_force(mass: float, touch: Dictionary) -> float:
 	var need = mass * GRAVITY / (2.0 * maxf(float(touch.get("friction", 0.5)), 0.05))
 	return minf(need * float(touch.get("grip_safety", 2.0)), float(touch.get("grip_max_n", 100.0)))
 
 
+## The peak force of a bump at ``speed`` (m/s) on a body part, as a spring of the part's
+## stiffness meeting the moving mass: speed x sqrt(k m).
 static func impact_force(speed: float, part: String, touch: Dictionary, mass: float = -1.0) -> float:
 	var k = float(touch.get("stiffness_n_per_mm", {}).get(part, 25.0)) * 1000.0
 	var m = float(touch.get("moving_mass_kg", 20.0)) if mass < 0.0 else mass
 	return maxf(speed, 0.0) * sqrt(k * m)
 
 
+## The pain a force on a body part gives: none below the part's limit (twice it for a brief
+## impact), then rising with each doubling of the force, at most 0.8.
 static func pain_of(force: float, part: String, touch: Dictionary, transient: bool = true) -> float:
 	var limit = float(touch.get("pain_n", {}).get(part, 140.0)) * (float(touch.get("transient_factor", 2.0)) if transient else 1.0)
 	if force < limit:
@@ -152,10 +179,13 @@ static func pain_of(force: float, part: String, touch: Dictionary, transient: bo
 
 
 # --------------------------------------------------------------------- acoustics --
+## Decibels as an amplitude ratio.
 static func db_gain(db: float) -> float:
 	return pow(10.0, db / 20.0)
 
 
+## A room's reverberation time (s) by Sabine's formula, from its size and the absorption;
+## outdoors, the spec's short one.
 static func rt60(rect, hearing: Dictionary) -> float:
 	if rect == null:
 		return float(hearing.get("outdoor_rt60_s", 0.05))
@@ -165,6 +195,8 @@ static func rt60(rect, hearing: Dictionary) -> float:
 	return 0.161 * w * d * h / maxf(2.0 * (w * d + w * h + d * h) * float(hearing.get("absorption", 0.25)), 1e-6)
 
 
+## The distance from a voice at which its direct sound and the room's reverberation are
+## equally loud; outdoors, practically infinite.
 static func critical_distance(rect, hearing: Dictionary) -> float:
 	if rect == null:
 		return 1e6
@@ -174,6 +206,8 @@ static func critical_distance(rect, hearing: Dictionary) -> float:
 	return 0.057 * sqrt(v / maxf(rt60(rect, hearing), 1e-6))
 
 
+## The sound lost through what lies between (dB): each wall, door, window and fence on the
+## way.
 static func transmission_db(kinds: Array, hearing: Dictionary) -> float:
 	var loss = 0.0
 	for k in kinds:
@@ -189,6 +223,8 @@ static func transmission_db(kinds: Array, hearing: Dictionary) -> float:
 	return loss
 
 
+## The noise a robot body makes itself (dB): its motors while it walks or acts, louder the
+## faster it walks, and its fan while it is warm, added as powers.
 static func own_noise_db(hearing: Dictionary, speed: float, warm: bool, acting: bool) -> float:
 	var parts = []
 	var walk = clampf(speed / 1.4, 0.0, 1.5)
@@ -204,14 +240,16 @@ static func own_noise_db(hearing: Dictionary, speed: float, warm: bool, acting: 
 	return 10.0 * log(power) / log(10.0)
 
 
+## A sound level in dB as the world's loudness, where a voice at the spec's voice level is
+## 0.5.
 static func world_loudness(db: float, hearing: Dictionary) -> float:
 	return 0.5 * db_gain(db - float(hearing.get("voice_db", 60.0)))
 
 
+## One speaker -> listener stream through a room: a delay line for the arrivals, and a
+## Schroeder reverberator (four combs, two all-passes) whose state carries from chunk to
+## chunk, so the stream keeps its length and its tail.
 class AudioPath:
-	# One speaker -> listener stream through a room: a delay line for the arrivals, and a
-	# Schroeder reverberator (four combs, two all-passes) whose state carries from chunk to
-	# chunk, so the stream keeps its length and its tail.
 	var rate = 16000
 	var line = PackedFloat32Array()
 	var pos = 0
@@ -223,6 +261,8 @@ class AudioPath:
 	const COMB_MS = [29.7, 37.1, 41.1, 43.7]
 	const AP_MS = [5.0, 1.7]
 
+	## A path's buffers at ``rate``: up to a second of delay line, the four combs and two
+	## all-passes, and its own noise stream (``seed_``).
 	func _init(rate_: int, seed_: int) -> void:
 		rate = rate_
 		line.resize(rate)                       # up to a second of path
@@ -241,8 +281,12 @@ class AudioPath:
 			ap_pos.append(0)
 		rng.seed = seed_
 
+	## arrivals: [[delay_s, gain], ...]; gains relative to the voice heard at 1 m.
+	##
+	## Each arrival is a delayed, scaled copy of the voice; the reverberation follows the
+	## loudest one, decaying over ``rt`` seconds; ``noise_rms`` adds the home's noise and
+	## the body's own. The output has the input's length (PCM16 mono).
 	func process(pcm: PackedByteArray, arrivals: Array, rev_gain: float, rt: float, noise_rms: float) -> PackedByteArray:
-		# arrivals: [[delay_s, gain], ...]; gains relative to the voice heard at 1 m.
 		var n = pcm.size() / 2
 		var out = PackedByteArray()
 		out.resize(n * 2)
@@ -295,10 +339,10 @@ class AudioPath:
 const ACTIVITIES = ["asleep", "lying", "sitting", "standing", "manipulating", "walking"]
 
 
+## As world/sensors.py's RobotBody. body: the body file (skills.gd's spec) whose battery,
+## when it has one, is the battery: its capacity, and its draw by what the body is doing
+## (battery.watts, the activity from skills.gd's activity) — one battery model.
 class RobotBody:
-	# As world/sensors.py's RobotBody. body: the body file (skills.gd's spec) whose battery,
-	# when it has one, is the battery: its capacity, and its draw by what the body is doing
-	# (battery.watts, the activity from skills.gd's activity) — one battery model.
 	var spec: Dictionary
 	var body: Dictionary = {}
 	var soc = 1.0
@@ -308,6 +352,8 @@ class RobotBody:
 	var power_w = 0.0
 	var said_low = false
 
+	## A robot body: its battery charged to ``soc_`` (full when it has no battery) and its
+	## parts at room temperature when the spec models heat.
 	func _init(spec_: Dictionary, soc_: float = 0.8, body_: Dictionary = {}) -> void:
 		spec = spec_
 		var bb = body_.get("battery", null)
@@ -319,19 +365,25 @@ class RobotBody:
 			for part in th.get("parts", {}):
 				temperatures[part] = float(th.get("ambient_c", 22.0))
 
+	## The battery's capacity (Wh): the body file's when it has a battery, else the sensors
+	## spec's.
 	func capacity_wh() -> float:
 		if not body.is_empty():
 			return float(body["battery"].get("capacity_wh", 0.0))
 		return float(spec.get("battery", {}).get("capacity_wh", 0.0))
 
+	## Whether the body runs on a battery.
 	func has_battery() -> bool:
 		return capacity_wh() > 0.0
 
+	## The body file's battery draw for an activity (standing for any it does not list), and
+	## its draw for what it carries.
 	func body_watts(activity_: String, carrying_kg: float = 0.0) -> float:
 		var b: Dictionary = body["battery"]
 		var draw: Dictionary = b.get("watts", {})
 		return float(draw.get(activity_, draw.get("standing", 0.0))) + float(b.get("carry_w_per_kg", 0.0)) * maxf(carrying_kg, 0.0)
 
+	## [the hottest part, its temperature (°C)].
 	func hottest() -> Array:
 		var best = ""
 		var t = float(spec.get("thermal", {}).get("ambient_c", 22.0))
@@ -341,16 +393,25 @@ class RobotBody:
 				t = float(temperatures[part])
 		return [best, t]
 
+	## Whether its hottest part is warm enough for the fan to run.
 	func warm() -> bool:
 		return not temperatures.is_empty() and float(hottest()[1]) >= float(spec["thermal"].get("warm_c", 50.0))
 
+	## Whether a part is overheated: overheated legs walk at half speed, overheated arms
+## neither grasp nor put down.
 	func derated(part: String) -> bool:
 		return faults.has(part + " overheated")
 
+	## air_c: the air's temperature when the world knows it (a winter garden: world.gd's
+	## air_c, scripts/seasons.gd); else the warmth it feels (surroundings) stands for it.
+	##
+	## One step of the body's battery and heat: the power drawn by legs, arms and the rest
+	## (from the body file by activity, else the spec's figures), charging while docked
+	## (tapering above taper_from), the battery's charge, and each part's temperature toward
+	## its steady state for its heat (a first-order thermal model). Events in words:
+	## charging, full, low, a part overheated or cooled down.
 	func update(seconds: float, speed: float, carrying: float, acting: bool, asleep: bool, surroundings: float,
 			docked: bool, activity_: String = "", air_c: float = NAN) -> Array:
-		# air_c: the air's temperature when the world knows it (a winter garden: world.gd's
-		# air_c, scripts/seasons.gd); else the warmth it feels (surroundings) stands for it.
 		var events = []
 		var b: Dictionary = spec.get("battery", {})
 		var th: Dictionary = spec.get("thermal", {})
@@ -413,6 +474,10 @@ class RobotBody:
 					events.append("your %s cooled down" % part)
 		return events
 
+	## What the body's state feels like, as the needs: energy is the battery's charge;
+	## warmth rises as a part runs hot and pain past the pain temperature; health falls
+	## while a part is overheated, and once for each other fault (a fall), which is then
+	## cleared.
 	func feel(energy: float, warmth: float, pain: float, health: float, seconds: float) -> Dictionary:
 		var th: Dictionary = spec.get("thermal", {})
 		var out = {"energy": energy, "warmth": warmth, "pain": pain, "health": health}
@@ -437,6 +502,8 @@ class RobotBody:
 		out["health"] = clampf(health - damage, 0.0, 1.0)
 		return out
 
+	## The body's state as the observation reports it: battery, charging, temperatures and
+	## overheated parts.
 	func body_fields() -> Dictionary:
 		var temps = {}
 		for k in temperatures:
@@ -448,6 +515,9 @@ class RobotBody:
 		return {"battery": C.r4(soc), "charging": charging, "temperatures": temps, "faults": hot}
 
 
+## A being's sensors and their state: the spec, the robot body if it has one, depth asked
+## for, the contacts since its last observation, the camera's exposure, white balance and
+## drift, the head's last turn (for motion blur), and an audio path per speaker.
 class Senses:
 	var spec: Dictionary
 	var robot = null
@@ -465,18 +535,22 @@ class Senses:
 	var rng = RandomNumberGenerator.new()
 	var audio_paths: Dictionary = {}      # speaker id -> AudioPath
 
+	## Whether these are ideal sensors.
 	func ideal() -> bool:
 		return str(spec.get("name", "ideal")) == "ideal"
 
 
 # ------------------------------------------------------------ the world's glue --
+## The body file whose battery is its battery ({} when its body has none).
 static func battery_body(a) -> Dictionary:
-	# The body file whose battery is its battery ({} when its body has none).
 	if a.spec is Dictionary and a.spec.get("battery") is Dictionary and not a.spec["battery"].is_empty():
 		return a.spec
 	return {}
 
 
+## Gives an agent senses from a spec (a name, a sensors section or a body), keeping depth
+## and the battery's charge from the senses it had. A body with a battery or a heat model
+## gets a RobotBody, and the house a charger.
 static func attach(world, a, value, from_body: bool = false):
 	var s = spec(value)
 	var old = a.senses
@@ -496,10 +570,10 @@ static func attach(world, a, value, from_body: bool = false):
 	return sn
 
 
+## It has a body (a join, or a new body): its sensors follow the body file's sensors
+## section, unless --sensors or a join chose them (chosen, or senses not from its body:
+## those stay, their battery the new body's). As world/sensing.py's embodied.
 static func embodied(world, a, chosen: bool):
-	# It has a body (a join, or a new body): its sensors follow the body file's sensors
-	# section, unless --sensors or a join chose them (chosen, or senses not from its body:
-	# those stay, their battery the new body's). As world/sensing.py's embodied.
 	var old = a.senses
 	if chosen or (old != null and not old.from_body):
 		return attach(world, a, old.spec, false) if old != null else null
@@ -516,21 +590,25 @@ static func _body_sensors(body: Dictionary) -> Dictionary:
 	return load("res://scripts/skills.gd").sensors_section(body)
 
 
+## A body with a battery: it charges, it does not eat.
 static func charges(a) -> bool:
-	# A body with a battery: it charges, it does not eat.
 	return a.senses != null and a.senses.robot != null and a.senses.robot.has_battery()
 
 
+## Whether the body's ``part`` is overheated.
 static func overheated(a, part: String) -> bool:
 	return a.senses != null and a.senses.robot != null and a.senses.robot.derated(part)
 
 
+## The agent's senses when they are not ideal, else null: only real sensors change what it
+## perceives.
 static func real(a):
 	if a == null or a.senses == null or a.senses.ideal():
 		return null
 	return a.senses
 
 
+## Puts a charger on the floor at CHARGER_AT, unless the house has one.
 static func ensure_charger(world) -> void:
 	for t in world.things.values():
 		if t.kind == "charger":
@@ -540,6 +618,7 @@ static func ensure_charger(world) -> void:
 	world._settle_thing(t2)
 
 
+## The house's charger, or null.
 static func charger(world):
 	for t in world.things.values():
 		if t.kind == "charger":
@@ -547,6 +626,8 @@ static func charger(world):
 	return null
 
 
+## Whether the body is at its charger and still: within the battery's dock distance (0.8 m
+## by default) of a charger no one holds.
 static func docked(world, a) -> bool:
 	var s = a.senses
 	var ch = charger(world)
@@ -556,8 +637,14 @@ static func docked(world, a) -> bool:
 	return Vector2(a.x - p.x, a.y - p.y).length() <= float(s.spec["battery"].get("dock_m", 0.8)) and a.speed < 0.05
 
 
+## The battery and temperatures, one tick; true while it is shut down (empty).
+##
+## Each tick: the robot body is updated for what the being is doing (its activity, what it
+## carries, docked or not, the air where it is), its events told, and its feelings written
+## into the needs. An empty battery shuts it down (asleep); charged above the threshold it
+## starts again; a body left empty and uncharged for RESCUE_SECONDS is carried to its
+## charger.
 static func live(world, a) -> bool:
-	# The battery and temperatures, one tick; true while it is shut down (empty).
 	var s = a.senses
 	if s == null or s.robot == null or a.needs == null:
 		return false
@@ -613,12 +700,15 @@ static func live(world, a) -> bool:
 	return false
 
 
+## How fast the body may walk: half speed with overheated legs.
 static func speed_scale(a) -> float:
 	if a.senses == null or a.senses.robot == null:
 		return 1.0
 	return 0.5 if a.senses.robot.derated("legs") else 1.0
 
 
+## Keeps a contact for the next observation; the same contact again keeps the larger force
+## and impact.
 static func _record(s, contact: Dictionary) -> void:
 	var key = "%s|%s|%s" % [contact["part"], contact["other"], contact["kind"]]
 	if s.touches.has(key):
@@ -629,12 +719,18 @@ static func _record(s, contact: Dictionary) -> void:
 		s.touches[key] = contact
 
 
+## A contact as an observation reports it: the body part, what it touched, the kind (bump,
+## press, touch, grip, support) and its force and impact (N, to 0.1).
 static func contact(part: String, other: String, kind: String, force: float, impact: float) -> Dictionary:
 	return {"part": part, "other": other, "kind": kind, "force": snappedf(force, 0.1), "impact": snappedf(impact, 0.1)}
 
 
+## The pain a collision causes by the force model; -1 for an ideal body (the old amounts).
+##
+## The bump is felt on the torso (and on the hand when it holds something, and on the other
+## body's arm when it hit a body). Pain follows the force only when touch is enabled in its
+## spec; else -1, and the world uses its old fixed amounts.
 static func bump(world, a, tag: String, spd: float) -> float:
-	# The pain a collision causes by the force model; -1 for an ideal body (the old amounts).
 	var s = a.senses
 	if s == null:
 		return -1.0
@@ -652,6 +748,8 @@ static func bump(world, a, tag: String, spd: float) -> float:
 	return pain
 
 
+## A fall: an impact on its back from falling its height, and a "fell" fault for a robot
+## body (felt once as lost health).
 static func fell(world, a) -> void:
 	var s = a.senses
 	if s == null:
@@ -663,11 +761,15 @@ static func fell(world, a) -> void:
 		s.robot.faults.append("fell")
 
 
+## A gentle touch on a body part (3 N by default), felt in its next observation.
 static func touched(a, other: String, part: String = "right_hand", force: float = 3.0, kind: String = "touch") -> void:
 	if a != null and a.senses != null:
 		_record(a.senses, contact(part, other, kind, force, 0.0))
 
 
+## An admin's press on a body part (the evaluator's touch probe): recorded, felt as pain
+## past the part's limit, else told as a touch when it is above what touch detects. Returns
+## the pain.
 static func press(world, name_: String, part: String, force: float, other: String, impact: bool) -> float:
 	var a = world.agent(name_)
 	if a == null:
@@ -683,6 +785,8 @@ static func press(world, name_: String, part: String, force: float, other: Strin
 	return pain
 
 
+## The contacts since its last observation, taken (the store is emptied), with its grip on
+## what it holds and the seat or bed under it added each time.
 static func contacts(world, a) -> Array:
 	var s = a.senses
 	if s == null:
@@ -699,6 +803,8 @@ static func contacts(world, a) -> Array:
 	return out
 
 
+## [the height its voice comes from, its loudness]: from its mouth at its speaker's level
+## with real sensors, from its eyes at the given loudness without.
 static func speech_source(a, loudness: float) -> Array:
 	var s = real(a)
 	if s == null:
@@ -707,6 +813,8 @@ static func speech_source(a, loudness: float) -> Array:
 		loudness * db_gain(float(s.spec["speaker"].get("level_db", 60.0)) - float(s.spec["hearing"].get("voice_db", 60.0)))]
 
 
+## How it hears its own words: through its own microphones with real sensors (a little
+## quieter and later by the distance from its speaker), else plainly.
 static func own_voice(a, text: String, loudness: float) -> Dictionary:
 	var s = real(a)
 	if s == null or float(s.spec["speaker"].get("mic_distance_m", 0.0)) <= 0.0:
@@ -716,6 +824,8 @@ static func own_voice(a, text: String, loudness: float) -> Dictionary:
 		"own": true, "delay": snappedf(d / SPEED_OF_SOUND, 0.00001)}
 
 
+## How far sound travels from ``p`` to ``q``: straight when nothing is between, else the
+## shortest way through an open door when there is one, else straight (through the wall).
 static func path_length(world, p: Vector2, q: Vector2) -> float:
 	var straight = p.distance_to(q)
 	if world.segment_hits(p, q, 1.0, C.L_PARTITIONS).is_empty():
@@ -735,6 +845,7 @@ static func path_length(world, p: Vector2, q: Vector2) -> float:
 	return best if best >= 0.0 else straight
 
 
+## How long sound from (x, y) takes to reach the listener (s), with acoustics; 0 otherwise.
 static func delay(world, listener, x: float, y: float) -> float:
 	var s = real(listener)
 	if s == null or not bool(s.spec["hearing"].get("acoustics", false)):
@@ -742,6 +853,7 @@ static func delay(world, listener, x: float, y: float) -> float:
 	return snappedf(path_length(world, Vector2(x, y), Vector2(listener.x, listener.y)) / SPEED_OF_SOUND, 0.00001)
 
 
+## The sounds its own body makes (motors or fan), as sounds heard, with acoustics.
 static func own_sounds(a) -> Array:
 	var s = real(a)
 	if s == null or not bool(s.spec["hearing"].get("acoustics", false)):
@@ -755,6 +867,7 @@ static func own_sounds(a) -> Array:
 		"loudness": C.r4(world_loudness(db, s.spec["hearing"]))}]
 
 
+## The body's state for the observation, with the warmth it feels; {} without a robot body.
 static func body_fields(a) -> Dictionary:
 	var s = a.senses
 	if s == null or s.robot == null:
@@ -765,8 +878,13 @@ static func body_fields(a) -> Dictionary:
 	return out
 
 
+## The owner's voice as a robot's head microphones hear it, in its room (streaming).
+##
+## The direct sound, through what lies between; the detour through an open door when it is
+## longer; the room's reverberation (from the speaker's room as much as reaches this one);
+## and the home's and its own noise. Each speaker has a path of its own, so the
+## reverberation carries from piece to piece.
 static func hear_audio(world, speaker, listener, pcm: PackedByteArray, rate: int) -> PackedByteArray:
-	# The owner's voice as a robot's head microphones hear it, in its room (streaming).
 	var s = real(listener)
 	if s == null or not bool(s.spec["hearing"].get("acoustics", false)):
 		return pcm

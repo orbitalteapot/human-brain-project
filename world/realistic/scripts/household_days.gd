@@ -20,16 +20,20 @@ static var _locale: Dictionary = {}
 static var _patterns: Dictionary = {}         # pattern text -> RegEx
 
 
+## people.gd, loaded when first needed: it preloads this script, and a preload each way
+## would be a cycle.
 static func _people():
 	return load("res://scripts/people.gd")
 
 
+## The household file, as people.gd reads it (its "home", "days" and "seasons" sections are
+## this script's).
 static func data() -> Dictionary:
 	return _people().data()
 
 
+## world/locale.json, as world/locale.py reads it: Oslo, Norway when there is no file.
 static func locale() -> Dictionary:
-	# world/locale.json, as world/locale.py reads it: Oslo, Norway when there is no file.
 	if _locale.is_empty():
 		var path: String = locale_path if locale_path != "" else \
 			ProjectSettings.globalize_path("res://").path_join("../locale.json").simplify_path()
@@ -47,8 +51,8 @@ static func locale() -> Dictionary:
 	return _locale
 
 
+## "Oslo, Norway": the place and the country, as said (world/locale.py's Locale.where).
 static func where() -> String:
-	# "Oslo, Norway": the place and the country, as said (world/locale.py's Locale.where).
 	var parts := []
 	for k in ["place", "country"]:
 		if str(locale()[k]) != "":
@@ -74,16 +78,16 @@ static func _matches(patterns: Array, text: String) -> bool:
 	return false
 
 
+## The date ("YYYY-MM-DD") of world day d (today when d < 0); "" when the clock keeps none.
 static func date_of(world, d: int = -1) -> String:
-	# The date ("YYYY-MM-DD") of world day d (today when d < 0); "" when the clock keeps none.
 	var today: String = world.date_string()
 	if today == "" or d < 0 or d == world.day():
 		return today
 	return Calendar._from_days(Calendar._days(today) + d - world.day())
 
 
+## [[observance, its entry in the household file's days.kept], ...], in the calendar's order.
 static func kept(date: String) -> Array:
-	# [[observance, its entry in the household file's days.kept], ...], in the calendar's order.
 	var out := []
 	if date == "":
 		return out
@@ -95,6 +99,7 @@ static func kept(date: String) -> Array:
 	return out
 
 
+## Whether the date is a public holiday in Norway.
 static func public_holiday(date: String) -> bool:
 	for o in Calendar.observances(date):
 		if bool(o["public"]):
@@ -102,6 +107,7 @@ static func public_holiday(date: String) -> bool:
 	return false
 
 
+## The greeting a kept day puts in their first line ("God jul!"), or "".
 static func greeting(date: String) -> String:
 	for pair in kept(date):
 		if str(pair[1].get("greeting", "")) != "":
@@ -113,6 +119,9 @@ static func _weekday(date: String) -> String:
 	return WEEKDAYS[Calendar._weekday(Calendar._days(date))]
 
 
+## What they say when asked what day it is: a kept day's own words, else the day's name in
+## English and Norwegian, else the household file's ordinary words ("It's Thursday, 3
+## December.").
 static func day_words(date: String) -> String:
 	for pair in kept(date):
 		if str(pair[1].get("today", "")) != "":
@@ -125,6 +134,8 @@ static func day_words(date: String) -> String:
 		"month": MONTHS[int(date.substr(5, 2)) - 1]})
 
 
+## Their answer when ``text`` asks where they live (the household file's "home" patterns),
+## with the place said; "" when it does not ask.
 static func home_answer(text: String) -> String:
 	for pair in data().get("home", {}).get("asks", []):
 		var re = _re(str(pair[0]))
@@ -134,6 +145,8 @@ static func home_answer(text: String) -> String:
 	return ""
 
 
+## Their answer when ``text`` asks what day it is; "" when it does not ask, or the clock
+## keeps no date.
 static func day_answer(date: String, text: String) -> String:
 	if date == "":
 		return ""
@@ -142,10 +155,13 @@ static func day_answer(date: String, text: String) -> String:
 	return ""
 
 
+## The season at the house on a date (the southern hemisphere's when the house is there).
 static func season_of(date: String) -> String:
 	return Calendar.season(date, float(locale()["latitude"]))
 
 
+## Their answer when ``text`` asks what season it is; "" when it does not ask, or the clock
+## keeps no date.
 static func season_answer(date: String, text: String) -> String:
 	if date == "":
 		return ""
@@ -155,8 +171,8 @@ static func season_answer(date: String, text: String) -> String:
 	return ""
 
 
+## Where it lives, what day it is, what season: their answer, or "" (minds.gd asks this first).
 static func answer(world, text: String) -> String:
-	# Where it lives, what day it is, what season: their answer, or "" (minds.gd asks this first).
 	var said := home_answer(text)
 	if said == "":
 		said = day_answer(date_of(world), text)
@@ -165,8 +181,8 @@ static func answer(world, text: String) -> String:
 	return said
 
 
+## Lines for their small talk today: the day's, then the season's ([] without a date).
 static func talk(date: String) -> Array:
-	# Lines for their small talk today: the day's, then the season's ([] without a date).
 	var lines := []
 	if date == "":
 		return lines
@@ -178,15 +194,15 @@ static func talk(date: String) -> Array:
 	return lines
 
 
+## Saturday or Sunday ("YYYY-MM-DD"): no work, no school.
 static func weekend(date: String) -> bool:
-	# Saturday or Sunday ("YYYY-MM-DD"): no work, no school.
 	var weekday := int(Time.get_datetime_dict_from_datetime_string(date + "T12:00:00", true)["weekday"])
 	return weekday == 0 or weekday == 6
 
 
+## A person's day on date: a kept day's schedule for them, else on a public holiday or a
+## weekend their card's "holiday", else their usual one (always without a date).
 static func schedule_on(person_name: String, usual: Array, date: String) -> Array:
-	# A person's day on date: a kept day's schedule for them, else on a public holiday or a
-	# weekend their card's "holiday", else their usual one (always without a date).
 	if date == "":
 		return usual
 	for pair in kept(date):
@@ -201,15 +217,16 @@ static func schedule_on(person_name: String, usual: Array, date: String) -> Arra
 	return usual
 
 
+## A role card as a model reads it: {where} (and {place}, {country}) said.
 static func role(card: Dictionary) -> String:
-	# A role card as a model reads it: {where} (and {place}, {country}) said.
 	return str(card.get("role", "")).replace("{where}", where()).replace("{place}", str(locale()["place"])) \
 		.replace("{country}", str(locale()["country"]))
 
 
+## What a model is told of the day and the place, as one line: "Today is Thursday, 24
+## December 2026: Christmas Eve (julaften). You live in Oslo, Norway, where it is winter."
+## As world/household_days.py's context.
 static func context(date: String) -> String:
-	# "Today is Thursday, 24 December 2026: Christmas Eve (julaften). You live in Oslo, Norway,
-	# where it is winter." As world/household_days.py's context.
 	if date == "":
 		return "You live in %s." % where()
 	var said := "Today is %s, %d %s %d" % [_weekday(date), int(date.substr(8, 2)),
@@ -223,8 +240,11 @@ static func context(date: String) -> String:
 	return "%s. You live in %s, where it is %s." % [said, where(), season_of(date)]
 
 
+## For a model's context (a hosted person's perception): as world/household_days.py's today.
+##
+## {"where", "date" (null without one), "weekday", "season", "observances", "words":
+## ``context``'s line}.
 static func today(world) -> Dictionary:
-	# For a model's context (a hosted person's perception): as world/household_days.py's today.
 	var date := date_of(world)
 	var out := {"where": where(), "date": null}
 	if date == "":

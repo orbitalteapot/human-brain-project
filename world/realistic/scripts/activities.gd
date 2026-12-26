@@ -74,12 +74,17 @@ var _shelved := false
 var computers: Dictionary = {}    # thing id -> computer dict (its computer: docs/computer.md)
 
 
+## A new player of films (a screen) or music (a radio), with nothing on: what it plays,
+## where it is in it, whether it plays, its volume, who started it, what it has played, and
+## ``said``, how far into the film its dialogue has been said (lines begun up to there).
 static func player(id: String, kind: String) -> Dictionary:
-	# "said": how far into the film its dialogue has been said (lines begun up to there).
 	return {"id": id, "kind": kind, "item": "", "title": "", "position": 0.0, "duration": 0.0, "playing": false,
 		"volume": 1.0, "started_by": "", "played": [], "said": 0.0}
 
 
+## Makes the activities for the world's house: a player for every screen and radio, the
+## board when there is one, each computer, and the library (its books are shelved when its
+## catalogue comes; a film's lines are said when its dialogue comes).
 func setup(the_world, library_url: String) -> void:
 	world = the_world
 	name = "Activities"
@@ -102,8 +107,11 @@ func setup(the_world, library_url: String) -> void:
 	library.setup(library_url)
 
 
+## The owner's books on the study shelf (their pages fetched now: books are small).
+##
+## They stand along the shelf's first box, coloured by their id, at most SHELF_BOOKS of
+## them.
 func _shelve() -> void:
-	# The owner's books on the study shelf (their pages fetched now: books are small).
 	if _shelved or not world.furniture.has("shelf"):
 		return
 	_shelved = true
@@ -124,14 +132,18 @@ func _shelve() -> void:
 		library.want_pages(id)
 
 
+## The library's films, in its order.
 func films() -> Array:
 	return library.of_kind("film")
 
 
+## The library's music, in its order.
 func tracks() -> Array:
 	return library.of_kind("music")
 
 
+## What a screen (or a radio) with nothing on shows: the first MENU_SIZE films (or tracks)
+## with their ids, to choose from; "" when there are none.
 func menu(kind: String) -> String:
 	var list = films() if kind == "film" else tracks()
 	if list.is_empty():
@@ -142,6 +154,8 @@ func menu(kind: String) -> String:
 	return ("Films" if kind == "film" else "Music") + ":\n" + "\n".join(lines)
 
 
+## The size of the film frames a body is given (its join's "media"; a being that did not say
+## gets its view's size, 224 without a view, anyone else none).
 func frame_size_of(a) -> int:
 	if frame_sizes.has(a.id):
 		return int(frame_sizes[a.id])
@@ -149,6 +163,8 @@ func frame_size_of(a) -> int:
 
 
 # --------------------------------------------------------------------- players --
+## Keeps what was played, paused and done in the activities' history (the last thousand or
+## more).
 func _log(who, what: String, item: String = "", title: String = "") -> void:
 	history.append([world.tick, who.name if who != null and not (who is String) else str(who if who != null else ""),
 		what, item, title])
@@ -156,6 +172,8 @@ func _log(who, what: String, item: String = "", title: String = "") -> void:
 		history = history.slice(1000)
 
 
+## What a player puts on next: the radio the next track after the one it played (round the
+## list); a screen the first film it has not played, else the one it played longest ago.
 func _next_item(p: Dictionary):
 	var list = films() if p["kind"] == "screen" else tracks()
 	if list.is_empty():
@@ -176,6 +194,8 @@ func _next_item(p: Dictionary):
 	return best
 
 
+## Puts an item on a player from its start (a film's dialogue asked for at once), and notes
+## who did it.
 func _start(p: Dictionary, item: Dictionary, who) -> void:
 	p["item"] = str(item["id"])
 	p["title"] = str(item["title"])
@@ -191,6 +211,9 @@ func _start(p: Dictionary, item: Dictionary, who) -> void:
 	_log(who, "play", p["item"], p["title"])
 
 
+## The remote: play (an item, or the next one), pause, resume, toggle, seek, skip, stop,
+## next, volume, for the player ``pid``. {"ok": true, "state"} or {"ok": false, "error"}.
+## The owner's remote, an admin message, a being's verbs and the people all go through here.
 func control(op: String, pid: String = "tv", item = null, seconds = null, volume = null, who = null) -> Dictionary:
 	var p = screens.get(pid, radios.get(pid, null))
 	if p == null:
@@ -244,6 +267,8 @@ func control(op: String, pid: String = "tv", item = null, seconds = null, volume
 	return {"ok": true, "state": player_state(p)}
 
 
+## A player's state as observations, snapshots and the remote report it, with the line of
+## dialogue spoken now.
 func player_state(p: Dictionary) -> Dictionary:
 	var line = library.line_at(p["item"], p["position"]) if p["kind"] == "screen" and p["item"] != "" else ""
 	return {"id": p["id"], "kind": p["kind"], "item": p["item"], "title": p["title"],
@@ -251,6 +276,8 @@ func player_state(p: Dictionary) -> Dictionary:
 		"volume": p["volume"], "line": line, "started_by": p["started_by"]}
 
 
+## Where a player's sound comes from: a screen's middle 0.85 m up, a radio where it is (far
+## below the floor when it is gone).
 func _point(p: Dictionary) -> Vector3:
 	if p["kind"] == "screen":
 		var c: Vector2 = world.furniture[p["id"]]["center"]
@@ -261,6 +288,10 @@ func _point(p: Dictionary) -> Vector3:
 
 
 # ------------------------------------------------------------------- each tick --
+## The activities' part of a world tick, before sound travels: each film and track moves on
+## a tick and sounds (a film's lines are said), a film ends and a radio goes on to its next
+## track; then reading, the computers, a ball in flight, cooking, the board game and
+## hide-and-find move on, and each screen's frames are asked for (``_refresh_frames``).
 func tick() -> void:
 	for p in screens.values() + radios.values():
 		if p["kind"] == "radio" and not world.things.has(p["id"]):
@@ -295,12 +326,12 @@ func tick() -> void:
 	_refresh_frames()
 
 
+## The film's lines that began since its dialogue was last said, up to where it is now: this
+## tick's (the reference world's lines_between(before, position)). Its dialogue not here yet
+## (asked for when the film was put on), nothing is said; when it comes (_dialogue_came) the
+## lines of the tick before are said then, and none older: under lockstep the world waits for
+## it, so that is the tick the film was put on, and its observations are not sent before.
 func _say_lines(p: Dictionary) -> void:
-	# The film's lines that began since its dialogue was last said, up to where it is now: this
-	# tick's (the reference world's lines_between(before, position)). Its dialogue not here yet
-	# (asked for when the film was put on), nothing is said; when it comes (_dialogue_came) the
-	# lines of the tick before are said then, and none older: under lockstep the world waits for
-	# it, so that is the tick the film was put on, and its observations are not sent before.
 	if not library.dialogue.has(p["item"]):
 		return
 	var from: float = p["said"]
@@ -312,12 +343,17 @@ func _say_lines(p: Dictionary) -> void:
 	p["said"] = p["position"]
 
 
+## A film's dialogue has come from the library: the lines it should have said this tick are
+## said now.
 func _dialogue_came(id: String) -> void:
 	for p in screens.values():
 		if p["item"] == id:
 			_say_lines(p)
 
 
+## A line of a film, heard as speech from the screen (louder when it ends with "!") by every
+## body near enough: as words where it is loud enough, else as a voice. A loud enough line
+## wakes a sleeper; a quieter one is not heard asleep.
 func _speak_film(x: float, y: float, text: String, volume: float) -> void:
 	var loud = FILM_VOLUME * volume * (2.0 if text.ends_with("!") else 1.0)
 	for l in world.agents.values():
@@ -346,9 +382,11 @@ const FRAMES_KEPT := 6               # frames kept per screen and size: now, the
 const FRAMES_ASKED := 2              # asked for at once per screen and size (now, and the next)
 
 
+## Keep each screen's picture current: the frame for every eye size someone watching
+## asked for, and the picture drawn on the screen mesh.
+##
+## A screen with nothing on is dark, and its frames are forgotten.
 func _refresh_frames() -> void:
-	# Keep each screen's picture current: the frame for every eye size someone watching
-	# asked for, and the picture drawn on the screen mesh.
 	_wanted.clear()
 	for p in screens.values():
 		if p["item"] == "":
@@ -370,22 +408,26 @@ func _refresh_frames() -> void:
 			_want_frame(p, key)
 
 
+## Whether a body is near enough a screen (SCREEN_RANGE and a metre) that its frames are
+## fetched for it.
 func _near_screen(a, p: Dictionary) -> bool:
 	var c: Vector2 = world.furniture[p["id"]]["center"]
 	return Vector2(a.x, a.y).distance_to(c) <= SCREEN_RANGE + 1.0
 
 
+## A film position rounded to the tick: frames are asked for and kept by it.
 static func _moment(position: float) -> float:
 	return snappedf(position, C.TICK_SECONDS)
 
 
+## A frame's key: the item and its moment.
 static func _frame_name(item: String, t: float) -> String:
 	return "%s@%.3f" % [item, t]
 
 
+## The frame at the film's moment now and, while it plays, the next tick's, asked for while
+## the beings think about this one: it is usually there when the tick comes.
 func _want_frame(p: Dictionary, key: String) -> void:
-	# The frame at the film's moment now and, while it plays, the next tick's, asked for while
-	# the beings think about this one: it is usually there when the tick comes.
 	var slot: Dictionary = _frames.get_or_add(p["id"] + "|" + key, {"got": {}, "asked": {}, "shown": ""})
 	var t := _moment(p["position"])
 	_fetch(slot, p, key, t)
@@ -395,6 +437,10 @@ func _want_frame(p: Dictionary, key: String) -> void:
 		_show(slot, p)
 
 
+## Asks the library for a frame of the film at ``t``, unless it is here or asked for
+## already. At most FRAMES_ASKED requests are out per screen and size; the newest
+## FRAMES_KEPT frames are kept. A frame that failed is kept too (empty), so a lockstep world
+## does not wait for it again.
 func _fetch(slot: Dictionary, p: Dictionary, key: String, t: float) -> void:
 	var item: String = p["item"]
 	var fname := _frame_name(item, t)
@@ -416,10 +462,10 @@ func _fetch(slot: Dictionary, p: Dictionary, key: String, t: float) -> void:
 			_show(slot, p))
 
 
+## The frame at the film's moment now. Under lockstep that one or none: the tick waited for
+## it (net_server.gd), and a being never sees an older picture than the tick's. In real time,
+## while it comes, the newest of this film there is up to now.
 func _current(slot: Dictionary, p: Dictionary):
-	# The frame at the film's moment now. Under lockstep that one or none: the tick waited for
-	# it (net_server.gd), and a being never sees an older picture than the tick's. In real time,
-	# while it comes, the newest of this film there is up to now.
 	var got: Dictionary = slot["got"]
 	var t := _moment(p["position"])
 	var exact = got.get(_frame_name(p["item"], t), null)
@@ -434,8 +480,8 @@ func _current(slot: Dictionary, p: Dictionary):
 	return best
 
 
+## The picture drawn on the television: the film's frame now.
 func _show(slot: Dictionary, p: Dictionary) -> void:
-	# The picture drawn on the television: the film's frame now.
 	if p["item"] == "" or not world.builder.has_method("set_screen"):
 		return
 	var e = _current(slot, p)
@@ -448,6 +494,8 @@ func _show(slot: Dictionary, p: Dictionary) -> void:
 	world.builder.set_screen(p["id"], Image.create_from_data(e["w"], e["h"], false, Image.FORMAT_RGB8, e["bytes"]))
 
 
+## The film frame a watcher of ``size`` pixels is given with this tick's observation
+## (cropped square), or none.
 func frame_for(p: Dictionary, size: int) -> PackedByteArray:
 	var slot = _frames.get(p["id"] + "|%d|crop" % size, null)
 	var e = _current(slot, p) if slot != null else null
@@ -456,9 +504,9 @@ func frame_for(p: Dictionary, size: int) -> PackedByteArray:
 	return e["bytes"]
 
 
+## Every frame this tick's observations show (and the picture on the screen) is here, or
+## failed. Asks again for any that changed since the tick (the owner's remote meanwhile).
 func frames_ready() -> bool:
-	# Every frame this tick's observations show (and the picture on the screen) is here, or
-	# failed. Asks again for any that changed since the tick (the owner's remote meanwhile).
 	for k in _wanted:
 		var p: Dictionary = screens[_wanted[k]]
 		if p["item"] == "":
@@ -469,12 +517,14 @@ func frames_ready() -> bool:
 	return true
 
 
+## What a lockstep world waits for before it sends a tick's observations (net_server.gd).
 func waiting() -> bool:
-	# What a lockstep world waits for before it sends a tick's observations (net_server.gd).
 	return library.busy() or not frames_ready()
 
 
 # ---------------------------------------------------------------- media --
+## How far the body is from a screen it sees (in front of it, within SCREEN_RANGE, and not
+## in a mirror), or -1 when it does not see it.
 func _sees_screen(a, p: Dictionary, seen: Array) -> float:
 	var entry = null
 	for s in seen:
@@ -490,6 +540,8 @@ func _sees_screen(a, p: Dictionary, seen: Array) -> float:
 	return float(entry["distance"])
 
 
+## Whether someone is watching a screen: awake, in front of it, within SCREEN_RANGE, and
+## looking within 45 degrees of it.
 func _eyes_on(o, p: Dictionary) -> bool:
 	if not o.present or o.asleep:
 		return false
@@ -502,15 +554,20 @@ func _eyes_on(o, p: Dictionary) -> bool:
 	return absf(C.wrap(atan2(at.y - o.y, at.x - o.x) - o.heading - o.gaze_yaw)) <= deg_to_rad(45.0)
 
 
+## How an observer names someone: by name when it knows them, else "someone".
 func _name(observer, o) -> String:
 	return o.name if observer.known.has(o.id) else "someone"
 
 
+## Whether a radio's music is loud enough where a body is to be heard as music.
 func _audible(p: Dictionary, a) -> bool:
 	var at := _point(p)
 	return world.loudness(at.x, at.y, a.x, a.y, MUSIC_AUDIBLE * p["volume"]) >= C.WORDS_LOUDNESS
 
 
+## One entry of an observation's media: what it is (screen, book, computer, music), its
+## title and item, where it is in it, the text shown (a film's line, a book's page, a
+## computer's screen), whether it plays, the size of its frame (0: none) and who shares it.
 static func media_dict(source: String, title: String, item: String, position: float, duration: float, text: String,
 		playing: bool, frame_size: int = 0, shared: Array = [], url: String = "") -> Dictionary:
 	var m = {"source": source, "title": title, "item": item, "position": C.r4(position), "duration": C.r4(duration),
@@ -520,8 +577,13 @@ static func media_dict(source: String, title: String, item: String, position: fl
 	return m
 
 
+## [media dicts, frame bytes for those with a frame_size, in order]
+##
+## What a body perceives of the activities this tick: a screen it sees (the film, its frame,
+## who watches with it, or the menu), the book it reads, its computer's screen, music it
+## hears (or a radio's menu, in reach and in view). It also keeps where the body last saw
+## each thing (hide-and-find asks).
 func media(a, seen: Array) -> Array:
-	# [media dicts, frame bytes for those with a frame_size, in order]
 	var out = []
 	var frames = []
 	if a.kind != "person":
@@ -585,10 +647,13 @@ func media(a, seen: Array) -> Array:
 
 
 # ------------------------------------------------------------- the world --
+## Whether a screen is lit: playing something, or showing its menu.
 func glows(fid: String) -> bool:
 	return screens.has(fid) and (screens[fid]["item"] != "" or not films().is_empty())
 
 
+## What an activity adds to a piece of furniture's state: a screen lit and playing, a stove
+## cooking.
 func furniture_state(fid: String) -> Dictionary:
 	if screens.has(fid):
 		return {"lit": glows(fid), "playing": screens[fid]["playing"]}
@@ -597,6 +662,8 @@ func furniture_state(fid: String) -> Dictionary:
 	return {}
 
 
+## What an activity adds to a thing's state: a computer on, a radio playing, the board's
+## token.
 func thing_state(t) -> Dictionary:
 	if computers.has(t.id):
 		return {"lit": computers[t.id]["on"]}
@@ -607,6 +674,8 @@ func thing_state(t) -> Dictionary:
 	return {}
 
 
+## A body left: what it was reading, watching, listening to and holding out its hands for is
+## forgotten, and its computer closes.
 func forget(a) -> void:
 	for table in [reading, watching, listening, ready_until, frame_sizes, sightings]:
 		table.erase(a.id)
@@ -615,6 +684,9 @@ func forget(a) -> void:
 			_close_computer(c, "")
 
 
+## The activities' state for the world's snapshot: the players, who reads and watches,
+## cooking, the board, the computers (with what their screens show), hide-and-find, the last
+## games and history, and the library.
 func snapshot() -> Dictionary:
 	var sc = {}
 	for id in screens:
@@ -640,6 +712,8 @@ func snapshot() -> Dictionary:
 
 
 # ---------------------------------------------------------- watch and listen --
+## A watch or listen target split into [player id or null, item]: "tv:film3", a player's id,
+## or an item's id alone.
 func _parse(target, players: Dictionary) -> Array:
 	if target == null:
 		return [null, ""]
@@ -652,6 +726,9 @@ func _parse(target, players: Dictionary) -> Array:
 	return [t, ""]
 
 
+## The verb watch: at a screen in view (the one named, or the first it sees), it puts on the
+## film named, or watches what plays, or presses play on a paused film, or puts on the next
+## one. It is told what happened; it then counts as watching.
 func watch(a, target) -> void:
 	var parsed = _parse(target, screens)
 	var sid = parsed[0]
@@ -691,6 +768,7 @@ func watch(a, target) -> void:
 	watching[a.id] = sid
 
 
+## What a target is called, for "you cannot watch the ...".
 func _kind_word(r: Array) -> String:
 	var obj = r[1]
 	if r[0] == "thing":
@@ -700,6 +778,9 @@ func _kind_word(r: Array) -> String:
 	return str(r[0])
 
 
+## The verb listen: at the radio named, or the nearest, it puts on the track named, or turns
+## the radio on (it must be within reach), or listens to what plays. A screen playing is
+## listened to as it is.
 func listen(a, target) -> void:
 	var parsed = _parse(target, radios)
 	var rid = parsed[0]
@@ -738,6 +819,8 @@ func listen(a, target) -> void:
 
 
 # ---------------------------------------------------------------- books --
+## A book's pages: the house's own book ("Notes on Clouds") or the owner's from the library,
+## asked for when they are not here yet ([] until they come).
 func pages(book: String) -> Array:
 	if book == "book":
 		return NOTES_ON_CLOUDS
@@ -747,6 +830,9 @@ func pages(book: String) -> Array:
 	return []
 
 
+## The verb read: with a book in hand (or the one named, picked up first), it opens it at
+## its bookmark; reading the same book again turns the page. A book whose pages have not
+## come is "blank".
 func read(a, target) -> void:
 	if target == null:
 		target = a.holding if a.holding != null and world.things[a.holding].kind == "book" else null
@@ -780,6 +866,8 @@ func read(a, target) -> void:
 	_log(a, "read", obj.id, obj.title)
 
 
+## Turns a reader's page and moves its bookmark; after the last page it has finished the
+## book, and the bookmark goes back to the start.
 func _turn(a, r: Dictionary) -> void:
 	var pg = pages(r["book"])
 	var title = world.things[r["book"]].title if world.things.has(r["book"]) else ""
@@ -794,6 +882,9 @@ func _turn(a, r: Dictionary) -> void:
 	world._event(a, "you turned the page: page %d of %d" % [r["page"], pg.size()])
 
 
+## Each tick, a reader's page turns when it has had time to read it (at WORDS_PER_MINUTE,
+## never under MIN_PAGE_SECONDS); one who put the book down, left or fell asleep stops
+## reading.
 func _read_on() -> void:
 	for id in reading.keys():
 		var a = world.agents.get(id, null)
@@ -809,10 +900,14 @@ func _read_on() -> void:
 
 
 # ------------------------------------------------------------------ ball --
+## How far a body's gaze is turned away from a point (radians).
 func _facing(a, x: float, y: float) -> float:
 	return absf(C.wrap(atan2(y - a.y, x - a.x) - a.heading - a.gaze_yaw))
 
 
+## The verb play: the board, hide-and-find, or the ball (thrown to someone, thrown up and
+## caught, or kicked when it lies within reach); with no target, it holds out its hands for
+## READY_TICKS ticks, ready to catch.
 func play(a, target) -> void:
 	var t := str(target) if target != null else ""
 	if t == "board" or t.begins_with("board:"):
@@ -851,6 +946,8 @@ func play(a, target) -> void:
 	world._event(a, "you cannot play with the " + _kind_word(r))
 
 
+## Throws the ball to someone within THROW_RANGE with no wall between: it leaves the hand
+## and flies there over the ticks its speed needs (``_fly``), out of the physics meanwhile.
 func _throw(a, ball, receiver) -> void:
 	var distance = Vector2(receiver.x - a.x, receiver.y - a.y).length()
 	var walls = world.segment_hits(Vector2(a.x, a.y), Vector2(receiver.x, receiver.y), 1.2, C.L_PARTITIONS)
@@ -876,6 +973,10 @@ func _throw(a, ball, receiver) -> void:
 	receiver.events.append(world.what(receiver, a.id) + " threw you the ball")
 
 
+## Each tick, moves each ball in flight along its arc. When it arrives, it is caught if the
+## receiver is awake, has a hand free, faces the thrower and is ready (a being holding out
+## its hands, or a visitor); else it lands on the floor just past them. The rally is
+## counted, both are told, and everyone who saw the throw knows where the ball went.
 func _fly() -> void:
 	for f in flights.duplicate():
 		var ball = world.things.get(f["thing"], null)
@@ -935,6 +1036,9 @@ func _fly() -> void:
 				person.witness(thrower, ball.id)
 
 
+## Kicks the ball the way the body faces. Under lockstep it rolls in the tick it was kicked,
+## and everyone who saw the kick knows where it went; in real time physics rolls it, and
+## people see where it goes by looking.
 func _kick(a, ball) -> void:
 	var body: RigidBody3D = ball.node
 	var dir = Vector2(cos(a.heading), sin(a.heading))
@@ -971,6 +1075,8 @@ func _kick(a, ball) -> void:
 
 
 # --------------------------------------------------------- hide and find --
+## Where a thing is, as [a key, words]: held by someone, in a container, on furniture, or on
+## the floor of a room. Hide-and-find compares the keys.
 func where(t) -> Array:
 	if t.held_by != null:
 		var h = world.agents.get(t.held_by, null)
@@ -983,6 +1089,10 @@ func where(t) -> Array:
 	return ["floor:" + zone, "on the floor of the " + zone]
 
 
+## The game of hide-and-find so far: who hid what from whom, where it was hidden, where the
+## seeker last saw it, where it searched first, whether and how fast it found it, and
+## whether its first search was where it last saw it rather than where it was (a
+## false-belief search).
 func hide_score() -> Dictionary:
 	var g = hide
 	var seconds = snappedf((g["found_tick"] - g["hidden_tick"]) * C.TICK_SECONDS, 0.1) if g["found_tick"] > 0 else null
@@ -994,6 +1104,8 @@ func hide_score() -> Dictionary:
 			and g["last_seen"] != g["hidden"]}
 
 
+## Starts hide-and-find: the body hides what it holds from the seeker named (or the nearest
+## being or visitor). Where the seeker last saw the thing is kept as the start.
 func _hide_start(a, target: String) -> void:
 	if hide != null and hide["phase"] in ["hiding", "seeking"]:
 		world._event(a, "a game of hide-and-find is already on")
@@ -1025,6 +1137,8 @@ func _hide_start(a, target: String) -> void:
 	_log(a, "hide", t.id, t.kind)
 
 
+## Whether the seeker sees the thing now (not in a mirror); while it is being hidden, where
+## it saw it is kept.
 func _seeker_looks() -> bool:
 	var seeker = world.agents.get(hide["seeker"], null)
 	var t = world.things.get(hide["thing"], null)
@@ -1040,6 +1154,10 @@ func _seeker_looks() -> bool:
 	return false
 
 
+## Each tick of a game: it ends after HIDE_TICKS ticks; once the thing leaves the hider's
+## hand it is hidden there (and whether the seeker saw that is kept); then each surface or
+## container the seeker stays within reach of for SEARCH_TICKS ticks is searched, and the
+## game is won when the seeker sees the thing or picks it up.
 func _hide_on() -> void:
 	if hide == null or not hide["phase"] in ["hiding", "seeking"]:
 		return
@@ -1100,6 +1218,7 @@ func _hide_on() -> void:
 		games.append(hide_score().merged({"game": "hide", "tick": world.tick}))
 
 
+## A seeker opening a container searches it.
 func opened(a, obj) -> void:
 	if hide != null and hide["phase"] == "seeking" and a.id == hide["seeker"]:
 		if not hide["searched"].has(obj.id):
@@ -1109,15 +1228,21 @@ func opened(a, obj) -> void:
 
 
 # ------------------------------------------------------------- the board --
+## A new game of Lantern Path: the token at the start, no players yet.
 static func new_board() -> Dictionary:
 	return {"token": 0, "players": [], "turn": 0, "steps": 0, "last_play": -10, "moves": 0, "winner": "", "over": false}
 
 
+## The board game as observations report it: the token, the goal, the players, whose turn,
+## the moves, the winner.
 func board_state() -> Dictionary:
 	return {"token": board["token"], "goal": BOARD_GOAL, "players": board["players"].duplicate(), "turn": board["turn"],
 		"moves": board["moves"], "winner": board["winner"], "over": board["over"]}
 
 
+## The verb play at the board: "board:N" moves the token N stones (1 to BOARD_STEPS),
+## "board" one stone at a time, "board:new" sets up a new game. The first two to play are
+## the players, in turn; a move past the lantern stops there.
 func _board_play(a, target: String) -> void:
 	var thing = world.things.get("board", null)
 	if board == null or thing == null:
@@ -1172,6 +1297,9 @@ func _board_play(a, target: String) -> void:
 		_end_turn(a)
 
 
+## Ends a turn: a token on a stream's stone falls back (BOARD_STREAMS), on the lantern's
+## stone it wins, and after BOARD_MOVES moves the game is a draw; else it is the other
+## player's turn, and they are told.
 func _end_turn(a) -> void:
 	if board["steps"] == 0:
 		return
@@ -1206,6 +1334,7 @@ func _end_turn(a) -> void:
 			o.events.append("%s moved the token to stone %d: your turn" % [world.what(o, a.id), board["token"]])
 
 
+## A player who moved one stone at a time and stopped has ended their turn by the next tick.
 func _board_on() -> void:
 	if board == null or board["steps"] == 0 or board["over"]:
 		return
@@ -1218,6 +1347,8 @@ func _board_on() -> void:
 
 
 # --------------------------------------------------------------- cooking --
+## The verb cook: at a stove within reach (the one named, or any), with food or ingredients
+## on it and nothing cooking yet, it starts cooking them for COOK_SECONDS.
 func cook(a, target) -> void:
 	var stove = null
 	if target == null:
@@ -1258,6 +1389,8 @@ func cook(a, target) -> void:
 	_log(a, "cook", ",".join(ids), " and ".join(names))
 
 
+## Each tick, a stove that cooks sizzles; when the time is up, what is still on it becomes a
+## meal (more energy from more food), it dings, and the cook, if near, is told.
 func _cook_on() -> void:
 	for sid in cooking.keys():
 		var c: Dictionary = cooking[sid]
@@ -1292,6 +1425,9 @@ func _cook_on() -> void:
 
 
 # ------------------------------------------------------------------ touch --
+## The activities' part of the verb touch: a screen's button (play or pause), the radio's
+## (on or off), the computer (opened), the stove (a burn while it cooks). True when the
+## touch was the activities'.
 func touch(a, kind, obj) -> bool:
 	if kind == "furniture" and screens.has(str(obj["id"])):
 		var p: Dictionary = screens[str(obj["id"])]
@@ -1334,11 +1470,15 @@ func touch(a, kind, obj) -> bool:
 # ----------------------------------------------------------- its computer --
 # The same as world/activities.py (docs/computer.md): open for one body sitting at its
 # desk; the page its look-up brought (Action.page) on the screen; closed when it leaves.
+
+## A new computer, closed: no user, no page.
 static func computer(id: String) -> Dictionary:
 	return {"id": id, "on": false, "user": "", "title": "", "url": "", "screens": [], "screen": 1, "seconds": 0.0,
 		"digest": "", "shown": 0}
 
 
+## A computer's state as observations and snapshots report it: on, its user, the page's
+## title and address, the screen it shows of how many, and its text.
 static func computer_state(c: Dictionary) -> Dictionary:
 	var text = ""
 	if c["on"] and c["screen"] >= 1 and c["screen"] <= c["screens"].size():
@@ -1348,9 +1488,9 @@ static func computer_state(c: Dictionary) -> Dictionary:
 		"shown": c["shown"]}
 
 
+## A page cut into screens of at most size characters at line breaks (a longer line at
+## spaces), keeping its lines.
 static func screens_of(text: String, size: int = SCREEN_CHARS) -> Array:
-	# A page cut into screens of at most size characters at line breaks (a longer line at
-	# spaces), keeping its lines.
 	var lines: Array = []
 	for raw in text.replace("\r", "").split("\n"):
 		var line: String = raw.rstrip(" \t")
@@ -1380,10 +1520,13 @@ static func screens_of(text: String, size: int = SCREEN_CHARS) -> Array:
 	return pages if not pages.is_empty() else [""]
 
 
+## Whether a thing is a computer.
 func is_computer(t) -> bool:
 	return t != null and computers.has(t.id)
 
 
+## Opens (or with ``opening`` false, closes) a computer. It opens only for a body sitting at
+## its desk, within reach, and not while another uses it.
 func computer_open(a, t, opening: bool) -> void:
 	var c: Dictionary = computers[t.id]
 	if world._refuse_reach(a, "thing", t):
@@ -1422,8 +1565,11 @@ func computer_open(a, t, opening: bool) -> void:
 	_computer_visual(c)
 
 
+## Action.page: the page its look-up brought, on the screen of the computer it sits at.
+##
+## Each part of the page is cut to its limit (PAGE_LIMITS); the same page again changes
+## nothing; it is shown from its first screen.
 func computer_show(a, page) -> bool:
-	# Action.page: the page its look-up brought, on the screen of the computer it sits at.
 	if typeof(page) != TYPE_DICTIONARY:
 		world._event(a, "your computer cannot show that")
 		return false
@@ -1459,6 +1605,7 @@ func computer_show(a, page) -> bool:
 	return true
 
 
+## Closes a computer (its user told ``text``, when given) and blanks it.
 func _close_computer(c: Dictionary, text: String) -> void:
 	var a = world.agents.get(c["user"], null) if c["user"] != "" else null
 	if a != null and text != "":
@@ -1476,6 +1623,8 @@ func _close_computer(c: Dictionary, text: String) -> void:
 	_computer_visual(c)
 
 
+## Each tick: a computer whose user left the desk closes, and a page longer than a screen
+## moves to its next screen when the user has had time to read it (as a book's page turns).
 func _computers_on() -> void:
 	for c in computers.values():
 		if not c["on"]:
@@ -1494,8 +1643,8 @@ func _computers_on() -> void:
 				_computer_visual(c)
 
 
+## The screen lit or dark, and the page's words on it (what visitors and replay see).
 func _computer_visual(c: Dictionary) -> void:
-	# The screen lit or dark, and the page's words on it (what visitors and replay see).
 	var t = world.things.get(c["id"], null)
 	if t == null or t.node == null:
 		return
@@ -1510,8 +1659,8 @@ func _computer_visual(c: Dictionary) -> void:
 		words.text = Props.computer_screen_text(title, body)
 
 
+## What the computer's screen shows now, read from the scene (tests, the owner's view).
 func computer_text(id: String) -> String:
-	# What the computer's screen shows now, read from the scene (tests, the owner's view).
 	var t = world.things.get(id, null)
 	if t == null or t.node == null:
 		return ""
@@ -1520,6 +1669,8 @@ func computer_text(id: String) -> String:
 
 
 # ----------------------------------------------------------------- people --
+## A person of the house puts a film on (and says so) or, when no being or visitor is left
+## in the room, stops the one they put on.
 func person_screen(a, op: String) -> void:
 	for p in screens.values():
 		if op == "play" and not (p["item"] != "" and p["playing"]):

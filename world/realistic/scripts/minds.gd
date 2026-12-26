@@ -66,6 +66,8 @@ var _ready_replies: Dictionary = {}   # person agent id -> [text]
 var _pending: Dictionary = {}         # person agent id -> count
 
 
+## The world's mind node from the command line's options: "llm" when --mind is an http URL
+## (the endpoint for a person whose card names none), else templates.
 static func make(opts: Dictionary) -> Node:
 	var m = load("res://scripts/minds.gd").new()
 	m.name = "Mind"
@@ -76,12 +78,12 @@ static func make(opts: Dictionary) -> Node:
 	return m
 
 
+## The name a speaker gives for themselves, read conservatively, or "". Only the clear forms
+## count: "my name is X" (or "my name's X"), "call me X", "I'm X" and "I am X". After "call
+## me" and "I'm" the name must be written with a capital ("I'm Kit", never "i'm kit" or "I'm
+## not"), and it is never one of the common words in NOT_NAMES ("I'm Fine", "call me Later",
+## "my name is not important").
 static func introduced_name(text) -> String:
-	# The name a speaker gives for themselves, read conservatively, or "". Only the clear forms
-	# count: "my name is X" (or "my name's X"), "call me X", "I'm X" and "I am X". After "call
-	# me" and "I'm" the name must be written with a capital ("I'm Kit", never "i'm kit" or "I'm
-	# not"), and it is never one of the common words in NOT_NAMES ("I'm Fine", "call me Later",
-	# "my name is not important").
 	if _introduction_re == null:
 		_introduction_re = RegEx.create_from_string(INTRODUCTION)
 		for word in NOT_NAMES:
@@ -97,6 +99,8 @@ static func introduced_name(text) -> String:
 	return ""
 
 
+## An endpoint's base URL, without a trailing slash or "/chat/completions": what /models and
+## /chat/completions are added to.
 static func base_of(endpoint_url: String) -> String:
 	var b = endpoint_url.strip_edges().trim_suffix("/")
 	for tail in ["/chat/completions", "/completions"]:
@@ -104,9 +108,9 @@ static func base_of(endpoint_url: String) -> String:
 	return b
 
 
+## A private, loopback, link-local or private-overlay (100.64.0.0/10) address — the same
+## ranges as world/home_network.py.
 static func home_address(address: String) -> bool:
-	# A private, loopback, link-local or private-overlay (100.64.0.0/10) address — the same
-	# ranges as world/home_network.py.
 	var low = address.strip_edges().to_lower()
 	if low.contains(":"):
 		if low == "::1":
@@ -126,9 +130,9 @@ static func home_address(address: String) -> bool:
 		or (a == 169 and b == 254) or (a == 100 and b >= 64 and b <= 127)
 
 
+## Isolated: the being's world never reaches the internet. An endpoint must be a home
+## address, or a name that resolves only to home addresses.
 static func home_network(base: String) -> bool:
-	# Isolated: the being's world never reaches the internet. An endpoint must be a home
-	# address, or a name that resolves only to home addresses.
 	var host = base.get_slice("://", 1).get_slice("/", 0)
 	if host.begins_with("["):
 		host = host.get_slice("]", 0).trim_prefix("[")
@@ -147,8 +151,8 @@ static func home_network(base: String) -> bool:
 	return true
 
 
+## How the people's models are used when they only talk: the household file's "minds".
 func load_settings() -> void:
-	# How the people's models are used when they only talk: the household file's "minds".
 	var People = load("res://scripts/people.gd")
 	var settings = People.data().get("minds", {})
 	if typeof(settings) != TYPE_DICTIONARY:
@@ -158,9 +162,12 @@ func load_settings() -> void:
 	retry_seconds = float(settings.get("retry_seconds", retry_seconds))
 
 
+## The person's own "mind" on their card in the household file; else --mind. {} means
+## templates.
+##
+## {"base", "model", "key_env"} otherwise. An endpoint off the home network is refused (said
+## once) and the person talks with templates.
 func endpoint_for(person) -> Dictionary:
-	# The person's own "mind" on their card in the household file; else --mind. {} means
-	# templates.
 	var name_: String = person.agent.name
 	var spec: Dictionary = {}
 	var own = person.character.get("mind", {})
@@ -180,8 +187,10 @@ func endpoint_for(person) -> Dictionary:
 	return {"base": b, "model": str(spec.get("model", model)), "key_env": str(spec.get("key_env", key_env))}
 
 
+## Probe every configured endpoint once the world has its people (and its household file).
+##
+## Waits a frame so the world has made its people first; runs once, on the main thread.
 func _ready() -> void:
-	# Probe every configured endpoint once the world has its people (and its household file).
 	await get_tree().process_frame
 	var world = get_parent()
 	if world == null or not ("people" in world):
@@ -195,6 +204,9 @@ func _ready() -> void:
 			probe(e, p.agent.name)
 
 
+## Asks an endpoint for its models (GET <base>/models, at most 5 seconds) and marks it
+## reachable or not; the change is printed. Not again within a second of the last probe of
+## the same endpoint. The answer comes in a later frame.
 func probe(endpoint: Dictionary, who: String = "") -> void:
 	var b: String = endpoint["base"]
 	if checked.has(b) and Time.get_ticks_msec() / 1000.0 - float(checked[b]) < 1.0:
@@ -223,6 +235,8 @@ func probe(endpoint: Dictionary, who: String = "") -> void:
 		http.queue_free()
 
 
+## The replies a person's model has finished since the last poll, taken from the queue
+## (people.gd's decide calls it each tick and queues them to be said).
 func poll(person) -> Array:
 	var id: String = person.agent.id
 	var out: Array = _ready_replies.get(id, [])
@@ -230,6 +244,10 @@ func poll(person) -> Array:
 	return out
 
 
+## A person's reply to a line said to them. A question about what they are gets the
+## deflection at once; a person whose model answers has it asked (``_ask_llm``) and "" is
+## returned, the reply coming later through ``poll``; otherwise the template answers now
+## (and a model that stopped answering is probed again once retry_seconds have passed).
 func reply(person, speaker, text: String) -> String:
 	var People = load("res://scripts/people.gd")
 	if People.asks_nature(text):
@@ -250,6 +268,8 @@ static func _cap(text: String) -> String:
 	return text.left(1).to_upper() + text.substr(1)
 
 
+## The kinds of the house's things, each with the id of the thing of that kind in the
+## house's list (the last one, when there are several).
 func _kinds(world) -> Dictionary:
 	var kinds = {}
 	for spec in world.layout.things:
@@ -257,6 +277,7 @@ func _kinds(world) -> Dictionary:
 	return kinds
 
 
+## The thing a line's words name by kind (a plural too: "balls"), or "".
 func _find_thing(world, words: PackedStringArray) -> String:
 	var kinds = _kinds(world)
 	for w in words:
@@ -267,6 +288,8 @@ func _find_thing(world, words: PackedStringArray) -> String:
 	return ""
 
 
+## The furniture or container the words from ``after`` on name, by id or kind (the first
+## word of a kind: "kitchen" for "kitchen table"), or "".
 func _find_place(world, words: PackedStringArray, after: int) -> String:
 	for i in range(after, words.size()):
 		var w: String = words[i]
@@ -280,16 +303,16 @@ func _find_place(world, words: PackedStringArray, after: int) -> String:
 	return ""
 
 
+## A reply to anything, always (the admin "ask" uses it for measures).
 func answer(person, asker, question: String) -> String:
-	# A reply to anything, always (the admin "ask" uses it for measures).
 	var line := grounded(person, asker, question)
 	return line if line != "" else chat(person, asker, question)
 
 
+## Answers that must come from beliefs: where, what is inside, who, when; and what they
+## are, which is the owner's to answer. "" when the line asks none of these (a closing
+## turn answers a question this way before it ends the conversation: people.gd).
 func grounded(person, _asker, question: String) -> String:
-	# Answers that must come from beliefs: where, what is inside, who, when; and what they
-	# are, which is the owner's to answer. "" when the line asks none of these (a closing
-	# turn answers a question this way before it ends the conversation: people.gd).
 	var world = person.world
 	var me = person.agent
 	var q = question.to_lower()
@@ -322,6 +345,8 @@ func grounded(person, _asker, question: String) -> String:
 		var where_text: String = People.describe_where(world, person, b)
 		if where_text.begins_with("I have") or where_text.ends_with("has it"):
 			return where_text + "."
+		# Said plainly only of what they saw or did themselves in the last 3000 ticks (ten
+		# minutes); anything else is hedged.
 		var hedge = "" if str(b["source"]) in ["did", "saw"] and world.tick - int(b["tick"]) < 3000 else "I think "
 		return _cap("%sthe %s is %s." % [hedge, kind, where_text])
 	if (w.has("what") or w.has("what's")) and (w.has("in") or q.find("inside") >= 0):
@@ -346,8 +371,8 @@ func grounded(person, _asker, question: String) -> String:
 	return ""
 
 
+## Everything else: being told where a thing is, greetings, thanks, a name given, small talk.
 func chat(person, asker, question: String) -> String:
-	# Everything else: being told where a thing is, greetings, thanks, a name given, small talk.
 	var world = person.world
 	var me = person.agent
 	var q = question.to_lower()
@@ -384,6 +409,9 @@ func chat(person, asker, question: String) -> String:
 	return ["Mm-hm.", "I see.", "Is that so?", "I'm not sure what you mean."][person.rng.randi_range(0, 3)]
 
 
+## What a person says when someone points at something and asks what it is: the thing's or
+## the furniture's kind, the door, the mirror, or who a body is (a name only when they know
+## it).
 func name_of(person, pointer, target: String) -> String:
 	var world = person.world
 	if world.things.has(target):
@@ -405,6 +433,10 @@ func name_of(person, pointer, target: String) -> String:
 
 
 # ---------------------------------------------------------------- language model --
+## What a person knows, as lines for a model's prompt: the time, the day and where they are,
+## where they believe each thing is and how they know it, what they believe is in each
+## container, and where they saw others see things. Only their own beliefs: a model is never
+## told the truth.
 func _facts(person) -> String:
 	var world = person.world
 	var me = person.agent
@@ -433,6 +465,12 @@ func _facts(person) -> String:
 	return "\n".join(lines)
 
 
+## Asks a person's model for their reply, with their character, the rule about what they
+## are, their own beliefs (``_facts``) and the last eight lines of their conversation. The
+## answer comes in a later frame and is queued for ``poll``, guarded (a line claiming to be
+## human, or revealing a model, is replaced) and cut to 300 characters. On failure or an
+## empty answer the template's reply is queued instead, and the endpoint is marked
+## unreachable until it is probed again.
 func _ask_llm(person, speaker, text: String, endpoint: String, model_name: String) -> void:
 	var world = person.world
 	var me = person.agent

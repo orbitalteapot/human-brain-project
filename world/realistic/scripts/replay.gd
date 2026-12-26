@@ -78,10 +78,10 @@ var _done := false
 var _varied := false
 
 
+## The house the frames were recorded in: the designed house or an imported home (when its
+## folder is here), with the recorded variation applied (scripts/variation.gd: the same
+## record the world varied itself by), else the designed house as drawn.
 func _recorded_layout():
-	# The house the frames were recorded in: the designed house or an imported home (when its
-	# folder is here), with the recorded variation applied (scripts/variation.gd: the same
-	# record the world varied itself by), else the designed house as drawn.
 	var out = Layout.new()
 	var house: Dictionary = head.get("house", {})
 	var home := str(house.get("name", "designed"))
@@ -100,13 +100,18 @@ func _recorded_layout():
 	return out
 
 
+## The options; the house is built and the frames read once this node is in the tree.
 func start(options: Dictionary) -> Node:
-	# The options; the house is built and the frames read once this node is in the tree.
 	args = options
 	name = "Replay"
 	return self
 
 
+## Once in the tree: reads the frames and the timeline, builds the house they were recorded
+## in with its sky, the camera and the screen, says what differs from when it was recorded
+## (the house changed since, a varied house, the reference world's recording), shows the
+## first frame asked for (--from), and follows the being (the first to appear in a
+## keyframe).
 func _ready() -> void:
 	var options := args
 	log_progress = options.has("replay_log")
@@ -164,6 +169,8 @@ func _ready() -> void:
 		files.size(), int(frames[0]["n"]), int(frames[-1]["n"]), t_end - t_start, words.size(), markers.size()])
 
 
+## A path as given on the command line, made absolute against the caller's folder (Godot
+## works in the project's).
 func _absolute(path: String) -> String:
 	if path.begins_with("/") or path.begins_with("res://") or path.begins_with("user://"):
 		return ProjectSettings.globalize_path(path)
@@ -172,8 +179,11 @@ func _absolute(path: String) -> String:
 
 
 # ----------------------------------------------------------------------- reading --
+## Every complete gzip member, one after another (a segment is written in members).
+##
+## Decompressed a quarter of a megabyte at a time; a member cut short (a segment still being
+## written) ends the text there.
 static func gunzip(data: PackedByteArray) -> String:
-	# Every complete gzip member, one after another (a segment is written in members).
 	var out := PackedByteArray()
 	var pos := 0
 	var chunk := 1 << 18
@@ -199,6 +209,10 @@ static func gunzip(data: PackedByteArray) -> String:
 	return out.get_string_from_utf8()
 
 
+## Reads every snapshot segment in the folder (only those holding ``session``, when one is
+## named), in time order: the first segment's head, every keyframe's index, and the time the
+## frames span. A segment that does not begin with a keyframe is skipped, and a line cut
+## short is ignored.
 func _load_frames(folder: String, session: String) -> void:
 	var names := []
 	for f in DirAccess.get_files_at(folder):
@@ -238,6 +252,8 @@ func _load_frames(folder: String, session: String) -> void:
 		t_end = float(frames[-1]["t"])
 
 
+## Reads the words, markers and events to show: from the bundle's timeline.json, and with
+## --record from the research record's own day files.
 func _load_timeline(folder: String, options: Dictionary) -> void:
 	var path := folder.path_join("timeline.json")
 	if FileAccess.file_exists(path):
@@ -256,8 +272,12 @@ func _load_timeline(folder: String, options: Dictionary) -> void:
 		_read_record(_absolute(str(options["record"])), str(options.get("session", "")))
 
 
+## The research record's day files, read directly: heard, said and markers in the frames' window.
+##
+## Rows within a second of the frames' span, of the session when one is named: what the
+## being heard (a film's lines marked so) and said or thought, markers, and the scenarios'
+## and welfare rules' events.
 func _read_record(root: String, session: String) -> void:
-	# The research record's day files, read directly: heard, said and markers in the frames' window.
 	var days := []
 	for f in DirAccess.get_files_at(root.path_join("days")):
 		if f.ends_with(".jsonl"):
@@ -290,8 +310,8 @@ func _read_record(root: String, session: String) -> void:
 					events.append({"t": t, "text": "%s: %s" % [row["kind"], str(data.get("name", data.get("rule", "")))]})
 
 
+## Seconds from the start, a UTC time of day (HH:MM[:SS]) on the first frame's day, or Unix seconds.
 func _time_arg(text: String) -> float:
-	# Seconds from the start, a UTC time of day (HH:MM[:SS]) on the first frame's day, or Unix seconds.
 	if text.contains(":"):
 		var parts := text.split(":")
 		var day_start := floorf(t_start / 86400.0) * 86400.0
@@ -302,6 +322,8 @@ func _time_arg(text: String) -> float:
 
 
 # ----------------------------------------------------------------------- frames --
+## The index of the last frame at or before ``offset`` seconds from the start (binary
+## search).
 func _frame_at(offset: float) -> int:
 	var target := t_start + offset
 	var lo := 0
@@ -317,6 +339,9 @@ func _frame_at(offset: float) -> int:
 	return found
 
 
+## Applies one frame's diff (snapshots.gd's ``diff``) to a state in place: ``env``'s keys
+## merged; in every other category a record changed field by field, added, or removed
+## (null).
 static func apply_delta(s: Dictionary, change: Dictionary) -> void:
 	for category in change:
 		if not s.has(category):
@@ -336,6 +361,9 @@ static func apply_delta(s: Dictionary, change: Dictionary) -> void:
 				target[key] = (fields as Dictionary).duplicate(true)
 
 
+## Makes ``state`` the world's state at frame ``i``: on from the frame shown when it is at
+## most 600 frames ahead, else from the keyframe at or before it, applying each frame's diff
+## (a later keyframe replaces the state).
 func _state_for(i: int) -> void:
 	if i == index:
 		return
@@ -361,6 +389,8 @@ func _state_for(i: int) -> void:
 	index = i
 
 
+## Shows frame ``i``: its state applied to the house (a jump of more than two frames places
+## everything at once instead of easing it there).
 func _show(i: int) -> void:
 	if frames.is_empty():
 		return
@@ -372,6 +402,12 @@ func _show(i: int) -> void:
 		print("replay: frame %d tick %d" % [i, int(frames[i]["n"])])
 
 
+## Puts a frame's state into the scene: the sky at its hour and date (the real sun, snow and
+## flag when the world had a date), doors, mirrors, the fire and the lamps, every body (made
+## when first seen; its pose, gaze, gesture, what it holds, its walking speed worked out
+## from its moves, the name over its head) and every thing (eased toward where it was,
+## hidden in a shut box, with its lamp, lid and water). ``jumped``: placed at once, not
+## eased. Bodies and things no longer in the state go.
 func _apply(t: float, jumped: bool) -> void:
 	var env: Dictionary = state.get("env", {})
 	var hours := float(env.get("clock", 43200)) / 3600.0
@@ -476,6 +512,9 @@ func _apply(t: float, jumped: bool) -> void:
 			thing_nodes.erase(id)
 
 
+## A figure for a body in the frames, as the world drew it (a being in its recorded look,
+## with a view slot of its own so its eyes can be looked through), that does not collide,
+## with its name above its head (on a layer mirrors do not show).
 func _make_body(id: String, a: Dictionary):
 	var h = Humanoid.new()
 	var col: Array = a.get("color", [0.5, 0.5, 0.5])
@@ -507,6 +546,8 @@ func _make_body(id: String, a: Dictionary):
 	return h
 
 
+## A thing's node, drawn from the house's own description of it when the house has one, else
+## from what the frames say.
 func _make_thing(id: String, th: Dictionary) -> Node3D:
 	var spec := {}
 	for s in layout.things:
@@ -522,6 +563,8 @@ func _make_thing(id: String, th: Dictionary) -> Node3D:
 	return node
 
 
+## The Godot position of what a gesture is at: a thing, a body (at chest height) or
+## furniture; null when it names none of these.
 func _point_of(id):
 	if id == null:
 		return null
@@ -539,6 +582,8 @@ func _point_of(id):
 
 
 # ---------------------------------------------------------------------- cameras --
+## The replay's camera, in a view slot no body uses (CAMERA_SLOT), with the mirrors'
+## reflections for it when there is a window.
 func _make_camera() -> void:
 	cam = Camera3D.new()
 	cam.fov = 70.0
@@ -554,6 +599,7 @@ func _make_camera() -> void:
 			mv.setup(builder.mirrors[id], cam, CAMERA_SLOT, Vector2i(640, 360), sky.reflection_environment(), false, true)
 
 
+## Puts the free camera 3.5 m behind and 2.2 m above the body followed, looking down at it.
 func _place_free_camera() -> void:
 	var h = bodies.get(follow_id, null)
 	var at: Vector3 = h.global_position if h != null else C.p2g(6.0, 2.0, 0.0)
@@ -562,6 +608,9 @@ func _place_free_camera() -> void:
 	free_pitch = -0.45
 
 
+## Each frame, the camera for its mode: "eyes" at the followed body's eyes (its own head
+## hidden from it), "third" behind and above it (drawn in short of a wall), "top" looking
+## straight down from under the ceilings over the whole house, or "free", moved by the keys.
 func _update_camera(delta: float) -> void:
 	var h = bodies.get(follow_id, null)
 	cam.projection = Camera3D.PROJECTION_PERSPECTIVE
@@ -626,9 +675,14 @@ func _update_camera(delta: float) -> void:
 
 
 # ---------------------------------------------------------------------- the screen --
+## The timeline under the picture: the words heard (orange; a film's grey) and said (white),
+## the markers (blue, numbered), the events (yellow) and where the replay is (red). A click
+## or a drag seeks.
 class Timeline extends Control:
 	var replay
 
+	## Draws the timeline: each word, marker and event at its time across the bar, and the
+	## line where the replay is.
 	func _draw() -> void:
 		var w := size.x
 		var hh := size.y
@@ -656,6 +710,8 @@ class Timeline extends Control:
 			accept_event()
 
 
+## Makes the screen's parts: the status line, the warning about what differs, the subtitles,
+## the timeline and the help.
 func _make_ui() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
@@ -699,6 +755,9 @@ func _make_ui() -> void:
 	layer.add_child(help)
 
 
+## Each frame: the status line (the UTC time, how far in, the world's clock, day and tick,
+## the speed, the camera), and as subtitles the words of the last 4.5 seconds and the
+## markers of the last 3 (the newest three lines).
 func _update_ui() -> void:
 	if frames.is_empty():
 		return
@@ -728,16 +787,19 @@ func _update_ui() -> void:
 	bar.queue_redraw()
 
 
+## Seconds as "m:ss.s".
 static func _mmss(s: float) -> String:
 	return "%d:%04.1f" % [int(s) / 60, fmod(s, 60.0)]
 
 
 # ---------------------------------------------------------------------- playing --
+## Jumps to ``offset`` seconds from the start.
 func seek(offset: float) -> void:
 	cur = clampf(offset, 0.0, maxf(t_end - t_start, 0.0))
 	_show(_frame_at(cur))
 
 
+## Pauses and moves ``k`` frames on (or back).
 func step(k: int) -> void:
 	playing = false
 	var i := clampi(_frame_at(cur) + k, 0, frames.size() - 1)
@@ -745,6 +807,9 @@ func step(k: int) -> void:
 	_show(i)
 
 
+## Each frame: moves the replay on by the time passed at its speed (stopping at the end),
+## shows the frame there, and updates the camera and screen. With --shot, it jumps to
+## --shot-at paused, lets the figures settle for 30 frames, saves the picture and quits.
 func _process(delta: float) -> void:
 	if frames.is_empty():
 		return
@@ -773,6 +838,9 @@ func _process(delta: float) -> void:
 			get_tree().quit(0)
 
 
+## The keys and mouse (see the top of this file): the right mouse button held turns the free
+## camera; keys play, pause, step, change speed, jump, choose the camera and the body
+## followed.
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
 		looking = event.pressed

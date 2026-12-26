@@ -4,12 +4,13 @@
 extends RefCounted
 
 
+## A date as "YYYY-MM-DD".
 static func date_string(y: int, m: int, d: int) -> String:
 	return "%04d-%02d-%02d" % [y, m, d]
 
 
+## Days since 1970-01-01 of "YYYY-MM-DD".
 static func _days(date: String) -> int:
-	# Days since 1970-01-01 of "YYYY-MM-DD".
 	var p := date.split("-")
 	return int(Time.get_unix_time_from_datetime_dict({"year": int(p[0]), "month": int(p[1]), "day": int(p[2]),
 		"hour": 0, "minute": 0, "second": 0}) / 86400)
@@ -20,11 +21,13 @@ static func _from_days(days: int) -> String:
 	return date_string(int(d["year"]), int(d["month"]), int(d["day"]))
 
 
+## The weekday of a day number: 0 Sunday .. 6 Saturday (1970-01-01 was a Thursday).
 static func _weekday(days: int) -> int:
-	# 0 Sunday .. 6 Saturday (1970-01-01 was a Thursday).
 	return (days + 4) % 7
 
 
+## Easter Sunday of a Gregorian year, as "YYYY-MM-DD", by the anonymous Gregorian computus
+## (Meeus, Jones and Butcher's algorithm, which world/locale.py uses too).
 static func easter(year: int) -> String:
 	var a := year % 19
 	var b := year / 100
@@ -48,8 +51,10 @@ static func _nth_sunday(year: int, month: int, n: int) -> int:
 	return first + (7 - _weekday(first)) % 7 + 7 * (n - 1)
 
 
+## Every day of the year that Norway keeps, public holiday or not: {"YYYY-MM-DD":
+## [{"english", "norwegian", "public"}, ...]}, in world/locale.py's order (a date can be two
+## days at once).
 static func year_of_days(year: int) -> Dictionary:
-	# {"YYYY-MM-DD": [{"english", "norwegian", "public"}, ...]}, in world/locale.py's order.
 	var e := _days(easter(year))
 	var out := {}
 	var add := func(days: int, english: String, norwegian: String, public: bool) -> void:
@@ -76,6 +81,8 @@ static func year_of_days(year: int) -> Dictionary:
 	add.call(_days(date_string(year, 6, 23)), "Midsummer Eve", "sankthansaften", false)
 	add.call(_nth_sunday(year, 11, 2), "Father's Day", "farsdag", false)
 	var eve := _days(date_string(year, 12, 24))
+	# The fourth Sunday of Advent is the last Sunday on or before Christmas Eve; the first
+	# is three weeks before it.
 	var advent := eve - _weekday(eve) - 21
 	for n in 4:
 		add.call(advent + 7 * n, "Advent Sunday %d" % (n + 1), "%d. søndag i advent" % (n + 1), false)
@@ -86,16 +93,17 @@ static func year_of_days(year: int) -> Dictionary:
 	return out
 
 
+## What a date ("YYYY-MM-DD") is in Norway: [] for an ordinary day or no date.
 static func observances(date: String) -> Array:
-	# What a date ("YYYY-MM-DD") is in Norway: [] for an ordinary day or no date.
 	if date.length() < 10:
 		return []
 	return year_of_days(int(date.substr(0, 4))).get(date.substr(0, 10), [])
 
 
+## The season of a date, as world/locale.py's season says it: winter December to February,
+## spring March to May, summer June to August, autumn after (the southern hemisphere the
+## other way round); "" for no date.
 static func season(date: String, latitude: float = 59.9) -> String:
-	# winter December to February, spring March to May, summer June to August, autumn after
-	# (the southern hemisphere the other way round), as world/locale.py's season.
 	if date.length() < 7:
 		return ""
 	var names := ["winter", "spring", "summer", "autumn"]
@@ -119,8 +127,8 @@ const FLAG_DAYS := [[1, 1, "New Year's Day", "første nyttårsdag"],
 	[12, 25, "Christmas Day", "første juledag"]]
 
 
+## Norway's flag days in a year: {"YYYY-MM-DD": [English, Norwegian]}.
 static func flag_days(year: int) -> Dictionary:
-	# {"YYYY-MM-DD": [English, Norwegian]}
 	var out := {}
 	for f in FLAG_DAYS:
 		out[date_string(year, int(f[0]), int(f[1]))] = [f[2], f[3]]
@@ -129,12 +137,13 @@ static func flag_days(year: int) -> Dictionary:
 	out[_from_days(e + 49)] = ["Whit Sunday", "første pinsedag"]
 	if year >= 2021 and (year - 2021) % 4 == 0:
 		var first := _days(date_string(year, 9, 1))
+		# The first Monday on or after 1 September, and a week on: the second Monday.
 		out[_from_days(first + (8 - _weekday(first)) % 7 + 7)] = ["Storting election day", "dagen for stortingsvalg"]
 	return out
 
 
+## [English, Norwegian] if the date is a flag day in Norway, else [].
 static func flag_day(date: String) -> Array:
-	# [English, Norwegian] if the date is a flag day in Norway, else [].
 	if date.length() < 10:
 		return []
 	return flag_days(int(date.substr(0, 4))).get(date.substr(0, 10), [])

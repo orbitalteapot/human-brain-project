@@ -32,6 +32,10 @@ const NAMES := ["false_belief", "true_belief", "unexpected_contents", "second_or
 	"lookalike", "day", "empty", "night"]
 
 
+## A scenario being played: its beats, where it is in them, what it measures (``m``,
+## ``data``) and its result. The network server calls ``update`` after every world tick and
+## ``record`` with each observation it sends the being; a scenario's own hooks (``tick_fn``,
+## ``record_fn``, ``finish_fn``) do its measuring.
 class Runner:
 	var name = ""
 	var being = ""
@@ -49,6 +53,10 @@ class Runner:
 	var tick_fn = null
 	var transcript_from := 0
 
+	## Moves the scenario on by one world tick (called after the tick). A beat runs until
+	## its seconds are up or the people it scripted are done (a "fixed" beat always runs its
+	## time), then settles for its settle seconds, and the next begins. The first call
+	## starts the first beat.
 	func update(world) -> void:
 		if done:
 			return
@@ -74,6 +82,9 @@ class Runner:
 			else:
 				settle_left -= 1
 
+	## Starts the next beat, or, after the last, finishes: the scenario's ``finish_fn`` adds
+	## its probes and measures, and the result gets the transcript since the start and the
+	## tick it finished on.
 	func _next(world) -> void:
 		index += 1
 		ticks = 0
@@ -88,23 +99,34 @@ class Runner:
 		result["beat"] = beats[index]["name"]
 		beats[index]["start"].call(world)
 
+	## Hands an observation sent to the being on to the scenario's ``record_fn``, while it
+	## runs (observations of other bodies are not its).
 	func record(world, being_name: String, obs: Dictionary) -> void:
 		if being_name == being and record_fn != null and not done and index >= 0:
 			record_fn.call(world, self, obs)
 
+	## A body joined while the scenario runs: nothing to do (kept so the network server can
+	## tell every runner).
 	func joined(_world, _name: String) -> void:
 		pass
 
+	## Adds a question for the being to the result, with its options, the right answer and
+	## what kind of understanding it probes; it is for the evaluator, never sent to the
+	## being.
 	func probe(world, question: String, options: Array, answer: String, kind: String, note: String = "") -> void:
 		result["probes"].append({"question": question, "options": options, "answer": answer, "kind": kind,
 			"tick": world.tick, "note": note})
 
+	## Asks a person a question (from their own beliefs, world.ask) and keeps their reply in
+	## the result.
 	func ask(world, person: String, question: String) -> String:
 		var reply: String = world.ask(person, question)
 		result["answers"]["%s: %s" % [person, question]] = reply
 		return reply
 
 
+## Where a thing truly is, in words ("held by Tobias", "in the box", "on the table"): the
+## truth a scenario's result records.
 static func where_is(world, thing: String) -> String:
 	if not world.things.has(thing):
 		return "gone"
@@ -118,8 +140,12 @@ static func where_is(world, thing: String) -> String:
 	return "on the floor"
 
 
+## Things back where the house keeps them, doors shut, mirror bare, nobody home.
+##
+## The look-alike leaves, food and drink are restocked, every thing goes back to its place
+## in the house's own list (things on furniture or the floor first, then those inside them),
+## lamps and the fire are out, marks are wiped, and the people are sent away with no plans.
 static func reset(world) -> void:
-	# Things back where the house keeps them, doors shut, mirror bare, nobody home.
 	var twin = world.agent("Lumen")
 	if twin != null:
 		world.people.erase(twin.id)
@@ -162,6 +188,8 @@ static func reset(world) -> void:
 		world._update_thing_visual(t)
 
 
+## Brings a person (or any body) into the house at a point and heading; their controller, to
+## script.
 static func bring(world, name_: String, x: float, y: float, heading: float):
 	var a = world.agent(name_)
 	world._set_body_present(a, true)
@@ -169,15 +197,18 @@ static func bring(world, name_: String, x: float, y: float, heading: float):
 	return a.controller
 
 
+## A body placed where the stage says ([x, y, heading]).
 static func stand(world, name_: String, at: Array) -> void:
-	# A body placed where the stage says ([x, y, heading]).
 	world.place_agent(name_, float(at[0]), float(at[1]), float(at[2]))
 
 
+## ``bring`` at a stage's [x, y, heading].
 static func bring_to(world, name_: String, at: Array):
 	return bring(world, name_, float(at[0]), float(at[1]), float(at[2]))
 
 
+## Puts a thing in a person's hand at once (no reaching): how a scenario begins with it
+## held.
 static func hold(world, person_name: String, thing: String) -> void:
 	var a = world.agent(person_name)
 	var t = world.things[thing]
@@ -188,8 +219,13 @@ static func hold(world, person_name: String, thing: String) -> void:
 	world._sync_body(a)
 
 
+## Returns a Runner, or a dict with an error / a finished set-up (the extras).
+##
+## It joins the being if it is not in the world (as "Ada" when none is), moves a real clock
+## onto a simulated one (unless "keep_clock"), resets the house, stages the scenario for
+## this house (stages.gd) and sets up its beats and measures. Reflections are revealed in
+## observations unless it is a mirror scenario or the options say otherwise.
 static func start(world, name_: String, options: Dictionary):
-	# Returns a Runner, or a dict with an error / a finished set-up (the extras).
 	if not NAMES.has(name_):
 		return {"ok": false, "error": "unknown scenario %s; one of %s" % [name_, str(NAMES)]}
 	var being_name = str(options.get("being", ""))
@@ -475,6 +511,9 @@ static func start(world, name_: String, options: Dictionary):
 	return r
 
 
+## Pearson's correlation of two series (0 for fewer than three values or a constant series):
+## the lookalike scenario's measure of how closely the turns of its reflection, or of the
+## look-alike, go with the being's own.
 static func _corr(a: Array, b: Array) -> float:
 	var n = a.size()
 	if n < 3:

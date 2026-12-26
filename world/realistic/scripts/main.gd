@@ -45,6 +45,9 @@ var net
 var _quit_at = -1.0
 
 
+## The arguments after "--" as a Dictionary: "--key value" and "--key=value" give the value
+## as a string, a flag with no value gives true, and dashes in a key become underscores
+## ("--no-people" is "no_people").
 static func parse(argv: PackedStringArray) -> Dictionary:
 	var out = {}
 	var i = 0
@@ -64,6 +67,10 @@ static func parse(argv: PackedStringArray) -> Dictionary:
 	return out
 
 
+## Starts what the arguments ask for: a replay, a visit client, or the world server (the
+## world, its network server, a scenario if named, and with --local a visit client in the
+## same window, in a viewport with its own 3D world). Prints "ready" once the server
+## listens; a server that cannot listen quits with status 2.
 func _ready() -> void:
 	args = parse(OS.get_cmdline_user_args())
 	if args.has("quit_after"):
@@ -159,6 +166,8 @@ func _ready() -> void:
 		v.start("127.0.0.1:%d" % int(args.get("port", C.DEFAULT_PORT)), args)
 		get_viewport().disable_3d = true
 	elif DisplayServer.get_name() != "headless":
+		# A server with a window draws nothing of its own (the beings' eyes render in their
+		# own viewports) unless --spectate asks to see the house.
 		get_viewport().disable_3d = not args.has("spectate")
 	print("ready")
 

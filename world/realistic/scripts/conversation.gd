@@ -51,22 +51,26 @@ static var _question_re: RegEx = null
 static var _social_re: RegEx = null
 
 
+## Whether a line is a question.
+##
+## A line ending in "?", or beginning with a question word (after a name and a comma: "Anna,
+## where is it").
 static func asks(text) -> bool:
-	# Whether a line is a question.
 	if _question_re == null:
 		_question_re = RegEx.create_from_string(QUESTION_START)
 	var line := str(text if text != null else "").strip_edges()
 	return line.ends_with("?") or _question_re.search(line) != null
 
 
+## A line people answer whenever they are talking at all: a question, a greeting, goodbye,
+## thanks, sorry, please.
 static func wants_answer(text) -> bool:
-	# A line people answer whenever they are talking at all: a question, a greeting, goodbye,
-	# thanks, sorry, please.
 	if _social_re == null:
 		_social_re = RegEx.create_from_string(SOCIAL)
 	return asks(text) or _social_re.search(str(text if text != null else "")) != null
 
 
+## A span of world time in ticks, rounded.
 static func ticks(seconds: float) -> int:
 	return int(round(seconds / C.TICK_SECONDS))
 
@@ -90,6 +94,10 @@ func _init(seed_value: int = 0) -> void:
 
 
 # ------------------------------------------------------------------ the clock --
+## Brings the bookkeeping up to ``tick``: answers more than a minute old leave the minute's
+## count, conversations nobody has spoken in for LAPSE_SECONDS lapse, turns whose answer is
+## overdue close, and rests that have run out end. Every other method calls it first, so the
+## state is always the state at the tick asked about.
 func _tidy(tick: int) -> void:
 	var minute: int = ticks(60.0)
 	while not spoken.is_empty() and tick - int(spoken[0]) >= minute:
@@ -107,19 +115,21 @@ func _tidy(tick: int) -> void:
 			resting.erase(partner)
 
 
+## How many more answers they may give in this minute of world time.
 func budget_left(tick: int) -> int:
-	# How many more answers they may give in this minute of world time.
 	_tidy(tick)
 	return maxi(PER_MINUTE - spoken.size(), 0)
 
 
 # ---------------------------------------------------------------------- turns --
+## Someone (``partner``, a body's id) said ``text`` to them, or made a gesture at them
+## (``kind`` "gesture") or touched them ("touch"): whether they take a turn, by the rules at
+## the top of this file. Returns "answer" (take the turn: answer it), "close" (take the
+## turn: close the conversation) or null (heard, not answered). ``named``: the line says
+## their name. ``grace_seconds``: how long the answer may take before the turn closes
+## without it.
 func turn(tick: int, partner: String, text: String = "", named: bool = false, kind: String = "line",
 		grace_seconds: float = TURN_SECONDS):
-	# Someone (partner, a body's id) said text to them, or made a gesture at them (kind
-	# "gesture") or touched them ("touch"). Returns "answer" (take the turn: answer it),
-	# "close" (take the turn: close the conversation) or null (heard, not answered).
-	# named: the line says their name. grace_seconds: how long the answer may take.
 	_tidy(tick)
 	var conversation = open.get(partner, null)
 	if conversation != null:
@@ -163,13 +173,13 @@ func _take(tick: int, partner: String, what: String, grace_seconds: float) -> St
 	return what
 
 
+## Their answer to partner was said: the turn is over.
 func said(partner: String) -> void:
-	# Their answer to partner was said: the turn is over.
 	pending.erase(partner)
 
 
+## They began a conversation themselves (a greeting): it counts as an answer.
 func opened(tick: int, partner: String) -> void:
-	# They began a conversation themselves (a greeting): it counts as an answer.
 	_tidy(tick)
 	var conversation = open.get(partner, null)
 	if conversation == null:
@@ -179,35 +189,37 @@ func opened(tick: int, partner: String) -> void:
 	conversation["answers"] = int(conversation["answers"]) + 1
 
 
+## The conversation with partner is over; they rest from it for a while.
 func close(tick: int, partner: String) -> void:
-	# The conversation with partner is over; they rest from it for a while.
 	open.erase(partner)
 	resting[partner] = tick + ticks(float(rng.randf_range(float(REST_SECONDS[0]), float(REST_SECONDS[1]))))
 
 
+## A closing line, drawn from CLOSINGS on their own random stream.
 func closing() -> String:
 	return CLOSINGS[int(rng.randi()) % CLOSINGS.size()]
 
 
+## Whether a conversation with partner is going on now.
 func talking_with(tick: int, partner: String) -> bool:
-	# Whether a conversation with partner is going on now.
 	_tidy(tick)
 	return open.has(partner)
 
 
 # ----------------------------------------------------------- their own lines --
+## Whether a line of their own (a hosted model's unasked words) fits this minute.
 func may_say(tick: int) -> bool:
-	# Whether a line of their own (a hosted model's unasked words) fits this minute.
 	return budget_left(tick) > 0
 
 
+## A line of their own was said: it counts toward this minute's bound.
 func spoke(tick: int) -> void:
 	_tidy(tick)
 	spoken.append(tick)
 
 
+## What the conversations are now (for the runner, a test).
 func state(tick: int) -> Dictionary:
-	# What the conversations are now (for the runner, a test).
 	_tidy(tick)
 	var out_open := {}
 	for p in open:

@@ -77,6 +77,12 @@ var _notice: Label                 # the welfare pause in full, under the sessio
 var panel: ObserverPanel
 
 
+## Turns research mode on, if it may be: the address must be http(s) and on the home network
+## (a short name is resolved once here and its address checked too), and a token must be
+## given. It reads the session's options (participants, marker labels, protocol, learn,
+## blind), makes the two request nodes (writes, and the observer's polls), takes the
+## scripted steps from the command line, and asks the API for its sessions, taking up one
+## this researcher left open. Otherwise it says why research mode is off.
 func setup(the_visit, options: Dictionary) -> void:
 	visit = the_visit
 	name = "Research"
@@ -142,11 +148,13 @@ func setup(the_visit, options: Dictionary) -> void:
 		"" if learn else ", sessions not learned from"])
 
 
+## Research mode off, and the reason in the talk log.
 func _refuse(text: String) -> void:
 	on = false
 	visit._log("[color=orange]%s[/color]" % text)
 
 
+## An HTTPRequest of its own, with a timeout and no redirects followed.
 func _request_node(seconds: float) -> HTTPRequest:
 	var h := HTTPRequest.new()
 	h.timeout = seconds
@@ -155,10 +163,10 @@ func _request_node(seconds: float) -> HTTPRequest:
 	return h
 
 
+## The scripted marks in command-line order (main.gd's parse keeps only the last of a
+## repeated option), each with its wait: the nearest --research-mark-after before it,
+## else the first one given, else 1 s; then the end, if asked.
 static func scripted_steps(argv: PackedStringArray, options: Dictionary) -> Array:
-	# The scripted marks in command-line order (main.gd's parse keeps only the last of a
-	# repeated option), each with its wait: the nearest --research-mark-after before it,
-	# else the first one given, else 1 s; then the end, if asked.
 	var steps := []
 	var wait = null
 	var first_wait = null
@@ -192,14 +200,19 @@ static func scripted_steps(argv: PackedStringArray, options: Dictionary) -> Arra
 
 
 # ------------------------------------------------------------------ the calls --
+## ``check``, when given, is asked just before the call is sent: "" to send it, or why not.
+##
+## A call to the research API, queued behind the others and sent in order: a write's
+## ``done`` gets the parsed answer, ``failed`` runs when it fails.
 func _call(method: String, path: String, body, what: String, done: Callable, failed := Callable(),
 		check := Callable()) -> void:
-	# ``check``, when given, is asked just before the call is sent: "" to send it, or why not.
 	_queue.append({"method": method, "path": path, "body": body, "what": what, "done": done, "failed": failed,
 		"check": check})
 	_pump()
 
 
+## The headers every call carries: the token (in the Authorization header only), JSON both
+## ways, and the Host header a short name needs.
 func _headers() -> PackedStringArray:
 	var out := PackedStringArray(["Authorization: Bearer " + _token, "Content-Type: application/json",
 		"Accept: application/json"])
@@ -207,6 +220,8 @@ func _headers() -> PackedStringArray:
 	return out
 
 
+## Sends the next queued call when none is under way; a call its check refuses, or that
+## cannot be made, is dropped with the reason said, and the next one is tried.
 func _pump() -> void:
 	while not _busy and not _queue.is_empty():
 		var c: Dictionary = _queue[0]
@@ -226,6 +241,8 @@ func _pump() -> void:
 			(c["failed"] as Callable).call()
 
 
+## A write's answer: its ``done`` with the parsed JSON, or the problem said (a 423 is the
+## welfare pause, kept on the HUD) and its ``failed``; then the next call goes.
 func _on_written(result: int, code: int, _headers_in: PackedStringArray, body: PackedByteArray) -> void:
 	_busy = false
 	var c: Dictionary = _queue.pop_front() if not _queue.is_empty() else {}
@@ -242,8 +259,8 @@ func _on_written(result: int, code: int, _headers_in: PackedStringArray, body: P
 	_pump()
 
 
+## What went wrong, plainly; "" when nothing did.
 func _problem(result: int, code: int, body: PackedByteArray) -> String:
-	# What went wrong, plainly; "" when nothing did.
 	if result != HTTPRequest.RESULT_SUCCESS:
 		var words := {HTTPRequest.RESULT_CANT_CONNECT: "cannot connect", HTTPRequest.RESULT_CANT_RESOLVE: "cannot resolve the name",
 			HTTPRequest.RESULT_CONNECTION_ERROR: "the connection failed", HTTPRequest.RESULT_TIMEOUT: "no answer in time",
@@ -263,9 +280,9 @@ func _problem(result: int, code: int, body: PackedByteArray) -> String:
 	return "HTTP %d, %s: %s" % [code, meaning.get(code, "an error"), _scrub(said.left(160))]
 
 
+## The welfare pause in the API's own words: its 423 answers {"error", "paused": {"seq",
+## "t", "rule", "sessions", "message"}} (docs/research/contract.md, section 3).
 static func pause_message(text: String) -> String:
-	# The welfare pause in the API's own words: its 423 answers {"error", "paused": {"seq",
-	# "t", "rule", "sessions", "message"}} (docs/research/contract.md, section 3).
 	var answer = _json(text)
 	if typeof(answer) == TYPE_DICTIONARY:
 		var pause = answer.get("paused", null)
@@ -276,8 +293,8 @@ static func pause_message(text: String) -> String:
 	return "A welfare rule ended a research session: no session may begin until after its next night."
 
 
+## Said in the talk log and kept on the HUD until a session begins.
 func _pause(what: String, message: String) -> void:
-	# Said in the talk log and kept on the HUD until a session begins.
 	paused = _scrub(message).left(600)
 	_feed.append(["%s refused: research is paused for its welfare" % what, _now() + ERROR_SECONDS, true])
 	visit._log("[color=orange]research paused: %s refused. %s[/color]" % [what, paused])
@@ -293,8 +310,8 @@ func _scrub(text: String) -> String:
 
 
 # ------------------------------------------------------------------ sessions --
+## The API answers; a session this researcher left open (the client closed) is taken up.
 func _on_sessions(answer) -> void:
-	# The API answers; a session this researcher left open (the client closed) is taken up.
 	if typeof(answer) != TYPE_ARRAY:
 		return
 	var open_count := 0
@@ -315,6 +332,9 @@ func _on_sessions(answer) -> void:
 		_say("research API answers: %d sessions in the record, %d open" % [answer.size(), open_count])
 
 
+## Begins a session with a title: refused without a title, while one is open, or (checked
+## again when its turn comes) when one opened meanwhile. Once begun, the welfare pause is
+## cleared and the scripted steps start; if it is refused, they are dropped.
 func begin(title: String) -> void:
 	title = title.strip_edges()
 	if not on:
@@ -342,6 +362,7 @@ func begin(title: String) -> void:
 		func(): return "" if session_id == "" else "session %s is open: end it first (F4)" % session_id)
 
 
+## Ends the open session with a reason; the answer says which rows of the record it holds.
 func end_session(reason: String) -> void:
 	if not on:
 		return
@@ -359,6 +380,8 @@ func end_session(reason: String) -> void:
 			_say("session %s ended%s" % [sid, rows]))
 
 
+## Writes a marker with a label to the research record (in the open session, or outside
+## any).
 func mark(label: String) -> void:
 	label = label.strip_edges()
 	if not on or label == "":
@@ -367,6 +390,7 @@ func mark(label: String) -> void:
 		func(row): _say("marker '%s' · seq %s%s" % [label, _seq(row), "" if session_id != "" else " (no session open)"]))
 
 
+## Writes a note to the research record.
 func note(text: String) -> void:
 	text = text.strip_edges()
 	if not on or text == "":
@@ -380,8 +404,8 @@ func _seq(row) -> String:
 
 
 # --------------------------------------------------------------- the script --
+## Like --say: the scripted protocol starts once the visit is in the world.
 func joined() -> void:
-	# Like --say: the scripted protocol starts once the visit is in the world.
 	if not on or _scripted_begun:
 		return
 	_scripted_begun = true
@@ -429,6 +453,8 @@ func _poll_state() -> void:
 		_polling = true
 
 
+## The observer's poll: the newest state row for the panel, or the problem (said once until
+## it changes).
 func _on_polled(result: int, code: int, _headers_in: PackedStringArray, body: PackedByteArray) -> void:
 	_polling = false
 	var problem := _problem(result, code, body)
@@ -446,12 +472,16 @@ func _on_polled(result: int, code: int, _headers_in: PackedStringArray, body: Pa
 
 
 # --------------------------------------------------------------------- keys --
+## Whether the researcher is typing a title, label or note: keys are text then.
 func typing() -> bool:
 	return _entry != null and _entry.has_focus()
 
 
+## Research keys; true when the key was one of them.
+##
+## F2 to F6 (see the top of this file), and the marker palette's digits while it is open.
+## With research mode off, F2 to F6 only say so.
 func key(code: int) -> bool:
-	# Research keys; true when the key was one of them.
 	if not on:
 		if code == KEY_F2 or code == KEY_F3 or code == KEY_F4 or code == KEY_F5 or code == KEY_F6:
 			visit._log("[color=orange]research mode is off (start with --research and a token)[/color]")
@@ -563,11 +593,11 @@ func _error(text: String) -> void:
 	visit._log("[color=orange]research error: %s[/color]" % text)
 
 
+## Top right: the session line, the confirmations under it, then the observer panel
+## (moved left of a book's page when one is open: _place). Above the crosshair: the
+## marker palette and the line typed for a title, a label or a note. The status line,
+## the help and the films stay at the left, the talk at the bottom left.
 func _make_ui() -> void:
-	# Top right: the session line, the confirmations under it, then the observer panel
-	# (moved left of a book's page when one is open: _place). Above the crosshair: the
-	# marker palette and the line typed for a title, a label or a note. The status line,
-	# the help and the films stay at the left, the talk at the bottom left.
 	var layer := CanvasLayer.new()
 	layer.layer = 2
 	add_child(layer)
@@ -625,6 +655,9 @@ func _label(font: int) -> Label:
 	return l
 
 
+## Lays the HUD out for the window each frame: the session line top right, the confirmations
+## and the welfare notice under it, then the observer panel, all moved left of a book's page
+## when one is open.
 func _place() -> void:
 	var size := get_viewport().get_visible_rect().size
 	var page = visit.media_view.get("_page") if visit.media_view != null else null
@@ -640,6 +673,9 @@ func _place() -> void:
 	panel.position = Vector2(right - ObserverPanel.WIDTH, top)
 
 
+## Each frame: runs the scripted steps, polls the observer's state once a second, and
+## redraws the HUD: the session line (its time, or PAUSED, or how to begin one), the welfare
+## notice, the last three confirmations and errors, and the panel.
 func _process(_delta: float) -> void:
 	if not on:
 		return
@@ -681,16 +717,20 @@ func _process(_delta: float) -> void:
 
 
 # ----------------------------------------------------------- the panel --
+## Its inside, from the newest state row: affect, needs, confidence, disturbance, sleep
+## and the top of its policy. Every value is a number and a word beside its bar; colour
+## never carries meaning alone (blue/orange for valence's sign, which the sign says too).
 class ObserverPanel extends Control:
-	# Its inside, from the newest state row: affect, needs, confidence, disturbance, sleep
-	# and the top of its policy. Every value is a number and a word beside its bar; colour
-	# never carries meaning alone (blue/orange for valence's sign, which the sign says too).
 	const WIDTH := 340.0
 	const ROW := 18.0
 	const FONT := 13
 	var row: Dictionary = {}
 	var error := ""
 
+	## The panel's lines from the newest state row: a heading with the row's number and age
+	## (STALE past 10 seconds), then awake or asleep, valence, arousal, confidence,
+	## disturbance, the needs, the policy's top three and where it is; or why the state
+	## cannot be read.
 	func _items() -> Array:
 		var items := []
 		var data: Dictionary = row.get("data", {}) if typeof(row.get("data", {})) == TYPE_DICTIONARY else {}
@@ -746,9 +786,13 @@ class ObserverPanel extends Control:
 			items.append(["text", " · ".join(where)])
 		return items
 
+	## The panel's height for its lines.
 	func height() -> float:
 		return _items().size() * ROW + 12.0
 
+	## Draws the panel: a dark box and each line, bars as a track with the value's fill
+	## (valence from the middle, blue above zero and orange below) and the number in words
+	## beside it.
 	func _draw() -> void:
 		var font := ThemeDB.fallback_font
 		var items := _items()

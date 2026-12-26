@@ -38,6 +38,8 @@ var curtains: Dictionary = {}     # window id -> share left open (the day's vari
 var lighting: Dictionary = {}     # the day's light (the day's variation; empty: as drawn)
 
 
+## Reads a house description from a file (``load_data``); false, with the error said, when
+## it cannot be read.
 func load_file(path: String = "res://data/house.json") -> bool:
 	var text = FileAccess.get_file_as_string(path)
 	if text == "":
@@ -50,6 +52,13 @@ func load_file(path: String = "res://data/house.json") -> bool:
 	return load_data(parsed, path.get_base_dir())
 
 
+## Takes a house description apart into what the world, the builder and the people use: the
+## measures (wall height, door height, sills), the wall pieces, doors and windows
+## (``_build_lines``), mirrors, zones, furniture with its extent, top and size worked out,
+## things, each room's lamp (``_lights``), and the waypoint graph with the waypoints of each
+## zone (the file's own list, else those inside the zone). A room named by the household's
+## routines but called something else here (``room_aliases``) gets the waypoints of the room
+## it means.
 func load_data(parsed: Dictionary, base_dir: String = "res://data") -> bool:
 	data = parsed
 	dir = base_dir
@@ -124,11 +133,11 @@ func load_data(parsed: Dictionary, base_dir: String = "res://data") -> bool:
 const LAMP_DROP := 0.3            # a room's lamp hangs this far below the ceiling
 
 
+## Each room's own lamp: the house's, then a ceiling lamp for each indoor room it gives none
+## (an imported home): over the middle of the room's largest rectangle, its switch 0.25 m past
+## the first doorway on the first side in the room, 0.12 m off the wall; under the lamp if the
+## room has no doorway. world/place.py's room_lights, the same lamps.
 func _lights() -> void:
-	# Each room's own lamp: the house's, then a ceiling lamp for each indoor room it gives none
-	# (an imported home): over the middle of the room's largest rectangle, its switch 0.25 m past
-	# the first doorway on the first side in the room, 0.12 m off the wall; under the lamp if the
-	# room has no doorway. world/place.py's room_lights, the same lamps.
 	var lit_rooms := {}
 	for spec in data.get("lights", []):
 		var at := C.v2(spec["at"])
@@ -185,16 +194,16 @@ func _lights() -> void:
 			"color": Color(0.95, 0.92, 0.85)}
 
 
+## The room's own lamp, if it has one ({} if not).
 func light_of(room: String) -> Dictionary:
-	# The room's own lamp, if it has one ({} if not).
 	for id in lights:
 		if str(lights[id]["room"]) == room:
 			return lights[id]
 	return {}
 
 
+## The middle of the indoor rooms (what "outside" a wall is measured from).
 func centre() -> Vector2:
-	# The middle of the indoor rooms (what "outside" a wall is measured from).
 	var lo = Vector2(INF, INF)
 	var hi = Vector2(-INF, -INF)
 	for zone in zones:
@@ -208,6 +217,10 @@ func _rect_has(rect, p: Vector2) -> bool:
 	return p.x >= float(rect[0]) and p.x <= float(rect[2]) and p.y >= float(rect[1]) and p.y <= float(rect[3])
 
 
+## Cuts each line of the description (a wall, a fence) into pieces at its gaps: wall pieces
+## between the gaps, and a piece for each gap (door, window, arch, opening, gate). Doors are
+## kept with their hinge, rooms, colour and state; windows by id; every walkable gap's ends
+## go into ``ways``, for the lamps' switches.
 func _build_lines() -> void:
 	var door_info: Dictionary = data.get("doors", {})
 	for line in data.get("lines", []):
@@ -251,14 +264,16 @@ func _build_lines() -> void:
 				"a": _point(a, horizontal, cursor, b), "b": _point(a, horizontal, hi, b)})
 
 
+## Along a horizontal line v is x, a vertical one y; along any other (an imported
+## home's), the distance from a.
 func _point(a: Vector2, horizontal: bool, v: float, b = null) -> Vector2:
-	# Along a horizontal line v is x, a vertical one y; along any other (an imported
-	# home's), the distance from a.
 	if b != null and not horizontal and not is_equal_approx(a.x, b.x):
 		return a + (b - a).normalized() * v
 	return Vector2(v, a.y) if horizontal else Vector2(a.x, v)
 
 
+## The name of the zone a plan point is in (the first whose rectangle holds it), or "away"
+## outside them all.
 func zone_at(p: Vector2) -> String:
 	for zone in zones:
 		if _rect_has(zone["rect"], p):
@@ -266,6 +281,7 @@ func zone_at(p: Vector2) -> String:
 	return "away"
 
 
+## A zone by name, or {}.
 func zone(name: String) -> Dictionary:
 	for z in zones:
 		if z["name"] == name:
@@ -273,13 +289,16 @@ func zone(name: String) -> Dictionary:
 	return {}
 
 
+## Whether a plan point is in an indoor zone.
 func is_indoor(p: Vector2) -> bool:
 	var z = zone(zone_at(p))
 	return bool(z.get("indoor", false))
 
 
+## Dijkstra over the waypoint graph; returns the names from start to goal.
+##
+## A goal that cannot be reached gives [goal] alone, so a walker heads straight for it.
 func shortest(start: String, goal: String) -> Array:
-	# Dijkstra over the waypoint graph; returns the names from start to goal.
 	if start == goal:
 		return [start]
 	var dist = {start: 0.0}

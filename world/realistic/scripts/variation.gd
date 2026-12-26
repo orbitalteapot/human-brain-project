@@ -13,16 +13,20 @@ const LIGHT_KEYS := ["sun_azimuth_deg", "sun_elevation_scale", "day_shift_h", "t
 const GAP_KINDS := ["door", "arch", "opening", "gate"]
 
 
+## variation.json: the ranges the day's variation is drawn from; {} when it cannot be read.
 static func load_config(path: String = "res://variation.json") -> Dictionary:
 	var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
 	return parsed if typeof(parsed) == TYPE_DICTIONARY else {}
 
 
 # ---------------------------------------------------------------------- the dice --
+## a * b modulo 2^32, for a and b under 2^32, without a product past 2^48 (a GDScript int is
+## a signed 64-bit one): the same products as world/variation.py's.
 static func mul32(a: int, b: int) -> int:
 	return ((a * (b & 0xFFFF)) + (((a * (b >> 16)) & 0xFFFF) << 16)) & M32
 
 
+## FNV-1a (32 bits) of a text's UTF-8 bytes.
 static func fnv(text: String) -> int:
 	var h := 0x811C9DC5
 	for byte in text.to_utf8_buffer():
@@ -30,6 +34,8 @@ static func fnv(text: String) -> int:
 	return h
 
 
+## MurmurHash3's 32-bit finaliser: mixes a hash's bits so nearby keys give unrelated
+## numbers.
 static func fmix(h: int) -> int:
 	h = h ^ (h >> 16)
 	h = mul32(h, 0x85EBCA6B)
@@ -39,29 +45,36 @@ static func fmix(h: int) -> int:
 	return h
 
 
+## A value rounded to 0.0001, half up, as world/variation.py rounds (the two records must be
+## equal to the last digit).
 static func r4(value: float) -> float:
 	return floor(value * 10000.0 + 0.5) / 10000.0
 
 
-# The dice are a prefix ("seed|day|"); every number is named by a key, so the order things
-# are asked in does not matter.
+## The day's dice for a seed and a world day. The dice are a prefix ("seed|day|"); every
+## number is named by a key, so the order things are asked in does not matter.
 static func dice_for(seed_value: int, day: int) -> String:
 	return "%d|%d|" % [seed_value, day]
 
 
+## A number in [0, 1) named by ``key`` on the day's dice: the same in both worlds, whatever
+## else was asked first.
 static func u(dice: String, key: String) -> float:
 	return float(fmix(fnv(dice + key))) / 4294967296.0
 
 
+## A number in [lo, hi) named by ``key`` on the day's dice.
 static func between(dice: String, key: String, lo: float, hi: float) -> float:
 	return lo + (hi - lo) * u(dice, key)
 
 
+## One of ``options``, chosen by ``key`` on the day's dice.
 static func pick(dice: String, key: String, options: Array):
 	return options[mini(int(u(dice, key) * options.size()), options.size() - 1)]
 
 
 # ------------------------------------------------------------------- the geometry --
+## The rectangle [x0, y0, x1, y1] that holds all of a piece's boxes.
 static func _extent(boxes: Array) -> Array:
 	var x0 = INF
 	var y0 = INF
@@ -75,6 +88,7 @@ static func _extent(boxes: Array) -> Array:
 	return [x0, y0, x1, y1]
 
 
+## The zone a plan point is in, by the house description's rectangles ("" outside them all).
 static func _zone_at(zones: Array, x: float, y: float) -> String:
 	for z in zones:
 		var r: Array = z["rect"]
@@ -83,6 +97,7 @@ static func _zone_at(zones: Array, x: float, y: float) -> String:
 	return ""
 
 
+## Whether the zone of that name is indoors.
 static func _indoor(zones: Array, name: String) -> bool:
 	for z in zones:
 		if str(z["name"]) == name:
@@ -90,17 +105,21 @@ static func _indoor(zones: Array, name: String) -> bool:
 	return false
 
 
+## The distance from a point to a box's rectangle (0 inside).
 static func _rect_distance(x: float, y: float, b: Array) -> float:
 	var dx = maxf(maxf(float(b[0]) - x, 0.0), x - float(b[2]))
 	var dy = maxf(maxf(float(b[1]) - y, 0.0), y - float(b[3]))
 	return sqrt(dx * dx + dy * dy)
 
 
+## Whether two rectangles overlap, or come within ``gap`` of each other.
 static func _overlap(a: Array, b: Array, gap: float) -> bool:
 	return float(a[0]) < float(b[2]) + gap and float(b[0]) - gap < float(a[2]) \
 		and float(a[1]) < float(b[3]) + gap and float(b[1]) - gap < float(a[3])
 
 
+## Whether the segment from ``p`` to ``q`` passes through a box's rectangle grown by
+## ``grow`` on every side (slab clipping): whether a path between two waypoints is blocked.
 static func _segment_hits(p: Array, q: Array, b: Array, grow: float) -> bool:
 	var x0 = float(b[0]) - grow
 	var y0 = float(b[1]) - grow
@@ -130,6 +149,8 @@ static func _segment_hits(p: Array, q: Array, b: Array, grow: float) -> bool:
 	return true
 
 
+## The point ``v`` along a line of the description: x along a horizontal line, y along a
+## vertical one, the distance from its first end along any other.
 static func _line_point(line: Dictionary, v: float) -> Array:
 	var ax = float(line["a"][0])
 	var ay = float(line["a"][1])
@@ -143,6 +164,8 @@ static func _line_point(line: Dictionary, v: float) -> Array:
 	return [ax + (bx - ax) * v / length, ay + (by - ay) * v / length]
 
 
+## The rectangle of every gap people walk through (door, arch, opening, gate) in the house's
+## walls and fences.
 static func doorways(house: Dictionary) -> Array:
 	var out = []
 	for line in house.get("lines", []):
@@ -157,12 +180,17 @@ static func doorways(house: Dictionary) -> Array:
 	return out
 
 
+## The floor kept clear in front of and behind a doorway: ``reach`` metres out on each side,
+## 0.1 m past its ends.
 static func _clearance_rect(gap: Array, along_x: bool, reach: float) -> Array:
 	if along_x:
 		return [gap[0] - 0.1, gap[1] - reach, gap[2] + 0.1, gap[3] + reach]
 	return [gap[0] - reach, gap[1] - 0.1, gap[2] + reach, gap[3] + 0.1]
 
 
+## The spots furniture must not be moved onto, nor away from when something stands on it:
+## the research scenarios' spots in the designed house (variation.json's designed_spots),
+## where bodies appear, and the spots the house names.
 static func spots_of(house: Dictionary, config: Dictionary) -> Array:
 	var out = []
 	if str(house.get("name", "designed")) == "designed":
@@ -180,6 +208,11 @@ static func spots_of(house: Dictionary, config: Dictionary) -> Array:
 
 
 # ------------------------------------------------------------------ the variation --
+## The day's variation of a house: a record, seeded by seed and day, of the light (each
+## setting moved from as drawn toward a drawn value by ``level``), lamps lit, doors open,
+## curtains, materials and shades, furniture moved (and what was kept, and why), and
+## clutter. Level 0 is the house as drawn. world/variation.py computes the same record from
+## the same seed, key by key.
 static func generate(house: Dictionary, seed_value: int, day: int, level: float, config: Dictionary) -> Dictionary:
 	level = clampf(level, 0.0, 1.0)
 	var dice = dice_for(seed_value, day)
@@ -226,6 +259,7 @@ static func generate(house: Dictionary, seed_value: int, day: int, level: float,
 	return out
 
 
+## A colour multiplier near 1 for each channel, up to ``amount`` either way.
 static func _shade(dice: String, key: String, amount: float) -> Array:
 	var out = []
 	for c in 3:
@@ -233,6 +267,9 @@ static func _shade(dice: String, key: String, amount: float) -> Array:
 	return out
 
 
+## The day's materials: each indoor room's floor (swapped for one of its choices with a
+## chance of ``swap``), the walls inside and out, the fabric and the wood, each with a
+## shade; and a shade for every piece of furniture.
 static func _materials(house: Dictionary, config: Dictionary, dice: String, level: float) -> Dictionary:
 	var mat: Dictionary = config.get("materials", {})
 	var swap = float(mat.get("swap", 0.0)) * level
@@ -265,6 +302,10 @@ static func _materials(house: Dictionary, config: Dictionary, dice: String, leve
 	return out
 
 
+## Moves the furniture a little: each piece not fixed and not in a corner (against walls on
+## both axes; against one wall it moves only along it) tries up to ``tries`` random shifts
+## of up to ``jitter_m`` and takes the first one ``_refuses`` lets through. [moves {id: [dx,
+## dy]}, kept {id: why it stayed}].
 static func _moves(house: Dictionary, config: Dictionary, dice: String, level: float) -> Array:
 	var cfg: Dictionary = config.get("furniture", {})
 	var jitter = float(cfg.get("jitter_m", 0.0)) * level
@@ -369,6 +410,11 @@ static func _any_overlap(boxes: Array, rect: Array, gap: float) -> bool:
 	return false
 
 
+## Why a shift of a piece of furniture is refused, or "" when it is not: it would leave its
+## room, come too near other furniture, block a doorway, a spot or a path that was clear,
+## cover a thing on the floor, take away a spot that stands on it, or leave its own approach
+## outside its room or against other furniture. What the piece already blocked as drawn is
+## no reason.
 static func _refuses(f: Dictionary, fid: String, original: Array, moved: Array, dx: float, dy: float, zone: String,
 		zones: Array, boxes_now: Dictionary, gap: float, clear: Array, spots: Array, spot_gap: float, edges: Array,
 		path_gap: float, floor_things: Array) -> String:
@@ -435,6 +481,8 @@ static func _refuses(f: Dictionary, fid: String, original: Array, moved: Array, 
 	return ""
 
 
+## The box of a piece that is its surface (the one at the surface's height, the largest if
+## several): where clutter is put.
 static func _surface_box(f: Dictionary) -> Array:
 	var surface = f.get("surface", null)
 	var best = null
@@ -450,6 +498,10 @@ static func _surface_box(f: Dictionary) -> Array:
 	return [float(best[0]), float(best[1]), float(best[2]), float(best[3]), float(best[4])]
 
 
+## The day's clutter: a number of small things (cups, books, ...) put on the surfaces
+## variation.json names, each within the surface's margin (moved with its furniture) and
+## apart from what stands there; a spot that cannot be found in ``tries`` leaves that one
+## out.
 static func _clutter(house: Dictionary, config: Dictionary, dice: String, level: float, moves: Dictionary) -> Array:
 	var cfg: Dictionary = config.get("clutter", {})
 	var kinds: Array = cfg.get("kinds", [])
@@ -510,6 +562,7 @@ static func _clutter(house: Dictionary, config: Dictionary, dice: String, level:
 
 
 # ------------------------------------------------------------------- applying it --
+## A colour times a shade, channel by channel, kept within 0..1.
 static func _times(color: Array, shade: Array) -> Array:
 	var out = []
 	for c in 3:
@@ -517,6 +570,8 @@ static func _times(color: Array, shade: Array) -> Array:
 	return out
 
 
+## The furniture (or floor) a thing ultimately stands on, down through the containers it is
+## in, at most 8 deep.
 static func _support(by_id: Dictionary, t: Dictionary) -> String:
 	var on = str(t.get("on", "floor"))
 	var seen = 0
@@ -526,9 +581,9 @@ static func _support(by_id: Dictionary, t: Dictionary) -> String:
 	return on
 
 
+## The varied description (a copy): furniture moved with what stands on it, doors, lamps,
+## curtains, the day's materials and colours, the clutter, and the record.
 static func apply(house: Dictionary, variation: Dictionary) -> Dictionary:
-	# The varied description (a copy): furniture moved with what stands on it, doors, lamps,
-	# curtains, the day's materials and colours, the clutter, and the record.
 	var data: Dictionary = house.duplicate(true)
 	if variation.is_empty():
 		return data
@@ -595,8 +650,8 @@ static func apply(house: Dictionary, variation: Dictionary) -> Dictionary:
 
 
 # ------------------------------------------------------------- light and colour --
+## A black body's colour (Tanner Helland's fit), as a light's tint.
 static func kelvin_rgb(kelvin: float) -> Color:
-	# A black body's colour (Tanner Helland's fit), as a light's tint.
 	var t = clampf(kelvin, 1000.0, 40000.0) / 100.0
 	var r = 1.0
 	var g = 1.0
@@ -610,8 +665,8 @@ static func kelvin_rgb(kelvin: float) -> Color:
 	return Color(r, g, b)
 
 
+## ``base`` moved from the drawn colour temperature to ``kelvin`` (equal at the drawn one).
 static func retint(base: Color, kelvin: float, drawn_kelvin: float) -> Color:
-	# ``base`` moved from the drawn colour temperature to ``kelvin`` (equal at the drawn one).
 	var now = kelvin_rgb(kelvin)
 	var was = kelvin_rgb(drawn_kelvin)
 	var c = Color(base.r * now.r / maxf(was.r, 0.01), base.g * now.g / maxf(was.g, 0.01), base.b * now.b / maxf(was.b, 0.01))
