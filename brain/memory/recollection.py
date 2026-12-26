@@ -814,8 +814,21 @@ class LifeMemory:
         box = getattr(item, "face", None)
         if not box or getattr(obs, "view", None) is None:
             return {}
-        return self.faces.cues(obs.view, box, size=int(getattr(obs, "view_size", 0) or 0),
-                               key=track, now=now, full=getattr(obs, "full_view", None))
+        size = int(getattr(obs, "view_size", 0) or 0)
+        full = getattr(obs, "full_view", None)
+        cues = self.faces.cues(obs.view, box, size=size, key=track, now=now, full=full)
+        root = getattr(self.people, "root", None)
+        if cues and root is not None:
+            # Where it was seen, so the view can be made again from the archived frame when its
+            # eyes' encoder is upgraded (``faces.Sightings``, ``brain/growth/senses.py``).
+            from .faces import Sightings
+
+            try:
+                for cue, vector in cues.items():
+                    Sightings(root).add(now, box, size, cue, vector, full=full is not None)
+            except OSError as error:
+                print(f"[memory] a face's sighting was not kept ({error})")
+        return cues
     # <<< faces
 
     # >>> voiceprint

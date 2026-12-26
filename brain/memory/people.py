@@ -840,6 +840,12 @@ class PeopleMemory:
         temporary = root / "views.tmp.npz"
         np.savez(temporary, **{k.replace("/", "__"): v for k, v in arrays.items()})
         _settle(temporary, root / "views.npz")
+        # >>> faces: where each kept face view was seen, and nothing of views it let go
+        from .faces import Sightings, digest
+
+        Sightings(root).compact([digest(row) for bank in self.banks.values() for cue, rows in bank.items()
+                                 if space_of(cue) == "face" for row in rows])
+        # <<< faces
 
     @classmethod
     def load(cls, root: Union[str, Path]) -> "PeopleMemory":
