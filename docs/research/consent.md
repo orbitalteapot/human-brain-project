@@ -1,6 +1,6 @@
 # Taking part: what is recorded, and your rights
 
-Version 3, December 2026. Read this before your first visit. The owner records which
+Version 1, December 2026. Read this before your first visit. The owner records which
 version you read and what you agreed to (`python -m brain.research.participants add`).
 
 ## What this is
@@ -158,11 +158,10 @@ the alert says stop, you stop.
 
 ## Training trips: away from the house for a while
 
-New in version 3. Now and then the owner may send the entity away from the house for a
-while, typically a few days, to train on a computer rented from a company, with more
-graphics cards than the house has (a *training trip*: `./hbp trip`, `docs/trips.md`).
-Everything it is goes with it: its brain, all of its memories and the research record. It
-comes home when the trip ends.
+Now and then the owner may send the entity away from the house for a while, typically a few
+days, to train on a computer rented from a company, with more graphics cards than the house
+has (a *training trip*: `./hbp trip`, `docs/trips.md`). Everything it is goes with it: its
+brain, all of its memories and the research record. It comes home when the trip ends.
 
 - **No research session takes place while it is away.** The record says where it went, when
   and why, and when it came back.
@@ -170,28 +169,21 @@ comes home when the trip ends.
   the internet, but it is **not encrypted while it is stored there**: whoever runs that
   computer could, in principle, read it. When the entity comes home, the copy there is
   deleted, and the record says so.
-- **With this version you agree that your data may go too:** your words (in its memory and
-  in the record) and, if you agreed they may be recorded, your voice prints and face views.
-- **If you agreed to version 2 and not to this one:** your voice prints and face views stay at
-  home on a trip, unless the owner decides otherwise; the record then says so, by your
-  pseudonym. Your words go with it all the same: they run through its memory and the record,
-  and cannot be left behind.
-- Withdrawing works as before. A withdrawal asked for while it is away is carried out once it
+- **By agreeing to this text you agree that your data may go too:** your words (in its memory
+  and in the record) and, if you agreed they may be recorded, your voice prints and face views.
+- **People who have not agreed** (a stranger it met, a guest who is not registered) keep their
+  voice prints and face views at home on a trip, unless the owner decides otherwise; the record
+  then says so, never by name. Their words go with it all the same: they run through its memory
+  and the record, and cannot be left behind.
+- Withdrawing works as always. A withdrawal asked for while it is away is carried out once it
   is home again.
 
-## Changes from version 2
+## If this text changes
 
-Version 3 adds one thing: training trips (above). If you agreed to version 2, you take part
-as before; agree to this version if the life may take your voice prints and face views with
-it on a trip. Your pseudonym, and what you agreed may be recorded, stay as they were unless
-you change them.
-
-## Changes from version 1
-
-Version 2 adds one thing: after you withdraw, a salted fingerprint of your name is kept
-(above, "What being forgotten does"). If you agreed to version 1, you are asked to read
-this version and agree again before your next session. Your pseudonym, and what you agreed
-may be recorded, stay as they were unless you change them.
+The version of this text is on its first line, and the owner records which version you agreed
+to. If the text changes, you are asked to read the new version and agree again before your
+next session; until you do, nothing more about you is recorded. Your pseudonym, and what you
+agreed may be recorded, stay as they were unless you change them.
 
 ## Your agreement
 
@@ -204,7 +196,7 @@ may be recorded, stay as they were unless you change them.
 | May be recorded: face (face views) | yes / no |
 | May be recorded: movement and actions in the world | yes / no |
 | Date | |
-| Consent text version | 3 |
+| Consent text version | 1 |
 | Pseudonym given (filled in by the owner) | |
 | Your signature | |
 | The owner's signature | |

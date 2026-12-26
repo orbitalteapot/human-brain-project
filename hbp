@@ -89,11 +89,14 @@ CODE_WRITER_BUDGET = {"requests": 5, "input_tokens": 250_000, "output_tokens": 6
 CODE_WRITER_PRICES = {"price_in": 4.0, "price_out": 20.0}
 LIFE_UID, RECORD_UID, WEB_UID, PAGE_UID, WORLD_UID, RESEARCH_GID = 10001, 10002, 10003, 10004, 10010, 10100
 LIFE_REPO = "/srv/hbp/life/human-brain-project"
+#: The self-change gate's own process's account (brain/guard/gatekeeper.py): the one that may write
+#: the life's clone of the code.
+SELFCHANGE_UID = 10008
 DEFAULT_BASE = "python:3.13-slim-trixie"
 CPU_TORCH_INDEX = "https://download.pytorch.org/whl/cpu"
 #: Volumes a backup keeps (the sockets, the models, the world's assets (the owner's own
 #: files, copied in again by ./hbp fetch) and the gateway's names are made again).
-BACKUP_VOLUMES = {"spark": ("life-home", "record", "record-home", "web-state", "web-config"),
+BACKUP_VOLUMES = {"spark": ("life-home", "selfchange-state", "record", "record-home", "web-state", "web-config"),
                   "gateway": ("web-state", "web-config", "search-config"),
                   "world": ("world-home", "people-home"), "gpu": ("host-home",),
                   "anchors": ("anchor-home", "anchor-keys")}
@@ -166,25 +169,10 @@ def defaults() -> dict:
     }
 
 
-#: 2: the self-change gate's sandbox in the life's container is on by default (the narrow
-#: exception: deploy/compose.selfchange.yaml); a version-1 file's "off" was only the old default.
-#: 3: its computer's gateway is a role of its own (gateway); a Spark set up before ran it, and
-#: keeps it until ./hbp setup spark --gateway ADDRESS moves it to another PC.
-SETTINGS_VERSION = 3
-
-
-def migrate(given: dict) -> dict:
-    """Settings an earlier ./hbp wrote, brought up to this one's (setup says what they are)."""
-    version = int(given.get("version") or 1)
-    if version < 2 and isinstance(given.get("spark"), dict) \
-            and given["spark"].get("self_change_sandbox") is False:
-        given["spark"]["self_change_sandbox"] = True
-    roles = given.get("roles")
-    if version < 3 and isinstance(roles, list) and "spark" in roles and "gateway" not in roles \
-            and not (given.get("spark") or {}).get("gateway"):
-        roles.append("gateway")
-    given["version"] = SETTINGS_VERSION
-    return given
+#: The version of hbp.json's layout this ./hbp writes. A setting added later keeps its default
+#: under an older file (``merge``); a change that needs an older file read differently raises
+#: this and brings such a file up to date in ``load``.
+SETTINGS_VERSION = 1
 
 
 def merge(base: dict, given: dict) -> dict:
@@ -200,7 +188,7 @@ def merge(base: dict, given: dict) -> dict:
 
 
 def load(home: Optional[Path] = None, required: bool = True) -> dict:
-    """The settings in ``home``'s hbp.json, migrated to this version and laid over ``defaults``.
+    """The settings in ``home``'s hbp.json, laid over ``defaults``.
     Without the file: the defaults when ``required`` is false, else ./hbp stops and says to run
     ./hbp setup first."""
     home = home or hbp_home()
@@ -209,7 +197,7 @@ def load(home: Optional[Path] = None, required: bool = True) -> dict:
         if required:
             raise SystemExit(f"No settings in {home}: run ./hbp setup ROLE first (docs/setup.md).")
         return defaults()
-    return merge(defaults(), migrate(json.loads(path.read_text())))
+    return merge(defaults(), json.loads(path.read_text()))
 
 
 def save(cfg: dict, home: Optional[Path] = None) -> Path:
@@ -529,6 +517,9 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
         # The writer judges a night's report by the life's own night (its --window, if the
         # owner moved it), not the default the two would otherwise each assume.
         "HBP_NIGHT_WINDOW": life_option(cfg, "--window") or "",
+        # The self-change gate's own mode (brain/guard/gatekeeper.py): the life's --self-change,
+        # propose in a robot body; the life can only ask for a stricter one.
+        "HBP_SELF_CHANGE": self_change_mode(cfg),
         "HBP_GATE_MEMORY": cfg["spark"].get("gate_memory") or "16g",
         "HBP_GATE_CPUS": cfg["spark"].get("gate_cpus") or "4",
         **relay,
@@ -564,6 +555,15 @@ def world_args(cfg: dict) -> str:
 
 #: The life's senses when the settings name none (hbp.json's spark.modalities).
 LIFE_MODALITIES = "text,hearing,vision,scene"
+
+
+def self_change_mode(cfg: dict) -> str:
+    """The mode the self-change gate's own process acts in: the owner's ``--self-change`` in the
+    life's arguments, else ``propose`` in a robot body (docs/robot.md) and ``auto`` elsewhere."""
+    chosen = life_option(cfg, "--self-change")
+    if chosen in ("auto", "propose", "off"):
+        return chosen
+    return "propose" if lives_in_robot(cfg) else "auto"
 
 
 def life_option(cfg: dict, flag: str) -> Optional[str]:
@@ -3718,7 +3718,7 @@ def addresses_of_quietly(text: str) -> List[str]:
 
 
 # ------------------------------------------------------------------ people
-RECORD_SUBCOMMANDS = ("add", "token", "consent", "refuse", "visitors")
+RECORD_SUBCOMMANDS = ("add", "token", "consent", "visitors")
 
 
 def participants_base() -> List[str]:
@@ -3730,7 +3730,7 @@ def participants_base() -> List[str]:
 
 def cmd_participants(args) -> int:
     """./hbp participants [SUBCOMMAND ...]: the research registry (list without one). withdraw
-    and handover are ./hbp's own; what writes the registry (add, token, consent, refuse, visitors) runs as
+    and handover are ./hbp's own; what writes the registry (add, token, consent, visitors) runs as
     the record's account, and then the visitors file goes to the world; anything else runs in the owner's
     container, which only reads the record. Returns the exit status."""
     cfg, home, docker = prepared(args)
@@ -4327,9 +4327,32 @@ def books_words(out: str) -> Tuple[Optional[bool], str]:
 
 
 # ------------------------------------------------------------------ updating
+def gate_command(cfg: dict, home: Path, docker: Docker, command: Sequence[str]) -> List[str]:
+    """A command as the self-change gate's own account (hbp-selfchange), the one that may write the
+    life's code: in its running container, or a fresh one of its own (its volumes, no network)."""
+    if running(cfg, home, docker, "selfchange"):
+        return [*compose(cfg, home, role_profiles(cfg)), "exec", "-T", "selfchange", *command]
+    return [*compose(cfg, home, role_profiles(cfg)), "run", "--rm", "--no-deps", "-T", "selfchange", "run", *command]
+
+
+def cmd_changes(args) -> int:
+    """./hbp changes [list | show ID | approve ID | undo ID]: the being's changes to its code, asked
+    of the self-change gate's own process as its own account (which counts as yours: only you can
+    act as it): approve one that waits for you, undo one that was kept (docs/self-change.md)."""
+    cfg, home, docker = prepared(args)
+    if not docker.dry and not running(cfg, home, docker, "selfchange"):
+        print("The self-change gate's process is not running: ./hbp up starts it.", file=sys.stderr)
+        return 1
+    words = ["python", "-I", "/opt/hbp/code/brain/guard/gatekeeper.py", args.action,
+             *([args.change] if args.change else [])]
+    return docker.run(gate_command(cfg, home, docker, words), check=False).returncode
+
+
 def cmd_update(args) -> int:
     """Your new commit into every image, and into the life's own clone as a merge that keeps
-    its self-changes (docs/operations.md, "Updating the code")."""
+    its self-changes (docs/operations.md, "Updating the code"). The merge is made as the
+    self-change gate's account, the one that may write the life's code, with the life and the
+    gate's process stopped."""
     cfg, home, docker = prepared(args)
     refuse_while_away(cfg, home, "updating")                         # away on a training trip
     build(cfg, docker, roles_of(cfg) + (["anchors"] if "anchors" in cfg["roles"] else []), dirty=args.dirty,
@@ -4341,22 +4364,21 @@ def cmd_update(args) -> int:
     if note:
         print(f"NOTE: {note}", file=sys.stderr)
     if "spark" in roles_of(cfg):
-        docker.run([*compose(cfg, home, role_profiles(cfg)), "stop", "life"], check=False)
+        docker.run([*compose(cfg, home, role_profiles(cfg)), "stop", "life", "selfchange"], check=False)
         print("What it changed in itself (its newest commits):")
-        docker.run(as_life_command(cfg, home, docker, ["git", "-C", LIFE_REPO, "--no-pager", "log", "--oneline",
-                                                       "-10"], interactive=False), check=False)
-        merge = as_life_command(cfg, home, docker, [
+        docker.run(gate_command(cfg, home, docker, ["git", "-C", LIFE_REPO, "--no-pager", "log", "--oneline", "-10"]),
+                   check=False)
+        merge = gate_command(cfg, home, docker, [
             "git", "-C", LIFE_REPO, "-c", "user.name=Owner", "-c", "user.email=owner@localhost",
-            "pull", "--no-rebase", "--no-edit", "/opt/hbp/code", "main"], interactive=False)
+            "pull", "--no-rebase", "--no-edit", "/opt/hbp/code", "main"])
         if docker.run(merge, check=False).returncode != 0:
-            docker.run(as_life_command(cfg, home, docker, ["git", "-C", LIFE_REPO, "merge", "--abort"],
-                                       interactive=False), check=False)
+            docker.run(gate_command(cfg, home, docker, ["git", "-C", LIFE_REPO, "merge", "--abort"]), check=False)
             provision(cfg, home, docker)
             docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--remove-orphans"])
             print("Your change conflicts with one of its own: nothing was merged, and the life lives on its own "
                   "clone as it was (the rest runs your new images). Undo that self-change with the gate "
-                  "(docs/operations.md, section 4: ./hbp as-life python -m brain.guard.selfchange undo ID --repo "
-                  "/srv/hbp/life/human-brain-project), then ./hbp update again.", file=sys.stderr)
+                  "(./hbp changes list, then ./hbp changes undo ID; docs/operations.md, section 4), then "
+                  "./hbp update again.", file=sys.stderr)
             return 1
     provision(cfg, home, docker)
     docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--remove-orphans"])
@@ -4781,22 +4803,21 @@ def plan_words(done: subprocess.CompletedProcess) -> dict:
 
 
 def say_held(plan: dict, include: bool) -> List[str]:
-    """Whose voice and face stay home on this trip, in words: the registered whose consent
-    predates trips by pseudonym, the unregistered as counts (never a name), and that everyone's
+    """Whose voice and face stay home on this trip, in words: anyone registered without a
+    consent record by pseudonym, the unregistered as counts (never a name), and that everyone's
     words go all the same."""
-    older, unregistered = plan.get("older") or [], plan.get("unregistered") or {}
+    unconsented, unregistered = plan.get("unconsented") or [], plan.get("unregistered") or {}
 
     def counts(views: dict) -> str:
         return (f"{views.get('voice_views', 0)} voice views, {views.get('face_views', 0)} face views, "
                 f"{views.get('voice_prints', 0)} voice prints")
 
-    if not older and not unregistered.get("records"):
-        return ["Everyone it knows by voice or face is the owner, the household, or agreed to training trips "
-                "(consent text version 3): all of it goes."]
-    lines = ["Not covered by a consent to training trips (consent text version "
-             f"{plan.get('trip_consent_version', '3')}):"]
-    for person in older:
-        lines.append(f"  {person.get('pseudonym')} ({person.get('role')}, version {person.get('consent_version')}): "
+    if not unconsented and not unregistered.get("records"):
+        return ["Everyone it knows by voice or face is the owner, the household, or consented (the consent text "
+                "includes training trips): all of it goes."]
+    lines = ["Not covered by a consent (the consent text includes training trips):"]
+    for person in unconsented:
+        lines.append(f"  {person.get('pseudonym')} ({person.get('role')}, registered without a consent record): "
                      f"{counts(person.get('views') or {})}")
     if unregistered.get("records"):
         lines.append(f"  {unregistered['records']} people-memory record(s) of people it met who are not registered (a "
@@ -5006,10 +5027,10 @@ def trip_out(args) -> int:
     goes = ("the life's home (its clone, checkpoint and sidecars, every memory folder, its journal, workspace and "
             "forks) and the record with its chain; not its keys and tokens, nor the books fetched there again")
     row_data = {**{k: about[k] for k in ("path", "until", "via")}, "goes": goes, "held_back": [
-        {k: p.get(k) for k in ("pseudonym", "role", "consent_version", "views")} for p in plan.get("older") or []
+        {k: p.get(k) for k in ("pseudonym", "role", "views")} for p in plan.get("unconsented") or []
         if p.get("pseudonym") in (plan.get("held") or [])],
         "held_back_unregistered": (plan.get("unregistered") or {}) if plan.get("held_unregistered") else {},
-        "include_all_biometrics": include, "older_consent": [p.get("pseudonym") for p in plan.get("older") or []],
+        "include_all_biometrics": include, "unconsented": [p.get("pseudonym") for p in plan.get("unconsented") or []],
         "unregistered_records": (plan.get("unregistered") or {}).get("records", 0),
         "words_go": "their words go with it, in its life memory, its journal and the record"}
     # 2. The record says why (it pauses research until the life is back); then everything stops.
@@ -5409,13 +5430,21 @@ def check_spark(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
                        "its being token only (its own, 0600)" if out[:2] == [str(LIFE_UID), "600"] and len(out) == 2
                        else f"{out or 'no being token'}")
             out = exec_in(cfg, home, docker, "life", ["sh", "-c", "touch /opt/hbp/code/x 2>&1 || echo refused"]).stdout
-            report.add("life: the image's code", "refused" in out, "read-only to it (it changes only its own clone)")
+            report.add("life: the image's code", "refused" in out, "read-only to it")
+            # Its own code: read-only to it too; only the self-change gate's process writes it.
+            out = exec_in(cfg, home, docker, "life", ["sh", "-c", f"touch {LIFE_REPO}/brain/x 2>&1 || echo refused; "
+                                                      f"touch {LIFE_REPO}/workspace/.hbp-check && rm -f "
+                                                      f"{LIFE_REPO}/workspace/.hbp-check && echo workspace"]).stdout
+            report.add("life: its own code", "refused" in out and "workspace" in out,
+                       "read-only to it (the self-change gate's process alone writes it); its workspace is its own"
+                       if "refused" in out and "workspace" in out else f"NOT as it should be: {out.strip()[:160]}")
             check_life_sandbox(cfg, home, docker, report)
     # Its nights' books: without ordinary text they cannot consolidate (brain/agency/sleep.py).
     found = docker.run(as_life_command(cfg, home, docker, [
         "python", "/opt/hbp/code/scripts/fetch_corpora.py", "--root", f"{LIFE_REPO}/corpora", "--books", "--json"],
         interactive=False), check=False, capture=True)
     report.add("its nights' books", *books_words(found.stdout or ""))
+    check_selfchange(cfg, home, docker, report)
     check_gate(cfg, home, docker, report)
     writer = inspect(docker, cfg, home, "writer")
     if writer:
@@ -5535,31 +5564,46 @@ def _last_json(done: subprocess.CompletedProcess) -> dict:
         return {}
 
 
+#: The life asks the self-change gate's own process where a change's tests run, through its
+#: socket, as the life: the answer also shows the life reaches it.
+GATE_STATUS = ["python", "-I", "/opt/hbp/code/brain/guard/gatekeeper.py", "status", "--json",
+               "--socket", "/run/hbp-selfchange/selfchange.sock"]
+
+
 def check_life_sandbox(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
-    """In the running life: the gate's probe of its sandbox, where its changes are tested (here,
-    or in the gate container), and what must stay refused."""
+    """In the running life: its own sandbox's probe (its helpers run there), where a change to its
+    code is tested (the self-change gate's own process says, asked as the life: in the gate
+    container, or nowhere), and what must stay refused."""
     done = exec_in(cfg, home, docker, "life", ["sh", "-c", "cd /opt/hbp/code && exec python -m brain.guard.containment --json"])
     verdict = _last_json(done) or {"held": False, "why": (done.stderr or done.stdout or "no answer").strip()[-200:]}
     held, why = bool(verdict.get("held")), str(verdict.get("why") or "")
-    where = str(verdict.get("where") or "")
     if sandbox_on(cfg):
-        if held:
-            report.add("life: the gate's sandbox", True, "holds in the life's own container")
-        else:
-            report.add("life: the gate's sandbox", None if where else False,
-                       f"does NOT hold in the life's own container ({why[:200]})")
-        if where == "here":
-            report.add("self-change: where it is tested", True, "in the life's own container: a change to its code "
-                       "that passes is kept by itself (auto)")
-        elif where:
-            report.add("self-change: where it is tested", True, "in the gate container (the life's own sandbox does "
-                       "not hold; the gate container's does): a change to its code that passes is kept by itself "
-                       "(auto); its helpers wait for you")
-        else:
-            report.add("self-change: where it is tested", False, f"nowhere ({str(verdict.get('where_why') or why)[:240]}): "
-                       "every change waits for you (propose)")
+        report.add("life: its helpers' sandbox", True if held else None,
+                   "holds in the life's own container" if held else
+                   f"does NOT hold in the life's own container ({why[:200]}): a helper it writes waits for you")
     else:
-        report.add("life: the gate's sandbox", None, "off (--no-self-change-sandbox): every change waits for you")
+        report.add("life: its helpers' sandbox", None, "off (--no-self-change-sandbox): its helpers wait for you")
+    done = exec_in(cfg, home, docker, "life", GATE_STATUS)
+    status = _last_json(done)
+    where, acting = str(status.get("where") or ""), str(status.get("effective") or "")
+    if not status:
+        report.add("self-change: where it is tested", False, "the self-change gate's process does not answer the life "
+                   f"({(done.stderr or done.stdout or 'no answer').strip()[-160:]}): ./hbp up starts it")
+    elif where == "gate container":
+        report.add("self-change: where it is tested", True, "in the gate container, decided by the gate's own process: "
+                   "a change to its code that passes is kept by the gate (auto)")
+    elif where:
+        report.add("self-change: where it is tested", True, "by the gate's own process, in its own container: a "
+                   "change to its code that passes is kept by the gate (auto)")
+    elif status.get("mode") != "auto":
+        report.add("self-change: where it is tested", None, f"{status.get('mode')}, as you set it: every change waits "
+                   "for you")
+    elif not sandbox_on(cfg):
+        report.add("self-change: where it is tested", None, "nowhere (--no-self-change-sandbox): every change waits "
+                   "for you (propose)")
+    else:
+        report.add("self-change: where it is tested", False, f"nowhere ({str(status.get('where_why') or acting)[:240]}): "
+                   "every change waits for you (propose)")
     done = exec_in(cfg, home, docker, "life", ["python", "/opt/hbp/code/deploy/container/refused.py", "--json"])
     refused = _last_json(done) or {"refused_all": False,
                                    "results": {"refused.py": (done.stderr or "no answer").strip()[-120:]}}
@@ -5569,13 +5613,56 @@ def check_life_sandbox(cfg: dict, home: Path, docker: Docker, report: Report) ->
                if refused.get("refused_all") and not through else f"NOT refused: {', '.join(through)}")
 
 
+def check_selfchange(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
+    """The self-change gate's own process (service selfchange): its own account, the one that may
+    write the life's code; no network; of the life's, its code (read-write) and the socket it
+    answers on, nothing else (its state its own; with the gate's sandbox, the stage and the gate
+    container's socket); and the life's container mounts that code read-only."""
+    if "spark" not in roles_of(cfg):
+        return
+    gate = inspect(docker, cfg, home, "selfchange")
+    if not gate or not gate["State"]["Running"]:
+        report.add("self-change gate", False, "not running: ./hbp up")
+        return
+    host = gate["HostConfig"]
+    named = {d: (name.rsplit("_", 1)[-1], rw) for d, (name, rw) in mounts_of(gate).items()}
+    wanted = {"/srv/hbp/life": ("life-home", True), "/var/lib/hbp-selfchange": ("selfchange-state", True),
+              "/run/hbp-selfchange": ("selfchange-sock", True)}
+    if sandbox_on(cfg):
+        wanted.update({"/srv/hbp/gate-stage": ("gate-stage", True), "/run/hbp-gate": ("gate-sock", False)})
+    problems = []
+    if gate["Config"].get("User") != f"{SELFCHANGE_UID}:{SELFCHANGE_UID}":
+        problems.append(f"runs as {gate['Config'].get('User')}")
+    if host.get("NetworkMode") != "none":
+        problems.append(f"network {host.get('NetworkMode')}")
+    if named != wanted:
+        problems.append(f"mounts {sorted(named)}")
+    if "ALL" not in (host.get("CapDrop") or []) or not host.get("ReadonlyRootfs") \
+            or not any("no-new-privileges" in o for o in host.get("SecurityOpt") or []):
+        problems.append("capabilities, no-new-privileges or its read-only root")
+    life = mounts_of(inspect(docker, cfg, home, "life") or {})
+    if "/run/hbp-gate" in life or "/srv/hbp/gate-stage" in life:
+        problems.append("the life's container mounts the gate container's socket or stage")
+    # Whose the life's code is, and its home (root's: the life cannot rename the clone in it).
+    owners = (exec_in(cfg, home, docker, "selfchange", [
+        "stat", "-c", "%u %a", "/srv/hbp/life", LIFE_REPO, f"{LIFE_REPO}/brain", f"{LIFE_REPO}/.git"]).stdout or "").split()
+    if owners != ["0", "751", str(SELFCHANGE_UID), "755", str(SELFCHANGE_UID), "755", str(SELFCHANGE_UID), "755"]:
+        problems.append(f"the life's home and code are {' '.join(owners) or 'not there'}, not root's 751 and the "
+                        f"gate's ({SELFCHANGE_UID}) 755 (./hbp up provisions them)")
+    report.add("self-change gate", not problems,
+               f"its own account ({SELFCHANGE_UID}), no network; it alone may write the life's code (the life's home "
+               "is root's, its clone the gate's)" if not problems else "; ".join(problems))
+
+
+GATE_UID = 10005
 GATE_UID = 10005
 
 
 def check_gate(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
     """The gate container (with the gate's sandbox on): its boundaries (its own account, no
-    network, no GPU, of the life's only the stage read-only and its socket, limits, the life's
-    profiles), its own probe, what Docker's default refuses, and who may ask it."""
+    network, no GPU, of the gate's only the stage read-only and its socket, limits, the life's
+    profiles), its own probe, what Docker's default refuses, and who may ask it (the self-change
+    gate's own process, and no one else)."""
     if not sandbox_on(cfg):
         return
     gate = inspect(docker, cfg, home, "gate")
@@ -5603,10 +5690,10 @@ def check_gate(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
         problems.append("not the life's seccomp profile")
     if apparmor_enabled() and gate.get("AppArmorProfile") != APPARMOR_NAME:
         problems.append(f"AppArmor {gate.get('AppArmorProfile') or 'none'}, not {APPARMOR_NAME}")
-    # The stage: the life's, setgid hbp-gate (what the life stages is the gate's group's to read).
+    # The stage: the gate process's, setgid hbp-gate (what it stages is the gate's group's to read).
     stage = (exec_in(cfg, home, docker, "gate", ["stat", "-c", "%a %u:%g", "/srv/hbp/gate-stage"]).stdout or "").strip()
-    if stage != f"2750 {LIFE_UID}:{GATE_UID}":
-        problems.append(f"the stage is {stage or 'not there'}, not 2750 {LIFE_UID}:{GATE_UID} (./hbp up provisions it)")
+    if stage != f"2750 {SELFCHANGE_UID}:{GATE_UID}":
+        problems.append(f"the stage is {stage or 'not there'}, not 2750 {SELFCHANGE_UID}:{GATE_UID} (./hbp up provisions it)")
     report.add("gate container", not problems,
                f"its own account ({GATE_UID}), no network, no GPU, the stage read-only and its socket, memory "
                f"{host.get('Memory', 0) >> 30} GiB, {host.get('NanoCpus', 0) / 1e9:g} CPUs, the life's profiles"
@@ -5618,17 +5705,18 @@ def check_gate(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
     through = [n for n, a in (refused.get("results") or {}).items() if not str(a).startswith("refused")]
     report.add("gate: what Docker's default refuses", bool(refused.get("refused_all")) and not through,
                "refused" if refused.get("refused_all") and not through else f"NOT refused: {', '.join(through) or 'no answer'}")
-    # Who may ask: the life is answered; another account (the gate's own) is refused by the
-    # socket's peer credentials before a byte is read.
+    # Who may ask: the self-change gate's own process is answered; another account (the gate
+    # container's own) is refused by the socket's peer credentials before a byte is read. The life
+    # does not reach it at all (check_selfchange: none of its mounts).
     ask = ["python", "-m", "brain.guard.sidecar", "probe", "--socket", "/run/hbp-gate/gate.sock"]
-    life_said = _last_json(docker.run(as_life_command(cfg, home, docker, ask, cwd="/opt/hbp/code", interactive=False),
-                                      check=False, capture=True))
+    gate_said = _last_json(exec_in(cfg, home, docker, "selfchange", ask))
     other = _last_json(exec_in(cfg, home, docker, "gate", ask))
-    answered = "held" in life_said and "not answer" not in str(life_said.get("why"))
+    answered = "held" in gate_said and "not answer" not in str(gate_said.get("why"))
     refused_other = "may not ask" in str(other.get("why"))
     report.add("gate: who may ask", answered and refused_other,
-               "the life's account is answered; another account is refused (SO_PEERCRED)"
-               if answered and refused_other else f"the life: {life_said or 'no answer'}; another: {other or 'no answer'}")
+               "the self-change gate's account is answered; another account is refused (SO_PEERCRED)"
+               if answered and refused_other else f"the gate's process: {gate_said or 'no answer'}; another: "
+               f"{other or 'no answer'}")
 
 
 # ------------------------------------------------------------------ check: its computer's gateway
@@ -6687,6 +6775,10 @@ anew). --without NAME, this, or all."""))
     rc.add_argument("--net", action="store_true", help="with the record's network (the anchors' machine)")
     rc.add_argument("command", nargs=argparse.REMAINDER)
     rc.set_defaults(func=cmd_record)
+    ch = common(sub.add_parser("changes", help="its changes to its own code, through the self-change gate's process"))
+    ch.add_argument("action", nargs="?", default="list", choices=["list", "show", "approve", "undo"])
+    ch.add_argument("change", nargs="?", default="", help="the change's id (show, approve, undo)")
+    ch.set_defaults(func=cmd_changes)
     up = common(sub.add_parser("update", help="your new commit into the images and the life's own clone"))
     up.add_argument("--dirty", action="store_true")
     up.add_argument("--ca-file", default=None)
@@ -6711,9 +6803,9 @@ anew). --without NAME, this, or all."""))
                                                   "(08:00, 2027-01-10 08:00); default: until ./hbp trip home")
     tr.add_argument("--via", default="", help="the machine with the internet to go through (default: the gateway PC, "
                                               "./hbp setup spark --gateway); the Spark never goes out itself")
-    tr.add_argument("--include-all-biometrics", "--include-older-consent", dest="include_all_biometrics",
+    tr.add_argument("--include-all-biometrics", dest="include_all_biometrics",
                     action="store_true", help="out: send everyone's voice prints and face views too, also of people "
-                                              "whose consent predates trips or who never registered")
+                                              "who never consented")
     tr.add_argument("--keep-remote", action="store_true", help="home: keep the copy on the rented machine")
     tr.add_argument("--force", action="store_true", help="home: take it as it came back though a check failed")
     tr.add_argument("--now", action="store_true", help="home: even inside its night (that night there is cut short)")

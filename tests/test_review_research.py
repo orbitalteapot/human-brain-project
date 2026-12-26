@@ -77,7 +77,7 @@ def test_withdrawing_forgets_the_nicknames_the_registry_lists(tmp_path):
 
     root = tmp_path / "research"
     registry = parts.Registry.at(root)
-    registry.add("Anna", "researcher", consent_date="2027-01-04", text_version="2")
+    registry.add("Anna", "researcher", consent_date="2027-01-04", text_version="1")
     registry.people["Anna"]["aliases"] = ["Annie"]
     registry.save()
     clock = Clock(time.time() - 3600)
@@ -235,7 +235,7 @@ def test_forgetting_finds_every_spelling_of_a_name(tmp_path):
     nfd = unicodedata.normalize("NFD", "José Weiß")
     root = tmp_path / "research"
     registry = parts.Registry.at(root)
-    registry.add("José Weiß", "researcher", consent_date="2027-01-04", text_version="2")
+    registry.add("José Weiß", "researcher", consent_date="2027-01-04", text_version="1")
     registry.save()
     assert registry.find("JOSE WEISS")[0] == "José Weiß" and registry.find(nfd)[0] == "José Weiß"
     names = ex.Pseudonymiser(registry.people)
@@ -265,15 +265,16 @@ def test_forgetting_finds_every_spelling_of_a_name(tmp_path):
 # ------------------------------------------------------------------ consent
 def _consenting_registry(root: Path):
     """A registry with Anna (agreed to everything), Gina (a guest who agreed to her movement
-    only), Vera (agreed to her words only) and Olav (agreed to version 1 of the consent text)."""
+    only), Vera (agreed to her words only) and Olav (agreed to a text older than any one takes part
+    under: a stand-in, since there has been one version so far)."""
     from brain.research import participants as parts
 
     registry = parts.Registry.at(root)
-    registry.add("Anna", "researcher", consent_date="2027-01-04", text_version="2")
-    registry.add("Gina", "guest", consent_date="2027-01-04", text_version="2", recorded=["movement"])
-    registry.add("Vera", "guest", consent_date="2027-01-04", text_version="2", recorded=["words"])
-    registry.add("Olav", "guest", consent_date="2027-01-04", text_version="2")
-    registry.people["Olav"]["consent"]["text_version"] = "1"
+    registry.add("Anna", "researcher", consent_date="2027-01-04", text_version="1")
+    registry.add("Gina", "guest", consent_date="2027-01-04", text_version="1", recorded=["movement"])
+    registry.add("Vera", "guest", consent_date="2027-01-04", text_version="1", recorded=["words"])
+    registry.add("Olav", "guest", consent_date="2027-01-04", text_version="1")
+    registry.people["Olav"]["consent"]["text_version"] = "0"
     for name in ("Anna", "Gina", "Vera", "Olav"):
         parts.issue_join_token(registry, name, root)
     registry.save()
@@ -355,7 +356,7 @@ def test_who_may_not_visit_in_person_is_refused_at_the_door(tmp_path):
     rules = JoinRules("admin-token", visitors_file=path, allow_guests=True)
     token = (root / "join" / "R01.token").read_text().strip()
     assert rules.admit("visitor", "Anna", token).ok
-    for name, pseudonym, why in (("Vera", "G02", "movement"), ("Olav", "G03", "version 2")):
+    for name, pseudonym, why in (("Vera", "G02", "movement"), ("Olav", "G03", "version 1")):
         mine = (root / "join" / f"{pseudonym}.token").read_text().strip()
         verdict = rules.admit("visitor", name, mine)
         assert not verdict.ok and why in verdict.error
@@ -453,7 +454,7 @@ def test_a_forks_deposit_begun_before_a_forgetting_is_not_kept(tmp_path):
 
     root = tmp_path / "research"
     registry = parts.Registry.at(root)
-    registry.add("Anna", "researcher", consent_date="2027-01-04", text_version="2")
+    registry.add("Anna", "researcher", consent_date="2027-01-04", text_version="1")
     registry.save()
     fork = tmp_path / "fork" / "research"
     with rec.ResearchRecord(fork, clock=Clock(time.time() - 600), provenance_of={}) as record:
@@ -530,7 +531,7 @@ def test_the_registry_is_never_written_through_a_link_and_session_files_are_sync
 
     root = tmp_path / "research"
     registry = parts.Registry.at(root)
-    registry.add("Anna", "researcher", consent_date="2027-01-04", text_version="2")
+    registry.add("Anna", "researcher", consent_date="2027-01-04", text_version="1")
     elsewhere = tmp_path / "elsewhere.json"
     elsewhere.write_text("")
     root.mkdir()
@@ -624,3 +625,75 @@ def test_no_problem_is_read_as_agreeing():
     assert classify("No problem, I'll fetch it.") == "agree"
     assert classify("No worries, right away") == "agree"
     assert classify("No, not now.") == "refuse" and classify("no problem, but not now") == "refuse"
+
+
+def test_a_measure_delivered_to_the_life_is_written_once_when_its_answer_was_lost(tmp_path, monkeypatch):
+    """The battery delivers its measures to the life's record through the life's API, and
+    writes them directly when the life does not answer. A life that wrote the row and then
+    did not answer (a timeout) got it a second time by the road round it: one delivery now
+    carries one id on every road, and the record writes an id once."""
+    from brain.research.client import ResearchAPIError
+    from brain.research.rows import accept
+    from brain.research.targets import Deliverer
+
+    monkeypatch.delenv("HBP_RECORD_SOCKET", raising=False)
+    root = tmp_path / "research"
+
+    class Life:
+        """A life that writes the row it is sent, stops, and never answers."""
+
+        def row(self, kind, data, who="", tick=None, **sent):
+            with rec.ResearchRecord(root, clock=Clock(), provenance_of={}) as record:
+                accept(record, {"kind": kind, "data": data, "who": who, "tick": tick, **sent})
+            raise ResearchAPIError("the life did not answer: timed out")
+
+    deliver = Deliverer("", "", root, log=lambda line: None)
+    deliver.client = Life()
+    deliver("measure", {"name": "drift", "version": "1", "result": {"x": 1.0}})
+    measures = [row for row in rec.rows(root, kinds=["measure"])]
+    assert len(measures) == 1 and measures[0]["data"]["name"] == "drift"
+    assert rec.verify(root).ok
+
+
+def test_a_forked_life_whose_perturbation_cannot_stop_still_closes_the_rest(tmp_path):
+    """``ForkLife.close`` stopped the perturbation, then closed the life, its capture, the
+    world's admin connection and the film library, one after the other: a part that raised
+    left every later one open. Every part is closed now, and the first error raised."""
+    from types import SimpleNamespace
+
+    from brain.research.targets import ForkLife
+
+    closed = []
+    life = object.__new__(ForkLife)
+
+    def stuck(why):
+        raise RuntimeError("the perturbation's hook would not come off")
+
+    life.stop_perturbation = stuck
+    life.living = SimpleNamespace(close=lambda: closed.append("life"),
+                                  research=SimpleNamespace(close=lambda: closed.append("capture")))
+    life.captures = True
+    life.admin = SimpleNamespace(close=lambda: closed.append("admin"))
+    life.library = SimpleNamespace(close=lambda: closed.append("library"))
+    with pytest.raises(RuntimeError, match="would not come off"):
+        life.close()
+    assert closed == ["life", "capture", "admin", "library"]
+
+
+def test_growth_finds_an_episode_stored_twice_first_by_itself():
+    """After growth, every episode must be found first by its own vector. Two episodes with
+    the same vector (one stored twice) tie, and the search gives either: the check took the
+    other one's for a failure and said the memory was not carried. A tie with itself counts."""
+    import torch
+
+    from brain.eval.growth import memory
+    from brain.memory.episodic import EpisodicStore
+
+    store = EpisodicStore(8, capacity=16)
+    same = torch.tensor([1.0, 0.0, 0.5, 0.0, 0.0, 0.2, 0.0, 0.0])
+    store.write(same, timestamp=1.0, age_years=0.1, salience=1.0, text="the cup fell")
+    store.write(same, timestamp=2.0, age_years=0.1, salience=1.0, text="the cup fell again")
+    store.write(torch.tensor([0.0, 1.0, 0.0, 0.0, 0.3, 0.0, 0.0, 0.0]), timestamp=3.0, age_years=0.1,
+                salience=1.0, text="the dog barked")
+    check = memory(store, store)
+    assert check.passed, check.detail

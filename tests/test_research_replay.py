@@ -114,7 +114,7 @@ def scripted_session(root: Path, seconds: float = 90.0, people: bool = True, see
     snaps.close()
     record.close()
     (root / "participants.json").write_text(json.dumps({"version": 1, "people": {
-        "Anna": {"pseudonym": "R01", "role": "researcher", "consent": {"date": "2027-01-04", "text_version": "2",
+        "Anna": {"pseudonym": "R01", "role": "researcher", "consent": {"date": "2027-01-04", "text_version": "1",
                                                                        "recorded": ["words", "movement"]},
                  "withdrawn": None}}}))
     return {"root": root, "sid": sid, "rows": rows, "world": world, "ticks": ticks, "seconds": seconds}

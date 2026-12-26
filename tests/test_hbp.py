@@ -312,6 +312,84 @@ def test_as_life_runs_in_its_own_container_and_owner_commands_in_the_owners(tmp_
     assert "record-tool" in words and words[-4:] == ["add", "Anna", "--role", "researcher"]
 
 
+def test_the_lifes_code_is_written_only_as_the_self_change_gates_account(tmp_path, monkeypatch):
+    """The life's clone of the code is the self-change gate's account's to write (docs/self-change.md):
+    ./hbp update merges your commit into it as that account, with the life and the gate's process
+    stopped; ./hbp changes asks the gate's own process (approve, undo), never the life."""
+    _run(tmp_path, monkeypatch, "setup", "spark", "--yes", "--owner-name", "Kari", "--world", "worldpc",
+         "--anchors", "", "--no-build", "--cpu", "--owner-uid", "1000:1000")
+    monkeypatch.setattr(hbp, "build", lambda *a, **k: None)
+    monkeypatch.setattr(hbp, "ensure_apparmor", lambda *a, **k: None)
+    monkeypatch.setattr(hbp, "ensure_cdi", lambda *a, **k: None)
+    code, ran = _run(tmp_path, monkeypatch, "update")
+    assert code == 0
+    words = [" ".join(c) for c in ran]
+    stop = next(i for i, w in enumerate(words) if w.endswith(" stop life selfchange"))
+    merge = next(i for i, w in enumerate(words) if " pull --no-rebase --no-edit /opt/hbp/code main" in w)
+    assert stop < merge
+    assert f" selfchange run git -C {hbp.LIFE_REPO} -c user.name=Owner" in words[merge]
+    assert not any(" life as-life git" in w or " exec -T -w" in w for w in words)          # never as the life
+    _, ran = _run(tmp_path, monkeypatch, "changes", "undo", "abc123")
+    assert ran[-1][ran[-1].index("selfchange"):] == ["selfchange", "run", "python", "-I",
+                                                     "/opt/hbp/code/brain/guard/gatekeeper.py", "undo", "abc123"]
+    # The gate's own mode is the owner's: the life's --self-change, propose in a robot body.
+    cfg = _cfg("spark")
+    assert hbp.self_change_mode(cfg) == "auto"
+    cfg["spark"]["life_args"] = "--self-change propose"
+    assert hbp.self_change_mode(cfg) == "propose"
+    assert hbp.self_change_mode(_cfg("spark", spark={"lives_in": "robot"})) == "propose"
+
+
+def test_provisioning_makes_the_lifes_code_the_gates_and_its_home_roots(tmp_path, monkeypatch):
+    """deploy/container/provision.py: the life's home is root's (0751: the life cannot rename its clone,
+    the gate's account may pass through); its clone of the code is made as the self-change gate's
+    account with umask 022 (the life reads it, only the gate writes it); the folders it writes in it,
+    and .config, .brain and .cache in its home, are the life's own (0700); a link is never followed."""
+    provision = _load("hbp_provision_life", CONTAINER / "provision.py")
+    code = tmp_path / "code"
+    subprocess.run(["git", "init", "-q", str(code)], check=True)
+    (code / "README.md").write_text("the owner's code\n")
+    subprocess.run(["git", "-C", str(code), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(code), "-c", "user.name=O", "-c", "user.email=o@x", "commit", "-qm", "s"], check=True)
+    home = tmp_path / "life"
+    monkeypatch.setattr(provision, "CODE", code)
+    monkeypatch.setattr(provision, "LIFE_HOME", home)
+    monkeypatch.setattr(provision, "LIFE_REPO", home / "human-brain-project")
+    owners, users = {}, []
+
+    def root_dir(path, uid, gid, mode):                   # as provision's, without changing owners here
+        assert not path.is_symlink()
+        path.mkdir(parents=True, exist_ok=True)
+        owners[str(path.relative_to(tmp_path))] = (uid, gid, oct(mode))
+
+    def as_user(uid, gid, argv, data=None, groups=(), umask="077"):
+        users.append((uid, umask, argv[0], argv[1] if len(argv) > 1 else ""))
+        return subprocess.run(["sh", "-c", f'umask {umask}; exec "$@"', "sh", *argv], check=True, capture_output=True)
+
+    monkeypatch.setattr(provision, "root_dir", root_dir)
+    monkeypatch.setattr(provision, "as_user", as_user)
+    provision.life_home()
+    life, gate = provision.LIFE, provision.SELFCHANGE
+    assert owners["life"] == (0, life, "0o751")
+    assert owners["life/human-brain-project"] == (gate, gate, "0o755")
+    for own in (".config", ".brain", ".cache"):
+        assert owners[f"life/{own}"] == (life, life, "0o700")
+    for part in ("checkpoints", "workspace", "corpora", "research", "experiments"):
+        assert owners[f"life/human-brain-project/{part}"] == (life, life, "0o700")
+    assert (gate, "022", "git", "clone") in users and not [u for u in users if u[2] == "git" and u[0] != gate]
+    assert (home / "human-brain-project" / "README.md").read_text() == "the owner's code\n"
+    # Again (every ./hbp up): the clone is kept as it is, never made again.
+    users.clear()
+    provision.life_home()
+    assert not [u for u in users if u[2] == "git"]
+    # A link where a folder of the life's goes is refused, not followed (the real root_dir).
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "elsewhere")
+    monkeypatch.undo()
+    with pytest.raises(SystemExit, match="is a link, not a folder"):
+        provision.root_dir(tmp_path / "link", os.getuid(), os.getgid(), 0o700)
+
+
 def test_withdraw_refuses_while_the_life_runs(tmp_path, monkeypatch):
     _run(tmp_path, monkeypatch, "setup", "spark", "--yes", "--owner-name", "Kari", "--world", "w", "--no-build",
          "--cpu", "--owner-uid", "1000")
@@ -443,7 +521,7 @@ def test_in_the_containers_the_registry_says_the_owners_next_command_not_a_path(
 
     common = ["--root", str(tmp_path / "research"), "--visitors-file", str(tmp_path / "visitors.json")]
     monkeypatch.setenv("HBP_CONTAINER", "1")
-    assert participants(common + ["add", "Anna", "--role", "researcher", "--consent-version", "2"]) == 0
+    assert participants(common + ["add", "Anna", "--role", "researcher", "--consent-version", "1"]) == 0
     out = capsys.readouterr().out
     assert "`./hbp participants handover R01 DIR`" in out and "copy that to the world PC" not in out
     assert participants(common + ["token", "R01"]) == 0
@@ -452,14 +530,14 @@ def test_in_the_containers_the_registry_says_the_owners_next_command_not_a_path(
     assert participants(common + ["visitors"]) == 0
     assert "Copy it to the world PC" not in capsys.readouterr().out             # ./hbp says where it went
     monkeypatch.delenv("HBP_CONTAINER")
-    assert participants(common + ["add", "Bo", "--role", "researcher", "--consent-version", "2"]) == 0
+    assert participants(common + ["add", "Bo", "--role", "researcher", "--consent-version", "1"]) == 0
     assert "copy that to the world PC" in capsys.readouterr().out          # the accounts' way, as before
 
 
 def test_handover_says_how_the_researcher_visits(tmp_path, capsys):
     cfg, home, record, world, docker = _owner_world(tmp_path, "spark")
     docker.run(hbp.record_command(cfg, home, [*hbp.participants_base(), "add", "Anna Berg", "--role", "researcher",
-                                              "--consent-version", "2"], interactive=False))
+                                              "--consent-version", "1"], interactive=False))
     (record / ".token").write_text("r" * 48 + "\n")             # the research token (provisioning's)
     capsys.readouterr()
     assert hbp.handover(cfg, home, docker, ["R01", str(tmp_path / "out")]) == 0
@@ -558,7 +636,7 @@ def test_a_withdrawal_writes_the_visitors_file_again_as_the_records_account(tmp_
     from brain.research import participants as P
 
     common = ["--root", str(tmp_path / "research"), "--visitors-file", str(tmp_path / "visitors.json")]
-    assert P.main(common + ["add", "Anna", "--role", "researcher", "--consent-version", "2"]) == 0
+    assert P.main(common + ["add", "Anna", "--role", "researcher", "--consent-version", "1"]) == 0
     capsys.readouterr()
 
     real = P.write_visitors_file
@@ -968,7 +1046,7 @@ def test_on_the_spark_alone_the_owner_is_told_to_copy_the_token_and_the_visitors
 def test_a_visitor_name_registered_to_someone_else_is_left_alone(tmp_path, capsys):
     cfg, home, record, world, docker = _owner_world(tmp_path, "all")
     docker.run(hbp.record_command(cfg, home, [*hbp.participants_base(), "add", "Owner", "--role", "researcher",
-                                              "--consent-version", "2"], interactive=False))
+                                              "--consent-version", "1"], interactive=False))
     assert hbp.ensure_owner(cfg, home, docker) == ""
     assert not (home / "owner.token").exists()
     assert "as R01 (researcher), not as you" in capsys.readouterr().err
@@ -1212,7 +1290,11 @@ def test_the_composed_services_keep_their_boundaries(tmp_path):
     # the record's jobs and its tools the record; only the owner's tools the owner's folder.
     mounting = lambda volume: {n for n, s in services.items()                       # noqa: E731
                                for m in s.get("volumes") or [] if m.get("source") == volume}
-    assert mounting("life-home") == {"life", "fetch", "provision-spark"}
+    # The life's home with its clone of the code: the self-change gate's own process mounts it too (it
+    # alone may write the clone, as its own account); the life's code is not the life's to write.
+    assert mounting("life-home") == {"life", "selfchange", "fetch", "provision-spark"}
+    assert services["selfchange"]["user"] == "10008:10008" and services["selfchange"]["network_mode"] == "none"
+    assert mounting("selfchange-state") == {"selfchange", "provision-spark"}
     assert mounting("record") == {"writer", "page", "web-names", "record-jobs", "owner", "owner-live", "record-tool",
                                   "record-net", "provision-spark"}
     assert mounting("record-home") == {"record-jobs", "record-tool", "record-net", "provision-spark"}
@@ -1548,8 +1630,8 @@ def test_where_its_computers_gateway_runs_follows_the_roles():
     assert hbp.role_profiles(_cfg("spark")) == ["spark", "gate"]                  # the Spark no longer runs it
     assert hbp.role_profiles(_cfg("gateway", gateway={"from": ["192.168.1.10"]})) == ["gateway"]
     assert hbp.images_for(_cfg("gateway")) == ["hbp:gpu"]
-    assert hbp.backup_volumes(_cfg("all")) == ["life-home", "record", "record-home", "web-state", "web-config",
-                                               "world-home", "people-home", "host-home", "search-config"]
+    assert hbp.backup_volumes(_cfg("all")) == ["life-home", "selfchange-state", "record", "record-home", "web-state",
+                                               "web-config", "world-home", "people-home", "host-home", "search-config"]
     assert hbp.backup_volumes(remote) == ["host-home", "web-state", "web-config", "search-config"]
     assert hbp.compose_files(remote)[-1].name == "compose.gateway.yaml"
     assert "compose.gateway.yaml" not in [f.name for f in hbp.compose_files(relay)]
@@ -1686,10 +1768,9 @@ def test_pairing_the_spark_and_the_gateway_pc(tmp_path, monkeypatch, capsys):
     assert join not in capsys.readouterr().out
 
 
-def test_an_older_spark_keeps_its_gateway_until_the_owner_moves_it(tmp_path, monkeypatch, capsys):
+def test_a_spark_that_runs_its_gateway_keeps_it_until_the_owner_moves_it(tmp_path, monkeypatch, capsys):
     home = tmp_path / "hbp"
-    cfg = _cfg("spark")
-    cfg["version"] = 2
+    cfg = _cfg("spark", "gateway")
     del cfg["nets"]["relay"]
     hbp.save(cfg, home)
     again = hbp.load(home)

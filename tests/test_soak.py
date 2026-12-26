@@ -438,14 +438,6 @@ def test_a_mind_keeps_its_newest_decisions_in_memory_and_the_rest_beside_mind_pt
     later.decisions.keep = 300
     later.load(home)
     assert len(later.decisions) == 1000 and [d.heard for d in later.decisions] == [d.heard for d in kept]
-    # A mind.pt from before keeps its decisions in its list: they start the file.
-    payload = torch.load(home, weights_only=False)
-    payload.pop("decision_log"), payload.pop("decision_count")
-    payload["decisions"] = [asdict(d) for d in made[:40]]
-    torch.save(payload, tmp_path / "old.pt.mind.pt")
-    older = Mind(InteractionSession(Brain(cfg).eval(), cfg, torch.device("cpu"), ear_backend="learned"))
-    older.load(tmp_path / "old.pt.mind.pt")
-    assert len(older.decisions) == 40 and older.decisions[-1].heard == "line 39"
     assert M.MAX_DECISIONS == 20_000
 
 

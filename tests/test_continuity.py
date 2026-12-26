@@ -297,7 +297,7 @@ def test_training_records_how_far_it_carried_a_narrative(tiny, video_file, tmp_p
 
 
 # ------------------------------------------------------------ loading the old
-def test_a_checkpoint_without_narrative_state_still_loads_and_talks(tiny, tmp_path):
+def test_a_checkpoint_without_narrative_state_still_loads_and_talks(tiny):
     torch.manual_seed(0)
     old = Brain(tiny)
     for payload in ({"model": old.state_dict()}, old.state_dict(), {"model": old.state_dict(),
@@ -311,17 +311,6 @@ def test_a_checkpoint_without_narrative_state_still_loads_and_talks(tiny, tmp_pa
         reply = session.respond("hello there")
         assert isinstance(reply["reply"], str) and reply["how_it_is"]
         assert torch.equal(calls[0]["narrative"], torch.zeros(1, tiny.model_dim))
-
-    # A mind state written before any of this was carried.
-    legacy = tmp_path / "old.state"
-    torch.save({"memory": None, "narrative": None, "drives": None, "interoception": None,
-                "experience_seconds": 3.0, "steps": 2, "sleep_cycles": 0,
-                "transcript": [{"speaker": "you", "text": "hi", "timestamp": 1.0}],
-                "segmenter": {}, "curiosity": {}}, legacy)
-    state = MindState.load(legacy)
-    assert state.continuity == {}
-    session = session_with(tiny, state=state)
-    assert session.respond("hello again")["reply"] is not None
 
 
 def test_a_trainers_checkpoint_gives_the_conversation_its_life(tiny, tmp_path):

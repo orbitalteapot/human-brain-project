@@ -494,13 +494,10 @@ class Decisions:
             return self._scores[-self.keep:] if self.keep else []
 
     # ----------------------------------------------------------- its file
-    def attach(self, path, rows: Optional[Sequence[Dict[str, object]]] = None, count: int = 0) -> None:
+    def attach(self, path, count: int = 0) -> None:
         """Keep the decisions in ``path`` from now: what is there is read back (the newest
-        ``hot`` into memory); ``rows`` (a ``mind.pt`` from before this file, its decision
-        list) start it when given; ``count`` is how many it had made when last saved."""
+        ``hot`` into memory); ``count`` is how many it had made when last saved."""
         path = Path(path)
-        if rows is not None:
-            self._write(path, [{"n": i, **dict(r)} for i, r in enumerate(rows)])
         self.path = path
         found = self._load_rows(path)
         self.total = max(int(count), (found[-1].get("n", -1) + 1) if found else 0, len(found))
@@ -1271,13 +1268,20 @@ class Mind:
     def _change_own_code(self, reason: str) -> str:
         """The ``change`` action: its voice picks up to two files it may change, writes the
         smallest diff that serves the reason (asked of it, or its goal), and the self-change gate
-        (``brain/guard/selfchange.py``) decides what becomes of it. What happened is remembered as
-        an attempt to change itself. Returns it, as said back."""
+        (``brain/guard/selfchange.py``, in a process of its own: ``gatekeeper.py``) decides what
+        becomes of it. What happened is remembered as an attempt to change itself. Returns it, as
+        said back."""
         from ..guard.selfchange import editable_files, extract_diff
 
         gate = self.selfchange
         if gate is None:
             return "[change] it has no way to change its code here (no gate is set up)"
+        # The gate is a process of its own (brain/guard/gatekeeper.py); where it does not answer,
+        # or self-change is off here, no diff is written for nothing.
+        unavailable = getattr(gate, "unavailable", None)
+        closed = unavailable() if callable(unavailable) else ""
+        if closed:
+            return f"[change] it cannot change its code now: {closed}"
         if self.instruments.voice is None:
             return "[change] it has no voice to write code with"
         why = reason.strip() or (
@@ -1664,8 +1668,7 @@ class Mind:
             "policy": {k: v.detach().cpu() for k, v in
                        self.brain.basal_ganglia.state_dict().items()},
             "optimizer": self.optimizer.state_dict(),
-            "decisions": [],                        # in decisions_path(path), since
-            "decision_log": decisions_path(path).name,
+            "decision_log": decisions_path(path).name,    # its decisions are kept there
             "decision_count": len(self.decisions),
             "goal": asdict(self.goal) if self.goal else None,
             "instrument_log": self.instruments.log[-MAX_LOG:],
@@ -1742,11 +1745,8 @@ class Mind:
         return {"restored": restored, "decisions": len(self.decisions)}
 
     def _load_decisions(self, path: Path, payload: Dict[str, object]) -> None:
-        """Its decisions, from their file beside ``mind.pt``; a ``mind.pt`` written before
-        they had one holds them in its list, which starts the file."""
-        legacy = None if "decision_log" in payload else list(payload.get("decisions") or [])
-        self.decisions.attach(decisions_path(path), rows=legacy,
-                              count=int(payload.get("decision_count", 0) or 0))
+        """Its decisions, from their file beside ``mind.pt`` (``decisions_path``)."""
+        self.decisions.attach(decisions_path(path), count=int(payload.get("decision_count", 0) or 0))
 
     def instrument_value(self) -> Dict[str, Dict[str, float]]:
         """How much each action has actually helped, from its own record (the decisions

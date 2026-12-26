@@ -37,9 +37,9 @@ The everyday ones:
 ./hbp owner python -m brain.research.recorder status
 ./hbp resume --reason "visited at 16:10; calm for an hour; the cause was the cold room, now warm"
 ./hbp owner python -m brain.research.welfare --root /srv/hbp/research alerts -n 20
-./hbp as-life python -m brain.guard.selfchange list --repo /srv/hbp/life/human-brain-project
+./hbp changes                                 # its changes to its code; ./hbp changes show|approve|undo ID
 ./hbp as-life git -C /srv/hbp/life/human-brain-project --no-pager log --oneline -10
-./hbp participants add Anna --role researcher --consent-version 3 --date 2027-01-05 --recorded words,voice,face,movement
+./hbp participants add Anna --role researcher --consent-version 1 --date 2027-01-05 --recorded words,voice,face,movement
 ./hbp participants handover R01 ~/hbp-handover   # their join token and the research token, owner-only
 ./hbp visitors                                # the visitors file, out to ~/.config/hbp/visitors.json
 ./hbp visit worldpc                           # on your PC: the visit client, with your own join token
@@ -82,7 +82,14 @@ cd /srv/hbp/code
 L=/srv/hbp/life/human-brain-project          # the life's own clone: its checkpoints, workspace, corpora
 IN_LIFE=/srv/hbp/code/deploy/as_life.py      # a command as hbp-life, in its service's sandbox, in its clone
 AS_LIFE="$IN_LIFE --cwd /srv/hbp/code /srv/hbp/code/.venv/bin/python"   # your checkout's Python, the same way
+GATE="/srv/hbp/code/.venv/bin/python -I /srv/hbp/code/brain/guard/gatekeeper.py"   # ask the self-change gate
 ```
+
+`$GATE list | show ID | approve ID | undo ID` asks the self-change gate's own process
+(`hbp-selfchange.service`) as you, its owner: the one account that writes the life's clone of
+the code ([self-change.md](self-change.md#the-gates-own-process)). The life reads its clone and
+cannot write it; git in it, when you need it, runs as that account (`sudo -u hbp-selfchange git
+-C $L ...`), whose `.git` it is.
 
 **Every command you run as the life's account goes through `$IN_LIFE`**, never `sudo -u
 hbp-life`. What you run as the life loads what the life wrote: its own code in its clone,
@@ -201,14 +208,13 @@ own clock (a `welfare.lifted` row says so). Section 5 says when and how to lift 
 **6. What it changed in itself.**
 
 ```bash
-$AS_LIFE -m brain.guard.selfchange list --repo $L
+$GATE list
 $IN_LIFE git -C $L --no-pager log --oneline -10
 $IN_LIFE git -C $L status --short
 ```
 
 Each change is listed with its status (`applied`, `undone`, `refused`, `failed`, `new`:
-waiting for you). Read the diff of anything new (`$AS_LIFE -m brain.guard.selfchange show
-ID --repo $L`). A commit that is neither yours (brought in by an update, section 8) nor in
+waiting for you). Read the diff of anything new (`$GATE show ID`). A commit that is neither yours (brought in by an update, section 8) nor in
 the list, or a file changed without a commit (`status`), did not go through the gate:
 investigate it ([security-review.md](security-review.md), H1).
 
@@ -300,17 +306,18 @@ The unit restarts the life every 30 s, so stop it first:
 ```bash
 sudo systemctl stop hbp-life
 journalctl -u hbp-life -n 80                          # the error, and the file it is in
-$AS_LIFE -m brain.guard.selfchange list --repo $L     # the newest applied change
-$AS_LIFE -m brain.guard.selfchange show <ID> --repo $L
-$AS_LIFE -m brain.guard.selfchange undo <ID> --repo $L   # a revert commit in its clone
+$GATE list                                            # the newest applied change
+$GATE show <ID>
+$GATE undo <ID>                                       # a revert commit in its clone, by the gate
 sudo systemctl start hbp-life
 journalctl -u hbp-life -f
 ```
 
 `undo` takes only an `applied` change. If the breaking change is not in the list (not
 made through the gate), look with `$IN_LIFE git -C $L log -p -3 | less` and revert it
-with git through `$IN_LIFE`. Never run git in its clone as yourself, nor through `sudo -u
-hbp-life`: its hooks and config are the life's to write.
+as the gate's account (`sudo -u hbp-selfchange git -C $L revert --no-edit <commit>`). Never run
+git in its clone as yourself. (The gate's process runs none of the life's code, so it answers
+even when the life does not start.)
 
 ### The writer is down
 
@@ -476,7 +483,7 @@ text and what they agreed may be recorded.
 
 ```bash
 sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m brain.research.participants --root /srv/hbp/research \
-    add Anna --role researcher --consent-version 3 --date 2027-01-05 --recorded words,voice,face,movement
+    add Anna --role researcher --consent-version 1 --date 2027-01-05 --recorded words,voice,face,movement
 ```
 
 - The name is the name they will visit under (`--name` in the visit client). It is
@@ -652,28 +659,16 @@ back. Copy the visitors file to the world PC again.
 
 ### When the consent text changes
 
-When `docs/research/consent.md` gets a new version (version 2, December 2026, says that a
-salted digest of a withdrawn person's name is kept), everyone who agreed to an older one
-reads it and agrees again before their next session; until then a session that names them
-is refused, saying why, and `participants list` marks their consent `(old)`. Record it, as
-the record's account, keeping their pseudonym and token:
+The consent text is version 1 (`CONSENT_VERSION` in `brain/research/participants.py`). When
+`docs/research/consent.md` gets a new version, change `CONSENT_VERSION` and `AGREEABLE` with it
+(a test keeps the text and the code in step). Everyone who agreed to an older one then reads it
+and agrees again before their next session; until then a session that names them is refused,
+saying why, and `participants list` marks their consent `(old)`. Record it, as the record's
+account, keeping their pseudonym and token (`N` is the new version):
 
 ```bash
 sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m brain.research.participants --root /srv/hbp/research \
-    consent R01 --consent-version 3
-```
-
-Version 3 (December 2026) adds one thing, training trips ([trips.md](trips.md)), and asks
-nobody to agree again: someone who agreed to version 2 takes part as before, `participants
-list` marks them `(no trips)`, and on a trip their voice prints and face views stay at home
-(`./hbp trip out` lists them). When they have read version 3 and agreed, record it as above
-(`--consent-version 3`).
-
-A withdrawal made before names were kept this way left no digest: their name would be
-taken for a stranger's. Add it, as the record's account, and copy the visitors file:
-
-```bash
-sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m brain.research.participants --root /srv/hbp/research refuse NAME
+    consent R01 --consent-version N
 ```
 
 ## 7. Protocols for researchers: forks and live runs on the Spark
@@ -804,9 +799,8 @@ stopped in the middle is not slept again either (section 4; [night.md](night.md)
 a night"). Update by day if tonight's night should run whole.
 
 If the merge conflicts with one of its own changes, nothing is merged and the life goes on
-living on its clone as it was (the rest runs your new images): undo that change with the gate (section 4, `./hbp as-life python -m
-brain.guard.selfchange undo ID --repo /srv/hbp/life/human-brain-project`), then `./hbp
-update` again. Changes to `deploy/` or `./hbp` itself come in the same way. `./hbp update`
+living on its clone as it was (the rest runs your new images): undo that change with the gate (section 4, `./hbp changes
+undo ID`), then `./hbp update` again. Changes to `deploy/` or `./hbp` itself come in the same way. `./hbp update`
 merges commits: commit your change first (`--dirty` builds take the working tree as it is, for
 trying something, and two of them from different working trees do not merge cleanly). A
 `git pull` of the project's own changes is the same: `./hbp update` after it (`./hbp up`,
@@ -820,18 +814,19 @@ not fetched again).
 Three checkouts: yours (`~/human-brain-project`, where you work), the services'
 (`/srv/hbp/code`: the writer, the page, the anchors, and the Python environment the life
 runs in), and
-the life's own clone (`$L`, which its self-change commits to).
+the life's own clone (`$L`, which only the self-change gate's process commits to, as `hbp-selfchange`).
 
 ```bash
 # 1. the services' checkout, from yours
 cd /srv/hbp/code && git pull && .venv/bin/pip install -r requirements.txt
-# 2. the life's clone: stop it, read what it changed itself, then bring yours in
-sudo systemctl stop hbp-life
+# 2. the life's clone: stop it and its gate, read what it changed itself, then bring yours in,
+#    as the gate's account (the one that writes the clone)
+sudo systemctl stop hbp-life hbp-selfchange
 $IN_LIFE git -C $L --no-pager log --oneline -10
-$IN_LIFE git -C $L -c user.name=Owner -c user.email=owner@localhost pull --no-rebase --no-edit
+sudo -u hbp-selfchange git -C $L -c user.name=Owner -c user.email=owner@localhost pull --no-rebase --no-edit
 # 3. start everything on the new code, and check
 sudo systemctl restart hbp-record hbp-research-page hbp-coordinator hbp-web-names hbp-web-gateway
-sudo systemctl start hbp-life
+sudo systemctl start hbp-selfchange hbp-life
 .venv/bin/python system_check.py --role spark ...
 ```
 

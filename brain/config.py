@@ -4,7 +4,7 @@
 developmental clock and the training knobs. ``PRESETS`` resize it to fill a given machine
 (``--preset``), ``apply_overrides`` takes ``--set field=value`` from the command line, and the
 sidecar functions keep the exact configuration beside a checkpoint so that a resumed run
-rebuilds the same brain (``config_from_stored`` fills in fields an older checkpoint predates).
+rebuilds the same brain (``config_from_stored``: a field the stored config lacks takes its default).
 The module imports nothing from the rest of ``brain``, so anything can import it.
 """
 
@@ -117,8 +117,8 @@ class Config:
     # DINOv2's 16x16 patches are pooled 2x2, at 448 px its 32x32 pooled 4x4 — so sharper
     # sight is the same brain (``brain/regions/frozen.py``: ``vision_pool_for``). 16 is the
     # finer grid a brain may grow into (``brain/growth/ops.py``: ``sharpen``, at 448 px
-    # pooled 2x2), never a preset's default. ``vision_pool`` > 0 fixes the pool instead:
-    # what a config written before the grid was a setting says (2, at 224 px).
+    # pooled 2x2), never a preset's default. ``vision_pool`` > 0 fixes the pool instead,
+    # whatever the image size (2, at 224 px, is the default grid's), and the grid cannot grow.
     vision_grid: int = 8
     vision_pool: int = 0
     # A brain whose scene grid grew (``sharpen``): the grid it grew from, whose tokens its
@@ -522,9 +522,8 @@ class Config:
     # ``PrefrontalCortex``; docs/developmental-brain.md, "The workspace's order"). With an
     # inherited language the workspace is causal — each token reads only those before
     # it — so the order decides what each stream can see. ``auto``: ``percepts-first``
-    # for a causal workspace, the order as it was (``legacy``) for a bidirectional one. A
-    # checkpoint saved before this field keeps ``legacy`` (``config_from_stored``);
-    # ``--set workspace_order=percepts-first`` moves one (its workspace then relearns).
+    # for a causal workspace, the order as it was (``legacy``) for a bidirectional one.
+    # ``--set workspace_order=...`` moves one (its workspace then relearns).
     workspace_order: str = "auto"
 
     @property
@@ -862,11 +861,6 @@ def write_config_sidecar(cfg: Config, checkpoint: Union[str, Path]) -> None:
     _sidecar(checkpoint).write_text(json.dumps(dataclasses.asdict(cfg), indent=2))
 
 
-#: Fields added after brains had been saved, whose default for a NEW brain is not what an
-#: older one learned with: the value a stored config without the field is read as.
-STORED_BEFORE = {"workspace_order": "legacy"}
-
-
 def config_from_stored(data: dict, notes: Optional[list] = None) -> Config:
     """The Config a stored one (a sidecar, a checkpoint's ``config``) describes, as this
     code builds it; unknown fields are ignored. ``notes`` collects, in words, what was
@@ -875,25 +869,10 @@ def config_from_stored(data: dict, notes: Optional[list] = None) -> Config:
     * the thalamic relay is widened to every interoceptive channel (``sensor_dim``): the
       checkpoint's relay weight is carried with zero columns for the channels it did
       not read (``checkpoint.migrate_interoception``), so it computes what it did and
-      learns to read the rest;
-    * a brain saved before ``workspace_order`` existed keeps the order it learned in
-      (``legacy``), said, never moved silently: a causal workspace given a new order
-      would compute something else from the same weights.
+      learns to read the rest.
     """
     fields = {f.name for f in dataclasses.fields(Config)}
     data = {k: v for k, v in dict(data).items() if k in fields}
-    for name, value in STORED_BEFORE.items():
-        if name not in data:
-            data[name] = value
-            # Said only where it changes something: a causal (inherited) workspace. A
-            # grown one is bidirectional and reads ``legacy`` under ``auto`` too.
-            if notes is not None and name == "workspace_order" and data.get("language_init"):
-                notes.append(
-                    "Workspace order: this brain was made before the order changed, so its "
-                    "workspace keeps the order it learned in (legacy: the self before the "
-                    "scene, the relay and the brainstem). A new life reads percepts first; "
-                    "--set workspace_order=percepts-first moves this one, and its workspace "
-                    "relearns (docs/developmental-brain.md).")
     from .selfhood.interoception import CHANNELS
 
     width = int(data.get("sensor_dim", len(CHANNELS)))

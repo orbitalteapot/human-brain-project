@@ -90,7 +90,9 @@ def autobiography(before: dict, after: dict) -> Check:
 
 @torch.no_grad()
 def memory(before_store, after_store) -> Check:
-    """Every episode the store held is still there, and found first by its own vector."""
+    """Every episode the store held is still there, and found first by its own vector: the
+    nearest episode the store's search gives is itself, or one exactly as near (an episode
+    stored twice, or two with the same vector: a tie, which the search breaks either way)."""
     if before_store is None or after_store is None:
         return Check("memory", True, "no episodic store given: nothing to compare")
     old = {(e.timestamp, e.text) for e in before_store.episodes if e is not None}
@@ -99,8 +101,16 @@ def memory(before_store, after_store) -> Check:
     for episode in after_store.episodes:
         if episode is None:
             continue
-        hit = after_store.search(after_store.vectors[episode.index].float(), top_k=1)
-        found += int(bool(hit) and hit[0].timestamp == episode.timestamp)
+        own = after_store.vectors[episode.index].float()
+        hit = after_store.search(own, top_k=1)
+        if not hit:
+            continue
+        if hit[0].index == episode.index:
+            found += 1
+            continue
+        nearest = after_store.vectors[hit[0].index].float()
+        as_near = torch.nn.functional.cosine_similarity(nearest.reshape(1, -1), own.reshape(1, -1)).item()
+        found += int(as_near >= 1.0 - 1e-6)                     # a tie with itself
     ok = old <= new and found == len(new)
     return Check("memory", ok, f"{len(old)} episodes before, {len(new)} after, each found first "
                                f"by itself: {found}/{len(new)}; capacity {before_store.capacity:,} -> "

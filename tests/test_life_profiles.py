@@ -192,10 +192,11 @@ def test_what_docker_masks_is_refused_by_the_profile_instead():
 def test_the_lifes_service_uses_both_profiles_and_keeps_everything_else():
     yaml = pytest.importorskip("yaml")
     data = yaml.safe_load((REPO / "deploy" / "compose.selfchange.yaml").read_text())
-    assert list(data["services"]) == ["life", "gate", "provision-spark"]
+    assert list(data["services"]) == ["life", "selfchange", "gate", "provision-spark"]
     life = data["services"]["life"]
-    # Of the life, only its profiles change, and it is given the gate container's stage and socket.
-    assert list(life) == ["security_opt", "environment", "volumes"]
+    # Of the life, only its profiles change (its helpers' sandbox); the gate container's stage and
+    # socket are the self-change gate's own process's, never the life's.
+    assert list(life) == ["security_opt"]
     options = life["security_opt"]
     assert options == ["seccomp=./container/seccomp-life.json", "apparmor=hbp-life", "systempaths=unconfined"]
     assert not any("unconfined" in o for o in options if o.startswith(("seccomp", "apparmor")))
@@ -206,8 +207,10 @@ def test_the_lifes_service_uses_both_profiles_and_keeps_everything_else():
         == ["no-new-privileges:true"]
     # compose reads the profile relative to the first file's folder (deploy/).
     assert (REPO / "deploy" / options[0].split("=", 1)[1]).resolve() == (CONTAINER / "seccomp-life.json")
-    assert life["environment"] == {"HBP_GATE_SOCKET": "/run/hbp-gate/gate.sock", "HBP_GATE_STAGE": "/srv/hbp/gate-stage"}
-    assert life["volumes"] == ["gate-stage:/srv/hbp/gate-stage", "gate-sock:/run/hbp-gate:ro"]   # its socket: read-only
+    keeper = data["services"]["selfchange"]
+    assert keeper["environment"] == {"HBP_GATE_SOCKET": "/run/hbp-gate/gate.sock", "HBP_GATE_STAGE": "/srv/hbp/gate-stage"}
+    assert keeper["volumes"] == ["gate-stage:/srv/hbp/gate-stage", "gate-sock:/run/hbp-gate:ro"]   # its socket: read-only
+    assert "security_opt" not in keeper           # it may write the life's code: no exception of its own
     # The gate container runs under exactly the life's profiles, and nothing else of it is changed here.
     assert data["services"]["gate"] == {"security_opt": options}
     assert data["services"]["provision-spark"] == {"volumes": ["gate-stage:/srv/hbp/gate-stage",
@@ -221,20 +224,18 @@ def _cfg(*roles, **spark):
     return cfg
 
 
-def test_the_sandbox_is_on_by_default_on_the_spark_and_an_older_off_was_only_the_old_default(tmp_path):
+def test_the_sandbox_is_on_by_default_on_the_spark_and_the_owners_off_stays_off(tmp_path):
     overlay = hbp.DEPLOY / "compose.selfchange.yaml"
     assert overlay in hbp.compose_files(_cfg("spark")) and overlay in hbp.compose_files(_cfg("all"))
     assert overlay not in hbp.compose_files(_cfg("world")) and overlay not in hbp.compose_files(_cfg("gpu"))
     assert overlay not in hbp.compose_files(_cfg("spark", self_change_sandbox=False))
     home = tmp_path / "hbp"
     home.mkdir()
-    old = hbp.defaults()
-    old.update(version=1, roles=["spark"])
-    old["spark"]["self_change_sandbox"] = False                    # what version 1 saved by default
-    (home / "hbp.json").write_text(json.dumps(old))
-    assert hbp.load(home)["spark"]["self_change_sandbox"] is True
-    old.update(version=2)                                          # an owner's own "off" stays off
-    (home / "hbp.json").write_text(json.dumps(old))
+    settings = hbp.defaults()
+    settings.update(roles=["spark"])
+    assert settings["spark"]["self_change_sandbox"] is True
+    settings["spark"]["self_change_sandbox"] = False               # an owner's own "off" stays off
+    (home / "hbp.json").write_text(json.dumps(settings))
     assert hbp.load(home)["spark"]["self_change_sandbox"] is False
 
 
@@ -316,20 +317,24 @@ def test_the_probe_names_what_covers_proc(tmp_path):
 
 # ------------------------------------------------------------------ the life says it at its start
 def test_the_life_says_at_its_start_whether_its_changes_are_its_own(monkeypatch):
+    """Its code changes are the gate's own process's to decide (brain/guard/gatekeeper.py): with none
+    for it, self-change is off, and it says so loudly; its helpers run in its own containment."""
     sys.path.insert(0, str(REPO))
     import live_in_world
-    from brain.guard import containment
+    from brain.guard import containment, gatekeeper
 
     from types import SimpleNamespace
 
     said = []
+    monkeypatch.delenv(gatekeeper.SOCKET_ENV, raising=False)
     monkeypatch.setattr(containment, "available", lambda: (True, "held: ..."))
     args = SimpleNamespace(self_change=None, world="ws://world:8800", self_approve_tools="on")
-    assert live_in_world.say_self_change(args, log=said.append) == "auto"
-    assert "containment holds" in said[-1] and "(auto)" in said[-1]
+    assert live_in_world.say_self_change(args, log=said.append) == "off"
+    assert said[0].startswith("[self-change] OFF: no gate process is set up for this life")
+    assert "a helper it approves itself runs contained" in said[-1]
     monkeypatch.setattr(containment, "available", lambda: (False, "namespaces are not allowed here (unshare: ...)"))
-    assert live_in_world.say_self_change(args, log=said.append) == "propose"
+    assert live_in_world.say_self_change(args, log=said.append) == "off"
     assert "does NOT hold here (namespaces are not allowed here" in said[-1] and "waits for the owner" in said[-1]
-    args = SimpleNamespace(self_change="propose", world="ws://world:8800", self_approve_tools="off")
-    assert live_in_world.say_self_change(args, log=said.append) == "propose"
-    assert said[-1].startswith("[self-change] propose, as the owner set it")
+    args = SimpleNamespace(self_change="off", world="ws://world:8800", self_approve_tools="off")
+    assert live_in_world.say_self_change(args, log=said.append) == "off"
+    assert said[-1] == "[self-change] off, as the owner set it (--self-change off)"

@@ -250,12 +250,11 @@ class NightCore:
         """The living brain takes the night's brain from its checkpoint (saved whole, by
         parameter name): its shape first (``ops.follow_shape``), then every weight. The
         file is mapped, never read whole into memory beside the living brain."""
-        import torch
 
-        from ..checkpoint import load_compatible
+        from ..checkpoint import load_compatible, load_payload
         from ..growth import ops
 
-        payload = torch.load(checkpoint, map_location="cpu", weights_only=False, mmap=True)
+        payload = load_payload(checkpoint, map_location="cpu", mmap=True)
         hidden = int(getattr(cfg, "workspace_ffn_hidden", 0) or 0)
         if not hidden:
             ffn = ops._swiglu(ops.workspace(model).layers[-1])

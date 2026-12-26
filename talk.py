@@ -84,7 +84,6 @@ import argparse
 import sys
 from pathlib import Path
 
-import torch
 
 from brain import Brain
 from brain.agency.build import build_mind, save_mind, tool_command
@@ -158,7 +157,9 @@ def main(argv=None, read=input) -> None:
     parser.add_argument("--self-change", choices=["auto", "propose", "off"], default="auto",
                         help="may it change its own code? auto: changes that pass the whole "
                              "test suite, run contained, are kept (only where containment "
-                             "holds; elsewhere they wait for you). Default auto")
+                             "holds; elsewhere they wait for you). The gate's own process "
+                             "decides ($HBP_SELFCHANGE_SOCKET); without one, self-change is off. "
+                             "This can only lower the gate's own mode. Default auto")
     parser.add_argument("--self-approve-tools", choices=["on", "off"], default="on",
                         help="may it approve helpers it wrote? They then always run contained, "
                              "without network; only where containment holds. Default on")
@@ -192,7 +193,8 @@ def main(argv=None, read=input) -> None:
     loaded_steps = None                # what /sleep checks the checkpoint against
     trained_life = None                # what conversation carries from training (continuity)
     if args.checkpoint.exists():
-        payload = torch.load(args.checkpoint, map_location=device, weights_only=False)
+        from brain.checkpoint import load_payload    # any optimizer backend's brain
+        payload = load_payload(args.checkpoint, map_location=device)
         loaded, _, _ = load_compatible(brain, payload.get("model", payload))
         trained_life = Life.from_checkpoint(payload, cfg, device, model=brain)  # continuity
         loaded_steps = payload.get("steps")
@@ -243,15 +245,17 @@ def main(argv=None, read=input) -> None:
     felt = mind.body.recent_events(1)[-1].seq if mind.body.recent_events(1) else 0
     journal = mind.journal                          # research: aside while learning is off
 
-    # What it may change about itself — the owner's settings, never its own.
+    # What it may change about itself — the owner's settings, never its own. Its code changes
+    # go to the gate's own process (brain/guard/gatekeeper.py), as another account, which alone
+    # may write its code; without one, self-change is off and says why.
     from brain.guard import containment
-    from brain.guard.selfchange import SelfChange
+    from brain.guard.gatekeeper import connect
 
     repo = Path(__file__).resolve().parent
     toolbox.self_approval = args.self_approve_tools == "on"
     toolbox.hidden = [p for p in (args.checkpoint.resolve().parent, args.corpora.resolve(), repo)
                       if p.exists()]
-    mind.selfchange = SelfChange(repo, mode=args.self_change) if (repo / ".git").exists() else None
+    mind.selfchange = connect(repo, mode=args.self_change, log=print)
     # The room its core has to grow, measured on this machine now (brain/growth/budget.py);
     # --memory-budget-gb can only lower it. A conversation's /tune grows only inside it.
     try:
@@ -262,11 +266,9 @@ def main(argv=None, read=input) -> None:
     except Exception as error:  # noqa: BLE001 — without a budget it does not grow; it still talks
         print(f"Room to grow not measured ({type(error).__name__}: {error}); it will not grow here.")
     held, why = containment.available()
-    if args.self_change == "auto" or toolbox.self_approval:
-        where = containment.choose() if not held else containment.Where(containment.HERE, why)
+    if toolbox.self_approval:                       # its helpers run in its own containment
         print(f"Containment {'holds' if held else 'does NOT hold'}: {why}"
-              + ("" if held else " — its changes are tested in the gate container; its helpers will wait for you."
-                 if where.place == containment.GATE else " — its changes and helpers will wait for you."))
+              + ("" if held else " — the helpers it writes will wait for you."))
     if research is not None:                        # research
         research.watch_model(brain)
         research.watch_toolbox(toolbox)
@@ -362,17 +364,20 @@ def main(argv=None, read=input) -> None:
                 elif command == "changes":
                     action, _, ident = argument.partition(" ")
                     gate = mind.selfchange
-                    if gate is None:
-                        print("Self-change is not set up.")
-                    elif action == "show" and ident in gate.changes:
-                        change = gate.changes[ident]
-                        print(f"{change.id} [{change.status}] {change.reason}\n\n{change.diff}\n{change.detail}")
-                    elif action == "approve" and ident:
-                        print(gate.approve(ident).detail)
-                    elif action == "undo" and ident:
-                        print(gate.undo(ident).detail)
-                    else:
-                        print(gate.describe())
+                    try:                    # each asked of the gate's own process, which may say no
+                        if gate is None:
+                            print("Self-change is not set up.")
+                        elif action == "show" and ident:
+                            change = gate.show(ident) if hasattr(gate, "show") else gate.changes[ident]
+                            print(f"{change.id} [{change.status}] {change.reason}\n\n{change.diff}\n{change.detail}")
+                        elif action == "approve" and ident:
+                            print(gate.approve(ident).detail)
+                        elif action == "undo" and ident:
+                            print(gate.undo(ident).detail)
+                        else:
+                            print(gate.describe())
+                    except (KeyError, ValueError, RuntimeError) as error:
+                        print(f"Not done: {error}")
                 elif command == "aware":
                     from brain.eval.awareness import awareness_lines, run_battery
 

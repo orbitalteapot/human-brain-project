@@ -494,15 +494,15 @@ several machines, and the commands at its terminal are in
   memories and the record, to a machine you rent, through the gateway PC (the Spark never gets a
   way out), encrypted on its way and not at rest there, as you decided; `./hbp trip home` brings
   it back, checks it came back whole and deletes the copy there. Research pauses while it is
-  away, and the record says why. Anyone whose consent does not cover trips (consent text
-  version 3), registered or not, keeps their voice and face at home unless you decide otherwise;
-  their words go ([docs/trips.md](docs/trips.md)).
+  away, and the record says why. The consent text covers trips; anyone who never consented (a
+  stranger, a guest who is not registered) keeps their voice and face at home unless you decide
+  otherwise; their words go ([docs/trips.md](docs/trips.md)).
 - **A record it cannot rewrite.** Rows go to one writer process with no network; each is
   chained by hash to the one before, and the chain is anchored daily on another machine
   ([docs/research/capture.md](docs/research/capture.md)).
 - **Consent, and forgetting.** Visitors read the consent text first and tick what may be
   kept. Whoever withdraws is forgotten: their words and name become `[forgotten]`, and the
-  chain stays intact. One thing is kept, and the consent text (version 2) says so: a salted
+  chain stays intact. One thing is kept, and the consent text says so: a salted
   fingerprint of their name, only so that they are turned away by name if they come back
   without consenting again ([docs/research/consent.md](docs/research/consent.md),
   [governance](docs/research/governance.md)).

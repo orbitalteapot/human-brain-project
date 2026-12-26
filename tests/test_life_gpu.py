@@ -367,7 +367,7 @@ def test_compose_gives_the_life_its_gpu_by_cdi_or_by_nvidias_hook_and_the_others
 def test_the_gate_container_is_composed_with_nothing_of_the_lifes_but_its_stage_and_socket(tmp_path):
     data = _config(tmp_path / "on", _cfg("spark", life_gpu="runtime"))
     services = data["services"]
-    gate, life = services["gate"], services["life"]
+    gate, life, selfchange = services["gate"], services["life"], services["selfchange"]
     assert gate["user"] == "10005:10005" and gate["network_mode"] == "none" and gate["read_only"]
     assert gate["cap_drop"] == ["ALL"] and gate["security_opt"] == life["security_opt"]
     assert "apparmor=hbp-life" in gate["security_opt"] and "no-new-privileges:true" in gate["security_opt"]
@@ -376,23 +376,55 @@ def test_the_gate_container_is_composed_with_nothing_of_the_lifes_but_its_stage_
         ("gate-stage", "/srv/hbp/gate-stage", True), ("gate-sock", "/run/hbp-gate", False)}
     assert int(gate["mem_limit"]) == 16 << 30 and float(gate["cpus"]) == 4 and gate["pids_limit"] == 2048
     assert "core" in gate["ulimits"]                                     # no core dumps (0, which compose prints as {})
-    assert gate["command"] == ["gate"] and "HBP_GATE_LIFE_UID" in gate["environment"]
-    life_volumes = {v["target"]: (v["source"], bool(v.get("read_only"))) for v in life["volumes"]}
-    assert life_volumes["/run/hbp-gate"] == ("gate-sock", True) and life_volumes["/srv/hbp/gate-stage"] == ("gate-stage", False)
-    assert life["environment"]["HBP_GATE_SOCKET"] == "/run/hbp-gate/gate.sock"
-    # Who mounts what of the gate's: the life, the gate container, and provisioning, no one else.
+    # It answers the self-change gate's own process (its account, 10008), never the life.
+    assert gate["command"] == ["gate"] and gate["environment"]["HBP_GATE_CLIENT_UID"] == "10008"
+    asking = {v["target"]: (v["source"], bool(v.get("read_only"))) for v in selfchange["volumes"]}
+    assert asking["/run/hbp-gate"] == ("gate-sock", True) and asking["/srv/hbp/gate-stage"] == ("gate-stage", False)
+    assert selfchange["environment"]["HBP_GATE_SOCKET"] == "/run/hbp-gate/gate.sock"
+    assert "HBP_GATE_SOCKET" not in life["environment"]
+    # Who mounts what of the gate's: the gate's own process, the gate container, and provisioning;
+    # not the life.
     mounting = lambda volume: {n for n, s in services.items()                       # noqa: E731
                                for m in s.get("volumes") or [] if m.get("source") == volume}
-    assert mounting("gate-stage") == mounting("gate-sock") == {"life", "gate", "provision-spark"}
+    assert mounting("gate-stage") == mounting("gate-sock") == {"selfchange", "gate", "provision-spark"}
     # The gate container mounts no record, no token, no home of the life's.
     assert not {m["source"] for m in gate["volumes"]} & {"life-home", "record", "record-home", "record-sock", "web-sock"}
     # The limits follow the settings.
     data = _config(tmp_path / "limits", _cfg("spark", gate_memory="24g", gate_cpus="6"))
     assert int(data["services"]["gate"]["mem_limit"]) == 24 << 30 and float(data["services"]["gate"]["cpus"]) == 6
-    # The gate's sandbox off: no gate container, and the life has none of its mounts.
+    # The gate's sandbox off: no gate container, and the gate's process has none of its mounts.
     data = _config(tmp_path / "off", _cfg("spark", self_change_sandbox=False))
-    assert "gate" not in data["services"]
-    assert "/run/hbp-gate" not in {v["target"] for v in data["services"]["life"]["volumes"]}
+    assert "gate" not in data["services"] and "selfchange" in data["services"]
+    assert "/run/hbp-gate" not in {v["target"] for v in data["services"]["selfchange"]["volumes"]}
+
+
+@needs_compose
+def test_the_gates_own_process_alone_may_write_the_lifes_code(tmp_path):
+    """The self-change gate's own process (brain/guard/gatekeeper.py): its own account, no network,
+    of the life's its home (its clone of the code there is the gate's account's) and its socket;
+    the life asks it there, read-only, and has no stage or socket of the gate container's."""
+    services = _config(tmp_path / "on", _cfg("spark"))["services"]
+    gate, life = services["selfchange"], services["life"]
+    assert gate["user"] == "10008:10008" and gate["network_mode"] == "none" and gate["read_only"]
+    assert gate["cap_drop"] == ["ALL"] and gate["security_opt"] == ["no-new-privileges:true"]   # no sandbox exception
+    assert not gate.get("deploy") and not gate.get("devices")
+    assert gate["command"] == ["selfchange"] and gate["environment"]["HBP_SELFCHANGE_LIFE_UID"] == "10001"
+    assert gate["environment"]["HBP_SELF_CHANGE"] == "auto"
+    volumes = {v["target"]: (v["source"], bool(v.get("read_only"))) for v in gate["volumes"]}
+    assert volumes == {"/srv/hbp/life": ("life-home", False), "/var/lib/hbp-selfchange": ("selfchange-state", False),
+                       "/run/hbp-selfchange": ("selfchange-sock", False), "/srv/hbp/gate-stage": ("gate-stage", False),
+                       "/run/hbp-gate": ("gate-sock", True)}
+    lives = {v["target"]: (v["source"], bool(v.get("read_only"))) for v in life["volumes"]}
+    assert lives["/run/hbp-selfchange"] == ("selfchange-sock", True)
+    assert life["environment"]["HBP_SELFCHANGE_SOCKET"] == "/run/hbp-selfchange/selfchange.sock"
+    assert life["environment"]["PYTHONNOUSERSITE"] == "1"
+    mounting = lambda volume: {n for n, s in services.items()                       # noqa: E731
+                               for m in s.get("volumes") or [] if m.get("source") == volume}
+    assert mounting("selfchange-state") == {"selfchange", "provision-spark"}
+    assert mounting("selfchange-sock") == {"selfchange", "life", "provision-spark"}
+    # In a robot body, the gate's own mode is propose: the life's own --self-change cannot raise it.
+    robot = _config(tmp_path / "robot", {**_cfg("spark"), "spark": {**_cfg("spark")["spark"], "lives_in": "robot"}})
+    assert robot["services"]["selfchange"]["environment"]["HBP_SELF_CHANGE"] == "propose"
 
 
 # ------------------------------------------------------------------ ./hbp check
@@ -416,11 +448,11 @@ def _gate_info(**changes) -> dict:
     return info
 
 
-def _exec_answers(life_said: dict, other_said: dict, gate_probe: dict, stage: str = "2750 10001:10005"):
+def _exec_answers(life_said: dict, other_said: dict, gate_probe: dict, stage: str = "2750 10008:10005"):
     def exec_in(cfg, home, docker, service, command):
         text = ""
         if "brain.guard.sidecar" in command:
-            text = json.dumps(life_said if service == "life" else other_said)
+            text = json.dumps(life_said if service == "selfchange" else other_said)
         elif "brain.guard.containment" in " ".join(command):
             text = json.dumps(gate_probe)
         elif "refused.py" in " ".join(command):
@@ -439,18 +471,10 @@ def test_check_reads_the_gate_containers_boundaries_and_who_may_ask_it(monkeypat
                          {"held": True, "why": "held: ..."})
     monkeypatch.setattr(hbp, "exec_in", good)
 
-    class AsLife:                                    # the life's question, in its own container
-        def run(self, command, check=True, capture=False):
-            assert "brain.guard.sidecar" in command and "life" in command
-            return hbp.exec_in(None, None, None, "life", command)
-
-    monkeypatch.setattr(hbp, "as_life_command", lambda cfg, home, docker, command, cwd=None, interactive=None:
-                        ["docker", "compose", "exec", "-T", "life", *command])
-
     def rows(info):
         monkeypatch.setattr(hbp, "inspect", lambda docker, cfg, home, service: info)
         report = hbp.Report()
-        hbp.check_gate(_cfg("spark"), Path("/x"), AsLife(), report)
+        hbp.check_gate(_cfg("spark"), Path("/x"), None, report)
         return {name: (state, detail) for name, state, detail in report.rows}
 
     found = rows(_gate_info())
@@ -469,12 +493,14 @@ def test_check_reads_the_gate_containers_boundaries_and_who_may_ask_it(monkeypat
         state, detail = rows(_gate_info(**change))["gate container"]
         assert state == "FAIL" and said in detail, (change, detail)
     assert rows(_gate_info(State={"Running": False})) == {"gate container": ("FAIL", "not running: ./hbp up")}
-    # The stage without its setgid bit: what the life stages would not be the gate's to read.
-    monkeypatch.setattr(hbp, "exec_in", _exec_answers({"held": True, "why": "held"},
-                                                      {"held": False, "why": "uid 10005 may not ask the gate container"},
-                                                      {"held": True, "why": "held"}, stage="750 10001:10005"))
-    state, detail = rows(_gate_info())["gate container"]
-    assert state == "FAIL" and "the stage is 750 10001:10005, not 2750 10001:10005" in detail
+    # The stage without its setgid bit: what the gate's process stages would not be the gate's to read;
+    # and the stage the life's, as it was before the gate had a process of its own.
+    for stage in ("750 10008:10005", "2750 10001:10005"):
+        monkeypatch.setattr(hbp, "exec_in", _exec_answers({"held": True, "why": "held"},
+                                                          {"held": False, "why": "uid 10005 may not ask the gate container"},
+                                                          {"held": True, "why": "held"}, stage=stage))
+        state, detail = rows(_gate_info())["gate container"]
+        assert state == "FAIL" and f"the stage is {stage}, not 2750 10008:10005" in detail
     monkeypatch.setattr(hbp, "exec_in", good)
     # Another account answered: red.
     monkeypatch.setattr(hbp, "exec_in", _exec_answers({"held": True, "why": "held"}, {"held": True, "why": "held"},
@@ -485,28 +511,83 @@ def test_check_reads_the_gate_containers_boundaries_and_who_may_ask_it(monkeypat
     assert report.rows == []
 
 
+def test_check_reads_the_gates_own_process_and_who_owns_the_lifes_code(monkeypatch):
+    """./hbp check: the self-change gate's process runs as its own account, without network, with the
+    life's home, its state and its socket (and, with the sandbox, the gate container's stage and
+    socket); the life's home is root's and its code the gate's; the life has none of the gate
+    container's mounts."""
+    owners = ["0 751", "10008 755", "10008 755", "10008 755"]
+
+    def info(service, **changes):
+        mounts = {"selfchange": [("/srv/hbp/life", "life-home", True), ("/var/lib/hbp-selfchange", "selfchange-state", True),
+                                 ("/run/hbp-selfchange", "selfchange-sock", True), ("/srv/hbp/gate-stage", "gate-stage", True),
+                                 ("/run/hbp-gate", "gate-sock", False)],
+                  "life": [("/srv/hbp/life", "life-home", True), ("/run/hbp-selfchange", "selfchange-sock", False)]}[service]
+        out = {"State": {"Running": True}, "Config": {"User": "10008:10008" if service == "selfchange" else "10001:10001"},
+               "HostConfig": {"NetworkMode": "none", "CapDrop": ["ALL"], "ReadonlyRootfs": True,
+                              "SecurityOpt": ["no-new-privileges:true"]},
+               "Mounts": [{"Destination": d, "Name": f"hbp_{n}", "RW": rw} for d, n, rw in mounts]}
+        out.update(changes.get(service, {}))
+        return out
+
+    def rows(**changes):
+        monkeypatch.setattr(hbp, "inspect", lambda docker, cfg, home, service: info(service, **changes))
+        monkeypatch.setattr(hbp, "exec_in", lambda cfg, home, docker, service, command: subprocess.CompletedProcess(
+            command, 0, "\n".join(changes.get("owners", owners)) + "\n", ""))
+        report = hbp.Report()
+        hbp.check_selfchange(_cfg("spark"), Path("/x"), None, report)
+        return {name: (state, detail) for name, state, detail in report.rows}
+
+    assert rows()["self-change gate"][0] == "ok"
+    state, detail = rows(owners=["10001 750", "10001 755", "10001 755", "10001 755"])["self-change gate"]
+    assert state == "FAIL" and "not root's 751 and the gate's (10008) 755" in detail       # the life's own, as before
+    state, detail = rows(life={"Mounts": [{"Destination": "/run/hbp-gate", "Name": "hbp_gate-sock", "RW": False}]})[
+        "self-change gate"]
+    assert state == "FAIL" and "the life's container mounts the gate container's socket or stage" in detail
+    state, detail = rows(selfchange={"Config": {"User": "10001:10001"}})["self-change gate"]
+    assert state == "FAIL" and "runs as 10001:10001" in detail
+    monkeypatch.setattr(hbp, "inspect", lambda docker, cfg, home, service: None)
+    report = hbp.Report()
+    hbp.check_selfchange(_cfg("spark"), Path("/x"), None, report)
+    assert report.rows == [("self-change gate", "FAIL", "not running: ./hbp up")]
+
+
 def test_check_says_where_the_gates_changes_are_tested(monkeypatch):
-    def rows(verdict, cfg=None):
+    """The life's own sandbox is for its helpers; where a change to its code is tested is the self-change
+    gate's own process's to say, asked as the life through its socket (which also shows it reaches it)."""
+    def rows(probe, status, cfg=None):
         def exec_in(cfg, home, docker, service, command):
+            assert service == "life"
             if "refused.py" in " ".join(command):
                 return subprocess.CompletedProcess(command, 0, json.dumps({"refused_all": True, "results": {}}), "")
-            return subprocess.CompletedProcess(command, 0, json.dumps(verdict), "")
+            if command == hbp.GATE_STATUS:
+                return subprocess.CompletedProcess(command, 0 if status else 1, json.dumps(status) if status else "",
+                                                   "" if status else "the self-change gate does not answer")
+            return subprocess.CompletedProcess(command, 0, json.dumps(probe), "")
         monkeypatch.setattr(hbp, "exec_in", exec_in)
         report = hbp.Report()
         hbp.check_life_sandbox(cfg or _cfg("spark"), Path("/x"), None, report)
         return {name: (state, detail) for name, state, detail in report.rows}
 
-    here = rows({"held": True, "why": "held: ...", "where": "here"})
-    assert here["life: the gate's sandbox"][0] == "ok" and here["self-change: where it is tested"][0] == "ok"
-    assert "in the life's own container" in here["self-change: where it is tested"][1]
     covered = "it cannot mount a /proc of its own here: ... /proc/driver/nvidia is mounted over it"
-    gate = rows({"held": False, "why": covered, "where": "gate container", "gate": {"held": True, "why": "held"}})
-    assert gate["life: the gate's sandbox"] == ("skip", f"does NOT hold in the life's own container ({covered})")
-    assert gate["self-change: where it is tested"][0] == "ok"
-    assert "in the gate container" in gate["self-change: where it is tested"][1]
-    nowhere = rows({"held": False, "why": covered, "where": "", "where_why": covered + "; and the gate container: ..."})
-    assert nowhere["life: the gate's sandbox"][0] == "FAIL"
+    gate = {"ok": True, "mode": "auto", "effective": "auto", "where": "gate container", "where_why": "held there"}
+    found = rows({"held": True, "why": "held: ..."}, gate)
+    assert found["life: its helpers' sandbox"] == ("ok", "holds in the life's own container")
+    assert found["self-change: where it is tested"][0] == "ok"
+    assert "in the gate container, decided by the gate's own process" in found["self-change: where it is tested"][1]
+    found = rows({"held": False, "why": covered}, gate)
+    assert found["life: its helpers' sandbox"][0] == "skip" and "a helper it writes waits for you" in \
+        found["life: its helpers' sandbox"][1]
+    assert found["self-change: where it is tested"][0] == "ok"
+    nowhere = rows({"held": True, "why": "held"}, {**gate, "effective": "propose", "where": "",
+                                                    "where_why": "the gate container does not answer"})
     assert nowhere["self-change: where it is tested"][0] == "FAIL" and "propose" in nowhere["self-change: where it is tested"][1]
+    assert "the gate container does not answer" in nowhere["self-change: where it is tested"][1]
+    yours = rows({"held": True, "why": "held"}, {**gate, "mode": "propose", "effective": "propose", "where": ""})
+    assert yours["self-change: where it is tested"] == ("skip", "propose, as you set it: every change waits for you")
+    silent = rows({"held": True, "why": "held"}, {})
+    assert silent["self-change: where it is tested"][0] == "FAIL" and "does not answer" in \
+        silent["self-change: where it is tested"][1]
 
 
 def test_check_says_how_the_life_has_its_gpu(tmp_path, monkeypatch):

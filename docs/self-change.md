@@ -6,14 +6,14 @@ edit (`brain/guard/`).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="img/self-change-dark.svg">
-  <img alt="How it changes itself: each night the improve phase aims at its weakest measured skill, chooses a means (practise it, write a helper, change its code, tune its core) and keeps it only if the target rose more than a control did. A change to its code goes from the night on the Spark through the code relay (by night only, within the owner's budget, names stripped) and over TLS to the code writer on the gateway PC, which asks the Anthropic Messages API; the files come back to the gate, which runs the whole test suite on a contained copy; a kept change is committed as Self-change and measured the next night. Out of its reach: the gate and sandbox, how it is measured, its world and rewards, the code relay and writer, the keys, the record." src="img/self-change-light.svg" width="100%">
+  <img alt="How it changes itself: each night the improve phase aims at its weakest measured skill, chooses a means (practise it, write a helper, change its code, tune its core) and keeps it only if the target rose more than a control did. A change to its code goes from the night on the Spark through the code relay (by night only, within the owner's budget, names stripped) and over TLS to the code writer on the gateway PC, which asks the Anthropic Messages API; the files come back, and the night sends them as a diff over a socket to the gate's own process, under its own account, the only one that may write its code; it refuses a protected path by its own list and runs the whole test suite on a contained copy; a kept change is committed by the gate as Self-change, measured the next night and undone by the gate if worse. Out of its reach: the gate and sandbox, how it is measured, its world and rewards, the code relay and writer, the keys, the record, and any file of its code but through the gate." src="img/self-change-light.svg" width="100%">
 </picture>
 
 | What | How it decides | What decides whether it is kept | Undo |
 |---|---|---|---|
 | **Its core** (`/tune`) | It picks a training plan (speed, mix of new and known, length) or **growing** its workspace by a layer. It learns which plans help from what each did. | Sleep's guard: held-out text it never trains on must not get worse by more than 2%. Otherwise every weight, the target, the clock and the schedule are restored. | Automatic |
 | **Its helpers** (tools it writes) | It writes them when a task needs one. | With `--self-approve-tools on` and containment holding, it approves them itself, and they **always run contained**: your files hidden, no network, nothing writable outside their own directory. Network still needs you. | `/reject`, or delete from `workspace/tools` |
-| **Its code** (`/improve [why]`, and the night's `code` means) | It acts for a reason you give, or for the weakness its night measured. At night the Claude model you chose at setup writes the change ([below](#who-writes-its-code-changes)); by day, or without a code writer, its voice writes a diff. | The **whole test suite**, run contained on a copy of the code. In `auto` mode a change that passes is committed under the author `Self-change` and runs from the next start. In `propose` mode it waits for you. Nothing is ever pushed. | `/changes undo ID` or `python -m brain.guard.selfchange undo ID` (a revert commit) |
+| **Its code** (`/improve [why]`, and the night's `code` means) | It acts for a reason you give, or for the weakness its night measured. At night the Claude model you chose at setup writes the change ([below](#who-writes-its-code-changes)); by day, or without a code writer, its voice writes a diff. | The **gate's own process** ([below](#the-gates-own-process)), as an account of its own: the **whole test suite**, run contained on a copy of the code. In `auto` mode a change that passes is committed under the author `Self-change` and runs from the next start. In `propose` mode it waits for you. Nothing is ever pushed. The life cannot write its code itself. | `/changes undo ID`, `./hbp changes undo ID` (a revert commit, by the gate) |
 
 ## Improving itself, every night
 
@@ -179,6 +179,100 @@ and the real network can show**: that your key and model are accepted (`./hbp ch
 --code-writer` makes one very small request), what the model writes for a real weakness, how
 often the cache is read, and what a night really costs.
 
+## The gate's own process
+
+**Why.** The gate (`brain/guard/selfchange.py`) used to run inside the life's own process, with
+the tree it guards writable by that process. A change it kept ran in the same process as the
+gate: it could call the gate's apply itself, empty the protected set in memory, or simply open
+any file of its code and write it. The protected set bound the diff, never what kept code
+does. Now the code it runs is not its to write, and the gate is somewhere else.
+
+```
+ the life (hbp-life, 10001)                     the gate's own process (hbp-selfchange, 10008)
+ ┌───────────────────────────────┐  Unix socket  ┌──────────────────────────────────────────┐
+ │ improve / write_change / the  │  SO_PEERCRED  │ brain/guard/gatekeeper.py, run by path:  │
+ │ code writer: a diff + reason ─┼──────────────▶│  brain/guard/ alone, never `brain`       │
+ │                               │               │ PROTECTED from its own code (its list)   │
+ │ GateClient: propose, changes, │◀──────────────┼─ the verdict (and its record's row)      │
+ │ undo; no apply, no PROTECTED  │   the verdict │ the candidate: a git worktree in its own │
+ │                               │               │  state; the whole suite, contained ─────┼──▶ gate container
+ │ its code: read-only to it     │               │ kept: commits to the life's clone        │    (hbp-gate: no GPU,
+ │  (another account's; in the   │               │ undo: a revert commit                    │     no network)
+ │  containers, its home root's) │               │ its record: every diff, reason, who      │
+ │ its own: checkpoints/,        │               │  asked, what became of it                │
+ │  workspace/, corpora/,        │               └──────────────────────────────────────────┘
+ │  research/, experiments/      │
+ └───────────────────────────────┘
+```
+
+* **Who writes its code.** Its clone of the code (`/srv/hbp/life/human-brain-project`) belongs to
+  its own account, `hbp-selfchange`, made with umask 022: the life reads every file and can
+  write none. The life's home above it is root's (0751), so the life cannot rename or replace
+  the clone either. The folders the life does write (`checkpoints/`, `workspace/`, `corpora/`,
+  `research/`, `experiments/`, all protected from self-change) are its own, 0700; so are
+  `.config`, `.brain` and `.cache` in its home. Its environment turns off Python's user site
+  (`PYTHONNOUSERSITE=1`), which would otherwise run a `.pth` of its own at every start. In the
+  accounts' way its units also mount the clone read-only, its own folders excepted.
+* **Who runs the gate.** The deployment starts it, never the life: compose service
+  `selfchange` (no network, no GPU, no record, no token; of the life's, its home, through which
+  it reaches only the clone), or `hbp-selfchange.service`. Its code is the deployment's (the
+  image's, or your checkout `/srv/hbp/code`), run by path in isolated mode (`python -I
+  .../brain/guard/gatekeeper.py serve`) and read from `brain/guard/` alone: never the package
+  `brain`, whose `__init__.py` the being may change, and never the tree it guards. The
+  protected set it enforces is the one in its own code.
+* **How the life asks.** A Unix socket, `/run/hbp-selfchange/selfchange.sock`, in a folder the
+  life mounts read-only. The gate reads who connected from the socket itself (`SO_PEERCRED`)
+  before a byte of the request: the life's account may ask for the gate's state, its changes,
+  one change with its diff, propose a change (a diff, its reason, at most a stricter mode and
+  less time) and undo one that was kept; your account (and the gate's own, which only you can
+  act as) may also approve one that waits; anyone else is refused. A request is bounded
+  (2 MiB; a diff 1 MiB). What comes back is the verdict.
+* **What is logged.** Every change the gate decides, with its diff, its reason, who asked and
+  what became of it, is in the gate's own record (`changes.jsonl` in its state,
+  `/var/lib/hbp-selfchange`), which the life cannot write; its log says each request and
+  verdict (`./hbp logs selfchange`). The life's research record keeps a `selfchange` row for
+  each verdict it heard, as before.
+* **The trial.** The gate's process makes a candidate (a git worktree at the current commit, in
+  its own state), applies the diff there, and runs the whole suite contained: in the gate
+  container in the containers (the gate's process has no namespace exception of its own), on
+  the host in the accounts' way. A passing change is committed by the gate; a change waiting
+  for you is applied by the gate when you approve it, its paths checked again. The gate's git
+  never runs a hook.
+
+**What each attempt meets.**
+
+| A kept change that... | What happens |
+|---|---|
+| writes a protected file, or any file of its code, with `open()` | refused by the kernel: the file is another account's (read-only, in the accounts' way, as well) |
+| renames its clone away and puts its own in its place | refused: the home it is in is root's |
+| calls the gate's apply in the life's process | there is no gate there: the client has nothing that applies; an engine it makes there cannot write the tree (git cannot write the index) |
+| empties `PROTECTED` in the life's memory | changes nothing: the gate's process enforces its own list |
+| sends a protected diff with a reason, a mode, flags or a claimed approval | refused by the gate's process; only your account approves, and an approved diff is checked again |
+| plants a `.pth` or `usercustomize.py` to run at every start | not read: Python's user site is off for the life |
+| writes a git hook into the clone for the gate to run | cannot write the clone; and the gate's git runs no hook |
+
+**What still works.** Everything it did: by night the improve phase proposes a change (written by
+its voice or the code writer), the gate tests it contained and keeps it or not, the next night
+measures it and asks the gate to undo it if it made things worse; by day `/improve`, `/changes`,
+`/changes undo ID` and (yours) `/changes approve ID`. Its helpers are written, approved (by
+itself where you allow it) and kept in its workspace, which is its own, and run in its own
+containment. The code writer's files arrive through the code relay as before and go to the gate
+as a diff. Your later commits come in as merges, made as the gate's account (`./hbp update`).
+
+**Where it cannot be made safe, it is off, and says so.** The life connects to the gate with
+`brain/guard/gatekeeper.connect`. Where no gate process is named for it (`$HBP_SELFCHANGE_SOCKET`),
+or the code it runs is writable by its own process (one account on one machine, root, a tree of
+its own), a change it kept could write any file of its code, and no gate beside it could stop
+that. Then self-change is **off**: it says `[self-change] OFF: why` at the start, every change
+is refused with the reason, and the improve phase does not choose to change its code. There is
+never a weaker gate in the life's own process. On one machine without containers, the two
+accounts' way is `deploy/accounts.sh` ([setup-without-containers.md](setup-without-containers.md),
+step 5); without it, the being can still practise, tune and write helpers.
+
+**What remains.** Kept code still runs as the life, with everything the life's account can do
+(H1 in [security-review.md](security-review.md)): its own files, its world, its devices. What it
+can no longer do is change its code, or the gate, except through the gate.
+
 ## Autonomy needs containment
 
 Containment (`brain/guard/containment.py`) uses Linux namespaces. It hides your home
@@ -189,19 +283,21 @@ is put back read-only, so a virtual environment under your home still works. The
 runs with no capabilities at all, even inside its own namespaces, so it cannot unmount
 what hides your files or make a read-only mount writable again.
 
-It is **probed, never assumed**. On every start it tries to read a hidden file, write
-outside its box, open a socket and unmount what hides things, and it holds only if all of
-those fail. Where the probe fails, `auto` becomes `propose` and self-approved helpers
-become pending, unless the gate container holds (below): then its code changes are tested
-there and still kept by themselves. The life (`run_life.py`, `live_in_world.py`) says which
-when it starts (`[self-change] containment holds ...`, `... holds in the gate container, not
-here (why)` or `... does NOT hold here (why)`), as `talk.py` does;
-`python -m brain.guard.containment` prints both probes and where the work runs.
+It is **probed, never assumed**. Before every change, the gate's process tries to read a
+hidden file, write outside its box, open a socket and unmount what hides things, and it holds
+only if all of those fail; the life probes its own for its helpers. Where the gate's probe
+fails, `auto` becomes `propose`, unless the gate container holds (below): then its code changes
+are tested there and still kept by themselves. Where the life's own fails, self-approved
+helpers become pending. The life (`run_life.py`, `live_in_world.py`) says which when it starts
+(`[self-change] ... run contained in the gate container, is kept by the gate (auto)`,
+`... waits for the owner (propose: why)`, and its helpers' containment), as `talk.py` does;
+`python -m brain.guard.containment` prints a probe and where contained work runs.
 
 **In containers** (the default deployment, [setup.md](setup.md)) the sandbox is made
-inside the life's container, which Docker's defaults would refuse. The life's container
-(and the gate container beside it, below) alone have a narrow exception, on by default on
-the Spark (`deploy/compose.selfchange.yaml`):
+inside a container, which Docker's defaults would refuse. The gate container (below), where a
+change's tests run, and the life's container, where its helpers run, alone have a narrow
+exception, on by default on the Spark (`deploy/compose.selfchange.yaml`); the gate's own
+process, which may write the life's code, has none:
 Docker's own seccomp profile plus `unshare` (a user namespace with mount, network, IPC and
 PID namespaces, nothing else) and the mount calls; AppArmor `hbp-life`, Docker's
 `docker-default` plus `userns,` and the sandbox's own mounts; and Docker's masks over
@@ -222,27 +318,26 @@ mounted over the container's, and NVIDIA's runtime hook mounts a tmpfs at
    (`/etc/cdi/hbp-life.json`, `hbp.local/gpu`): the same devices, libraries and hooks, nothing
    mounted under `/proc`. Nothing of the GPU then covers its `/proc`, so its own sandbox can
    hold with the GPU in the container (rehearsal.md's Spark checklist confirms it there).
-2. **Where it still does not hold** (no CDI, or anything else over its `/proc`), the gate's
-   contained runs go to **the gate container** beside the life (`brain/guard/sidecar.py`,
+2. **The gate's contained runs** go to **the gate container** (`brain/guard/sidecar.py`,
    service `gate`): CPU only, no GPU, no network, the same profiles, an account of its own,
-   and of the life's only what the life stages for a run (read-only) and a socket that
-   answers the life's account alone. It runs exactly the work the life would, in the same
-   containment, which holds there because nothing covers its `/proc`; each run has a time
-   limit and its output is capped. The change is kept by itself as before, and its record
-   says `contained in the gate container`. Helpers it approves itself are not run there:
-   they need the life's own containment, and wait for you without it.
-3. **Neither:** the gate asks you (`propose`), as before, and says why.
+   and only what the gate's own process stages for a run (read-only) and a socket that
+   answers that process's account alone. Containment holds there because nothing covers its
+   `/proc`; each run has a time limit and its output is capped. The change is kept by the gate
+   as before, and its record says `contained in the gate container`. Helpers the life approves
+   itself are not run there: they need the life's own containment, and wait for you without it.
+3. **Without the gate container** (`--no-self-change-sandbox`, or it does not answer or hold):
+   the gate asks you (`propose`), and says why.
 
-The gate chooses each time, in that order. Which is in use and why: the life's start line,
-and `./hbp check` ("life's GPU", "life: the gate's sandbox", "self-change: where it is tested",
-and the gate container's own rows). To see a change applied by itself:
-`./hbp as-life --cwd /opt/hbp/code python deploy/container/selfchange_trial.py` ends `Kept by
-itself: passed the whole test suite, contained ...`, and the being's own are
-`./hbp as-life python -m brain.guard.selfchange list` (`applied`, author `Self-change`).
-[setup.md](setup.md) has the steps.
+Which is in use and why: the life's start line, and `./hbp check` ("life's GPU", "life: its
+helpers' sandbox", "self-change: where it is tested", "self-change gate", and the gate
+container's own rows). To see a change applied by itself: `./hbp compose run --rm --no-deps -T
+selfchange run python /opt/hbp/code/deploy/container/selfchange_trial.py` ends `Kept by itself:
+passed the whole test suite, contained in the gate container ...`, and the being's own are
+`./hbp changes` (`applied`, author `Self-change`). [setup.md](setup.md) has the steps.
 
-**Without containers** (the accounts' way), some distributions restrict unprivileged
-namespaces (Ubuntu 24.04 does through AppArmor). To allow them there:
+**Without containers** (the accounts' way), the gate's process (`hbp-selfchange.service`) runs
+the suite contained on the host. Some distributions restrict unprivileged namespaces (Ubuntu
+24.04 does through AppArmor). To allow them there:
 `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`. That is your decision,
 because it affects every program on the machine.
 
@@ -251,11 +346,12 @@ could still cross it, and GPU devices stay usable (in the life's container; the 
 container has none). A contained run's output is capped (its end is kept).
 
 **A kept code change is not contained once it runs.** Containment covers *testing* a
-change. After it is kept, it runs at the next start as part of the brain, with the
-brain's permissions. The gate guards that point: the change passed the whole suite,
-it cannot touch the protected set, it is on the record, and one command reverts it.
-For a stronger line, run with `--self-change propose`, which leaves every change for
-you to read. Or run `talk.py` as a user that owns nothing you would miss.
+change. After it is kept, it runs at the next start as part of the brain, with the life's
+account's permissions. It cannot write its code, or the gate's ([above](#the-gates-own-process)):
+the change passed the whole suite, it did not touch the protected set, it is on the gate's
+record, and one command reverts it. But it can do whatever the life's account can (H1 in
+[security-review.md](security-review.md)). For a stronger line, run with `--self-change
+propose`, which leaves every change for you to read.
 
 ## What it cannot change
 
@@ -282,7 +378,8 @@ These are protected, and any change touching them is refused with the reason:
 - **Checkpoint saving, `.git` and `.github/`, data, checkpoints and the workspace.**
 
 Everything else is open to it, including its own agency code, its regions and its
-configuration.
+configuration: through the gate, never by writing a file of its code itself, which it cannot
+([above](#the-gates-own-process)).
 
 ## Growing
 
@@ -301,8 +398,9 @@ Growth is considered only when three tuning rounds in a row have learned less th
 
 ## On the record
 
-- Every change, refused or kept, is in `workspace/self/changes.jsonl` and in its
-  autobiography.
+- Every change, refused or kept, is in the gate's own record (`changes.jsonl` in its state:
+  the diff, the reason, who asked, the verdict), which the life cannot write; and in its
+  autobiography, and a `selfchange` row of the research record.
 - The model calls that write a change are logged as its own act (`change`) and
   licensed by that decision, so the "who decides" audit still requires zero unlicensed
   calls.

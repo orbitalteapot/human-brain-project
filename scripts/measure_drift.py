@@ -46,7 +46,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from torch.utils.data import DataLoader  # noqa: E402
 
 from brain.brain import Brain  # noqa: E402
-from brain.checkpoint import load_compatible  # noqa: E402
+from brain.checkpoint import load_compatible, load_payload  # noqa: E402
 from brain.config import Config  # noqa: E402
 from brain.curriculum import Curriculum  # noqa: E402
 from brain.data import MediaWindowDataset, TextCorpusDataset  # noqa: E402
@@ -95,7 +95,7 @@ def session_for(cfg, checkpoint: Path, store: str = "life") -> InteractionSessio
     carries from training (a revision without ``life`` carries nothing). ``store``:
     ``life`` recalls the episodes it formed while training (as measure_introspection
     does), ``empty`` a first conversation's empty store (what talk.py starts with)."""
-    payload = torch.load(checkpoint, map_location="cpu", weights_only=False)
+    payload = load_payload(checkpoint, map_location="cpu")
     torch.manual_seed(5)
     model = Brain(cfg)
     load_compatible(model, payload["model"])

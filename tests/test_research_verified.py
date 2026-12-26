@@ -315,7 +315,7 @@ def test_forgetting_through_the_writer_keeps_the_prefix(tmp_path):
     _live(kept, fork_clock, 30)                                      # two days, naming Anna
     head = verify(kept).head
     registry = Registry.at(root)
-    registry.add("Anna", "researcher", text_version="2")
+    registry.add("Anna", "researcher", text_version="1")
     registry.save()
     prefix = vp.read(root)
     stores = gov.Stores(record=root, checkpoint=None, household=None, journal=None)
@@ -548,7 +548,7 @@ def test_the_checks_of_forgetting_read_only_the_rows_the_prefix_indexes(tmp_path
 
     root, other, clock = _anchored(tmp_path, days=3)
     registry = Registry.at(root)
-    registry.add("Anna", "researcher", text_version="2")
+    registry.add("Anna", "researcher", text_version="1")
     registry.save()
     stores = gov.Stores(record=root, checkpoint=None, household=None, journal=None)
     report = gov.forget_person("Anna", stores, log=lambda text: None, clock=clock)

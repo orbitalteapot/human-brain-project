@@ -4,6 +4,12 @@ The owner's decision is that the being may change its own code and helpers. This
 that is done so that every change is tested, recorded and reversible, and so that the
 things that make its self-knowledge *mean* something stay out of its reach.
 
+**Where it runs.** In a process of its own, as an account of its own (``gatekeeper.py``):
+the one account that may write the life's code, which the life reads and cannot write. The
+life only sends it a change and reads back the verdict; nothing in the life's process applies
+a change, and a change it kept cannot write its code itself (docs/self-change.md, "The gate's
+own process").
+
 **The path of a change.** A change is a unified diff, written by an instrument it
 consults (as its replies are) for a reason it states — normally a goal it is failing
 to make progress on. The gate then:
@@ -22,8 +28,8 @@ to make progress on. The gate then:
    Nothing is ever pushed.
 
 **Autonomy needs containment.** ``auto`` only takes effect where containment holds
-(``containment.choose()``): here, where its probe holds; else, in the containers, in the gate
-container beside the life (``sidecar.py``), where that one answers and its own probe holds.
+(``containment.choose()``): here (in the gate's own process), where its probe holds; else, in the
+containers, in the gate container (``sidecar.py``), where that one answers and its own probe holds.
 Elsewhere the gate would have to run code nobody read with your permissions, so the change
 waits for you instead and says why.
 
@@ -50,8 +56,11 @@ because a self that can edit these can make any claim about itself true:
 * checkpoint saving, the version control directory, and data.
 
 **Undo** is ``undo(change_id)``: a revert commit, also under ``Self-change``, so the
-history shows both. A change that breaks the next start can be undone from the command
-line without the brain running (``python -m brain.guard.selfchange undo ID``).
+history shows both; the life's night asks the gate's process for it, as the owner does
+(``python -m brain.guard.gatekeeper undo ID``, ``./hbp changes undo ID``). The gate's process
+does not run the being's code, so it answers even when a change broke the life's next start;
+where it is not running, the gate's own account can undo one straight on its record
+(``python -m brain.guard.selfchange undo ID --repo TREE --state DIR``).
 """
 
 from __future__ import annotations
@@ -198,8 +207,8 @@ MODES = ("auto", "propose", "off")
 class Change:
     """One proposed change and what became of it: its reason and diff, the files it touches,
     its status (``new`` waiting for the owner, ``refused``, ``failed``, ``passed``,
-    ``applied`` or ``undone``), the gate's detail, the tail of the contained test run, and
-    the commit it became."""
+    ``applied`` or ``undone``), the gate's detail, the tail of the contained test run, the
+    commit it became, and who asked for it."""
 
     id: str
     reason: str
@@ -211,14 +220,32 @@ class Change:
     commit: str = ""
     created: float = field(default_factory=time.time)
     decided: float = 0.0
+    by: str = ""                      # who asked: "the life", "the owner" (the gate process says)
+
+
+#: What the gate's git never does, whatever the repository's own settings say: run a hook
+#: (``post-checkout`` runs on ``worktree add``, ``post-commit`` even with ``--no-verify``) or
+#: a file-system monitor command. Both are programs named by files in the tree it guards.
+GIT_SAFE = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false")
 
 
 def _git(repo: Path, *args: str, input: Optional[str] = None, check: bool = True,
          env: Optional[Dict[str, str]] = None) -> subprocess.CompletedProcess:
+    """``git -C repo ARGS`` with ``GIT_SAFE``, its output as text."""
     full_env = dict(os.environ)
     full_env.update(env or {})
-    return subprocess.run(["git", "-C", str(repo), *args], input=input, text=True,
+    return subprocess.run(["git", *GIT_SAFE, "-C", str(repo), *args], input=input, text=True,
                           capture_output=True, check=check, env=full_env)
+
+
+def stricter(mode: str, other: Optional[str]) -> str:
+    """The stricter of two modes (``off`` before ``propose`` before ``auto``); ``other`` None or
+    empty: ``mode``. What the life asks for can only lower what the owner set."""
+    if not other:
+        return mode
+    if other not in MODES:
+        raise ValueError(f"mode must be one of {MODES}")
+    return max(mode, other, key=MODES.index)
 
 
 def is_protected(path: str) -> bool:
@@ -328,18 +355,25 @@ def protection_reason(path: str) -> str:
 
 
 class SelfChange:
-    """The gate, with a record of every change it has seen."""
+    """The gate's engine, with a record of every change it has seen.
+
+    It runs in the gate's own process (``gatekeeper.py``), as an account of its own that may
+    write the tree it guards: the life only sends it a diff and reads back the verdict. Made
+    in any other process it judges a tree that process can write, so it guards nothing; the
+    tests and the owner's tools use it directly on trees of their own. ``record`` and
+    ``work`` (where each candidate is tested) are the gate's own folders there, never in the
+    tree it guards."""
 
     def __init__(self, repo: Union[str, Path], mode: str = "auto",
                  record: Optional[Union[str, Path]] = None, timeout: float = 3600.0,
-                 test_command: Optional[Sequence[str]] = None):
+                 test_command: Optional[Sequence[str]] = None, work: Optional[Union[str, Path]] = None):
         if mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}")
         self.repo = Path(repo).resolve()
         self.mode = mode
         self.timeout = timeout
         self.record_path = Path(record) if record else self.repo / "workspace" / "self" / "changes.jsonl"
-        self.candidates = self.repo / "workspace" / "self" / "candidates"
+        self.candidates = Path(work) if work else self.repo / "workspace" / "self" / "candidates"
         self.test_command = list(test_command) if test_command else [
             sys.executable, "-E", "-s", "-m", "pytest", "tests", "-q", "-x", "-p", "no:cacheprovider"]
         self.changes: Dict[str, Change] = {}
@@ -347,11 +381,19 @@ class SelfChange:
 
     # ------------------------------------------------------------- record
     def _load(self) -> None:
+        """Every change in the record, the newest row of each (a row a newer version of this
+        code wrote with fields it does not know keeps the ones it does)."""
         if self.record_path.exists():
+            known = set(Change.__dataclass_fields__)
             for line in self.record_path.read_text(encoding="utf-8").splitlines():
                 if line.strip():
                     row = json.loads(line)
-                    self.changes[row["id"]] = Change(**row)
+                    self.changes[row["id"]] = Change(**{k: v for k, v in row.items() if k in known})
+
+    def reload(self) -> None:
+        """The record read again: what the owner's command line decided meanwhile is seen."""
+        self.changes = {}
+        self._load()
 
     def _save(self, change: Change) -> None:
         self.changes[change.id] = change
@@ -359,29 +401,36 @@ class SelfChange:
         with self.record_path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(asdict(change)) + "\n")
 
-    def effective_mode(self) -> Tuple[str, str]:
+    def effective_mode(self, asked: Optional[str] = None) -> Tuple[str, str]:
         """The mode the gate acts in right now and why, when that is not the owner's:
-        ``auto`` falls back to ``propose`` where containment does not hold."""
-        mode, why, _where = self._mode_and_where()
+        ``auto`` falls back to ``propose`` where containment does not hold. ``asked``: a
+        stricter mode the one asking wants (it can only lower the owner's)."""
+        mode, why, _where = self._mode_and_where(asked)
         return mode, why
 
-    def _mode_and_where(self) -> Tuple[str, str, Optional[containment.Where]]:
+    def _mode_and_where(self, asked: Optional[str] = None) -> Tuple[str, str, Optional[containment.Where]]:
         """The mode it acts in, why when that is not the owner's, and where a test run goes."""
-        if self.mode != "auto":
-            return self.mode, "", None
+        mode = stricter(self.mode, asked)
+        if mode != "auto":
+            return mode, "", None
         where = containment.choose()
         if not where:
             return "propose", f"containment is not available on this machine ({where.why}), so changes wait for you", None
         return "auto", "", where
 
     # --------------------------------------------------------------- gate
-    def propose(self, reason: str, diff: str) -> Change:
-        """Run a change through the gate. Returns it with its status and the evidence."""
+    def propose(self, reason: str, diff: str, mode: Optional[str] = None, timeout: Optional[float] = None,
+                by: str = "") -> Change:
+        """Run a change through the gate. Returns it with its status and the evidence.
+        ``mode``: a stricter mode than the owner's for this change (``propose``: it waits);
+        ``timeout``: less time for its tests than the gate's own limit; ``by``: who asked."""
         if not diff.endswith("\n"):
             diff += "\n"
-        change = Change(id=uuid.uuid4().hex[:10], reason=reason.strip()[:2000], diff=diff)
-        if self.mode == "off":
-            return self._decide(change, "refused", "self-change is switched off by the owner")
+        change = Change(id=uuid.uuid4().hex[:10], reason=reason.strip()[:2000], diff=diff, by=by)
+        limit = self.timeout if timeout is None else max(min(float(timeout), self.timeout), 1.0)
+        if stricter(self.mode, mode) == "off":
+            return self._decide(change, "refused", "self-change is switched off by the owner"
+                                if self.mode == "off" else "self-change is switched off for this change")
         files, refusal = touched(self.repo, diff)
         change.files = files
         if refusal:
@@ -395,11 +444,13 @@ class SelfChange:
             applied = _git(where, "apply", "--whitespace=nowarn", "-", input=diff, check=False)
             if applied.returncode != 0:
                 return self._decide(change, "refused", f"does not apply: {applied.stderr.strip()[:300]}")
-            mode, why, contained = self._mode_and_where()
+            mode, why, contained = self._mode_and_where(mode)
             if mode == "auto" and contained is not None:
                 try:
+                    # The tree it guards and the gate's own record are hidden from the run.
                     result = containment.run_in(
-                        contained, self.test_command, where, hide=[self.repo], timeout=self.timeout,
+                        contained, self.test_command, where, hide=[self.repo, self.record_path.parent],
+                        timeout=limit,
                         env={"OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "PYTHONDONTWRITEBYTECODE": "1"},
                         tmp_size="4g")
                 except containment.Unavailable as error:
@@ -407,7 +458,7 @@ class SelfChange:
                     return self._decide(change, "new", change.detail)
                 change.tests = (result.stdout + "\n" + result.stderr)[-3000:]
                 if result.timed_out:
-                    return self._decide(change, "failed", f"the tests did not finish in {self.timeout:.0f} s")
+                    return self._decide(change, "failed", f"the tests did not finish in {limit:.0f} s")
                 if result.returncode != 0:
                     return self._decide(change, "failed", "the tests failed on the changed code")
                 change.detail = ("passed the whole test suite, contained"
@@ -457,10 +508,16 @@ class SelfChange:
         return [c for c in self.changes.values() if c.status == "new"]
 
     def approve(self, change_id: str) -> Change:
-        """The owner applies a waiting change (after reading it with ``show``)."""
+        """The owner applies a waiting change (after reading it with ``show``). Its paths are
+        checked again as when it was proposed: the record is a file, and a diff in it that
+        touches the protected set is refused whoever approves it."""
         change = self.changes[change_id]
         if change.status != "new":
             raise ValueError(f"change {change_id} is {change.status}, not waiting")
+        files, refusal = touched(self.repo, change.diff)
+        if refusal:
+            return self._decide(change, "refused", refusal)
+        change.files = files
         head = _git(self.repo, "rev-parse", "HEAD").stdout.strip()
         change.detail = "applied by the owner"
         return self._apply(change, head)
@@ -497,9 +554,12 @@ class SelfChange:
 
 
 def editable_files(repo: Union[str, Path], limit: int = 200) -> List[Tuple[str, str]]:
-    """The Python files it may change, each with the first line of its docstring."""
+    """The Python files it may change, each with the first line of its docstring. The life
+    reads its code here, where it is another account's (the gate's) and read-only to it: git
+    is told to trust the tree for this one listing (``safe.directory``)."""
     repo = Path(repo)
-    listed = _git(repo, "ls-files", "*.py", check=False).stdout.splitlines()
+    trusted = str(repo.resolve())
+    listed = _git(repo, "-c", f"safe.directory={trusted}", "ls-files", "*.py", check=False).stdout.splitlines()
     out: List[Tuple[str, str]] = []
     for path in sorted(listed):
         if is_protected(path):
@@ -530,15 +590,23 @@ def extract_diff(text: str) -> str:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """``python -m brain.guard.selfchange list | show ID | approve ID | undo ID``: the
-    owner's review of the being's changes. Approving applies a waiting change as it is."""
+    owner's review of the being's changes, straight on the gate's record (``--state``: the gate's
+    own folder) and the tree it guards, as the gate's own account (the one that may write the
+    tree), for when the gate's process is not running; with it running, ``python -m
+    brain.guard.gatekeeper`` (``./hbp changes``) asks it. Approving applies a waiting change as
+    it is, its paths checked again."""
     import argparse
 
     parser = argparse.ArgumentParser(description="Review or undo the being's changes to its code.")
     parser.add_argument("action", choices=["list", "show", "approve", "undo"])
     parser.add_argument("change", nargs="?")
     parser.add_argument("--repo", default=".")
+    parser.add_argument("--state", default=None,
+                        help="the gate's own folder, its record in it (/var/lib/hbp-selfchange where it runs)")
     args = parser.parse_args(argv)
-    gate = SelfChange(args.repo, mode="propose")
+    state = Path(args.state) if args.state else None
+    gate = SelfChange(args.repo, mode="propose", record=state / "changes.jsonl" if state else None,
+                      work=state / "candidates" if state else None)
     if args.action == "list":
         print(gate.describe(limit=50))
     elif args.action == "show":

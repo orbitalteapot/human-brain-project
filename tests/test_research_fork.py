@@ -293,7 +293,6 @@ def test_a_dead_run_whose_process_id_was_reused_is_seen_as_dead(tmp_path):
     processes afresh, so another process may hold that id now: the marker also says the
     machine's boot and when its process started, and a process that is not that one does
     not keep the run (and its copy of the life) counted as running."""
-    import os
     import subprocess
 
     home = tmp_path / "e1"
@@ -318,5 +317,3 @@ def test_a_dead_run_whose_process_id_was_reused_is_seen_as_dead(tmp_path):
     finally:
         other.kill()
         other.wait()
-    marker.write_text(json.dumps({"pid": os.getpid(), "since": 0}))
-    assert experiment.running() == [1]                      # a marker from before: by its id, as before

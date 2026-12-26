@@ -155,11 +155,9 @@ class SelfSystem(nn.Module):
     def _load_from_state_dict(self, *args, **kwargs) -> None:
         """Load the scales, then make sure they are still float32.
 
-        A normal load copies into the existing float32 buffer, so a checkpoint written
-        before this fix — when the scales were saved as bf16 — loads into float32 (with
-        the rounding the old run already suffered, which cannot be undone). The guard
-        is for ``load_state_dict(..., assign=True)``, which replaces the buffer with
-        the checkpoint's own tensor and would otherwise bring bf16 straight back.
+        A normal load copies into the existing float32 buffer. The guard is for
+        ``load_state_dict(..., assign=True)``, which replaces the buffer with the
+        checkpoint's own tensor and would otherwise bring another dtype (bf16) in.
         """
         super()._load_from_state_dict(*args, **kwargs)
         for name in RUNNING_SCALES:

@@ -1,6 +1,7 @@
 # The life (DGX Spark), as its own account hbp-life (docs/security-review.md, H1; the owner's
-# decision). It runs its own clone of the code (/srv/hbp/life/human-brain-project, which its
-# self-change may change) with the owner's .venv, which it cannot; writes the research record
+# decision). It runs its own clone of the code (/srv/hbp/life/human-brain-project: only the
+# self-change gate's own process, hbp-selfchange.service, writes it) with the owner's .venv,
+# which it cannot change either; writes the research record
 # only through the record's writer (HBP_RECORD_SOCKET); and cannot see the owner's home
 # (tokens, ~/.brain keys), the record's files or the anchors' key. Settings: /etc/hbp/life.env
 # (root:hbp-life 0640: it reads them and cannot change them).
@@ -9,11 +10,12 @@
 # Installed by: sudo deploy/accounts.sh --owner $USER --install-units
 [Unit]
 Description=Human Brain Project: the life (run_life.py), as hbp-life
-After=network-online.target hbp-record.service hbp-web-gateway.service
+After=network-online.target hbp-record.service hbp-web-gateway.service hbp-selfchange.service
 # Its writer first; a writer restarted later is connected to again (rows it missed meanwhile
 # are counted as not written, as with a full disk: recording never stops the life). Its
-# computer's web gateway too: without it the computer has no connection, nothing more.
-Wants=network-online.target hbp-record.service hbp-web-gateway.service
+# computer's web gateway too: without it the computer has no connection, nothing more. And the
+# self-change gate's own process: without it, its changes to its code are refused until it answers.
+Wants=network-online.target hbp-record.service hbp-web-gateway.service hbp-selfchange.service
 
 [Service]
 Type=simple
@@ -24,6 +26,10 @@ EnvironmentFile=/etc/hbp/life.env
 Environment=HBP_RECORD_SOCKET=/run/hbp-record/record.sock HBP_WEB_SOCKET=/run/hbp-web/web.sock HOME=/srv/hbp/life
 WorkingDirectory=/srv/hbp/life/human-brain-project
 Environment=PYTHONUNBUFFERED=1
+# No Python of its own beside the .venv's: a user site's .pth would run at every start.
+Environment=PYTHONNOUSERSITE=1
+# Its code changes are asked of the self-change gate's own process, never applied here.
+Environment=HBP_SELFCHANGE_SOCKET=/run/hbp-selfchange/selfchange.sock
 ExecStart=/srv/hbp/code/.venv/bin/python run_life.py --world ${WORLD} --checkpoint ${CHECKPOINT} $LIFE_ARGS
 # A stop saves it (Living.save on SIGINT); a crash restarts it and it takes its body back.
 KillSignal=SIGINT
@@ -35,7 +41,10 @@ Nice=-2
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
-ReadWritePaths=/srv/hbp/life
+# Its code is the self-change gate's (hbp-selfchange.service), not its own to write: read-only here
+# as well; the folders in it that it writes are its own (docs/self-change.md).
+ReadWritePaths=/srv/hbp/life -/srv/hbp/life/human-brain-project/checkpoints -/srv/hbp/life/human-brain-project/workspace -/srv/hbp/life/human-brain-project/corpora -/srv/hbp/life/human-brain-project/research -/srv/hbp/life/human-brain-project/experiments
+ReadOnlyPaths=/srv/hbp/life/human-brain-project
 InaccessiblePaths=-/srv/hbp/research -/srv/hbp/record -/etc/hbp/record.env
 PrivateTmp=yes
 ProtectKernelTunables=yes

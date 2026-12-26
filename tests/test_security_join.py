@@ -390,7 +390,7 @@ def test_participants_issue_join_tokens_and_the_visitors_file(tmp_path, capsys):
 
     root, visitors = tmp_path / "research", tmp_path / "world" / "visitors.json"
     common = ["--root", str(root), "--visitors-file", str(visitors)]
-    assert main(common + ["add", "Anna Ruiz", "--role", "researcher", "--consent-version", "2"]) == 0
+    assert main(common + ["add", "Anna Ruiz", "--role", "researcher", "--consent-version", "1"]) == 0
     assert main(common + ["add", "Marit", "--role", "household"]) == 0
     token_file = root / "join" / "R01.token"
     assert stat.S_IMODE(token_file.stat().st_mode) == 0o600 and stat.S_IMODE(token_file.parent.stat().st_mode) == 0o700
@@ -416,7 +416,7 @@ def test_withdrawing_takes_the_name_out_of_the_visitors_file(tmp_path):
 
     root, visitors = tmp_path / "research", tmp_path / "visitors.json"
     common = ["--root", str(root), "--visitors-file", str(visitors)]
-    assert main(common + ["add", "Ben", "--role", "researcher", "--consent-version", "2"]) == 0
+    assert main(common + ["add", "Ben", "--role", "researcher", "--consent-version", "1"]) == 0
     assert "ben" in read_visitors(visitors)
     code = main(common + ["withdraw", "Ben", "--yes", "--checkpoint", "", "--household-memory", "",
                           "--journal", ""])
@@ -434,7 +434,7 @@ def test_a_join_under_the_name_of_one_who_withdrew_is_refused_saying_so(tmp_path
 
     root, visitors = tmp_path / "research", tmp_path / "visitors.json"
     common = ["--root", str(root), "--visitors-file", str(visitors)]
-    assert main(common + ["add", "Quinlan", "--role", "researcher", "--consent-version", "2"]) == 0
+    assert main(common + ["add", "Quinlan", "--role", "researcher", "--consent-version", "1"]) == 0
     assert main(common + ["withdraw", "Quinlan", "--yes", "--checkpoint", "", "--household-memory", "",
                           "--journal", "", "--experiments", ""]) in (0, 4)
     assert "quinlan" not in visitors.read_text().lower() and read_visitors(visitors) == {}
@@ -446,7 +446,7 @@ def test_a_join_under_the_name_of_one_who_withdrew_is_refused_saying_so(tmp_path
         assert not refused.ok and not refused.about_token and "withdrew" in refused.error, (name, token)
     assert rules.admit("visitor", "Someone", "").name == "guest 1"     # the door is open to others
     time.sleep(0.01)
-    assert main(common + ["add", "Quinlan", "--role", "researcher", "--consent-version", "2"]) == 0
+    assert main(common + ["add", "Quinlan", "--role", "researcher", "--consent-version", "1"]) == 0
     token = (root / "join" / "R02.token").read_text().strip()        # a new pseudonym, a new token
     assert read_withdrawn(visitors) == ("", frozenset())
     assert rules.admit("visitor", "Quinlan", token).name == "Quinlan"
