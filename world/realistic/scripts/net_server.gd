@@ -630,16 +630,18 @@ func _handle(s, m: Dictionary) -> void:
 			if s.name != "" and s.name != name_:
 				_send_text(s, {"type": "error", "error": "this connection has joined already"})
 				return
-			for other in sessions:
-				if other != s and other.name == name_ and other.ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
-					other.name = ""              # the newer connection takes the body over
-					other.ws.close(1000, "taken over")
 			var size = int(m.get("view", 0)) if m.get("view", 0) != null else 0
 			var r: Dictionary = world.join(name_, kind, size if kind == "being" else 0, bool(m.get("unnamed", false)),
 				str(m.get("body", "")) if m.get("body", null) != null else "")      # API 3: its body
 			if r.has("error"):
 				_send_text(s, {"type": "error", "error": r["error"]})
 				return
+			# Only a join the world let in takes the body over: one it refused (a person's
+			# name, a body that does not exist) leaves whoever holds the name where they are.
+			for other in sessions:
+				if other != s and other.name == name_ and other.ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
+					other.name = ""              # the newer connection takes the body over
+					other.ws.close(1000, "taken over")
 			s.name = name_
 			s.kind = kind
 			s.admin = bool(verdict.get("admin", false))
