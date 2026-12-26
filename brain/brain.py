@@ -642,6 +642,12 @@ class Brain(nn.Module):
         # cortex made of itself) and the neuromodulators' levels, read from the felt state
         # the insula carried (docs/brain-anatomy.md).
         carried = _carried(previous, batch)
+        # The felt state, as the insula holds it: everything after reads it from there, so it
+        # reaches choosing and speaking through the insula, not around it. The thalamus relays
+        # the body's state itself (below), to the insula.
+        body_state = interoception
+        if interoception is not None:
+            interoception = self.insula.carry(interoception)
         dopamine = self.vta.level(interoception)
         noradrenaline = self.locus_coeruleus.level(interoception)
         acetylcholine = self.basal_forebrain.level(interoception)
@@ -651,7 +657,7 @@ class Brain(nn.Module):
         # state is supplied the caller's `sensors` is used, which preserves the old
         # contract for checkpoints and callers that predate the self-system.
         sensor_latent = self.thalamus(
-            interoception.to(dtype) if interoception is not None else sensors
+            body_state.to(dtype) if body_state is not None else sensors
         )
         if wiring is not None:
             sensor_latent = wiring.into("thalamus", sensor_latent)   # connectome

@@ -507,3 +507,60 @@ def test_the_self_cortex_grows_keeping_what_it_computes():
     again = Brain(cfg)
     again.load_state_dict(trainer.model.state_dict())
     assert {PLANS[p].grow for p in GROWTH_PLANS} >= {"deepen_self", "widen_self"}
+
+
+# ------------------------------------------------------------------ the self has consequences
+def test_silencing_the_insula_or_the_self_cortex_costs_choosing_and_speaking(tmp_path):
+    """The lesion study found the old self did no measurable work (docs/lesions.md): its felt
+    state reached the workspace beside it, and nothing downstream depended on its outputs. On a
+    brain trained briefly (the study's own training, a few rounds), through the study's own
+    harness, on the same lived moments:
+
+    * how it chooses and what it would say follow how it feels (two felt states), and silencing
+      the insula takes that away entirely: every region reads the felt state through it;
+    * silencing the self cortex changes what it chooses and what it would say: the basal
+      ganglia and Broca's area read it (through the default mode)."""
+    import lesion_study
+
+    from brain.eval import lesion_probes as P
+    from brain.eval import lesions as L
+
+    cache = tmp_path / "trained"
+    lesion_study.train(cache, rounds=6, log=lambda line: None)
+    brain, narrative, cfg, _, _ = lesion_study.load(cache)
+    bench = P.Bench(brain, cfg, narrative, beings=2, ticks=8, items=6)
+    scenes = bench.scenes(6)
+    n = len(scenes)
+    calm = InteroceptiveState(confidence=0.9, valence=0.6, arousal=0.2, surprise=0.3).to_tensor(n)
+    upset = InteroceptiveState(confidence=0.1, valence=-0.7, arousal=0.9, surprise=0.9, disturbance=0.8,
+                               progress_error=0.05).to_tensor(n)
+    texts = ["what is this"] * n
+
+    def moments():
+        outs = []
+        for felt in (calm, upset):
+            inputs = bench.inputs(scenes, texts=texts, interoception=felt)
+            with torch.no_grad():
+                out = bench.think(inputs, text_target=inputs["text"])
+            outs.append((out["action_logits"].float().softmax(-1), out["language_logits"].float().log_softmax(-1)))
+        return outs
+
+    def apart(a, b):
+        """How far apart two moments' choices (total variation) and speech (mean |log p|) are."""
+        return float(0.5 * (a[0] - b[0]).abs().sum(-1).mean()), float((a[1] - b[1]).abs().mean())
+
+    harness = L.Harness(brain, narrative)
+    with harness.recording():
+        intact = moments()
+    with harness.lesioned("insula"):
+        insula = moments()
+    with harness.lesioned("self_cortex"):
+        cortex = moments()
+    follows = apart(*intact)
+    assert follows[0] > 1e-4 and follows[1] > 1e-4, follows          # it chooses and speaks as it feels
+    assert apart(*insula) == (0.0, 0.0), "the felt state reaches nothing but through the insula"
+    for felt in range(2):
+        choice, speech = apart(intact[felt], cortex[felt])
+        # They read the self cortex: its choices move as much as how it feels moved them (a few
+        # rounds in, its speech only a little: the self cortex has barely learnt yet).
+        assert choice > 0.1 * follows[0] and speech > 0.0, (choice, speech, follows)

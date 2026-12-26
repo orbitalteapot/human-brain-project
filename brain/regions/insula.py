@@ -66,6 +66,13 @@ class Insula(nn.Module):
             tensor[:, CHANNEL_INDEX["disturbance"]] = disturbance.clamp(0.0, 1.0).to(device, dtype)
         return tensor
 
+    def carry(self, state: torch.Tensor) -> torch.Tensor:
+        """The felt state ``[B, channels]`` this moment begins from (the one it made at the end of
+        the last: ``felt_state``), as the insula holds it for every region that reads how it feels
+        — the nuclei, the cingulate, the parietal cortex, the hypothalamus's felt needs, its own
+        tokens. The same tensor; a lesion of the insula leaves them all a constant one."""
+        return state
+
     def receive(self, relayed: torch.Tensor) -> torch.Tensor:
         """The body's state as the thalamus relays it (``Thalamus.forward``: the interoceptive
         thalamus, VMpo), arriving at the posterior insula, and from it the workspace's ``sensor``
