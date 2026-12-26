@@ -4312,6 +4312,11 @@ def trip_home(args) -> int:
     if not trip:
         raise SystemExit("The life is home (./hbp trip status).")
     host, path = trip["host"], trip["path"]
+    now = house_now()
+    if in_night(cfg, now) and not args.now:
+        raise SystemExit(f"Not now: it is {now:%H:%M} on the house's clock, inside its night ({night_window(cfg)[2]}), "
+                         f"and its night runs there: stopping it would cut that night short, and nothing of it would "
+                         f"be kept. After the night, or --now.")
     remote = Remote(host, trip.get("jump") if args.via == "" else trip_route(cfg, args.via),
                     dry=getattr(args, "dry_run", False))
     stage = trip_dir(home)
@@ -5826,6 +5831,7 @@ the Spark, the world PC, the anchors' machine; not the gateway PC."""))
                     help="out: send the voice prints and face views of people whose consent predates trips too")
     tr.add_argument("--keep-remote", action="store_true", help="home: keep the copy on the rented machine")
     tr.add_argument("--force", action="store_true", help="home: take it as it came back though a check failed")
+    tr.add_argument("--now", action="store_true", help="home: even inside its night (that night there is cut short)")
     tr.add_argument("--remote", action="store_true", help="status: the training stretch's last lines there")
     tr.add_argument("--pack", default="", help=argparse.SUPPRESS)
     tr.add_argument("--out", default="", help=argparse.SUPPRESS)

@@ -134,7 +134,8 @@ the Spark, and tune may grow the core into it (the owner's `./hbp grow` plan's s
   without either, until you bring it home. When the stretch ends it waits.
 
 A round cut short by `./hbp trip home` is not kept: the checkpoint is the last round's, as a night
-left behind is not saved.
+left behind is not saved. `./hbp trip home` does not come inside the house's night, when its real
+night runs there (`--now` does, and that night is cut short and not kept).
 
 ## The record
 

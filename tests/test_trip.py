@@ -584,6 +584,10 @@ def test_trip_out_refuses_inside_the_houses_night_and_touches_nothing(spark, tmp
     assert not _remote_log(tmp_path) and not [c for c in spark.ran if "stop" in c]
     spark.stop()
     assert "trip.out" not in [r["kind"] for r in rows(spark.volumes / "record")]
+    hbp.save_trip_state(tmp_path / "hbp", {"where": "away", "host": HOST, "path": "hbp-trip"})
+    with pytest.raises(SystemExit, match="its night runs there"):            # nor comes home in it, unless --now
+        hbp.main(["trip", "home"])
+    assert not _remote_log(tmp_path)
 
 
 def test_a_trip_that_cannot_start_there_does_not_leave_and_leaves_nothing_there(spark, tmp_path, monkeypatch):
