@@ -28,7 +28,8 @@ and scripts/): each test fails without its fix.
 * the sleep marks what it consolidated at the end of a whole passage, never inside one a turn
   is still appending (``sleep.passage_end``);
 * rows practised by day are each taken into the correctness record once, after a redaction
-  mid-log too (``practice.ingest_live``: a line marker, not a byte offset);
+  mid-log too (``practice.ingest_live``: a line marker, not a byte offset), and not lost
+  when the morning saves nothing (the count kept in the record, ``CorrectnessLog.taken``);
 * the ``change`` action reads and offers its voice only files it may change, never a
   protected one nor one outside its repository (``Mind._change_own_code``);
 * a life whose save fails as it stops still leaves the world and closes its memory and its
@@ -614,6 +615,31 @@ def test_the_sleep_marks_what_it_consolidated_at_the_end_of_a_whole_passage(trai
     assert second["offset_before"] == whole
     assert journal.read_bytes()[whole:].startswith(b"What is ice?\nIce is water")
     assert second["offset_after"] == len(journal.read_bytes())
+
+
+def test_rows_practised_by_day_are_not_lost_when_the_morning_saves_nothing(tmp_path):
+    """The marker of the practice rows taken into the correctness record moved on at once,
+    while the record itself waited for the morning's save: a night that kept nothing saved no
+    checkpoint, and those rows were never taken in."""
+    import json
+
+    from brain.agency.practice import ingest_live
+    from brain.selfhood.metacognition import CorrectnessLog
+
+    log = tmp_path / "life.pt.practice.jsonl"
+    log.write_text("".join(json.dumps({"where": "live", "held_out": False, "confidence": n / 10,
+                                       "correct": 1.0}) + "\n" for n in (1, 2, 3)), encoding="utf-8")
+    saved = CorrectnessLog().state()                              # the checkpoint, as it was saved
+    tonight = CorrectnessLog()
+    tonight.load_state(saved)
+    assert ingest_live(log, tonight) == 3
+    assert ingest_live(log, tonight) == 0                         # never twice
+    morning_saved_nothing = CorrectnessLog()
+    morning_saved_nothing.load_state(saved)                       # the next night's, from the checkpoint
+    assert ingest_live(log, morning_saved_nothing) == 3
+    kept = CorrectnessLog()
+    kept.load_state(morning_saved_nothing.state())                # saved this time
+    assert ingest_live(log, kept) == 0 and len(kept) == 3
 
 
 # ------------------------------------------------------------------ changing its code
