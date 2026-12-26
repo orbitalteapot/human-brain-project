@@ -109,6 +109,9 @@ TINY = {
 
 
 def tiny_config():
+    """The tiny brain's configuration (``TINY``), with a made-up donor of ``TINY_DEPTH`` layers
+    recorded as if read from its files: small enough for a real pass on the CPU, built from
+    the same code as the preset's."""
     from brain.config import Config
 
     types = ["linear_attention" if (i + 1) % 4 else "full_attention" for i in range(TINY_DEPTH)]
@@ -661,6 +664,7 @@ class Tracer:
 
     # tags
     def tags(self, value) -> frozenset:
+        """Every ``(node, moment)`` the tensors in ``value`` came from."""
         found = set()
         for _, tensor in _walk(value):
             entry = self._tags.get(id(tensor))
@@ -669,6 +673,8 @@ class Tracer:
         return frozenset(found)
 
     def tag(self, value, tags, replace: bool = False, keep: Optional[set] = None) -> None:
+        """Mark the tensors in ``value`` as coming from ``tags`` (added to what they carry, or in
+        its place with ``replace``); those whose ids are in ``keep`` are left as they are."""
         for _, tensor in _walk(value):
             if keep is not None and id(tensor) in keep:
                 continue
@@ -684,6 +690,9 @@ class Tracer:
     # edges
     def record(self, src: Tuple[str, int], dst: str, how: str, path: str, tensor: torch.Tensor,
                back: bool = False) -> None:
+        """Record a connection from ``src`` (a node, at a moment) into ``dst`` through ``how``'s
+        argument ``path``, with the shape it carries; ``back`` for what a region called from
+        inside another returns to it. A node into itself in one moment is not a connection."""
         node, moment = src
         delayed = moment != self.moment
         if node == dst and not delayed:
@@ -734,6 +743,8 @@ class Tracer:
         return out
 
     def leave(self, region: str, how: str, result) -> None:
+        """A region's call returns: its new outputs are tagged with the region, kept as what it
+        produced (for a call from outside any region), and recorded back into its caller."""
         _, entered, given, _ = self.stack.pop()
         if not entered:
             return
@@ -750,6 +761,7 @@ class Tracer:
                     self.record((region, self.moment), caller, how, "→ " + (path or "out"), tensor, back=True)
 
     def active(self, region: str, how: str) -> bool:
+        """Whether ``region`` is inside its call ``how`` now (a watched dict records only then)."""
         return any(entry[0] == region and entry[1] and entry[3] == how for entry in self.stack)
 
     # installing
@@ -839,14 +851,17 @@ class _Watched(dict):
         return self._read(key, super().__getitem__(key))
 
     def get(self, key, default=None):
+        """``dict.get``, recording the read."""
         if key in self:
             return self[key]
         return default
 
     def items(self):
+        """``dict.items``, recording every value read."""
         return [(k, self._read(k, v)) for k, v in super().items()]
 
     def values(self):
+        """``dict.values``, recording every value read."""
         return [v for _, v in self.items()]
 
 
@@ -878,6 +893,8 @@ class _Propagate(TorchFunctionMode):
 
 
 def _bind(signature, args, kwargs) -> Dict[str, Any]:
+    """A call's arguments by name (``self`` left out, ``**kwargs`` spread, ``*args`` as a list);
+    by position under ``args`` when the signature is unknown or does not bind them."""
     if signature is None:
         return {"args": list(args), **kwargs}
     try:
@@ -1004,6 +1021,8 @@ class _Processes:
         self.curious = Curiosity(warmup_visits=1)
 
     def dinov2(self, video: torch.Tensor) -> Dict[str, torch.Tensor]:
+        """The vision encoder's patches and class tokens for ``video``: the real encoder's when it
+        is built, else empty tensors of its output's shape (all a meta pass needs)."""
         from brain.regions import frozen
 
         spec = self.specs["vision"]
@@ -1015,6 +1034,7 @@ class _Processes:
                 "cls": torch.empty(batch, frames, width, device=video.device)}
 
     def whisper(self, audio: torch.Tensor) -> Dict[str, torch.Tensor]:
+        """The hearing encoder's frames for ``audio``: the real encoder's, or empty ones of its shape."""
         from brain.regions import frozen
 
         spec = self.specs["hearing"]
@@ -1024,11 +1044,13 @@ class _Processes:
                                       frozen.feature_width(spec), device=audio.device)}
 
     def event_segmenter(self, surprise: torch.Tensor) -> torch.Tensor:
+        """Whether an event ends at this moment, for each being, from its surprise (always, on meta)."""
         closed = [self.segmenter.observe(float(s)) for s in surprise.detach().reshape(-1).tolist()] \
             if surprise.device.type != "meta" else [True] * surprise.shape[0]
         return torch.tensor(closed, device=surprise.device)
 
     def curiosity(self, surprise: torch.Tensor) -> torch.Tensor:
+        """Curiosity's reading of each being's surprise (learning progress); empty on meta."""
         if surprise.device.type == "meta":
             return torch.empty(surprise.shape[0], device="meta")
         return torch.tensor([self.curious.observe("world", float(s)) for s in surprise.reshape(-1).tolist()])
@@ -1205,6 +1227,8 @@ def trace(cfg, device: str, real_encoders: bool) -> Dict[str, Any]:
 
 
 def edge_key(edge: Dict[str, Any]) -> str:
+    """A connection's identity: its ends, the call and argument it went through, and whether it
+    is delayed or a return; how the committed map and a fresh one are compared."""
     return f"{edge['from']}->{edge['to']}|{edge['via']}|{edge['arg']}|{int(edge['delayed'])}|{int(edge['return'])}"
 
 
@@ -1263,7 +1287,7 @@ def workspace_block(brain, cfg) -> Dict[str, Any]:
             continue
         seen.add(kind)
         out["kinds"].append({"kind": kind, "first_index": index,
-                             "repeats": sum(1 for l in layers if getattr(l, "kind", "cortical") == kind),
+                             "repeats": sum(1 for other in layers if getattr(other, "kind", "cortical") == kind),
                              **_block_summary(layer, float(getattr(cfg, "rope_theta", 10_000.0)))})
     out["tokens"] = cfg.workspace_tokens
     if getattr(brain, "scene_cortex", None) is not None:
@@ -1273,6 +1297,8 @@ def workspace_block(brain, cfg) -> Dict[str, Any]:
 
 # -------------------------------------------------------------------------------- the map
 def summary_config(cfg) -> Dict[str, Any]:
+    """The configuration the map is of: the settings that shape the brain, its workspace's token
+    count, the donor's shape (when it inherits) and the vocabulary's size."""
     keep = ("modalities", "senses", "vision_encoder", "hearing_encoder", "image_size", "vision_grid", "vision_pool",
             "hearing_pool", "video_frames", "num_object_slots", "identity_dim", "model_dim",
             "memory_dim", "transformer_heads", "transformer_layers", "text_encoder_layers",
@@ -1357,6 +1383,8 @@ def brain_map(preset: str, check: bool = True) -> Dict[str, Any]:
 
 def write(result: Dict[str, Any], out: Path, json_only: bool, png: bool,
           compare: Optional[Dict[str, Any]] = None) -> List[Path]:
+    """Write ``brain-map.json`` into ``out`` and, unless ``json_only``, the pictures drawn from it
+    as written (with ``compare`` beside it in picture 4), and PNGs of them with ``png``."""
     out.mkdir(parents=True, exist_ok=True)
     written = []
     path = out / "brain-map.json"
@@ -1392,6 +1420,8 @@ def _jsonable(value):
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The command line: map the preset (and the one to compare), write the map and its
+    pictures, and say what was counted and whether the tiny brain's pass agreed."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--preset", default="spark-donor", choices=PRESETS)
