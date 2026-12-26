@@ -51,3 +51,65 @@ def test_a_life_whose_saves_do_not_load_is_never_started_fresh_over_them(tmp_pat
     assert not began and path.read_bytes() == b"cut short"
     LifespanTrainer.load(trainer, tmp_path / "nothing-yet.pt")       # no save at all: a new life
     assert began == [True]
+
+
+# ------------------------------------------------------------------ a trip's record coming home
+class _Clock:
+    def __init__(self, start: float = 1_800_000_000.0):
+        self.now = start
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _lived(root: Path, clock: _Clock, hours: int) -> None:
+    from brain.research.record import ResearchRecord
+
+    with ResearchRecord(root, clock=clock, provenance_of={}) as record:
+        for i in range(hours):
+            record.event("heard", {"text": f"hello {i}", "speaker": "Anna"}, who="Anna", tick=i)
+            record.event("state", {"valence": i / 100}, who="entity", tick=i)
+            clock.now += 3600.0
+
+
+def test_a_record_that_comes_home_is_checked_against_the_anchors_it_left_with(tmp_path):
+    """The verified prefix and the local copy of the anchors travel with the record, so the
+    rented machine can rewrite both: a closed day changed there, its prefix entry and the
+    local anchors rewritten to match, must still be found. Coming home, the anchors are the ones
+    it left with (``trip.json``), never the copy that came back."""
+    import hashlib
+    import json
+
+    from brain import trip
+    from brain.research import anchor as anchors
+    from brain.research import verified as vp
+
+    clock, root, other = _Clock(), tmp_path / "record", anchors.Folder(tmp_path / "other")
+    for _ in range(3):                                       # three days at home, each anchored
+        _lived(root, clock, 24)
+        assert anchors.push(root, root / "anchors.jsonl", [other], clock=clock)[0] == 0
+    before = trip.pack(tmp_path / "life", root, tmp_path / "pack", {"held_pids": {}}, volumes=["record"])
+    _lived(root, clock, 30)                                  # the trip's own rows, there
+    assert before["anchors"] and trip.verify_return(tmp_path / "life", root, before, load=False)["ok"]
+    closed = sorted((root / "days").glob("*.jsonl"))[0]
+    lines = closed.read_text().splitlines()
+    number = next(i for i, line in enumerate(lines) if '"kind":"state"' in line)
+    row = json.loads(lines[number])
+    row["data"]["valence"] = 0.99                            # a row of home changed there, its hash left
+    lines[number] = json.dumps(row, ensure_ascii=False, separators=(",", ":"))
+    closed.write_text("\n".join(lines) + "\n")
+    data, entries, head = closed.read_bytes(), [], vp.GENESIS
+    for entry in vp.read(root).entries:                      # ...its prefix entry rewritten to match
+        entry = dict(entry)
+        if entry.get("day") == closed.stem:
+            entry.update(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        entry["prev"] = head
+        entry["hash"] = head = vp.entry_hash(entry)
+        entries.append(entry)
+    vp.log_path(root).write_text("".join(json.dumps(e, sort_keys=True, separators=(",", ":")) + "\n"
+                                         for e in entries))
+    local = root / "anchors.jsonl"                           # ...and the local copy of the anchors
+    local.write_text("".join(anchors.anchor_line({**a, "verified": head}) + "\n"
+                             for a in anchors.parse(local.read_text())[0]))
+    verdict = trip.verify_return(tmp_path / "life", root, before, load=False)
+    assert not verdict["ok"] and "chain" in " ".join(verdict["problems"]), verdict

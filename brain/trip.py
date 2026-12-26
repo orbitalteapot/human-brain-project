@@ -215,6 +215,18 @@ def record_head(record: Path) -> Dict[str, Any]:
     return {}
 
 
+def anchors_of(record: Path) -> List[Dict[str, Any]]:
+    """The anchors the record at ``record`` is held to as it leaves (the local copy of the daily
+    anchors, ``brain/research/verified.py``): kept in ``trip.json`` at home, they are what the
+    record that comes back is checked against, since the copy beside the record travels with it
+    and the rented machine could rewrite it. Empty where there are none (or they cannot be read)."""
+    try:
+        from brain.research.verified import local_anchors
+    except ImportError:                                 # loaded by path, without the package
+        return []
+    return [dict(a) for a in local_anchors(Path(record)) if isinstance(a, dict)]
+
+
 def row_at(record: Path, seq: int, day: str = "") -> Optional[Dict[str, Any]]:
     """The record's row ``seq`` (looked for in ``day``'s file first), or None."""
     files = sorted((Path(record) / "days").glob("*.jsonl"))
@@ -434,9 +446,9 @@ def pack(life: Path, record: Path, out: Path, the_plan: Dict[str, Any], held: Op
     """Pack ``volumes`` (the life's home at ``life``, the record at ``record``) into ``out``: a tar
     each (owners and modes by number), what stays home left out, the biometric data of those the
     plan holds back taken out (kept at ``held``, with the files as they were, to be put back) and
-    ``trip.json``: every file's SHA-256 as packed, the record's head, the plan by pseudonym and
-    ``about`` (what ./hbp says of the trip). Every file it writes is ``owner``'s alone. Returns
-    what ``trip.json`` holds."""
+    ``trip.json``: every file's SHA-256 as packed, the record's head and the anchors it is held to
+    (``anchors_of``), the plan by pseudonym and ``about`` (what ./hbp says of the trip). Every file
+    it writes is ``owner``'s alone. Returns what ``trip.json`` holds."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     roots = {"life": Path(life), "record": Path(record)}
@@ -482,6 +494,7 @@ def pack(life: Path, record: Path, out: Path, the_plan: Dict[str, Any], held: Op
         info["manifest"][volume] = files
     if "record" in volumes:
         info["head"] = record_head(roots["record"])
+        info["anchors"] = anchors_of(roots["record"])
     (out / TRIP_FILE).write_text(json.dumps(info, indent=1, sort_keys=True), encoding="utf-8")
     _owned(out / TRIP_FILE, owner)
     _owned(out, owner)
@@ -655,12 +668,18 @@ def _merge_scores(before: Path, here: Path, pids: Sequence[str]) -> None:
 
 
 # ------------------------------------------------------------------ coming home: checks
-def chain_continues(record: Path, head: Dict[str, Any]) -> Tuple[bool, str]:
-    """Whether the record at ``record`` is intact (the routine walk: ``verify(incremental=True)``)
-    and still passes through ``head``, the row it left with: its seq, with the same hash."""
+def chain_continues(record: Path, head: Dict[str, Any],
+                    anchors: Optional[Sequence[Dict[str, Any]]] = None) -> Tuple[bool, str]:
+    """Whether the record at ``record`` is intact and still passes through ``head``, the row it
+    left with: its seq, with the same hash. Intact as the routine walk says it
+    (``verify(incremental=True)``), held to ``anchors``, those it left with (``anchors_of``, from
+    the ``trip.json`` kept at home): a closed day is confirmed by its digest only where they
+    vouch for it, and the chain must pass through each. Never to the verified prefix and the
+    local anchors that came back with it, which the rented machine could have rewritten together
+    with a day; ``anchors`` None or empty: every row is walked."""
     from brain.research.record import verify
 
-    verdict = verify(record, incremental=True)
+    verdict = verify(record, incremental=True, anchors=[dict(a) for a in anchors or () if isinstance(a, dict)])
     if not verdict.ok:
         return False, f"the record's chain is broken: {verdict.describe()}"
     if head:
@@ -721,12 +740,13 @@ def memories_load(life: Path) -> List[str]:
 def verify_return(life: Path, record: Path, before: Dict[str, Any], checkpoint: str = f"{CLONE}/{CHECKPOINT}",
                   load: bool = True) -> Dict[str, Any]:
     """What came home, checked against what left (``before``: the ``trip.json`` it left with):
-    the record's chain intact and still through the row it left with; nothing that left
+    the record's chain intact, held to the anchors it left with, and still through the row it
+    left with (``chain_continues``); nothing that left
     missing (a temporary file or lock aside); the checkpoint loads; the memories load
     (``load``: the last two need NumPy and torch). ``{"ok", "problems", "chain", "missing",
     "changed", "added", "same"}``."""
     problems: List[str] = []
-    ok, chain = chain_continues(record, before.get("head") or {})
+    ok, chain = chain_continues(record, before.get("head") or {}, before.get("anchors"))
     if not ok:
         problems.append(chain)
     missing, changed, added, same = [], 0, 0, 0
