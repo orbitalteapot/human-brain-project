@@ -31,7 +31,9 @@ write to the journal the next training run reads, and run tools a person approve
 the home network (``world/home_network.py``, the socket's own address) and name this machine
 by a home-network name (``trusted_host``: not an internet name made to resolve here, DNS
 rebinding). The two pages (``/``, ``/mind``) are static HTML with no data: they ask for the
-owner's *page token* and keep it in the tab (``sessionStorage``). Every other route needs
+owner's *page token* and keep it in the tab (``sessionStorage``); framed by the owner's console
+(``brain/console``, the same host's ``HBP_CONSOLE_PORT``, the only page that may frame them:
+``frame_policy``), they take the token from it by ``postMessage``, from its origin alone. Every other route needs
 ``Authorization: Bearer <page token>`` — the owner's, ``research/.page-token`` beside the
 research token, made owner-only at the first start (``page_token_file``); never in a URL.
 The research API (``/api/research/...``) keeps its own token (``brain/research/service.py``):
@@ -51,6 +53,7 @@ import asyncio
 import base64
 import binascii
 import json
+import os
 import secrets
 import threading
 from pathlib import Path
@@ -81,6 +84,24 @@ MAX_SOUND_SECONDS = 10.0
 OPEN_PAGES = ("/", "/mind")
 _HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
             "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY"}
+#: The owner's console (``brain/console``): its port on this machine's door. Its page may frame
+#: the two pages (Talk, Mind) and hand them the page token; nothing else may frame them.
+CONSOLE_PORT_ENV = "HBP_CONSOLE_PORT"
+CONSOLE_PORT = 8070
+
+
+def frame_policy(host: Optional[str]) -> str:
+    """The two pages' ``frame-ancestors``: this page itself, and the owner's console on the same
+    host (``HBP_CONSOLE_PORT``, default ``CONSOLE_PORT``), whose page frames them as Talk and
+    Mind. The host is the request's own (already a home-network name: ``trusted_host``)."""
+    from world.home_network import host_name
+
+    port = os.environ.get(CONSOLE_PORT_ENV, "").strip() or str(CONSOLE_PORT)
+    name = host_name(host)
+    if not name or not port.isdigit():
+        return "frame-ancestors 'self'"
+    name = f"[{name}]" if ":" in name else name
+    return f"frame-ancestors 'self' http://{name}:{port}"
 
 
 def page_token(root: Optional[Path] = None) -> str:
@@ -278,8 +299,12 @@ def create_app(
             return JSONResponse({"error": "the owner's page token is needed (Authorization: Bearer ...)"},
                                 status_code=401, headers={**_HEADERS, "WWW-Authenticate": "Bearer"})
         response = await call_next(request)
+        if open_page:
+            # Framed by the owner's console only (Talk, Mind): its policy, never X-Frame-Options' DENY.
+            response.headers["Content-Security-Policy"] = frame_policy(request.headers.get("host"))
         for key, value in _HEADERS.items():
-            response.headers.setdefault(key, value)
+            if not (open_page and key == "X-Frame-Options"):
+                response.headers.setdefault(key, value)
         return response
 
     app.state.session = session

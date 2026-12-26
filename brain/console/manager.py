@@ -1,0 +1,666 @@
+"""The console's manager: the one process that acts for the console's page, as the owner.
+
+    ./hbp console serve        # what ./hbp up starts on the main machine (a systemd user unit)
+
+The page (``brain/console/static``) runs nothing itself. This small service, under the owner's
+own account (never the life's: it runs the owner's ``./hbp``, from the owner's checkout, which
+the life cannot write), answers it with JSON:
+
+* **what is** (GET, read-only): the machines and the parts on them (``./hbp status --json``),
+  which brain fits (``./hbp fit --json``, with what-ifs), the growth plan (``./hbp grow
+  --plan``), the last night (``brain/console/nights.py`` over the record, read-only), the
+  backups, the disk and the trip, the record's state and the self-change gate's list;
+* **what to do** (POST, two steps): ``propose`` an action of the fixed allow-list
+  (``actions.py``: each a ``./hbp`` command with its arguments checked), shown with its command
+  and, for a move, its preview (``preview.py``); then ``confirm`` it (its id, and the word to type
+  where the page asks for one). It runs one at a time, as a job whose output the page follows.
+  Every step goes to the console's log, and the decision and its outcome to the research record
+  as the owner's (``record.py``).
+
+**Who it answers** (docs/security-review.md, "The console and its manager"). It listens on
+the loopback address only, so the one way in from the network is the door (nginx, port
+``PORT`` on the home network), which hands it each client's own address in
+``X-Forwarded-For``. Every request must come from the home network (``world/home_network.py``,
+outside Docker's own networks, ``HBP_NOT_HOME``), name this machine by a home-network name in
+``Host`` (``trusted_host``: no DNS rebinding) and, if a browser sends ``Origin``, come from
+this page's own origin. Everything but the page's own three files (which hold no data) needs
+``Authorization: Bearer <console token>``: ``~/.config/hbp/console-token``, the owner's alone
+(0600), never given to any container, and not the page token the life's page knows (the life
+holds a copy of that one; this one it never sees). A ``POST`` must be ``application/json`` of
+at most ``MAX_BODY`` bytes. The page's own content security policy lets it load only its own
+files, talk only to this service, and frame only the life's page (Talk, Mind).
+"""
+
+from __future__ import annotations
+
+import argparse
+import ipaddress
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from collections import deque
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from urllib.parse import parse_qs, urlsplit
+
+from . import actions as A
+from . import placement as P
+from . import preview as V
+from . import views
+
+REPO = Path(__file__).resolve().parents[2]
+STATIC = Path(__file__).with_name("static")
+#: The door's port for the console on the home network, and the manager's own on loopback.
+PORT = 8070
+UPSTREAM = 47470
+#: The life's page and the research page, on the same machine's door.
+LIFE_PORT, RESEARCH_PORT = 8080, 8090
+TOKEN_FILE = "console-token"
+MAX_BODY = 64 << 10
+#: Lines of a job's output kept for the page.
+JOB_LINES = 2000
+#: How long a read of ``./hbp`` is kept before it is asked again (seconds).
+FRESH = {"status": 10.0, "nights": 120.0, "research": 60.0, "changes": 30.0, "grow": 300.0, "fit": 1800.0}
+#: The page's files: the only routes without the token (they hold no data).
+FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/console.css": ("console.css", "text/css; charset=utf-8"),
+         "/console.js": ("console.js", "text/javascript; charset=utf-8")}
+#: A what-if as ./hbp fit takes it: ``[NAME=]SPEC`` (fit parses it further), or a machine's name.
+WITH_SPEC = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]{0,62}=)?[a-z0-9][a-z0-9:.+x-]{0,79}$")
+WHAT_IFS = 4
+
+
+def token_path(home: Path) -> Path:
+    """The console token's file in the owner's settings folder."""
+    return Path(home) / TOKEN_FILE
+
+
+def ensure_token(home: Path) -> str:
+    """The console token, made the first time (32 random hexadecimal digits, the owner's alone,
+    0600); a file that others may read is refused (it must be made again)."""
+    file = token_path(home)
+    if file.exists():
+        if file.stat().st_mode & 0o077:
+            raise SystemExit(f"{file} may be read by others: remove it, and ./hbp console token makes a new one")
+        token = file.read_text().strip()
+        if len(token) >= 32:
+            return token
+    Path(home).mkdir(parents=True, exist_ok=True)
+    token = secrets.token_hex(16)
+    fd = os.open(str(file), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as handle:
+        handle.write(token + "\n")
+    return token
+
+
+# ------------------------------------------------------------------ jobs
+class Job:
+    """One action running (or run): its proposal, its output's lines (the newest ``JOB_LINES``),
+    whether it ended and how, and whether its steps reached the record."""
+
+    def __init__(self, proposal: A.Proposal):
+        self.id = proposal.id
+        self.proposal = proposal
+        self.lines: deque = deque(maxlen=JOB_LINES)
+        self.began = time.time()
+        self.ended: Optional[float] = None
+        self.code: Optional[int] = None
+        self.recorded: List[str] = []
+
+    def public(self) -> Dict[str, object]:
+        """What the page is told of it."""
+        return {"id": self.id, "action": self.proposal.action, "command": "./hbp " + " ".join(self.proposal.words),
+                "began": self.began, "ended": self.ended, "code": self.code, "running": self.ended is None,
+                "ok": self.code == 0 if self.ended else None, "lines": list(self.lines), "recorded": self.recorded}
+
+
+# ------------------------------------------------------------------ the backend: ./hbp
+class Backend:
+    """What the manager asks: ``./hbp``, as the owner, on this machine. Each read is kept for
+    ``FRESH`` seconds; the sizes (``fit``) are counted in the background, a what-if each."""
+
+    demo = False
+
+    def __init__(self, home: Path, hbp: Path = REPO / "hbp", python: str = sys.executable):
+        self.home = Path(home)
+        self.hbp = Path(hbp)
+        self.python = python
+        self._cache: Dict[str, Tuple[float, object]] = {}
+        self._fits: Dict[Tuple[Tuple[str, ...], Tuple[str, ...]], Dict[str, object]] = {}
+        self._lock = threading.Lock()
+
+    # -------------------------------------------------------------- running ./hbp
+    def words(self, words: Sequence[str]) -> List[str]:
+        """The full command line for ``./hbp WORDS`` (never through a shell)."""
+        return [self.python, str(self.hbp), *words]
+
+    def run(self, words: Sequence[str], line: Callable[[str], None]) -> int:
+        """``./hbp WORDS``, each line of its output (both streams) to ``line``; its exit status. No
+        terminal: ./hbp asks nothing and takes its defaults (its --yes where an action needs it)."""
+        env = dict(os.environ, HBP_HOME=str(self.home), PYTHONUNBUFFERED="1")
+        process = subprocess.Popen(self.words(words), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, text=True, cwd=str(self.hbp.parent), env=env)
+        for text in process.stdout:
+            line(text.rstrip("\n"))
+        return process.wait()
+
+    def output(self, words: Sequence[str], timeout: float = 600.0) -> Tuple[int, str, str]:
+        """``./hbp WORDS``' exit status, standard output and error."""
+        env = dict(os.environ, HBP_HOME=str(self.home))
+        try:
+            done = subprocess.run(self.words(words), stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                  cwd=str(self.hbp.parent), env=env, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return 124, "", f"./hbp {' '.join(words)} took more than {timeout:.0f} s"
+        return done.returncode, done.stdout, done.stderr
+
+    def _kept(self, key: str, make: Callable[[], object]) -> object:
+        """``make()``'s answer, asked again only once it is older than ``FRESH[key]``."""
+        with self._lock:
+            hit = self._cache.get(key)
+            if hit and time.time() - hit[0] < FRESH.get(key.split(":")[0], 10.0):
+                return hit[1]
+        value = make()
+        with self._lock:
+            self._cache[key] = (time.time(), value)
+        return value
+
+    def forget(self) -> None:
+        """Every kept read asked again next time (after an action changed something)."""
+        with self._lock:
+            self._cache.clear()
+            self._fits.clear()
+
+    # -------------------------------------------------------------- reads
+    def status(self) -> Dict[str, object]:
+        """``./hbp status --json``."""
+        def make():
+            code, out, err = self.output(["status", "--json"], timeout=120)
+            try:
+                return json.loads(out)
+            except ValueError:
+                return {"error": (err or out).strip()[-800:] or f"./hbp status --json ended with {code}"}
+        return self._kept("status", make)
+
+    def fit(self, adds: Sequence[str] = (), removes: Sequence[str] = ()) -> Dict[str, object]:
+        """``./hbp fit --json`` with the what-ifs, counted in the background: ``{"state": "counting"}``
+        until it is done, then ``{"state": "done", "result": ...}`` (or ``failed`` and why)."""
+        key = (tuple(adds), tuple(removes))
+        with self._lock:
+            known = self._fits.get(key)
+            if known and (known["state"] == "counting" or time.time() - known["t"] < FRESH["fit"]):
+                return known
+            entry = {"state": "counting", "t": time.time()}
+            self._fits[key] = entry
+
+        def count():
+            words = ["fit", "--json", *[w for a in adds for w in ("--with", a)],
+                     *[w for r in removes for w in ("--without", r)]]
+            code, out, err = self.output(words, timeout=1800)
+            try:
+                result = json.loads(out)
+                entry.update(state="done", result=result, t=time.time())
+            except ValueError:
+                entry.update(state="failed", why=(err or out).strip()[-800:] or f"./hbp fit ended with {code}",
+                             t=time.time())
+        threading.Thread(target=count, daemon=True).start()
+        return entry
+
+    def grow_plan(self) -> Dict[str, object]:
+        """``./hbp grow --plan``'s lines."""
+        def make():
+            code, out, err = self.output(["grow", "--plan"], timeout=600)
+            return {"ok": code == 0, "lines": (out + err).strip().splitlines()[-80:]}
+        return self._kept("grow", make)
+
+    def nights(self) -> Dict[str, object]:
+        """The last night (``brain/console/nights.py`` in the owner's container, the record read-only)."""
+        def make():
+            code, out, err = self.output(["owner", "python", "-m", "brain.console.nights", "--root",
+                                          "/srv/hbp/research"], timeout=120)
+            for text in reversed(out.splitlines()):
+                if text.startswith("{"):
+                    try:
+                        return json.loads(text)
+                    except ValueError:
+                        break
+            return {"night": {}, "error": (err or out).strip()[-600:]}
+        return self._kept("nights", make)
+
+    def research(self) -> Dict[str, object]:
+        """The record's writer's own words on the record (``recorder status``), as the owner."""
+        def make():
+            code, out, err = self.output(["owner", "python", "-m", "brain.research.recorder", "status"], timeout=120)
+            start = out.find("{")
+            try:
+                return {"writer": json.loads(out[start:]) if start >= 0 else None,
+                        "error": "" if start >= 0 else (err or out).strip()[-400:]}
+            except ValueError:
+                return {"writer": None, "error": (err or out).strip()[-400:]}
+        return self._kept("research", make)
+
+    def changes(self) -> Dict[str, object]:
+        """The self-change gate's list (``./hbp changes list``): its lines, and the ids in them."""
+        def make():
+            code, out, err = self.output(["changes", "list"], timeout=120)
+            lines = (out or err).strip().splitlines()
+            ids = sorted({m.group(1) for m in (re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]{3,63})\b", t) for t in lines)
+                          if m and A.CHANGE_ID.match(m.group(1))})
+            return {"ok": code == 0, "lines": lines[-60:], "ids": ids}
+        return self._kept("changes", make)
+
+    def page_token(self) -> str:
+        """The life's page token (``page-token`` in the owner's settings), for Talk and Mind."""
+        try:
+            return (self.home / "page-token").read_text().strip()
+        except OSError:
+            return ""
+
+    def repository(self) -> str:
+        """Where this checkout came from (``git remote get-url origin``), for a new machine's clone."""
+        try:
+            done = subprocess.run(["git", "-C", str(self.hbp.parent), "remote", "get-url", "origin"],
+                                  capture_output=True, text=True, timeout=10)
+            return done.stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return ""
+
+    def can(self) -> Dict[str, str]:
+        """The actions this machine's ./hbp cannot do yet, each with why (an older ./hbp)."""
+        out = {}
+        code, text, _ = self.output(["backup", "--help"], timeout=30)
+        if "--now" not in text:
+            out["backup_now"] = "this ./hbp backs up by hand only (./hbp backup DIR, the life stopped): the nightly " \
+                                "backups to another machine come with its next update"
+        return out
+
+    def record(self, step: str, proposal: A.Proposal, outcome: Optional[Dict[str, object]] = None) -> str:
+        """One step of an action into the research record, as the owner (``record.py`` through
+        ``./hbp owner``); "" when written, else why not."""
+        code, out, err = self.output(A.record_words(step, proposal, outcome, who="owner (console)"), timeout=120)
+        for text in reversed(out.splitlines()):
+            if text.startswith("{"):
+                try:
+                    said = json.loads(text)
+                except ValueError:
+                    break
+                return "" if said.get("ok") else str(said.get("error") or "not written")
+        return (err or out).strip()[-300:] or f"not written ({code})"
+
+    def away(self) -> bool:
+        """Whether the life is away on a trip (its record goes with it: nothing is written here then)."""
+        try:
+            return json.loads((self.home / "trip" / "trip.json").read_text()).get("where") == "away"
+        except (OSError, ValueError, AttributeError):
+            return False
+
+
+# ------------------------------------------------------------------ the manager
+class Manager:
+    """The API (the module docstring) over a ``Backend``: reads, proposals, confirmations, jobs."""
+
+    def __init__(self, backend: Backend, token: str, log: A.Log, life_port: int = LIFE_PORT,
+                 research_port: int = RESEARCH_PORT):
+        self.backend = backend
+        self.token = token
+        self.log = log
+        self.proposals = A.Proposals()
+        self.jobs: Dict[str, Job] = {}
+        self.job: Optional[Job] = None
+        self._run_lock = threading.Lock()
+        self.life_port, self.research_port = life_port, research_port
+        self._unable: Optional[Dict[str, str]] = None
+
+    # -------------------------------------------------------------- reads
+    def unable(self) -> Dict[str, str]:
+        """The actions not available here, each with why (asked once)."""
+        if self._unable is None:
+            self._unable = self.backend.can()
+        return self._unable
+
+    def info(self) -> Dict[str, object]:
+        """What the page needs to begin: the machine, the ports of the life's and the research page,
+        whether this is a demonstration, the actions and which cannot be done here."""
+        status = self.backend.status()
+        return {"machine": (status.get("this") or {}).get("name"), "roles": (status.get("this") or {}).get("roles"),
+                "life_port": self.life_port, "research_port": self.research_port, "demo": self.backend.demo,
+                "actions": A.describe(), "unable": self.unable(), "repository": self.backend.repository(),
+                "budget": V.BUDGET, "tick": V.TICK}
+
+    def machines(self) -> Dict[str, object]:
+        """The Machines section (``views.machines_view``)."""
+        status = self.backend.status()
+        if status.get("error"):
+            return {"error": status["error"], "machines": [], "blocks": [], "unplaced": []}
+        return views.machines_view(status)
+
+    def data(self) -> Dict[str, object]:
+        """The Data section (``views.data_view``)."""
+        return views.data_view(self.backend.status())
+
+    def scale(self, query: Dict[str, List[str]]) -> Dict[str, object]:
+        """The Scale section: fit's answer for the what-ifs asked (``with``, ``without``), checked
+        first: at most ``WHAT_IFS`` of each, each a spec or a name."""
+        adds = [w for w in query.get("with", []) if w]
+        removes = [w for w in query.get("without", []) if w]
+        if len(adds) > WHAT_IFS or len(removes) > WHAT_IFS:
+            raise A.Refused(f"at most {WHAT_IFS} what-ifs of each kind")
+        for word in adds:
+            if not WITH_SPEC.match(word):
+                raise A.Refused(f"with {word[:40]!r}: a machine as ./hbp fit --with takes it (gpu:16gb, 1080, "
+                                f"cpu:128gb+1080, spark, NAME=SPEC)")
+        for word in removes:
+            if not (P.NAME.match(word)):
+                raise A.Refused(f"without {word[:40]!r}: a machine's name, or all")
+        return self.backend.fit(adds, removes)
+
+    def nights(self) -> Dict[str, object]:
+        """The Nights section: the last night, the gate's list of changes, and the brain's nights as fit
+        counts them (its living brain's row: how its nights train, the rotation's place)."""
+        out = dict(self.backend.nights())
+        out["changes"] = self.backend.changes()
+        fit = self.backend.fit()
+        brain = ((fit.get("result") or {}).get("sizes") or {}).get("brain") if fit.get("state") == "done" else None
+        out["brain"] = brain
+        return out
+
+    def preview(self, body: Dict[str, object]) -> Dict[str, object]:
+        """What moving a part would do (``preview.preview``) against fit's last answer and the plan."""
+        role = body.get("role")
+        machine = body.get("machine")
+        card = body.get("card")
+        mode = body.get("mode") or ""
+        if role not in P.ROLES or not isinstance(machine, str) or not P.NAME.match(machine):
+            raise A.Refused("a part (role) and a machine's name")
+        if card is not None and (isinstance(card, bool) or not isinstance(card, int) or not 0 <= card < P.MAX_CARDS):
+            raise A.Refused("card: an index, or null for the CPU")
+        if mode and mode not in P.MODES:
+            raise A.Refused(f"mode: one of {', '.join(P.MODES)}")
+        status = self.backend.status()
+        fitted = self.backend.fit()
+        result = dict(fitted.get("result") or {}) if fitted.get("state") == "done" else {}
+        result.setdefault("machines", status.get("fit_machines") or [])
+        out = V.preview(result, views.plan_of(status), role, machine, card, mode)
+        out["counted"] = fitted.get("state")
+        return out
+
+    # -------------------------------------------------------------- actions
+    def propose(self, body: Dict[str, object]) -> Dict[str, object]:
+        """Check an action (``actions.command``) and keep it for its confirmation; the proposal, with
+        the preview for a move. Refused while another action runs, or when this machine cannot do it."""
+        name = body.get("action")
+        if isinstance(name, str) and name in self.unable():
+            raise A.Refused(self.unable()[name])
+        extra = {}
+        if name == "place":
+            given = body.get("args") or {}
+            extra = self.preview({k: given.get(k) for k in ("role", "machine", "card", "mode")} if isinstance(given, dict)
+                                 else {})
+            if not extra.get("allowed"):
+                raise A.Refused(extra.get("why") or "that move is not possible")
+        proposal = self.proposals.add(name, body.get("args") or {}, extra)
+        self.log.write("proposed", id=proposal.id, action=proposal.action, args=proposal.args,
+                       command="./hbp " + " ".join(proposal.words))
+        return proposal.public()
+
+    def confirm(self, body: Dict[str, object]) -> Dict[str, object]:
+        """Run a proposal (once, with the word it asks for typed) as a job; the job."""
+        if self.job is not None and self.job.ended is None:
+            raise A.Refused(f"{self.job.proposal.action} is still running: one action at a time")
+        proposal = self.proposals.take(body.get("id"), body.get("typed") or "")
+        job = Job(proposal)
+        with self._run_lock:
+            if self.job is not None and self.job.ended is None:
+                raise A.Refused(f"{self.job.proposal.action} is still running: one action at a time")
+            self.job = job
+            self.jobs[job.id] = job
+        self.log.write("confirmed", id=proposal.id, action=proposal.action, args=proposal.args)
+        threading.Thread(target=self._work, args=(job,), daemon=True).start()
+        return job.public()
+
+    def _work(self, job: Job) -> None:
+        """A confirmed action: the record told first (unless the life is away: its record is with it),
+        then ``./hbp``, then its outcome logged and recorded."""
+        proposal = job.proposal
+        recordable = not self.backend.away()
+        if recordable:
+            why = self.backend.record("asked", proposal)
+            job.recorded.append("asked: in the record" if not why else f"asked: NOT in the record ({why})")
+        else:
+            job.recorded.append("asked: not in the record (the life and its record are away on a trip)")
+        self.log.write("recorded", id=job.id, step="asked", result=job.recorded[-1])
+        try:
+            job.code = self.backend.run(proposal.words, job.lines.append)
+        except Exception as error:  # noqa: BLE001 — the page and the log must hear of it, whatever it was
+            job.lines.append(f"[console] it could not run: {type(error).__name__}: {error}")
+            job.code = 1
+        job.ended = time.time()
+        summary = next((text for text in reversed(job.lines) if text.strip()), "")[-300:]
+        outcome = {"ok": job.code == 0, "code": job.code, "summary": summary if proposal.action != "add_machine" else ""}
+        self.log.write("done", id=job.id, action=proposal.action, code=job.code, seconds=round(job.ended - job.began, 1))
+        self.backend.forget()
+        if not self.backend.away():
+            why = self.backend.record("done", proposal, outcome)
+            job.recorded.append("done: in the record" if not why else f"done: NOT in the record ({why})")
+        else:
+            job.recorded.append("done: not in the record (the life and its record are away on a trip)")
+        self.log.write("recorded", id=job.id, step="done", result=job.recorded[-1])
+
+    def job_status(self, query: Dict[str, List[str]]) -> Dict[str, object]:
+        """A job by ``id`` (default: the newest), or ``{}``."""
+        wanted = (query.get("id") or [""])[0]
+        job = self.jobs.get(wanted) if wanted else self.job
+        return job.public() if job else {}
+
+    # -------------------------------------------------------------- routing
+    def get(self, path: str, query: Dict[str, List[str]]) -> Dict[str, object]:
+        """A read, by its path."""
+        routes = {
+            "/api/info": self.info, "/api/machines": self.machines, "/api/data": self.data,
+            "/api/nights": self.nights, "/api/grow": self.backend.grow_plan,
+            "/api/research": lambda: {**self.backend.research(), "research_port": self.research_port},
+            "/api/changes": self.backend.changes, "/api/actions": lambda: {"actions": A.describe()},
+            "/api/log": lambda: {"lines": self.log.last(100)},
+            "/api/page-token": lambda: {"token": self.backend.page_token()},
+        }
+        if path == "/api/scale":
+            return self.scale(query)
+        if path == "/api/job":
+            return self.job_status(query)
+        if path not in routes:
+            raise KeyError(path)
+        return routes[path]()
+
+    def post(self, path: str, body: Dict[str, object]) -> Dict[str, object]:
+        """An action's step, or a preview, by its path."""
+        routes = {"/api/preview": self.preview, "/api/propose": self.propose, "/api/confirm": self.confirm}
+        if path not in routes:
+            raise KeyError(path)
+        try:
+            return routes[path](body)
+        except A.Refused as refusal:
+            if path != "/api/preview":
+                self.log.write("refused", path=path, action=body.get("action"), why=str(refusal))
+            raise
+
+
+# ------------------------------------------------------------------ HTTP
+def _security_headers(host: str, life_port: int) -> Dict[str, str]:
+    """The headers every answer carries: no caching, no sniffing, no referrer, and the page's policy
+    (its own files only; it talks to this service only; it frames the life's page only, on this host)."""
+    from world.home_network import host_name
+
+    name = host_name(host) or "localhost"
+    name = f"[{name}]" if ":" in name else name
+    life = f"http://{name}:{life_port}"
+    return {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+            "Content-Security-Policy": (f"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+                                        f"connect-src 'self'; frame-src {life}; frame-ancestors 'none'; "
+                                        f"form-action 'none'; base-uri 'none'"),
+            "X-Frame-Options": "DENY"}
+
+
+def refusal(peer: Optional[str], headers, trusted: Sequence[str]) -> Optional[str]:
+    """Why a request is refused before its token is looked at: a peer that is not the door (the
+    loopback address), a client off the home network (its address from the door's
+    ``X-Forwarded-For``), an internet name in ``Host``, or a page of another origin."""
+    from world.home_network import home_peer, same_origin, trusted_host
+
+    if peer not in trusted:
+        return "the console answers through the door only"
+    forwarded = (headers.get("X-Forwarded-For") or "").split(",")[-1].strip()
+    client = forwarded or peer
+    try:
+        ipaddress.ip_address(client)
+    except ValueError:
+        return "the console answers the home network only"
+    if not home_peer(client):
+        return "the console answers the home network only"
+    if not trusted_host(headers.get("Host")):
+        return "the console answers home-network names only (an address, a local name, or one in HBP_HOME_NAMES)"
+    if not same_origin(headers.get("Origin"), headers.get("Host")):
+        return "the console takes requests from its own page only"
+    return None
+
+
+def handler(manager: Manager, trusted: Sequence[str] = ("127.0.0.1", "::1")):
+    """The request handler class for ``manager``."""
+
+    class Handler(BaseHTTPRequestHandler):
+        """One request: checked (``refusal``, the token, the body), then answered."""
+
+        server_version = "hbp-console"
+        sys_version = ""
+
+        def log_message(self, fmt, *args):            # the log is actions.jsonl; requests are not kept
+            return
+
+        def _send(self, code: int, body: bytes, kind: str = "application/json", extra: Optional[Dict[str, str]] = None):
+            self.send_response(code)
+            for key, value in {**_security_headers(self.headers.get("Host") or "", manager.life_port), **(extra or {})}.items():
+                self.send_header(key, value)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        def _json(self, code: int, value: object, extra: Optional[Dict[str, str]] = None):
+            self._send(code, json.dumps(value, default=str).encode("utf-8"), extra=extra)
+
+        def _checked(self) -> bool:
+            why = refusal(self.client_address[0] if self.client_address else None, self.headers, trusted)
+            if why:
+                self._json(403, {"error": why})
+                return False
+            return True
+
+        def _authorized(self) -> bool:
+            scheme, _, given = (self.headers.get("Authorization") or "").partition(" ")
+            if scheme.lower() == "bearer" and manager.token and \
+                    secrets.compare_digest(given.strip().encode(), manager.token.encode()):
+                return True
+            self._json(401, {"error": "the console token is needed (Authorization: Bearer ...): "
+                                      "~/.config/hbp/console-token on the main machine"},
+                       extra={"WWW-Authenticate": "Bearer"})
+            return False
+
+        def do_GET(self):
+            if not self._checked():
+                return
+            url = urlsplit(self.path)
+            if url.path in FILES:
+                name, kind = FILES[url.path]
+                self._send(200, (STATIC / name).read_bytes(), kind)
+                return
+            if not self._authorized():
+                return
+            try:
+                self._json(200, manager.get(url.path, parse_qs(url.query)))
+            except KeyError:
+                self._json(404, {"error": "no such page"})
+            except A.Refused as refused:
+                self._json(400, {"error": str(refused)})
+
+        do_HEAD = do_GET
+
+        def do_POST(self):
+            if not self._checked() or not self._authorized():
+                return
+            kind = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            size = self.headers.get("Content-Length") or ""
+            if kind != "application/json":
+                self._json(415, {"error": "send application/json"})
+                return
+            if not size.isdigit() or int(size) > MAX_BODY:
+                self._json(413 if size.isdigit() else 411, {"error": f"a body with a length, at most {MAX_BODY} bytes"})
+                return
+            try:
+                body = json.loads(self.rfile.read(int(size)) or b"{}")
+            except ValueError:
+                self._json(400, {"error": "the body is not JSON"})
+                return
+            if not isinstance(body, dict):
+                self._json(400, {"error": "the body is a JSON object"})
+                return
+            try:
+                self._json(200, manager.post(urlsplit(self.path).path, body))
+            except KeyError:
+                self._json(404, {"error": "no such action route"})
+            except A.Refused as refused:
+                self._json(400, {"error": str(refused)})
+
+        def do_PUT(self):
+            self._json(405, {"error": "GET and POST only"})
+
+        do_DELETE = do_PATCH = do_PUT
+
+    return Handler
+
+
+def serve(manager: Manager, host: str = "127.0.0.1", port: int = UPSTREAM,
+          trusted: Sequence[str] = ("127.0.0.1", "::1")) -> ThreadingHTTPServer:
+    """The manager's HTTP server on ``host``:``port`` (loopback: the door is its one way in), not
+    yet serving (``serve_forever``)."""
+    if host not in ("127.0.0.1", "::1", "localhost"):
+        raise SystemExit(f"the console's manager listens on the loopback address only (not {host}): the door "
+                         f"is its way in")
+    server = ThreadingHTTPServer((host, port), handler(manager, trusted))
+    server.daemon_threads = True
+    return server
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """``./hbp console serve``'s process: the manager for this machine's ./hbp, until stopped."""
+    parser = argparse.ArgumentParser(prog="python -m brain.console.manager", description=__doc__.splitlines()[0])
+    parser.add_argument("--home", default=os.environ.get("HBP_HOME") or str(Path.home() / ".config" / "hbp"))
+    parser.add_argument("--port", type=int, default=UPSTREAM)
+    parser.add_argument("--life-port", type=int, default=LIFE_PORT)
+    parser.add_argument("--research-port", type=int, default=RESEARCH_PORT)
+    args = parser.parse_args(argv)
+    if hasattr(os, "getuid") and os.getuid() == 0:
+        raise SystemExit("the console's manager runs as the owner, never as root")
+    home = Path(args.home).expanduser()
+    if not shutil.which("docker"):
+        print("[console] Docker is not here: the console shows what ./hbp can say without it", file=sys.stderr)
+    manager = Manager(Backend(home), ensure_token(home), A.Log(home / "console"), args.life_port, args.research_port)
+    server = serve(manager, port=args.port)
+    print(f"[console] answering the door on 127.0.0.1:{args.port} (the page: http://<this machine>:{PORT}/)",
+          flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Console · Human Brain Project</title>
+<link rel="stylesheet" href="console.css">
+</head>
+<body>
+<!-- The owner's console (brain/console). This page holds no data: everything comes from the
+     console's manager, with the console token, and every action it asks for is a fixed ./hbp
+     command the manager checks and runs (brain/console/actions.py). -->
+<div class="viz-root" id="root">
+  <header class="top">
+    <div class="brand">
+      <strong>Human Brain Project</strong>
+      <span class="secondary sub" id="where">console</span>
+      <span class="badge demo" id="demo" hidden title="Stand-in machines and made-up figures, to show the console">Demo data</span>
+    </div>
+    <nav id="nav" aria-label="Sections">
+      <a href="#talk">Talk</a>
+      <a href="#mind">Mind</a>
+      <a href="#machines">Machines</a>
+      <a href="#scale">Scale</a>
+      <a href="#nights">Nights</a>
+      <a href="#data">Data</a>
+      <a href="#research">Research</a>
+    </nav>
+    <div class="tools">
+      <button id="job-chip" class="quiet" hidden aria-live="polite"></button>
+      <button id="theme" title="Light, dark, or as the system says">Theme: auto</button>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="section" id="s-talk" hidden aria-labelledby="h-talk">
+      <h1 id="h-talk">Talk</h1>
+      <p class="lede">The life's own conversation page: its camera, its microphone, what it says. Its page token is handed over by the console.</p>
+      <div class="notice" id="talk-note" hidden></div>
+      <iframe class="framed" id="talk-frame" title="The conversation page" allow="camera; microphone"
+              sandbox="allow-scripts allow-same-origin allow-forms" referrerpolicy="no-referrer"></iframe>
+    </section>
+
+    <section class="section" id="s-mind" hidden aria-labelledby="h-mind">
+      <h1 id="h-mind">Mind</h1>
+      <p class="lede">The live mind page: its regions lit by their measured activity, the self, what the policy weighed and chose.</p>
+      <div class="notice" id="mind-note" hidden></div>
+      <iframe class="framed" id="mind-frame" title="The live mind page"
+              sandbox="allow-scripts allow-same-origin allow-forms allow-modals" referrerpolicy="no-referrer"></iframe>
+    </section>
+
+    <section class="section" id="s-machines" hidden aria-labelledby="h-machines">
+      <h1 id="h-machines">Machines</h1>
+      <p class="lede">Every machine, and every part of the life on the card that runs it. Drag a part to another card or machine, or choose it and press <b>Move</b>: you see what it needs, how fast the brain would be and what restarts before anything happens.</p>
+      <div id="machines-body"></div>
+    </section>
+
+    <section class="section" id="s-scale" hidden aria-labelledby="h-scale">
+      <h1 id="h-scale">Scale</h1>
+      <p class="lede">Which brain these machines hold, by day and by night, and how fast it thinks. Ask what more memory or another card would give.</p>
+      <div id="scale-body"></div>
+    </section>
+
+    <section class="section" id="s-nights" hidden aria-labelledby="h-nights">
+      <h1 id="h-nights">Nights</h1>
+      <p class="lede">What last night did, phase by phase, and what was kept or undone; which layers the next nights train.</p>
+      <div id="nights-body"></div>
+    </section>
+
+    <section class="section" id="s-data" hidden aria-labelledby="h-data">
+      <h1 id="h-data">Data</h1>
+      <p class="lede">Nothing is lost unless you want it lost: the backups and the nights you can go back to, the disk and how long it lasts, and the training trips.</p>
+      <div id="data-body"></div>
+    </section>
+
+    <section class="section" id="s-research" hidden aria-labelledby="h-research">
+      <h1 id="h-research">Research</h1>
+      <p class="lede">The research record, and the pages researchers use (they ask for the research token).</p>
+      <div id="research-body"></div>
+    </section>
+  </main>
+
+  <div class="drawer" id="drawer" hidden role="region" aria-label="The action running">
+    <div class="dhead">
+      <strong id="drawer-title">Action</strong>
+      <span id="drawer-state"></span>
+      <span class="spacer"></span>
+      <button class="quiet" id="drawer-close" aria-label="Hide">Hide</button>
+    </div>
+    <pre id="drawer-out" aria-live="polite"></pre>
+  </div>
+
+  <div id="dialog-root"></div>
+
+  <div class="gate" id="gate" hidden>
+    <form id="gate-form" class="card">
+      <h2>The console token</h2>
+      <p class="sub" id="gate-why">It is in ~/.config/hbp/console-token on the main machine, readable by you alone. It is kept in this tab only.</p>
+      <input id="gate-input" type="password" autocomplete="off" aria-label="The console token">
+      <div class="row"><span class="spacer"></span><button class="primary">Open</button></div>
+    </form>
+  </div>
+  <div id="tooltip" role="status" hidden></div>
+</div>
+<script src="console.js"></script>
+</body>
+</html>

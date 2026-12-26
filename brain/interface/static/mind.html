@@ -253,7 +253,32 @@ async function api(path, options = {}) {
   }
   return res;
 }
-const tokenReady = pageToken() ? Promise.resolve() : askToken();
+// Framed by the owner's console (brain/console, on this host), the page takes the token and the
+// theme from it by postMessage: only from the frame that holds it, on this host (the server lets
+// nothing else frame it: frame-ancestors).
+const framed = window.parent !== window;
+let fromConsole = null;
+window.addEventListener('message', e => {
+  let origin;
+  try { origin = new URL(e.origin); } catch (err) { return; }
+  if (!framed || e.source !== window.parent || origin.hostname !== location.hostname) return;
+  const m = e.data || {};
+  if (m.type === 'hbp-theme' && ['light', 'dark'].includes(m.theme)) {
+    document.documentElement.dataset.theme = m.theme;
+    if (typeof onTheme === 'function') onTheme();
+  }
+  if (m.type === 'hbp-page-token' && typeof m.token === 'string' && m.token) {
+    sessionStorage.setItem(PAGE_TOKEN, m.token);
+    if (fromConsole) fromConsole(true);
+  }
+});
+const consoleToken = wait => new Promise(resolve => {
+  fromConsole = resolve;
+  window.parent.postMessage({ type: 'hbp-page-ready' }, '*');
+  setTimeout(() => resolve(false), wait);
+});
+const tokenReady = pageToken() ? Promise.resolve()
+  : framed ? consoleToken(4000).then(got => got || askToken()) : askToken();
 
 "use strict";
 const NS = "http://www.w3.org/2000/svg";
@@ -785,6 +810,7 @@ $("numbers").addEventListener("click", () => {
   $("numbers").textContent = view.hidden ? "Show the numbers" : "Hide the numbers";
   if (!view.hidden && last) drawTables(last);
 });
+function onTheme() { if (last) draw(last); }      // the console's theme, handed over (above)
 $("theme").addEventListener("click", () => {
   const root = document.documentElement;
   const dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
