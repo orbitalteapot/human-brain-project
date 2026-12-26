@@ -34,7 +34,9 @@ is loaded from the checkpoint (on the CPU unless ``--device``), lives a fixed se
 through a fresh session, and computes each moment's policy again with neutral self tokens
 and with another moment's own self-state (``brain/eval/selfstate.py``): the share of its
 choices each changes, and whether beyond chance, by the threshold fixed beforehand (p < 0.05
-and at least 5%). ``--no-self-state`` skips it (it loads the whole brain).
+and at least 5%). ``--no-self-state`` skips it (it loads the whole brain). A checkpoint
+without brain weights, or without its architecture beside it, is not measured: this
+says so rather than guess a brain.
 
 What this does *not* do is score self-reports. That needs the being generating
 statements about itself while its state is measured alongside — ``report_validity`` in
@@ -152,6 +154,18 @@ def self_state(checkpoint: Path, payload: dict, device: str = "cpu", seed: int =
     from brain.eval.selfstate import lines, measure
 
     print("\nWhat its self-state does to its choices")
+    # Only the brain the checkpoint holds: without its weights, or without the architecture
+    # beside it (every save writes it, brain/training.py), a brain would be guessed (the
+    # default one, with random weights) and its choices measured as if they were this one's.
+    sidecar = checkpoint.with_name(checkpoint.name + ".config.json")
+    weights = payload.get("model", payload)      # a checkpoint, or its weights alone
+    if not isinstance(weights, dict) or not any(isinstance(v, torch.Tensor) for v in weights.values()):
+        print("Self-state      not measured: the checkpoint holds no brain weights (only its records)")
+        return {}
+    if not sidecar.exists():
+        print(f"Self-state      not measured: no architecture beside the checkpoint ({sidecar.name}); "
+              "the brain is not guessed")
+        return {}
     try:
         session = load_brain(checkpoint, payload, device)
     except Exception as error:      # an architecture this code cannot build: say so, do not guess

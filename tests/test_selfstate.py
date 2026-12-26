@@ -136,6 +136,32 @@ def test_selfcheck_loads_the_brain_and_says_whether_its_self_state_drives_its_ch
     assert "Self-state" not in capsys.readouterr().out
 
 
+def test_selfcheck_never_guesses_a_brain_to_measure(tmp_path, capsys):
+    """A checkpoint of records only, or weights without the architecture beside them: the
+    self-state is not measured, and selfcheck says why, rather than build the default brain
+    with random weights and report its choices as this one's (which also took 7 to 18
+    minutes a call on a CPU)."""
+    import importlib.util
+    import time
+
+    spec = importlib.util.spec_from_file_location("selfcheck", ROOT / "selfcheck.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    records = tmp_path / "records.pt"
+    torch.save({"steps": 3, "self_model": {}, "correctness": {}}, records)
+    started = time.monotonic()
+    module.main(["--checkpoint", str(records)])
+    out = capsys.readouterr().out
+    assert "Self-state      not measured: the checkpoint holds no brain weights" in out
+
+    bare = tmp_path / "bare.pt"
+    torch.save({"model": _session().model.state_dict(), "steps": 3}, bare)   # no sidecar
+    module.main(["--checkpoint", str(bare)])
+    out = capsys.readouterr().out
+    assert "Self-state      not measured: no architecture beside the checkpoint (bare.pt.config.json)" in out
+    assert time.monotonic() - started < 60
+
+
 def test_the_battery_measures_it_and_its_milestone_reads_the_result():
     from brain.research import batteries, milestones
 

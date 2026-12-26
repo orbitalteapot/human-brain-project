@@ -48,6 +48,11 @@ def tiny(deterministic: bool = False, **changes) -> Config:
         # Raw gradients are compared: a clip would scale them by a norm that itself
         # includes the documented difference. The clip is tested on its own below.
         grad_clip=1e9,
+        # Plain AdamW on every side, wherever bitsandbytes is installed too (as on GitHub's
+        # runners): the step is compared to within what Adam makes of float noise (below),
+        # and an 8-bit moment can turn noise that small into a whole step (7.5e-5 against 0
+        # in one weight, on one runner), as in tests/test_region_hosts.py.
+        use_8bit_optimizer=False,
     )
     if deterministic:
         # Micro-batches draw their random masks per micro-batch, so with more than one
@@ -259,26 +264,80 @@ def test_micro_batches_change_nothing(micro_batches):
     assert len(apart.regions.partition) == micro_batches
 
 
+def adam_moments(run: "Run") -> dict:
+    """Adam's moments after the step, by parameter name, from the trainer and each runner."""
+    out = {}
+    optimizers = [(run.trainer.optimizer, run.trainer._group_names)]
+    if run.regions is not None:
+        optimizers += [(h.runner.optimizer, h.runner.names) for h in run.regions.handles.values()]
+    for optimizer, names in optimizers:
+        for group, group_names in zip(optimizer.param_groups, names):
+            for param, name in zip(group["params"], group_names):
+                for key in ("exp_avg", "exp_avg_sq"):
+                    if key in optimizer.state.get(param, {}):
+                        out[f"{name}:{key}"] = optimizer.state[param][key]
+    return out
+
+
+def adam_allowance(one: "Run", other: "Run", name: str, like: torch.Tensor) -> torch.Tensor:
+    """How far one AdamW step can move a weight apart for the float noise already in the two
+    gradients, by the step's own formula. The first step moves each weight by
+    lr * g / (|g| + eps) (and the same decay on both sides), whose slope eps / (|g| + eps)**2
+    is 1/eps at g = 0: a gradient that is a sum of terms cancelling to about eps (1e-8; one
+    weight here: -9.92e-9 against -9.81e-9, depending on the CPU's summation order) moves
+    its weight 2e-7 apart, where every gradient above 100 eps allows under 3e-10. Bounded on
+    the interval between the two gradients (through 0 if they differ in sign), and at most a
+    whole step each side. Measured with ATen's default, AVX2 and AVX-512 kernels: 17 to 23 of
+    the 2M weights allowed more than 1e-7; a gradient 5% off on the split side (a clip not
+    global), its learning rate 2% off, or its step skipped, are each caught."""
+    g1, g2 = one.grads.get(name), other.grads.get(name)
+    if g1 is None or g2 is None:
+        return torch.zeros_like(like)
+    groups = [g for g in one.trainer.optimizer.param_groups]
+    lr = max(g.get("initial_lr", g["lr"]) for g in groups)
+    eps = min(g.get("eps", 1e-8) for g in groups)
+    nearest = torch.where(torch.sign(g1) == torch.sign(g2), torch.minimum(g1.abs(), g2.abs()),
+                          torch.zeros_like(g1))
+    slope = eps / (nearest + eps) ** 2
+    return torch.clamp(2 * lr * (g1 - g2).abs() * slope, max=2 * lr).reshape(like.shape)
+
+
 def test_the_clip_and_the_optimizer_step_are_the_single_machines():
     """The clip is global — the norm over the core's and the senses' gradients together
     — and each side's AdamW, schedule and EMA pull then move every parameter exactly as
-    the one optimizer on one machine would."""
+    the one optimizer on one machine would: Adam's moments (the clipped gradients) to within
+    float summation order, and every weight to within what one Adam step makes of that
+    (``adam_allowance``: under 3e-10 for a gradient above 100 times Adam's eps, more only for
+    one that cancels to about eps)."""
     split = ("visual_cortex",)
     detached = Run("detached", split, grad_clip=0.05)
     apart = Run("split", split, grad_clip=0.05)
     assert apart.metrics["grad_norm"] == pytest.approx(detached.metrics["grad_norm"], rel=1e-5)
     assert apart.metrics["grad_norm"] > 0.05        # the clip really applied
 
+    ours, theirs = adam_moments(apart), adam_moments(detached)
+    assert set(ours) == set(theirs) and theirs
+    for kind in ("exp_avg", "exp_avg_sq"):
+        scale = max(v.abs().max().item() for k, v in theirs.items() if k.endswith(kind))
+        for key, value in theirs.items():
+            if key.endswith(kind):
+                assert same(value, ours[key], scale), key
+
     runner = apart.regions.handles["visual_cortex"].runner
     after = dict(apart.trainer.model.named_parameters())
     after.update({f"visual_cortex.{n}": p for n, p in runner.module.named_parameters()})
+    widest = 0
     for name, param in detached.trainer.model.named_parameters():
-        assert torch.allclose(param, after[name], rtol=1e-5, atol=1e-7), name
+        allowance = adam_allowance(detached, apart, name, param)
+        widest = max(widest, int((allowance > 1e-7).sum()))
+        assert bool(((param - after[name]).abs() <= 1e-7 + 1e-5 * after[name].abs() + allowance).all()), name
+    assert widest < 50                              # only a gradient that cancels to about eps
     ema = runner.ema.state_dict()
     for key, value in detached.trainer.target.state_dict().items():
         other = ema[key] if key.startswith("modules_.visual_cortex.") else \
             apart.trainer.target.state_dict()[key]
-        assert torch.allclose(value, other, rtol=1e-5, atol=1e-7), key
+        allowance = adam_allowance(detached, apart, key.removeprefix("modules_."), value)
+        assert bool(((value - other).abs() <= 1e-7 + 1e-5 * other.abs() + allowance).all()), key
 
 
 def test_only_tensors_cross_and_their_bytes_are_counted():
