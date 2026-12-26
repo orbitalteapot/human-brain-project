@@ -498,6 +498,13 @@ def measure(trainer, *, batch: Optional[int] = None, stores: int = NIGHT_STORES,
     if getattr(trainer, "core_pipeline", None) is not None:
         notes.append("part of the workspace trains on another machine: this budget is this "
                      "device's alone (./hbp status lists the others)")
+    frozen = getattr(trainer, "frozen", None)
+    if frozen is not None:
+        # Tonight trains only some workspace layers (``brain/growth/frozen.py``). The budget
+        # is the whole brain's all the same: the room it leaves is what growth would need,
+        # and a brain that does not fit has none.
+        trainable += int(frozen.parameters)
+        notes.append(f"tonight {frozen.plan.trains_words()}: the budget counts the whole brain")
     return _build(cfg, memory, trainable=trainable, optimizer=optimizer,
                   shape=workspace_shape(trainer.model), windows=windows, stores=stores,
                   life_copy=life_copy, extra=extra, cap_gb=cap_gb, notes=notes)

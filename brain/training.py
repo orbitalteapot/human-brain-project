@@ -1970,6 +1970,11 @@ class LifespanTrainer:
             model_state, target_state, optimizer_state, whole_names = self.core_pipeline.whole_state(self)
         else:
             model_state, target_state, optimizer_state = self._whole_state()
+        frozen = getattr(self, "frozen", None)
+        if frozen is not None:
+            # Tonight trained only some workspace layers: the others' moments, kept on disk,
+            # go back in by name (brain/growth/frozen.py), never reset by having been frozen.
+            optimizer_state, whole_names = frozen.merged(optimizer_state, whole_names)
         payload = {
             "config": asdict(self.cfg),
             "model": model_state,
@@ -2025,6 +2030,8 @@ class LifespanTrainer:
                 f"rather than letting it run.\n"
             )
             return result
+        if frozen is not None:
+            frozen.saved()                   # the rotation moves on past tonight's layers
 
         if len(self.episodic):
             self.episodic.save(path.with_suffix(path.suffix + ".episodes"))
@@ -2122,9 +2129,11 @@ class LifespanTrainer:
         JSON copy beside the checkpoint when there is one), and the episodic store."""
         path = Path(path)
         pipeline = getattr(self, "core_pipeline", None)
-        if pipeline is not None and pipeline.installed:
+        frozen = getattr(self, "frozen", None)
+        if (pipeline is not None and pipeline.installed) or frozen is not None:
             # Mapped from the file, not read into memory: the shards' parts go to them from
-            # the page cache, and only this machine's are copied into its tensors.
+            # the page cache, and only this machine's are copied into its tensors (the
+            # moments of layers frozen tonight stay in the file: brain/growth/frozen.py).
             checkpoint, source = load_newest_valid(path, map_location="cpu", mmap=True)
         else:
             checkpoint, source = load_newest_valid(path, map_location=self.device)
@@ -2158,6 +2167,9 @@ class LifespanTrainer:
             # The workspace's later layers are on core shards: each gets its part (weights,
             # slow copy, moments by name), and the rest loads here as one machine's.
             pipeline.load_stages(self, checkpoint)
+        if frozen is not None:
+            # Tonight's frozen layers keep their moments on disk, by name; the rest load here.
+            frozen.take(checkpoint)
         # >>> growth: moments by name when the saved groups were laid out otherwise (a
         # brain that grew appended its new parameters; this trainer has them in place)
         saved_names = checkpoint.get("optimizer_names")
