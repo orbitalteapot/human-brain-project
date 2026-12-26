@@ -163,7 +163,10 @@ that silently ruins a run.
 
 The cache is not a nicety either: `find_media` used to walk the corpus tree once per
 DataLoader worker, so a life-sized archive meant twenty simultaneous recursive scans of
-tens of terabytes every time a trainer started.
+tens of terabytes every time a trainer started. The cache is used only while every folder
+in it is as it was when indexed: footage added since (a recorded life grows every day)
+sends the loaders back to walking the tree, and says so, until `index_corpus.py` runs
+again (it reuses every duration it already read).
 
 ### What a pass actually costs
 

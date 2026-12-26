@@ -692,3 +692,31 @@ def test_an_utterance_whose_transcript_would_be_cut_is_skipped(tmp_path, tiny):
     samples = {Path(s["path"]).stem: s for s in dataset}
     assert set(samples) == {"short"}
     assert int(samples["short"]["ctc_length"]) == len("a short line")
+
+
+# ----------------------------------------------------------- footage added after indexing
+def test_footage_added_after_the_index_is_found(tmp_path, video_file):
+    """The loaders read the corpus index instead of walking the tree, and nothing refreshed
+    it: footage added after ``index_corpus.py`` ran — a recorded life grows every day — was
+    never found by training. The index knows its folders' modification times, and a change
+    sends the loaders back to walking (as they did with no index) until it is rebuilt."""
+    import shutil
+
+    from brain.data.corpus_index import build
+    from brain.data.media import find_media
+
+    root = tmp_path / "life"
+    (root / "day1").mkdir(parents=True)
+    shutil.copy(video_file, root / "day1" / "morning.mp4")
+    build(root)
+    assert find_media(root) == [root / "day1" / "morning.mp4"]
+    shutil.copy(video_file, root / "day1" / "evening.mp4")         # same folder
+    (root / "day2").mkdir()
+    shutil.copy(video_file, root / "day2" / "morning.mp4")         # a new folder
+    assert set(find_media(root)) == {root / "day1" / "morning.mp4",
+                                     root / "day1" / "evening.mp4",
+                                     root / "day2" / "morning.mp4"}
+    build(root)                                                   # indexed again: cached
+    from brain.data.corpus_index import cached_paths
+
+    assert cached_paths(root) is not None and len(cached_paths(root)) == 3
