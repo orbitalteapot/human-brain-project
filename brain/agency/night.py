@@ -231,6 +231,10 @@ class NightReport:
     #: "trained 3 of 8 layers (layers 2..4); the rest on the next nights", or "rested: ...";
     #: "" when the whole brain trained.
     trained: str = ""
+    #: The threads of the phases left behind, still running when the night ended: what still
+    #: computes with the night's brain, and holds its memory (the morning waits for them before
+    #: it places the living brain on the offload's cards: ``live_in_world.py``).
+    behind: List[threading.Thread] = field(default_factory=list, repr=False, compare=False)
 
     @property
     def cut_short(self) -> List[str]:
@@ -267,12 +271,13 @@ Phase = Callable[[float], Dict[str, object]]
 
 def _watched(name: str, run: Phase, budget: float, clock: Callable[[], dt.datetime],
              began: dt.datetime, stop: dt.datetime, grace: float,
-             abandon: bool) -> Tuple[Optional[Dict[str, object]], bool]:
+             abandon: bool) -> Tuple[Optional[Dict[str, object]], Optional[threading.Thread]]:
     """Run one phase in a thread of its own while the clock is watched: ``(result, left
-    behind)``. Once the clock (``began`` as the phase began) has passed ``stop`` and
-    ``grace`` real seconds more have gone, a phase still running is left behind
-    (``abandon``; else waited for, and the clock not read). A phase's exception is raised
-    here. The clock is read seldom: when the pace it has run at says ``stop`` is near."""
+    behind)``, the second the phase's thread when it was left behind, else None. Once the clock
+    (``began`` as the phase began) has passed ``stop`` and ``grace`` real seconds more have
+    gone, a phase still running is left behind (``abandon``; else waited for, and the clock
+    not read). A phase's exception is raised here. The clock is read seldom: when the pace it
+    has run at says ``stop`` is near."""
     outcome: Dict[str, object] = {}
 
     def work() -> None:
@@ -296,7 +301,7 @@ def _watched(name: str, run: Phase, budget: float, clock: Callable[[], dt.dateti
         if now >= stop:
             past = real if past is None else past
             if real - past >= grace:
-                return None, True
+                return None, thread
             wait = min(max(grace - (real - past), 0.01), WATCH_MAX)
             continue
         ran = minutes_between(began, now) * 60.0          # its seconds, at its own pace
@@ -304,7 +309,7 @@ def _watched(name: str, run: Phase, budget: float, clock: Callable[[], dt.dateti
         wait = min(max(minutes_between(now, stop) * 60.0 / pace, WATCH_SECONDS), WATCH_MAX)
     if "error" in outcome:
         raise outcome["error"]
-    return outcome.get("result") or {}, False
+    return outcome.get("result") or {}, None
 
 
 def lost_plainly(error: BaseException, phase: str) -> str:
@@ -367,7 +372,7 @@ def run_night(phases: Dict[str, Phase], window: Window, *,
         try:
             result, left_behind = _watched(name, run, budget, clock, now, stop, grace, abandon)
         except Exception as error:  # noqa: BLE001 — a bad dream does not cost the morning
-            result, left_behind = {"summary": f"failed: {type(error).__name__}: {error}", "kept": False}, False
+            result, left_behind = {"summary": f"failed: {type(error).__name__}: {error}", "kept": False}, None
             if getattr(error, "abandons_night", False):
                 # A part of the brain on another machine was lost mid-phase: the brain is
                 # half-changed across machines, so the night ends here and nothing is saved.
@@ -379,9 +384,10 @@ def run_night(phases: Dict[str, Phase], window: Window, *,
                 said = True
                 log(f"[night] {name}: {plain} — the night is abandoned; nothing of tonight will be saved. "
                     f"The error, in full: {getattr(error, 'detail', '') or error}")
-        if left_behind:
+        if left_behind is not None:
             said = True
             report.abandoned = name
+            report.behind.append(left_behind)
             report.changed = False             # what it left may still be changing: nothing is saved
             result = {"summary": (f"left behind: still running at {clock().strftime('%H:%M')}, when the "
                                   f"night had to end (its budget was {budget:.0f} min)"),

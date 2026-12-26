@@ -484,10 +484,29 @@ def host_port(text: str, port: int) -> str:
     return text if ":" in text else f"{text}:{port}"
 
 
+def world_moved(cfg: dict) -> Optional[dict]:
+    """Where the world went, when ./hbp move took it from this machine to another (move/moved.json:
+    ``{"to", "id"}``), else None."""
+    entry = console_module("volumes").moved_away(Path(cfg.get("_home") or hbp_home())).get("world")
+    return entry if isinstance(entry, dict) else None
+
+
+def world_here(cfg: dict) -> bool:
+    """Whether the world runs on this machine: its role, and it did not move to another (./hbp move)."""
+    return "world" in roles_of(cfg) and world_moved(cfg) is None
+
+
 def world_target(cfg: dict) -> str:
-    """The world PC's host:port, for the door's relay (empty: none, or one machine)."""
+    """The world PC's host:port, for the door's relay (empty: none, or the world on this machine). On one
+    machine whose world moved to another (./hbp move world), that machine: ``spark.world`` (its address
+    on the home network, which the move checked), else the name it moved to."""
     text = (cfg["spark"].get("world") or "").strip()
-    if not text or single(cfg):
+    if single(cfg):
+        moved = world_moved(cfg)
+        if moved is None:
+            return ""
+        text = text or str(moved.get("to") or "")
+    if not text:
         return ""
     return host_port(text.split("://", 1)[-1].split("/", 1)[0], WORLD_PORT)
 
@@ -559,7 +578,9 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
         **(advisor_settings(cfg) if advisor_here(cfg) else {}),
         "HBP_NOT_HOME": ",".join(not_home(cfg, docker_nets)),
         "HBP_HOME_NAMES": cfg["spark"].get("home_names") or "",
-        "HBP_WORLD_ALIAS": "world-relay" if single(cfg) else "world",
+        # The life's world: beside it on one machine (the door's relay then a name of its own); else, and
+        # where the world moved away (./hbp move world), through the door.
+        "HBP_WORLD_ALIAS": "world-relay" if single(cfg) and world_here(cfg) else "world",
         "HBP_RENDER": render,
         "HBP_WORLD_ROLE": "reference-world" if world.get("kind") == "reference" else "world",
         "HBP_WORLD_ARGS": world_args(cfg),
@@ -571,8 +592,9 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
         "HBP_ANCHOR_KEY": cfg["anchors"].get("key") or "",
         "HBP_ANCHOR_FROM": cfg["anchors"].get("from") or "",
         "HBP_ANCHOR_PORT": cfg["anchors"].get("port") or 2222,
-        "HBP_FEATURES_JOIN": gpu.get("features_join") or "",
-        "HBP_TEACHER_JOIN": gpu.get("teacher_join") or "",
+        # The hosts' join codes are files of their own (``write_joins``): only their digests here.
+        "HBP_FEATURES_JOIN_DIGEST": join_digest(gpu.get("features_join")),
+        "HBP_TEACHER_JOIN_DIGEST": join_digest(gpu.get("teacher_join")),
         "HBP_TEACHER_ARGS": gpu.get("teacher_args") or (machines().teacher_args(gpu_card(cfg))
                                                          if gpu.get("card") else ""),
         "HBP_ASR_ARGS": gpu.get("asr_args") or (machines().asr_args(gpu_card(cfg)) if gpu.get("card") else ""),
@@ -581,6 +603,9 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
         "HBP_MEDIA": gpu.get("media") or str(DEPLOY / "container" / "empty"),
         "HBP_LIFE_SHM": "16g" if var == "gpu" else "1g",
         "HBP_BIND": cfg.get("bind") or "0.0.0.0",
+        # The speech recogniser's published port: the loopback address where its one user is the world
+        # beside it (on their own network), else where the other machines reach it.
+        "HBP_ASR_BIND": "127.0.0.1" if asr_local_only(cfg) else (cfg.get("bind") or "0.0.0.0"),
         "HBP_DOOR_HEALTH": DOOR_HEALTH,
         "HBP_ANCHOR_RELAY": ANCHOR_RELAY,
         "HBP_LIFE_CDI_DEVICE": CDI_DEVICE,
@@ -606,6 +631,46 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
 
 #: The household's voices service (world/voices.py), as the world (and, on one machine, the life) reaches it.
 VOICES_URL = "http://voices:8320"
+
+
+def asr_local_only(cfg: dict) -> bool:
+    """Whether the speech recogniser here serves only the world beside it (``world_args``: the world on
+    this machine asks ``asr:8300`` on their own network), so nothing on the home network needs its port."""
+    return (world_here(cfg) and "gpu" in roles_of(cfg) and "asr" in gpu_hosts(cfg)
+            and not (cfg["world"].get("asr") or "").strip())
+
+
+#: The join codes ./hbp gives the containers that join the life, each as a file of its own in its own
+#: folder of the settings (``joins/NAME/join``, mounted read-only at /run/hbp-join), by the setting it is.
+JOINS = {"features": "features_join", "teacher": "teacher_join", "core": "core_join"}
+
+
+def join_digest(code: Optional[str]) -> str:
+    """A join code's digest, for compose.env (its container starts again when it changes); "" for none."""
+    import hashlib
+
+    code = (code or "").strip()
+    return hashlib.sha256(code.encode("utf-8")).hexdigest()[:16] if code else ""
+
+
+def write_joins(cfg: dict, home: Path) -> List[Path]:
+    """Each GPU host's join code into its own folder of the settings (``JOINS``), readable by the host's
+    account inside its container (the settings folder itself is the owner's alone); a code no longer set
+    removed. The folders are made either way, so that Docker never makes them (as root)."""
+    written = []
+    folder = home / "joins"
+    folder.mkdir(mode=0o755, exist_ok=True)
+    os.chmod(folder, 0o755)
+    for name, key in JOINS.items():
+        mine = folder / name
+        mine.mkdir(mode=0o755, exist_ok=True)
+        os.chmod(mine, 0o755)
+        code = str((cfg.get("gpu") or {}).get(key) or "").strip()
+        if code:
+            written.append(write_private(mine / "join", code + "\n", 0o644))
+        elif (mine / "join").exists():
+            (mine / "join").unlink()
+    return written
 
 
 def world_args(cfg: dict) -> str:
@@ -729,6 +794,8 @@ def life_env(cfg: dict) -> Dict[str, object]:
         **{name: str(spark[key]) for key, name in (("checkpoint_history", "HBP_CHECKPOINT_HISTORY"),
                                                     ("day_frames_keep", "HBP_DAY_FRAMES_KEEP"),
                                                     ("disk_floor_gb", "HBP_DISK_FLOOR_GB")) if spark.get(key)},
+        # What the parts beside a brain held in this machine's RAM need (brain/placement.py).
+        **placement_module().life_memory_env(cfg.get("placement") or {}, here_names(cfg)),
     }
 
 
@@ -953,6 +1020,11 @@ record_socket = "/run/hbp-record/record.sock"
 """
 
 
+#: The owner's settings the tools in the life's network (compose.yaml, owner-live) are given, copied into
+#: their own folder of the settings by ``render``: the life's page token and the world's two tokens.
+LIVE_FOLDER = "live"
+LIVE_TOKENS = ("page-token", "world-admin-token", "world-being-token")
+
 OWNER_FILES = {
     "welfare.toml": "# The welfare rules the record's writer runs (brain/research/welfare.py). Empty: the\n"
                     "# defaults. ./hbp owner python -m brain.research.welfare --root /work defaults\n"
@@ -984,6 +1056,8 @@ def render(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> List[Path]
     # Each torch or CUDA container's caches, in a folder of its own (CACHE_ROOTS), where it runs:
     # the life's on the Spark, the GPU hosts' and the speech recogniser's on a GPU PC (a core
     # shard's too). None holds a secret: the containers read them.
+    if "gpu" in roles:
+        written += write_joins(cfg, home)          # the hosts' join codes: files, never their environment
     for name, here in (("life", "spark" in roles), ("host", "gpu" in roles or core_shard_here(cfg)),
                        ("asr", "gpu" in roles)):
         if here:
@@ -1008,6 +1082,16 @@ def render(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> List[Path]
             written.append(write_private(home / name, text(cfg)))
         elif (home / name).exists():
             (home / name).unlink()                # off again: provisioning then removes its copies
+    if "spark" in roles:
+        # What the owner's tools in the life's network (owner-live) are given of these settings: the tokens
+        # they need, copied here (never the folder, with the console's, agents' and gateway's keys).
+        live = home / LIVE_FOLDER
+        live.mkdir(mode=0o700, exist_ok=True)
+        for name in LIVE_TOKENS:
+            if (home / name).is_file() and not (home / name).is_symlink():
+                written.append(write_private(live / name, (home / name).read_text()))
+            elif (live / name).exists():
+                (live / name).unlink()
     # The owner's own files: the welfare rules and the names to strip where the life is; the
     # sites to block wherever its computer's gateway or relay is.
     owned = [n for n in OWNER_FILES if "spark" in roles or (n == "web-blocklist.txt" and gateway_mode(cfg))]
@@ -1068,7 +1152,8 @@ def compose_files(cfg: dict) -> List[Path]:
     applies: the GPU (each part's own card where the placement plan pins them: compose.cards.yaml
     beside the settings), the life's GPU (through CDI or NVIDIA's runtime hook), one machine, its
     advisor's network (where the plan puts the advisor here), a display, the self-change sandbox, the
-    gateway PC and its code writer, the core link or a core shard, the robot."""
+    gateway PC and its code writer, the core link or a core shard, the robot, and the world's volumes
+    in the nightly backup where the world runs beside the life."""
     files = [COMPOSE]
     if variant(cfg) == "gpu" and cards_overlay(cfg) is not None:
         # The plan pins each part to a card (or the CPU): its file in place of every card for all.
@@ -1097,6 +1182,8 @@ def compose_files(cfg: dict) -> List[Path]:
             files.append(DEPLOY / "compose.core-shard-gpu.yaml")
     if lives_in_robot(cfg):
         files.append(DEPLOY / "compose.robot.yaml")
+    if backup_target(cfg) and world_here(cfg):
+        files.append(DEPLOY / "compose.backup-world.yaml")    # the world beside the life: in the nightly backup
     return files
 
 
@@ -1313,7 +1400,7 @@ def core_env(cfg: dict) -> Dict[str, object]:
     """HBP_CORE_*: a core shard's settings where one runs here, else the Spark's core link."""
     if core_shard_here(cfg):
         gpu = cfg["gpu"]
-        return {"HBP_CORE_JOIN": gpu["core_join"], "HBP_CORE_SPARK": gpu.get("core_spark") or "",
+        return {"HBP_CORE_JOIN_DIGEST": join_digest(gpu["core_join"]), "HBP_CORE_SPARK": gpu.get("core_spark") or "",
                 "HBP_CORE_LINK": gpu.get("core_link") or "", "HBP_CORE_IFACE": gpu.get("core_iface") or "",
                 "HBP_CORE_ADDRESS": gpu.get("core_address") or ""}
     spark = cfg["spark"]
@@ -1851,7 +1938,7 @@ def role_profiles(cfg: dict) -> List[str]:
             out.append("core")
     if "anchors" in roles:
         out.append("anchors")
-    if backup_target(cfg):
+    if backup_target(cfg) and "brain" not in console_module("volumes").moved_away(Path(cfg.get("_home") or hbp_home())):
         out.append("backup")                                   # the nightly backup (brain/backup.py)
     return out
 
@@ -1983,7 +2070,7 @@ def build(cfg: dict, docker: Docker, roles: Sequence[str], dirty: bool = False, 
             if var not in ("gpu", "cpu"):         # the helpers' image: its own torch (brain/machines.py IMAGES)
                 helper = machines().IMAGES[var]
                 index = cfg.get("torch_index") or helper["index"]
-                torch_spec = ["--build-arg", f"TORCH_SPEC={helper['torch']}"]
+                torch_spec = ["--build-arg", f"TORCH_SPEC={helper['torch']}", *image_pins(var, dirty)]
             if index == "pypi":
                 index = ""
             common = ["-f", str(DEPLOY / "container" / "Dockerfile"),
@@ -1996,7 +2083,8 @@ def build(cfg: dict, docker: Docker, roles: Sequence[str], dirty: bool = False, 
                 run(["docker", "build", *extra, *secret, "-f", str(DEPLOY / "container" / "Dockerfile"),
                      "--build-arg", f"BASE={cfg.get('base') or DEFAULT_BASE}", "--build-arg", f"VARIANT={second}",
                      "--build-arg", f"TORCH_INDEX={spec['index']}", "--build-arg", f"TORCH_SPEC={spec['torch']}",
-                     "--build-arg", f"HBP_SOURCE={source}", str(context)], f"hbp:{second}")
+                     *image_pins(second, dirty), "--build-arg", f"HBP_SOURCE={source}", str(context)],
+                    f"hbp:{second}")
             if "world" in roles:             # the same without the code (cached): the world's base
                 run(["docker", "build", "--quiet", *secret, *common, "--target", "deps", str(context)],
                     f"hbp-deps:{var}")
@@ -2016,6 +2104,20 @@ def build(cfg: dict, docker: Docker, roles: Sequence[str], dirty: bool = False, 
 
 #: The suffix an image is built under until every image of the build is there.
 NEXT = "-next"
+#: Each helpers' image's pinned versions (beside its own torch), by its tag.
+IMAGE_PINS = {"pascal": "deploy/container/pascal-pins.txt"}
+
+
+def image_pins(tag: str, dirty: bool = False) -> List[str]:
+    """The build argument that pins the helpers' image ``tag``'s versions (``IMAGE_PINS``: everything it
+    installs beside its torch, so none asks for a newer one), from the commit the image is built from
+    (the working tree with ``dirty``); none for an image without pins."""
+    path = IMAGE_PINS.get(tag)
+    if not path:
+        return []
+    text = (REPO / path).read_text() if dirty else git_out(REPO, "show", f"HEAD:{path}")
+    pins = [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("#")]
+    return ["--build-arg", "PINS=" + " ".join(pins)] if pins else []
 
 
 def images_for(cfg: dict) -> List[str]:
@@ -2142,6 +2244,8 @@ def cmd_setup(args) -> int:
         elif not single(cfg):
             spark["world"] = (None if body_switch else args.world) or spark["world"] or ask(
                 "The world PC's address on the home network (name or address)", yes=yes, required=True)
+        elif args.world and not body_switch:
+            spark["world"] = args.world        # one machine: where its world lives once moved (./hbp move world)
         if args.anchors is not None:
             spark["anchors"] = args.anchors
         elif not spark["anchors"] and "spark" not in before:
@@ -2638,6 +2742,9 @@ def cmd_up(args) -> int:
         print(f"NOTE: {note}", file=sys.stderr)
     provision(cfg, home, docker)
     ensure_owner(cfg, home, docker)          # the owner registered, with a join token of their own
+    remove_moved_away(cfg, docker)           # a part the plan no longer runs here: its container goes
+    for role, entry in moved_parts(cfg, home, docker).items():     # never started here again
+        print(f"NOTE: {moved_words(role, entry)}.")
     docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--remove-orphans",
                 *console_module("volumes").scale_away(home),     # parts moved to another machine: not here
                 *(["--wait"] if args.wait else [])])
@@ -2646,6 +2753,35 @@ def cmd_up(args) -> int:
     console_module("commands").console_up(sys.modules[__name__], cfg, home, docker)    # the owner's console
     print("Starting takes a minute or two: then ./hbp status names anything that keeps failing, and why.")
     return 0
+
+
+#: The containers of the parts that keep nothing of a life (brain/placement.py SERVICES, all but the life's
+#: and the world's): where this machine no longer runs one, ./hbp up removes its container.
+STATELESS_SERVICES = ("features", "teacher", "asr", "advisor", "web-net", "gateway", "searxng", "code-writer")
+
+
+def remove_moved_away(cfg: dict, docker: Docker) -> List[str]:
+    """The containers of this deployment's stateless services (``STATELESS_SERVICES``) that no profile this
+    machine starts holds any more (a part the placement plan moved to another machine, a GPU host set up
+    away), stopped and removed: Compose does not count a container of a service whose profile is off as an
+    orphan, so ``--remove-orphans`` would leave it running. ``docker rm -f`` without ``-v``: never a
+    volume, and never a container of the life, its record or the world. Returns the services removed."""
+    here = {s for p in role_profiles(cfg) for s in SERVICES_BY_PROFILE.get(p, ())}
+    gone: List[str] = []
+    ids: List[str] = []
+    for service in STATELESS_SERVICES:
+        if service in here:
+            continue
+        found = docker.output(["docker", "ps", "-a", "-q", "--filter", f"label=com.docker.compose.project={cfg['project']}",
+                               "--filter", f"label=com.docker.compose.service={service}"], check=False).split()
+        if found:
+            gone.append(service)
+            ids += found
+    if ids:
+        docker.run(["docker", "rm", "-f", *ids], check=False, capture=True)
+        print(f"Stopped and removed here (this machine no longer runs them; their volumes are kept): "
+              f"{', '.join(gone)}")
+    return gone
 
 
 def say_after_up(cfg: dict, home: Path) -> None:
@@ -2823,19 +2959,40 @@ def cmd_logs(args) -> int:
     return 0
 
 
+def redacted(text: str) -> str:
+    """``text`` with every join code (``brain1.``) and gateway pairing code (``hbpgw1.``) in it replaced by
+    a note of where ./hbp keeps it: what ``./hbp config`` and ``./hbp compose config`` print."""
+    import re
+
+    codes = re.compile(r"(brain1\.|" + re.escape(GATEWAY_CODE_PREFIX) + r")[A-Za-z0-9_=-]{16,}")
+    return codes.sub(lambda m: f"{m.group(1)}<redacted: ./hbp keeps it in ~/.config/hbp>", text or "")
+
+
+def show_config(docker: Docker, command: List[str]) -> int:
+    """``docker compose ... config``, its output printed with every code in it redacted; its exit status."""
+    done = docker.run(command, check=False, capture=True)
+    sys.stdout.write(redacted(done.stdout or ""))
+    if done.stderr:
+        sys.stderr.write(redacted(done.stderr))
+    return done.returncode
+
+
 def cmd_config(args) -> int:
     """./hbp config: compose's whole configuration as these settings make it (with --quiet, only
-    whether it is valid)."""
+    whether it is valid), with every join code redacted."""
     cfg, home, docker = prepared(args)
-    docker.run([*compose(cfg, home, role_profiles(cfg)), "config", *(["--quiet"] if args.quiet else [])])
-    return 0
+    return show_config(docker, [*compose(cfg, home, role_profiles(cfg)), "config", *(["--quiet"] if args.quiet else [])])
 
 
 def cmd_compose(args) -> int:
     """./hbp compose ...: any ``docker compose`` command with this machine's files, settings and
-    profiles (the tools' too); returns its exit status."""
+    profiles (the tools' too); returns its exit status. ``config`` is printed with every join code
+    redacted."""
     cfg, home, docker = prepared(args)
-    return docker.run([*compose(cfg, home, role_profiles(cfg) + ["tools"]), *args.rest], check=False).returncode
+    command = [*compose(cfg, home, role_profiles(cfg) + ["tools"]), *args.rest]
+    if [w for w in args.rest if not w.startswith("-")][:1] == ["config"]:
+        return show_config(docker, command)
+    return docker.run(command, check=False).returncode
 
 
 # ------------------------------------------------------------------ as someone
@@ -4445,6 +4602,7 @@ def cmd_enrol(args) -> int:
     the life stopped. The feature host that serves the speaker model (and the vision encoder) is
     reached through the door; on one machine it runs here, and is started for the enrolment."""
     cfg, home, docker = prepared(args)
+    refuse_moved(cfg, home, docker, "enrolled here")             # the life moved: enrol it where it lives
     if not args.voice and not args.face:
         raise SystemExit("./hbp enrol --voice ME.WAV (10-30 s of the person speaking), --face PHOTO "
                          "(a photo of their face; repeatable), or both")
@@ -4645,7 +4803,7 @@ def say_visit(cfg: dict, home: Path) -> None:
     name = owner_name(cfg)
     named = "" if name == "Owner" else f" --name {shlex.quote(name)}"
     have = (home / OWNER_TOKEN).is_file()
-    if "spark" in roles and have and "world" in roles:
+    if "spark" in roles and have and world_here(cfg):
         print(f"Visit it: ./hbp visit{named}   (as {name}, with your join token {home / OWNER_TOKEN})")
     elif "spark" in roles and have:
         spark = cfg["spark"].get("address") or socket.gethostname()
@@ -4675,8 +4833,10 @@ def visit_world(cfg: dict, given: str = "") -> str:
     PC); else the world PC this Spark's settings name."""
     if given.strip():
         return visit_address(given)
-    if "world" in roles_of(cfg):
+    if world_here(cfg):
         return f"127.0.0.1:{WORLD_PORT}"
+    if world_moved(cfg) and not (cfg["spark"].get("world") or "").strip():
+        return visit_address(str(world_moved(cfg).get("to")))
     if (cfg["spark"].get("world") or "").strip():
         return visit_address(cfg["spark"]["world"])
     raise SystemExit("Which world? ./hbp visit WORLDPC (the world PC's name or address on the home network)")
@@ -5055,9 +5215,12 @@ def cmd_update(args) -> int:
 
 # ------------------------------------------------------------------ backups
 def backup_volumes(cfg: dict) -> List[str]:
-    """The volumes ./hbp backup keeps for this machine's roles (``BACKUP_VOLUMES``), each once."""
+    """The volumes ./hbp backup keeps for this machine's roles (``BACKUP_VOLUMES``), each once; not the
+    copy kept here of a world that moved to another machine (./hbp move world)."""
     out: List[str] = []
     for role in roles_of(cfg) + (["anchors"] if "anchors" in cfg["roles"] else []):
+        if role == "world" and not world_here(cfg):
+            continue
         out += [v for v in BACKUP_VOLUMES.get(role, ()) if v not in out]     # the Spark's and the gateway's share two
     return out
 
@@ -5191,6 +5354,10 @@ def schedule_backup(args) -> int:
 def cmd_backup(args) -> int:
     """A stopped life's volumes and your settings into DIR (docs/operations.md, section 9); or the
     nightly backup's schedule (``schedule_backup``: --schedule nightly --to, --off, --now)."""
+    if (args.schedule or args.now or args.dir) and (hbp_home() / "hbp.json").exists():
+        # The life moved: its copy kept here is never backed up as the life (its nights are there now).
+        cfg, home, docker = prepared(args)
+        refuse_moved(cfg, home, docker, "backed up here")
     if args.schedule or args.off or args.now:
         return schedule_backup(args)
     if not args.dir:
@@ -5262,6 +5429,7 @@ def cmd_restore(args) -> int:
     if restore_settings(source, home):
         print(f"Your settings and tokens are back in {home} (from the backup's settings.tar).")
     cfg, home, docker = prepared(args)
+    refuse_moved(cfg, home, docker, "restored here", roles=("brain", "world"))   # it lives elsewhere now
     missing = missing_images(cfg, docker)
     if missing:
         raise SystemExit(f"The images are not here yet ({', '.join(missing)}): ./hbp build first (it takes your "
@@ -5296,10 +5464,19 @@ def cmd_restore(args) -> int:
 def restore_night(args) -> int:
     """./hbp restore --from USER@HOST:PATH [--night YYYY-MM-DD]: one of the nightly backup's nights
     (the newest without --night) back into this machine's volumes, owners and modes as they were;
-    on a machine with no settings (a new disk), its settings and tokens first (with your own ssh
-    to that machine). Then as ``cmd_restore``: refused, before stopping anything, where a volume
-    already holds a life (unless --force); each volume emptied and filled from that night, as root
-    in a container of the image on this machine's network (straight to the backup machine)."""
+    on a machine with no settings (a new disk), its settings first (with your own ssh to that
+    machine). A night holds no key nor token (``brain/backup.py`` ``SECRETS``): ./hbp up makes the
+    research and page tokens and the anchor key again, the rest is paired again (``without_keys``),
+    and the volumes come through this machine's own backup key, made by ./hbp backup --schedule.
+    Then as ``cmd_restore``: refused, before stopping anything, where a volume already holds a life
+    (unless --force); each volume emptied and filled from that night, as root in a container of the
+    image on this machine's network (straight to the backup machine)."""
+    without_keys = ("./hbp up makes the research and page tokens and the anchor key again (re-baseline the "
+                        "anchors); pair the rest again: the world's being token (./hbp setup spark "
+                        "--being-token-file FILE), the gateway's key (./hbp pair gateway), the code writer's key "
+                        "(./hbp setup gateway --code-writer-key-file FILE), the console's token (./hbp console "
+                        "token), the enrolled devices (enrol them again) and this backup's own key (./hbp backup "
+                        "--schedule nightly --to ...)")
     home = hbp_home()
     B = backup_module()
     cfg_now = load(home, required=False) if (home / "hbp.json").exists() else defaults()
@@ -5324,9 +5501,15 @@ def restore_night(args) -> int:
         got = subprocess.run(target.rsync("-a", target.remote(f"{night}/settings") + "/", f"{home}/"))
         if got.returncode != 0 or not (home / "hbp.json").exists():
             raise SystemExit(f"The night {night}'s settings did not come back ({got.returncode}).")
-        print(f"Your settings and tokens are back in {home} (from the night {night}).")
+        print(f"Your settings are back in {home} (from the night {night}), without the keys and tokens: a backup "
+              f"never holds them. {without_keys}.")
         target = backup_target_of(load(home), home, args.source)
+    if not (home / BACKUP_STATE / B.KEY).is_file():
+        raise SystemExit(f"The volumes come from {args.source} through this machine's own backup key, which no backup "
+                         f"holds: ./hbp backup --schedule nightly --to {args.source} makes it and says how to let it in "
+                         f"there; then ./hbp restore --from {args.source} --night {night.split('.')[0]} again.")
     cfg, home, docker = prepared(args)
+    refuse_moved(cfg, home, docker, "restored here", roles=("brain", "world"))   # it lives elsewhere now
     missing = missing_images(cfg, docker)
     if missing:
         raise SystemExit(f"The images are not here yet ({', '.join(missing)}): ./hbp build first (it takes your "
@@ -5360,8 +5543,9 @@ def restore_night(args) -> int:
                     f"cp /state/known_hosts /tmp/known_hosts 2>/dev/null; find /v -mindepth 1 -delete && {fetch}"])
     anchors = (", and re-baseline the anchors (./hbp record --net python -m brain.research.anchor rebase ...)"
                if cfg["spark"].get("anchors") else "")
-    print(f"Restored the night {night} from {args.source}. Before the life starts: run every withdrawal made since "
-          f"that night again{anchors} (docs/operations.md, section 9). Then ./hbp up.")
+    print(f"Restored the night {night} from {args.source}: every volume it holds, each file with its owner, and no "
+          f"key nor token (a backup holds none). Before the life starts: run every withdrawal made since that night "
+          f"again{anchors} (docs/operations.md, section 9). Then ./hbp up: {without_keys}.")
     return 0
 
 
@@ -5672,11 +5856,12 @@ def trip_local(path: str) -> Path:
     return given.resolve() if given.is_absolute() else (hbp_home().parent / given).resolve()
 
 
-def trip_container(cfg: dict, image: str, mounts: Sequence[Tuple[str, str, bool]], words: Sequence[str]) -> List[str]:
+def trip_container(cfg: dict, image: str, mounts: Sequence[Tuple[str, str, bool]], words: Sequence[str],
+                   user: str = "0:0") -> List[str]:
     """brain/trip.py's step ``words`` in a container of the image's code, as root (every account's
-    files are read, and written back with their owners), with no network: ``mounts`` are (volume or
-    folder, where, read-only)."""
-    command = ["docker", "run", "--rm", "--network", "none", "--user", "0:0", "-w", "/opt/hbp/code",
+    files are read, and written back with their owners) unless ``user`` says another, with no
+    network: ``mounts`` are (volume or folder, where, read-only)."""
+    command = ["docker", "run", "--rm", "--network", "none", "--user", user, "-w", "/opt/hbp/code",
                "--entrypoint", "python"]
     for source, target, read_only in mounts:
         command += ["-v", f"{source}:{target}{':ro' if read_only else ''}"]
@@ -5933,6 +6118,7 @@ def trip_out(args) -> int:
         raise SystemExit("./hbp trip runs on the Spark, where the life lives")
     if not args.host:
         raise SystemExit("./hbp trip out --host USER@HOST: the rented machine")
+    refuse_moved(cfg, home, docker, "leaving on a trip")         # the life moved: its copy here never goes
     trip = away(home)
     if trip:
         raise SystemExit(f"The life is already away, on a trip to {trip.get('host')}: ./hbp trip status")
@@ -6123,7 +6309,15 @@ def trip_home(args) -> int:
                                                ["put-back", "--held", "/held", "--life", "/s/life"]), capture=True))
     verdict = plan_words(docker.run(trip_container(cfg, image, [*staged, (str(out), "/left", True)],
                                                    ["verify", "--pack", "/left", "--life", "/s/life", "--record",
-                                                    "/s/record"]), check=False, capture=True))
+                                                    "/s/record", "--no-load"]), check=False, capture=True))
+    # What came back is loaded (its checkpoint, its memories) as the life's account, never root's: read-only.
+    loaded = plan_words(docker.run(trip_container(cfg, image, [(staged[0][0], "/s/life", True)],
+                                                  ["loads", "--life", "/s/life"], user=f"{LIFE_UID}:{LIFE_UID}"),
+                                   check=False, capture=True))
+    if not loaded.get("ok"):
+        verdict["ok"] = False
+        verdict["problems"] = (verdict.get("problems") or []) + (loaded.get("problems")
+                                                                 or [str(loaded.get("error") or "no answer")])
     if not verdict.get("ok") and not docker.dry:
         print("What came back did not pass its checks:\n  " + "\n  ".join(verdict.get("problems") or
                                                                          [str(verdict.get("error") or "no answer")]))
@@ -7591,6 +7785,98 @@ def console_module(name: str):
     return importlib.import_module(f"brain.console.{name}")
 
 
+#: Each part that keeps what the life lived, and the volume a move's note of it is read from here.
+MOVED_NOTE_VOLUME = {"brain": "life-home", "world": "world-home"}
+
+
+def moved_parts(cfg: dict, home: Path, docker: Optional[Docker] = None) -> Dict[str, dict]:
+    """The parts that moved from this machine to another (./hbp move): the settings' record of them
+    (move/moved.json) and, where Docker runs, the note a move leaves beside the data (the part's volume's
+    .hbp-move.json, state moved), which survives settings lost or restored; a note the settings lack is
+    written back to them. Each part: ``{"to", "id"}``."""
+    V = console_module("volumes")
+    found = {role: dict(entry) for role, entry in V.moved_away(home).items() if isinstance(entry, dict)}
+    images = [i for i in images_for(cfg) if i.startswith("hbp:")]
+    if docker is None or docker.dry or not images:
+        return found
+    for role, volume in MOVED_NOTE_VOLUME.items():
+        name = f"{cfg['project']}_{volume}"
+        if role in found or docker.run(["docker", "volume", "inspect", name], check=False, capture=True).returncode:
+            continue
+        text = docker.output(["docker", "run", "--rm", "--network", "none", "-v", f"{name}:/v:ro", "--entrypoint",
+                              "sh", images[0], "-c", f"cat /v/{console_module('move').MARK} 2>/dev/null || true"],
+                             check=False)
+        try:
+            note = json.loads(text or "{}")
+        except ValueError:
+            continue
+        if isinstance(note, dict) and note.get("state") == "moved" and note.get("role") == role and note.get("to"):
+            found[role] = {"to": str(note["to"]), "id": str(note.get("id") or "")}
+            V.mark_moved(home, role, found[role]["to"], found[role]["id"])
+    return found
+
+
+def moved_words(role: str, entry: dict) -> str:
+    """Where a part that moved from here lives now, and what is kept here, in words."""
+    what = placement_module().WORDS[role]
+    return (f"{what} lives on {entry.get('to')} now (./hbp move, {entry.get('id') or 'its move'}): its copy here is "
+            f"kept, stopped, and nothing here acts on it as the living one. On {entry.get('to')}: ./hbp there. "
+            f"The copy here: ./hbp moved (./hbp moved --remove {role} removes it, asked)")
+
+
+def refuse_moved(cfg: dict, home: Path, docker: Optional[Docker], doing: str, roles: Sequence[str] = ("brain",)) -> None:
+    """Stops ./hbp, saying where it lives now, when one of ``roles`` moved from here (``moved_parts``):
+    ``doing`` would act on the copy kept here as if it were the living one."""
+    moved = moved_parts(cfg, home, docker)
+    for role in roles:
+        if role in moved:
+            raise SystemExit(f"Not {doing}: {moved_words(role, moved[role])}.")
+
+
+def cmd_moved(args) -> int:
+    """./hbp moved: the parts that moved from here and the copies kept here; ``--remove PART`` removes the
+    copy kept here of one (its volumes; the gateway's, which still runs here, kept), once the owner types
+    the machine it lives on now (or --yes), and only volumes whose note says they are that move's copy.
+    The settings keep that it moved: this machine never starts it again, unless it moves back."""
+    cfg, home, docker = prepared(args)
+    moved = moved_parts(cfg, home, docker)
+    if not args.remove:
+        for role, entry in moved.items():
+            print(moved_words(role, entry) + ".")
+        if not moved:
+            print("Nothing moved from here to another machine.")
+        return 0
+    role = args.remove
+    if role not in moved:
+        raise SystemExit(f"{role} did not move from here (./hbp moved): nothing removed.")
+    entry = moved[role]
+    keep = ("web-state", "web-config") if gateway_mode(cfg) in ("local", "remote") else ()   # the gateway's, here
+    names = [f"{cfg['project']}_{v}" for v in console_module("move").VOLUMES[role] if v not in keep]
+    print(f"This removes the copy kept here of {placement_module().WORDS[role]}, which lives on {entry['to']} now: "
+          f"{', '.join(names)}. It cannot be taken back.")
+    if not (args.yes or (tty() and input(f"Type {entry['to']} to remove it: ").strip() == entry["to"])):
+        print("Nothing removed.")
+        return 1
+    image = (images_for(cfg) or ["hbp:cpu"])[0]
+    for name in names:
+        if docker.run(["docker", "volume", "inspect", name], check=False, capture=True).returncode:
+            continue
+        if not docker.dry:
+            text = docker.output(["docker", "run", "--rm", "--network", "none", "-v", f"{name}:/v:ro", "--entrypoint",
+                                  "sh", image, "-c", f"cat /v/{console_module('move').MARK} 2>/dev/null || true"],
+                                 check=False)
+            try:
+                note = json.loads(text or "{}")
+            except ValueError:
+                note = {}
+            if not (isinstance(note, dict) and note.get("state") == "moved" and note.get("id") == entry.get("id")):
+                raise SystemExit(f"{name} has no note that it is move {entry.get('id')}'s copy: not removed (nor what "
+                                 f"follows it). Look at it first.")
+        docker.run(["docker", "volume", "rm", name], check=False)
+    print(f"Removed. This machine still never starts {placement_module().WORDS[role]} (it lives on {entry['to']}).")
+    return 0
+
+
 def cmd_place(args) -> int:
     """./hbp place: the placement plan, shown or changed (brain/console/commands.py, place)."""
     return console_module("commands").place(sys.modules[__name__], args)
@@ -7776,6 +8062,12 @@ def parser() -> argparse.ArgumentParser:
     mv.add_argument("--mode", choices=["resident", "offload", "cpu"], default="", help="brain: how it is held there")
     mv.add_argument("--yes", action="store_true", help="move without asking")
     mv.set_defaults(func=cmd_move, docker=False)
+    md = common(sub.add_parser("moved", help="what moved from here to another machine (./hbp move), and its "
+                                             "copy kept here; --remove PART removes that copy, asked"))
+    md.add_argument("--remove", choices=list(placement_module().STATEFUL), default="",
+                    help="remove the copy kept here of a part that moved (its volumes), after you type its machine")
+    md.add_argument("--yes", action="store_true", help="--remove without asking")
+    md.set_defaults(func=cmd_moved)
     lg = common(sub.add_parser("logs", help="their logs (capped in size)"))
     lg.add_argument("services", nargs="*")
     lg.add_argument("-f", "--follow", action="store_true")

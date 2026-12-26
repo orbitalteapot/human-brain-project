@@ -274,6 +274,8 @@ class GatePlugin:
 sys.exit(int(pytest.main(sys.argv[1:], plugins=[GatePlugin()])))
 """
 SUITE_LINE = "GATE-SUITE "
+#: A run the gate makes by day, beside the life: at the lowest priority.
+LOW_PRIORITY = ("nice", "-n", "19")
 #: Where the gate keeps, by commit, what the unchanged tree's suite passed (``_baseline``).
 BASELINES = "baselines.json"
 
@@ -605,13 +607,15 @@ class SelfChange:
             shutil.rmtree(where, ignore_errors=True)
 
     def _run_suite(self, contained: "containment.Where", box: Path, suite: Optional[List[str]],
-                   limit: float) -> Tuple["containment.Contained", str]:
+                   limit: float, low: bool = False) -> Tuple["containment.Contained", str]:
         """The test run on ``box``, contained where ``contained`` says: the suite with pytest's
         ``suite`` arguments as the gate starts it (``suite_argv``, a fresh nonce), or the test
-        command as it is (a trial's own check). The tree it guards and the gate's own record are
-        hidden from it. Returns the run and its nonce."""
+        command as it is (a trial's own check); ``low``: at the lowest priority (``nice``, by day,
+        beside the life). The tree it guards and the gate's own record are hidden from it.
+        Returns the run and its nonce."""
         nonce = uuid.uuid4().hex
         argv = suite_argv(suite, nonce, self.test_command[0]) if suite is not None else self.test_command
+        argv = [*LOW_PRIORITY, *argv] if low else argv
         result = containment.run_in(
             contained, argv, box, hide=[self.repo, self.record_path.parent], timeout=limit,
             env={"OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "PYTHONDONTWRITEBYTECODE": "1"},
@@ -636,21 +640,43 @@ class SelfChange:
         temporary.write_text(json.dumps(dict(list(kept.items())[-200:]), indent=1), encoding="utf-8")
         os.replace(temporary, path)
 
-    def _baseline(self, head: str, contained: "containment.Where", suite: List[str],
-                  limit: float) -> Tuple[Optional[int], str]:
-        """How many tests the suite passes on ``head`` as it is: kept from an earlier run of the
-        same command on it (a change the gate applied is that run), else run now on a fresh copy
-        of it. ``(None, why)`` when it does not pass whole there (then no change can be judged
-        against it)."""
+    def has_baseline(self, head: str) -> bool:
+        """Whether what the suite passes on ``head`` is kept already (for this test command)."""
         known = self._baselines().get(head)
-        if isinstance(known, dict) and known.get("command") == list(self.test_command) \
-                and isinstance(known.get("passed"), int):
-            return int(known["passed"]), ""
+        return isinstance(known, dict) and known.get("command") == list(self.test_command) \
+            and isinstance(known.get("passed"), int)
+
+    def prepare_baseline(self, head: Optional[str] = None) -> str:
+        """What the suite passes on ``head`` (default the tree's commit), run now at the lowest
+        priority unless it is kept already: by day, after the owner's commit (``./hbp update``), so
+        the night's first change is not tested twice (``gatekeeper.GateServer.baseline_now``).
+        Says what it did ("kept", "made: N passed", or why not)."""
+        head = head or _git(self.repo, "rev-parse", "HEAD").stdout.strip()
+        if self.has_baseline(head):
+            return "kept"
+        suite = pytest_args(self.test_command)
+        mode, why, contained = self._mode_and_where()
+        if suite is None or mode != "auto" or contained is None:
+            return f"not needed: {why or 'its changes are not tested by the suite here'}"
+        try:
+            passed, problem = self._baseline(head, contained, suite, self.timeout, low=True)
+        except containment.Unavailable as error:
+            return f"not made: {error}"
+        return f"made: {passed} passed" if passed is not None else f"not made: {problem}"
+
+    def _baseline(self, head: str, contained: "containment.Where", suite: List[str],
+                  limit: float, low: bool = False) -> Tuple[Optional[int], str]:
+        """How many tests the suite passes on ``head`` as it is: kept from an earlier run of the
+        same command on it (a change the gate applied is that run; ``prepare_baseline``, by day),
+        else run now on a fresh copy of it (``low``: at the lowest priority). ``(None, why)`` when
+        it does not pass whole there (then no change can be judged against it)."""
+        if self.has_baseline(head):
+            return int(self._baselines()[head]["passed"]), ""
         where = self.candidates / f"baseline-{head[:12]}-{uuid.uuid4().hex[:6]}"
         where.parent.mkdir(parents=True, exist_ok=True)
         _git(self.repo, "worktree", "add", "--detach", str(where), head)
         try:
-            result, nonce = self._run_suite(contained, where, suite, limit)
+            result, nonce = self._run_suite(contained, where, suite, limit, low=low)
         finally:
             _git(self.repo, "worktree", "remove", "--force", str(where), check=False)
             shutil.rmtree(where, ignore_errors=True)

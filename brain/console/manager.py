@@ -581,15 +581,30 @@ class Moves:
             planned = P.assign(saved, role, target, card, mode)                  # the cards allow it
             H = hbp_module()
             cfg = H.load(self.home)
+            address = ""
+            if role == "world":                     # the life reaches it there through the door: its address
+                address, why = volumes.world_address(cfg, machine)
+                if why:
+                    raise A.Refused(why)
             source = volumes.DockerSource(H, cfg, self.home, self.backend.record_row)
-            move = MV.Move(MV.new_id(role, machine), role, machine, card, mode, plan=planned)
+            # The same move asked again (it did not finish after its copy was put in place there) goes by
+            # the id it had, so that the copy there is known as its own.
+            move = MV.Move(volumes.move_id(self.home, role, machine), role, machine, card, mode, plan=planned)
             self.log.write("move", id=move.id, role=role, to=machine, card=card)
             MV.run(move, source, AgentDestination(self.door, machine), self.home / "move" / move.id, say=say)
             self.log.write("moved", id=move.id, state=move.state, last=move.steps[-1]["words"] if move.steps else "")
+            placed_there = any(s["step"] == "swap" and s["ok"] for s in move.steps)
+            volumes.set_pending(self.home, role, {"id": move.id, "machine": machine}
+                                if move.state != "done" and placed_there else None)
             if move.state == "done":
                 P.save(self.home, planned, by=f"./hbp move {role}")
                 volumes.mark_moved(self.home, role, machine, move.id)
-                note = volumes.moving_note(role, machine)
+                source.mark_moved(role, machine, move.id)          # beside its data: the copy here moved
+                if role == "world":
+                    # The life's way to its world: through the door, to it there (./hbp up applies it here).
+                    volumes.after_world_move(H, self.home, address)
+                    self.backend.run(["up"], lambda text: say(f"[up] {text}"))
+                note = volumes.moving_note(role, machine, address)
                 if note:
                     say(f"[move] {note}")
                 self.backend.forget()

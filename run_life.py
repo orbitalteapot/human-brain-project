@@ -126,14 +126,16 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
     from brain import compute
 
     # The offload path: its infancy's layers on every card it was given (no Godot world draws then).
-    offload = compute.offload_for(compute.parse(getattr(args, "compute", "auto")), every_card=True, log=log)
-    if offload is not None:
-        offload.attach(trainer.model)
-        log(f"[grow] {offload.describe()}")
+    offload = compute.offload_for(compute.parse(getattr(args, "compute", "auto")), every_card=True, log=log,
+                                  rows=rows)                           # its beings: a step's rows
     if args.checkpoint.exists():
         trainer.load(args.checkpoint)
     else:
         trainer.begin_life()
+    if offload is not None:
+        # Once loaded (a load may make its slow copy anew); what it grows goes to the card at once.
+        offload.attach_trainer(trainer)
+        log(f"[grow] {offload.describe()}")
     life_file = self_model_path(args.checkpoint)
     if life_file.exists():                       # its autobiography lives beside the weights
         trainer.self_model = SelfModel.load(life_file)

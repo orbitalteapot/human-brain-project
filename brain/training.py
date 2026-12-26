@@ -69,6 +69,13 @@ from .optim import build_optimizer, parameter_groups
 from .schedule import warmup_cosine
 
 
+def out_of_memory(error: BaseException) -> bool:
+    """Whether ``error`` is memory running out (a card's, ``torch.OutOfMemoryError``, or the
+    machine's), by what torch says."""
+    text = str(error).lower()
+    return "out of memory" in text or "can't allocate memory" in text or "not enough memory" in text
+
+
 def _all_training(model: torch.nn.Module) -> bool:
     """Whether every module of ``model`` is in training mode (what ``model.train()`` would
     leave it in): a plain walk of the module tree, without ``modules()``' names and memo."""
@@ -658,7 +665,7 @@ class LifespanTrainer:
         abandons the step everywhere and it is taken again once the sense is back (or
         once it trains here, with ``--fallback-local``) — never without it."""
         if self.regions is None:
-            return handler(batch)
+            return self._halving(handler, batch) if handler == self.media_step else handler(batch)
         from .regionparallel.handles import RegionLost
 
         while True:
@@ -673,6 +680,44 @@ class LifespanTrainer:
                     self._adopt_local(lost.region, state)
                     if self.media_rows is not None and handler == self.media_step:
                         return self._in_parts(handler, batch)
+
+    def _halving(self, handler, batch) -> Dict[str, float]:
+        """One media (or lived) step; where it runs out of memory (an old card's, by night: its
+        rows were tuned at the start, and a night's activations vary), the same rows trained as
+        two steps of half as many, and those halved again down to one row, with the being's state
+        as it was before the failed attempt (``_life_snapshot``): a step's training is never lost
+        to a size the machine could not hold. One row that does not fit fails as before, and so
+        does every size where ``halve_when_full`` is False (a measurement of what fits:
+        ``brain/growth/speed.py``)."""
+        rows = int(batch["text"].shape[0]) if torch.is_tensor(batch.get("text")) else 1
+        halving = rows > 1 and getattr(self, "halve_when_full", True)
+        saved = self._life_snapshot() if halving else None
+        if saved is not None:                            # its draws too: the halves draw as it did
+            saved["random"] = (torch.get_rng_state(),
+                               torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None)
+        try:
+            return handler(batch)
+        except RuntimeError as error:                    # torch.OutOfMemoryError is one
+            if saved is None or not out_of_memory(error):
+                raise
+            print(f"[train] a step of {rows} rows ran out of memory; it trains as {rows // 2} rows "
+                  f"then {rows - rows // 2}")
+        self.optimizer.zero_grad(set_to_none=True)
+        self._restore_life(saved)
+        cpu, cards = saved["random"]
+        torch.set_rng_state(cpu)
+        if cards is not None:
+            torch.cuda.set_rng_state_all(cards)
+            torch.cuda.empty_cache()
+        from .regionparallel.corpus import rows_of
+
+        half = rows // 2
+        first = self._halving(handler, rows_of(batch, 0, half))
+        second = self._halving(handler, rows_of(batch, half, rows))
+        return {key: (first[key] * half + value * (rows - half)) / rows
+                if isinstance(value, (int, float)) and not isinstance(value, bool)
+                and isinstance(first.get(key), (int, float)) and not isinstance(first.get(key), bool)
+                else value for key, value in second.items()}
 
     def _in_parts(self, handler, batch) -> Dict[str, float]:
         """A media batch in steps of ``media_rows`` rows: a sense moved back to this

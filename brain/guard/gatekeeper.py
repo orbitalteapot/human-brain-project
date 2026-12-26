@@ -99,6 +99,11 @@ MAX_REASON = 4000
 IO_SECONDS = 10.0
 #: Beyond a change's own time limit: checking it, its copy, committing it.
 CHANGE_SECONDS = 300.0
+#: How often, by day, the gate looks whether the tree's commit has the count its suite passes
+#: (``GateServer.watch_baselines``), and the house's night it leaves to the night's own changes
+#: (``$HBP_NIGHT_WINDOW``, the life's: 01:00-05:00 on the house's clock by default).
+BASELINE_EVERY = 300.0
+NIGHT_ENV, NIGHT_DEFAULT = "HBP_NIGHT_WINDOW", "01:00-05:00"
 #: The ops the life may ask for; the owner may also ``approve``.
 LIFE_OPS = ("status", "list", "show", "propose", "undo")
 OWNER_OPS = LIFE_OPS + ("approve",)
@@ -263,6 +268,39 @@ class GateServer:
             except OSError:
                 pass
 
+    def baseline_now(self, now: Optional[time.struct_time] = None) -> str:
+        """By day, what the suite passes on the tree's commit, made now unless it is kept
+        (``SelfChange.prepare_baseline``: at the lowest priority), so that after the owner's commit
+        (``./hbp update``, or any) the night's first change is tested once, not twice. Not in the
+        house's night (the night's changes make it then, as they need it), nor while the gate is
+        deciding a change. Says what it did."""
+        if in_night(os.environ.get(NIGHT_ENV) or NIGHT_DEFAULT, now):
+            return "the house's night: left to the night's changes"
+        if not self._work.acquire(blocking=False):
+            return "busy with a change"
+        try:
+            prepare = getattr(self.gate, "prepare_baseline", None)
+            said = prepare() if prepare is not None else "not needed"
+        finally:
+            self._work.release()
+        if said.startswith(("made", "not made")):
+            self.log(f"[gate] the suite's count on the tree as it is, by day: {said}")
+        return said
+
+    def watch_baselines(self, every: float = BASELINE_EVERY) -> "GateServer":
+        """Look every ``every`` seconds, until ``stop``, whether the tree's commit has its count
+        (``baseline_now``), on a thread of its own."""
+        def watch() -> None:
+            while not self._stopping.is_set():
+                try:
+                    self.baseline_now()
+                except Exception as error:  # noqa: BLE001 — the gate answers on, and the night makes it
+                    self.log(f"[gate] the suite's count by day did not run: {type(error).__name__}: {error}")
+                self._stopping.wait(every)
+
+        threading.Thread(target=watch, daemon=True, name="gate-baselines").start()
+        return self
+
     def _refuse(self, conn: socket.socket, why: str) -> None:
         """Answer no, and close."""
         try:
@@ -389,6 +427,23 @@ class GateServer:
                 return {"ok": False, "error": str(error)[:500]}
         self.log(f"[gate] {op} {ident} by {self.who(uid)}: {change.status}: {change.detail[:160]}")
         return {"ok": True, "change": row(change)}
+
+
+def in_night(window: str, now: Optional[time.struct_time] = None) -> bool:
+    """Whether ``now`` (default this moment, this process's local time: the house's in the
+    containers) is inside the night ``window`` (``HH:MM-HH:MM``, perhaps over midnight); a window
+    that does not read is the default one."""
+    def minutes(text: str) -> int:
+        hours, _, mins = text.strip().partition(":")
+        return int(hours) * 60 + int(mins)
+
+    try:
+        start, end = (minutes(part) for part in str(window).split("-", 1))
+    except ValueError:
+        start, end = (minutes(part) for part in NIGHT_DEFAULT.split("-", 1))
+    now = time.localtime() if now is None else now
+    at = now.tm_hour * 60 + now.tm_min
+    return start <= at < end if start <= end else (at >= start or at < end)
 
 
 def _mode(request: Dict[str, Any]) -> Optional[str]:
@@ -679,6 +734,7 @@ def serve(args) -> int:
           + (f" ({status['why']})" if status["why"] else "")
           + f"; a change's tests run: {status['where'] or 'nowhere (it waits for the owner)'}", flush=True)
     server.bind()
+    server.watch_baselines()                       # by day: the suite's count on each commit of yours
     print(f"[gate] answering the life (uid {', '.join(map(str, sorted(server.life_uids)))}) and the owner "
           f"(uid {', '.join(map(str, sorted(server.owner_uids)))}) at {args.socket}", flush=True)
     try:

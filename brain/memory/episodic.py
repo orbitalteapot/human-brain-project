@@ -592,7 +592,48 @@ class EpisodicStore:
         temporary.replace(path)
         _sync_folder(path.parent)                    # and the rename too
         self._mark(path, segments)
+        self._write_header(path)               # its count, readable without loading it
         return segments
+
+    #: Beside the store's file: how many episodes it holds, read without loading it (``counts``).
+    HEADER_SUFFIX = ".header.json"
+
+    def _write_header(self, path: Path) -> None:
+        """How many episodes the file at ``path`` holds and its capacity, with the file's size (a
+        header that does not match its file is not believed), beside it; best effort."""
+        header = path.with_name(path.name + self.HEADER_SUFFIX)
+        try:
+            temporary = header.with_name(header.name + ".tmp")
+            with open(temporary, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps({"count": int(self.count), "capacity": int(self.capacity),
+                                         "dim": int(self.dim), "size": path.stat().st_size}))
+                handle.flush()
+                os.fsync(handle.fileno())        # synced before its name, as every file here
+            os.replace(temporary, header)
+            _sync_folder(header.parent)          # and the rename too
+        except OSError:
+            pass
+
+    @classmethod
+    def counts(cls, path: Union[str, Path]) -> Optional[Tuple[int, int]]:
+        """``(count, capacity)`` of the store saved at ``path`` without loading it: from the header
+        beside it (``save`` writes one) when it matches the file, else from the file with its
+        tensors mapped, not read (an older store). None when there is no store there or it
+        cannot be read."""
+        path = Path(path)
+        if not path.exists():
+            return None
+        try:
+            header = json.loads(path.with_name(path.name + cls.HEADER_SUFFIX).read_text(encoding="utf-8"))
+            if int(header["size"]) == path.stat().st_size:
+                return int(header["count"]), int(header["capacity"])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        try:
+            payload = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
+            return int(payload.get("count", 0)), int(payload.get("capacity", 1))
+        except Exception:  # noqa: BLE001 — not a store this can read: nothing known
+            return None
 
     @classmethod
     def load(
@@ -601,7 +642,7 @@ class EpisodicStore:
     ) -> "EpisodicStore":
         """``capacity``: at least this many (a brain whose memory grew since this file was
         written, ``cfg.episodic_capacity``); never fewer than the file's."""
-        payload = torch.load(path, map_location="cpu", weights_only=False)
+        payload = torch.load(path, map_location="cpu", weights_only=True)
         store = cls(payload["dim"], payload["capacity"], device=device,
                     identity_dim=payload.get("identity_dim"))
         vectors = payload["vectors"]

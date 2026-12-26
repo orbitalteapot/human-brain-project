@@ -178,6 +178,21 @@ moves, and what it recalled and how it felt come back the next moment. Every reg
 its layers and matrices, and the shape on every connection, read from the code:
 **[docs/brain-map.md](docs/brain-map.md)**.
 
+### Its brain, drawn as a human brain
+
+<picture>
+  <source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset="docs/img/brain-anatomy-narrow-dark.svg">
+  <source media="(max-width: 700px)" srcset="docs/img/brain-anatomy-narrow-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/brain-anatomy-dark.svg">
+  <img alt="The brain drawn as a human brain, in two views with the front to the left. From the side, the left hemisphere: the prefrontal cortex (the workspace), Broca's area (speaking), the motor cortex on the precentral gyrus, the auditory cortex on the superior temporal gyrus (hearing), Wernicke's area (reading), the angular gyrus (association), the visual cortex at the occipital pole, and the insula beneath the lateral sulcus (the self). Cut down the middle: the medial prefrontal cortex, the paracentral lobule, the thalamus (relay and gain), the hypothalamus (drives), the brainstem, the cerebellum (prediction), the precuneus (the narrative), the primary visual cortex, and, projected from off the midline, the basal ganglia (choosing), the hippocampus (memory) and the amygdala (the self). Outside the brain: the eyes and DINOv2 on the optic path to the visual cortex, the ears and Whisper's encoder to the auditory cortex, the mouth from Broca's area, its world and measured state coming up the spinal cord and the action it sends going down it. The main pathways: the senses to the thalamus and the workspace; the workspace to memory, prediction, the self, speaking and the motor cortex; memory to choosing, drives, prediction, the narrative, speaking and the motor cortex; and top-down gain from memory, the narrative and the self onto the thalamus. In a margin box, with no single place: inquiry, the scene cortex, its bonds, the connectome's night pathways, and the lexicon, life memory, the episodic store, event boundaries and curiosity." src="docs/img/brain-anatomy-light.svg" width="100%">
+</picture>
+
+The same brain with each region at the place in a human brain it stands for, from the side and
+cut down the middle, and every connection a moment makes drawn as a tract between them. It is
+drawn from the same map, read from the code. What has no single place in a brain (asking, the
+scene, its bonds, the pathways the night may grow) is in the margin, not at a made-up place
+([docs/brain-map.md](docs/brain-map.md)).
+
 ### How it remembers, and knows who is there
 
 <picture>
@@ -556,3 +571,14 @@ where that can be watched, and a suite that catches it when it doesn't.
 brain map by [`scripts/brain_map.py`](scripts/brain_map.py); the pictures of the house by
 `scripts/house_pictures.py` and `scripts/screenshots.py`; the reports' pictures from made-up
 data by `python -m brain.research.report`.</sub>
+
+## Licence
+
+The project's own code, documents and pictures are free software under the
+[GNU General Public License, version 3](LICENSE) (GPL-3.0-only): anyone may use, study,
+change and share it, and whoever shares a changed version shares its source under the same
+licence. The models it borrows are not part of it and keep their makers' licences, as their Hugging
+Face pages state them: Qwen3.5 (the donor, the advisor) and DINOv2 under Apache-2.0, Whisper
+under MIT; WavLM's page names no licence of its own and points to Microsoft's UniSpeech
+repository's. llama.cpp, which runs the advisor, is MIT. `./hbp fetch` takes each from its
+maker.

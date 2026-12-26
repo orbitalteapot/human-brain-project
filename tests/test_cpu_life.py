@@ -345,12 +345,16 @@ def test_fit_counts_a_brain_in_ram_with_partial_nights_and_its_speed():
     request = fit.request([owner, laptop], placement)
     assert request["path"] == "offload" and request["brain_card"]["name"] == "GeForce GTX 1080"
     where = {k: v for k, v in fit._where(request).items() if k != "roles"}
-    row = fit._count(fit.new_life("spark-donor"), "spark-donor", owner, [], fit._where(request)["roles"], "8bit",
-                     True, **where)
+    roles = fit._where(request)["roles"]
+    beside = fit._count(fit.new_life("spark-donor"), "spark-donor", owner, [], roles, "8bit", True, **where)
+    row = fit._count(fit.new_life("spark-donor"), "spark-donor", owner, [], [r for r in roles if r != "advisor"],
+                     "8bit", True, **where)
     # fp32 masters and plain AdamW: the day lives in 128 GB, the night trains part of the workspace in turn
-    # (with the senses on this machine's CPU too, not one layer more fits: it would rest).
+    # (with the senses on this machine's CPU too, not one layer more fits: it would rest; and so with the
+    # advisor whole beside it, by night too: it is consulted at night as well).
     assert row["path"] == "offload" and "AdamW (" in row["optimizer"] and row["lives"]
     assert row["night"]["mode"] == "partial" and 0 < len(row["night"]["layers"]) < 16
+    assert beside["lives"] and beside["night"]["mode"] == "rest"
     assert row["speed"]["how"].startswith("estimated") and row["speed"]["moment"] > speed.TICK_SECONDS
     small = fit._count(fit.new_life("small-donor"), "small-donor", owner, [], [], "8bit", True, **where)
     assert small["fits"] and small["language"] and small["speed"]["moment"] < row["speed"]["moment"]

@@ -18,7 +18,7 @@ its prefix changed:
 | Written below (accounts) | In containers |
 |---|---|
 | `$IN_LIFE COMMAND`, `$AS_LIFE -m ...` (as the life, in its sandbox) | `./hbp as-life COMMAND` (in the life's container, or a fresh one of its own when it is stopped); `./hbp as-life --cwd /opt/hbp/code python -m ...` runs the image's code, which the life cannot change |
-| `.venv/bin/python -m ...` or `python -m ...` as you (the record read-only, the writer's socket, your tokens) | `./hbp owner python -m ...` (as your own uid in the record's readers' group; your current folder is `/work`, your `~/.config/hbp` is `/srv/hbp/owner/.config/hbp`); `./hbp owner --live ...` in the life's network (its page on `http://127.0.0.1:8080`, its world as `ws://world:8800`) |
+| `.venv/bin/python -m ...` or `python -m ...` as you (the record read-only, the writer's socket, your tokens) | `./hbp owner python -m ...` (as your own uid in the record's readers' group; your current folder is `/work`, your `~/.config/hbp` is `/srv/hbp/owner/.config/hbp`); `./hbp owner --live ...` in the life's network (its page on `http://127.0.0.1:8080`, its world as `ws://world:8800`; of `~/.config/hbp` only the page token and the world's tokens) |
 | `sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m ...` | `./hbp record python -m ...` (`./hbp record --net ...` with the record's network: the anchors' machine is `hbp-anchor@anchors`) |
 | `sudo systemctl stop/start/restart hbp-life` (and the other units) | `./hbp compose stop life`, `./hbp up` (starts what is stopped), `./hbp compose restart writer` |
 | `journalctl -u hbp-life -f` (`hbp-battery`, `hbp-anchor`, ...) | `./hbp logs life -f` (the battery's lines are in the life's log; the anchor's and the walk's in `record-jobs`'s) |
