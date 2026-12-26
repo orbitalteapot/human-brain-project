@@ -178,3 +178,13 @@ static func clock_words(hours: float) -> String:
 			return "half past %s" % hour_name
 		_:
 			return "quarter to %s" % next_name
+
+
+## A character words do not keep: a control character (C0, DEL, C1) or a space or line
+## break Python's str.split() splits at (the reference world's speech), NEL, the no-break
+## and wide spaces, U+2028 and U+2029 among them. Each became a line break in a talk log
+## (visit.gd's), or a word apart from the reference world's. Speech (world.gd _say) and
+## names (net_join.gd clean_name) leave them out.
+static func blank(code: int) -> bool:
+	return code < 32 or (code >= 127 and code <= 0x9F) or (code >= 0x2000 and code <= 0x200A) \
+		or code in [0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000]

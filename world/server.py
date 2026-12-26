@@ -131,7 +131,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from .api import TICK_SECONDS, VERBS, Action
 from .home_network import home_peer, not_home_ranges, own_ranges, same_origin, trusted_host
 from .join_tokens import (MAX_FAILURES, MAX_SESSIONS, TRUSTED_BUDGET, VISITOR_BUDGET, Budget, JoinRules,
-                          VISITORS_FILE, refusal as join_refusal, refused_for_token, token_refusal)
+                          VISITORS_FILE, clean_name, refusal as join_refusal, refused_for_token, token_refusal)
 from .world import World
 
 #: The longest text frame a socket may send (every message here is small JSON).
@@ -692,7 +692,7 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                     await ws.send_text(json.dumps({"type": "catalogue", "items": items}))
                 elif kind_of == "rename" and name in hub.beings:
                     # The being was given a name: it is that from now on (and joins as it).
-                    new = str(message.get("name", "")).strip()[:40]
+                    new = clean_name(message.get("name", ""))      # one line, no markup
                     if rules.taken(new) and not admitted_as_owner:
                         await ws.send_text(json.dumps({"type": "error",
                                                        "error": f"{new} is a visitor's name: the being cannot take it"}))

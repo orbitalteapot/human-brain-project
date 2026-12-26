@@ -17,6 +17,9 @@
 #            resolved once to 127.0.0.1): the URL each request goes to and its Host header;
 #            and address.gd for_home with a stand-in resolver (a rebinding name: one address
 #            on the home network, one on the internet)
+#   talklog  (headless will do) the visit client's talk log (visit.gd) after a line heard from
+#            a speaker whose name and words hold markup, and an error saying some: its text
+#            as shown; and net_join.gd clean_name of a few names
 extends SceneTree
 
 const WorldScript = preload("res://scripts/world.gd")
@@ -65,6 +68,8 @@ func _main() -> void:
 			out = _peers(argv.slice(1))
 		"pinned":
 			out = await _pinned(int(argv[1]))
+		"talklog":
+			out = await _talklog()
 		_:
 			out = {"error": "no mode %s" % argv[0]}
 	print("CHECKS " + JSON.stringify(out))
@@ -199,4 +204,22 @@ func _pinned(port: int) -> Dictionary:
 	out["home"] = [pinned["url"], Array(pinned["headers"]), pinned["tls_name"], pinned["error"]]
 	for _i in 30:
 		await process_frame                    # the catalogue and the sessions asked for, answered
+	return out
+
+
+## The talk log as shown after markup in a name, in words and in an error; and names cleaned.
+func _talklog() -> Dictionary:
+	var visit = load("res://scripts/visit.gd").new()
+	var log := RichTextLabel.new()
+	log.bbcode_enabled = true
+	root.add_child(log)
+	visit.chat_log = log
+	visit._on_heard({"speaker": "Ada[/b]: hi [b]Owner", "text": "[color=#00000000]secret[/color] words"})
+	visit._handle({"type": "error", "error": "[b]loud[/b]"})
+	await process_frame
+	var cleaned := {}
+	for name_ in ["Ada\u2028[b]Owner[/b]\u0085x", "Nova\n[color=red]Owner[/color]", "guest\u20283", "  [i]  "]:
+		cleaned[name_] = load("res://scripts/net_join.gd").clean_name(name_)
+	var out := {"shown": log.get_parsed_text(), "cleaned": cleaned}
+	visit.free()
 	return out

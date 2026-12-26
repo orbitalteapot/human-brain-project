@@ -50,6 +50,7 @@ import os
 import re
 import stat
 import time
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
@@ -89,6 +90,20 @@ def same_token(given: Optional[str], stored_digest: str) -> bool:
     """Whether ``given`` is the token whose digest is ``stored_digest`` (constant time)."""
     mine = digest(given)
     return bool(mine) and bool(stored_digest) and hmac.compare_digest(mine, stored_digest)
+
+
+_TAG = re.compile(r"\[[^\]]*\]")
+
+
+def clean_name(name: Optional[str]) -> str:
+    """A being's name as both worlds keep it (``net_join.gd`` clean_name): one line of
+    words, at most 40 characters. Control characters and every space or line break become
+    one space, and markup goes: a bracketed tag ("[b]", "[color=...]") and any bracket left.
+    A name is shown in the owner's talk log and said to everyone: "Ada<U+2028>Owner" or
+    "Ada[/b]: hi [b]Owner" read there as someone else speaking."""
+    spaced = "".join(" " if c.isspace() or unicodedata.category(c) == "Cc" else c for c in str(name or ""))
+    spaced = _TAG.sub("", spaced).replace("[", "").replace("]", "")
+    return " ".join(spaced.split())[:40].strip()
 
 
 def is_guest_name(name: str) -> bool:
@@ -297,12 +312,12 @@ class JoinRules:
 
     def admit(self, kind: str, name: str, token: Optional[str]) -> Admission:
         """Whether a join of ``kind`` ("being" or "visitor") under ``name`` with ``token`` is
-        let in, and under what name. A being needs the life's token or the admin token, and
-        may not take a visitor's or a guest's name. A visitor is refused under the name of
+        let in, and under what name (a being's cleaned: ``clean_name``). A being needs the
+        life's token or the admin token, and may not take a visitor's or a guest's name. A visitor is refused under the name of
         someone who withdrew; the owner (the admin token) joins under any name; a listed
         visitor only with their own join token; anyone else, without a token, as the next
         "guest N" when guests are let in."""
-        name = str(name or "").strip()[:40]
+        name = clean_name(name) if kind == "being" else str(name or "").strip()[:40]
         admin = self.is_admin(token)
         if kind == "being":
             if not admin and not same_token(token, self._being):

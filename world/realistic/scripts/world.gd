@@ -1972,7 +1972,7 @@ const SOURCE_OF_KIND := {"visitor": "typed", "person": "household"}
 func _say(a, text: String, source: String = "", confidence = null) -> void:
 	var printable = ""
 	for ch in text:
-		printable += " " if blank(ch.unicode_at(0)) else ch
+		printable += " " if C.blank(ch.unicode_at(0)) else ch
 	var cleaned = " ".join(printable.split(" ", false)).strip_edges().left(500)
 	if cleaned == "":
 		return
@@ -1989,15 +1989,6 @@ func _say(a, text: String, source: String = "", confidence = null) -> void:
 	transcript.append([tick, a.name, cleaned])
 	if transcript.size() > 200:
 		transcript.pop_front()
-
-
-## A character words do not keep: a control character (C0, DEL, C1) or a space or line
-## break Python's str.split() splits at (the reference world's speech), NEL, the no-break
-## and wide spaces, U+2028 and U+2029 among them. Each became a line break in a talk log
-## (visit.gd's), or a word apart from the reference world's.
-static func blank(code: int) -> bool:
-	return code < 32 or (code >= 127 and code <= 0x9F) or (code >= 0x2000 and code <= 0x200A) \
-		or code in [0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000]
 
 
 ## Someone speaks because the world says so (the admin's say_as: a protocol, a scenario).

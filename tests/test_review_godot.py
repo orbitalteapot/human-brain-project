@@ -554,3 +554,57 @@ def test_named_hosts_are_resolved_once_and_their_address_used():
     assert "203.0.113.7, not on the home network" in out["rebinding"]
     assert out["home"] == ["https://192.168.1.20:8700/x", ["Host: library.example:8700"], "library.example", ""]
     assert ("/catalogue", f"localhost:{port}") in hosts and ("/api/research/sessions", f"localhost:{port}") in hosts
+
+
+@needs_godot
+def test_a_name_and_words_with_markup_do_not_change_the_talk_log():
+    """The visit client's talk log shows what the world says as it was said: a speaker
+    called "Ada[/b]: hi [b]Owner" or a line in an invisible colour was read as markup (who
+    seemed to speak changed, words were hidden). And both worlds clean a being's name alike
+    (net_join.gd, world/join_tokens.py clean_name)."""
+    from world.join_tokens import clean_name
+
+    done = subprocess.run([GODOT, "--headless", "--path", str(PROJECT), "--script", str(CHECKS), "--", "talklog"],
+                          capture_output=True, text=True, timeout=120)
+    said = done.stdout + done.stderr
+    assert "SCRIPT ERROR" not in said, said[-3000:]
+    line = next((x for x in done.stdout.split("\n") if x.startswith("CHECKS ")), None)   # U+2028 in it
+    assert line is not None, said[-3000:]
+    out = json.loads(line[len("CHECKS "):])
+    assert out["shown"] == "Ada[/b]: hi [b]Owner: [color=#00000000]secret[/color] words\n[b]loud[/b]\n"
+    assert out["cleaned"] == {name: clean_name(name) for name in out["cleaned"]}
+    assert set(out["cleaned"].values()) == {"Ada Owner x", "Nova Owner", "guest 3", ""}
+
+
+@needs_godot
+def test_both_worlds_take_a_beings_name_as_one_line_without_markup(people_world, tmp_path):
+    """A being's name at its join and its rename is one line without markup, in the Godot
+    world and the reference world alike: control characters and line breaks become spaces,
+    a bracketed tag goes. "Ada<U+2028>[b]Owner[/b]" joined as itself, and showed in a talk
+    log as a line of its own from "Owner"; "guest<U+2028>3" took a guest's name."""
+    from fastapi.testclient import TestClient
+
+    from world.server import create_app
+    from world.world import World
+
+    world = people_world
+    with _ws(world.url) as being:
+        joined = _answer(being, {"type": "join", "name": "Ada\u2028[b]Owner[/b]\u0085x", "kind": "being",
+                                 "token": world.being}, ("observation",))
+        assert joined["observation"]["agent"] == "Ada Owner x", joined
+        renamed = _answer(being, {"type": "rename", "name": "Nova\n[color=red]Owner[/color]"}, ("renamed",))
+        assert renamed == {"type": "renamed", "name": "Nova Owner"}
+        assert "visitor's name" in _answer(being, {"type": "rename", "name": "guest\u20283"}, ("renamed",))["error"]
+    with _ws(world.url) as guest:
+        refused = _answer(guest, {"type": "join", "name": "guest\u20287", "kind": "being", "token": world.being},
+                          ("observation",))
+        assert refused["type"] == "error" and "visitor's name" in refused["error"]
+    app = create_app(World(seed=0, start="12:00", people=False), admin_token="a" * 40, being_token="b" * 40)
+    with TestClient(app, client=("192.168.1.20", 4000)).websocket_connect("/ws") as ws:
+        ws.send_json({"type": "join", "name": "Ada\u2028[b]Owner[/b]\u0085x", "kind": "being", "token": "b" * 40})
+        assert ws.receive_json()["observation"]["agent"] == "Ada Owner x"
+        ws.send_json({"type": "rename", "name": "Nova\n[color=red]Owner[/color]"})
+        reply = ws.receive_json()
+        while reply.get("type") not in ("renamed", "error"):
+            reply = ws.receive_json()
+        assert reply == {"type": "renamed", "name": "Nova Owner"}

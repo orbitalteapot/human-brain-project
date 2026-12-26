@@ -16,7 +16,9 @@
 # Tokens are compared as SHA-256 digests of both sides.
 extends RefCounted
 
+const C = preload("res://scripts/consts.gd")
 const GUEST := "guest "
+static var _tag: RegEx = null
 # A visitor's join under the name of someone who withdrew is refused with this
 # (world/join_tokens.py, WITHDREW).
 const WITHDREW := "%s withdrew from the research and was forgotten: they visit again only after consenting again, with the new join token that gives them (and the visitors file copied to the world PC again)"
@@ -53,6 +55,21 @@ static func name_digest(name_: String, salt: String) -> String:
 	if folded == "" or salt == "":
 		return ""
 	return (salt + ":" + folded).sha256_text()
+
+
+## A being's name as both worlds keep it (world/join_tokens.py clean_name): one line of
+## words, at most 40 characters. Control characters and every space or line break become
+## one space (C.blank), and markup goes: a bracketed tag ("[b]", "[color=...]") and any
+## bracket left. A name is shown in the owner's talk log (visit.gd) and said to everyone:
+## "Ada<U+2028>Owner" or "Ada[/b]: hi [b]Owner" read there as someone else speaking.
+static func clean_name(name_: String) -> String:
+	if _tag == null:
+		_tag = RegEx.create_from_string("\\[[^\\]]*\\]")
+	var spaced := ""
+	for ch in name_:
+		spaced += " " if C.blank(ch.unicode_at(0)) else ch
+	spaced = _tag.sub(spaced, "", true).replace("[", "").replace("]", "")
+	return " ".join(spaced.split(" ", false)).left(40).strip_edges()
 
 
 ## Whether a name is a guest's ("guest 3", any case), which no one else may take.
@@ -161,9 +178,10 @@ func taken(name_: String) -> bool:
 ## Who a join (``kind`` "being" or "visitor", the name asked for, the token given) joins as,
 ## by the rules at the top of this file: {"name": the name to join as, "admin", "guest"} or
 ## {"error": why, "token": false when it was refused for something other than its token}.
-## The name is cut to 40 characters; each guest admitted takes the next number.
+## The name is cut to 40 characters (a being's cleaned first: ``clean_name``); each guest
+## admitted takes the next number.
 func admit(kind: String, name_: String, token: String) -> Dictionary:
-	var wanted := name_.strip_edges().left(40)
+	var wanted := clean_name(name_) if kind == "being" else name_.strip_edges().left(40)
 	var admin := is_admin(token)
 	if kind == "being":
 		if not admin and not same(token, being_digest):

@@ -765,7 +765,7 @@ func _handle(s, m: Dictionary) -> void:
 			if s.kind != "being" or s.name == "":
 				_send_text(s, {"type": "error", "error": "join first"})
 				return
-			var new_name = str(m.get("name", "")).strip_edges().left(40)
+			var new_name := NetJoin.clean_name(str(m.get("name", "")))      # one line, no markup
 			if join.taken(new_name) and not s.admin:
 				_send_text(s, {"type": "error", "error": "%s is a visitor's name: the being cannot take it" % new_name})
 				return
