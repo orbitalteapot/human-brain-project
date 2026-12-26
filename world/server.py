@@ -702,8 +702,13 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                     async with hub.lock:
                         host["channel"].release()      # back to the routine and the templates
             elif name is not None:
-                hub.beings.pop(name, None)            # the body stays; only the connection goes
-                if hub.visitors.pop(name, None) is not None:
+                # Only this connection's own entry: the same name may have joined again on a
+                # newer connection before this one was seen to end (a dropped link the
+                # keepalive gave up on late), and that one stays.
+                if hub.beings.get(name, {}).get("socket") is ws:
+                    hub.beings.pop(name, None)        # the body stays; only the connection goes
+                if hub.visitors.get(name, {}).get("socket") is ws:
+                    hub.visitors.pop(name, None)
                     async with hub.lock:
                         world.leave(name)              # a visitor's avatar leaves with them
 

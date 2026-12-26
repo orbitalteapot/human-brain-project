@@ -71,3 +71,41 @@ def test_a_tick_that_fails_is_said_and_the_clock_goes_on(capsys):
         assert _wait(lambda: failed and world.tick > 5), "the world's clock stopped"
         assert not app.state.hub.task.done()
     assert "a defect in one tick" in capsys.readouterr().err
+
+
+# ------------------------------------------------------------------ reconnects
+def test_a_being_that_joined_again_is_not_dropped_when_its_old_connection_ends():
+    """A being's connection that went quiet (a Wi-Fi drop, a restarted life) is seen to end
+    only when the server's keepalive gives up on it, after the life has joined again on a new
+    one. The old connection's end took the new one out of the hub: its acts were then passed
+    over without an answer, and the life waited for an observation that never came."""
+    world = World(seed=0, start="12:00", people=False)
+    app = _app(world)
+    with TestClient(app) as client, client.websocket_connect("/ws") as new:
+        old = client.websocket_connect("/ws").__enter__()
+        old.send_json({"type": "join", "name": "Ada", "kind": "being", "token": BEING})
+        assert old.receive_json()["type"] == "observation"
+        new.send_json({"type": "join", "name": "Ada", "kind": "being", "token": BEING})
+        assert new.receive_json()["type"] == "observation"
+        old.__exit__(None, None, None)                 # the old connection's end is seen now
+        assert _wait(lambda: app.state.connections == 1)
+        assert "Ada" in app.state.hub.beings, "the new connection was dropped with the old"
+        tick = world.tick
+        new.send_json({"type": "act", "action": {"forward": 1.0}})
+        message = new.receive_json()
+        assert message["type"] == "observation" and message["observation"]["tick"] > tick
+
+
+def test_a_visitor_on_two_pages_keeps_the_one_still_open():
+    """The owner opened the page twice under one name: closing the older page took the newer
+    one's avatar out of the world and left that page joined to nothing."""
+    world = World(seed=0, start="12:00", people=False)
+    app = _app(world)
+    with TestClient(app) as client, client.websocket_connect("/ws") as new:
+        old = client.websocket_connect("/ws").__enter__()
+        for ws in (old, new):
+            ws.send_json({"type": "join", "name": "Owner", "kind": "visitor", "token": ADMIN})
+            assert ws.receive_json()["type"] == "joined"
+        old.__exit__(None, None, None)
+        assert _wait(lambda: app.state.connections == 1)
+        assert "Owner" in world.names and "Owner" in app.state.hub.visitors
