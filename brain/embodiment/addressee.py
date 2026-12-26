@@ -114,6 +114,7 @@ class Weights:
     threshold: float = -1.0
 
     def to_dict(self) -> Dict[str, float]:
+        """The weights as a mapping: the form ``from_dict`` reads."""
         return asdict(self)
 
     @classmethod
@@ -139,6 +140,8 @@ class Scored:
     chosen: bool = False
 
     def to_dict(self) -> Dict[str, object]:
+        """The scored line as a mapping, numbers rounded (``explain``: for the record and the
+        page)."""
         return {"speaker": self.speaker, "text": self.text, "score": round(self.score, 4),
                 "cues": {k: round(v, 4) for k, v in self.cues.items()}, "chosen": self.chosen}
 

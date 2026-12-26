@@ -72,6 +72,7 @@ class MirrorRooms:
         return self.world, self.being
 
     def finish(self) -> List[Dict[str, object]]:
+        """Keep what the last room counted, and return every room's counts."""
         self._keep()
         return self.measures
 
@@ -88,6 +89,7 @@ class MirrorRooms:
 
 
 def describe(summary: Dict[str, Dict[str, float]]) -> List[str]:
+    """Lines for a report: per condition with rooms, what the scenario counted, averaged."""
     lines = []
     for condition, counted in summary.items():
         if not counted.get("rooms"):

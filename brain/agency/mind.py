@@ -138,9 +138,13 @@ class Instruments:
 
     @property
     def available(self) -> bool:
+        """Whether it has any consultant to ask."""
         return bool(self.consultants)
 
     def _generate(self, model, prompt: str, max_new_tokens: int) -> str:
+        """A consultant's sampled continuation of ``prompt`` (temperature 0.4, top-p 0.9): as text
+        from a model that tokenizes for itself (``complete``), else through its tokenizer and
+        ``generate_text``."""
         # A text-native model — a small model served by llama.cpp or Ollama on a phone
         # or a CPU-only PC — tokenizes for itself; it is handed the prompt as text.
         complete = getattr(model, "complete", None)
@@ -246,6 +250,7 @@ class Advisors:
         self.innate: Dict[str, Innate] = {}
 
     def standing(self, who: str, domain: str) -> Standing:
+        """What asking ``who`` about ``domain`` has done so far (a zero standing if never asked)."""
         return self.table.get(who, {}).get(domain, Standing())
 
     def instinct(self, who: str, score: float, basis: str = "") -> None:
@@ -264,6 +269,9 @@ class Advisors:
 
     def choose(self, names: Sequence[str], domain: str, temperature: float = 1.0,
                explore: bool = True, generator: Optional[torch.Generator] = None) -> str:
+        """Which of ``names`` to ask about ``domain``: one never asked there first (the higher
+        innate prior first), else a softmax over their estimates at ``temperature`` (the best,
+        without ``explore``). "" when there is nobody to ask."""
         names = list(names)
         if not names:
             return ""
@@ -279,11 +287,14 @@ class Advisors:
         return names[int(torch.multinomial(weights, 1, generator=generator))]
 
     def credit(self, who: str, domain: str, gain: float) -> None:
+        """Count one asking of ``who`` about ``domain`` and fold its effect on confidence into the
+        running mean."""
         entry = self.table.setdefault(who, {}).setdefault(domain, Standing())
         entry.asked += 1
         entry.gain += (float(gain) - entry.gain) / entry.asked
 
     def describe(self) -> str:
+        """Each advisor's standing per domain, and each innate prior, in lines for its owner."""
         if not self.table and not self.innate:
             return "It has not consulted anyone yet."
         lines = []
@@ -298,13 +309,16 @@ class Advisors:
         return "\n".join(lines)
 
     def priors(self) -> Dict[str, Dict[str, object]]:
+        """The innate priors held now, by advisor (shown, not saved)."""
         return {who: asdict(prior) for who, prior in self.innate.items()}
 
     def state(self) -> Dict[str, Dict[str, Dict[str, float]]]:
+        """What to save: what asking each advisor taught it, per domain (not the innate priors)."""
         return {who: {d: asdict(e) for d, e in domains.items()}
                 for who, domains in self.table.items()}
 
     def load_state(self, state) -> None:
+        """Take back what ``state`` saved."""
         self.table = {who: {d: Standing(**e) for d, e in domains.items()}
                       for who, domains in (state or {}).items()}
 
@@ -400,9 +414,14 @@ class Decisions:
 
     @property
     def in_memory(self) -> int:
+        """How many decisions are held in memory now."""
         return len(self._items)
 
     def append(self, decision: Decision) -> None:
+        """Add a decision: held in memory (trimmed to the newest past a margin, so trimming is not
+        paid on every append), its (action, reward) kept for the scores, and, with a home,
+        appended to the decision log at once; the file is compacted once it holds twice ``keep``.
+        A row that cannot be written is said so and kept in memory."""
         with self._lock:
             position = self.total
             self.total += 1
@@ -456,6 +475,8 @@ class Decisions:
         return older + items[max(0, start - first): max(0, stop - first)]
 
     def _read(self, start: int, stop: int) -> List[Decision]:
+        """The decisions at positions ``[start, stop)`` read back from the decision log
+        (unreadable rows skipped)."""
         if self.path is None or not self.path.exists():
             return []
         out = []
@@ -692,6 +713,7 @@ class Mind:
         return observation["state"] if observation else None
 
     def confidence(self) -> float:
+        """Its measured confidence now, 0..1 (0.5 before the first perception)."""
         state = self.state()
         return float(state.confidence) if state is not None else 0.5
 
@@ -806,6 +828,8 @@ class Mind:
         return self.goal if self.want else None
 
     def progress_on_goal(self) -> float:
+        """How much its accuracy in the goal's domain has risen since it took the goal on (0 with
+        no goal)."""
         if self.goal is None:
             return 0.0
         entry = self.self_model.competence.get(self.goal.domain)
@@ -1199,6 +1223,10 @@ class Mind:
     # <<< computer
 
     def _write_tool(self, spec: object) -> str:
+        """The ``write_tool`` action: propose the tool its voice wrote. With the owner's leave it
+        approves it itself (it then runs contained, without network); otherwise it waits for the
+        owner's ``/approve``. Scored (``writing_tools``) by whether the proposal was taken.
+        Returns what happened, as said back."""
         problem = _tool_spec_problem(spec)
         if problem:
             self._record("writing_tools", 0.0)
@@ -1243,6 +1271,10 @@ class Mind:
                                     self._instrument_record(["change"], entries, "self-change"))
 
     def _change_own_code(self, reason: str) -> str:
+        """The ``change`` action: its voice picks up to two files it may change, writes the
+        smallest diff that serves the reason (asked of it, or its goal), and the self-change gate
+        (``brain/guard/selfchange.py``) decides what becomes of it. What happened is remembered as
+        an attempt to change itself. Returns it, as said back."""
         from ..guard.selfchange import editable_files, extract_diff
 
         gate = self.selfchange
@@ -1287,6 +1319,9 @@ class Mind:
         return f"[change {change.id}] {change.status}: {change.detail}"
 
     def _call_tool(self, name: object, args: object) -> str:
+        """The ``use_tool`` action: call a tool by name with a JSON object of arguments. Scored
+        (``using_tools``) by whether the call worked; returns the result as said back, or why the
+        call was malformed."""
         if not isinstance(name, str) or not name:
             self._record("using_tools", 0.0)
             return (f'[use_tool failed] "tool" must be a tool\'s name as text, not '
@@ -1410,6 +1445,8 @@ class Mind:
 
     def _log(self, choice, before: float, after: float, detail: str, reward: float,
              instrument: str = "") -> None:
+        """Record one decision: into the decision log, as a ``decisions`` row for the research
+        record, and as the state, action and reward the policy learns from."""
         decision = Decision(
             action=choice["action"], probability=choice["probability"],
             confidence_before=before, confidence_after=after,
@@ -1489,6 +1526,9 @@ class Mind:
                 handle.write(f"{question.strip()}\n{answer.strip()}\n\n")
 
     def _remember_self(self, trace) -> None:
+        """Remember a turn in which it chose something (other than only to report) as an episode
+        of its own: what it chose and how confident it was, and, with a goal, whether it is
+        getting anywhere (a resolution, else a plateau)."""
         tried = [t["action"] for t in trace if t["action"] != "report"]
         if not tried:
             return
@@ -1840,6 +1880,9 @@ def _safe_arithmetic(expression: str):
 
 
 def _evaluate(node: ast.AST):
+    """The value of one node of a parsed arithmetic expression, every intermediate bounded
+    (``_bounded``) and every exponent limited. Anything but numbers, the allowed operators and
+    parentheses raises ValueError (see ``_safe_arithmetic``)."""
     if isinstance(node, ast.Constant) and type(node.value) in (int, float):
         return _bounded(node.value)
     if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY:

@@ -60,9 +60,12 @@ class Bedtime:
         self.bed: Optional[Tuple[str, float, float]] = None      # id, x, y (world frame)
 
     def reset(self) -> None:
+        """Start counting its patience again (a new bedtime)."""
         self.ticks = 0
 
     def remember(self, obs: Observation) -> None:
+        """Note where a bed in view is, in the world frame: from its own position and heading, the
+        gaze, the bed's bearing and its floor distance."""
         for seen in obs.seen:
             if seen.kind in caregiver.BED and not seen.reflection:
                 x, y = obs.body.position[0], obs.body.position[1]
@@ -72,6 +75,9 @@ class Bedtime:
                 return
 
     def action(self, obs: Observation) -> Action:
+        """What to send on the way to bed: sleep once lying, stand up from a fall or a chair, lie
+        down where it is once out of patience; walk to a bed in view as the caregiver would, or in
+        the dark toward the bed it remembers, and lie on it once close."""
         self.ticks += 1
         self.remember(obs)
         body = obs.body
@@ -192,6 +198,7 @@ class Night:
         self.late = False
 
     def due(self) -> bool:
+        """Whether the window is open now and tonight's night has not been slept yet."""
         now = self.clock()
         return self.window.contains(now) and self.slept_on != self.window.closes(now).date()
 
@@ -271,6 +278,7 @@ class Night:
 
     @property
     def asleep(self) -> bool:
+        """Whether the night's phases are running (the brain is busy)."""
         return self.state == "sleeping"
 
     def overdue(self) -> bool:
@@ -283,6 +291,11 @@ class Night:
         return time.monotonic() - self._overdue_since >= self.grace
 
     def _begin(self) -> None:
+        """Start tonight's night in a thread of its own (``name="night"``): the phases made,
+        marked in the ledger, compressed when asked, and run by ``run_night`` within the window. A
+        night that ends after the body woke without it is reported as left behind and not taken;
+        one whose thread was replaced by a later night is dropped. A failure is logged (and
+        written to the ledger) and costs only that night."""
         start = self.clock()
         self.slept_on = self.window.closes(start).date()
         self.late, self._overdue_since, self.report = False, None, None
@@ -324,5 +337,6 @@ class Night:
         self.thread.start()
 
     def wait(self, timeout: Optional[float] = None) -> None:
+        """Wait for the night's thread to end (at most ``timeout`` seconds)."""
         if self.thread is not None:
             self.thread.join(timeout)

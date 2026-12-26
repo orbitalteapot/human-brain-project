@@ -133,6 +133,8 @@ class Computer:
             self.log("[computer] the session that switched its connection off ended: on again")
 
     def _tools(self, present: bool) -> None:
+        """Give its Mind's toolbox ``look_up`` and ``open_page`` while it is at its computer
+        (``present``), and take them away when it leaves."""
         box = getattr(self.mind, "toolbox", None)
         if box is None:
             return
@@ -192,6 +194,8 @@ class Computer:
 
     # -------------------------------------------------------------- the tools
     def look_up(self, query: str) -> str:
+        """The ``look_up`` tool: search for ``query`` through the gateway, in the background. What
+        it says now (looking it up, or why not); the results come to its screen later."""
         query = " ".join(str(query or "").split())
         if not self.at:
             return "you are not at your computer: sit at the study desk and open it"
@@ -200,6 +204,9 @@ class Computer:
         return self._busy() or self._ask("search", query)
 
     def open_page(self, link: str) -> str:
+        """The ``open_page`` tool: open a page, by its number on the screen (a result or a link)
+        or by its address, in the background. What it says now; the page comes to its screen
+        later. A result opened is remembered, so browsing moves on to the next."""
         if not self.at:
             return "you are not at your computer: sit at the study desk and open it"
         if self._busy():
@@ -408,6 +415,10 @@ class Computer:
 
     def _row(self, op: str, asked: str, result: Dict[str, Any], at: Optional[bool] = None,
              shown: bool = False, seconds: Optional[float] = None) -> None:
+        """Write a ``web`` row of the research record for one look-up: what was asked, what came
+        back (or why it was refused), whether it was at its computer and was shown it, and how
+        long it took. Nothing without a record; a row that cannot be written is logged and never
+        stops it."""
         if self.research is None:
             return
         data: Dict[str, Any] = {"op": op, "refused": bool(result.get("refused")),

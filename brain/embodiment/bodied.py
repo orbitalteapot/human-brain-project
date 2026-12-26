@@ -87,10 +87,13 @@ class BodiedWorld(WorldClient):
     # ------------------------------------------------------------- what it is
     @property
     def body_descriptor(self) -> bodies.BodyDescriptor:
+        """The body it lives in here."""
         return self.body
 
     @property
     def truth(self) -> Dict[str, Dict[str, str]]:
+        """Who caused each change, per being: the world's own record when it keeps one, else the
+        one kept here."""
         own = getattr(self.world, "truth", None)
         return own if isinstance(own, dict) and own else self._truth
 
@@ -103,6 +106,8 @@ class BodiedWorld(WorldClient):
 
     # ------------------------------------------------------------ the contract
     def join(self, name: str, kind: str = "being") -> Observation:
+        """Join as ``name``: a body with a depth sense asks the world for depth, its eyes go to
+        this body's height, and the gaze is remembered for the gaze limits."""
         if kind == "being" and "depth" in self.body.senses and not callable(getattr(self.world, "set_depth", None)) \
                 and isinstance(getattr(self.world, "depth", None), bool):
             self.world.depth = True                    # a depth sense (the fake room's switch)
@@ -115,14 +120,19 @@ class BodiedWorld(WorldClient):
         return observation
 
     def leave(self, name: str) -> None:
+        """Leave the world."""
         self.world.leave(name)
 
     def observe(self, name: str) -> Observation:
+        """What ``name`` perceives now, without acting (its gaze remembered)."""
         observation = self.world.observe(name)
         self._gaze[name] = (tuple(observation.body.gaze) + (0.0, 0.0))[:2]
         return observation
 
     def act(self, name: str, action: Action) -> Observation:
+        """One tick in this body: the action scaled and limited (``command``), the companion moved
+        with it when there is one, who caused each change labelled when the world does not do so
+        itself, and a refused verb reported as the world says it."""
         action, refused = self.command(name, action)
         labelling = not (isinstance(getattr(self.world, "truth", None), dict))
         before = self._state(name) if labelling else None
@@ -177,6 +187,10 @@ class BodiedWorld(WorldClient):
         return moved, refused
 
     def _beyond_reach(self, name: str, target: str) -> bool:
+        """Whether ``target`` is beyond this body's reach though the world's own body could reach
+        it. Measured the way the world measures it when it can say (the reference world), else
+        floor distance to the thing; false when the body reaches as far as the world's, for itself
+        and for what it holds."""
         reach = self.body.figure("reach")
         if reach >= self.native.figure("reach") or target in ("self", name):
             return False
@@ -260,9 +274,16 @@ class BodiedWorld(WorldClient):
         return self._aliases
 
     def _label(self, name: str, before, after) -> None:
+        """Record who caused each change between ``before`` and ``after`` (``_state``): it caused
+        a change when its own body moved, turned or looked, or when the thing was in its hand;
+        someone else did when another body holds it or walked; both when both. Furniture, doors
+        and mirrors move in view only when it does, and a mirror's id is labelled as what it
+        reflects."""
         me, poses0, items0 = before
         _, poses1, items1 = after
         mine0, mine1 = poses0.get(me), poses1.get(me)
+        # A pose's first six: where it stands, its heading, its gaze and its posture (not
+        # what it holds or a gesture, which move nothing it sees).
         moved_self = mine0 is not None and mine1 is not None and mine0[:6] != mine1[:6]
         labels: Dict[str, str] = {me: "self" if moved_self else "none"}
         for ident, now in items1.items():

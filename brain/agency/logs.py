@@ -151,6 +151,8 @@ class Recent:
         self._items: list = []
 
     def append(self, item) -> None:
+        """Append one item. The memory is trimmed to the newest ``keep`` only when it has grown
+        past them by a margin, so trimming is not paid on every append."""
         self.total += 1
         self._items.append(item)
         if len(self._items) > self.keep + max(64, self.keep // 8):

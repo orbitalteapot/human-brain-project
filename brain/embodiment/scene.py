@@ -61,6 +61,7 @@ class DepthEncoder(nn.Module):
         self.norm = nn.LayerNorm(dim)
 
     def forward(self, depth: torch.Tensor) -> torch.Tensor:
+        """``[B, 2, S, S]`` depth to its four quarter tokens, ``[B, 4, D]``."""
         dtype = self.position.dtype
         features = self.convolutions(depth.to(dtype))            # [B, 64, 2, 2]
         quarters = features.flatten(2).transpose(1, 2)           # [B, 4, 64]
@@ -79,6 +80,7 @@ class BodyInput(nn.Module):
         self.weight = nn.Parameter(torch.zeros(outputs, inputs))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """``x`` through the (initially zero) weight, in the weight's dtype."""
         return torch.nn.functional.linear(x.to(self.weight.dtype), self.weight)
 
 
@@ -132,10 +134,16 @@ class SceneCortex(nn.Module):
 
     @property
     def dtype(self) -> torch.dtype:
+        """The dtype its parameters are kept in."""
         return self.type_embedding.dtype
 
     def forward(self, world: Dict[str, torch.Tensor], lexicon: nn.Embedding,
                 pad: int = 0) -> Dict[str, torch.Tensor]:
+        """``world`` (``senses.stack``'s tensors) to the scene's tokens: one per thing, voice,
+        sound and event (kind's words, name's words, features, type), then its body's two
+        (proprioception with which body it is in, and the efference copy), then the depth quarters
+        when it has a depth sense. Returns them with their masks, the parts the workspace adds and
+        a masked mean of them all (``latent``)."""
         dtype = self.dtype
         words = pool_words(lexicon, world["words"], pad).to(dtype)
         names = pool_words(lexicon, world["names"], pad).to(dtype)

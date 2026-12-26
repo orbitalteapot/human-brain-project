@@ -154,6 +154,7 @@ class Tool:
     approved_by: str = "owner"      # "owner", or "self" for a tool it approved itself
 
     def signature(self) -> str:
+        """How the tool is shown to the being: ``name(arg: type, ...) — description``."""
         arguments = ", ".join(f"{k}: {v}" for k, v in self.parameters.items())
         return f"{self.name}({arguments}) — {self.description}"
 
@@ -189,6 +190,7 @@ class ToolBox:
 
     # ------------------------------------------------------------- registry
     def register(self, tool: Tool) -> None:
+        """Add ``tool`` to the box. Raises ValueError if one with its name is already there."""
         if tool.name in self.tools:
             raise ValueError(f"a tool named {tool.name!r} is already registered")
         self.tools[tool.name] = tool
@@ -202,6 +204,8 @@ class ToolBox:
         needs_network: bool = False,
         **parameters: str,
     ) -> Tool:
+        """Make a tool from a function and register it; ``parameters`` are its arguments' names
+        and types. Returns it."""
         tool = Tool(name=name, description=description, run=run,
                     parameters=parameters, needs_network=needs_network)
         self.register(tool)
@@ -470,6 +474,7 @@ class ToolBox:
         return approved
 
     def reject(self, name: str) -> None:
+        """Turn down a pending tool (nothing if there is none by that name)."""
         self.pending.pop(name, None)
 
     def save_authored(self, directory: Optional[Path] = None) -> List[Path]:

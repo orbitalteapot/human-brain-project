@@ -175,6 +175,9 @@ class Calibration:
         self.frozen = False                       # the no-update control
 
     def record(self, genuine: Sequence[float] = (), impostor: Sequence[float] = ()) -> None:
+        """Add confirmed scores: genuine (a view against the same person's views) and impostor
+        (against everyone else's). The threshold is fitted again when next read. Does nothing when
+        frozen."""
         if self.frozen:
             return
         self.genuine.extend(float(g) for g in genuine)
@@ -183,11 +186,15 @@ class Calibration:
 
     @property
     def threshold(self) -> float:
+        """The similarity at which this cue says "same person" (fitted lazily)."""
         if self._threshold is None:
             self._threshold = self._fit()
         return self._threshold
 
     def _fit(self) -> float:
+        """The threshold from the recorded scores: the value that minimises misses plus three
+        times false matches, blended with the prior by ``n / (n + 10)``, where ``n`` is the
+        smaller of the two counts. The prior alone until each side has three."""
         g, i = np.asarray(self.genuine), np.asarray(self.impostor)
         n = min(len(g), len(i))
         if n < 3:
@@ -195,21 +202,24 @@ class Calibration:
         candidates = np.unique(np.concatenate([g, i, [self.prior]]))
         miss = (g[None, :] < candidates[:, None]).mean(axis=1)
         false = (i[None, :] >= candidates[:, None]).mean(axis=1)
-        cost = miss + 3.0 * false
+        cost = miss + 3.0 * false                  # merging two people is the worse mistake
         best = candidates[np.flatnonzero(cost == cost.min())]
         fitted = float(best.mean())
         share = n / (n + 10.0)
         return share * fitted + (1.0 - share) * self.prior
 
     def evidence(self, similarity: float) -> float:
+        """One similarity as evidence: how far above the threshold, in widths, clipped."""
         return float(np.clip((similarity - self.threshold) / self.width, -CLIP, CLIP))
 
     def state(self) -> Dict[str, object]:
+        """What to save: the prior, the width, the recorded scores and whether frozen."""
         return {"prior": self.prior, "width": self.width, "genuine": list(self.genuine),
                 "impostor": list(self.impostor), "frozen": self.frozen}
 
     @classmethod
     def from_state(cls, state: Dict[str, object]) -> "Calibration":
+        """A calibration as ``state`` saved it."""
         made = cls(float(state["prior"]), float(state["width"]))
         made.genuine.extend(state.get("genuine", []))
         made.impostor.extend(state.get("impostor", []))
@@ -220,6 +230,9 @@ class Calibration:
 # ------------------------------------------------------------------ a person
 @dataclass
 class Person:
+    """One person it has met: their record (see the module docstring for what it holds). The views
+    it knows them by are kept apart, in ``PeopleMemory.banks``."""
+
     pid: str
     name: str = ""
     aliases: List[str] = field(default_factory=list)
@@ -237,12 +250,14 @@ class Person:
     previous_meeting: Tuple[float, float] = (0.0, 0.0)   # (start, end) of the one before
 
     def called(self, name: str) -> bool:
+        """Whether ``name`` is this person's name or one of their aliases (any letter case)."""
         lowered = name.strip().lower()
         return bool(lowered) and (lowered == self.name.lower()
                                   or lowered in (a.lower() for a in self.aliases))
 
     @property
     def label(self) -> str:
+        """Their name, or "someone I met (P0001)" before it is known."""
         return self.name or f"someone I met ({self.pid})"
 
     def familiarity(self) -> float:
@@ -254,6 +269,10 @@ class Person:
 
 @dataclass
 class Recognition:
+    """Who someone is, as far as it can tell: the person (None when it cannot say), the summed
+    ``evidence``, whether the record was made just now, each cue's similarity, the next best
+    person and how far ahead the best one was."""
+
     person: Optional[Person]
     evidence: float = 0.0
     new: bool = False
@@ -263,10 +282,12 @@ class Recognition:
 
     @property
     def confidence(self) -> float:
+        """The evidence as a probability, 0..1 (its logistic)."""
         return 1.0 / (1.0 + math.exp(-self.evidence))
 
     @property
     def familiarity(self) -> float:
+        """How familiar the person is, 0..1 (0 for nobody)."""
         return self.person.familiarity() if self.person is not None else 0.0
 
 
@@ -294,21 +315,28 @@ class PeopleMemory:
 
     @property
     def owner(self) -> Optional[Person]:
+        """Its person, the owner, if one has been enrolled."""
         return next((p for p in self.people.values() if p.owner), None)
 
     def by_name(self, name: str) -> Optional[Person]:
+        """The person called ``name``, or None."""
         return next((p for p in self.people.values() if p.called(name)), None)
 
     def by_track(self, track: str) -> Optional[Person]:
+        """The person the world's body id ``track`` belongs to, or None."""
         return next((p for p in self.people.values() if track in p.tracks), None)
 
     def calibration_for(self, cue: str) -> Calibration:
+        """The calibration of a cue's family, made from its prior on first use."""
         space = space_of(cue)
         if space not in self.calibration:
             self.calibration[space] = Calibration(*PRIORS.get(space, (0.75, 0.08)))
         return self.calibration[space]
 
     def _cue_scores(self, pid: str, cues: Dict[str, np.ndarray]) -> Dict[str, float]:
+        """How similar this moment's cues are to ``pid``'s stored views: per cue, the best match
+        among their exemplars. A voice print's score replaces the voice signature's for a person
+        who has a print."""
         scores = {}
         bank = self.banks.get(pid, {})
         # >>> voiceprint: a print, where they have one, decides instead of the signature
@@ -428,6 +456,9 @@ class PeopleMemory:
             person.places = (person.places + [place])[-8:]
 
     def _calibrate(self, pid: str, cues: Dict[str, np.ndarray], confirmed: bool) -> None:
+        """After a confirmed recognition, record for each cue how close the view came to the
+        person's own views (genuine) and to everyone else's (impostor); a voice print records into
+        its own calibration. Nothing is recorded for an unconfirmed match."""
         if not confirmed:
             return
         for cue, query in cues.items():
@@ -445,6 +476,11 @@ class PeopleMemory:
 
     def _learn(self, person: Person, cues: Dict[str, np.ndarray], track: str,
                confirmed: bool, when: Optional[float] = None) -> None:
+        """Add this moment's views to the person's exemplars, one per cue: a view almost the same
+        as one kept (similarity above 0.995) is skipped, and once ``EXEMPLARS`` are kept the most
+        crowded one is replaced, so the views stay spread out. A voice print is added to their
+        print instead. The world's body id is remembered, one per run, the last 16. ``perceive``
+        passes no cues unless the match is sure."""
         bank = self.banks.setdefault(person.pid, {})
         for cue, query in cues.items():
             if is_print(cue):           # >>> voiceprint: into their print, by meeting <<<
@@ -648,6 +684,8 @@ class PeopleMemory:
 
     # ----------------------------------------------------------------- telling
     def describe(self, person: Person, now: Optional[float] = None) -> str:
+        """A line about a person for the prompt: who they are, whether its owner, how often met,
+        when last seen and their relationships."""
         now = time.time() if now is None else now
         parts = [person.label]
         if person.owner:
@@ -661,6 +699,7 @@ class PeopleMemory:
         return "; ".join(parts)
 
     def summary(self) -> Dict[str, object]:
+        """Counts and thresholds, for a status line."""
         return {
             "people": len(self.people),
             "named": sum(1 for p in self.people.values() if p.name),
@@ -672,6 +711,9 @@ class PeopleMemory:
 
     # ----------------------------------------------------------------- disk
     def save(self, root: Optional[Union[str, Path]] = None) -> None:
+        """Write the store under ``root`` (its own root by default): the records and calibrations
+        as ``people.json``, every stored view, print and memory vector as ``views.npz``, each
+        replaced whole."""
         root = Path(root) if root is not None else self.root
         if root is None:
             return
@@ -692,6 +734,8 @@ class PeopleMemory:
 
     @classmethod
     def load(cls, root: Union[str, Path]) -> "PeopleMemory":
+        """The store saved under ``root`` (empty when nothing is there). Views of a person with no
+        record are skipped."""
         root = Path(root)
         memory = cls(root)
         index = root / "people.json"
@@ -731,6 +775,7 @@ def _atomic(path: Path, data: bytes) -> None:
 
 
 def ago(seconds: float) -> str:
+    """A time span as people say it: "3 days ago", "1 hour ago", or "just now" under a minute."""
     seconds = max(0.0, float(seconds))
     for unit, size in (("year", 365.2425 * 86400), ("month", 30.44 * 86400), ("week", 7 * 86400),
                        ("day", 86400), ("hour", 3600), ("minute", 60)):

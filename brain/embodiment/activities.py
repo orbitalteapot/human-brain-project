@@ -77,12 +77,13 @@ _SUBSCRIBERS: List[Callable[[Dict[str, object]], None]] = []
 
 def subscribe(callback: Callable[[Dict[str, object]], None]) -> None:
     """Hand every episode an activity closes (a film scene, a page read) to ``callback``:
-    ``{"kind", "item", "title", "start", "end", "text", "dialogue", "with"}``."""
+    ``{"kind", "item", "title", "start", "end", "text", "dialogue", "with", "day", "clock"}``."""
     if callback not in _SUBSCRIBERS:
         _SUBSCRIBERS.append(callback)
 
 
 def unsubscribe(callback) -> None:
+    """Stop handing episodes to ``callback`` (nothing if it was not subscribed)."""
     if callback in _SUBSCRIBERS:
         _SUBSCRIBERS.remove(callback)
 
@@ -322,6 +323,8 @@ class FilmDiary:
 
     # ------------------------------------------------------------- persisting --
     def save(self, folder: Union[str, Path]) -> None:
+        """Close the viewing under way, then write every film's memory and the index under
+        ``folder``."""
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)
         self.finish()
@@ -330,6 +333,8 @@ class FilmDiary:
         (folder / "films.json").write_text(json.dumps({"order": self.order, "titles": self.titles}))
 
     def load(self, folder: Union[str, Path]) -> "FilmDiary":
+        """Read back what ``save`` wrote under ``folder`` (films whose file is gone are left out).
+        Returns itself."""
         from brain.film.memory import FilmMemory
 
         folder = Path(folder)
@@ -356,6 +361,8 @@ class ReadingDiary:
         self._last: Tuple[str, int] = ("", 0)
 
     def observe(self, obs: Observation) -> None:
+        """Keep the page it is reading, once per page: a scene of that book's ``FilmMemory`` (the
+        scenes kept in page order), and an episode handed to every subscriber."""
         from brain.film.memory import FilmMemory, SceneRecord
 
         page = next((m for m in obs.media if m.source in READ and m.item), None)
@@ -408,9 +415,12 @@ class ActivityChooser:
         self._expect: Dict[str, torch.Tensor] = {}
 
     def stream(self, kind: str, item: str) -> str:
+        """The learning stream's name for one item of one kind (``kind:item``)."""
         return f"{kind}:{item}"
 
     def bored(self, kind: str, item: str) -> bool:
+        """Whether it is bored with an item: ``bored_after`` ticks without progress on it, or
+        nothing left to learn there (``Curiosity.bored_with``)."""
         name = self.stream(kind, item)
         return self.flat.get(name, 0) >= self.bored_after or self.curiosity.bored_with(name, self.floor)
 
@@ -506,10 +516,13 @@ class ActivityChooser:
         self.choices.append((obs.tick, verb, chosen[0], chosen[1], why))
 
     def state(self) -> Dict[str, object]:
+        """What to save: curiosity, the ticks without progress, the last 200 choices, the words
+        met."""
         return {"curiosity": self.curiosity.state(), "flat": dict(self.flat), "choices": self.choices[-200:],
                 "vocabulary": dict(self.vocabulary)}
 
     def load_state(self, state: Dict[str, object]) -> None:
+        """Take back what ``state`` saved."""
         self.curiosity.load_state(state.get("curiosity", {}))
         self.flat = dict(state.get("flat", {}))
         self.choices = [tuple(c) for c in state.get("choices", [])]
@@ -553,15 +566,18 @@ class ActivityMind:
         return " ".join(extra), list(obs.media)
 
     def observe(self, obs: Observation, surprise: Optional[float] = None) -> None:
+        """Hand the observation to both diaries (``surprise``: the brain's, for cutting scenes)."""
         self.films.observe(obs, surprise)
         self.books.observe(obs)
 
     def save(self, folder: Union[str, Path]) -> None:
+        """Write the films it watched and the chooser's state under ``folder``."""
         folder = Path(folder)
         self.films.save(folder / "films")
         (folder / "chooser.json").write_text(json.dumps(self.chooser.state()))
 
     def load(self, folder: Union[str, Path]) -> "ActivityMind":
+        """Read back what ``save`` wrote under ``folder``. Returns itself."""
         folder = Path(folder)
         self.films.load(folder / "films")
         if (folder / "chooser.json").exists():
@@ -571,6 +587,7 @@ class ActivityMind:
 
 # ------------------------------------------------------- hooks for life.py --
 def mind_of(being) -> ActivityMind:
+    """The being's ``ActivityMind``, made and kept on it the first time it is needed."""
     found = getattr(being, "activity", None)
     if found is None:
         found = ActivityMind()
@@ -601,6 +618,10 @@ def attend(being, moment, cfg, frame: Optional[torch.Tensor]) -> Optional[torch.
 
 
 def _tokens(moment, media: Sequence[Media], room: int) -> None:
+    """Add a scene token to ``moment`` for each activity under way: kind ``film``, ``book``,
+    ``music`` or ``computer``, the title as its name, near, lit while playing, ``own`` set when it
+    is shared with someone, and how far through it is as the elevation. With the moment full
+    (``room`` tokens), it takes the place of the last thing token, the farthest thing seen."""
     from .senses import FEATURES, GEOMETRY, STATE_FLAGS, Token
 
     for m in media:

@@ -58,6 +58,9 @@ import torch.nn as nn
 
 @dataclass(frozen=True)
 class Plan:
+    """One way to train itself for a round: the learning rate's scale, the share of new material
+    in each batch, the steps, and whether (and how) it grows."""
+
     lr_scale: float = 1.0
     journal_share: float = 0.25
     steps: int = 200
@@ -86,12 +89,15 @@ BYTES_PER_PARAMETER = 7.4
 
 @dataclass
 class PlanRecord:
+    """What one plan has done for it: how often tried, the total outcome, how often kept."""
+
     tries: int = 0
     total: float = 0.0
     kept: int = 0
 
     @property
     def mean(self) -> float:
+        """The mean outcome of the plan, in nats (0 before it is tried)."""
         return self.total / self.tries if self.tries else 0.0
 
 
@@ -131,12 +137,15 @@ class Tuner:
                             "optimizer": budget.optimizer, "measured_at": budget.measured_at}
 
     def room(self) -> str:
+        """The measured memory budget, in one line."""
         from ..growth.budget import report_line
 
         return report_line(self.budget)
 
     # --------------------------------------------------------------- choosing
     def plateaued(self, window: int = 3) -> bool:
+        """Whether ordinary tuning has stopped paying: each of the last ``window`` rounds that did
+        not grow learned less than ``PLATEAU`` nats."""
         recent = [h for h in self.history if h["plan"] not in GROWTH_PLANS][-window:]
         return len(recent) >= window and all(float(h["learned"]) < PLATEAU for h in recent)
 
@@ -230,6 +239,9 @@ class Tuner:
 
     # ---------------------------------------------------------------- credit
     def credit(self, plan: str, report: Dict[str, object]) -> float:
+        """Credit ``plan`` with one round's outcome: what it learned minus ``FORGETTING_PENALTY``
+        times what it forgot, never positive when the round was undone, and a failure when the
+        numbers are not finite. Returns the outcome; the last 200 are kept in the history."""
         learned = float(report.get("learned", 0.0) or 0.0)
         forgetting = max(0.0, float(report.get("forgetting", 0.0) or 0.0))
         kept = bool(report.get("kept"))
@@ -248,6 +260,7 @@ class Tuner:
         return outcome
 
     def describe(self) -> str:
+        """Every plan and what it has done for it, for its owner, with the memory budget."""
         lines = ["How it tunes itself (mean outcome in nats: learned minus forgetting):",
                  f"  {self.room()}"]
         for name, plan in PLANS.items():
@@ -258,6 +271,8 @@ class Tuner:
         return "\n".join(lines)
 
     def state(self) -> Dict[str, object]:
+        """What to save: the plans' records, the history, the layer cap and the last budget
+        measured."""
         return {"records": {k: asdict(v) for k, v in self.records.items()},
                 "history": list(self.history), "max_layers": self.max_layers,
                 "last_budget": dict(self.last_budget)}
@@ -406,6 +421,7 @@ def tune(trainer, plan_name: str, journal, corpus, episodic=None, self_model=Non
 
 
 def describe_round(report: Dict[str, object], why: str = "") -> str:
+    """One line on a tuning round: the plan, what it learned and forgot, and whether it was kept."""
     plan = report.get("plan", "?")
     head = f"Tuned with '{plan}'" + (f" ({why})" if why else "")
     if not report.get("slept"):

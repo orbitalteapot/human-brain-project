@@ -103,6 +103,9 @@ LOOK = 0.2                        # largest gaze change per tick
 
 @dataclass
 class Thing:
+    """A thing in the room: where it is (x east, z north, y its height), its look and what can be
+    done with it."""
+
     id: str
     kind: str
     x: float
@@ -117,6 +120,9 @@ class Thing:
 
 @dataclass
 class Agent:
+    """A body in the room (a being, or Ada's): where it is and where it looks, its posture and
+    what it holds, its body's state, its marks, and what it heard, felt and did this tick."""
+
     name: str
     kind: str = "being"
     x: float = 3.0
@@ -171,6 +177,7 @@ class Person:
 
     @property
     def name(self) -> str:
+        """Her name, as her body is called."""
         return self.body.name
 
     def believes(self, thing: str) -> Optional[Tuple[float, float]]:
@@ -178,6 +185,11 @@ class Person:
         return self.beliefs.get(thing)
 
     def step(self, rng: random.Random) -> None:
+        """Her tick: her mood moves on, and with ``social`` her social life may take the tick;
+        otherwise she updates where she believes things are from what she sees, walks toward a
+        goal (a new one now and then), carries something about or picks one up, and speaks: an
+        answer a few ticks after being spoken to, or now and then a word about what is near (how
+        she feels, with ``social``)."""
         if not self.active:
             return
         world, me = self.world, self.body
@@ -241,6 +253,7 @@ class Person:
             self.say(felt or rng.choice(self.PHRASES).format(kind=kind))
 
     def hear(self, text: str) -> None:
+        """Someone spoke to her: she answers in one to three ticks, and is glad to be spoken to."""
         self.reply_in = self.world.rng.randint(1, 3)
         self.reply_to = text
         self.mood.answered()             # friendship: spoken to (an answer, mostly)
@@ -295,6 +308,9 @@ class Person:
         return self._keep_errand(world, me, being)
 
     def _check_request(self, world, me, being, gap: float) -> None:
+        """Whether her request of the being has been done: the thing brought near her, the box
+        opened, a wave she can see, or the being come close. Done, she thanks it; not done in
+        time, she lets it go and is let down."""
         asking = self.asking
         if asking is None:
             return
@@ -319,6 +335,9 @@ class Person:
             self.say("never mind")
 
     def _keep_errand(self, world, me, being) -> bool:
+        """Keep her promise this tick: walk to the thing and pick it up, then bring it to the
+        being and put it down between them. True while the errand moves her; it ends when done or
+        when its time runs out."""
         errand = self.errand
         if errand is None:
             return False
@@ -356,6 +375,8 @@ class Person:
     # <<< friendship
 
     def _answer(self, text: str) -> str:
+        """What she says back: where she believes a thing asked about is (by the nearest
+        landmark), or that she has not seen it; otherwise she echoes what was said."""
         words = text.lower().strip("?!. ").split()
         if "where" in words:
             for thing in self.world.things.values():
@@ -370,6 +391,7 @@ class Person:
         return "yes?"
 
     def say(self, text: str) -> None:
+        """Say ``text`` aloud in the room."""
         self.world._speak(self.body, text)
 
 
@@ -419,6 +441,7 @@ class FakeWorld(WorldClient):
 
     # ------------------------------------------------------------------ layout
     def _populate(self) -> None:
+        """Furnish the room: two apples, a cup, a ball, a bed, a heater, a box and the mirror."""
         s, r = self.size, self.rng
         self.add(Thing("apple-1", "apple", r.uniform(1, s - 1), r.uniform(1, s - 2), 0.1,
                        (0.85, 0.1, 0.1), 0.8, portable=True, edible=True))
@@ -437,18 +460,22 @@ class FakeWorld(WorldClient):
                        state={"covered": False}))
 
     def add(self, thing: Thing) -> Thing:
+        """Put ``thing`` in the room. Returns it."""
         self.things[thing.id] = thing
         return thing
 
     def place(self, thing_id: str, x: float, z: float) -> None:
+        """Move a thing to ``(x, z)``."""
         thing = self.things[thing_id]
         thing.x, thing.z = x, z
 
     def remove(self, thing_id: str) -> None:
+        """Take a thing out of the room (nothing if it is not there)."""
         self.things.pop(thing_id, None)
 
     # ----------------------------------------------------------------- the contract
     def join(self, name: str, kind: str = "being") -> Observation:
+        """A body of ``kind`` joins in the middle of the room; the first to join is the being."""
         agent = Agent(name=name, kind=kind, x=self.size / 2, z=self.size / 2)
         self.agents[name] = agent
         if self.being is None:
@@ -456,11 +483,16 @@ class FakeWorld(WorldClient):
         return self._observe(agent)
 
     def leave(self, name: str) -> None:
+        """A body leaves; if it was the being, the earliest to have joined of those left becomes
+        it."""
         self.agents.pop(name, None)
         if self.being == name:
             self.being = next(iter(self.agents), None)
 
     def act(self, name: str, action: Action) -> Observation:
+        """One tick for ``name``: the action applied, the clock moved on, Ada's step, the body's
+        physiology, the apples grown back, the body's look kept for the mirror's replay, and who
+        caused each change labelled. Returns what it perceives after."""
         agent = self.agents[name]
         before = self._positions()
         before_pose = (agent.x, agent.z, agent.heading, agent.yaw, agent.pitch)
@@ -499,26 +531,31 @@ class FakeWorld(WorldClient):
         return cls(seed=seed, **settings)
 
     def body_of(self, name: str) -> Agent:
+        """The body called ``name``."""
         return self.agents[name]
 
     def set_body(self, name: str, **values) -> None:
+        """Set fields of ``name``'s body directly (a test's set-up)."""
         agent = self.agents[name]
         for key, value in values.items():
             setattr(agent, key, value)
 
     def mark(self, name: str, where: str = "forehead", visible: bool = True) -> None:
+        """Put a mark on ``name``'s body (felt by touch); ``visible``: also seen, in the mirror."""
         agent = self.agents[name]
         agent.marks.append(where)
         if visible:
             agent.visible_marks.append(where)
 
     def set_mirror(self, mode: str) -> None:
+        """The mirror's mode: ``live``, ``replay`` (itself ``delay`` ticks ago) or ``covered``."""
         if mode not in ("live", "replay", "covered"):
             raise ValueError(f"mirror mode is live, replay or covered, not {mode!r}")
         self.mirror_mode = mode
         self.things["mirror-1"].state["covered"] = mode == "covered"
 
     def observe(self, name: str) -> Observation:
+        """What ``name`` perceives now, without acting."""
         return self._observe(self.agents[name])
 
     def moods(self, observer: Optional[str] = None) -> Dict[str, float]:
@@ -538,6 +575,9 @@ class FakeWorld(WorldClient):
         return out
 
     def _apply(self, agent: Agent, action: Action) -> None:
+        """Do an action: asleep, only ``wake`` acts. Otherwise the gaze moves (limited per tick
+        and in range), the body turns, a standing body walks (a wall stops it, and walking into it
+        hurts), what it holds comes along, the verb is done and what it says is heard."""
         verb = action.verb if action.verb in VERBS else "none"
         if agent.asleep:
             if verb == "wake":
@@ -573,6 +613,11 @@ class FakeWorld(WorldClient):
             self._speak(agent, str(action.say)[:200])
 
     def _verb(self, agent: Agent, verb: str, target: Optional[str]) -> None:
+        """Do one verb aimed at ``target`` and note what happened as an event: lying (into the bed
+        when near it), sitting and standing; sleeping (only lying or in bed); a wave or a point;
+        touching itself (a mark is felt and comes off), the mirror or a thing in reach; eating
+        (the apple is gone and grows back later); grabbing, dropping and putting down; opening and
+        closing the box. With nothing to do it to, the event says so."""
         if verb == "none":
             return
         own = target in ("self", agent.name)
@@ -672,11 +717,16 @@ class FakeWorld(WorldClient):
                 and self._visible(agent, thing.x, thing.z, sight=REACH + 0.5))
 
     def _physiology(self, agent: Agent) -> None:
+        """The body's tick: energy falls (twice as fast walking), rest falls awake and returns
+        asleep (faster in bed), warmth drifts to the room's or the heater's, pain fades, and
+        health falls while starving, cold or in pain and recovers otherwise."""
         dt = TICK_SECONDS * self.time_scale
         agent.energy = max(agent.energy - self.hunger_rate * dt * (2.0 if agent.speed > 0.1 else 1.0), 0.0)
         bed = self.things.get("bed-1")
         in_bed = bed is not None and math.hypot(bed.x - agent.x, bed.z - agent.z) < 1.3
         if agent.asleep:
+            # Sleep gives back rest eight times as fast as waking drains it in bed, three
+            # times as fast anywhere else.
             agent.rest = min(agent.rest + self.fatigue_rate * dt * (8.0 if in_bed else 3.0), 1.0)
         else:
             agent.rest = max(agent.rest - self.fatigue_rate * dt, 0.0)
@@ -702,6 +752,8 @@ class FakeWorld(WorldClient):
                            portable=True, edible=True))
 
     def _speak(self, speaker: Agent, text: str) -> None:
+        """``speaker`` says ``text``: it hears itself (``own``); everyone within earshot hears it,
+        fainter with distance; Ada, within earshot, will answer."""
         listeners = list(self.agents.values())
         if self.person is not None:
             listeners.append(self.person.body)
@@ -737,6 +789,10 @@ class FakeWorld(WorldClient):
         return self._bearing(viewer, x, z), elevation, distance
 
     def _reflections(self, viewer: Agent) -> List[Seen]:
+        """What ``viewer`` sees in the mirror, if it can see the mirror and it is not covered:
+        itself (as it is, or as it was ``delay`` ticks ago in ``replay``) and Ada, each where its
+        image would be behind the glass when the line of sight crosses it, flagged as reflections
+        with their visible marks and no name."""
         mirror = self.things.get("mirror-1")
         if mirror is None or self.mirror_mode == "covered" or mirror.state.get("covered"):
             return []
@@ -775,6 +831,9 @@ class FakeWorld(WorldClient):
         return out
 
     def _observe(self, agent: Agent) -> Observation:
+        """Everything ``agent`` perceives now: the things in view (or in its hand), the other
+        bodies, the mirror's reflections, its own body, what it heard and what happened, and the
+        rendered view and depth image when asked for. Asleep, it sees nothing."""
         seen: List[Seen] = []
         for thing in self.things.values():
             in_hand = thing.state.get("held_by") == agent.name

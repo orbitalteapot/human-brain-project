@@ -177,10 +177,12 @@ class BodyDescriptor:
 
     # ----------------------------------------------------------------- reading
     def figure(self, name: str) -> float:
+        """One figure by name, in natural units (metres, seconds, radians)."""
         return dict(self.figures)[name]
 
     @property
     def robot(self) -> bool:
+        """Whether this is a robot's body."""
         return bool(self.figure("robot"))
 
     def vector(self) -> List[float]:
@@ -190,6 +192,8 @@ class BodyDescriptor:
         return out + [1.0 if s in self.senses else 0.0 for s in SENSES]
 
     def feeding(self) -> Dict[str, str]:
+        """What feeds each interoceptive channel, by channel (a human's ``energy`` is food, a
+        robot's its battery)."""
         return dict(self.feeds)
 
     # --------------------------------------------------------------- the motion
@@ -218,12 +222,15 @@ class BodyDescriptor:
         return f"{self.title} ({', '.join(bits)}; senses: {', '.join(self.senses)})"
 
     def as_dict(self) -> Dict[str, object]:
+        """The body as a mapping, with its vector: what a checkpoint keeps of it (``body``,
+        ``body_history``)."""
         return {"name": self.name, "title": self.title, "kind": self.kind,
                 "figures": dict(self.figures), "senses": list(self.senses),
                 "feeds": dict(self.feeds), "vector": self.vector()}
 
     @staticmethod
     def from_dict(data: Dict[str, object]) -> "BodyDescriptor":
+        """A body as ``as_dict`` wrote it."""
         figures = dict(data["figures"])
         return BodyDescriptor(name=str(data["name"]), title=str(data.get("title", data["name"])),
                               kind=str(data.get("kind", "human")),
@@ -321,6 +328,7 @@ HUMAN = _from_figures(DEFAULT, KNOWN[DEFAULT])
 
 
 def human_vector() -> List[float]:
+    """The human body's descriptor vector."""
     return HUMAN.vector()
 
 

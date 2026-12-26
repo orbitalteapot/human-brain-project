@@ -57,6 +57,8 @@ MARK = "[not in my memory]"
 
 # ------------------------------------------------------------------ the day
 def span_rows(life, t0: float, t1: float, limit: int = 20_000) -> List[Dict[str, object]]:
+    """The lifelog rows from ``t0`` up to ``t1``, at most the last ``limit`` of them, each with
+    its id."""
     lo, hi = life.log.time_range(t0, t1)
     return life.log.rows(range(max(lo, hi - limit), hi))
 
@@ -196,12 +198,16 @@ def verify(sentence: str, rows: Sequence[Dict[str, object]], people_names: Seque
 
 
 def sentences(text: str) -> List[str]:
+    """``text`` cut into sentences: after a ``.``, ``!`` or ``?`` followed by a capital or a quote
+    mark. Fragments of one character are dropped."""
     parts = re.split(r"(?<=[.!?])\s+(?=[A-Z\"'])", text.strip())
     return [p.strip() for p in parts if len(p.strip()) > 1]
 
 
 # ------------------------------------------------------------------ writing
 def diary_paths(prefix: Union[str, Path]) -> Tuple[Path, Path]:
+    """The diary's two files beside the checkpoint ``prefix``: every entry (``.diary.jsonl``) and
+    the readable copy (``.diary.md``)."""
     prefix = str(prefix)
     return Path(prefix + ".diary.jsonl"), Path(prefix + ".diary.md")
 
@@ -288,6 +294,10 @@ def write_diary(life, prefix: Union[str, Path], day: Optional[dt.date] = None,
 
 
 def _write_readable(prefix: Union[str, Path]) -> None:
+    """Write ``<prefix>.diary.md`` again from the entries: a heading per day, the entry, and what
+    was left out as not in its memory, with why. Written to a temporary file and renamed, so a
+    reader never sees half of it. Also called by the research governance after forgetting a person
+    rewrites the entries."""
     _, readable = diary_paths(prefix)
     lines = ["# Diary", ""]
     for entry in read_diary(prefix, limit=100_000):

@@ -280,6 +280,7 @@ class Choice:
     t: float = field(default_factory=time.time)
 
     def as_dict(self) -> Dict[str, object]:
+        """The choice as a mapping, its request included (for the record)."""
         out = asdict(self)
         out["request"] = asdict(self.request)
         return out
@@ -350,16 +351,23 @@ class Requests:
 
     # ------------------------------------------------------------ expectations
     def expected_gain(self, kind: str) -> float:
+        """How much it expects helping with a request of ``kind`` to raise the person's wellbeing:
+        the prior, worth ``PRIOR_WEIGHT`` observations, blended with what it saw."""
         prior = PRIOR_GAIN.get(kind, 0.2)
         count, mean = self.gain.get(kind, (0.0, 0.0))
         return (PRIOR_WEIGHT * prior + count * mean) / (PRIOR_WEIGHT + count)
 
     def effort_scale(self, kind: str) -> float:
+        """How much more (or less) a request of ``kind`` costs its body than its stated effort
+        says: 1 as the prior, blended with what it measured."""
         count, mean = self.cost.get(kind, (0.0, 1.0))
         return (PRIOR_WEIGHT * 1.0 + count * mean) / (PRIOR_WEIGHT + count)
 
     # ------------------------------------------------------------ weighing
     def terms(self, request: Request, situation: Situation, bond=None) -> Dict[str, float]:
+        """The terms a request is weighed by now (the module's table): what helping would do for
+        them (care times expected gain), whether it wants to do this anyway, the effort, the
+        interruption, and each need's share of the cost."""
         care = float(bond.care) if bond is not None else 0.0
         effort = max(0.0, min(1.0, request.effort)) * self.effort_scale(request.kind)
         shared = SHARED if (request.kind == "together" and situation.activity
@@ -493,11 +501,13 @@ class Requests:
 
     # ------------------------------------------------------------ keeping
     def state(self) -> Dict[str, object]:
+        """What to save: what it learned helping does, per kind, and its temperature."""
         return {"gain": {k: list(v) for k, v in self.gain.items()},
                 "cost": {k: list(v) for k, v in self.cost.items()},
                 "temperature": self.temperature}
 
     def load_state(self, state: Optional[Dict[str, object]]) -> None:
+        """Take back what ``state`` saved (None: nothing learned yet)."""
         state = state or {}
         self.gain = {k: (float(v[0]), float(v[1])) for k, v in (state.get("gain") or {}).items()}
         self.cost = {k: (float(v[0]), float(v[1])) for k, v in (state.get("cost") or {}).items()}
@@ -521,6 +531,8 @@ class Errand:
 
     @classmethod
     def of(cls, request: Request, person: str = "") -> Optional["Errand"]:
+        """The steps that carry out a physical request (go to the thing, grab it, go to the
+        person, drop it, ...), or None for one its skills cannot do."""
         action, thing = request.action, request.thing
         if action == "bring" and thing:
             steps = [("go_to", thing), ("grab", thing), ("go_to", "person"), ("drop", "")]

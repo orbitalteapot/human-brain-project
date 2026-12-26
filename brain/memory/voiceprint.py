@@ -117,14 +117,17 @@ RETRY_AFTER = 300.0                  # seconds before a failed local model is tr
 
 
 def is_print(cue: str) -> bool:
+    """Whether ``cue`` is a voice-print cue (``speaker:<digest>``)."""
     return str(cue).startswith(PREFIX)
 
 
 def cue_for(digest: str) -> str:
+    """The print cue for a speaker model with the weights' fingerprint ``digest``."""
     return PREFIX + str(digest)
 
 
 def unit(vector) -> np.ndarray:
+    """``vector`` flattened to float32 and scaled to unit length."""
     vector = np.asarray(vector, dtype=np.float32).reshape(-1)
     return vector / max(float(np.linalg.norm(vector)), 1e-9)
 
@@ -168,9 +171,13 @@ class Print:
 
     @classmethod
     def first(cls, embedding: np.ndarray, when: float) -> "Print":
+        """A print from the first utterance heard: one meeting, one utterance."""
         return cls(unit(embedding)[None, :], np.ones(1, dtype=np.float32), float(when))
 
     def add(self, embedding: np.ndarray, when: float) -> None:
+        """Fold one utterance's embedding in: into the current meeting's mean when it comes within
+        ``MEETING_GAP`` of the last, else as a new meeting (the last ``MEETINGS_KEPT`` kept). An
+        embedding of another width is ignored."""
         embedding = unit(embedding)
         if embedding.size != self.meetings.shape[1]:
             return
@@ -227,11 +234,13 @@ class PrintCalibration:
     # with the published equal-error rate.
     @property
     def prior_impostor(self) -> Tuple[float, float]:
+        """The prior's impostor scores: ``(mean, spread)``."""
         threshold, spread = self.prior
         return threshold - NormalDist().inv_cdf(1.0 - PUBLISHED_EER) * spread, spread
 
     @property
     def prior_genuine(self) -> Tuple[float, float]:
+        """The prior's genuine scores: ``(mean, spread)``."""
         threshold, spread = self.prior
         return threshold + NormalDist().inv_cdf(1.0 - PUBLISHED_EER) * spread, spread
 
@@ -256,6 +265,8 @@ class PrintCalibration:
         self.floor.setdefault(pid, deque(maxlen=64)).extend(float(s) for s in scores)
 
     def impostor_for(self, pid: Optional[str]) -> Tuple[float, float]:
+        """How others score against ``pid``'s print, ``(mean, spread)``: the prior blended with
+        every impostor score, then with those against ``pid`` alone."""
         mean, sd = _blend(self.impostor, *self.prior_impostor, PRIOR_WEIGHT, wary_above=True)
         return _blend(self.against.get(pid, ()), mean, sd, PERSON_WEIGHT, wary_above=True)
 
@@ -280,19 +291,23 @@ class PrintCalibration:
         return float(np.clip(sd, 0.005, 0.15))
 
     def evidence(self, pid: str, score: float, known: int, clip: float = 4.0) -> float:
+        """One score as evidence for ``pid``: how far above their threshold, in widths, clipped."""
         return float(np.clip((score - self.threshold(pid, known)) / self.width(pid), -clip, clip))
 
     def forget(self, pid: str) -> None:
+        """Drop every score kept for ``pid``."""
         self.mine.pop(pid, None)
         self.against.pop(pid, None)
         self.floor.pop(pid, None)
 
     def merge(self, keep: str, gone: str) -> None:
+        """Move ``gone``'s scores to ``keep`` (two records found to be one person)."""
         for table in (self.mine, self.against, self.floor):
             if gone in table:
                 table.setdefault(keep, deque(maxlen=table[gone].maxlen)).extend(table.pop(gone))
 
     def state(self) -> Dict[str, object]:
+        """What to save: the prior, the target and every score, rounded to 5 places."""
         def rounded(values):
             return [round(float(v), 5) for v in values]
 
@@ -304,6 +319,7 @@ class PrintCalibration:
 
     @classmethod
     def from_state(cls, state: Dict[str, object]) -> "PrintCalibration":
+        """A calibration as ``state`` saved it."""
         made = cls(tuple(state.get("prior", PRIOR)), float(state.get("target", TARGET_FALSE_ACCEPT)))
         made.genuine.extend(state.get("genuine", []))
         made.impostor.extend(state.get("impostor", []))
@@ -325,22 +341,27 @@ class VoicePrints:
         self.frozen = False                                       # new calibrations frozen
 
     def calibration_for(self, cue: str) -> PrintCalibration:
+        """The calibration for one model's prints, made on first use."""
         if cue not in self.calibration:
             self.calibration[cue] = PrintCalibration()
             self.calibration[cue].frozen = self.frozen
         return self.calibration[cue]
 
     def has(self, cue: str, pid: str) -> bool:
+        """Whether ``pid`` has a print in this model's space."""
         return pid in self.prints.get(cue, {})
 
     def known(self, cue: str) -> int:
+        """How many people have a print in this model's space."""
         return len(self.prints.get(cue, {}))
 
     def vector(self, cue: str, pid: str) -> Optional[np.ndarray]:
+        """``pid``'s print in this model's space, or None."""
         found = self.prints.get(cue, {}).get(pid)
         return found.vector if found is not None else None
 
     def score(self, cue: str, pid: str, query: np.ndarray) -> Optional[float]:
+        """The cosine of an utterance to ``pid``'s print (None when they have none of that width)."""
         vector = self.vector(cue, pid)
         query = unit(query)
         if vector is None or vector.size != query.size:
@@ -348,12 +369,15 @@ class VoicePrints:
         return float(vector @ query)
 
     def evidence(self, cue: str, pid: str, score: float) -> float:
+        """One score as evidence for ``pid``, at the threshold for how many prints are known."""
         return self.calibration_for(cue).evidence(pid, score, self.known(cue))
 
     def threshold(self, cue: str, pid: Optional[str] = None) -> float:
+        """The threshold for ``pid`` (for a stranger when None) with the prints known now."""
         return self.calibration_for(cue).threshold(pid, max(self.known(cue), 1))
 
     def add(self, cue: str, pid: str, embedding: np.ndarray, when: float) -> None:
+        """Fold an utterance into ``pid``'s print, starting one if they have none."""
         table = self.prints.setdefault(cue, {})
         if pid in table:
             table[pid].add(embedding, when)
@@ -376,6 +400,7 @@ class VoicePrints:
             self.calibration_for(cue).record(None, None, scores)
 
     def merge(self, keep: str, gone: str) -> None:
+        """Fold ``gone``'s prints and scores into ``keep``'s (two records found to be one person)."""
         for cue, table in self.prints.items():
             if gone not in table:
                 continue
@@ -392,12 +417,15 @@ class VoicePrints:
             calibration.merge(keep, gone)
 
     def forget(self, pid: str) -> None:
+        """Remove ``pid``'s prints and scores in every model's space."""
         for table in self.prints.values():
             table.pop(pid, None)
         for calibration in self.calibration.values():
             calibration.forget(pid)
 
     def summary(self) -> Dict[str, object]:
+        """Per model space with prints: how many people, a stranger's threshold, and how many
+        scores it was calibrated on."""
         return {cue: {"people": self.known(cue),
                       "threshold_for_a_stranger": round(self.threshold(cue), 3),
                       "calibrated_on": [len(c.genuine), len(c.impostor)]}
@@ -405,6 +433,8 @@ class VoicePrints:
 
     # ------------------------------------------------------------- disk
     def arrays(self) -> Dict[str, np.ndarray]:
+        """The prints as arrays for ``views.npz``: ``<pid>/print=<cue>`` (the meeting views) and
+        ``<pid>/printn=<cue>`` (the utterances per meeting, then when last heard)."""
         out = {}
         for cue, table in self.prints.items():
             for pid, found in table.items():
@@ -413,9 +443,11 @@ class VoicePrints:
         return out
 
     def takes(self, key: str) -> bool:
+        """Whether a ``views.npz`` key (after the person's id) is one of the prints'."""
         return key.startswith(("print=", "printn="))
 
     def load_array(self, pid: str, key: str, array: np.ndarray) -> None:
+        """Take back one array ``arrays`` wrote for ``pid``."""
         kind, cue = key.split("=", 1)
         table = self.prints.setdefault(cue, {})
         found = table.get(pid) or Print(np.zeros((0, 0), np.float32), np.zeros(0, np.float32))
@@ -427,9 +459,11 @@ class VoicePrints:
         table[pid] = found
 
     def state(self) -> Dict[str, object]:
+        """The calibrations to save (the prints themselves go in ``arrays``)."""
         return {cue: c.state() for cue, c in self.calibration.items()}
 
     def load_state(self, state: Dict[str, object]) -> None:
+        """Take back the calibrations ``state`` saved."""
         for cue, values in (state or {}).items():
             self.calibration[cue] = PrintCalibration.from_state(values)
 
@@ -455,6 +489,8 @@ class VoiceListener:
         self._holder = holder
 
     def source(self):
+        """The feature source to ask now: the holder itself when it is one, else the ``Brain``'s
+        ``feature_source`` (None when nothing is attached)."""
         holder = self._holder
         if holder is None:
             return None

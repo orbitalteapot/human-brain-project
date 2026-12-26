@@ -67,6 +67,7 @@ class EventSegmenter:
         return True
 
     def state(self) -> dict:
+        """What to save with the mind state: the surprise history and the counters."""
         return {
             "history": list(self.history),
             "since_boundary": self.since_boundary,
@@ -74,6 +75,7 @@ class EventSegmenter:
         }
 
     def load_state(self, state: dict) -> None:
+        """Take back what ``state`` saved; a missing key leaves its default."""
         self.history = deque(state.get("history", []), maxlen=self.history.maxlen)
         self.since_boundary = int(state.get("since_boundary", 0))
         self.boundaries = int(state.get("boundaries", 0))
