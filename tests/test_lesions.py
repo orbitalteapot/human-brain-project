@@ -477,3 +477,27 @@ def test_prediction_is_graded_against_what_its_world_model_is_trained_to_predict
                                     world=moment["world"])
     assert torch.allclose(record["target"][1], expected.float(), atol=1e-6)
     assert not torch.allclose(record["target"][1], record["workspace"][1], atol=1e-3)
+
+
+def test_the_memory_battery_also_measures_the_brains_own_hippocampus(made):
+    """The life-memory battery runs no part of the brain, so no lesion could touch it; beside it,
+    reported apart, the hippocampus recalls episodes the brain lived. Its recall silenced, that
+    figure falls to exactly chance while the life-memory figures stay what they were."""
+    from brain.agency.mind import Mind
+    from brain.interface import InteractionSession
+    from brain.research import batteries
+
+    brain, narrative, cfg, _ = made
+    mind = Mind(InteractionSession(brain, cfg, torch.device("cpu")))
+    intact = batteries.measure("memory", batteries.Context(mind=mind, seed=0), {"quick": True})
+    found = intact["result"]["hippocampus"]
+    assert 0.0 < found["chance"] < 0.1 and found["n"] > 8 and "recall" in found
+    assert "hippocampus_recall" in intact["summary"]
+    harness = L.Harness(brain, narrative)
+    with harness.recording():
+        batteries.measure("memory", batteries.Context(mind=mind, seed=0), {"quick": True})
+    with harness.lesioned("hippocampus"):
+        silenced = batteries.measure("memory", batteries.Context(mind=mind, seed=0), {"quick": True})
+    assert silenced["result"]["hippocampus"]["recall"] == pytest.approx(found["chance"])
+    life = {k: v for k, v in intact["result"].items() if k != "hippocampus"}
+    assert {k: v for k, v in silenced["result"].items() if k != "hippocampus"} == life

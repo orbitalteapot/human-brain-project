@@ -24,7 +24,8 @@ drift          how fixed moments feel to it: its self-state channel by channel o
                each kind of perturbation is planted (``brain/eval/drift.py``)
 memory         the life-memory system on a simulated life: forgetting curve, who    standard
                said what, where things are, recognising people
-               (``brain/eval/memory.py``; measures the code it remembers with)
+               (``brain/eval/memory.py``; measures the code it remembers with) and,
+               reported apart, the brain's own hippocampus recalling lived episodes
 embodied       a body's self: mirror mark test, contingency, agency, ownership     standard
                (``brain/eval/embodied.py``; only a brain with the scene modality)
 selfstate      whether its self-state drives its choices: the same moments with     standard
@@ -287,11 +288,40 @@ def _drift_summary(result: Dict[str, Any]) -> Dict[str, Any]:
 
 # ------------------------------------------------------------------ memory
 def _memory(ctx: Context, args: Dict[str, Any]) -> Dict[str, Any]:
+    """The life-memory system on a simulated life (``brain/eval/memory.py``, which runs no part of
+    the brain), and beside it, reported apart, the brain's own hippocampus: ``hippocampus_recall``."""
     from ..eval.memory import run_battery
 
     report = run_battery(quick=bool(args["quick"]), seed=ctx.seed, log=lambda *a, **k: None)
     report.pop("seconds", None)
+    if args.get("hippocampus", True):
+        report["hippocampus"] = hippocampus_recall(ctx)
     return report
+
+
+def hippocampus_recall(ctx: Context) -> Dict[str, Any]:
+    """The brain's own episodic memory, which the life-memory battery never touches: the episodes
+    of a day its beings live in a fake room, written to a store by its hippocampus, each cued by
+    its first moment again without the words; how often the recalled memory is the episode that
+    was cued (``brain/eval/lesion_probes.py``: ``recall``), against chance, with a 95% interval.
+    ``missing`` for a brain without a body or a hippocampus to recall with."""
+    from ..eval.lesion_probes import BY_NAME, Bench
+    from ..eval.lesions import interval, statistic
+
+    model = ctx.model
+    if getattr(model, "hippocampus", None) is None:
+        return {"missing": "this brain has no hippocampus"}
+    life = getattr(getattr(ctx.session, "continuity", None), "life", None)
+    bench = Bench(model, ctx.cfg, getattr(life, "narrative", None), seed=ctx.seed,
+                  target=getattr(life, "target", None))
+    score = bench.score(BY_NAME["recall"])
+    if score.get("missing"):
+        return {"missing": score["missing"]}
+    value = statistic(score["values"], None, "mean")
+    low, high = interval(score, seed=ctx.seed)
+    return {"recall": value, "low": low, "high": high, "chance": score["chance"], "n": len(score["values"]),
+            "above_chance": bool(low > score["chance"]), "note": score.get("note", ""),
+            "what": "its hippocampus recalling the episode a partial cue came from (the brain's own memory)"}
 
 
 def _memory_summary(result: Dict[str, Any]) -> Dict[str, Any]:
@@ -310,6 +340,10 @@ def _memory_summary(result: Dict[str, Any]) -> Dict[str, Any]:
     recognition = result.get("recognition") or {}
     if recognition:
         out["recognition_hit_rate"] = recognition.get("hit_rate")
+    hippocampus = result.get("hippocampus") or {}
+    if hippocampus:
+        out["hippocampus_recall"] = {k: hippocampus.get(k) for k in ("recall", "chance", "above_chance", "missing")
+                                     if k in hippocampus}
     return out
 
 
@@ -436,8 +470,8 @@ BATTERIES: Dict[str, Battery] = {
         {"texts": None, "kinds": None, "strength": 1.0}, _drift, _drift_summary),
     "memory": Battery(
         "memory", "1", ("brain/eval/memory.py", "brain/memory/recollection.py", "brain/memory/lifelog.py",
-                        "brain/memory/people.py"),
-        {"quick": True}, _memory, _memory_summary),
+                        "brain/memory/people.py", "brain/eval/lesion_probes.py", "brain/regions/hippocampus.py"),
+        {"quick": True, "hippocampus": True}, _memory, _memory_summary),
     "embodied": Battery(
         "embodied", "1", ("brain/eval/embodied.py",),
         {"episodes": 4, "plumbing": False, "rooms": "reference"}, _embodied, _embodied_summary),
