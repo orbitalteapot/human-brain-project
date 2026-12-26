@@ -301,3 +301,22 @@ def test_the_library_does_not_follow_a_link_out_of_its_folder(tmp_path):
     book.path.symlink_to(secret)                       # a file made a link after the scan
     answer = client.get(f"/file/{book.id}")
     assert answer.status_code == 404 and b"private" not in answer.content
+
+
+# ------------------------------------------------------------------ the protocol
+def test_an_action_with_a_field_from_a_newer_api_is_taken():
+    """The API grows by addition (``world/api.py``: "each additive"), and an observation with
+    fields a client does not know is read without them; but an action with a field this world
+    did not know raised inside the server, which closed the being's connection on its first
+    act. (The robot's bridge already drops such fields, ``world/robot/serve.py``.)"""
+    from world.api import Action
+
+    assert Action.from_dict({"forward": 1.0, "grip": 0.5}).forward == 1.0
+    world = World(seed=0, start="12:00", people=False)
+    app = _app(world, pace="lockstep")
+    with TestClient(app) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "join", "name": "Ada", "kind": "being", "token": BEING})
+        tick = ws.receive_json()["observation"]["tick"]
+        ws.send_json({"type": "act", "action": {"forward": 1.0, "grip": 0.5}})
+        message = ws.receive_json()
+        assert message["type"] == "observation" and message["observation"]["tick"] > tick
