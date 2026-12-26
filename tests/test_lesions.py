@@ -453,3 +453,27 @@ def test_the_trained_tiny_brains_parts_have_jobs(tmp_path):
     assert parts["prefrontal_cortex"]["verdict"] == "global deficit"
     assert parts["self_system"]["verdict"] == "no deficit"
     assert {"parts": ["visual_cortex", "auditory_cortex"], "jobs": ["see", "hear"]} in findings["double_dissociations"]
+
+
+def test_prediction_is_graded_against_what_its_world_model_is_trained_to_predict(made):
+    """The cerebellum learns the next moment as the EMA copy perceives it, scene and all, without
+    memory or self tokens (``continuity.perceived_target``); the probe grades it against that, as
+    the life grades its surprise, not against the online workspace. The moments carry the
+    telemetry, drives and age the bench is given."""
+    from brain.interface.continuity import perceived_target
+
+    brain, narrative, cfg, _ = made
+    telemetry = torch.rand(1, cfg.telemetry_dim)
+    bench = P.Bench(brain, cfg, narrative, beings=4, ticks=8, context={"telemetry": telemetry})
+    inputs = bench.inputs(bench.scenes(3))
+    assert torch.equal(inputs["telemetry"], telemetry.expand(3, -1))
+    with torch.no_grad():
+        record = bench.replay()
+        scenes = [bench.lived[b][1] for b in range(bench.count)]
+        moment = bench.inputs(scenes)
+        expected = perceived_target(brain, cfg, video=moment["video"], audio=moment["audio"], text=moment["text"],
+                                    sensors=moment["sensors"], telemetry=moment["telemetry"], drives=moment["drives"],
+                                    age_fraction=moment["age_fraction"], language_gate=moment["language_gate"],
+                                    world=moment["world"])
+    assert torch.allclose(record["target"][1], expected.float(), atol=1e-6)
+    assert not torch.allclose(record["target"][1], record["workspace"][1], atol=1e-3)

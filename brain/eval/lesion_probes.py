@@ -33,8 +33,8 @@ speak          saying what it read: the words it would      token accuracy      
                produce (Broca's area)                                                 answer
 recall         an episode it lived, recalled from a         which episode came back   1/N
                partial cue (hippocampus)
-predict        the next moment of its own workspace         R² against the mean       0
-               (cerebellum)
+predict        the next moment, as its world model is       R² against the mean       0
+               trained to predict it (cerebellum)
 choose         its choice and value follow the situation    identification from the   1/N
                (basal ganglia)                              policy
 drive          hunger steering its aim toward food          P(food | hungry) -        0
@@ -205,10 +205,18 @@ class Bench:
     outputs (``cached``, computed once per ``condition``)."""
 
     def __init__(self, brain, cfg, narrative=None, seed: int = 0, beings: int = 8, ticks: int = 24,
-                 episode: int = 4, items: int = 16, age_fraction: float = 0.3, learning_steps: int = 3):
+                 episode: int = 4, items: int = 16, age_fraction: float = 0.3, learning_steps: int = 3,
+                 target=None, context: Optional[Dict[str, torch.Tensor]] = None):
         from ..data.tokenizer import tokenizer_for
 
         self.brain, self.cfg, self.narrative = brain, cfg, narrative
+        #: The world model's EMA copy (``EmaTarget``), what its predictions are graded against;
+        #: None: the brain's own modules (``continuity.perceived_target``).
+        self.target = target
+        #: The brainstem's telemetry, the drives and the age it lives with (one row each), as a
+        #: conversation carries them (``Continuity.inputs``); None: zeros and ``age_fraction``.
+        self.context = {k: v for k, v in (context or {}).items()
+                        if k in ("telemetry", "drives", "age_fraction") and torch.is_tensor(v)}
         self.seed = int(seed)
         self.count, self.ticks, self.episode, self.items = int(beings), int(ticks), int(episode), int(items)
         self.age_fraction = float(age_fraction)
@@ -349,15 +357,21 @@ class Bench:
             video=None if video is None else video.to(device, dtype),
             audio=None if audio is None else audio.to(device, dtype),
             text=text, sensors=torch.zeros(batch, cfg.sensor_dim, device=device, dtype=dtype),
-            telemetry=torch.zeros(batch, cfg.telemetry_dim, device=device, dtype=dtype),
-            drives=torch.zeros(batch, cfg.drive_dim, device=device, dtype=dtype),
-            age_fraction=torch.full((batch, 1), self.age_fraction, device=device, dtype=dtype),
+            telemetry=self._carried("telemetry", torch.zeros(batch, cfg.telemetry_dim), batch),
+            drives=self._carried("drives", torch.zeros(batch, cfg.drive_dim), batch),
+            age_fraction=self._carried("age_fraction", torch.full((batch, 1), self.age_fraction), batch),
             language_gate=torch.ones(batch, 1, device=device, dtype=dtype),
             interoception=interoception.to(device, dtype), world=world, decode_visual=False)
         if getattr(self.brain, "borrowed", False):
             out["features"] = self._features(out["video"], out["audio"])
         out.update(extra)
         return out
+
+    def _carried(self, name: str, default: torch.Tensor, batch: int) -> torch.Tensor:
+        """``context[name]``'s first row for every one of ``batch`` moments, else ``default``."""
+        found = self.context.get(name)
+        value = default if found is None else found.reshape(found.shape[0], -1)[:1].expand(batch, -1)
+        return value.to(self.device, self.dtype).clone()
 
     def _features(self, video, audio) -> Dict[str, Dict[str, torch.Tensor]]:
         """What the frozen encoders would give, for a brain whose senses are borrowed: from its
@@ -421,7 +435,7 @@ class Bench:
         felt = InteroceptiveState().to_tensor(count, self.device, self.dtype)
         prediction, store, state = None, None, None
         record: Dict[str, List[Any]] = {k: [] for k in (
-            "workspace", "predicted", "memory", "felt", "prediction_in", "store_in", "state_in",
+            "workspace", "target", "predicted", "memory", "felt", "prediction_in", "store_in", "state_in",
             "arousal", "target_logits", "valid", "other_valence", "mood", "mood_mask",
             "agency", "agency_other", "moved")}
         episodes, narrative = [], []
@@ -438,6 +452,7 @@ class Bench:
             out = self.think(dict(inputs, interoception=felt), memory=memory, episodic_store=store,
                              narrative_state=state, previous_prediction=prediction)
             record["workspace"].append(out["workspace"].float())
+            record["target"].append(self._target(inputs))
             record["predicted"].append(out["predicted_next"].float())
             record["arousal"].append(out["arousal"].float().reshape(-1))
             motor = brain.motor_cortex(out)
@@ -475,6 +490,20 @@ class Bench:
         record["episodes"] = episodes
         record["narrative"] = narrative
         return record
+
+
+    def _target(self, inputs: Dict[str, Any]) -> Optional[torch.Tensor]:
+        """The moment as the world model is trained to predict it (``perceived_target``: the
+        senses through the EMA copy, the scene, no memory or self), or None where that cannot be
+        had (borrowed senses)."""
+        from ..interface.continuity import perceived_target
+
+        found = perceived_target(self.brain, self.cfg, video=inputs["video"], audio=inputs["audio"],
+                                 text=inputs["text"], sensors=inputs["sensors"], telemetry=inputs["telemetry"],
+                                 drives=inputs["drives"], age_fraction=inputs["age_fraction"],
+                                 language_gate=inputs["language_gate"], regions=self.target,
+                                 world=inputs["world"])
+        return None if found is None else found.float()
 
 
 def _padded(changes, masks, count: int) -> Tuple[torch.Tensor, torch.Tensor]:
@@ -769,11 +798,15 @@ def probe_act(bench: Bench) -> Dict[str, Any]:
 
 
 def probe_predict(bench: Bench) -> Dict[str, Any]:
-    """The next moment: the cerebellum's prediction of the next workspace against what came,
-    as R² against the mean next workspace (what a prediction that never changes gets)."""
+    """The next moment: the cerebellum's prediction of the next moment against what came, as R²
+    against the mean (what a prediction that never changes gets). What came is the moment as the
+    world model is trained to predict it (``continuity.perceived_target``: perception and the
+    scene through its EMA copy, no memory or self tokens), as the life grades its surprise; the
+    online workspace only where that cannot be had (borrowed senses)."""
     record = bench.replay()
     predicted = torch.cat(record["predicted"][:-1])
-    actual = torch.cat(record["workspace"][1:])
+    targets = record["target"][1:]
+    actual = torch.cat(targets if all(t is not None for t in targets) else record["workspace"][1:])
     mean = actual.mean(0, keepdim=True)
     base = ((actual - mean) ** 2).sum(-1)
     error = ((actual - predicted) ** 2).sum(-1)
