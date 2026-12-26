@@ -68,6 +68,21 @@ world, slowly. `./hbp setup` does this by itself here. What you notice when you 
 things move about a third as fast as real time, and the being answers a little later (a reply
 it composes takes longer than a moment).
 
+**How fast it learns** (`./hbp fit` prints this for each brain and path; estimates until `--measure`,
+for an AVX2 Xeon): hours of world time lived an hour by day and in its infancy, windows a night
+trains an hour.
+
+| small-donor | by day | infancy | night |
+|---|---|---|---|
+| the CPU alone | 0.13 | 0.02 | 397 |
+| offload: GTX 1080 | 1.00 (real time) | 0.35 | 3,672 |
+| offload, by night: GTX 1080 + GTX 1070 | 1.00 | 0.33 | 3,479 |
+| a rented H100 (a trip) | 1.00 | 4.42 | 34,635 |
+
+The two cards compute in turn (each its run of layers), so a second, slower card buys room, not
+speed: with `small-donor` every layer fits one card already; with `spark-donor` fewer layers
+stream. The infancy is where a rented GPU pays most: ten times the 1080's.
+
 **Which brain.** `./hbp fit` recommends **`small-donor`**: it understands language from its first
 day (its reading, speech and workspace begin as Qwen3.5-0.8B's layers), lives about in real
 time on the 1080 and trains its whole brain every night. `spark-donor` understands more (a 2B

@@ -849,9 +849,15 @@ def request(machine_list: Sequence[Machine], placement: Placement, *, modalities
         card = by_name[name].cards[int(index)]
         brain_card = {"name": card.name, "memory": card.memory,
                       "capability": f"{card.capability[0]}.{card.capability[1]}" if card.capability else ""}
+    night_cards = []
+    for where in placement.brain_night[1:]:
+        name, index = where.rsplit(":", 1)
+        card = by_name[name].cards[int(index)]
+        night_cards.append({"name": card.name, "memory": card.memory,
+                            "capability": f"{card.capability[0]}.{card.capability[1]}" if card.capability else ""})
     return {"core": by_name[placement.core].as_dict() if placement.core else None, "trip": placement.trip,
             "shards": shards, "on_core": list(placement.on_core), "modalities": modalities,
-            "optimizer": optimizer, "path": placement.path, "brain_card": brain_card,
+            "optimizer": optimizer, "path": placement.path, "brain_card": brain_card, "night_cards": night_cards,
             "host_roles": [r for r in placement.roles.get(placement.core or "", []) if r not in ("life", "brain")],
             "on_cpu": list(placement.cpu_roles.get(placement.core or "", []))}
 
@@ -994,7 +1000,10 @@ def _speed(preset: Optional[str], cfg, path: str, core: Machine, card: Optional[
     from . import speed
 
     if path not in ("offload", "cpu"):
-        return None
+        card_of = core.card
+        tflops = speed.bf16_tflops(card_of.name) if card_of is not None and core.kind != "spark" else 0.0
+        known = speed.gpu_estimate(preset or "", cfg, trainable, tflops, "trip" if core.kind == "cloud" else "card")
+        return known.as_dict() if known is not None else None
     cpu = core.cpu or {"cores": 4, "ghz": 2.5, "flops_per_cycle": 32}
     known = speed.estimate_for(preset or "", cfg, path, cpu, card, trainable)
     return known.as_dict() if known is not None else None
@@ -1196,8 +1205,9 @@ def sizes(req: Dict[str, object], checkpoint=None) -> Dict[str, object]:
     brain = living(checkpoint, core, shards, where["roles"] if host else roles, optimizer, life_copy,
                    where=where) if checkpoint else None
     more = _more_ram(req, rows, where) if host else None
+    learning = _learning(req, rows, core, where) if host else None
     return {"rows": [_public(r) for r in rows], "largest": largest["preset"] if largest else None,
-            "path": path, "more_ram": more,
+            "path": path, "more_ram": more, "learning": learning,
             "recommended": recommended["preset"] if recommended else None,
             "recommended_roomy": bool(recommended and recommended["headroom"]),
             "roomier": roomier["preset"] if roomier else None,
@@ -1221,6 +1231,53 @@ def _where(req: Dict[str, object]) -> Dict[str, object]:
         card = _card_dict(Card(str(card.get("name") or "GPU"), float(card.get("memory") or 0.0), capability))
     return {"path": str(req.get("path") or ""), "card": card, "on_cpu": list(req.get("on_cpu") or []),
             "roles": list(req.get("host_roles") or [])}
+
+
+#: The rented card the learning speeds compare with, when no other is named (``--with cloud:...``
+#: makes the whole life go there: its own speeds are in its table).
+EXAMPLE_CLOUD = "h100-80gb"
+
+
+def _learning(req: Dict[str, object], rows: Sequence[Dict[str, object]], core: Machine,
+              where: Dict[str, object]) -> List[Dict[str, object]]:
+    """How fast each brain that understands language and lives here learns, on each path there
+    is: the CPU alone, its card (offload), its card and the world's by night (two cards), and a
+    rented GPU (``EXAMPLE_CLOUD``): hours of world time lived an hour by day and in its infancy,
+    and windows its nights train an hour (``speed.learning``), each with how it was had."""
+    from . import speed
+
+    cpu = core.cpu or {"cores": 4, "ghz": 2.5, "flops_per_cycle": 32}
+    card = where.get("card")
+    night = list(req.get("night_cards") or [])
+    rented = CARDS[EXAMPLE_CLOUD]
+    out = []
+    for row in rows:
+        if not (row["language"] and row["lives"]):
+            continue
+        cfg, trainable = row.get("_cfg"), float(row["trainable"])
+        paths = [("the CPU alone", speed.estimate_for(row["preset"], cfg, "cpu", cpu, None, trainable), "cpu")]
+        if card:
+            paths.append((f"offload: {_short(card['name'])}", speed.estimate_for(row["preset"], cfg, "offload", cpu, card,
+                                                                         trainable), "offload"))
+        if card and night:
+            cards = [card] + [_card_dict(Card(c["name"], float(c["memory"]), _capability(c.get("capability") or None)))
+                              for c in night]
+            both = {"name": " + ".join(_short(c["name"]) for c in cards), "memory": sum(float(c["memory"]) for c in cards),
+                    # The cards compute in turn, each its share of the layers: by memory.
+                    "tflops": sum(float(c["tflops"]) * float(c["memory"]) for c in cards)
+                    / max(sum(float(c["memory"]) for c in cards), 1.0)}
+            paths.append((f"offload, by night: {both['name']}",
+                          speed.estimate_for(row["preset"], cfg, "offload", cpu, both, trainable), "offload"))
+        paths.append((f"a rented {rented[0]} (a trip)",
+                      speed.gpu_estimate(row["preset"], cfg, trainable, speed.bf16_tflops(rented[0]), "trip"), "gpu"))
+        out.append({"preset": row["preset"], "paths": [dict(speed.learning(s, kind), label=label)
+                                                       for label, s, kind in paths if s is not None]})
+    return out
+
+
+def _short(name: str) -> str:
+    """A card's name without its maker's line ("GeForce GTX 1080" -> "GTX 1080")."""
+    return str(name).replace("NVIDIA ", "").replace("GeForce ", "")
 
 
 #: What ``_more_ram`` tries: the core's RAM times each of these.
@@ -1299,12 +1356,13 @@ def sizes_lines(result: Dict[str, object], core: str) -> List[str]:
     if (result.get("placement") or {}).get("unplaced"):
         out.append("  (the parts not placed above are not counted)")
     host = sized.get("path") in ("offload", "cpu")
+    paced = host or any(r.get("speed") for r in rows)
     if host:
         out.append(f"  (in its RAM: fp32 weights, plain AdamW; speed {sized.get('path')}: s a moment against the "
                    f"0.2 s a tick of the world has, 2 s windows a {NIGHT_HOURS:.0f} h night trains; estimates "
                    f"until ./hbp fit --measure)")
     out.append(f"  {'preset':<12} {'size':>6}  {'understands language':<30} {'day':>5} {'night':>6}  "
-               f"{'fits':<5} its nights" + (f"{'':<13}{'s/moment':>9} {'windows/night':>13}" if host else ""))
+               f"{'fits':<5} its nights" + (f"{'':<13}{'s/moment':>9} {'windows/night':>13}" if paced else ""))
     marks: Dict[str, List[str]] = {}
     for key, word in (("largest", "largest that fits"), ("recommended", "recommended")):
         if sized.get(key):
@@ -1314,7 +1372,7 @@ def sizes_lines(result: Dict[str, object], core: str) -> List[str]:
         mark = f"   <- {', '.join(marks[row['preset']])}" if row["preset"] in marks else ""
         day = "-" if trip else f"{row['day_gb']:.0f}"
         pace = ""
-        if host:
+        if paced:
             speed = row.get("speed") or {}
             pace = (f"{speed['moment']:>9.2f} {speed['night_windows']:>13,}" if speed else f"{'-':>9} {'-':>13}")
             pace = f"{'':<{max(25 - len(_night_words(row)), 1)}}{pace}"
@@ -1380,6 +1438,22 @@ def verdict_lines(result: Dict[str, object]) -> List[str]:
 NIGHT_HOURS = 4.0
 
 
+def learning_lines(learning: Sequence[Dict[str, object]]) -> List[str]:
+    """How fast each brain learns on each path, a line a path: hours of world time it lives an
+    hour by day (at most one: real time) and in its accelerated infancy, and 2 s windows its
+    nights train an hour; estimated or measured."""
+    if not learning:
+        return []
+    out = ["How fast it learns (hours of world time lived an hour, by day and in its infancy; windows "
+           "a night trains an hour):"]
+    for brain in learning:
+        out.append(f"  {brain['preset']}:")
+        for p in brain["paths"]:
+            out.append(f"    {p['label']:<38} day {p['day']:>5.2f}  infancy {p['infancy']:>6.2f}  "
+                       f"night {p['night']:>7,}  [{p['how']}]")
+    return out
+
+
 def _pace_lines(sized: Dict[str, object], best: Optional[Dict[str, object]]) -> List[str]:
     """Where the brain lives in RAM: how the recommended brain keeps up with time (a moment
     against the 0.2 s a tick has; the world in lockstep when slower: ``brain.compute``), how
@@ -1423,8 +1497,10 @@ def _pace_lines(sized: Dict[str, object], best: Optional[Dict[str, object]]) -> 
         else:
             out.append(f"With {more['ram_gb']} GB of RAM: no larger preset (the one recommended is already the "
                        f"largest that fits, or none larger does).")
+    out.extend(learning_lines(sized.get("learning") or []))
     out.append("Training stretches: a trip takes the whole life to a rented GPU and brings it home (./hbp trip; "
-               "./hbp fit --with cloud:h100-80gb shows its sizes there).")
+               "./hbp fit --with cloud:h100-80gb shows its sizes there); a newborn's infancy too (./hbp trip out "
+               "--infancy, docs/trips.md).")
     out.append("These speeds are estimates from a reference CPU: ./hbp fit --measure times them on this machine.")
     return out
 

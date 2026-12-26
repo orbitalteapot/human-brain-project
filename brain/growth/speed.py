@@ -620,3 +620,54 @@ def measure(cfg, path: str, device: str = "", repeats: int = 2, log: Callable[[s
     return Speed(where, day["moment"], night, "measured",
                  f"here, the brain at its real size with random weights, {torch.get_num_threads()} threads",
                  tuning=tuning)
+
+
+# ------------------------------------------------------------------ how fast it learns
+#: Cards that train it resident, their published dense bf16 throughput in TFLOPS (as recalled
+#: where this was written: NVIDIA's specifications), for the estimates of a rented machine.
+BF16_TFLOPS = {"H100": 989.0, "H200": 989.0, "B200": 2250.0, "A100": 312.0, "L40S": 362.0,
+               "RTX 6000 Ada": 364.0, "GeForce RTX 5090": 209.0, "GeForce RTX 4090": 165.0,
+               "GeForce RTX 5080": 113.0, "GeForce RTX 3090": 71.0}
+#: Share of that a moment's small products reach on such a card (an estimate), and what a
+#: moment's thousand-odd kernel launches cost on top (an estimate).
+GPU_EFFICIENCY = 0.2
+LAUNCH_SECONDS = 0.015
+#: How much more world time its infancy lives a second with four copies of the house at once
+#: than with one, where a card batches them (an estimate: four for the time of one and a half);
+#: on a CPU nothing batches.
+BATCH_GAIN = {"cpu": 1.0, "offload": 2.0, "gpu": 2.7}
+
+
+def bf16_tflops(name: str) -> float:
+    """A card's published dense bf16 TFLOPS by its name (``BF16_TFLOPS``), 0 when unknown."""
+    for known, tflops in BF16_TFLOPS.items():
+        if known.lower() in str(name).lower():
+            return tflops
+    return 0.0
+
+
+def gpu_estimate(preset: str, cfg, trainable: float, tflops: float, where: str) -> Optional[Speed]:
+    """``preset``'s speed resident on a card that trains it (a rented one, a Spark's), in bf16:
+    the moment's whole arithmetic (the units' counted, the rest's from the reference CPU's time at
+    the rate its units reached) at ``GPU_EFFICIENCY`` of ``tflops``, plus ``LAUNCH_SECONDS``; the
+    night at the reference's ratio. An estimate; None with nothing to go on."""
+    ref = reference_for(preset, cfg, trainable)
+    if ref is None or tflops <= 0:
+        return None
+    rate = float(ref["unit_gflop"]) / max(float(ref["units"]), 1e-9)          # GFLOP/s the CPU reached
+    total = float(ref["unit_gflop"]) + (float(ref["moment"]) - float(ref["units"])) * rate
+    moment = total / (tflops * 1e3 * GPU_EFFICIENCY) + LAUNCH_SECONDS
+    return Speed(where, moment, moment * float(REFERENCE["night_ratio"]), "estimated",
+                 f"its arithmetic ({total:,.0f} GFLOP a moment) at {GPU_EFFICIENCY:.0%} of {tflops:,.0f} bf16 TFLOPS")
+
+
+def learning(speed: Optional[Speed], kind: str) -> Optional[Dict[str, object]]:
+    """How fast a brain learns at ``speed`` on a path of ``kind`` (``cpu``, ``offload``, ``gpu``):
+    hours of world time it lives an hour by day (lockstep: at most real time), in its accelerated
+    infancy (each tick lived and learned from, its copies of the house batched as ``BATCH_GAIN``
+    says), and 2 s windows its nights train an hour; with how it was had."""
+    if speed is None:
+        return None
+    infancy = TICK_SECONDS * BATCH_GAIN.get(kind, 1.0) / max(speed.moment + speed.night_window, 1e-9)
+    return {"path": speed.path, "day": round(min(TICK_SECONDS / max(speed.moment, 1e-9), 1.0), 2),
+            "infancy": round(infancy, 2), "night": int(3600 / max(speed.night_window, 1e-9)), "how": speed.how}

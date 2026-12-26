@@ -502,3 +502,32 @@ def test_a_newborns_infancy_goes_to_a_rented_gpu_and_only_its_infancy_runs_there
     words = [" ".join(c) for d in ran for c in d.ran]
     assert any("brain.trip infancy --host me@gpu --days 6" in w for w in words)
     assert not any("brain.trip stretch" in w for w in words)
+
+
+# ------------------------------------------------------------------ how fast it learns
+def test_fit_says_how_fast_each_brain_learns_on_each_path():
+    owner = fit.parse_spec(OWNER)
+    placement = fit.place([owner])
+    request = fit.request([owner], placement)
+    assert len(request["night_cards"]) == 1 and request["night_cards"][0]["name"] == "GeForce GTX 1070"
+    where = fit._where(request)
+    rows = [fit._count(fit.new_life(name), name, owner, [], where["roles"], "8bit", True,
+                       **{k: v for k, v in where.items() if k != "roles"}) for name in ("small-donor", "spark-donor")]
+    learning = {b["preset"]: {p["label"]: p for p in b["paths"]} for b in fit._learning(request, rows, owner, where)}
+    small = learning["small-donor"]
+    assert list(small) == ["the CPU alone", "offload: GTX 1080", "offload, by night: GTX 1080 + GTX 1070",
+                           "a rented H100 (a trip)"]
+    for p in small.values():
+        assert 0 < p["day"] <= 1.0 and p["infancy"] > 0 and p["night"] > 0 and p["how"].startswith("estimated")
+    # The card learns faster than the CPU, a rented GPU fastest of all; by day it lives at most in real time.
+    assert small["the CPU alone"]["infancy"] < small["offload: GTX 1080"]["infancy"] < \
+        small["a rented H100 (a trip)"]["infancy"]
+    assert small["a rented H100 (a trip)"]["day"] == 1.0 and small["the CPU alone"]["day"] < 1.0
+    text = "\n".join(fit.learning_lines(fit._learning(request, rows, owner, where)))
+    assert "How fast it learns" in text and "spark-donor:" in text and "[estimated]" in text
+    # A trip's table says its speeds too: the brain resident on the rented card, in bf16.
+    trip = fit.place([fit.parse_spec("cloud:h100-80gb")])
+    assert trip.trip
+    rented = fit._count(fit.new_life("small-donor"), "small-donor", fit.parse_spec("cloud:h100-80gb"), [], [],
+                        "8bit", False, path="")
+    assert rented["speed"]["path"] == "trip" and rented["speed"]["moment"] < speed.TICK_SECONDS
