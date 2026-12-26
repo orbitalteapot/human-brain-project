@@ -37,8 +37,9 @@ from .sensors import (CameraModel, DepthModel, RobotBody, SensorSpec, db_gain, e
                       grip_force, impact_force, mass_of, optics, own_noise_db, pain_of, sensor_spec,
                       world_loudness)
 
-#: The charger's place when the house has none: by the bedroom's north wall, near where a
-#: being wakes (``place.spawn["being"]``).
+#: The charger's place when the house has none: by the designed house's bedroom north wall,
+#: near where a being wakes (``place.spawn["being"]``); another home's is found there
+#: (``ensure_charger``).
 CHARGER_AT = (3.6, 7.72)
 #: A body that shut down away from its charger is carried there after this long (once a shut-down).
 RESCUE_SECONDS = 600.0
@@ -124,13 +125,21 @@ def real(agent) -> Optional[Senses]:
 
 # ---------------------------------------------------------------- the charger --
 def ensure_charger(world) -> None:
-    """A ``charger`` in the house (a Seen thing, fixed to the floor), if none is."""
+    """A ``charger`` in the house (a Seen thing, fixed to the floor), if none is: at
+    ``CHARGER_AT`` when a room of the house holds that spot and it is clear (the designed
+    house), else on free floor where the being wakes (an imported home, whose rooms are
+    elsewhere: the spot would be outside every wall, where no body walks to it)."""
     from .place import ThingSpec
     from .world import Thing
 
     if any(t.kind == "charger" for t in world.things.values()):
         return
     x, y = CHARGER_AT
+    place = world.place
+    zone = place.zone(place.zone_at(x, y))
+    if zone is None or not zone.indoor or world.blockers.collides(x, y, 0.2):
+        wake = place.spawn.get("being", (x, y, 0.0))
+        x, y = world.free_spot(float(wake[0]), float(wake[1]), radius=0.3)
     spec = ThingSpec("charger", "charger", "floor", (x, y), 0.35, (0.2, 0.22, 0.25), movable=False,
                      label="charger")
     world.things["charger"] = Thing.from_spec(spec, 0.0)

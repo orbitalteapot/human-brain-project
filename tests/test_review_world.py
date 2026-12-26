@@ -869,6 +869,10 @@ def test_a_rescued_robot_body_charges_in_a_home_whose_charger_is_hemmed_in(tmp_p
         world.blockers.rects.append(("crates", x0, y0, x1, y1))           # the charger hemmed in
     nearest = world.free_spot(x, y - 0.5, agent.id)
     assert math.hypot(nearest[0] - x, nearest[1] - y) > 0.8
+    away = max(((px * 0.5, py * 0.5) for px in range(1, 16) for py in range(1, 8)
+                if world._body_blocked(px * 0.5, py * 0.5, agent.radius, agent.id) is None),
+               key=lambda p: math.hypot(p[0] - x, p[1] - y))
+    world.place_agent("Ada", *away)                              # it runs flat far from the charger
     senses = sensing.of(agent)
     senses.robot.soc = 0.0
     world.act("Ada", Action())
@@ -877,3 +881,29 @@ def test_a_rescued_robot_body_charges_in_a_home_whose_charger_is_hemmed_in(tmp_p
         world.act("Ada", Action())
     assert senses.robot.charging, "rescued, and never charged"
 
+
+
+def test_a_robot_bodys_charger_stands_inside_the_home(tmp_path):
+    """``ensure_charger`` put the charger "in the house" at the designed house's spot, by its
+    bedroom wall: in an imported home that spot is outside every wall (the importer's
+    synthetic home spans y 0 to 4, the spot is at y 7.7), where a robot body can never walk
+    to charge. In a home whose rooms do not hold that spot it stands on free floor where the
+    being wakes."""
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import home_scans
+
+    from world import sensing
+    from world.homes import place_for
+    from world.realistic.import_home import import_scan
+
+    import_scan(home_scans.roomplan_json(tmp_path), tmp_path / "home", "synthetic", None, log=lambda *_: None)
+    for place in (None, place_for(str(tmp_path / "home"))):
+        world = World(seed=0, place=place, people=False, body="optimus_like")
+        world.join("Ada")
+        x, y, _ = world.thing_position(sensing.charger(world))
+        zone = world.place.zone(world.place.zone_at(x, y))
+        assert zone is not None and zone.indoor, f"the charger stands at ({x:.2f}, {y:.2f}), outside the home"
+        if place is None:
+            assert (x, y) == sensing.CHARGER_AT                # the designed house's, as it was
