@@ -372,7 +372,7 @@ def test_provisioning_makes_the_lifes_code_the_gates_and_its_home_roots(tmp_path
     life, gate = provision.LIFE, provision.SELFCHANGE
     assert owners["life"] == (0, life, "0o751")
     assert owners["life/human-brain-project"] == (gate, gate, "0o755")
-    for own in (".config", ".brain", ".cache"):
+    for own in (".config", ".brain", ".cache", "day-frames", "logs"):
         assert owners[f"life/{own}"] == (life, life, "0o700")
     for part in ("checkpoints", "workspace", "corpora", "research", "experiments"):
         assert owners[f"life/human-brain-project/{part}"] == (life, life, "0o700")

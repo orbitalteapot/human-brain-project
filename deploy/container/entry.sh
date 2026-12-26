@@ -19,8 +19,8 @@ life)
     # from this image's code as the self-change gate's account. It cannot write it: only the gate's
     # own process (service selfchange) commits its self-changes there, and the owner's later
     # changes come in as merges (./hbp update). The folders in it that it writes (checkpoints,
-    # workspace, corpora, research, experiments) are its own; so are .config, .brain and .cache in
-    # its home, which is root's. Its research record goes to the writer's socket.
+    # workspace, corpora, research, experiments) are its own; so are .config, .brain, .cache,
+    # day-frames and logs in its home, which is root's. Its research record goes to the writer's socket.
     umask 077
     home=/srv/hbp/life
     repo="$home/human-brain-project"
