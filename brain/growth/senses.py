@@ -27,7 +27,8 @@ being live in its sight's space:
 owner decided that short clips of enrolled people's voices are, for the owner and for anyone who
 ticked them under version 2 of the consent text (``memory/clips.py``): a new speaker model's
 prints are made from them (``reembed_voices``). Anyone without clips is recognised by their old
-print while the old speaker model serves, and enrolled again by speaking.
+print while the old speaker model serves, and enrolled again by speaking. A robot camera's
+sharper face crops, kept the same way, give its face views back where the archive cannot.
 """
 
 from __future__ import annotations
@@ -135,8 +136,12 @@ def reembed_faces(people, root: Path, old: Callable[[np.ndarray], Tuple[str, np.
     threshold is calibrated again on the new ones."""
     from ..memory.faces import Sightings, crop, digest
 
+    from ..memory.clips import Clips
+
     folder = Path(folder or people.root)
     seen = {row["view"]: row for row in Sightings(folder).rows()}
+    clips = Clips(folder)
+    crops = {(pid, view): image for pid in clips.people() for image, view in clips.faces(pid)}
     held = stretches(root)
     report = Remade()
     plan: List[Tuple[str, str, np.ndarray, Dict[str, object], List[Tuple[Path, int]]]] = []
@@ -146,23 +151,33 @@ def reembed_faces(people, root: Path, old: Callable[[np.ndarray], Tuple[str, np.
                 continue
             for row in rows:
                 sighting = seen.get(digest(row))
-                if sighting is None or sighting.get("full"):
-                    report.sharper += int(bool(sighting and sighting.get("full")))
-                    report.not_found += int(sighting is None)
+                if sighting is not None and sighting.get("full"):
+                    # Seen through a robot's sharper camera: its crop, if it was kept by consent.
+                    crop_kept = crops.get((pid, digest(row)))
+                    if crop_kept is None:
+                        report.sharper += 1
+                        continue
+                    plan.append((pid, cue, row, sighting, [("crop", crop_kept)]))
+                    continue
+                if sighting is None:
+                    report.not_found += 1
                     continue
                 near = frames_near(held, float(sighting["t"]))
                 if not near:
                     report.not_found += 1
                     continue
                 plan.append((pid, cue, row, sighting, near))
-    frames = decoded([f for *_, near in plan for f in near])
+    frames = decoded([f for *_, near in plan for f in near if f[0] != "crop"])
     made: Dict[str, Dict[str, List[np.ndarray]]] = {}
     new_cue = ""
     for pid, _cue, row, sighting, near in plan:
         best, best_image = -1.0, None
         for key in near:
-            frame = frames.get(key)
-            image = crop(frame, sighting["box"]) if frame is not None else None
+            if key[0] == "crop":                       # a kept crop: the image itself
+                image = key[1]
+            else:
+                frame = frames.get(key)
+                image = crop(frame, sighting["box"]) if frame is not None else None
             if image is None:
                 continue
             _, view = old(image)

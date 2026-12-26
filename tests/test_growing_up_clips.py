@@ -153,6 +153,65 @@ def test_the_nightly_backup_keeps_them():
                    for p in SECRETS)
 
 
+def test_a_robot_cameras_kept_crop_gives_its_face_view_back_through_new_eyes(tmp_path):
+    """A face seen only through a robot's sharper camera is not in the day's archive: its view is
+    made again from the crop kept by consent, and without one it is counted as not made."""
+    pytest.importorskip("av")
+    from brain.growth import senses
+    from brain.memory.faces import Sightings, digest, embed_with
+    from brain.regions import frozen
+
+    def encoder(width, seed):
+        return frozen.VisionEncoder.build(frozen.stand_in_specs(image_size=28, width=width, seed=seed)[frozen.VISION])
+    old, new = encoder(32, 0), encoder(48, 1)
+    people = PeopleMemory(tmp_path / "people")
+    kept, other = people._new(when=0.0, name="Ada"), people._new(when=0.0, name="Bo")
+    log = Sightings(tmp_path / "people")
+    for person, colour in ((kept, (230, 40, 40)), (other, (40, 60, 230))):
+        face = np.zeros((64, 64, 3), np.uint8)
+        face[8:56, 8:56] = colour
+        cue, view = embed_with(old, face)
+        people.banks[person.pid][cue] = view[None]
+        person.faces_met = [cue]
+        log.add(10.0, [0.2, 0.2, 0.6, 0.6], 448, cue, view, full=True)       # a robot's frame
+        if person is kept:
+            Clips(tmp_path / "people").add_face(person.pid, face, when=10.0, view=digest(view))
+    (tmp_path / "frames").mkdir()
+    remade = senses.reembed_faces(people, tmp_path / "frames", lambda image: embed_with(old, image),
+                                  lambda image: embed_with(new, image), folder=tmp_path / "people")
+    assert remade.made == 1 and remade.sharper == 1 and remade.people == {kept.pid: 1}, remade.words()
+    assert remade.space in people.banks[kept.pid] and remade.space not in people.banks[other.pid]
+
+
+def test_the_life_keeps_a_robot_cameras_crop_of_the_owner_and_of_no_one_else(tmp_path):
+    """Seeing the owner through a robot camera sharper than its view, the life keeps a crop of
+    their face (the owner's decision); a guest without consent: none."""
+    from test_faces import Clock, _face_to_face, _life, _person, _world
+
+    for owner in (True, False):
+        clock = Clock()
+        life, _, _ = _life(tmp_path / str(owner), clock)
+        world = _world(view=112)
+        obs = _face_to_face(world)
+        sharp = np.frombuffer(obs.view, np.uint8).reshape(112, 112, 3).repeat(2, 0).repeat(2, 1)
+        obs.full_view = np.ascontiguousarray(sharp)                 # what a robot's bridge sets
+        life.observe(obs)
+        marit = life.people.by_track(f"{life.run}:{_person(obs).id}")
+        assert marit is not None
+        marit.owner = owner
+        clock.now += 30.0
+        life.observe(obs)
+        kept = Clips(life.people.root).faces(marit.pid)
+        assert bool(kept) == owner, (owner, len(kept))
+        if owner:
+            image, view = kept[0]
+            from brain.memory.faces import crop
+
+            plain = crop(np.frombuffer(obs.view, np.uint8).reshape(112, 112, 3), _person(obs).face)
+            assert image.shape[0] > 1.5 * plain.shape[0] and view        # the sharper frame's
+        life.close()
+
+
 def test_a_microphone_clip_is_kept_only_of_a_voice_surely_theirs(tmp_path):
     from brain.memory.recollection import LifeMemory
 

@@ -541,6 +541,7 @@ class LifeMemory:
         # is told (``live_in_world.py`` sets this from the research record's consents)
         self.keeps: Callable[[Person, str], bool] = lambda person, kind: bool(person.owner)
         self._clipped: Dict[Tuple[str, str], float] = {}
+        self._crops: Dict[str, Tuple[str, np.ndarray, np.ndarray]] = {}
         # <<< clips
 
     # ------------------------------------------------------------- the clock
@@ -692,6 +693,7 @@ class LifeMemory:
             track = f"{self.run}:{item.id}"
             known = self.people.by_track(track)
             face = self._face_of(obs, item, track, now)                       # faces
+            sharper = self._crops.pop(track, None)          # clips: a robot camera's crop of it
             if known is not None and now - self._calibrated.get((known.pid, "seen"), -1e9) < 5.0 \
                     and (not item.name or known.called(item.name)):
                 recognition = Recognition(known, 6.0)          # following them with its eyes
@@ -711,6 +713,8 @@ class LifeMemory:
             if recognition.person is None:
                 continue
             bodies[item.id] = recognition
+            if face and sharper is not None:
+                self._keep_clip(recognition.person, "face_crops", sharper, now)          # clips
             pid = recognition.person.pid
             if pid not in self.present:
                 self.write({"t": now, "k": "scene", "who": pid, "name": recognition.person.label,
@@ -830,6 +834,16 @@ class LifeMemory:
         size = int(getattr(obs, "view_size", 0) or 0)
         full = getattr(obs, "full_view", None)
         cues = self.faces.cues(obs.view, box, size=size, key=track, now=now, full=full)
+        if cues and full is not None:
+            # A robot camera's sharper frame, which the day's archive does not keep: its crop, kept
+            # (by consent, ``_keep_clip``) so the view can be made again through new eyes.
+            from .faces import as_image, crop
+
+            sharper = as_image(full)
+            if sharper is not None and sharper.shape[0] > size:
+                image = crop(sharper, box)
+                if image is not None:
+                    self._crops[track] = (next(iter(cues)), image, next(iter(cues.values())))
         root = getattr(self.people, "root", None)
         if cues and root is not None:
             # Where it was seen, so the view can be made again from the archived frame when its
