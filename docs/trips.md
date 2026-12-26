@@ -155,7 +155,8 @@ night runs there (`--now` does, and that night is cut short and not kept).
 | `trip.out` | at home, by the writer, on your word | `why` (`a training trip to HOST`), the host and folder, until when, what goes, `held_back` (by pseudonym, with counts), `include_older_consent`, `words_go`, the research sessions it ended. It **pauses research** like a welfare row, and **no night lifts it**: only `trip.home` (or `./hbp resume`) |
 | `trip.arrived` | there, by its writer | the machine and its GPUs: the chain goes on there |
 | `night` (`report`, `accelerated`, `trip`) | there, by the life | each round of the stretch and each real night |
-| `trip.home` | at home, by the writer, on your word | `why` (`returned from HOST`), what the checks found, whether the copy there was `deleted` or `kept`, how long it was away; it lifts the pause |
+| `trip.home` | at home, by the writer, on your word, once the checked copy is in place and the life has started | `why` (`returned from HOST`), what the checks found, whether the copy there is `to be deleted` or `kept`, how long it was away, where the copy from before is kept; it lifts the pause |
+| `trip.cleared` | at home, by the writer, on your word | what became of the copy there: `deleted`, or `not deleted` and why |
 
 The life cannot write these rows itself (they are the writer's own), and only your account may
 ask the writer for them.
@@ -166,17 +167,23 @@ ask the writer for them.
 
 1. there: the stretch stopped, the writer stopped, the life and its record packed;
 2. fetched the same way (through the gateway PC) into `~/.config/hbp/trip/back`;
-3. here, with everything stopped: landed over what was here, what stays home kept;
-4. **checked**: the record's chain is intact and still passes through the row it left with (its
-   seq, its hash), every file that left came back (a temporary file or lock aside), the
+3. here, with everything stopped, **beside home and not over it**: landed in two volumes of its
+   own (`hbp_trip-stage-life`, `hbp_trip-stage-record`), and what was held back put back into it;
+4. **checked there**: the record's chain is intact and still passes through the row it left with
+   (its seq, its hash), every file that left came back (a temporary file or lock aside), the
    checkpoint loads, and its memories load (every people memory, every life memory, every JSON
-   file beside the checkpoint). If anything fails, nothing there is deleted and the life is not
-   started here: it says what failed; `./hbp trip home` again fetches anew, `--force` takes it
-   as it came back;
-5. what was held back put back;
-6. the copy there deleted (its containers, volumes, image and `~/hbp-trip`), and it says so;
-   `--keep-remote` keeps it, and the output reminds you that everyone's data is in it;
-7. the life started here, and `trip.home` written: research may begin again.
+   file beside the checkpoint). If anything fails, home is exactly as it was before the return
+   began (the life as it left, stopped), the copy there is kept (stopped there), and it says
+   what failed; `./hbp trip home` again fetches anew, `--force` takes it as it came back;
+5. only then: the copy that was here packed into `~/.config/hbp/trip/before`, and the checked copy
+   swapped in (what stays home kept);
+6. the life started here, and `trip.home` written: research may begin again. If it does not start,
+   or the record does not take the row, the copy from `before` goes back in place: home is as it
+   was before the return began, and the copy there is kept;
+7. the copy there deleted (its containers, volumes, image and `~/hbp-trip`), and `trip.cleared`
+   says so; `--keep-remote` keeps it, and the output reminds you that everyone's data is in it;
+8. it says where the copy from before its return is: `~/.config/hbp/trip/before` (owner-only,
+   everyone's data in it). Remove it once you are content: `rm -rf ~/.config/hbp/trip/before`.
 
 **If it grew there beyond what the Spark trains in a night**, it comes home all the same: you
 chose to keep it whole and train less. It lives on the Spark at its new size, and its nights

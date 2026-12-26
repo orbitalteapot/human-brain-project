@@ -14,6 +14,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -430,6 +431,9 @@ if "./hbp trip" in script:
             writer.trip("arrived", {"host": target})
             writer.event("night", {"phase": "report", "trip": target, "stretch": "round", "accelerated": True})
     elif step[0] == "leave":
+        if os.environ.get("FAKE_BREAK") == "leave":                # a row rewritten there: the chain breaks
+            for day in (volumes / "record" / "days").glob("*.jsonl"):
+                day.write_text(day.read_text().replace("hello there", "HELLO there"))
         trip.pack(volumes / "life-home", volumes / "record", folder / "back", {"held": [], "older": []})
     elif step[0] == "clear":
         shutil.rmtree(volumes, ignore_errors=True)
@@ -476,6 +480,7 @@ class House:
         self.socket = _socket(tmp_path)
         self.ran = []
         self.writer = None
+        self.fail_up = False                                     # the life will not start here
         monkeypatch.setenv("HBP_RECORD_SOCKET", str(self.socket))
         house = self
 
@@ -521,7 +526,14 @@ class House:
         elif "compose" in command and command[-1] == "stop" or "down" in command:
             self.stop()
         elif "compose" in command and ("up" in command or "start" in command):
-            self.start()
+            if self.fail_up:
+                code = 1
+            else:
+                self.start()
+        elif command[:3] == ["docker", "volume", "rm"]:
+            for name in command[3:]:
+                if name.startswith("hbp_"):
+                    shutil.rmtree(self.volumes / name.split("_", 1)[1], ignore_errors=True)
         if check and code:
             raise SystemExit(f"failed: {out.getvalue()}")
         return subprocess.CompletedProcess(command, code, out.getvalue(), "")
@@ -600,16 +612,52 @@ def test_trip_out_and_home_through_the_gateway_recorded_held_back_and_cleared(sp
     assert hbp.main(["trip", "home"]) == 0
     said = capsys.readouterr().out
     assert "deleted" in said and "Home from me@rented" in said
+    kept = tmp_path / "hbp" / "trip" / "before"
+    assert kept.is_dir() and f"rm -rf {kept}" in said                       # the copy from before its return
+    assert not list(spark.volumes.glob("trip-stage-*"))                       # its checked copy, swapped in
     spark.stop()
     kinds = [r["kind"] for r in rows(record)]
-    assert kinds.index("trip.out") < kinds.index("trip.arrived") < kinds.index("trip.home")
+    assert kinds.index("trip.out") < kinds.index("trip.arrived") < kinds.index("trip.home") < kinds.index("trip.cleared")
     home = [r for r in rows(record) if r["kind"] == "trip.home"][0]
-    assert home["data"]["why"] == f"returned from {HOST}" and home["data"]["remote"] == "deleted"
+    assert home["data"]["why"] == f"returned from {HOST}" and home["data"]["remote"] == "to be deleted"
+    assert [r for r in rows(record) if r["kind"] == "trip.cleared"][0]["data"]["remote"] == "deleted"
     assert home["data"]["verified"]["ok"] and verify(record).ok and pause_of(record) is None
     assert trip.manifest("life", life) == before                    # nothing trained: as it left
     assert not (rented / "hbp-trip").exists() and not (rented / ".docker-volumes").exists()
     assert all(call[call.index("-J") + 1] == "gpupc" for call in _remote_log(tmp_path) if call[0] == "ssh")
     assert hbp.main(["trip", "status"]) == 0 and "The life is home" in capsys.readouterr().out
+
+
+def _home_as_it_is(spark) -> dict:
+    return {"life": trip.manifest("life", spark.volumes / "life-home"),
+            "record": trip.manifest("record", spark.volumes / "record")}
+
+
+def test_a_return_that_fails_its_checks_leaves_home_as_it_was_and_the_copy_there(spark, tmp_path, monkeypatch,
+                                                                                  capsys):
+    assert hbp.main(["trip", "out", "--host", HOST]) == 0
+    before = _home_as_it_is(spark)
+    monkeypatch.setenv("FAKE_BREAK", "leave")
+    with pytest.raises(SystemExit, match="Not home yet"):
+        hbp.main(["trip", "home"])
+    assert "BROKEN" in capsys.readouterr().out
+    assert _home_as_it_is(spark) == before                                    # not a byte of home changed
+    assert not list(spark.volumes.glob("trip-stage-*"))
+    assert (tmp_path / "rented" / "hbp-trip").is_dir() and (tmp_path / "rented" / ".docker-volumes").is_dir()
+    assert hbp.away(tmp_path / "hbp") and spark.writer is None
+
+
+def test_a_return_that_cannot_start_here_goes_back_to_how_home_was(spark, tmp_path, capsys):
+    assert hbp.main(["trip", "out", "--host", HOST]) == 0
+    before = _home_as_it_is(spark)
+    spark.fail_up = True
+    with pytest.raises(SystemExit, match="did not start"):
+        hbp.main(["trip", "home"])
+    assert _home_as_it_is(spark) == before                                    # the copy kept from before, back
+    assert (tmp_path / "rented" / "hbp-trip").is_dir() and hbp.away(tmp_path / "hbp")
+    spark.fail_up = False
+    assert hbp.main(["trip", "home"]) == 0                                     # and it comes home after all
+    assert not (tmp_path / "rented" / "hbp-trip").exists()
 
 
 def test_trip_out_refuses_inside_the_houses_night_and_touches_nothing(spark, tmp_path, monkeypatch):

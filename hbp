@@ -3926,6 +3926,8 @@ def cmd_restore(args) -> int:
 #: stays here). Its state, the pack as it left, the biometric data held back and what came back
 #: are in HBP_HOME/trip, the owner's alone.
 TRIP_VOLUMES = {"life": "life-home", "record": "record"}
+#: Where what comes back is landed and checked before it goes in place of home (removed after).
+TRIP_STAGE = {"life": "trip-stage-life", "record": "trip-stage-record"}
 TRIP_FOLDER = "trip"
 #: On the rented machine, under its account's home unless --path says otherwise.
 TRIP_REMOTE = "hbp-trip"
@@ -4334,11 +4336,14 @@ def trip_out(args) -> int:
 
 
 def trip_home(args) -> int:
-    """./hbp trip home: the life fetched back from the rented machine the way it went, checked (the
-    record's chain continuous from the row it left with, nothing missing, the checkpoint and its
-    memories load), put in place here with what was held back, living again, the record saying it
-    returned; then its copy there deleted (unless --keep-remote). A brain that grew there beyond
-    what the Spark trains comes home all the same: it lives, and its nights train what fits."""
+    """./hbp trip home: the life fetched back from the rented machine the way it went, landed beside
+    home (volumes of its own) with what was held back put back, and checked there (the record's
+    chain continuous from the row it left with, nothing missing, the checkpoint and its memories
+    load). Only then is it swapped in, the copy that was here kept (in HBP_HOME/trip/before) until
+    the life has started and the record says it returned; if a check fails, or it does not start,
+    home is as it was before the return began and the copy there is kept. Then its copy there is
+    deleted (unless --keep-remote) and the record says so. A brain that grew there beyond what the
+    Spark trains comes home all the same: it lives, and its nights train what fits."""
     cfg, home, docker = prepared(args)
     trip = away(home)
     if not trip:
@@ -4352,51 +4357,85 @@ def trip_home(args) -> int:
     remote = Remote(host, trip.get("jump") if args.via == "" else trip_route(cfg, args.via),
                     dry=getattr(args, "dry_run", False))
     stage = trip_dir(home)
-    back, out, held = stage / "back", stage / "out", stage / "held"
+    back, out, held, kept = stage / "back", stage / "out", stage / "held", stage / "before"
     image = images_for(cfg)[0]
+    uid, gid = int(cfg["owner"]["uid"]), int(cfg["owner"]["gid"])
+    staged = [(f"{cfg['project']}_{TRIP_STAGE['life']}", "/s/life", False),
+              (f"{cfg['project']}_{TRIP_STAGE['record']}", "/s/record", False)]
     # 1. There: the stretch stopped (a round cut short is not kept), its writer stopped, packed.
     print(f"Bringing it home from {host} through {' '.join(remote.jump[1:]) or 'this machine'} ...")
     remote.run(remote_hbp(path, ["leave", "--out", "back"]), what=f"packing the life on {host}")
     remote.fetch(f"{path}/back", back)
-    # 2. Here: what was here replaced by what came back (what stays home kept), then checked.
+    # 2. Here, beside home and not over it: what came back landed in volumes of its own, what was held
+    #    back put back into it, and every check run there. Home is not touched until all pass.
     docker.run([*compose(cfg, home, role_profiles(cfg)), "stop"], check=False)
-    docker.run(trip_container(cfg, image, [*volume_mounts(cfg, False), (str(back), "/pack", True)],
-                              ["land", "--pack", "/pack", "--life", "/v/life", "--record", "/v/record"]))
-    verdict = plan_words(docker.run(trip_container(
-        cfg, image, [*volume_mounts(cfg, True), (str(out), "/before", True)],
-        ["verify", "--pack", "/before", "--life", "/v/life", "--record", "/v/record"]), check=False, capture=True))
+    drop_stage = ["docker", "volume", "rm", "-f", *(name for name, _, _ in staged)]
+    docker.run(drop_stage, check=False, capture=True)
+    for name, _, _ in staged:
+        docker.run(["docker", "volume", "create", name], capture=True)
+    docker.run(trip_container(cfg, image, [*staged, (str(back), "/pack", True)],
+                              ["land", "--pack", "/pack", "--life", "/s/life", "--record", "/s/record"]))
+    put = plan_words(docker.run(trip_container(cfg, image, [*staged, (str(held), "/held", True)],
+                                               ["put-back", "--held", "/held", "--life", "/s/life"]), capture=True))
+    verdict = plan_words(docker.run(trip_container(cfg, image, [*staged, (str(out), "/left", True)],
+                                                   ["verify", "--pack", "/left", "--life", "/s/life", "--record",
+                                                    "/s/record"]), check=False, capture=True))
     if not verdict.get("ok") and not docker.dry:
         print("What came back did not pass its checks:\n  " + "\n  ".join(verdict.get("problems") or
                                                                          [str(verdict.get("error") or "no answer")]))
         if not args.force:
-            raise SystemExit(f"Not home yet: nothing on {host} is deleted, and what came back is in {back}. The life "
-                             f"is not started here. Look into it, then ./hbp trip home again (it fetches anew), or "
-                             f"--force to take it as it came back.")
-    # 3. What was held back, put back; its copy there deleted; it lives here again; the record says so.
-    put = plan_words(docker.run(trip_container(cfg, image, [*volume_mounts(cfg, False), (str(held), "/held", True)],
-                                               ["put-back", "--held", "/held", "--life", "/v/life"]), capture=True))
-    kept = bool(args.keep_remote)
-    deleted = "kept"
-    if not kept:
-        remote.run(remote_hbp(path, ["clear"]), check=False, what=f"clearing {host}")
-        gone = remote.run(f"rm -rf -- {shlex.quote(path)}", check=False, capture=True)
-        deleted = "deleted" if gone.returncode == 0 else f"not deleted ({(gone.stderr or '').strip()[-200:]})"
-    provision(cfg, home, docker)
-    docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--remove-orphans"])
+            docker.run(drop_stage, check=False, capture=True)
+            raise SystemExit(f"Not home yet: home is as it was before the return began (the life as it left), and "
+                             f"its copy on {host} is kept, stopped there; what came back is in {back}. Look into it, "
+                             f"then ./hbp trip home again (it fetches anew), or --force to take it as it came back.")
+    # 3. The copy here kept (until the life has started and the record says it is back), then the
+    #    checked copy swapped in.
+    shutil.rmtree(kept, ignore_errors=True)
+    kept.mkdir(mode=0o700)
+    docker.run(trip_container(cfg, image, [*volume_mounts(cfg, True), (str(kept), "/kept", False)],
+                              ["pack", "--coming-home", "--life", "/v/life", "--record", "/v/record", "--out", "/kept",
+                               "--owner", f"{uid}:{gid}"]))
+    docker.run(trip_container(cfg, image, [*volume_mounts(cfg, False), *staged],
+                              ["swap", "--from-life", "/s/life", "--from-record", "/s/record", "--life", "/v/life",
+                               "--record", "/v/record"]))
+    docker.run(drop_stage, check=False, capture=True)
+    # 4. It lives here again, and the record says so (lifting the pause); if it does not, the copy kept
+    #    goes back in place and home is as it was.
+    kept_remote = bool(args.keep_remote)
     left = dt.datetime.fromisoformat(trip["left"])
     hours = round((dt.datetime.now(dt.timezone.utc) - left).total_seconds() / 3600.0, 1)
     data = {"verified": {k: verdict.get(k) for k in ("ok", "chain", "same", "changed", "added", "missing")},
-            "forced": bool(args.force and not verdict.get("ok")), "remote": deleted,
-            "away_hours": hours, "put_back": put}
-    said = docker.run(owner_command(cfg, home, ["python", "-m", "brain.research.recorder", "trip", "home", "--host",
-                                                host, "--why", f"returned from {host}", "--data", json.dumps(data)],
-                                    interactive=False), check=False, capture=True)
-    if said.returncode != 0:
-        print(f"NOTE: the record's writer did not take the return's row yet ({(said.stdout or '').strip()}): research "
-              f"stays paused until it does (./hbp resume --reason \"returned from {host}\").", file=sys.stderr)
+            "forced": bool(args.force and not verdict.get("ok")),
+            "remote": "kept" if kept_remote else "to be deleted", "away_hours": hours, "put_back": put,
+            "kept_before": str(kept)}
+    try:
+        provision(cfg, home, docker)
+        docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--remove-orphans"])
+        said = docker.run(owner_command(cfg, home, ["python", "-m", "brain.research.recorder", "trip", "home",
+                                                    "--host", host, "--why", f"returned from {host}", "--data",
+                                                    json.dumps(data)], interactive=False), check=False, capture=True)
+        if said.returncode != 0:
+            raise SystemExit(f"the record's writer did not take the return's row ({(said.stdout or '').strip()})")
+    except (SystemExit, Exception) as error:
+        docker.run([*compose(cfg, home, role_profiles(cfg)), "stop"], check=False)
+        docker.run(trip_container(cfg, image, [*volume_mounts(cfg, False), (str(kept), "/kept", True)],
+                                  ["land", "--pack", "/kept", "--life", "/v/life", "--record", "/v/record"]))
+        raise SystemExit(f"Not home yet: it did not start here ({error}). Home is as it was before the return "
+                         f"began (put back from {kept}), and its copy on {host} is kept, stopped there. ./hbp trip "
+                         f"home again once that is fixed.") from None
+    # 5. Its copy there deleted (unless --keep-remote), and the record says what became of it.
+    deleted = "kept"
+    if not kept_remote:
+        remote.run(remote_hbp(path, ["clear"]), check=False, what=f"clearing {host}")
+        gone = remote.run(f"rm -rf -- {shlex.quote(path)}", check=False, capture=True)
+        deleted = "deleted" if gone.returncode == 0 else f"not deleted: {(gone.stderr or '').strip()[-200:]}"
+        docker.run(owner_command(cfg, home, ["python", "-m", "brain.research.recorder", "trip", "cleared", "--host",
+                                             host, "--data", json.dumps({"remote": deleted})], interactive=False),
+                   check=False, capture=True)
     history = (trip.get("history") or []) + [{"host": host, "left": trip.get("left"),
                                               "returned": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-                                              "remote": data["remote"], "held_back": (trip.get("plan") or {}).get("held")}]
+                                              "remote": deleted, "held_back": (trip.get("plan") or {}).get("held"),
+                                              "kept_before": str(kept)}]
     save_trip_state(home, {"where": "home", "history": history[-20:]})
     for folder in (back, out, held):
         shutil.rmtree(folder, ignore_errors=True)
@@ -4404,11 +4443,13 @@ def trip_home(args) -> int:
           f"they left, {verdict.get('changed', 0)} changed, {verdict.get('added', 0)} new. What was held back is back "
           f"in its people memory. It lives here again (./hbp status), and research may begin again.")
     print(f"Its copy on {host} is " + (f"KEPT at {path} (--keep-remote): delete it yourself when you are done, with "
-                                       f"everyone's data in it." if kept else
+                                       f"everyone's data in it." if kept_remote else
                                        f"deleted: the volumes, the code, the settings and {path} there."
                                        if deleted == "deleted" else
-                                       f"NOT deleted, {deleted[12:]}: delete {path} there yourself, with everyone's "
+                                       f"NOT deleted ({deleted[13:]}): delete {path} there yourself, with everyone's "
                                        f"data in it."))
+    print(f"The life as it was here before it came back is kept in {kept} (everyone's data in it, owner-only). Once "
+          f"you are content with the life that came back: rm -rf {kept}")
     print("If it grew there beyond what the Spark trains in a night, it lives on all the same: its nights train "
           "what fits (docs/trips.md).")
     return 0

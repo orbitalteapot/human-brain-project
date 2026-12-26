@@ -15,6 +15,7 @@ file too), and NumPy or torch only where a check needs them:
     python -m brain.trip land    --pack PACK --life L --record R
     python -m brain.trip verify  --pack PACK --life L --record R --before trip.json
     python -m brain.trip put-back --held HELD --life L
+    python -m brain.trip swap    --from-life S --from-record SR --life L --record R
     python -m brain.trip stretch --host me@rented [--until 2027-01-10T08:00:00+00:00]
 
 **What goes** (``pack``): the life's home (its own clone of the code, its checkpoint and every
@@ -553,6 +554,38 @@ def land(pack_dir: Path, volume: str, root: Path, wipe: bool = True) -> int:
     return count
 
 
+def swap_in(volume: str, staged: Path, root: Path) -> int:
+    """Put the checked copy of ``volume`` at ``staged`` in place at ``root``: what ``root`` holds
+    removed first but what stays home, then every file, link and folder of ``staged`` copied in
+    with its owner (where this process may), mode and times. Returns how many it copied."""
+    staged, root = Path(staged), Path(root)
+    _wipe(volume, root)
+    folders: List[Tuple[Path, os.stat_result]] = []
+    count = 0
+    for rel, path in walk(volume, staged):
+        target = root if rel == "." else root / rel
+        info = path.lstat()
+        if path.is_symlink():
+            if target.is_symlink() or target.exists():
+                target.unlink()
+            os.symlink(os.readlink(path), target)
+        elif path.is_dir():
+            target.mkdir(exist_ok=True)
+            folders.append((target, info))
+        else:
+            shutil.copyfile(path, target, follow_symlinks=False)
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            os.lchown(target, info.st_uid, info.st_gid)
+        if not path.is_symlink() and not path.is_dir():
+            os.chmod(target, info.st_mode & 0o7777)
+            os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
+        count += 1
+    for target, info in reversed(folders):              # a folder's mode last: it may be read-only
+        os.chmod(target, info.st_mode & 0o7777)
+        os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
+    return count
+
+
 def put_back(held: Path, life: Path) -> Dict[str, int]:
     """Put the biometric data held at home back into the life's people memories: a file the trip
     did not change gets its bytes from before the trip, byte for byte; one it changed gets the
@@ -807,7 +840,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m brain.trip", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="step", required=True)
-    for name in ("plan", "pack", "land", "verify", "put-back"):
+    for name in ("plan", "pack", "land", "verify", "put-back", "swap"):
         step = sub.add_parser(name)
         step.add_argument("--life", type=Path, required=name != "land")
         step.add_argument("--record", type=Path, default=None)
@@ -830,6 +863,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             step.add_argument("--checkpoint", default=f"{CLONE}/{CHECKPOINT}")
         if name == "put-back":
             step.add_argument("--held", type=Path, required=True)
+        if name == "swap":
+            step.add_argument("--from-life", type=Path, required=True, help="the checked copy of the life's home")
+            step.add_argument("--from-record", type=Path, required=True, help="the checked copy of the record")
     st = sub.add_parser("stretch")
     st.add_argument("--host", required=True)
     st.add_argument("--until", default="", help="an ISO time with its offset; default: until stopped")
@@ -860,6 +896,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 0 if verdict["ok"] else 1
         elif args.step == "put-back":
             print(json.dumps(put_back(args.held, args.life)))
+        elif args.step == "swap":
+            print(json.dumps({"life": swap_in("life", args.from_life, args.life),
+                              "record": swap_in("record", args.from_record, args.record)}))
         elif args.step == "stretch":
             from brain.agency.night import Window
             from brain.research.recorder import open_writer, writer_socket
