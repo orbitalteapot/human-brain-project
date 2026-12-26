@@ -68,7 +68,7 @@ def test_think_is_appended_and_an_older_policy_is_carried_forward(tiny):
     head = "basal_ganglia.action_head.2"
     state[f"{head}.weight"] = torch.randn_like(state[f"{head}.weight"])[old]
     state[f"{head}.bias"] = torch.randn(len(old))
-    table = "self_system.agency.action_embedding.weight"
+    table = "parietal.agency.action_embedding.weight"
     old_table = torch.randn(len(old) + 1, state[table].shape[1])
     state[table] = old_table
 

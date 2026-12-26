@@ -134,7 +134,7 @@ def test_a_brain_without_the_body_is_made_and_loads_exactly_as_before(monkeypatc
     the same tensors (the five new interoceptive columns zero), and a checkpoint from
     before loads with nothing skipped and perceives as it did."""
     cfg = tiny("text,hearing,vision")
-    key = "self_system.encoder.projections.condition.0.weight"
+    key = "insula.encoder.projections.condition.0.weight"
     before = ("sleep_pressure", "age_fraction", "parts_available", "compute_available")
     with monkeypatch.context() as patch:
         patch.setattr(InteroceptiveEncoder, "GROUPS",

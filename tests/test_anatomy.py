@@ -1,0 +1,460 @@
+"""The brain wired as a brain: each part's job, its pathways, its identity start (docs/brain-anatomy.md).
+
+* **An old life computes exactly what it did.** ``old_brain_before_anatomy.pt.xz`` is a brain
+  the code made before the self's parts became regions (the brain map's tiny brain: an
+  inherited hybrid stack, borrowed senses, a body, bonds; weights quantised to 5 bits so the
+  file is small, every value exact in float32), the inputs of two moments, and what the old
+  code's ``Brain.think`` computed from them. It loads into today's brain through the
+  migration and gives the same numbers, to the last bit, on both moments.
+* **Each part has its inputs and outputs**, at the shapes the doc says.
+* **No dead parameters**: after one step, every new parameter takes gradient.
+* **The neuromodulators mean what they say**: dopamine has the sign of the reward prediction
+  error, noradrenaline rises with surprise, acetylcholine with uncertainty.
+* **The loops are there**: the basal ganglia's choice gates the relay next moment; the
+  anterior cingulate's control reaches the workspace and the choice; the insula's feeling
+  reaches the cingulate; the default mode writes back into the self tokens, the choice and
+  speech; the self cortex reads memory and the narrative.
+* **Every region runs where the being lives**: hooked on every parameter, the live session
+  (as ``live_in_world.py`` ticks it) and the practice life use every region in
+  ``scripts/brain_map.py``'s table, except the ones listed with their reason.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import io
+import lzma
+import sys
+from pathlib import Path
+
+import pytest
+import torch
+import torch.nn.functional as F
+from torch.overrides import TorchFunctionMode
+
+from brain.brain import Brain
+from brain.checkpoint import ADDED_SINCE, load_compatible, migrate_anatomy_payload
+from brain.config import Config
+from brain.selfhood.interoception import CHANNELS, InteroceptiveState
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "scripts"))
+
+import brain_map  # noqa: E402
+
+FIXTURE = Path(__file__).with_name("old_brain_before_anatomy.pt.xz")
+#: What is new with the anatomy (``checkpoint.ADDED_SINCE``'s entries from it).
+NEW = tuple(p for p in ADDED_SINCE if p.split(".")[0] in {
+    "insula", "amygdala", "anterior_cingulate", "parietal", "temporoparietal", "vta",
+    "locus_coeruleus", "basal_forebrain", "self_cortex", "default_mode", "thalamus"}
+    and p != "anterior_cingulate.introspection.")         # introspection came before, trained by its plants
+
+
+@pytest.fixture(scope="module")
+def tiny_map():
+    with brain_map.preset_config("tiny") as (cfg, _):
+        yield cfg
+
+
+def _inputs(cfg, batch=2, seed=0):
+    generator = torch.Generator().manual_seed(seed)
+    inputs = brain_map.moment_inputs(cfg, "cpu", batch, generator)
+    inputs["interoception"] = torch.rand(batch, len(CHANNELS), generator=generator)
+    processes = brain_map._Processes(cfg, "cpu", True)
+    inputs["features"] = {"vision": processes.dinov2(inputs["video"]),
+                          "hearing": processes.whisper(inputs["audio"])}
+    return inputs
+
+
+# ------------------------------------------------------------------ an old life
+def test_a_life_from_before_the_anatomy_computes_exactly_what_it_did(tiny_map):
+    data = torch.load(io.BytesIO(lzma.decompress(FIXTURE.read_bytes())), weights_only=False)
+    state = {k: (q.float() * scale if kind == "int8" else q) for k, (kind, q, scale) in data["state"].items()}
+    assert any(k.startswith("self_system.") for k in state)          # it is an old life
+    cfg = dataclasses.replace(tiny_map)
+    torch.manual_seed(7)
+    brain = Brain(cfg).eval()
+    payload = migrate_anatomy_payload({"model": state})
+    loaded, skipped, missing = load_compatible(brain, payload["model"])
+    assert not skipped and loaded >= len(state)
+    # Only what the anatomy added starts fresh; the self cortex begins as its workspace.
+    assert all(name.startswith(NEW) for name in missing), [n for n in missing if not n.startswith(NEW)]
+    layer = brain.self_cortex.stack.layers[0]
+    workspace = brain.prefrontal_cortex.workspace.layers
+    assert any(torch.equal(next(layer.parameters()), next(w.parameters())) for w in workspace)
+
+    def full(x):
+        if isinstance(x, dict):
+            return {k: full(v) for k, v in x.items()}
+        return x.float() if torch.is_tensor(x) and x.dtype == torch.float16 else x
+
+    previous = {}
+    for number, (moment, expected) in enumerate(zip(data["moments"], data["outputs"]), 1):
+        inputs = dict(full(moment["inputs"]), episodic_store=data["store"].float())
+        extra = {}
+        if number == 2:
+            extra = dict(memory=previous["memory"], narrative_state=full(moment["extra"])["narrative_state"],
+                         previous_prediction=previous["predicted_next"], previous=previous["sources"])
+            inputs["interoception"] = previous["interoception_next"]
+        with torch.no_grad():
+            out = brain.moment(text_target=inputs["text"], **inputs, **extra)
+        for key, value in expected.items():
+            assert torch.equal(out[key].float(), value.float()), (number, key)
+        previous = out
+
+
+def test_the_old_names_are_carried_to_the_regions():
+    from brain.checkpoint import anatomical_name
+
+    assert anatomical_name("self_system.encoder.norm.weight") == "insula.encoder.norm.weight"
+    assert anatomical_name("self_system.affect.temperature_head.0.bias") == "locus_coeruleus.temperature.0.bias"
+    assert anatomical_name("self_system.affect.trunk.0.weight") == "amygdala.affect.trunk.0.weight"
+    assert anatomical_name("self_system.metacognition.head.0.weight") == "anterior_cingulate.metacognition.head.0.weight"
+    assert anatomical_name("self_system.introspection.head.0.weight") == "anterior_cingulate.introspection.head.0.weight"
+    assert anatomical_name("self_system.agency.null") == "parietal.agency.null"
+    assert anatomical_name("self_system.rpe_scale") == "vta.rpe_scale"
+    assert anatomical_name("self_system.surprise_var") == "locus_coeruleus.surprise_var"
+    assert anatomical_name("social.feeling.0.weight") == "temporoparietal.feeling.0.weight"
+    assert anatomical_name("social.bond") == "social.bond"
+    payload = migrate_anatomy_payload({"model": {"self_system.rpe_scale": torch.tensor(1.0)},
+                                       "optimizer": {"state": {}}, "optimizer_names": None})
+    assert "optimizer" not in payload and "vta.rpe_scale" in payload["model"]
+
+
+# ------------------------------------------------------------------ each part's job
+def test_each_part_has_its_inputs_and_outputs(tiny_map):
+    torch.manual_seed(0)
+    brain = Brain(tiny_map).eval()
+    cfg = tiny_map
+    names = {n for n, m in brain.named_children() if m is not None}
+    assert {"insula", "amygdala", "anterior_cingulate", "parietal", "temporoparietal", "self_cortex",
+            "default_mode", "vta", "locus_coeruleus", "basal_forebrain"} <= names
+    assert "self_system" not in names                    # the loop's order, not a region
+    with torch.no_grad():
+        out = brain.moment(text_target=None, **_inputs(cfg))
+    batch, dim, memory = 2, cfg.model_dim, cfg.memory_dim
+    assert out["self_tokens"].shape == (batch, brain.insula.num_tokens, dim)    # insula -> workspace
+    assert out["felt"].shape == (batch, dim)                                     # anterior insula
+    assert out["fast_salience"].shape == (batch,)                                # amygdala, fast
+    assert out["valence"].shape == (batch,) and out["salience"].shape == (batch,)   # amygdala, slow
+    assert out["control_state"].shape[0] == batch and out["conflict"].shape == (batch,)  # cingulate
+    assert out["confidence"].shape == (batch,)                                   # metacognition
+    assert out["control"].shape == (batch,)                                      # parietal agency
+    assert out["self_cortex"].shape == (batch, dim)                              # self cortex
+    assert out["self_prediction"].shape == (batch, len(CHANNELS))                # default mode
+    assert out["choice_input"].shape == (batch, memory)
+    assert out["temperature"].shape == (batch,)                                  # locus coeruleus
+    for name in ("dopamine", "noradrenaline", "acetylcholine"):
+        assert out[name].shape == (batch,) and float(out[name].abs().max()) <= 1.0
+    carried = {k for k in out["sources"] if k.startswith("anatomy.")}
+    assert carried == {"anatomy.choice", "anatomy.control", "anatomy.self"}
+    assert out["sources"]["anatomy.self"].shape == out["self_tokens"].shape
+    assert brain.self_cortex.depth == cfg.self_cortex_layers == cfg.transformer_layers
+
+
+def test_the_self_cortex_is_the_donors_layers_as_the_workspace_is(tiny_map):
+    from brain.nn import HybridStack
+    from brain.regions import donor
+
+    brain = Brain(tiny_map)
+    stack = brain.self_cortex.stack
+    assert isinstance(stack, HybridStack) and stack.entry is not None
+    layout = donor.plan(tiny_map)
+    assert layout.self_cortex == donor.evenly_spaced(layout.depth, tiny_map.self_cortex_layers)
+    assert stack.kinds == layout.kinds(layout.self_cortex)
+
+
+def test_what_starts_new_starts_as_the_identity(tiny_map):
+    torch.manual_seed(0)
+    brain = Brain(tiny_map)
+    zero = [brain.default_mode.to_workspace, brain.default_mode.to_choice, brain.default_mode.to_speech,
+            brain.anterior_cingulate.to_choice, brain.anterior_cingulate.to_workspace.project[-1],
+            brain.thalamus.gate]
+    for layer in zero:
+        assert torch.count_nonzero(layer.weight) == 0 and torch.count_nonzero(layer.bias) == 0
+    for gain in (brain.vta.vigor, brain.locus_coeruleus.gain, brain.basal_forebrain.gain):
+        assert torch.count_nonzero(gain) == 0
+
+
+# ------------------------------------------------------------------ no dead parameters
+def _moment_losses(brain, cfg, out, inputs):
+    """The losses a lived moment serves: choosing, speaking, the self-loop's (the fast route's and
+    the self-model's among them), the cerebellum's error and dopamine's, reading feelings."""
+    target = inputs["text"]
+    loss = F.cross_entropy(out["action_logits"], torch.zeros(out["action_logits"].shape[0], dtype=torch.long))
+    loss = loss + out["value"].pow(2).mean()
+    logits = out["language_logits"][:, : target.shape[1]]
+    loss = loss + F.cross_entropy(logits.reshape(-1, logits.shape[-1]), target.reshape(-1))
+    loss = loss + out["workspace"].pow(2).mean() + out.get("prediction_error", torch.zeros(1)).mean()
+    loss = loss + out.get("dopamine_rpe", torch.zeros(1)).pow(2).mean()
+    if "other_valence" in out:
+        loss = loss + out["other_valence"].pow(2).mean()
+    value, _ = brain.self_system.losses(out["observation"])
+    return loss + value
+
+
+def test_every_new_parameter_takes_gradient(tiny_map):
+    torch.manual_seed(0)
+    cfg = tiny_map
+    brain = Brain(cfg).train()
+    named = {n: p for n, p in brain.named_parameters() if n.startswith(NEW)}
+    assert len(named) > 30
+    optimizer = torch.optim.SGD(brain.parameters(), lr=0.05)
+    for step in range(2):
+        optimizer.zero_grad()
+        first = _inputs(cfg, seed=step)
+        one = brain.moment(text_target=first["text"], **first)
+        second = _inputs(cfg, seed=10 + step)
+        second["interoception"] = one["interoception_next"].detach()
+        two = brain.moment(text_target=second["text"], memory=one["memory"], previous=one["sources"],
+                           previous_prediction=one["predicted_next"], **{k: v for k, v in second.items()
+                                                                         if k != "memory"})
+        (_moment_losses(brain, cfg, one, first) + _moment_losses(brain, cfg, two, second)).backward()
+        if step == 0:
+            optimizer.step()        # what starts at zero moves, so what is behind it is reached
+    dead = [n for n, p in named.items() if p.grad is None or float(p.grad.abs().sum()) == 0.0]
+    assert not dead, dead
+
+
+def test_the_self_cortex_is_trained_by_its_own_signal_from_the_first_step(tiny_map):
+    """Its outputs start at zero, so nothing downstream reaches it yet: the self-model does."""
+    torch.manual_seed(0)
+    brain = Brain(tiny_map).train()
+    inputs = _inputs(tiny_map)
+    out = brain.moment(**inputs)
+    value, metrics = brain.self_system.losses(out["observation"])
+    assert "self_prediction" in metrics and "self_fast_salience" in metrics
+    value.backward()
+    for layer in brain.self_cortex.stack.layers:
+        assert any(p.grad is not None and float(p.grad.abs().sum()) > 0 for p in layer.parameters())
+
+
+def test_the_day_groups_are_the_predictor_and_the_critic_alone(tiny_map):
+    brain = Brain(tiny_map)
+    groups = brain.day_learning_groups()
+    predictor = {id(p) for p in groups["cerebellum"]}
+    critic = {id(p) for p in groups["critic"]}
+    assert predictor and critic and not predictor & critic
+    assert critic == {id(p) for p in brain.basal_ganglia.value_head.parameters()}
+    assert not predictor & {id(p) for p in brain.cerebellum.slot_dynamics.parameters()}
+    out = brain.moment(**_inputs(tiny_map))
+    again = brain.moment(previous_prediction=out["predicted_next"], memory=out["memory"],
+                         **{k: v for k, v in _inputs(tiny_map, seed=3).items() if k != "memory"})
+    assert again["prediction_error"].requires_grad and again["dopamine_rpe"].requires_grad
+    torch.autograd.backward(again["dopamine_rpe"].pow(2).sum(), inputs=groups["critic"])
+    assert all(p.grad is not None for p in groups["critic"])
+
+
+# ------------------------------------------------------------------ the neuromodulators
+def test_dopamine_has_the_sign_of_the_reward_prediction_error():
+    from brain.regions.neuromodulators import VentralTegmental
+
+    vta = VentralTegmental(8).eval()
+    better = InteroceptiveState(progress_error=-0.05).to_tensor(1)        # progress beyond expected
+    worse = InteroceptiveState(progress_error=0.05).to_tensor(1)
+    assert float(vta.level(better)) > 0 > float(vta.level(worse))
+    assert float(vta.phasic(0.02, torch.zeros(1))) > 0 > float(vta.phasic(-0.02, torch.zeros(1)))
+    assert float(vta.level(InteroceptiveState().to_tensor(1))) == 0.0
+
+
+def test_noradrenaline_rises_with_surprise():
+    from brain.regions.neuromodulators import LocusCoeruleus
+
+    lc = LocusCoeruleus(torch.nn.Sequential(torch.nn.Linear(4, 1), torch.nn.Softplus()), ("slots",)).eval()
+    calm, startled = (InteroceptiveState(surprise=s).to_tensor(1) for s in (0.2, 0.9))
+    assert float(lc.level(startled)) > float(lc.level(calm))
+    assert float(lc.phasic(torch.tensor([3.0]))) > float(lc.phasic(torch.tensor([-1.0])))
+
+
+def test_acetylcholine_rises_with_uncertainty():
+    from brain.regions.neuromodulators import BasalForebrain
+
+    bf = BasalForebrain(("vision", "hearing", "interoception"))
+    sure, unsure = (InteroceptiveState(confidence=c).to_tensor(1) for c in (0.9, 0.2))
+    assert float(bf.level(unsure)) > float(bf.level(sure))
+
+
+def test_the_affect_is_anchored_to_the_nuclei(tiny_map):
+    """Valence's target is dopamine's phasic error, arousal's noradrenaline's response."""
+    brain = Brain(tiny_map).eval()
+    targets = brain.self_system._affect_targets(torch.tensor([2.0, -2.0]), 0.03, 0.01)
+    assert torch.equal(targets["valence"], brain.vta.phasic(0.02, torch.zeros(2)))
+    assert torch.equal(targets["arousal"], brain.locus_coeruleus.phasic(torch.tensor([2.0, -2.0])))
+
+
+# ------------------------------------------------------------------ the loops
+def _twice(brain, cfg, **change):
+    """A second moment from the same first, with ``change`` made to what was carried."""
+    first = brain.moment(**_inputs(cfg))
+    carried = dict(first["sources"], **change)
+    rest = {k: v for k, v in _inputs(cfg, seed=5).items() if k != "memory"}
+    return brain.moment(memory=first["memory"], previous=carried, **rest)
+
+
+def test_the_choice_gates_the_relay_next_moment(tiny_map):
+    """Cortico-basal ganglia-thalamo-cortical: the last choice sets the relay's gain."""
+    torch.manual_seed(0)
+    brain = Brain(tiny_map).eval()
+    with torch.no_grad():
+        brain.thalamus.gate.weight.normal_()
+        attend, think = torch.eye(8)[[0]].expand(2, -1), torch.eye(8)[[7]].expand(2, -1)
+        a = _twice(brain, tiny_map, **{"anatomy.choice": attend})
+        b = _twice(brain, tiny_map, **{"anatomy.choice": think})
+    assert not torch.allclose(a["workspace"], b["workspace"])
+    gains = brain.thalamus.gains(attend, None, a["workspace"])
+    assert set(gains) == {"vision", "hearing", "interoception"}
+
+
+def test_the_cingulate_controls_the_workspace_and_the_choice(tiny_map):
+    torch.manual_seed(0)
+    brain = Brain(tiny_map).eval()
+    with torch.no_grad():
+        brain.anterior_cingulate.to_workspace.project[-1].weight.normal_()
+        brain.anterior_cingulate.to_choice.weight.normal_()
+        width = brain.anterior_cingulate.token.in_features
+        a = _twice(brain, tiny_map, **{"anatomy.control": torch.zeros(2, width)})
+        b = _twice(brain, tiny_map, **{"anatomy.control": torch.ones(2, width)})
+        assert not torch.allclose(a["workspace"], b["workspace"])          # ACC -> prefrontal
+        # Insula -> ACC -> striatum: another feeling, another control, another choice input.
+        inputs = _inputs(tiny_map)
+        calm = brain.moment(**dict(inputs, interoception=InteroceptiveState(confidence=0.9).to_tensor(2)))
+        lost = brain.moment(**dict(inputs, interoception=InteroceptiveState(confidence=0.1,
+                                                                             disturbance=0.9).to_tensor(2)))
+    assert not torch.allclose(calm["control_state"], lost["control_state"])
+    assert not torch.allclose(calm["choice_input"], lost["choice_input"])
+
+
+def test_the_default_mode_writes_into_the_self_tokens_the_choice_and_speech(tiny_map):
+    torch.manual_seed(0)
+    brain = Brain(tiny_map).eval()
+    with torch.no_grad():
+        for layer in (brain.default_mode.to_workspace, brain.default_mode.to_choice, brain.default_mode.to_speech):
+            layer.weight.normal_()
+        out = brain.moment(**_inputs(tiny_map))
+        again = brain.moment(memory=out["memory"], previous=out["sources"],
+                             **{k: v for k, v in _inputs(tiny_map, seed=5).items() if k != "memory"})
+        insula = brain.self_system.tokens(_inputs(tiny_map, seed=5)["interoception"])
+    assert not torch.allclose(again["self_tokens"], insula)                       # mPFC -> self tokens
+    assert not torch.allclose(out["production_state"], out["memory_latent"])     # -> speech
+    # Engaged with a world: half strength; at rest (no words, no world) and thinking: full.
+    from brain.regions.default_mode import DefaultMode
+
+    assert torch.equal(DefaultMode.gain(torch.tensor([1.0, 0.0, 1.0]), torch.tensor([0.0, 0.0, 1.0])),
+                       torch.tensor([0.5, 1.0, 1.0]))
+
+
+def test_the_self_cortex_reads_memory_and_the_narrative(tiny_map):
+    """Hippocampus -> mPFC: what it remembers and where it is in its story reach the self."""
+    torch.manual_seed(0)
+    brain = Brain(tiny_map).eval()
+    narrative = torch.randn(2, tiny_map.model_dim, requires_grad=True)
+    out = brain.moment(narrative=narrative, **_inputs(tiny_map))
+    grad, = torch.autograd.grad(out["self_cortex"].sum(), narrative)
+    assert float(grad.abs().sum()) > 0
+
+
+# ------------------------------------------------------------------ every region runs
+class Used(TorchFunctionMode):
+    """Which regions' parameters or buffers took part in any computation while inside."""
+
+    def __init__(self, owners):
+        super().__init__()
+        self.owners, self.used = owners, set()
+
+    def __torch_function__(self, func, types, args=(), kwargs=None):
+        stack = list(args) + list((kwargs or {}).values())
+        while stack:
+            item = stack.pop()
+            if isinstance(item, (list, tuple)):
+                stack.extend(item)
+            elif torch.is_tensor(item) and id(item) in self.owners:
+                self.used.add(self.owners[id(item)])
+        return func(*args, **(kwargs or {}))
+
+
+def _owners(brain, narrative=None):
+    owners = {}
+    for name, region in brain.named_children():
+        if region is None:
+            continue
+        for tensor in list(region.parameters()) + list(region.buffers()):
+            owners.setdefault(id(tensor), name)
+    if narrative is not None:
+        for tensor in narrative.parameters():
+            owners[id(tensor)] = "narrative"
+    return owners
+
+
+#: Regions of the table that do not run in a few moments of a new life, and why.
+NOT_IN_A_FEW_MOMENTS = {
+    "connectome": "no pathway is formed at birth; they form at night (regions/connectome.py)",
+}
+
+
+def _life_cfg():
+    return dataclasses.replace(
+        Config(), modalities="text,hearing,vision,scene", model_dim=64, transformer_heads=4,
+        memory_dim=96, transformer_layers=1, frame_encoder_layers=1, temporal_encoder_layers=1,
+        auditory_layers=1, text_encoder_layers=1, language_production_layers=1, narrative_layers=1,
+        video_frames=2, num_object_slots=3, image_size=32, patch_size=8, workspace_audio_tokens=4,
+        workspace_text_tokens=4, workspace_memory_tokens=2, text_tokens=32, param_dtype="fp32",
+        sequence_length=2, scene_objects=8, negative_queue_size=64, warmup_steps=2,
+        lifetime_experience_hours=1.0)
+
+
+def _table() -> set:
+    return set(brain_map.CATALOGUE)
+
+
+def test_every_region_runs_in_the_live_session():
+    """As ``live_in_world.py`` ticks it: the world perceived, the session's moment, the choice."""
+    from brain.embodiment.fake_world import FakeWorld
+    from brain.embodiment.life import Being, decide, stack
+    from brain.embodiment.senses import INTEROCEPTION
+    from brain.interface.continuity import Life as Carried
+    from brain.interface.session import InteractionSession
+    from brain.memory import NarrativeCortex
+    from brain.selfhood import empathy
+
+    cfg = _life_cfg()
+    torch.manual_seed(0)
+    brain = Brain(cfg).eval()
+    narrative = NarrativeCortex(cfg).eval()
+    session = InteractionSession(brain, cfg, torch.device("cpu"), ear_backend="learned",
+                                 life=Carried(narrative=narrative))
+    being = Being("tested", FakeWorld(seed=0, render=True, chatter=0.5))
+    being.join()
+    with Used(_owners(brain, narrative)) as used:
+        for _ in range(2 * cfg.sequence_length):
+            moment = being.perceive(cfg)
+            world = stack([moment], session.tokenizer, cfg)
+            world.update(empathy.stack([moment], [being], session.tokenizer, cfg))
+            session.world = world
+            session.world_body = dict(zip(INTEROCEPTION, moment.interoception))
+            if being.views:
+                session.see((being.views[-1].permute(1, 2, 0).clamp(0, 1) * 255).byte().numpy())
+            session.perceive(moment.heard_text or "hello there")
+            actions, _ = decide(brain, session.last_outputs, [moment], session.tokenizer, greedy=True)
+            being.send(actions[0], "nothing")
+    missing = _table() - used.used - set(NOT_IN_A_FEW_MOMENTS)
+    assert not missing, sorted(missing)
+    assert {n for n, m in brain.named_children() if m is not None} | {"narrative"} <= _table()
+
+
+def test_every_region_runs_in_the_practice_life():
+    """The infancy's accelerated life: its stretch lived (``Life.rollout``) and learned from."""
+    from brain.curriculum import Curriculum
+    from brain.embodiment.fake_world import FakeWorld
+    from brain.embodiment.life import Life
+    from brain.training import LifespanTrainer
+
+    cfg = _life_cfg()
+    torch.manual_seed(0)
+    trainer = LifespanTrainer(Brain(cfg), cfg, torch.device("cpu"), total_steps=500,
+                              curriculum=Curriculum(cfg))
+    trainer.curriculum.experience_seconds = cfg.target_experience_seconds * 0.9
+    life = Life(trainer, [FakeWorld(seed=0, render=True, chatter=0.5)], guidance=0.0)
+    with Used(_owners(trainer.model, trainer.narrative)) as used:
+        life.step()
+    missing = _table() - used.used - set(NOT_IN_A_FEW_MOMENTS)
+    assert not missing, sorted(missing)

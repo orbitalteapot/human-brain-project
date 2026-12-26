@@ -28,7 +28,7 @@ from torch.utils.data import DataLoader
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from brain.brain import Brain  # noqa: E402
-from brain.checkpoint import ADDED_SINCE, layout_before, load_compatible  # noqa: E402
+from brain.checkpoint import ADDED_SINCE, layout_before, load_compatible, seed_self_cortex  # noqa: E402
 from brain.config import PERTURBATION_KINDS, Config, read_config_sidecar, write_config_sidecar  # noqa: E402
 from brain.curriculum import Curriculum  # noqa: E402
 from brain.data import MediaWindowDataset  # noqa: E402
@@ -44,7 +44,7 @@ from brain.training import LifespanTrainer  # noqa: E402
 
 DISTURBANCE = CHANNEL_INDEX["disturbance"]
 COLUMN = InteroceptiveEncoder.GROUPS["condition"].index("disturbance")
-CONDITION = "self_system.encoder.projections.condition.0.weight"
+CONDITION = "insula.encoder.projections.condition.0.weight"
 
 
 @pytest.fixture(scope="module")
@@ -302,16 +302,17 @@ def test_the_head_reads_features_on_their_own_running_scale():
 def test_the_head_does_not_change_how_any_other_part_of_a_new_brain_starts(tiny, monkeypatch):
     torch.manual_seed(0)
     with_head = Brain(tiny).state_dict()
-    import brain.selfhood.system as system
+    import brain.regions.cingulate as cingulate
 
     class Nothing(nn.Module):
         def __init__(self, *args, **kwargs):
             super().__init__()
 
-    monkeypatch.setattr(system, "Introspection", Nothing)
+    monkeypatch.setattr(cingulate, "Introspection", Nothing)
     torch.manual_seed(0)
     without = Brain(tiny).state_dict()
-    assert set(with_head) - set(without) == {n for n in with_head if n.startswith(ADDED_SINCE)}
+    head = "anterior_cingulate.introspection."
+    assert set(with_head) - set(without) == {n for n in with_head if n.startswith(head)}
     for name, tensor in without.items():
         assert torch.equal(tensor, with_head[name]), name
 
@@ -336,7 +337,7 @@ def test_its_loss_reaches_the_core_not_only_the_head(tiny):
     brain.zero_grad()
     introspection_loss(observation["introspection"], torch.tensor([True, False]),
                        torch.tensor([2, 0])).backward()
-    for region in ("prefrontal_cortex", "hippocampus", "self_system.introspection"):
+    for region in ("prefrontal_cortex", "hippocampus", "anterior_cingulate.introspection"):
         module = brain.get_submodule(region)
         assert any(p.grad is not None and float(p.grad.abs().sum()) > 0
                    for p in module.parameters()), f"{region} takes no gradient from introspection"
@@ -421,8 +422,11 @@ def test_a_checkpoint_from_before_introspection_loads_and_perceives_exactly_as_b
 
     torch.manual_seed(1)
     migrated = Brain(tiny).eval()
+    # A life from before its self cortex has that cortex's layers made from its workspace's
+    # (``checkpoint.seed_self_cortex``): loaded beside every tensor it saved.
+    seeded = seed_self_cortex(migrated, saved, migrated.state_dict())
     loaded, skipped, missing = load_compatible(migrated, saved)
-    assert not skipped and loaded == len(saved)
+    assert not skipped and loaded == len(saved) + len(seeded)
     assert missing and all(name.startswith(ADDED_SINCE) for name in missing)
     assert torch.count_nonzero(migrated.state_dict()[CONDITION][:, 4:]) == 0
 
@@ -473,7 +477,7 @@ def test_the_new_head_costs_no_other_parameter_its_optimizer_moments(tiny, video
 
     assert torch.equal(adam_moments(fresh.optimizer.state[kept])[0],
                        adam_moments(trainer.optimizer.state[before])[0])
-    head = names["self_system.introspection.head.0.weight"]
+    head = names["anterior_cingulate.introspection.head.0.weight"]
     assert not fresh.optimizer.state.get(head)
 
 

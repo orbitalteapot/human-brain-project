@@ -402,12 +402,12 @@ def test_interoception_is_remapped_by_meaning():
     condition = torch.randn(8, 4)
     condition[:, 2] = 0.0
     state = {"thalamus.relay.0.weight": relay.clone(),
-             "self_system.encoder.projections.condition.0.weight": condition.clone()}
+             "insula.encoder.projections.condition.0.weight": condition.clone()}
     meanings = remap_interoception(state, bodies.HUMAN, bodies.load(ROBOT), channels, groups)
     assert torch.equal(state["thalamus.relay.0.weight"][:, 3], relay[:, 1])
-    assert torch.equal(state["self_system.encoder.projections.condition.0.weight"][:, 2],
+    assert torch.equal(state["insula.encoder.projections.condition.0.weight"][:, 2],
                        condition[:, 0])
-    assert torch.equal(state["self_system.encoder.projections.condition.0.weight"][:, 3],
+    assert torch.equal(state["insula.encoder.projections.condition.0.weight"][:, 3],
                        condition[:, 3])                 # temperature had learned: kept
     assert torch.equal(state["thalamus.relay.0.weight"][:, 4], relay[:, 4])
     assert "starts as energy" in meanings["battery"]

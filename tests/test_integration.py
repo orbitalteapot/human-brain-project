@@ -490,7 +490,7 @@ def test_no_parameter_is_dead(tiny, video_file, text_dir, speech_dir, introspect
             if condition.grad is not None and float(condition.grad[:, column].abs().sum()) > 0:
                 felt = True
     assert felt, "the disturbance channel's input column took no gradient"
-    assert any(name.startswith("self_system.introspection.") for name in reached)
+    assert any(name.startswith("anterior_cingulate.introspection.") for name in reached)
 
     sizes = {name: p.numel() for name, p in model.named_parameters()}
     dead = sorted(

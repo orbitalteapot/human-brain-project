@@ -211,7 +211,7 @@ def test_a_grown_checkpoint_keeps_its_core_when_the_senses_are_borrowed(video_fi
         if key in state and state[key].shape == saved["model"][key].shape:
             assert torch.equal(state[key], saved["model"][key]), key
     assert any(k.startswith("prefrontal_cortex.") for k in core)
-    assert any(k.startswith("self_system.") for k in core)
+    assert any(k.startswith("insula.") for k in core)
     # The senses start untrained: no grown sense tensor reached them.
     for key in state:
         if key.startswith(("visual_cortex.", "auditory_cortex.")):
