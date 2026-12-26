@@ -652,3 +652,59 @@ def test_a_look_up_is_cleaned_whole_before_it_is_cut_or_split():
     assert "912" not in url.text and "/now" in url.text and url.removed == {"phones": 1}
     kept = Sanitiser().clean_url("https://example.org/a%2Fb/c")
     assert kept.text == "https://example.org/a%2Fb/c"
+
+
+def test_an_act_is_never_applied_twice_after_a_reconnect():
+    """``RealisticWorld`` met a connection that dropped after an act had gone out by joining
+    again and sending the act once more: the world, which had applied it already, applied it
+    twice (a line said twice, a second grab). An act that was sent is now never sent again;
+    the join's observation answers it."""
+    from test_world_server import BEING as SERVED_BEING, serving
+
+    from world.api import Action
+    from world.realistic_client import RealisticWorld
+
+    world = World(seed=0, start="12:00", people=False)
+    said = []
+    say = world._say
+    world._say = lambda agent, text, source="": (said.append(text), say(agent, text, source))[1]
+    with serving(world, pace="lockstep") as port:
+        client = RealisticWorld(f"ws://127.0.0.1:{port}/ws", being_token=SERVED_BEING, timeout=10, backoff=0.05)
+        client.join("Ada")
+        receive, dropped = client._receive, []
+
+        def drop_once(name):
+            if not dropped:
+                dropped.append(True)
+                raise ConnectionError("the line dropped on the way back")
+            return receive(name)
+
+        client._receive = drop_once
+        client.act("Ada", Action(say="only once"))
+        time.sleep(0.3)
+        client._receive = receive
+        client.act("Ada", Action())
+        client.leave("Ada")
+    assert said.count("only once") == 1, said
+
+
+def test_a_lost_act_the_world_never_applied_is_sent_again_and_one_it_cannot_vouch_for_is_not():
+    """With the act numbers, a world that says which act it applied last gets an act again only
+    when it never applied it (the line dropped on the way there); a world that does not say
+    (the realistic world, as yet) never gets an act twice."""
+    from test_realistic_world import FakeWorld
+
+    from world.api import Action
+    from world.realistic_client import RealisticWorld
+
+    for says in (True, False):
+        fake = FakeWorld()
+        fake.says_acted = says
+        client = RealisticWorld(fake.url, admin_token="", timeout=5, backoff=0.05)
+        client.join("Ada")
+        client.act("Ada", Action())                          # applied: the world knows act 1
+        fake.drop_acts = 1                                   # act 2 is lost on the way there
+        obs = client.act("Ada", Action(forward=0.5))
+        assert len(fake.acts) == (2 if says else 1) and obs.tick == len(fake.acts), says
+        client.close()
+        fake.server.shutdown()

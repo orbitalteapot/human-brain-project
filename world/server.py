@@ -15,6 +15,13 @@ A being (``world.client.RemoteWorld``)::
     <- {"type": "observation", ...}        after the tick that applied the action
     -> {"type": "leave"}
 
+A client may name its run (``"run"``: an id of its own) in its join and number its acts
+(``"seq"``; ``world.realistic_client`` does): every observation on that connection then
+says the number of the last act of that run applied for the being, ``"acted"`` (0 for
+none), beside ``"run"``, so a client that lost its connection on the way back can tell,
+once joined again, whether its act was applied. An act of the run whose number is not past
+``acted`` is not applied again: it is answered with the observation as it is.
+
 API 3 (a robot's senses): a being that joins with ``"depth": true`` is given a depth
 image aligned with its view, one binary frame right after the view (the observation says
 ``"depth": true``); ``"sensors"`` names its body's sensors (``world/sensors.py``).
@@ -196,6 +203,7 @@ class Hub:
         self.task: Optional[asyncio.Task] = None
         self.ticks = 0
         self.runner = None                                 # a scenario playing live
+        self.acted: Dict[str, tuple] = {}                  # a being's last applied act: (run, seq)
 
     async def observation(self, name: str, socket: WebSocket, applied: Optional[Action] = None) -> None:
         """Send ``name``'s observation down its socket: the JSON message, then the view, the
@@ -213,6 +221,10 @@ class Hub:
         depth = obs.depth if self.beings.get(name, {}).get("depth") else None   # API 3
         message = {"type": "observation", "observation": obs.to_dict(), "view": obs.view is not None,
                    "frames": len(frames)}
+        run = self.beings.get(name, {}).get("run")
+        if run:                                           # the last act of its run applied
+            last = self.acted.get(name)
+            message["run"], message["acted"] = run, (last[1] if last is not None and last[0] == run else 0)
         if depth is not None:
             message["depth"] = True
         else:
@@ -242,6 +254,8 @@ class Hub:
                     world.set_action(name, being["action"])
                     being["applied"] = being["action"]
                     being["action"] = None
+                    if being.get("seq") is not None:
+                        self.acted[name] = being.pop("seq")
                     being["waiting"] = True
             for name, visitor in self.visitors.items():
                 if name not in world.names:
@@ -617,7 +631,8 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                                 if message.get("depth") and hasattr(world, "set_depth"):
                                     world.set_depth(name, True)
                                 hub.beings[name] = {"socket": ws, "action": None, "waiting": False,
-                                                    "media": media > 0, "depth": bool(message.get("depth"))}
+                                                    "media": media > 0, "depth": bool(message.get("depth")),
+                                                    "run": str(message.get("run") or "")[:64]}
                                 await hub.observation(name, ws)
                             else:
                                 hub.visitors[name] = {"socket": ws, "forward": 0.0, "strafe": 0.0, "turn": 0.0,
@@ -676,7 +691,16 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                         if action.verb not in VERBS:
                             await ws.send_text(json.dumps({"type": "error", "error": f"unknown verb {action.verb}"}))
                             continue
+                        seq = message.get("seq")
+                        run = str(message.get("run") or hub.beings[name].get("run") or "")[:64]
+                        seq = (run, seq) if isinstance(seq, int) and not isinstance(seq, bool) else None
+                        last = hub.acted.get(name)
+                        if seq is not None and last is not None and last[0] == run and seq[1] <= last[1]:
+                            async with hub.lock:                 # applied already: answered, not again
+                                await hub.observation(name, ws)
+                            continue
                         hub.beings[name]["action"] = action
+                        hub.beings[name]["seq"] = seq
                         if hub.beings[name].pop("left_out", False):
                             print(f"lockstep: {name} acts again; the world waits for it again")
                         await hub.maybe_lockstep()
@@ -727,6 +751,8 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                             await ws.send_text(json.dumps({"type": "error", "error": str(error)}))
                             continue
                         hub.beings[new] = hub.beings.pop(name)
+                        if name in hub.acted:
+                            hub.acted[new] = hub.acted.pop(name)
                         name = new
                         await ws.send_text(json.dumps({"type": "renamed", "name": new}))
                     elif kind_of == "leave" and kind != "host":

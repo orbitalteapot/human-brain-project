@@ -12,8 +12,13 @@ like any other world::
 
 It works against the reference server too. On top of the plain protocol it keeps a body
 connected: a dropped connection or a silent server is met by reconnecting and joining
-again with the same name (the server keeps a being's body while it is away), then the
-request is sent once more. ``timeout`` bounds every wait.
+again with the same name (the server keeps a being's body while it is away). An act is
+applied once, never twice: the join names this client's ``run`` and each act carries a
+number (``seq``), and a world that says which of them it applied last (``acted`` beside
+``run`` in an observation: the reference server does) is sent an act again only when it
+never applied it; with a world that does not say, an act that went out is not sent
+again (the join's own observation answers it: at most once). A request that could not be
+sent at all is sent once more. ``timeout`` bounds every wait.
 
 The realistic world's extensions (ignored by the reference server, never sent to a being's
 own connection) are reached through a separate admin connection: ``hello``, ``scenario``,
@@ -65,6 +70,7 @@ from __future__ import annotations
 import itertools
 import json
 import os
+import secrets
 import time
 from dataclasses import fields
 from pathlib import Path
@@ -174,6 +180,9 @@ class RealisticWorld(WorldClient):
         self._unnamed: set = set()            # joined by a handle: it has no name yet
         self._admin = None
         self._ids = itertools.count(1)
+        self._seq = itertools.count(1)        # each act's number (``seq``) in this client's run
+        self._run = secrets.token_hex(8)
+        self._acted: Dict[str, Optional[int]] = {}   # the last act the world says it applied
         self.audio: Dict[str, List[Tuple[Dict[str, Any], bytes]]] = {}
         self.reconnects = 0
 
@@ -215,6 +224,9 @@ class RealisticWorld(WorldClient):
                 self.audio.setdefault(name, []).append((message, bytes(pcm)))
                 continue
             if kind == "observation":
+                acted = message.get("acted")
+                ours = message.get("run") == self._run and isinstance(acted, int) and not isinstance(acted, bool)
+                self._acted[name] = acted if ours else None
                 view: Optional[bytes] = None
                 if message.get("view"):
                     view = socket.recv(timeout=self.timeout)
@@ -232,7 +244,7 @@ class RealisticWorld(WorldClient):
 
     def _join_message(self, name: str, kind: str, token: str = "") -> str:
         message = {"type": "join", "name": name, "kind": kind, "view": self.view_size, "media": self.media_size,
-                   **join_extras(self.depth, self.sensors)}
+                   "run": self._run, **join_extras(self.depth, self.sensors)}
         if self.want_audio:
             message["audio"] = True
         if name in self._unnamed:
@@ -290,16 +302,26 @@ class RealisticWorld(WorldClient):
                 time.sleep(self.backoff * (2 ** attempt))
         raise ConnectionError(f"could not reach the world at {self.url}: {last}")
 
-    def _request(self, name: str, payload: str) -> Observation:
+    def _request(self, name: str, payload: str, seq: Optional[int] = None) -> Observation:
+        """Send ``payload`` (act number ``seq``) on ``name``'s connection and return the
+        observation that answers it. When the connection fails, join again, and send it again
+        only if the world cannot have applied it: never sent, or the world says the last act it
+        applied is an earlier one. Otherwise the join's observation answers it (see the
+        module: an act is never applied twice)."""
+        sent = False
         try:
             self._sockets[name].send(payload)
+            sent = True
             return self._receive(name)
         except WorldError:
             raise
         except Exception:
             if not self.reconnect:
                 raise
-            self._rejoin(name)
+            obs = self._rejoin(name)
+            acted = self._acted.get(name)
+            if sent and (seq is None or acted is None or acted >= seq):
+                return obs                                 # applied, or it may have been: never twice
             self._sockets[name].send(payload)
             return self._receive(name)
 
@@ -328,7 +350,9 @@ class RealisticWorld(WorldClient):
             raise ValueError(f"unknown verb {action.verb!r}; one of {VERBS}")
         if name not in self._sockets:
             raise WorldError(f"{name} has not joined")
-        return self._request(name, json.dumps({"type": "act", "action": action.to_dict()}))
+        seq = next(self._seq)
+        return self._request(name, json.dumps({"type": "act", "action": action.to_dict(), "seq": seq,
+                                               "run": self._run}), seq)
 
     def rename(self, name: str, new: str) -> None:
         """It was given a name: the world calls it ``new`` from now on, the people use

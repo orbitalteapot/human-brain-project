@@ -43,6 +43,9 @@ class FakeWorld:
         self.joins = []
         self.acts = []
         self.drop_acts = 0          # close the connection on the next n acts
+        self.says_acted = True      # say the last act of the run applied, as the reference server does
+        self.acted = None           # (run, seq) of the last act applied
+        self.run = None             # the run its client named at its join
         self.stall = False          # never answer an act
         self.audio = False
         self.tick = 0
@@ -73,7 +76,11 @@ class FakeWorld:
             ws.send(json.dumps({"type": "audio", "speaker": "Owner", "rate": 16000, "loudness": 0.5, "bearing": 0.1,
                                 "bytes": 6}))
             ws.send(b"\x01\x00\x02\x00\x03\x00")
-        ws.send(json.dumps({"type": "observation", "observation": obs, "view": bool(view)}))
+        message = {"type": "observation", "observation": obs, "view": bool(view)}
+        if self.says_acted and self.run:
+            message["run"] = self.run
+            message["acted"] = self.acted[1] if self.acted is not None and self.acted[0] == self.run else 0
+        ws.send(json.dumps(message))
         if view:
             ws.send(bytes([self.tick % 256]) * (view * view * 3))
 
@@ -85,6 +92,7 @@ class FakeWorld:
             if kind == "join":
                 name, view = message["name"], int(message.get("view") or 0)
                 self.joins.append((name, message.get("kind"), view, message.get("audio", False)))
+                self.run = message.get("run")
                 self.send_obs(ws, name, view)
             elif kind == "act":
                 action = Action.from_dict(message["action"])
@@ -99,6 +107,8 @@ class FakeWorld:
                     continue
                 self.acts.append((name, action))
                 self.tick += 1
+                if message.get("seq") is not None:
+                    self.acted = (message.get("run"), message["seq"])
                 events = ["you picked up the cup"] if action.verb == "grab" else []
                 self.send_obs(ws, name, view, events)
             elif kind == "leave":
