@@ -8,7 +8,8 @@ Before, the bridge and the safety layer ran inside the life's own process
 (``--world robot:<config>``): if that process died, only the robot's own deadman stood
 between the body and the room. Here they run in the owner's container, from the image's
 code (which no self-change reaches), and the life is one client of them, over a Unix
-socket only its account may use (``SO_PEERCRED``)::
+socket only its account may use (``SO_PEERCRED``, ``--allow-uid``; without it, only the
+serving account itself, the socket 0600)::
 
     python live_in_world.py --world robot:/run/hbp-robot/robot.sock ...     # world/robot/remote.py
 
@@ -22,7 +23,8 @@ socket only its account may use (``SO_PEERCRED``)::
    change it (``safety.check_protected``);
 2. the body is connected and **the safety layer started**: the owner's limits sent to the
    driver, its watchdog running (the heartbeat and the e-stop, every 20 ms), the e-stop
-   read once — a driver whose e-stop cannot be read is not served;
+   read once — a driver whose e-stop cannot be read (it fails, or ``estop_known`` is
+   False: a silent ROS 2 estop topic) is not served;
 3. only then is the socket opened and a being accepted. One body is one being: a second
    connection is refused while one is joined.
 
@@ -57,7 +59,7 @@ import tomllib
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from ..api import Action
+from ..api import MAX_VIEW, Action
 from .bridge import RobotWorld
 
 SOCKET = "/run/hbp-robot/robot.sock"
@@ -121,7 +123,10 @@ class RobotServer:
         self.config_path = Path(config)
         self.socket_path = Path(socket_path)
         self.status_path = Path(status) if status else None
-        self.allow_uid = allow_uid
+        # Without --allow-uid only this serving account may use the body (and the socket is
+        # 0600): never anyone who can reach the socket's folder.
+        self.open_to = allow_uid
+        self.allow_uid = allow_uid if allow_uid is not None else os.getuid()
         self.view = int(view)
         self.log = log
         self.realtime = realtime
@@ -155,9 +160,14 @@ class RobotServer:
         bridge.start(PLACEHOLDER)                             # the body, and its safety layer
         try:
             bridge.driver.estop()
+            known = getattr(bridge.driver, "estop_known", lambda: True)()
         except Exception as error:  # noqa: BLE001 — an e-stop that cannot be read is no e-stop
             bridge.leave(PLACEHOLDER)
             self._refuse(f"its e-stop cannot be read ({type(error).__name__}: {error})")
+        if not known:                 # a silent e-stop (no message, or none of late): no body
+            bridge.leave(PLACEHOLDER)
+            self._refuse("its e-stop cannot be read: the robot has not said whether it is pressed "
+                         "(a ROS 2 robot's estop topic must publish at least once a second)")
         alive = bridge.safety._thread is not None and bridge.safety._thread.is_alive()
         if not alive:
             self._refuse("its safety layer did not start")
@@ -184,7 +194,8 @@ class RobotServer:
         self.socket_path.parent.mkdir(parents=True, exist_ok=True)
         with unix_serve(self._session, str(self.socket_path), max_size=None) as server:
             self._server = server
-            os.chmod(self.socket_path, 0o666)                 # who may use it: SO_PEERCRED decides
+            # Who may use it: SO_PEERCRED decides; without --allow-uid, the socket is this account's alone.
+            os.chmod(self.socket_path, 0o666 if self.open_to is not None else 0o600)
             self.state = "accepting"
             self.started.append("accepting")
             self.write_status()
@@ -223,7 +234,7 @@ class RobotServer:
     def _session(self, connection) -> None:
         """One connection: refused unless it comes from the allowed account and no other being is
         joined; otherwise served until it ends, and the body is free again."""
-        if self.allow_uid is not None and self._peer_uid(connection) != self.allow_uid:
+        if self._peer_uid(connection) != self.allow_uid:
             self._refuse_connection(connection, "only the life's account may use its body")
             return
         if not self._busy.acquire(blocking=False):
@@ -256,7 +267,11 @@ class RobotServer:
                             f"this body is {bridge.body_spec.name}, not {wanted}: the life's --body must "
                             f"name the robot's body")}))
                         continue
-                    self._fit(message)
+                    try:
+                        self._fit(message)
+                    except ValueError as error:
+                        connection.send(json.dumps({"type": "error", "error": str(error)}))
+                        continue
                     obs = bridge.join(name, kind=str(message.get("kind") or "being"))
                     self.being, self.state = name, "connected"
                     self.write_status()
@@ -277,9 +292,12 @@ class RobotServer:
             pass
 
     def _fit(self, join: Dict[str, Any]) -> None:
-        """The being's view and depth, as it asks for them."""
+        """The being's view and depth, as it asks for them; ValueError for a view that is not a
+        whole number of pixels up to ``MAX_VIEW``."""
         bridge = self.bridge
-        size = int(join.get("view") or 0)
+        size = join.get("view") or 0
+        if isinstance(size, bool) or not isinstance(size, int) or not 0 <= size <= MAX_VIEW:
+            raise ValueError(f"view is a whole number of pixels up to {MAX_VIEW}, not {size!r}")
         if size != bridge.view_size:
             bridge.view_size = size
             driver = bridge.driver
@@ -354,7 +372,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--config", type=Path, required=True, help="the driver configuration (docs/robot.md)")
     parser.add_argument("--socket", type=Path, default=Path(SOCKET), help=f"where to serve it (default {SOCKET})")
     parser.add_argument("--status", type=Path, default=Path(STATUS), help=f"its status file (default {STATUS})")
-    parser.add_argument("--allow-uid", type=int, default=None, help="the only account that may use it (the life's)")
+    parser.add_argument("--allow-uid", type=int, default=None,
+                        help="the only account that may use it (the life's; deploy passes it); without it, "
+                             "only this serving account may, and the socket is 0600")
     parser.add_argument("--view", type=int, default=448,
                         help="the camera's view before a being asks (default 448, the presets' eye)")
     parser.add_argument("--check", action="store_true",

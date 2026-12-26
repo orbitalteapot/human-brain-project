@@ -18,7 +18,21 @@ Configuration (``ros2.example.toml``, ``[driver.options]``): ``namespace``, ``to
 manufacturer's skill actions: ``{grasp = {name = "/skills/grasp", type =
 "vendor_msgs/action/Grasp", goal = {object_id = "{native}", max_effort = "{force}"},
 success = "success", message = "message"}}``), ``head_joints``, ``map_frame``,
-``base_frame``, ``people_kinds``.
+``base_frame``, ``people_kinds``, ``estop_wait``, ``estop_timeout``.
+
+**The emergency stop fails safe.** The ``estop`` topic must be published at least every
+``estop_timeout`` seconds (``ESTOP_TIMEOUT``, 1 s; e-stop state is usually published at
+10 Hz or more). Before its first message, and whenever its newest message is older than
+that, the e-stop reads *pressed*: a silent topic is an e-stop nobody can see, and the
+safety layer stops and latches the body until a person resets it. ``connect`` waits up to
+``estop_wait`` seconds (``ESTOP_WAIT``, 5 s) for the first message; the robot role
+(``world/robot/serve.py``) refuses to serve a body whose e-stop it still cannot read then
+(``estop_known``).
+
+**A walk holds for its own time.** A walk's velocity is published once and kept by the
+robot's controller; the driver itself publishes a zero velocity when the walk's ``ttl``
+(0.5 s from the bridge) has passed without a newer command for the base (``_lapse``), so
+the body does not rely on the safety layer's heartbeat watchdog alone to stop walking.
 """
 
 from __future__ import annotations
@@ -36,7 +50,8 @@ from .driver import (SKILLS, AudioChunk, CameraFrame, Contact, Detection, Person
 #: message or action type, why the bridge or the safety layer needs it).
 REQUIREMENTS: Tuple[Tuple[str, str, str, str], ...] = (
     ("hardware emergency stop state", "topic estop", "std_msgs/msg/Bool",
-     "the safety layer reacts to it; the robot must ALSO cut motion itself"),
+     "published at least once a second; silent or stale reads as pressed; the robot must ALSO cut "
+     "motion itself"),
     ("deadman on the brain's heartbeat", "topic brain/heartbeat (published here)", "std_msgs/msg/Header",
      "the robot stops by itself if it is silent longer than the deadline in frame_id"),
     ("velocity command with a timeout", "topic cmd_vel", "geometry_msgs/msg/Twist",
@@ -85,6 +100,10 @@ ACTIONS: Dict[str, str] = {
     "gripper": "gripper_controller/gripper_cmd",
 }
 CONTACT_TOPICS = ("contacts/torso", "contacts/left_hand", "contacts/right_hand", "contacts/bumper")
+#: Seconds ``connect`` waits for the e-stop topic's first message, and the most its newest
+#: message may be old before the e-stop reads pressed (see the module).
+ESTOP_WAIT = 5.0
+ESTOP_TIMEOUT = 1.0
 
 
 def available() -> bool:
@@ -104,7 +123,9 @@ class Ros2Driver(RobotDriver):
                  actions: Optional[Dict[str, str]] = None, skills: Optional[Dict[str, Dict[str, Any]]] = None,
                  head_joints: Tuple[str, str] = ("head_yaw", "head_pitch"), map_frame: str = "map",
                  base_frame: str = "base_link", contact_topics: Tuple[str, ...] = CONTACT_TOPICS,
-                 approach: float = 0.7, eye_height: float = 1.6, gripper_open: float = 0.08):
+                 approach: float = 0.7, eye_height: float = 1.6, gripper_open: float = 0.08,
+                 estop_wait: float = ESTOP_WAIT, estop_timeout: float = ESTOP_TIMEOUT,
+                 clock=time.monotonic):
         if not available():
             raise RuntimeError(
                 "ROS 2 is not available here (no rclpy). Run on the robot's ROS 2 computer or "
@@ -123,6 +144,10 @@ class Ros2Driver(RobotDriver):
         self.capabilities = tuple(s for s in SKILLS if s in builtin or s in self.skill_actions)
         self._lock = threading.RLock()
         self._latest: Dict[str, Any] = {}
+        self._arrived: Dict[str, float] = {}                        # topic key -> when its newest came
+        self.estop_wait, self.estop_timeout = float(estop_wait), float(estop_timeout)
+        self.clock = clock
+        self._base = 0                                              # commands to the base so far
         self._words: List[Heard] = []
         self._pcm = bytearray()
         self._goals: Dict[str, Tuple[Skill, Any, float]] = {}      # skill id -> (skill, goal handle, started)
@@ -166,10 +191,7 @@ class Ros2Driver(RobotDriver):
         self._types = {"Twist": Twist, "SpeedLimit": SpeedLimit, "Header": Header, "String": String}
 
         def keep(key):
-            def store(message):
-                with self._lock:
-                    self._latest[key] = message
-            return store
+            return lambda message: self._store(key, message)
 
         sensor = qos_profile_sensor_data
         for key, kind, qos in (("odom", Odometry, sensor), ("color", Image, sensor),
@@ -216,6 +238,25 @@ class Ros2Driver(RobotDriver):
         for key, client in self._clients.items():
             if not client.wait_for_server(timeout_sec=5.0):
                 node.get_logger().warn(f"no action server for {key}: that skill will fail")
+        if not self.wait_for_estop():
+            node.get_logger().error(f"no message on the e-stop topic {topic.get('estop')!r} within "
+                                    f"{self.estop_wait:g} s: the e-stop reads pressed until one comes")
+
+    def _store(self, key: str, message: Any) -> None:
+        """Keep ``message`` as the newest of ``key``'s topic, and when it came."""
+        with self._lock:
+            self._latest[key] = message
+            self._arrived[key] = self.clock()
+
+    def wait_for_estop(self, timeout: Optional[float] = None) -> bool:
+        """Wait up to ``timeout`` seconds (default ``estop_wait``) for the e-stop to be read;
+        whether it is (``estop_known``)."""
+        deadline = time.monotonic() + (self.estop_wait if timeout is None else float(timeout))
+        while not self.estop_known():
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
+        return True
 
     def disconnect(self) -> None:
         """Stop the body, then shut the node down."""
@@ -235,10 +276,21 @@ class Ros2Driver(RobotDriver):
         with self._lock:
             self._pcm.extend(bytes(message.data))
 
+    def estop_known(self) -> bool:
+        """Whether the e-stop is read now: its topic has a message no older than
+        ``estop_timeout`` seconds."""
+        with self._lock:
+            at = self._arrived.get("estop")
+            return self._latest.get("estop") is not None and at is not None and \
+                self.clock() - at <= self.estop_timeout
+
     def estop(self) -> bool:
-        """Whether the robot's ``estop`` topic last said pressed (False before its first message)."""
-        message = self._latest.get("estop")
-        return bool(message.data) if message is not None else False
+        """Whether the e-stop is pressed: what its topic last said, or pressed when it cannot be
+        read (no message yet, or none for ``estop_timeout`` seconds: see the module)."""
+        if not self.estop_known():
+            return True
+        with self._lock:
+            return bool(self._latest["estop"].data)
 
     def sense(self) -> Sensing:
         """The newest message of each topic as one ``Sensing``: the pose from tf, the velocity from
@@ -391,8 +443,11 @@ class Ros2Driver(RobotDriver):
             self.stop("asked to stop")
             return
         if skill.name == "walk":
-            self._twist(*skill.velocity)
+            self._walk(skill)
             return
+        if skill.channel == "base":
+            with self._lock:
+                self._base += 1                                     # a newer command: no walk lapses into it
         if skill.name == "say":
             message = self._types["String"]()
             message.data = skill.text
@@ -409,6 +464,25 @@ class Ros2Driver(RobotDriver):
         with self._lock:
             self._goals[skill.id] = (skill, future, time.monotonic())
             self._channel[skill.channel] = skill.id
+
+    def _walk(self, skill: Skill) -> None:
+        """Publish a walk's velocity, and a zero velocity when its ``ttl`` has passed without a
+        newer command for the base."""
+        with self._lock:
+            self._base += 1
+            ident = self._base
+        self._twist(*skill.velocity)
+        if any(skill.velocity):
+            timer = threading.Timer(max(float(skill.ttl), 0.0), self._lapse, args=(ident,))
+            timer.daemon = True
+            timer.start()
+
+    def _lapse(self, ident: int) -> None:
+        """A walk's time is up: stop it, unless a newer command for the base came since."""
+        with self._lock:
+            latest = self._base == ident
+        if latest and self.node is not None:                        # not after the node is gone
+            self._twist(0.0, 0.0, 0.0)
 
     def _goal(self, skill: Skill):
         """The action client's key and the goal for ``skill``: a configured skill action, its goal

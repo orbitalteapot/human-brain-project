@@ -252,8 +252,15 @@ class RobotDriver:
         raise NotImplementedError
 
     def estop(self) -> bool:
-        """Whether the hardware emergency stop is pressed now (cheap; polled often)."""
+        """Whether the hardware emergency stop is pressed now (cheap; polled often). A driver
+        that cannot read it now says pressed (``estop_known`` False)."""
         return False
+
+    def estop_known(self) -> bool:
+        """Whether ``estop`` reads the hardware now (a driver whose e-stop arrives as messages
+        says False before the first and when they stop: ``ros2_driver``). The robot role does
+        not serve a body whose e-stop it cannot read."""
+        return True
 
     # -------------------------------------------------------------- skills
     def start(self, skill: Skill) -> None:                         # pragma: no cover

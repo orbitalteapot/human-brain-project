@@ -245,7 +245,9 @@ class Sanitiser:
 
     def clean_url(self, url: str) -> Cleaned:
         """A web address with the same details taken out of its path, query and fragment
-        (never its host: a different host would be a different site)."""
+        (never its host: a different host would be a different site). The path is cleaned as
+        one text, its segments decoded, so a detail written across them (``/912/34/567``) is
+        found as it would be in words; an encoded ``/`` inside a segment stays one."""
         parts = urlsplit(str(url or ""))
         removed: Dict[str, int] = {}
 
@@ -255,8 +257,10 @@ class Sanitiser:
                 removed[key] = removed.get(key, 0) + value
             return cleaned.text
 
-        path = "/".join(quote(take(unquote(segment)), safe="@:+,;=!$&'()*~-._")
-                        for segment in parts.path.split("/"))
+        inner = "\x00"                       # an encoded slash inside a segment, kept apart
+        decoded = "/".join(unquote(segment).replace("/", inner) for segment in parts.path.split("/"))
+        path = "/".join(quote(segment.replace(inner, "/"), safe="@:+,;=!$&'()*~-._")
+                        for segment in take(decoded).split("/"))
         query = urlencode([(take(k), take(v)) for k, v in parse_qsl(parts.query, keep_blank_values=True)]) \
             if parts.query else ""
         fragment = take(unquote(parts.fragment)) if parts.fragment else ""

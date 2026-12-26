@@ -29,7 +29,10 @@ and ``t`` (Unix time, seconds) where it applies:
 * ``{"k": "d", "n", "t", "s": change}`` — a delta: only what changed since the frame
   before. In each category an id maps to the fields that changed (a new id to all its
   fields, a gone id to ``null``); ``env`` maps fields directly.
-* ``{"k": "session", "n", "t", "begin" | "end": id}`` — a research session began or ended.
+* ``{"k": "session", "n", "t", "end": id}`` — a research session ended: the last line
+  before the ``end`` of the segment that held its last frames. No line marks a session's
+  beginning: the segment before is sealed when one begins, and the next segment's head
+  lists it in ``sessions`` (as it lists every session open while the segment is written).
 * ``{"k": "end", "n", "t", "frames"}`` — last, when the segment was sealed (a segment
   without it was cut short).
 

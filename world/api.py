@@ -25,6 +25,11 @@ API_VERSION = 3                    # 3: skills (go_to, stop; a body's skill, han
                                    #    a robot's senses (depth, contacts, battery,
                                    #    temperatures); 2: activities. Each additive.
 TICK_SECONDS = 0.2                 # a being decides five times a second of world time
+#: The largest view (and depth beside it) and film frame a being may ask for, pixels a side.
+#: The brain sees at most 448 px (``brain/config.py``: the presets that borrow vision) and the
+#: largest eye any tool asks for is 512 px (``scripts/screenshots.py --eye-size``); twice that
+#: is room enough, and a world refuses more (a 30,000 px view alone would be 2.7 GB a frame).
+MAX_VIEW = 1024
 
 # What a being can do with its hands and body, besides moving and speaking.
 VERBS: Tuple[str, ...] = (

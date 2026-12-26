@@ -254,7 +254,7 @@ topic and action name is configurable (`ros2.example.toml`).
 
 | What | Interface | Why |
 |---|---|---|
-| Hardware e-stop state | topic `estop` (`std_msgs/Bool`) | the safety layer reacts; the robot must **also** cut motion itself |
+| Hardware e-stop state | topic `estop` (`std_msgs/Bool`), at least once a second | the safety layer reacts; silent (nothing within 5 s of starting) or stale (nothing for 1 s) reads as pressed, and a body whose e-stop is silent at start is not served; the robot must **also** cut motion itself |
 | A deadman on the brain's heartbeat | topic `brain/heartbeat` (published here) | the robot stops if it is silent past the deadline |
 | A velocity command with a timeout | topic `cmd_vel` | the brain's locomotion; the robot must stop within ~0.5 s without a new one |
 | A speed limit for all navigation | topic `speed_limit` | the safety layer's limit |

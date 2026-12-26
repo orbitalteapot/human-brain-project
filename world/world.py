@@ -899,10 +899,12 @@ class World(WorldClient):
 
     def _move(self, agent: Agent, forward: float, strafe: float) -> None:
         """Walk ``agent`` by ``forward`` and ``strafe`` (each -1 to 1) for one tick, slower
-        when it is exhausted, in pain or its legs are overheated. Blocked, it slides along
-        whatever is in the way (the longer of the two axis moves that is free); walking into
-        something at more than 0.2 m/s while barely moving is a bump (``_bump``), once per
-        thing until it walks free."""
+        when it is exhausted, in pain or its legs are overheated. The whole way of the step is
+        checked, not only where it ends (``_path_blocked``: a step longer than the body is
+        wide would pass a thin wall). Blocked, it slides along whatever is in the way (the
+        longer of the two axis moves that is free); walking into something at more than
+        0.2 m/s while barely moving is a bump (``_bump``), once per thing until it walks
+        free."""
         v_forward = forward * (agent.walk_speed if forward >= 0 else agent.back_speed)
         v_strafe = strafe * agent.strafe_speed
         scale = 1.0
@@ -919,13 +921,13 @@ class World(WorldClient):
         if intended <= 0:
             return
         x0, y0 = agent.x, agent.y
-        hit = self._body_blocked(x0 + dx, y0 + dy, agent.radius, agent.id)
+        hit = self._path_blocked(x0, y0, dx, dy, agent.radius, agent.id)
         if hit is None:
             agent.x, agent.y = x0 + dx, y0 + dy
         else:
             best = None
             for sx, sy in ((dx, 0.0), (0.0, dy)):
-                if (sx or sy) and self._body_blocked(x0 + sx, y0 + sy, agent.radius, agent.id) is None:
+                if (sx or sy) and self._path_blocked(x0, y0, sx, sy, agent.radius, agent.id) is None:
                     if best is None or abs(sx) + abs(sy) > abs(best[0]) + abs(best[1]):
                         best = (sx, sy)
             if best is not None:
@@ -942,6 +944,21 @@ class World(WorldClient):
                 self._bump(agent, hit, attempted)
         else:
             agent.bumping = None
+
+    def _path_blocked(self, x: float, y: float, dx: float, dy: float, radius: float,
+                      ignore: Optional[str]) -> Optional[str]:
+        """What a body of ``radius`` at (x, y) meets moving by (dx, dy), checked every half
+        radius along the way and at its end (``_body_blocked``), or None. A body already
+        touching something where it stands is checked where the step ends only, so it can
+        always step free."""
+        if self._body_blocked(x, y, radius, ignore) is not None:
+            return self._body_blocked(x + dx, y + dy, radius, ignore)
+        steps = max(1, math.ceil(math.hypot(dx, dy) / max(radius * 0.5, 1e-3)))
+        for i in range(1, steps + 1):
+            hit = self._body_blocked(x + dx * i / steps, y + dy * i / steps, radius, ignore)
+            if hit is not None:
+                return hit
+        return None
 
     def _what(self, observer: Agent, tag: str) -> str:
         if tag in self.agents:
@@ -1616,7 +1633,11 @@ class World(WorldClient):
         self._fall_asleep(agent, "you fell asleep")
 
     def _fall_asleep(self, agent: Agent, text: str) -> None:
+        """It falls asleep (or a robot body shuts down): what it was doing stops, and so does
+        its walking (a sleeper's action is not applied, so a speed left as it was would walk on:
+        footsteps, a walker's draw, never still at a charger)."""
         agent.skill, agent.queued = None, None
+        agent.speed, agent.bumping = 0.0, None
         agent.asleep = True
         agent.gesture = ""
         agent.gaze_yaw = agent.gaze_pitch = 0.0

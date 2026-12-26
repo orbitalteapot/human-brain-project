@@ -40,7 +40,7 @@ from .sensors import (CameraModel, DepthModel, RobotBody, SensorSpec, db_gain, e
 #: The charger's place when the house has none: by the bedroom's north wall, near where a
 #: being wakes (``place.spawn["being"]``).
 CHARGER_AT = (3.6, 7.72)
-#: A body that shut down away from its charger is carried there after this long.
+#: A body that shut down away from its charger is carried there after this long (once a shut-down).
 RESCUE_SECONDS = 600.0
 #: Fall impact: the head's height fallen through, roughly (m).
 FALL_HEIGHT = 1.0
@@ -60,6 +60,7 @@ class Senses:
     from_body: bool = False                 # chosen by its body file, not by the world or a join
     shut_down: bool = False
     shut_at: int = 0
+    rescued: bool = False                   # carried to its charger in this shut-down already
     last_turn: Tuple[float, float] = (0.0, 0.0)   # heading + gaze yaw, gaze pitch at the last view
     last_tick: int = -1
 
@@ -192,7 +193,7 @@ def live(world, agent) -> bool:
         return False
     stop = s.spec.battery.shutdown
     if not s.shut_down and robot.soc <= stop and not robot.charging:
-        s.shut_down, s.shut_at = True, world.tick
+        s.shut_down, s.shut_at, s.rescued = True, world.tick, False
         world._fall_asleep(agent, "your battery is empty: you shut down")
         return True
     if s.shut_down:
@@ -201,8 +202,9 @@ def live(world, agent) -> bool:
             agent.asleep = True                       # so that waking says so
             world._wake(agent, "you started up again")
             return True
-        if not robot.charging and (world.tick - s.shut_at) * TICK_SECONDS >= RESCUE_SECONDS:
+        if not robot.charging and not s.rescued and (world.tick - s.shut_at) * TICK_SECONDS >= RESCUE_SECONDS:
             found = charger(world)
+            s.rescued = True                          # once a shut-down: not every tick after
             if found is not None:
                 x, y, _ = world.thing_position(found)
                 agent.seat, agent._seat_z, agent.posture = None, 0.0, "sitting"

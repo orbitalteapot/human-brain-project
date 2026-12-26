@@ -7,6 +7,7 @@ test client, which runs its lifespan (and so the world's clock) on a thread of i
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 import pytest
 
@@ -409,3 +410,414 @@ def test_the_remote_takes_no_moment_or_volume_that_is_not_a_number(tmp_path):
             ws.send_json({"type": "screen", **asked})
             assert not ws.receive_json()["ok"], asked
         json.dumps(world.snapshot(), allow_nan=False)
+
+
+# ------------------------------------------------------------------ the ROS 2 body's e-stop
+def _ros2(monkeypatch, **options):
+    """A ROS 2 driver built where there is no ROS 2 (nothing of it is connected)."""
+    from world.robot import ros2_driver
+
+    monkeypatch.setattr(ros2_driver, "available", lambda: True)
+    return ros2_driver.Ros2Driver(**options)
+
+
+def test_a_ros2_e_stop_that_is_silent_or_stale_reads_pressed(monkeypatch):
+    """The ROS 2 driver read its e-stop topic as "not pressed" before its first message and
+    for ever after its publisher went quiet: a robot whose e-stop nobody could see was served
+    and walked. Silent or stale now reads pressed."""
+    from types import SimpleNamespace
+
+    assert _ros2(monkeypatch).estop(), "an e-stop never heard from read as released"
+    now = [100.0]
+    driver = _ros2(monkeypatch, clock=lambda: now[0], estop_timeout=1.0)
+    assert driver.estop() and not driver.estop_known()          # nothing heard yet: pressed
+    driver._store("estop", SimpleNamespace(data=False))
+    assert not driver.estop() and driver.estop_known()
+    now[0] += 0.9
+    assert not driver.estop()
+    now[0] += 0.2                                               # silent for more than a second
+    assert driver.estop() and not driver.estop_known()
+    began = time.monotonic()
+    assert not driver.wait_for_estop(0.2)                       # the start-up wait is bounded
+    assert time.monotonic() - began < 2.0
+    driver._store("estop", SimpleNamespace(data=True))
+    assert driver.wait_for_estop(0.2) and driver.estop()
+
+
+def test_the_robot_role_does_not_serve_a_body_whose_e_stop_it_cannot_read(tmp_path):
+    from world.robot.serve import RobotServer
+
+    safety = (Path(__file__).resolve().parents[1] / "world" / "robot" / "safety.toml").as_posix()
+    config = tmp_path / "robot.toml"
+    config.write_text(f"""
+[driver]
+kind = "test_review_world:SilentEstop"
+[driver.options]
+start = "08:00"
+[perception]
+detector = "standin"
+[safety]
+config = "{safety}"
+[estop]
+source = "sim"
+""")
+    server = RobotServer(config, tmp_path / "robot.sock", tmp_path / "status.json", view=32,
+                         log=lambda *_: None)
+    with pytest.raises(SystemExit, match="e-stop cannot be read"):
+        server.start()
+    assert not (tmp_path / "robot.sock").exists()
+
+
+from world.robot.sim_driver import SimDriver  # noqa: E402
+
+
+class SilentEstop(SimDriver):
+    """A simulated body whose e-stop says nothing (as a silent ROS 2 estop topic)."""
+
+    def estop_known(self) -> bool:
+        return False
+
+
+def test_a_ros2_walk_stops_when_its_time_is_up(monkeypatch):
+    """A walk was published once as a velocity and kept by the robot's controller until the
+    next command: only the safety layer's heartbeat watchdog stopped a body whose brain went
+    quiet. The driver now stops a walk itself when its ``ttl`` passes without a newer one."""
+    from world.robot.driver import Skill
+
+    driver = _ros2(monkeypatch)
+    driver.node = object()                                      # connected, as far as this is concerned
+    sent = []
+    driver._twist = lambda *velocity: sent.append(velocity)
+    driver.start(Skill("walk", velocity=(0.3, 0.0, 0.0), ttl=0.1))
+    assert _wait(lambda: sent[-1] == (0.0, 0.0, 0.0), 2.0), sent
+    sent.clear()
+    driver.start(Skill("walk", velocity=(0.3, 0.0, 0.0), ttl=0.4))
+    time.sleep(0.2)
+    driver.start(Skill("walk", velocity=(0.2, 0.0, 0.0), ttl=0.4))    # renewed in time
+    time.sleep(0.3)
+    assert sent[-1] == (0.2, 0.0, 0.0), "a renewed walk was stopped by the one before it"
+    assert _wait(lambda: sent[-1] == (0.0, 0.0, 0.0), 2.0)
+
+
+# ------------------------------------------------------------------ what a being may ask for
+def test_a_being_may_not_ask_for_a_view_past_the_largest_any_use_needs():
+    """A being's join named any view and film frame size, rendered every tick: a 30,000 px
+    view alone is 2.7 GB a frame. A size is now a whole number of pixels up to ``MAX_VIEW``
+    (twice the largest eye any tool asks for); anything else is refused, the connection kept."""
+    world = World(seed=0, start="12:00", people=False)
+    app = _app(world, pace="lockstep")
+    with TestClient(app) as client, client.websocket_connect("/ws") as ws:
+        for asked in ({"view": 1100}, {"media": 10 ** 6}, {"view": "large"}, {"view": -1}):
+            ws.send_json({"type": "join", "name": "Ada", "kind": "being", "token": BEING, **asked})
+            answer = ws.receive_json()
+            assert answer["type"] == "error" and "pixels" in answer["error"], asked
+        assert "Ada" not in world.names
+        ws.send_json({"type": "join", "name": "Ada", "kind": "being", "token": BEING, "view": 16})
+        assert ws.receive_json()["observation"]["view_size"] == 16
+
+
+def test_a_malformed_message_is_answered_and_the_connection_kept():
+    """Text that is not JSON, a binary message, a word where a number goes, an action that is
+    not an object: each raised out of the socket's handler, which closed the connection with a
+    traceback in the server's log. Each is now answered with an error, and the connection
+    goes on."""
+    world = World(seed=0, start="12:00", people=False)
+    app = _app(world, pace="lockstep", allow_guests=True)
+    with TestClient(app) as client, client.websocket_connect("/ws") as ws, \
+            client.websocket_connect("/ws") as guest:
+        guest.send_json({"type": "join", "name": "x", "kind": "visitor"})
+        assert guest.receive_json()["type"] == "joined"
+        for bad in ({"type": "input", "forward": "fast"}, {"type": "screen", "op": "seek", "seconds": "soon"}):
+            guest.send_json(bad)
+            while (answer := guest.receive_json())["type"] == "tick":
+                pass
+            assert answer["type"] == "error" or answer.get("ok") is False, bad
+        ws.send_text("this is not JSON")
+        assert ws.receive_json()["type"] == "error"
+        ws.send_bytes(b"\x00\x01")
+        assert ws.receive_json()["type"] == "error"
+        ws.send_json({"type": "join", "name": "Ada", "kind": "being", "token": BEING})
+        tick = ws.receive_json()["observation"]["tick"]
+        ws.send_json({"type": "act", "action": "forward"})
+        assert ws.receive_json()["type"] == "error"
+        ws.send_json({"type": "act", "action": {"forward": 1.0}})
+        message = ws.receive_json()
+        assert message["type"] == "observation" and message["observation"]["tick"] > tick
+
+
+def test_the_world_believes_x_forwarded_for_from_the_door_only(monkeypatch, tmp_path):
+    """``python -m world.server`` ran uvicorn with its default proxy headers, which take
+    ``X-Forwarded-For`` from 127.0.0.1: a request made on this machine could name any client
+    address. Servers here believe it from the door alone (``uvicorn_proxy_options``)."""
+    import sys
+
+    import uvicorn
+
+    from world import server
+
+    ran = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **options: ran.update(options))
+    monkeypatch.delenv("HBP_TRUSTED_PROXY", raising=False)
+    monkeypatch.setattr(sys, "argv", ["world.server", "--no-people", "--clock", "sim",
+                                      "--admin-token", ADMIN, "--being-token-file", str(tmp_path / "being"),
+                                      "--visitors-file", str(tmp_path / "visitors.json")])
+    server.main()
+    assert ran.get("proxy_headers") is False
+    monkeypatch.setenv("HBP_TRUSTED_PROXY", "10.0.0.2")
+    server.main()
+    assert ran["proxy_headers"] is True and ran["forwarded_allow_ips"] == "10.0.0.2"
+
+
+def test_without_allow_uid_the_robot_is_its_serving_accounts_alone(tmp_path):
+    """``--allow-uid`` was optional and, without it, anyone who could reach the robot's 0666
+    socket could drive the body. Without it now, the socket is 0600 and only the serving
+    account itself may use the body."""
+    import json as _json
+    import os
+    import stat
+    import threading
+
+    from world.robot.serve import RobotServer
+
+    safety = (Path(__file__).resolve().parents[1] / "world" / "robot" / "safety.toml").as_posix()
+    config = tmp_path / "robot.toml"
+    config.write_text(f"""
+[driver]
+kind = "sim"
+[driver.options]
+start = "08:00"
+[perception]
+detector = "standin"
+[safety]
+config = "{safety}"
+[estop]
+source = "sim"
+""")
+    server = RobotServer(config, tmp_path / "robot.sock", tmp_path / "status.json", view=32, log=lambda *_: None)
+    server.start()
+    ready = threading.Event()
+    threading.Thread(target=server.serve, kwargs={"ready": ready}, daemon=True).start()
+    try:
+        assert ready.wait(30)
+        assert stat.S_IMODE(os.stat(tmp_path / "robot.sock").st_mode) == 0o600
+        server._peer_uid = lambda connection: os.getuid() + 1          # someone else's process
+        from websockets.sync.client import unix_connect
+
+        with unix_connect(str(tmp_path / "robot.sock")) as connection:
+            connection.send(_json.dumps({"type": "join", "name": "Kit"}))
+            assert "only the life's account" in _json.loads(connection.recv(timeout=10))["error"]
+    finally:
+        server.stop()
+
+
+def test_the_library_reads_no_subtitles_through_a_link_and_takes_no_other_sites_page(tmp_path):
+    """A film's subtitle file that was a link (to anything shaped like subtitles elsewhere on
+    the world PC) was read and its words served; and the standalone library (``python -m
+    world.library serve``, for the realistic world) took requests from any site's page in a
+    browser on the home network, which the world's own routes refuse."""
+    from synthetic_library import write_library
+
+    from world.library import Library, create_app
+
+    root = write_library(tmp_path / "lib")
+    film = next(root.glob("films/*.mp4"))
+    secret = tmp_path / "elsewhere.srt"
+    secret.write_text("1\n00:00:00,000 --> 00:00:30,000\nthe owner's private words\n")
+    for side in film.parent.glob(film.stem + ".*"):
+        if side.suffix in (".srt", ".vtt"):
+            side.unlink()
+    film.with_suffix(".srt").symlink_to(secret)
+    film.with_name(film.stem + ".transcript.jsonl").symlink_to(secret)
+    library = Library(root)
+    item = next(i for i in library.items.values() if i.kind == "film")
+    assert not any("private" in line[2] for line in library.dialogue(item.id))
+    client = TestClient(create_app(library))
+    assert client.get("/catalogue").status_code == 200
+    assert client.get("/catalogue", headers={"Origin": "http://elsewhere.example"}).status_code == 403
+
+
+def test_a_look_up_is_cleaned_whole_before_it_is_cut_or_split():
+    """The gateway cut a search to 400 characters before cleaning it, so a phone number at the
+    cut lost the digits that made it one and the rest left the house; and an address's path
+    was cleaned segment by segment, so a number written across its slashes was never seen."""
+    from world.web_gateway import MAX_QUERY, Gateway
+    from world.web_privacy import Sanitiser
+
+    gateway = Gateway({"searxng": "", "blocklist": []})
+    query = "c" * (MAX_QUERY - 12) + " call 912 34 567 tonight"     # the cut falls after "912 34"
+    result = gateway.search(query)
+    assert "912" not in result["query"] and result["removed"].get("phones") == 1
+    assert len(result["query"]) <= MAX_QUERY
+    url = Sanitiser().clean_url("https://example.org/call/912/34/567/now?x=1")
+    assert "912" not in url.text and "/now" in url.text and url.removed == {"phones": 1}
+    kept = Sanitiser().clean_url("https://example.org/a%2Fb/c")
+    assert kept.text == "https://example.org/a%2Fb/c"
+
+
+def test_an_act_is_never_applied_twice_after_a_reconnect():
+    """``RealisticWorld`` met a connection that dropped after an act had gone out by joining
+    again and sending the act once more: the world, which had applied it already, applied it
+    twice (a line said twice, a second grab). An act that was sent is now never sent again;
+    the join's observation answers it."""
+    from test_world_server import BEING as SERVED_BEING, serving
+
+    from world.api import Action
+    from world.realistic_client import RealisticWorld
+
+    world = World(seed=0, start="12:00", people=False)
+    said = []
+    say = world._say
+    world._say = lambda agent, text, source="": (said.append(text), say(agent, text, source))[1]
+    with serving(world, pace="lockstep") as port:
+        client = RealisticWorld(f"ws://127.0.0.1:{port}/ws", being_token=SERVED_BEING, timeout=10, backoff=0.05)
+        client.join("Ada")
+        receive, dropped = client._receive, []
+
+        def drop_once(name):
+            if not dropped:
+                dropped.append(True)
+                raise ConnectionError("the line dropped on the way back")
+            return receive(name)
+
+        client._receive = drop_once
+        client.act("Ada", Action(say="only once"))
+        time.sleep(0.3)
+        client._receive = receive
+        client.act("Ada", Action())
+        client.leave("Ada")
+    assert said.count("only once") == 1, said
+
+
+def test_a_lost_act_the_world_never_applied_is_sent_again_and_one_it_cannot_vouch_for_is_not():
+    """With the act numbers, a world that says which act it applied last gets an act again only
+    when it never applied it (the line dropped on the way there); a world that does not say
+    (the realistic world, as yet) never gets an act twice."""
+    from test_realistic_world import FakeWorld
+
+    from world.api import Action
+    from world.realistic_client import RealisticWorld
+
+    for says in (True, False):
+        fake = FakeWorld()
+        fake.says_acted = says
+        client = RealisticWorld(fake.url, admin_token="", timeout=5, backoff=0.05)
+        client.join("Ada")
+        client.act("Ada", Action())                          # applied: the world knows act 1
+        fake.drop_acts = 1                                   # act 2 is lost on the way there
+        obs = client.act("Ada", Action(forward=0.5))
+        assert len(fake.acts) == (2 if says else 1) and obs.tick == len(fake.acts), says
+        client.close()
+        fake.server.shutdown()
+
+
+def test_a_fast_step_does_not_pass_through_a_wall():
+    """Walking checked only where a step ends: a body whose step in one tick is longer than its
+    width (a fast body file, a small body) ended on the far side of a thin wall as if it were
+    not there. The whole way of the step is checked now."""
+    from world.api import Action
+
+    world = World(seed=0, start="12:00", people=False)
+    world.join("Ada")
+    agent = world.agent("Ada")
+    world.place_agent("Ada", 4.6, 4.0, 0.0)                  # facing the hall's west wall (x = 5)
+    assert world._body_blocked(5.8, 4.0, agent.radius, agent.id) is None   # free beyond it
+    agent.walk_speed = 6.0                                   # 1.2 m a tick
+    obs = world.act("Ada", Action(forward=1.0))
+    assert agent.x < 5.0, f"walked through the wall to x = {agent.x:.2f}"
+    assert any("bumped" in e for e in obs.events)
+
+
+def test_the_snapshots_format_says_what_is_written(tmp_path):
+    """The format promised a ``session`` line when a research session begins, which neither
+    world writes: a session's beginning is a new segment whose head lists it. Every kind of
+    line written is described, and the session line as it is."""
+    import re
+
+    from world import snapshots
+    from world.snapshots import SnapshotWriter, lines
+
+    world = World(seed=0, start="12:00", people=False)
+    world.join("Ada")
+    writer = SnapshotWriter(tmp_path, rate=5.0, mode="session", fsync=False).attach(world)
+    writer.begin_session("s-1")
+    world.step(3)
+    sealed = writer.end_session("s-1")
+    writer.close()
+    written = [line for info in sealed for line in lines(tmp_path / info["file"])]
+    doc = snapshots.__doc__
+    for kind in {line["k"] for line in written}:
+        assert f'"k": "{kind}"' in doc, kind
+    session = [line for line in written if line["k"] == "session"]
+    assert session and all(set(line) == {"k", "n", "t", "end"} for line in session)
+    described = re.search(r'\{"k": "session"[^}]*\}', doc).group(0)
+    assert '"begin"' not in described and '"end"' in described, described
+    assert written[0]["k"] == "head" and written[0]["sessions"] == ["s-1"]
+
+
+def test_a_fast_walk_to_something_does_not_pass_through_a_closed_door():
+    """``go_to``'s own walking (``world/skills.py``) checked only where each step ends too: a
+    fast body walked a planned path through a door closed after the plan was made."""
+    import copy
+
+    from world.api import Action
+    from world.skills import Goal, Skill
+
+    world = World(seed=0, start="12:00", people=False)
+    world.join("Ada")
+    agent = world.agent("Ada")
+    world.place_agent("Ada", 4.6, 6.0, 0.0)                  # west of the closed bedroom door (x = 5)
+    assert not world.doors["bedroom_door"].open
+    agent.spec = copy.copy(agent.spec)
+    agent.spec.walk_speed = 6.0                              # 1.2 m a tick
+    assert world._body_blocked(5.8, agent.y, agent.radius, agent.id) is None
+    agent.skill = Skill("go_to", None, path=[(5.8, agent.y)], goal=Goal("point", 6.5, agent.y), what="there")
+    obs = world.act("Ada", Action())
+    assert agent.x < 5.0, f"walked through the closed door to x = {agent.x:.2f}"
+    assert any("door is closed" in e for e in obs.events)
+
+
+def test_a_detection_off_the_axis_is_placed_at_its_true_elevation():
+    """A real detector gives a box; ``locate`` took the elevation as the box's vertical angle
+    in the image (``atan(ty)``), which is the true elevation only on the image's middle
+    column. The worlds' elevation (and ``to_map``'s) is the angle above the plane through
+    the eye: off to the side the robot put a thing too high or too low (6 degrees at 40
+    degrees aside, 25 below), and the being met another geometry than in the worlds."""
+    import math
+
+    from world.robot.driver import CameraFrame, Detection
+    from world.robot.perception import locate
+
+    frame = CameraFrame(hfov=math.radians(90.0), vfov=math.radians(90.0))
+    bearing, elevation = math.radians(40.0), math.radians(-25.0)
+    tx, ty = math.tan(bearing), math.tan(elevation) / math.cos(bearing)     # where it is in the image
+    cx, cy = (1.0 - tx / math.tan(frame.hfov / 2)) / 2.0, (1.0 - ty / math.tan(frame.vfov / 2)) / 2.0
+    found = locate(Detection("cup", box=(cx - 0.01, cy - 0.01, cx + 0.01, cy + 0.01), distance=2.0), frame)
+    assert found is not None
+    assert abs(found[0] - bearing) < 1e-6
+    assert abs(found[1] - elevation) < 1e-6, f"{math.degrees(found[1]):.2f} degrees, not -25"
+
+
+def test_a_robot_body_that_shuts_down_walking_is_carried_to_its_charger_once_and_charges():
+    """Falling asleep left a body's speed as it was: a robot body whose battery ran out while
+    it walked kept "walking" for ever (footsteps, a walker's draw on the battery), so it was
+    never still at its charger and never charged; and the rescue that carried it there was
+    done again every tick after, each time said."""
+    from world import sensing
+    from world.api import Action
+
+    world = World(seed=0, start="12:00", people=False, body="optimus_like")
+    world.join("Ada")
+    agent = world.agent("Ada")
+    for _ in range(3):
+        world.act("Ada", Action(forward=1.0))
+    senses = sensing.of(agent)
+    senses.robot.soc = 0.0
+    world.act("Ada", Action(forward=1.0))
+    assert agent.asleep and senses.shut_down
+    world.act("Ada", Action())
+    assert agent.speed == 0.0, "a body shut down still walks"
+    told = []
+    for _ in range(int(sensing.RESCUE_SECONDS / 0.2) + 100):
+        told += [e for e in world.act("Ada", Action()).events if "carried you" in e]
+    assert len(told) == 1, f"carried {len(told)} times"
+    assert senses.robot.charging

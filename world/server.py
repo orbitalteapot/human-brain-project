@@ -15,6 +15,13 @@ A being (``world.client.RemoteWorld``)::
     <- {"type": "observation", ...}        after the tick that applied the action
     -> {"type": "leave"}
 
+A client may name its run (``"run"``: an id of its own) in its join and number its acts
+(``"seq"``; ``world.realistic_client`` does): every observation on that connection then
+says the number of the last act of that run applied for the being, ``"acted"`` (0 for
+none), beside ``"run"``, so a client that lost its connection on the way back can tell,
+once joined again, whether its act was applied. An act of the run whose number is not past
+``acted`` is not applied again: it is answered with the observation as it is.
+
 API 3 (a robot's senses): a being that joins with ``"depth": true`` is given a depth
 image aligned with its view, one binary frame right after the view (the observation says
 ``"depth": true``); ``"sensors"`` names its body's sensors (``world/sensors.py``).
@@ -128,7 +135,7 @@ from typing import Any, Dict, Optional
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from .api import TICK_SECONDS, VERBS, Action
+from .api import MAX_VIEW, TICK_SECONDS, VERBS, Action
 from .home_network import private_address, same_origin, trusted_host
 from .join_tokens import (MAX_FAILURES, MAX_SESSIONS, TRUSTED_BUDGET, VISITOR_BUDGET, Budget, JoinRules,
                           VISITORS_FILE, refusal as join_refusal, refused_for_token, token_refusal)
@@ -139,6 +146,18 @@ MAX_MESSAGE = 256 * 1024
 #: A visitor's lines waiting to be said (one a tick); a line past them is refused, so a
 #: client that types faster than the world ticks cannot grow the server without bound.
 VISITOR_SAYS = 16
+
+
+def _size(message: Dict[str, Any], key: str) -> int:
+    """A size a being asks for at its join (``view``, ``media``): a whole number of pixels from
+    0 to ``MAX_VIEW``; ValueError for anything else."""
+    value = message.get(key) or 0
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) \
+            or value != int(value):
+        raise ValueError(f"{key} is a whole number of pixels, not {value!r}")
+    if not 0 <= value <= MAX_VIEW:
+        raise ValueError(f"{key} is at most {MAX_VIEW} pixels a side (asked {int(value)})")
+    return int(value)
 
 
 def refusal(client: Optional[str], headers) -> Optional[str]:
@@ -184,6 +203,7 @@ class Hub:
         self.task: Optional[asyncio.Task] = None
         self.ticks = 0
         self.runner = None                                 # a scenario playing live
+        self.acted: Dict[str, tuple] = {}                  # a being's last applied act: (run, seq)
 
     async def observation(self, name: str, socket: WebSocket, applied: Optional[Action] = None) -> None:
         """Send ``name``'s observation down its socket: the JSON message, then the view, the
@@ -201,6 +221,10 @@ class Hub:
         depth = obs.depth if self.beings.get(name, {}).get("depth") else None   # API 3
         message = {"type": "observation", "observation": obs.to_dict(), "view": obs.view is not None,
                    "frames": len(frames)}
+        run = self.beings.get(name, {}).get("run")
+        if run:                                           # the last act of its run applied
+            last = self.acted.get(name)
+            message["run"], message["acted"] = run, (last[1] if last is not None and last[0] == run else 0)
         if depth is not None:
             message["depth"] = True
         else:
@@ -230,6 +254,8 @@ class Hub:
                     world.set_action(name, being["action"])
                     being["applied"] = being["action"]
                     being["action"] = None
+                    if being.get("seq") is not None:
+                        self.acted[name] = being.pop("seq")
                     being["waiting"] = True
             for name, visitor in self.visitors.items():
                 if name not in world.names:
@@ -531,7 +557,13 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
         admitted_as_owner = False
         try:
             while True:
-                raw = await ws.receive_text()
+                received = await ws.receive()
+                if received["type"] == "websocket.disconnect":
+                    raise WebSocketDisconnect(received.get("code", 1000))
+                raw = received.get("text")
+                if raw is None:                        # a binary message: nothing here takes one
+                    await ws.send_text(json.dumps({"type": "error", "error": "messages here are JSON text"}))
+                    continue
                 if len(raw) > MAX_MESSAGE:
                     await ws.close(code=1009)          # too big: every message here is small
                     return
@@ -541,175 +573,200 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                 if failures >= MAX_FAILURES:
                     await ws.close(code=1008, reason="too many refused tokens")
                     return
-                message = json.loads(raw)
+                try:
+                    message = json.loads(raw)
+                except ValueError:
+                    await ws.send_text(json.dumps({"type": "error", "error": "not JSON"}))
+                    continue
                 if not isinstance(message, dict):
                     await ws.send_text(json.dumps({"type": "error", "error": "not a JSON object"}))
                     continue
                 kind_of = message.get("type")
-                if rules.is_admin(str(message.get("token") or "")):
-                    budget = Budget(*TRUSTED_BUDGET)          # the owner's connection: not budgeted as a visitor's
-                if kind_of == "join":
-                    wanted = str(message.get("name") or "")[:40]
-                    asked = str(message.get("kind") or "being")
-                    admission = rules.admit(asked, wanted, str(message.get("token") or ""))
-                    if not admission.ok:
-                        failures += admission.about_token
-                        await ws.send_text(json.dumps(join_refusal(admission)))
-                        continue
-                    joining = admission.name
-                    if joining in world.names and world.agent(joining).kind not in (asked, "person"):
-                        await ws.send_text(json.dumps({"type": "error", "error":
-                                                       f"{joining} is a {world.agent(joining).kind} here, not a {asked}"}))
-                        continue
-                    if name is not None and name != joining:
-                        await ws.send_text(json.dumps({"type": "error", "error": "this connection has joined already"}))
-                        continue
-                    name, kind = joining, asked
-                    admitted_as_owner = admission.admin
-                    if kind == "being":
-                        budget = Budget(*TRUSTED_BUDGET)
-                    async with hub.lock:
+                try:
+                    if rules.is_admin(str(message.get("token") or "")):
+                        budget = Budget(*TRUSTED_BUDGET)          # the owner's connection: not budgeted as a visitor's
+                    if kind_of == "join":
+                        wanted = str(message.get("name") or "")[:40]
+                        asked = str(message.get("kind") or "being")
+                        admission = rules.admit(asked, wanted, str(message.get("token") or ""))
+                        if not admission.ok:
+                            failures += admission.about_token
+                            await ws.send_text(json.dumps(join_refusal(admission)))
+                            continue
+                        joining = admission.name
+                        if joining in world.names and world.agent(joining).kind not in (asked, "person"):
+                            await ws.send_text(json.dumps({"type": "error", "error":
+                                                           f"{joining} is a {world.agent(joining).kind} here, not a {asked}"}))
+                            continue
+                        if name is not None and name != joining:
+                            await ws.send_text(json.dumps({"type": "error", "error": "this connection has joined already"}))
+                            continue
                         try:
-                            world.join(name, kind, unnamed=bool(message.get("unnamed")) and kind == "being",
-                                       body=message.get("body") if kind == "being" else None)   # API 3
+                            size, media = (_size(message, "view"), _size(message, "media")) if asked == "being" else (0, 0)
                         except ValueError as error:
                             await ws.send_text(json.dumps({"type": "error", "error": str(error)}))
-                            name = None
                             continue
+                        name, kind = joining, asked
+                        admitted_as_owner = admission.admin
                         if kind == "being":
-                            size = int(message.get("view") or 0)
-                            world.set_view(name, size)
-                            media = int(message.get("media") or 0)
-                            if hasattr(world, "set_media"):
-                                world.set_media(name, media)
-                            # API 3: the body's sensors, and depth beside the view.
-                            if message.get("sensors") and hasattr(world, "set_sensors"):
+                            budget = Budget(*TRUSTED_BUDGET)
+                        async with hub.lock:
+                            try:
+                                world.join(name, kind, unnamed=bool(message.get("unnamed")) and kind == "being",
+                                           body=message.get("body") if kind == "being" else None)   # API 3
+                            except ValueError as error:
+                                await ws.send_text(json.dumps({"type": "error", "error": str(error)}))
+                                name = None
+                                continue
+                            if kind == "being":
+                                world.set_view(name, size)
+                                if hasattr(world, "set_media"):
+                                    world.set_media(name, media)
+                                # API 3: the body's sensors, and depth beside the view.
+                                if message.get("sensors") and hasattr(world, "set_sensors"):
+                                    try:
+                                        world.set_sensors(name, message["sensors"])
+                                    except (ValueError, TypeError) as error:
+                                        await ws.send_text(json.dumps({"type": "error", "error": str(error)}))
+                                if message.get("depth") and hasattr(world, "set_depth"):
+                                    world.set_depth(name, True)
+                                hub.beings[name] = {"socket": ws, "action": None, "waiting": False,
+                                                    "media": media > 0, "depth": bool(message.get("depth")),
+                                                    "run": str(message.get("run") or "")[:64]}
+                                await hub.observation(name, ws)
+                            else:
+                                hub.visitors[name] = {"socket": ws, "forward": 0.0, "strafe": 0.0, "turn": 0.0,
+                                                      "say": [], "verb": None}
+                                await ws.send_text(json.dumps({"type": "joined", "id": world.names[name], "name": name,
+                                                               "guest": admission.guest, "map": world.place.to_dict()}))
+                    elif kind_of == "household_mode":
+                        # Household modes for experiments (world/household_control.py): the owner's only.
+                        from .household_control import admin_reply
+                        async with hub.lock:
+                            reply = admin_reply(world, message, app.state.admin_token)
+                        failures += reply.get("type") == "error" and not rules.is_admin(str(message.get("token") or ""))
+                        await ws.send_text(json.dumps(reply, default=str))
+                    elif kind_of == "host":
+                        # A person-runner takes one of the people (world/hosting.py). Only the owner may.
+                        if not rules.is_admin(str(message.get("token") or "")):
+                            failures += 1
+                            await ws.send_text(json.dumps(token_refusal("hosting people wants the admin token")))
+                            continue
+                        from .hosting import HostChannel
+                        who = str(message.get("name", ""))[:40]
+                        async with hub.lock:
+                            try:
+                                channel = HostChannel(world, who, message.get("every"))
+                            except ValueError as error:
+                                await ws.send_text(json.dumps({"type": "error", "error": str(error)}))
+                                continue
+                            old = hub.hosts.pop(who, None)
+                            if old is not None:
                                 try:
-                                    world.set_sensors(name, message["sensors"])
-                                except (ValueError, TypeError) as error:
-                                    await ws.send_text(json.dumps({"type": "error", "error": str(error)}))
-                            if message.get("depth") and hasattr(world, "set_depth"):
-                                world.set_depth(name, True)
-                            hub.beings[name] = {"socket": ws, "action": None, "waiting": False,
-                                                "media": media > 0, "depth": bool(message.get("depth"))}
-                            await hub.observation(name, ws)
-                        else:
-                            hub.visitors[name] = {"socket": ws, "forward": 0.0, "strafe": 0.0, "turn": 0.0,
-                                                  "say": [], "verb": None}
-                            await ws.send_text(json.dumps({"type": "joined", "id": world.names[name], "name": name,
-                                                           "guest": admission.guest, "map": world.place.to_dict()}))
-                elif kind_of == "household_mode":
-                    # Household modes for experiments (world/household_control.py): the owner's only.
-                    from .household_control import admin_reply
-                    async with hub.lock:
-                        reply = admin_reply(world, message, app.state.admin_token)
-                    failures += reply.get("type") == "error" and not rules.is_admin(str(message.get("token") or ""))
-                    await ws.send_text(json.dumps(reply, default=str))
-                elif kind_of == "host":
-                    # A person-runner takes one of the people (world/hosting.py). Only the owner may.
-                    if not rules.is_admin(str(message.get("token") or "")):
-                        failures += 1
-                        await ws.send_text(json.dumps(token_refusal("hosting people wants the admin token")))
-                        continue
-                    from .hosting import HostChannel
-                    who = str(message.get("name", ""))[:40]
-                    async with hub.lock:
+                                    await old["socket"].close()
+                                except Exception:
+                                    pass
+                            hub.hosts[who] = {"socket": ws, "channel": channel}
+                            name, kind = who, "host"
+                            await ws.send_text(json.dumps(channel.hello()))
+                    elif kind_of in ADMIN and "id" in message:
+                        reply = await admin(message)
+                        failures += refused_for_token(reply)
+                        await ws.send_text(json.dumps(reply, default=str))
+                    elif name is None:
+                        await ws.send_text(json.dumps({"type": "error", "error": "join first"}))
+                    elif kind == "host" and kind_of in ("goal", "say", "release"):
+                        host = hub.hosts.get(name)
+                        if host is None or host["socket"] is not ws:
+                            await ws.send_text(json.dumps({"type": "error", "error": "not hosting anyone"}))
+                            continue
+                        async with hub.lock:
+                            reply = host["channel"].handle(message)
+                        if kind_of == "release":
+                            hub.hosts.pop(name, None)
+                        if reply is not None:
+                            await ws.send_text(json.dumps(reply))
+                    elif kind_of == "act" and name in hub.beings:
+                        action = Action.from_dict(message.get("action", {}))
+                        if action.verb not in VERBS:
+                            await ws.send_text(json.dumps({"type": "error", "error": f"unknown verb {action.verb}"}))
+                            continue
+                        seq = message.get("seq")
+                        run = str(message.get("run") or hub.beings[name].get("run") or "")[:64]
+                        seq = (run, seq) if isinstance(seq, int) and not isinstance(seq, bool) else None
+                        last = hub.acted.get(name)
+                        if seq is not None and last is not None and last[0] == run and seq[1] <= last[1]:
+                            async with hub.lock:                 # applied already: answered, not again
+                                await hub.observation(name, ws)
+                            continue
+                        hub.beings[name]["action"] = action
+                        hub.beings[name]["seq"] = seq
+                        if hub.beings[name].pop("left_out", False):
+                            print(f"lockstep: {name} acts again; the world waits for it again")
+                        await hub.maybe_lockstep()
+                    elif kind_of == "input" and name in hub.visitors:
+                        visitor = hub.visitors[name]
+                        for axis in ("forward", "strafe", "turn"):
+                            value = float(message.get(axis, 0.0))
+                            visitor[axis] = 0.0 if math.isnan(value) else max(-1.0, min(1.0, value))
+                    elif kind_of == "say" and name in hub.visitors:
+                        text = str(message.get("text", "")).strip()[:300]
+                        waiting = hub.visitors[name]["say"]
+                        if text and len(waiting) >= VISITOR_SAYS:     # said one a tick: not a backlog
+                            await ws.send_text(json.dumps({"type": "error", "error": "too many words at once: "
+                                                           "this line was not said"}))
+                        elif text:
+                            waiting.append(text)
+                    elif kind_of == "verb" and name in hub.visitors:
+                        verb = message.get("verb", "none")
+                        target = message.get("target")
+                        if verb in VERBS:                  # a target is an id (text), never other JSON
+                            hub.visitors[name]["verb"] = (verb, target[:80] if isinstance(target, str) else None)
+                    elif kind_of in ("screen", "radio") and name in hub.visitors:
+                        # The owner's remote for the television and the radio (API 2).
+                        reply: Dict[str, Any] = {"type": "control", "ok": False, "error": "no activities here"}
+                        if getattr(world, "activities", None) is not None:
+                            player = str(message.get("player") or ("tv" if kind_of == "screen" else "radio"))
+                            seconds = message.get("seconds")
+                            async with hub.lock:
+                                reply = {"type": "control", **world.activities.control(
+                                    str(message.get("op", "")), player, item=message.get("item") or None,
+                                    seconds=float(seconds) if seconds is not None else None,
+                                    volume=message.get("volume"), who=world.agent(name))}
+                        await ws.send_text(json.dumps(reply))
+                    elif kind_of == "catalogue" and name in hub.visitors:
+                        items = world.activities.catalogue() if getattr(world, "activities", None) is not None else []
+                        await ws.send_text(json.dumps({"type": "catalogue", "items": items}))
+                    elif kind_of == "rename" and name in hub.beings:
+                        # The being was given a name: it is that from now on (and joins as it).
+                        new = str(message.get("name", "")).strip()[:40]
+                        if rules.taken(new) and not admitted_as_owner:
+                            await ws.send_text(json.dumps({"type": "error",
+                                                           "error": f"{new} is a visitor's name: the being cannot take it"}))
+                            continue
                         try:
-                            channel = HostChannel(world, who, message.get("every"))
-                        except ValueError as error:
+                            async with hub.lock:
+                                world.rename(name, new)
+                        except (KeyError, ValueError) as error:
                             await ws.send_text(json.dumps({"type": "error", "error": str(error)}))
                             continue
-                        old = hub.hosts.pop(who, None)
-                        if old is not None:
-                            try:
-                                await old["socket"].close()
-                            except Exception:
-                                pass
-                        hub.hosts[who] = {"socket": ws, "channel": channel}
-                        name, kind = who, "host"
-                        await ws.send_text(json.dumps(channel.hello()))
-                elif kind_of in ADMIN and "id" in message:
-                    reply = await admin(message)
-                    failures += refused_for_token(reply)
-                    await ws.send_text(json.dumps(reply, default=str))
-                elif name is None:
-                    await ws.send_text(json.dumps({"type": "error", "error": "join first"}))
-                elif kind == "host" and kind_of in ("goal", "say", "release"):
-                    host = hub.hosts.get(name)
-                    if host is None or host["socket"] is not ws:
-                        await ws.send_text(json.dumps({"type": "error", "error": "not hosting anyone"}))
-                        continue
-                    async with hub.lock:
-                        reply = host["channel"].handle(message)
-                    if kind_of == "release":
-                        hub.hosts.pop(name, None)
-                    if reply is not None:
-                        await ws.send_text(json.dumps(reply))
-                elif kind_of == "act" and name in hub.beings:
-                    action = Action.from_dict(message.get("action", {}))
-                    if action.verb not in VERBS:
-                        await ws.send_text(json.dumps({"type": "error", "error": f"unknown verb {action.verb}"}))
-                        continue
-                    hub.beings[name]["action"] = action
-                    if hub.beings[name].pop("left_out", False):
-                        print(f"lockstep: {name} acts again; the world waits for it again")
-                    await hub.maybe_lockstep()
-                elif kind_of == "input" and name in hub.visitors:
-                    visitor = hub.visitors[name]
-                    for axis in ("forward", "strafe", "turn"):
-                        value = float(message.get(axis, 0.0))
-                        visitor[axis] = 0.0 if math.isnan(value) else max(-1.0, min(1.0, value))
-                elif kind_of == "say" and name in hub.visitors:
-                    text = str(message.get("text", "")).strip()[:300]
-                    waiting = hub.visitors[name]["say"]
-                    if text and len(waiting) >= VISITOR_SAYS:     # said one a tick: not a backlog
-                        await ws.send_text(json.dumps({"type": "error", "error": "too many words at once: "
-                                                       "this line was not said"}))
-                    elif text:
-                        waiting.append(text)
-                elif kind_of == "verb" and name in hub.visitors:
-                    verb = message.get("verb", "none")
-                    target = message.get("target")
-                    if verb in VERBS:                  # a target is an id (text), never other JSON
-                        hub.visitors[name]["verb"] = (verb, target[:80] if isinstance(target, str) else None)
-                elif kind_of in ("screen", "radio") and name in hub.visitors:
-                    # The owner's remote for the television and the radio (API 2).
-                    reply: Dict[str, Any] = {"type": "control", "ok": False, "error": "no activities here"}
-                    if getattr(world, "activities", None) is not None:
-                        player = str(message.get("player") or ("tv" if kind_of == "screen" else "radio"))
-                        seconds = message.get("seconds")
+                        hub.beings[new] = hub.beings.pop(name)
+                        if name in hub.acted:
+                            hub.acted[new] = hub.acted.pop(name)
+                        name = new
+                        await ws.send_text(json.dumps({"type": "renamed", "name": new}))
+                    elif kind_of == "leave" and kind != "host":
                         async with hub.lock:
-                            reply = {"type": "control", **world.activities.control(
-                                str(message.get("op", "")), player, item=message.get("item") or None,
-                                seconds=float(seconds) if seconds is not None else None,
-                                volume=message.get("volume"), who=world.agent(name))}
-                    await ws.send_text(json.dumps(reply))
-                elif kind_of == "catalogue" and name in hub.visitors:
-                    items = world.activities.catalogue() if getattr(world, "activities", None) is not None else []
-                    await ws.send_text(json.dumps({"type": "catalogue", "items": items}))
-                elif kind_of == "rename" and name in hub.beings:
-                    # The being was given a name: it is that from now on (and joins as it).
-                    new = str(message.get("name", "")).strip()[:40]
-                    if rules.taken(new) and not admitted_as_owner:
-                        await ws.send_text(json.dumps({"type": "error",
-                                                       "error": f"{new} is a visitor's name: the being cannot take it"}))
-                        continue
-                    try:
-                        async with hub.lock:
-                            world.rename(name, new)
-                    except (KeyError, ValueError) as error:
-                        await ws.send_text(json.dumps({"type": "error", "error": str(error)}))
-                        continue
-                    hub.beings[new] = hub.beings.pop(name)
-                    name = new
-                    await ws.send_text(json.dumps({"type": "renamed", "name": new}))
-                elif kind_of == "leave" and kind != "host":
-                    async with hub.lock:
-                        world.leave(name)
-                    hub.beings.pop(name, None)
-                    hub.visitors.pop(name, None)
-                    await ws.close()
-                    return
+                            world.leave(name)
+                        hub.beings.pop(name, None)
+                        hub.visitors.pop(name, None)
+                        await ws.close()
+                        return
+                except (ValueError, TypeError, KeyError) as error:
+                    # A field of the wrong kind (a word where a number goes, an action that is
+                    # not an object): said to the client, and its connection kept.
+                    await ws.send_text(json.dumps({"type": "error", "error": f"a message this world cannot use: "
+                                                                             f"{error}"}))
         except WebSocketDisconnect:
             pass
         finally:
@@ -828,10 +885,15 @@ def main() -> None:
     print(f"Visitors join with their join token ({args.visitors_file}); guests "
           + ("may join as 'guest N'" if args.allow_guests else "are not let in (--allow-guests)"))
     print(f"The world is at http://{args.host}:{args.port}/  (beings: ws://{args.host}:{args.port}/ws)")
+    from .home_network import uvicorn_proxy_options
+
+    # X-Forwarded-For only from the door (HBP_TRUSTED_PROXY), else never: uvicorn would
+    # otherwise take any client address from a request made on this machine.
     uvicorn.run(create_app(world, args.pace, args.speed, admin_token=token, being_token=being,
                            visitors_file=Path(args.visitors_file), allow_guests=args.allow_guests,
                            max_sessions=args.max_sessions, lockstep_patience=args.lockstep_patience),
-                host=args.host, port=args.port, log_level="warning", ws_max_size=MAX_MESSAGE)
+                host=args.host, port=args.port, log_level="warning", ws_max_size=MAX_MESSAGE,
+                **uvicorn_proxy_options())
     if snapshots is not None:
         snapshots.close()
 

@@ -604,7 +604,8 @@ class Skills:
                 break                                    # turning on the spot this tick
             step = min(budget - moved, d)
             nx_, ny_ = agent.x + dx / d * step, agent.y + dy / d * step
-            hit = world._body_blocked(nx_, ny_, agent.radius, agent.id)
+            # The whole way of the step, not only where it ends (a door closed since the plan).
+            hit = world._path_blocked(agent.x, agent.y, nx_ - agent.x, ny_ - agent.y, agent.radius, agent.id)
             if hit is not None:
                 return self._blocked(agent, skill, hit, moved)
             agent.x, agent.y = nx_, ny_
