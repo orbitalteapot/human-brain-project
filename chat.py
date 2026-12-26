@@ -166,8 +166,10 @@ def main() -> None:
                     print(f"  [learned from its last choices: policy {update['policy']:+.4f}]")
     finally:
         nerves.stop()
-        session.save()
-        save_mind(mind, args.checkpoint)
+        try:
+            session.save()
+        finally:
+            save_mind(mind, args.checkpoint)          # saved even when the session's save failed
         print("\nbye — state saved.")
 
 

@@ -21,7 +21,8 @@ and scripts/): each test fails without its fix.
 * the ``change`` action reads and offers its voice only files it may change, never a
   protected one nor one outside its repository (``Mind._change_own_code``);
 * a life whose save fails as it stops still leaves the world and closes its memory and its
-  record (``live_in_world.save_and_close``, for ``live_in_world.py`` and ``run_life.py``).
+  record (``live_in_world.save_and_close``, for ``live_in_world.py`` and ``run_life.py``), and
+  every store is saved when one fails, the failures raised (``memory.state.save_each``).
 """
 
 from __future__ import annotations
@@ -380,6 +381,68 @@ def test_its_voice_is_shown_only_files_it_may_change(tmp_path, monkeypatch):
         assert said == "[change] the voice did not pick a file it may change", picked
         assert len(voice.prompts) == 1 and "OWNER'S KEY" not in "".join(voice.prompts)
         assert mind.last_change is None
+
+
+# ------------------------------------------------------------------ saving
+def test_every_store_is_saved_when_one_fails_and_the_failure_is_raised(tmp_path, capsys):
+    """A save stopped at the first store that failed: a full disk at its episodes (the
+    biggest file) cost the people it met, what it watched, its name, its friendships and its
+    self as well, and only the first failure was ever seen."""
+    import threading
+    from types import SimpleNamespace
+
+    import live_in_world
+    from brain.interface.session import InteractionSession
+
+    saved = []
+
+    def store(name, fails=False):
+        def save(*_args, **_kwargs):
+            if fails:
+                raise OSError(28, "No space left on device")
+            saved.append(name)
+        return SimpleNamespace(save=save)
+
+    class Sized(SimpleNamespace):
+        def __len__(self):
+            return 1
+
+    session = SimpleNamespace(
+        state_path=tmp_path / "life.state",
+        state=SimpleNamespace(save=lambda path: saved.append("state")),
+        curiosity=SimpleNamespace(state=dict), segmenter=SimpleNamespace(state=dict),
+        episodic=Sized(save=store("episodes", fails=True).save),
+        entities=Sized(save=store("entities").save), life=store("people"))
+    with pytest.raises(Exception) as raised:
+        InteractionSession.save(session)
+    assert saved == ["state", "entities", "people"] and "episodes" in str(raised.value)
+
+    saved.clear()
+    living = SimpleNamespace(
+        lock=threading.Lock(), session=SimpleNamespace(save=lambda: InteractionSession.save(session)),
+        being=SimpleNamespace(activity=store("activities", fails=True)),
+        args=SimpleNamespace(state=tmp_path / "life.state", checkpoint=tmp_path / "life.pt"),
+        addressee=SimpleNamespace(state=lambda: {"names": []}), computer=None,
+        identity=store("identity"), friendship=SimpleNamespace(bonds=SimpleNamespace(
+            path=tmp_path / "bonds.json", save=store("bonds").save)), mind=None)
+    with pytest.raises(Exception) as raised:
+        live_in_world.Living.save(living)
+    assert saved == ["state", "entities", "people", "identity", "bonds"]
+    assert (tmp_path / "memory" / "addressee.json").exists()
+    said = str(raised.value)
+    assert "episodes" in said and "watched" in said, "every failure, not the first"
+    assert "NOT saved" in capsys.readouterr().out
+
+    from brain.agency.build import save_mind
+
+    saved.clear()
+    mind = SimpleNamespace(self_model=store("autobiography", fails=True),
+                           toolbox=SimpleNamespace(save_authored=lambda: saved.append("tools")),
+                           save=lambda path: saved.append("policy"), tuner=SimpleNamespace(state=dict),
+                           requests=None, bonds=None, write_logs=lambda prefix: saved.append("logs"))
+    with pytest.raises(Exception, match="autobiography"):
+        save_mind(mind, tmp_path / "life.pt")
+    assert saved == ["tools", "policy", "logs"]
 
 
 # ------------------------------------------------------------------ stopping

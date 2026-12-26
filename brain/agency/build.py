@@ -235,20 +235,24 @@ def save_mind(mind: Mind, checkpoint: Path) -> Path:
     policy, its decisions and goal, in ``<checkpoint>.mind.pt``. The decision,
     competence and instrument logs ``selfcheck.py`` measures are appended beside the
     checkpoint when the Mind can write them. The session's own state (dialogue,
-    episodes) is the session's to save.
+    episodes) is the session's to save. Each is saved whether or not one before it failed;
+    a failure is raised at the end (``memory.state.save_each``: ``SaveFailed``).
     """
+    from ..memory.state import save_each
+
     path = self_model_path(checkpoint)
-    mind.self_model.save(path)
-    mind.toolbox.save_authored()
-    mind.save(mind_path(checkpoint))
-    save_tuner(mind.tuner, checkpoint)
+    steps = [("its autobiography", lambda: mind.self_model.save(path)),
+             ("the tools it wrote", mind.toolbox.save_authored),
+             ("its policy", lambda: mind.save(mind_path(checkpoint))),
+             ("how it tunes itself", lambda: save_tuner(mind.tuner, checkpoint))]
     if getattr(mind, "requests", None) is not None:                     # friendship
-        save_requests(mind.requests, checkpoint)
+        steps.append(("what helping did", lambda: save_requests(mind.requests, checkpoint)))
     if getattr(mind, "bonds", None) is not None and mind.bonds.path is not None:
-        mind.bonds.save()
+        steps.append(("its bonds", mind.bonds.save))
     write_logs = getattr(mind, "write_logs", None)
     if callable(write_logs):
-        write_logs(str(checkpoint))
+        steps.append(("its logs", lambda: write_logs(str(checkpoint))))
+    save_each(steps)
     return path
 
 

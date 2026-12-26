@@ -496,8 +496,10 @@ def main(argv=None, read=input) -> None:
             brain.feature_source.pool.stop()
         if feature_server is not None:
             feature_server.stop()
-        session.save()
-        save_mind(mind, args.checkpoint)
+        try:
+            session.save()
+        finally:
+            save_mind(mind, args.checkpoint)          # saved even when the session's save failed
         print(f"\nState saved. {len(self_model)} things remembered about itself.")
 
 
