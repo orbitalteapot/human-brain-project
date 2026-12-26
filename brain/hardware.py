@@ -360,6 +360,10 @@ def training_memory(cfg, batch: int, eight_bit: bool = True, encoders_here: bool
 #: body a life gives it, 3.99B without).
 #: ``brain.hardware.sized`` prefers a cached config to this table whenever there is one.
 DONOR_SHAPES = {
+    # The family's smallest (``small-donor``): named in brain/teachers.py as the small
+    # cards' teacher; its shape as recalled, TO VERIFY like the others.
+    "0.8B": {"hidden": 1024, "intermediate": 3584, "layers": 24, "heads": 8, "kv_heads": 2,
+             "linear_k_heads": 16, "linear_v_heads": 16, "tie": True},
     "2B": {"hidden": 2048, "intermediate": 6144, "layers": 24, "heads": 8, "kv_heads": 2,
            "linear_k_heads": 16, "linear_v_heads": 16, "tie": True},
     "4B": {"hidden": 2560, "intermediate": 9216, "layers": 32, "heads": 16, "kv_heads": 4,

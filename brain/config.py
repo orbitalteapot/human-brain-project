@@ -756,6 +756,36 @@ PRESETS = {
         "batch_size": 6,
         "note": "as spark-max, inheriting from the chat model Qwen3.5-4B (assistant-tuned)",
     },
+    # The family's smallest donor, for a life without a Spark (docs/first-deployment.md):
+    # the brain on a CPU, or on a CPU with an old card computing its heaviest layers
+    # (``brain/offload.py``). Reading, speech and the workspace begin as Qwen3.5-0.8B's
+    # layers, so the core's width is its hidden size, 1,024: speech its 24 layers, reading
+    # its first 4, the workspace 12 of them evenly spaced (half spark-donor's 16: the
+    # moment is what binds on such a machine, brain/growth/speed.py). The plain model, as
+    # spark-donor's; ``small-donor-chat`` is the assistant-tuned one, which
+    # brain/teachers.py names. It understands language less than spark-donor (a 0.8B
+    # model against a 2B one) and thinks a moment about three times faster (measured:
+    # docs/first-deployment.md); ./hbp grow can widen it later where memory allows.
+    "small-donor": {
+        "config": {"model_dim": 1024, "memory_dim": 1408, "sequence_length": 16,
+                   "episodic_capacity": 250000, **BORROWED, "transformer_layers": 12,
+                   "text_encoder_layers": 4, "temporal_encoder_layers": 2,
+                   "borrowed_hearing_layers": 3, "cerebellum_layers": 1,
+                   "narrative_layers": 2, "language_init": "donor:Qwen/Qwen3.5-0.8B-Base"},
+        "batch_size": 4,
+        "note": "~1.3B trainable with its body (inherited from Qwen3.5-0.8B-Base, the plain model: speech "
+                "its 24 layers, reading 4, the workspace 12; the self grown) · senses above frozen "
+                "DINOv2-B and Whisper-turbo (on a feature host) · for a CPU, or a CPU and an old card",
+    },
+    "small-donor-chat": {
+        "config": {"model_dim": 1024, "memory_dim": 1408, "sequence_length": 16,
+                   "episodic_capacity": 250000, **BORROWED, "transformer_layers": 12,
+                   "text_encoder_layers": 4, "temporal_encoder_layers": 2,
+                   "borrowed_hearing_layers": 3, "cerebellum_layers": 1,
+                   "narrative_layers": 2, "language_init": "donor:Qwen/Qwen3.5-0.8B"},
+        "batch_size": 4,
+        "note": "as small-donor, inheriting from the chat model Qwen3.5-0.8B (assistant-tuned)",
+    },
     # <<< donor
     "cpu": {
         "config": {
