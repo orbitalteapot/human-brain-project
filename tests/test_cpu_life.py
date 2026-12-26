@@ -253,7 +253,7 @@ def test_a_life_lives_its_day_and_its_night_in_ram(tmp_path, path):
         living.close()
 
 
-def test_a_life_whose_world_waits_for_it_keeps_to_the_clock(monkeypatch):
+def test_a_life_whose_world_waits_for_it_keeps_to_the_clock(monkeypatch, tmp_path):
     import live_in_world
 
     slept = []
@@ -262,7 +262,8 @@ def test_a_life_whose_world_waits_for_it_keeps_to_the_clock(monkeypatch):
         slept.clear()
         life = SimpleNamespace(running=True, paced=paced, tick=lambda: None,
                                disk=SimpleNamespace(paused=lambda: False, failed=lambda error: False),
-                               args=SimpleNamespace(fast=False, lockstep=lockstep))
+                               args=SimpleNamespace(fast=False, lockstep=lockstep,
+                                                    checkpoint=str(tmp_path / "brain.pt")))
         live_in_world.Living.run(life, ticks=3)
         # A served world in real time paces itself; in lockstep the life does, never faster than the clock.
         assert len(slept) == (0 if paced and not lockstep else 3)

@@ -15,7 +15,8 @@ layers *become* the brain's at the run's start and train with it.
 
 **Which figures are what.** The frozen models' ``parameters`` are counted on PyTorch's
 meta device from each model's configuration (``config``: the published configuration's
-shape, as recalled; ``tests/test_pascal_helpers.py`` counts them again), and agree with
+shape, checked field by field against each model's ``config.json`` on Hugging Face in
+December 2026; ``tests/test_pascal_helpers.py`` counts them again), and agree with
 the counts their makers publish. The memory a model holds on an fp16 card is an
 *estimate*: those counts at the precision it is loaded in, and an allowance for one
 request. On a card that runs the helpers in fp32 (``8gb-pascal``) the working memory is
@@ -55,8 +56,8 @@ QWEN_VOCAB = 248_320
 Capability = Tuple[int, int]
 
 # ------------------------------------------------------------------ frozen models
-# The published configurations' shapes (as recalled: to be checked against each model's
-# config.json on its first fetch). DINOv2's checkpoints carry a 518 px position table.
+# The published configurations' shapes (checked against each model's config.json on Hugging
+# Face, December 2026). DINOv2's checkpoints carry a 518 px position table.
 _DINOV2 = {"image_size": 518, "patch_size": 14, "mlp_ratio": 4, "qkv_bias": True, "layerscale_value": 1.0}
 _WHISPER = {"d_model": 1280, "encoder_layers": 32, "encoder_attention_heads": 20, "encoder_ffn_dim": 5120,
             "decoder_attention_heads": 20, "decoder_ffn_dim": 5120, "num_mel_bins": 128,
