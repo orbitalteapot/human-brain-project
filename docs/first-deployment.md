@@ -194,15 +194,19 @@ most of it the download.
 ## 3. Check before its first moment
 
 ```bash
-./hbp check          # every row green, or a fix under each red
+./hbp check          # now: the images, the models, the cards; after step 6, every row
 ```
 
-Among them: "life's compute" (in RAM, offload, its layers on card 0), "life: its own code"
-(read-only to it) and "self-change gate" (the `hbp-selfchange` account, no network): its own
-code changes only through the gate, which runs as its own account. And its advisor's:
-"advisor's image" (llama.cpp's, pinned), "advisor's model" (made, agreeing with its manifest),
-"advisor's container" (no capabilities, read-only, its own internal network alone) and, once
-the life runs, "advisor answers the life".
+Before the first `./hbp up` nothing runs yet, so the rows of what runs (the life, its writer, the
+door, the world, ...) are red, "not running": expected here. What to look at now: the images
+("image hbp:pascal", "image hbp-world:pascal"), the cards ("GPU architecture", and "GPU plan (card
+1, ...)": the world alone on the 1070; the senses and the recogniser on the CPU take no card),
+"advisor's image" (llama.cpp's, pinned) and "advisor's model" (made, agreeing with its manifest).
+Run it again after step 6: every row green, or a fix under each red. Among them then: "life's
+compute" (in RAM, offload, its layers on card 0), "life: its own code" (read-only to it) and
+"self-change gate" (the `hbp-selfchange` account, no network): its own code changes only through
+the gate, which runs as its own account; "advisor's container" (no capabilities, read-only, its
+own internal network alone) and "advisor answers the life".
 
 ## 4. Measure, and choose the path (before the life has ever started)
 
@@ -232,7 +236,8 @@ arecord -d 20 -f S16_LE -r 16000 me.wav        # 20 s of you speaking (on the la
 ./hbp enrol --face me.jpg                       # optional: a photo cropped to your face
 ```
 
-The voice print is made by the senses' speaker model: on the PC's CPU now, a few seconds.
+The voice print is made by the senses' speaker model: on the PC's CPU now, a few seconds once the
+feature host is up (`./hbp enrol` starts it here, and waits up to two minutes for it to connect).
 
 ## 6. Its first moment
 
@@ -242,8 +247,10 @@ The voice print is made by the senses' speaker model: on the PC's CPU now, a few
 ./hbp logs life -f       # its infancy's accelerated days, then "living in real time"
 ```
 
-The life starts with `--compute offload:cuda:0 --lockstep` (or `cpu`), the world with `--pace
-lockstep --quality medium` (what the 1070's 8 GB holds), each on its own card. Its page:
+The life starts with `--compute offload:cuda:0,cuda:1 --lockstep` (or `cpu`): its day card first
+(the 1080), and by night and in its infancy, while the world draws nothing, the 1070 too. The world
+starts with `--pace lockstep --quality medium --rest-render` (what the 1070's 8 GB holds), on its own
+card by day. Its page:
 `http://owner:8080/mind` (the token in `~/.config/hbp/page-token`). At its terminal,
 `/latency` prints a tick's time: the brain's and the world's share.
 
