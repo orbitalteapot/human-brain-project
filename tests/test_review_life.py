@@ -5,6 +5,8 @@ and scripts/): each test fails without its fix.
   (``PeopleMemory``: the ids it has given are kept the moment one is given);
 * a life restarted in a container, where it gets the same process id as the life before it,
   sweeps that life's day frames (``brain/embodiment/life.py``: ``sweep_day_frames``);
+* the toolbox keeps the newest results of its calls, not every one its life made
+  (``ToolBox.history``);
 """
 
 from __future__ import annotations
@@ -88,3 +90,15 @@ def test_a_restarted_life_with_the_same_process_id_sweeps_the_frames_of_the_one_
         assert sweep_day_frames(tmp_path) == [], "its own folder is never swept"
     finally:
         recorder.close()
+
+
+# ------------------------------------------------------------------ the toolbox
+def test_the_toolbox_keeps_the_newest_results_not_every_one_its_life_made(tmp_path):
+    from brain.agency.tools import ToolBox
+
+    box = ToolBox(workspace=tmp_path)
+    box.add("echo", "say it back", lambda text: text, text="str")
+    for n in range(1000):
+        assert box.call("echo", text=str(n)).ok
+    assert len(box.history) <= 256, "every call its life made, kept in memory"
+    assert box.history[-1].value == "999"

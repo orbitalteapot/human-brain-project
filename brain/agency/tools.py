@@ -98,6 +98,11 @@ from typing import Any, Callable, Dict, List, Optional
 #: most; this only has to stop a tool that prints forever from filling the brain's memory.
 OUTPUT_LIMIT = 1_000_000
 
+#: How many results of its calls a toolbox keeps (``ToolBox.history``), the newest: what it
+#: called lately, for a person to look at. Every one its life made, each with up to two
+#: streams of ``OUTPUT_LIMIT``, was kept for as long as the process lived.
+HISTORY = 256
+
 #: Where approvals are kept between sessions: name -> hash of the exact source a person
 #: approved, with its description, parameters and network grant. Written only from
 #: ``approve()``; never inferred from anything the being wrote.
@@ -175,7 +180,7 @@ class ToolBox:
         self.timeout = timeout
         self.memory_bytes = memory_bytes        # address space of an authored tool's child
         self.file_bytes = file_bytes            # largest single file it may write
-        self.history: List[ToolResult] = []
+        self.history: List[ToolResult] = []      # the newest ``HISTORY`` results
         # What the last sandboxed run actually got, so nobody has to take the docstring's
         # word for it: whether the network namespace was entered, and which limits the
         # platform refused.
@@ -275,6 +280,7 @@ class ToolBox:
         else:
             result = self._call_in_process(tool, arguments)
         self.history.append(result)
+        del self.history[:-HISTORY]
         return result
 
     def _call_in_process(self, tool: Tool, arguments: Dict[str, Any]) -> ToolResult:
