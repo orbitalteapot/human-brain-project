@@ -86,6 +86,15 @@ class Clock:
         return self.t
 
 
+def _life_folder(root: Optional[Path], prefix: str) -> Path:
+    """A new folder for one simulated life: inside ``root`` when the caller gives one (made
+    if missing), else in the system's temporary folder. The measure removes this folder when
+    it is done, and only this one: ``root`` and whatever else is in it are the caller's."""
+    if root:
+        Path(root).mkdir(parents=True, exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix=prefix, dir=root or None))
+
+
 def _life(root: Path, clock: Clock, block: int = 65_536) -> LifeMemory:
     return LifeMemory(root, clock=clock, block=block)
 
@@ -163,12 +172,12 @@ def forgetting(delays: Sequence[float] = (60, 3600, DAY, 7 * DAY, 30 * DAY), fac
     end each fact's question is asked as the owner, and the top recall scores only if it is
     exactly the owner's sentence. Per delay: the share recalled by its memory, by a recent
     transcript only (the last ``window`` utterances), by meaning only, and with no memory (0
-    by construction). The life is built under ``root`` (a temporary directory by default)
-    and the directory is removed afterwards."""
+    by construction). The life is built in a folder of its own (``_life_folder``: inside
+    ``root`` when given), removed afterwards."""
     rng = np.random.default_rng(seed)
-    root = Path(root or tempfile.mkdtemp(prefix="forgetting-"))
+    folder = _life_folder(root, "forgetting-")
     clock = Clock()
-    life = _life(root, clock)
+    life = _life(folder, clock)
     owner = _owner(life)
     span = max(delays) + DAY
     end = START + span
@@ -207,7 +216,7 @@ def forgetting(delays: Sequence[float] = (60, 3600, DAY, 7 * DAY, 30 * DAY), fac
               "facts": len(schedule), "rows": len(life.log), "window": window,
               "simulated_days": round(span / DAY, 1)}
     life.close()
-    shutil.rmtree(root, ignore_errors=True)
+    shutil.rmtree(folder, ignore_errors=True)
     return result
 
 
@@ -225,11 +234,12 @@ def attribution(objects: int = 10, seed: int = 1, per_day: float = 400,
     """Who said what. ``deadline`` (``time.monotonic()``): looked at before every statement
     it is asked about, as the night's survey does between its items; ``limit``: ask about
     the first so many only. ``outcomes``: per statement asked, in order, whether "who said
-    it" named the speaker (1/0), the item a survey pairs before and after on."""
+    it" named the speaker (1/0), the item a survey pairs before and after on. The life is
+    built in a folder of its own (inside ``root`` when given), removed afterwards."""
     rng = np.random.default_rng(seed)
-    root = Path(root or tempfile.mkdtemp(prefix="attribution-"))
+    folder = _life_folder(root, "attribution-")
     clock = Clock()
-    life = _life(root, clock)
+    life = _life(folder, clock)
     _owner(life)
     trials = []
     speakers = list(PEOPLE[:3])
@@ -266,7 +276,7 @@ def attribution(objects: int = 10, seed: int = 1, per_day: float = 400,
               "who_said_it": {k: round(v / max(n, 1), 3) for k, v in who.items()}, "rows": len(life.log),
               "speakers": len(speakers), "outcomes": outcomes}
     life.close()
-    shutil.rmtree(root, ignore_errors=True)
+    shutil.rmtree(folder, ignore_errors=True)
     return result
 
 
@@ -274,7 +284,8 @@ def attribution(objects: int = 10, seed: int = 1, per_day: float = 400,
 def where(things: int = 8, moves: int = 120, seen_share: float = 0.6, seed: int = 2,
           root: Optional[Path] = None, trials: int = 1) -> Dict[str, object]:
     """Things moved about all day by others; it sees a move only when it is looking.
-    ``trials`` lives (seeds ``seed``, ``seed + 1``, ...), averaged."""
+    ``trials`` lives (seeds ``seed``, ``seed + 1``, ...), averaged, each in a folder of its
+    own (inside ``root`` when given), removed afterwards."""
     if trials > 1:
         runs = [where(things, moves, seen_share, seed + i, root) for i in range(trials)]
         keys = [k for k, v in runs[0].items() if isinstance(v, float) and k != "moves_seen_share"]
@@ -283,9 +294,9 @@ def where(things: int = 8, moves: int = 120, seen_share: float = 0.6, seed: int 
     from world.api import Body, Observation, Seen
 
     rng = np.random.default_rng(seed)
-    root = Path(root or tempfile.mkdtemp(prefix="where-"))
+    folder = _life_folder(root, "where-")
     clock = Clock()
-    life = _life(root, clock)
+    life = _life(folder, clock)
     supports = ("table", "counter", "sofa", "shelf", "desk", "bed", "basket", "box", "sink", "bench")
     names = list(rng.choice([o for o in OBJECTS if o not in supports], things, replace=False))
     home = {t: str(rng.choice(supports)) for t in names}
@@ -322,7 +333,7 @@ def where(things: int = 8, moves: int = 120, seen_share: float = 0.6, seed: int 
               **{k: round(v / things, 3) for k, v in scores.items()},
               "rows": len(life.log)}
     life.close()
-    shutil.rmtree(root, ignore_errors=True)
+    shutil.rmtree(folder, ignore_errors=True)
     return result
 
 

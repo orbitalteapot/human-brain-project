@@ -503,6 +503,34 @@ def test_nothing_leaves_the_machine(tmp_path, clock, monkeypatch):
 
 
 # ------------------------------------------------------------------ the battery
+@pytest.mark.parametrize("measure, options", [
+    ("forgetting", {"delays": (60,), "facts_per_delay": 1, "per_day": 20}),
+    ("attribution", {"objects": 1, "per_day": 20}),
+    ("where", {"things": 2, "moves": 5}),
+])
+def test_a_battery_measure_removes_only_the_folder_it_made(tmp_path, monkeypatch, measure, options):
+    import tempfile
+
+    from brain.eval import memory as M
+
+    made = []
+    real = tempfile.mkdtemp
+
+    def recording(*args, **kwargs):
+        made.append(Path(real(*args, **kwargs)))
+        return str(made[-1])
+
+    monkeypatch.setattr(tempfile, "mkdtemp", recording)
+    mine = tmp_path / "mine"
+    mine.mkdir()
+    (mine / "keep.txt").write_text("the caller's", encoding="utf-8")
+    getattr(M, measure)(root=mine, **options)              # a folder the caller gave: kept
+    assert (mine / "keep.txt").read_text(encoding="utf-8") == "the caller's"
+    assert [p.name for p in mine.iterdir()] == ["keep.txt"]  # its own life's folder in it went
+    getattr(M, measure)(**options)                         # none given: one of its own, removed
+    assert len(made) == 2 and not any(p.exists() for p in made)
+
+
 def test_the_battery_beats_its_controls():
     from brain.eval.memory import attribution, forgetting, where
 
