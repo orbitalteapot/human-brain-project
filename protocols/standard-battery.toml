@@ -5,12 +5,13 @@
 # trajectory across days. Change it and the version changes: trajectories are per version.
 [protocol]
 name = "standard-battery"
-version = "1"
+version = "2"
 description = """
 Every standard measure, once, on a fork of the newest checkpoint: awareness (held-out
 injection, privileged self-knowledge, self-recognition, attribution), self and other on
 structures it never practised, every domain it can be scored on, drift, the memory system,
-the embodied tests, and whether its self-state drives its choices. Nothing is learned from it.
+the embodied tests, whether its self-state drives its choices, and what each training
+objective asks of each part of its brain. Nothing is learned from it.
 """
 learn = false
 seed = 0
@@ -46,6 +47,10 @@ name = "embodied"
 [[steps]]
 do = "measure"
 name = "selfstate"
+
+[[steps]]
+do = "measure"
+name = "objectives"
 
 [[steps]]
 do = "end"
