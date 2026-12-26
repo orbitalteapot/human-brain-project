@@ -263,15 +263,27 @@ def placed_here(plan: dict, names: Set[str]) -> Dict[str, dict]:
 
 def life_memory_env(plan: dict, names: Set[str]) -> Dict[str, str]:
     """The life's settings (life.env) that say what the other parts beside it need, where this
-    machine holds the brain on the offload path: ``HBP_CARD_RESERVE_GB``, what each part placed on
-    a card the brain borrows by night declares it needs there (the world's figure,
-    ``brain.machines.WORLD_GB`` at the quality it runs at, medium), by the card's name inside the
-    life's container (``cuda:N``, its cards in nvidia-smi's order: ``brain_cards``). Empty
-    elsewhere."""
+    machine holds the brain in its RAM (the offload and cpu paths): ``HBP_NEIGHBOURS_GB``, what
+    shares the machine's RAM with it as ``./hbp fit`` counts it for the night
+    (``brain.growth.fit``'s ``_host_neighbours``: the other containers, each part placed here, and
+    for a part on the CPU its models: the speech recogniser, the household's, the advisor's
+    working memory; its weights are mapped from their file, and the night takes them back), which
+    the growth budget subtracts (``brain/growth/budget.py``); and on the offload path
+    ``HBP_CARD_RESERVE_GB``, what each part placed on a card the brain borrows by night declares
+    it needs there (the world's figure, ``brain.machines.WORLD_GB`` at the quality it runs at,
+    medium), by the card's name inside the life's container (``cuda:N``, its cards in
+    nvidia-smi's order: ``brain_cards``). Empty elsewhere."""
     here = placed_here(plan, names)
     brain = here.get("brain") or {}
-    if brain.get("mode") != "offload":
+    if brain.get("mode") not in ("offload", "cpu"):
         return {}
+    from .growth.fit import _host_neighbours
+
+    others = [part for part, entry in here.items() if part != "brain" and entry is not None]
+    on_cpu = [part for part in others if str((here[part] or {}).get("card", "")) == "cpu"]
+    out = {"HBP_NEIGHBOURS_GB": f"{sum(_host_neighbours(others, on_cpu).values()) / 1e9:.1f}"}
+    if brain.get("mode") != "offload":
+        return out
     cards = brain_cards(brain)
     needs = {"world": _plans().WORLD_GB["medium"]}
     held: Dict[str, float] = {}
@@ -280,9 +292,9 @@ def life_memory_env(plan: dict, names: Set[str]) -> Dict[str, str]:
         if part != "brain" and part in needs and card in cards:
             inside = f"cuda:{cards.index(card)}"
             held[inside] = held.get(inside, 0.0) + needs[part]
-    if not held:
-        return {}
-    return {"HBP_CARD_RESERVE_GB": ",".join(f"{name}={gb:g}" for name, gb in sorted(held.items()))}
+    if held:
+        out["HBP_CARD_RESERVE_GB"] = ",".join(f"{name}={gb:g}" for name, gb in sorted(held.items()))
+    return out
 
 
 def brain_cards(entry: dict) -> List[str]:

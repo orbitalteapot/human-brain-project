@@ -375,7 +375,7 @@ def test_by_night_the_brain_never_takes_what_the_world_needs_of_its_card(monkeyp
             assert card.resident_on[1] + room + offload.WORKING_BYTES + held + offload.RESERVE_MARGIN <= total + 1
     # The plan says so, and the life reads it.
     env = placement.life_memory_env(OWNERS_PLAN, {"owner"})
-    assert env == {"HBP_CARD_RESERVE_GB": "cuda:1=6"}
+    assert env["HBP_CARD_RESERVE_GB"] == "cuda:1=6"
     assert compute.card_reserves(env["HBP_CARD_RESERVE_GB"]) == {"cuda:1": 6.0e9}
     assert placement.life_memory_env(OWNERS_PLAN, {"laptop"}) == {}
 
@@ -460,3 +460,35 @@ def test_a_layer_grown_at_night_computes_on_the_card_at_once_and_leaves_it_when_
     growth.take_back()
     assert id(growth.block) not in card.units and len(card.units) == before
     assert "forward" not in vars(growth.block)
+
+
+
+def test_the_pcs_budget_counts_what_shares_its_ram_with_the_brain(monkeypatch):
+    # The Xeon holds the brain, and beside it the world's container, the speech recogniser and the
+    # household's models on its CPU, and the advisor: ./hbp fit counts them; the life's growth
+    # budget did not (HBP_NEIGHBOURS_GB was never written), so its room was the machine's alone.
+    from brain import placement
+    from brain.growth import budget as B
+    from brain.growth import fit
+    from test_hbp import _cfg, hbp
+
+    others = ["world", "asr", "people", "advisor", "gateway"]
+    counted = sum(fit._host_neighbours(others, ["asr", "people", "advisor"]).values())
+    env = placement.life_memory_env(OWNERS_PLAN, {"owner"})
+    assert env["HBP_NEIGHBOURS_GB"] == f"{counted / 1e9:.1f}" and counted > 5e9
+    cfg = _cfg("all", spark={"address": "owner"})
+    cfg["placement"] = dict(OWNERS_PLAN)
+    monkeypatch.setattr(hbp.socket, "gethostname", lambda: "owner")
+    assert hbp.life_env(cfg)["HBP_NEIGHBOURS_GB"] == env["HBP_NEIGHBOURS_GB"]
+    # In the life on the PC (its settings put the brain in RAM), the budget subtracts it.
+    ram = {"name": "CPU (12 cores)", "total": 128 * 2**30, "free": 100e9, "unified": True, "gpu": False}
+    monkeypatch.setattr(B, "CONTAINER_SIGN", Path("/nonexistent/life.env"))
+    alone = B.measure_config(fit.new_life("cpu"), memory=dict(ram))
+    monkeypatch.setenv("HBP_NEIGHBOURS_GB", env["HBP_NEIGHBOURS_GB"])
+    beside = B.measure_config(fit.new_life("cpu"), memory=dict(ram))
+    assert alone.for_state - beside.for_state == float(env["HBP_NEIGHBOURS_GB"]) * 1e9
+    # A brain on the CPU alone is told the same; a Spark's life (its brain resident) is not.
+    cpu_only = dict(OWNERS_PLAN, brain={"machine": "owner", "mode": "cpu", "card": "cpu"})
+    assert set(placement.life_memory_env(cpu_only, {"owner"})) == {"HBP_NEIGHBOURS_GB"}
+    spark = dict(OWNERS_PLAN, brain={"machine": "owner", "mode": "resident", "card": "0"})
+    assert placement.life_memory_env(spark, {"owner"}) == {}
