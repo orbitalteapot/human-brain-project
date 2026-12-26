@@ -273,7 +273,7 @@ ADDED_SINCE = ("anterior_cingulate.introspection.",
                "social.",          # friendship: bonds into the brain, reading feelings
                # >>> objectives: the readout's heads per sense and the striatum's values of the
                # body's options (docs/training.md)
-               "prefrontal_cortex.readout_heads.", "basal_ganglia.option_")
+               "prefrontal_cortex.readout_heads.", "basal_ganglia.option_", "cerebellum.contrast.")
 
 
 # >>> anatomy: the self's parts became regions of their own (docs/brain-anatomy.md). A checkpoint

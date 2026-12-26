@@ -46,9 +46,11 @@ FIXTURE = Path(__file__).with_name("old_brain_before_anatomy.pt.xz")
 #: What is new with the anatomy (``checkpoint.ADDED_SINCE``'s entries from it).
 NEW = tuple(p for p in ADDED_SINCE if p.split(".")[0] in {
     "insula", "amygdala", "anterior_cingulate", "parietal", "temporoparietal", "vta",
-    "locus_coeruleus", "basal_forebrain", "self_cortex", "default_mode", "thalamus", "hypothalamus",
-    "prefrontal_cortex", "basal_ganglia"}                  # the objectives' heads and values since
+    "locus_coeruleus", "basal_forebrain", "self_cortex", "default_mode", "thalamus", "hypothalamus"}
     and p != "anterior_cingulate.introspection.")         # introspection came before, trained by its plants
+#: What is new with the training objectives since (docs/training.md): the readout's heads, the
+#: striatum's values of the body's options, the world model's contrast critic.
+NEW += ("prefrontal_cortex.readout_heads.", "basal_ganglia.option_", "cerebellum.contrast.")
 
 
 @pytest.fixture(scope="module")
@@ -209,6 +211,7 @@ def _moment_losses(brain, cfg, out, inputs):
         loss = loss + brain.motor_cortex(out)["target_logits"].float().pow(2).mean()
     for head in brain.prefrontal_cortex.readout_heads.values():    # the readout's objective's heads
         loss = loss + head(out["workspace"]).float().pow(2).mean()
+    loss = loss + brain.cerebellum.contrast(out["predicted_next"]).float().pow(2).mean()  # CPC's critic
     value, _ = brain.self_system.losses(out["observation"])
     return loss + value
 

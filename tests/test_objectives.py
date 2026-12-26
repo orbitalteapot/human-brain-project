@@ -259,7 +259,7 @@ def test_the_readout_heads_and_the_striatums_values_all_learn():
     cfg = tiny("text,hearing,vision,scene")
     trainer = trainer_for(cfg)
     new = {n: p for n, p in trainer.model.named_parameters()
-           if n.startswith(("prefrontal_cortex.readout_heads.", "basal_ganglia.option_"))}
+           if n.startswith(("prefrontal_cortex.readout_heads.", "basal_ganglia.option_", "cerebellum.contrast."))}
     assert any(n.startswith("prefrontal_cortex.readout_heads.slots") for n in new)
     assert any(n.startswith("basal_ganglia.option_query") for n in new)
     reached = set()
