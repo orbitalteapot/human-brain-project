@@ -14,6 +14,12 @@ differ in who happened to be talking nearby. Two things keep a session controlle
 Both work the same in the reference world (`world/`) and the realistic world (Godot,
 `world/realistic/`).
 
+What they say reaches it as words and, with the voices service, as sound in voices of their
+own (`docs/voices.md`). Those voices are synthesised: they are not people. The household take
+part without a consent record (nothing is withheld about them), and their voices' sound is
+handled as the world's sound is: perceived like any voice in the house, and not kept in the
+record as sound. A household mode quiets their voices with their words.
+
 The house is in Norway, so on a day the year keeps there their day is that day's
 (Christmas Eve dinner together, the seventeenth of May, a public holiday: `docs/people.md`,
 "Their days in Norway"), and their first greeting carries it ("God jul!"). A mode works on

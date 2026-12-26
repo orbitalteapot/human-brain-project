@@ -500,6 +500,12 @@ Godot, runner) uses another file.
   can only tell apart faces that are drawn apart. A person without one is drawn by their
   name. It is how they look, not something the being is told: only the being's own look is
   in what it sees of a body.
+- `voice`: how they sound in both worlds, `{"model", "pitch", "pace"}`: one of the official
+  Piper voices the voices service has (`world/voices.py`), `pitch` raising or lowering the
+  voice and its throat together (0.7-1.5), `pace` above 1 slower (0.6-1.6). Every line they
+  say reaches the being as sound as well as words, from where they stand
+  ([voices.md](voices.md): which voice is whose, and the licences). A person without one
+  speaks with the service's default voice.
 - `schedule`: `[hour, plan]` pairs, in order through the day; `plans` say what each part of
   the day is (`doing` is how they would describe it; `present` whether they are in the
   house; `steps` what they do). `holiday`: their day on a public holiday or a weekend (no work, no school), if it differs.
