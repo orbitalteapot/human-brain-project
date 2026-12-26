@@ -172,10 +172,9 @@ class Attention(nn.Module):
     ) -> Tuple[torch.Tensor, LayerCache]:
         """Attend over ``x`` ``[B, T, dim]`` (and the cached keys and values before it);
         returns the output and this layer's updated cache. ``padding_mask``
-        ``[B, past + T]`` marks real tokens. Without one, ``is_causal`` masks causally,
-        which is right with no cache or with one new token after a cache (how
-        ``generate`` uses it): PyTorch aligns that mask to the top left, so several new
-        tokens after a cache need a padding mask to see the past."""
+        ``[B, past + T]`` marks real tokens. Each new token sees the whole cache and the
+        new tokens up to itself, so a sequence fed in pieces after a cache attends as it
+        would in one pass."""
         batch, length, _ = x.shape
         offset = cache[0].shape[2] if cache is not None else 0
 
@@ -199,28 +198,28 @@ class Attention(nn.Module):
             v = v.repeat_interleave(self.repeats, dim=1)
 
         total = k.shape[2]
-        mask = None
-        if padding_mask is not None:
-            # [B, total] -> broadcastable additive mask over the key axis.
+        dropout = self.dropout if self.training else 0.0
+        if padding_mask is None and (length == 1 or total == length):
+            # No cache (both alignments of the causal mask agree), or one new token (nothing
+            # to mask: every past key is visible): ``is_causal`` masks internally and lets
+            # the flash kernel run.
+            attended = F.scaled_dot_product_attention(
+                q, k, v, dropout_p=dropout, is_causal=length > 1
+            )
+        else:
+            # Query i is position total - length + i: it sees every cached key and the new
+            # ones up to itself, the causal mask aligned to the bottom right. (``is_causal``
+            # aligns it to the top left, which after a cache would hide most of the past.)
             mask = torch.zeros(batch, 1, 1, total, device=x.device, dtype=q.dtype)
-            mask = mask.masked_fill(~padding_mask[:, None, None, :], float("-inf"))
+            if padding_mask is not None:
+                # [B, total] -> broadcastable additive mask over the key axis.
+                mask = mask.masked_fill(~padding_mask[:, None, None, :], float("-inf"))
             if length > 1:
                 causal = torch.ones(length, total, device=x.device, dtype=torch.bool).tril(
                     diagonal=total - length
                 )
                 mask = mask.masked_fill(~causal[None, None], float("-inf"))
-            attended = F.scaled_dot_product_attention(
-                q, k, v, attn_mask=mask, dropout_p=self.dropout if self.training else 0.0
-            )
-        else:
-            # is_causal handles the mask internally and lets the flash kernel run; with
-            # a cache and a single new token there is nothing to mask, every past key
-            # is legitimately visible.
-            attended = F.scaled_dot_product_attention(
-                q, k, v,
-                dropout_p=self.dropout if self.training else 0.0,
-                is_causal=length > 1,
-            )
+            attended = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, dropout_p=dropout)
 
         attended = attended.transpose(1, 2).reshape(batch, length, -1)
         return self.o_proj(attended), present
