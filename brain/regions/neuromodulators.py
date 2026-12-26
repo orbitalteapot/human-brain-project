@@ -123,8 +123,9 @@ class VentralTegmental(Float32Scales, nn.Module):
         how much the striatum's values and its choosing are changed by what happened (Schultz,
         Dayan & Montague 1997; Reynolds, Hyland & Wickens 2001; Frémaux & Gerstner 2016). What
         the striatum learns from is this region's output, so a lesion of the VTA leaves it a
-        constant and value stops being learned."""
-        return (outcome.detach().float() - expected.detach().float())
+        constant and value stops being learned. One error per moment, flat (``[N]``), whatever
+        the shape it was asked in: the caller shapes it back."""
+        return (outcome.detach().float() - expected.detach().float()).reshape(-1)
 
     def invigorate(self, dopamine: Optional[torch.Tensor], dtype: torch.dtype) -> Optional[torch.Tensor]:
         """Dopamine's gain on the striatum's input, ``[B, memory_dim]``: ``1 + vigor x dopamine``

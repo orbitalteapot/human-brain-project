@@ -114,7 +114,7 @@ def _striatum(trainer, states, world, returns: torch.Tensor, metrics: Dict[str, 
     taken = world["target"].long()
     values = torch.stack([v.gather(1, taken[:, t:t + 1].clamp(0, v.shape[1] - 1)).squeeze(1)
                           for t, v in enumerate(found)], dim=1).float()
-    error = model.vta.teach(returns, values)
+    error = model.vta.teach(returns, values).reshape(values.shape)
     trainer.striatal_error = (returns.detach().float() - values.detach()).pow(2)
     # The same on the values' differences from their mean over the stretch: what a constant
     # teaching signal, shifting every value alike, could not lower.

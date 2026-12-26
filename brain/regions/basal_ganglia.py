@@ -180,7 +180,7 @@ def policy_loss(
     probabilities = log_probabilities.exp()
 
     chosen = log_probabilities.gather(-1, action.unsqueeze(-1)).squeeze(-1)
-    advantage = (teach(reward.float(), value.float()) if teach is not None
+    advantage = (teach(reward.float(), value.float()).reshape(value.shape) if teach is not None
                  else reward.float() - value.float()).detach()
 
     policy = -(chosen * advantage).mean()

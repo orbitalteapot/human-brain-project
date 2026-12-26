@@ -53,14 +53,16 @@ selfother      its own words from another's, same words     nearest-centroid, le
 selfref        statements about itself moving its self-     larger self response      0.5
                state more than the same about another       than to the other
                (default-mode self network; self cortex)
+selfmodel      its own coming felt state, predicted by its  R² against the mean       0
+               self-model (default mode; self cortex)
 continuity     which life it is living, its narrative       identification            1/N
                half way and at the end (narrative;
                autobiographical)
 agency         its own action from an external one: felt    felt agency higher with   0.5
                agency with its efference copy               its own copy
                (parietal; agency)
-learning       how much a few lived steps teach it          relative drop of its      0
-               (dopamine)                                   speech loss
+learning       how much a few lived steps teach it what     drop of the striatum's    0
+               things are worth (dopamine)                  value error
 surprise       arousal rising when the next moment is       arousal higher than for   0.5
                not what it was (noradrenaline)              the expected moment
 gain           seeing through noise (acetylcholine)         identification of noisy   1/N
@@ -442,7 +444,7 @@ class Bench:
             "workspace", "target", "predicted", "memory", "felt", "prediction_in", "store_in", "state_in",
             "arousal", "target_logits", "verb_logits", "speak_logit", "action_logits", "valid",
             "other_valence", "mood", "mood_mask",
-            "agency", "agency_other", "moved")}
+            "agency", "agency_other", "moved", "self_prediction", "felt_next")}
         episodes, narrative = [], []
         for tick in range(self.ticks):
             scenes = [self.lived[b][tick] for b in range(count)]
@@ -460,6 +462,9 @@ class Bench:
             record["target"].append(self._target(inputs))
             record["predicted"].append(out["predicted_next"].float())
             record["arousal"].append(out["arousal"].float().reshape(-1))
+            if out.get("self_prediction") is not None:
+                record["self_prediction"].append(out["self_prediction"].float())
+                record["felt_next"].append(out["interoception_next"].float())
             motor = brain.motor_cortex(out)
             record["target_logits"].append(motor["target_logits"].float())
             record["verb_logits"].append(motor["verb_logits"].float())
@@ -1037,6 +1042,22 @@ def probe_selfother(bench: Bench) -> Dict[str, Any]:
                                                             "said by itself and by the person")
 
 
+def probe_selfmodel(bench: Bench) -> Dict[str, Any]:
+    """Its model of itself: over the lived day, the default mode's prediction of its own coming felt
+    state (``self_prediction``) against the felt state the moment then had (``interoception_next``),
+    as R² against the mean (what a self-model that says the same every moment gets), per moment."""
+    record = bench.replay()
+    if not record["self_prediction"]:
+        raise Missing("this brain has no default mode's self-model")
+    predicted = torch.cat(record["self_prediction"])
+    actual = torch.cat(record["felt_next"])
+    mean = actual.mean(0, keepdim=True)
+    base = ((actual - mean) ** 2).sum(-1)
+    error = ((actual - predicted) ** 2).sum(-1)
+    values = (base - error) / base.mean().clamp_min(1e-12)
+    return _score(values, 0.0, unit="R²", note="per moment: the error the mean would make, less its own")
+
+
 def probe_surprise(bench: Bench) -> Dict[str, Any]:
     """Arousal at the unexpected: at two moments of each life, the next moment as it came against
     another room's moment in its place (memory, felt state and prediction the same); is its
@@ -1065,9 +1086,16 @@ def probe_surprise(bench: Bench) -> Dict[str, Any]:
 
 
 def probe_learning(bench: Bench) -> Dict[str, Any]:
-    """How much a few lived steps teach it: its speech loss on the passages before and after
-    ``learning_steps`` steps of life in the fake room (the trainer's own world step, every
-    objective), on the brain as it is now; per passage, the share of the loss gone."""
+    """How much a few lived steps teach it what things are worth: a stretch it lives (four beings,
+    two of them hungry in a kitchen), and the striatum's values of what each body went for against
+    the return that followed (``brain/embodiment/objective.py``'s ``striatal_error``), before and
+    after ``learning_steps`` steps of learning from that stretch (the trainer's own world step,
+    every objective, at the learning rate without warm-up). The error is taken on the values'
+    differences from their mean over the stretch, so a constant teaching signal, which can shift
+    every value alike, cannot lower it: what is learned is which is worth more. Per moment, the
+    error gone (dopamine: its error is the teaching signal)."""
+    import copy
+
     from ..curriculum import Curriculum
     from ..embodiment.fake_world import FakeWorld
     from ..embodiment.life import Life
@@ -1075,33 +1103,39 @@ def probe_learning(bench: Bench) -> Dict[str, Any]:
 
     bench.need_body()
     brain, cfg = bench.brain, bench.cfg
-    first, _ = _two_sets(bench)
-    n = len(PASSAGES)
-    tokens = torch.stack([bench.tokenizer.encode(p) for p in PASSAGES]).to(bench.device)
-    pad = int(getattr(bench.tokenizer, "pad_id", 0))
-    length = int(tokens.ne(pad).sum(1).max()) + 1
-    target = tokens[:, :length]
-    valid = target.ne(pad)
-
-    def loss() -> torch.Tensor:
-        brain.eval()
-        with torch.no_grad():
-            out = bench.think(bench.inputs([first] * n, texts=list(PASSAGES)), text_target=target)
-            logits = out["language_logits"][:, :length].float()
-            nll = F.cross_entropy(logits.reshape(-1, logits.shape[-1]), target.reshape(-1),
-                                  reduction="none").reshape(n, length)
-            return (nll * valid).sum(1) / valid.sum(1).clamp_min(1)
-
-    before = loss()
     trainer = LifespanTrainer(brain, cfg, bench.device, total_steps=100, curriculum=Curriculum(cfg))
     trainer.curriculum.experience_seconds = cfg.target_experience_seconds * 0.9
+    trainer.scheduler = torch.optim.lr_scheduler.LambdaLR(trainer.optimizer, lambda step: 1.0)
     worlds = [FakeWorld(seed=500 + i, render=bench.sees, chatter=0.3, person_moves=0.2) for i in range(2)]
+    worlds += [FakeWorld.feeding(seed=510 + i, render=bench.sees) for i in range(2)]
     life = Life(trainer, worlds, guidance=0.5)
+    for being in life.beings[2:]:
+        being.world.set_body(being.name, energy=0.25)
+    held = life.rollout()
+
+    def error() -> Optional[torch.Tensor]:
+        optimize = trainer._optimize
+
+        def measure_only(loss):
+            trainer.optimizer.zero_grad(set_to_none=True)
+            return 0.0
+        trainer._optimize = measure_only
+        trainer.striatal_values_error = None
+        try:
+            trainer.step("world", copy.copy(held))
+        finally:
+            trainer._optimize = optimize
+        return getattr(trainer, "striatal_values_error", None)
+
+    before = error()
+    if before is None:
+        raise Missing("this brain's striatum gives no values of what its body goes for")
     for _ in range(bench.learning_steps):
-        life.step()
-    after = loss()
-    values = ((before - after) / before.clamp_min(1e-9)).tolist()
-    return _score(values, 0.0, unit="share of the loss", note=f"{bench.learning_steps} lived steps")
+        trainer.step("world", copy.copy(held))
+    after = error()
+    values = (before - after).reshape(-1).tolist()
+    return _score(values, 0.0, unit="squared error",
+                  note=f"{bench.learning_steps} lived steps; the striatum's error on its values' differences")
 
 
 #: Every probe, in the order the matrix shows them.
@@ -1128,12 +1162,14 @@ PROBES: Tuple[Probe, ...] = (
           probe_selfother),
     Probe("selfref", "statements about itself, told from statements about others",
           ("default mode", "default-mode", "self cortex", "self-model", "self model"), probe_selfref),
+    Probe("selfmodel", "predicting its own coming felt state (its model of itself)",
+          ("default mode", "default-mode", "self cortex", "self-model", "self model"), probe_selfmodel),
     Probe("continuity", "autobiographical continuity: which life it is living",
           ("narrative", "autobiograph", "default mode", "default-mode"), probe_continuity),
     Probe("agency", "its own action told from an external one (efference comparison)",
           ("parietal", "agency"), probe_agency),
-    Probe("learning", "learning from a few lived steps", ("dopamine", "ventral tegmental", "substantia nigra"),
-          probe_learning, costly=True),
+    Probe("learning", "learning what things are worth from a few lived steps (value learning)",
+          ("dopamine", "ventral tegmental", "substantia nigra"), probe_learning, costly=True),
     Probe("surprise", "arousal rising at the unexpected", ("noradrenaline", "norepinephrine",
                                                            "locus coeruleus"), probe_surprise),
     Probe("gain", "seeing through noise (sensory gain under uncertainty)",

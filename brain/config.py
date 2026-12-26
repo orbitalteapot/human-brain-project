@@ -350,7 +350,7 @@ class Config:
     # What the workspace's readout must carry of each sense (``LifespanTrainer._readout_senses``):
     # the readout tells its moments apart by what each sense brought, contrastively. Without it
     # the readout kept the slow scene and lost the senses (docs/lesions.md).
-    readout_senses_weight: float = 0.25
+    readout_senses_weight: float = 1.0
     # The world model's prediction told apart from the other next moments (contrastive predictive
     # coding): a world model that predicts the average moment pays for it.
     world_contrast_weight: float = 0.25
