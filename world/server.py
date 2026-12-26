@@ -295,15 +295,17 @@ class Hub:
                 next_at = loop.time()
 
     async def maybe_lockstep(self, waited: bool = False) -> None:
-        """Tick when every being lockstep waits for has acted (an act just came); with
-        ``waited`` (the run loop), when one has not acted for ``lockstep_patience`` seconds
-        while the others waited: it is left out until it acts again."""
+        """Tick when every being lockstep waits for has acted (an act just came, or, seen by
+        the run loop, the one it still waited for has left); with ``waited`` (the run loop),
+        when one has not acted for ``lockstep_patience`` seconds while the others waited: it
+        is left out until it acts again. A tick another caller has just taken is not taken
+        again (``tick``)."""
         if self.pace != "lockstep":
             return
         counted = [(name, b) for name, b in self.beings.items() if not b.get("left_out")]
         silent = [(name, b) for name, b in counted if b["action"] is None]
-        if len(silent) == len(counted) or (waited and not silent):
-            return                                      # nobody acted, or the act that came last ticks
+        if len(silent) == len(counted):
+            return                                      # nobody has acted for the coming tick
         if silent:
             now = asyncio.get_running_loop().time()
             if self.first_act is None:

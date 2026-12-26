@@ -109,3 +109,24 @@ def test_a_visitor_on_two_pages_keeps_the_one_still_open():
         old.__exit__(None, None, None)
         assert _wait(lambda: app.state.connections == 1)
         assert "Owner" in world.names and "Owner" in app.state.hub.visitors
+
+
+# ------------------------------------------------------------------ lockstep
+def test_lockstep_goes_on_when_the_being_it_waited_for_leaves():
+    """In lockstep, Ada acted and the world waited for Bo; Bo's connection then ended. Every
+    being still joined had acted, but nothing ticked: the act that came last ticks, and none
+    was coming. Ada waited for its observation for ever."""
+    world = World(seed=0, start="12:00", people=False)
+    app = _app(world, pace="lockstep")
+    with TestClient(app) as client, client.websocket_connect("/ws") as ada:
+        bo = client.websocket_connect("/ws").__enter__()
+        for ws, name in ((ada, "Ada"), (bo, "Bo")):
+            ws.send_json({"type": "join", "name": name, "kind": "being", "token": BEING})
+            assert ws.receive_json()["type"] == "observation"
+        tick = world.tick
+        ada.send_json({"type": "act", "action": {"forward": 1.0}})
+        time.sleep(0.2)
+        assert world.tick == tick                      # waiting for Bo, as lockstep does
+        bo.__exit__(None, None, None)                  # Bo's connection ends without acting
+        assert _wait(lambda: world.tick > tick, 3.0), "lockstep waits for a being that has gone"
+        assert ada.receive_json()["type"] == "observation"
