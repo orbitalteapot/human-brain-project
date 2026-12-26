@@ -2940,22 +2940,32 @@ def devices_status(cfg: dict, home: Path, docker: Docker) -> List[dict]:
     return [r for r in rows if isinstance(r, dict)]
 
 
+def last_night_status(cfg: dict, home: Path, docker: Docker) -> dict:
+    """What the Spark's last night decided, as the life's core status file says it (python -m
+    brain.regionparallel status --json): its ``night``, or {}."""
+    text = docker.output(as_life_command(cfg, home, docker, ["python", "-m", "brain.regionparallel", "status",
+                                                             "--json"], cwd="/opt/hbp/code", interactive=False),
+                         check=False)
+    try:
+        found = json.loads(text) if text.strip() else {}
+    except ValueError:
+        found = {}
+    return (found.get("night") or {}) if isinstance(found, dict) else {}
+
+
 def core_status_lines(cfg: dict, home: Path, docker: Docker) -> List[str]:
     """./hbp status: on the Spark, what its last night found of its core shards (each one's
-    stage and memory); on a core shard, what its service is doing."""
+    stage and memory) and, when it could not train the whole brain, what it trained
+    (brain/growth/partial.py: some workspace layers, or nothing); on a core shard, what its
+    service is doing."""
     if core_on_spark(cfg):
-        text = docker.output(as_life_command(cfg, home, docker, ["python", "-m", "brain.regionparallel", "status",
-                                                                 "--json"], cwd="/opt/hbp/code", interactive=False),
-                             check=False)
-        try:
-            found = json.loads(text) if text.strip() else {}
-        except ValueError:
-            found = {}
-        night = found.get("night") or {}
+        night = last_night_status(cfg, home, docker)
         if not night:
             return ["", f"Core shards: {', '.join(cfg['spark']['core_shards'])} on {cfg['spark']['core_link']} "
                         "(no night across them yet)"]
         lines = ["", f"Core, last night: {night.get('decision')} — {night.get('why')}"]
+        if night.get("trained"):                 # a partial night, or one that rested
+            lines.append(f"  {night['trained']}")
         stages = {s.get("where"): s.get("layers") for s in night.get("stages") or []}
         if "this Spark" in stages:
             lines.append(f"  this Spark          workspace layers {stages['this Spark']}")
@@ -2979,6 +2989,17 @@ def core_status_lines(cfg: dict, home: Path, docker: Docker) -> List[str]:
         return ["", f"Core shard: {found.get('state')}; {found.get('memory_gb')} GB"
                     f"{' unified' if found.get('unified') else ''}; the Spark at {found.get('spark')} on the core link"
                     + (f"; last probe {probe.get('speed_gbps')} Gb/s" if probe else "")]
+    if "spark" in roles_of(cfg) and running(cfg, home, docker, "life"):
+        # A Spark without core shards: what its last night trained, once a night could not
+        # train the whole brain (written only then, and by every night after).
+        night = last_night_status(cfg, home, docker)
+        if night.get("plan"):
+            when = dt.datetime.fromtimestamp(float(night.get("at") or 0)).strftime("%Y-%m-%d %H:%M")
+            said = night.get("trained") or f"trained the whole brain ({night.get('why')})"
+            lines = ["", f"Last night ({when}): {said}"]
+            if night.get("decision") == "partial":
+                lines.append(f"  {night.get('why')}")
+            return lines
     return []
 
 
