@@ -708,3 +708,20 @@ def test_a_lost_act_the_world_never_applied_is_sent_again_and_one_it_cannot_vouc
         assert len(fake.acts) == (2 if says else 1) and obs.tick == len(fake.acts), says
         client.close()
         fake.server.shutdown()
+
+
+def test_a_fast_step_does_not_pass_through_a_wall():
+    """Walking checked only where a step ends: a body whose step in one tick is longer than its
+    width (a fast body file, a small body) ended on the far side of a thin wall as if it were
+    not there. The whole way of the step is checked now."""
+    from world.api import Action
+
+    world = World(seed=0, start="12:00", people=False)
+    world.join("Ada")
+    agent = world.agent("Ada")
+    world.place_agent("Ada", 4.6, 4.0, 0.0)                  # facing the hall's west wall (x = 5)
+    assert world._body_blocked(5.8, 4.0, agent.radius, agent.id) is None   # free beyond it
+    agent.walk_speed = 6.0                                   # 1.2 m a tick
+    obs = world.act("Ada", Action(forward=1.0))
+    assert agent.x < 5.0, f"walked through the wall to x = {agent.x:.2f}"
+    assert any("bumped" in e for e in obs.events)
