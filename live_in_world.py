@@ -448,7 +448,7 @@ class Living:
     def __init__(self, args, cfg, device, research=None):
         from brain import Brain
         from brain.checkpoint import load_compatible
-        from brain.embodiment.life import Being, Recorder, day_frames_folder
+        from brain.embodiment.life import LIFE_ARCHIVE, Being, Recorder, day_frames_folder
         from brain.embodiment.senses import Perceiver
         from brain.interface import InteractionSession
         from brain.memory import EpisodicStore, MindState
@@ -597,8 +597,11 @@ class Living:
         print(self.identity.describe())
         # The day's frames for its night go to disk as each stretch closes (12 GB a day at
         # 448 px, which the Spark's night needs for its trainer): brain/embodiment/life.py.
+        # A fork names its own (research/targets.py: in its run, and no archive): never the life's.
+        own = getattr(args, "day_frames", None)
+        spill, kept = (own["spill"], own["archive"]) if own else (day_frames_folder(), LIFE_ARCHIVE)
         self.recorder = Recorder(cfg, self.session.tokenizer.pad_id, called,
-                                 spill=day_frames_folder() if "vision" in cfg.modalities else None)
+                                 spill=spill if "vision" in cfg.modalities else None, archive=kept)
         self.night = self._night()
         self.events: list = []
         self.running = True

@@ -443,3 +443,47 @@ def shutil_copy(source: Path, target: Path) -> None:
     import shutil
 
     shutil.copytree(source, target, symlinks=True)
+
+
+# ------------------------------------------------------------------ a fork's frames
+def test_a_forks_frames_never_land_in_the_lifes_archive_nor_its_spill(tmp_path, monkeypatch):
+    """Every protocol run lives a fork (the daily battery's too) whose life is ``Living`` with the
+    life's own home: its frames went to the life's spill and were archived in the life's
+    ``~/day-frames``, as if the life had seen them, and its archiver swept the life's spill. A fork
+    spills in its own run and keeps no archive."""
+    import live_in_world
+    from brain.embodiment import day_frames
+    from brain.embodiment.life import Recorder
+    from brain.research.fork import Experiment
+    from brain.research.targets import ForkLife
+    from test_embodiment import tiny
+    from test_research_protocols import _make_life
+
+    life = _make_life(tmp_path / "life")
+    run = Experiment.create(life, tmp_path / "experiments", label="frames", log=lambda *_: None).new_run()
+    seen = {}
+
+    class Stop(Exception):
+        pass
+
+    def living(args, cfg, device, research=None):
+        seen["args"] = args
+        raise Stop
+
+    monkeypatch.setattr(live_in_world, "Living", living)
+    with pytest.raises(Stop):
+        ForkLife(run, log=lambda *_: None)
+    own = getattr(seen["args"], "day_frames", None)
+    assert own is not None, "a fork names its own frames' place"
+    assert Path(own["spill"]).resolve().is_relative_to(run.root.resolve()) and own["archive"] is None
+
+    cfg = tiny("text,scene")
+    forked = Recorder(cfg, 0, "fork", spill=own["spill"], archive=own["archive"])
+    lifes = Recorder(cfg, 0, "life", spill=tmp_path / "spill")
+    try:
+        assert forked.archiver.root is None and forked.spill.resolve().is_relative_to(run.root.resolve())
+        assert forked.archiver.spill_root.resolve() != (tmp_path / "spill").resolve(), "nor sweeps the life's"
+        assert lifes.archiver.root == day_frames.archive_root()                    # the life's: its own
+    finally:
+        forked.close(wait=5.0)
+        lifes.close(wait=5.0)
