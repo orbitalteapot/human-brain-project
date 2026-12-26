@@ -18,6 +18,7 @@ import argparse
 import hashlib
 import json
 import platform
+import re
 import stat
 import sys
 import urllib.request
@@ -56,16 +57,31 @@ def this_platform() -> str:
     return {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
 
 
-def find_binary(root: Path = BIN) -> Optional[Path]:
+def _version_of(path: Path) -> tuple:
+    """The version a release file's name gives (``Godot_v4.4.1-stable_...``: (4, 4, 1)); ()
+    for a name without one."""
+    found = re.match(r"Godot_v(\d+(?:\.\d+)*)", path.name)
+    return tuple(int(part) for part in found.group(1).split(".")) if found else ()
+
+
+def find_binary(root: Path = BIN, version: Optional[str] = None) -> Optional[Path]:
     """The Godot executable get_godot.py put in bin/, if any: Linux's and Windows' release
     files are the binary itself (``Godot_v...``), macOS's is an app bundle whose binary is
-    ``Godot.app/Contents/MacOS/Godot``."""
+    ``Godot.app/Contents/MacOS/Godot``.
+
+    bin/ keeps every version fetched: the newest is the one (by its version, not the name's
+    sorted order, which puts 4.3 before 4.4.1), or with ``version`` that version's. A
+    macOS bundle's name has no version: it is the one unpacked last."""
     if not root.exists():
         return None
-    for path in sorted(root.rglob("Godot_v*")):
-        if path.is_file() and (path.suffix in ("", ".exe") or ".x86_64" in path.name or ".arm64" in path.name) \
-                and "console" not in path.name.lower() and not path.name.endswith(".zip"):
-            return path
+    binaries = [path for path in root.rglob("Godot_v*")
+                if path.is_file() and (path.suffix in ("", ".exe") or ".x86_64" in path.name or ".arm64" in path.name)
+                and "console" not in path.name.lower() and not path.name.endswith(".zip")]
+    if version is not None:
+        wanted = tuple(int(part) for part in version.split("."))
+        binaries = [path for path in binaries if _version_of(path) == wanted]
+    if binaries:
+        return max(binaries, key=lambda path: (_version_of(path), str(path)))
     for app in sorted(root.rglob("Godot*.app")):
         binary = app / "Contents" / "MacOS" / "Godot"
         if binary.is_file():
@@ -124,7 +140,7 @@ def main(argv=None) -> int:
     with zipfile.ZipFile(zip_path) as z:
         z.extractall(BIN)
     zip_path.unlink()
-    exe = find_binary()
+    exe = find_binary(version=version)
     if exe and args.platform != "windows":
         exe.chmod(exe.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     print(f"Godot {version} is at {exe}  (checksum {'verified' if name in sums else 'not published'})")
