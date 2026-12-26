@@ -2057,8 +2057,8 @@ def cmd_setup(args) -> int:
             gpu["hosts"] = args.hosts
         if args.serves:
             gpu["preset"] = args.serves
-        if "spark" in every:
-            first_placement(cfg, home)                         # cards that cannot train it: the brain in RAM
+        if "spark" in every:                                   # cards that cannot train it: the brain in RAM
+            first_placement(cfg, home, args.preset or cfg["spark"].get("preset") or "")
         settle_card(cfg, args.card, bool(args.core_join))      # by its card's architecture: its plan, or why not
     if "spark" in every:
         cfg["owner"]["name"] = args.owner_name or cfg["owner"]["name"] or ask(
@@ -2186,13 +2186,13 @@ def cmd_setup(args) -> int:
     return 0
 
 
-def first_placement(cfg: dict, home: Path) -> Optional[dict]:
+def first_placement(cfg: dict, home: Path, preset: str = "") -> Optional[dict]:
     """./hbp setup with the life and the gpu role here, where no placement plan is kept yet and no card
     here trains the brain (older than Ampere: two GTX cards): the plan ./hbp fit would make of this
     machine alone (brain/growth/fit.py ``place``: the brain in RAM, its heaviest layers on the strongest
     card, the world on the next, the senses, the recogniser and the household's models where each fits,
-    else on the CPU), saved to placement.json and said. None where a plan is kept, or a card here
-    trains the brain (then nothing changes)."""
+    else on the CPU), for ``preset``, saved to placement.json and said. None where a plan is kept, or
+    a card here trains the brain (then nothing changes)."""
     if cfg.get("placement"):
         return None
     gpus = [g for g in _nvidia_gpus() if not g.get("unified")]
@@ -2206,7 +2206,7 @@ def first_placement(cfg: dict, home: Path) -> Optional[dict]:
     if placement.core is None:
         return None
     result = {"machines": [m.as_dict() for m in listed], "placement": placement.as_dict()}
-    plan = placement_from_fit(result, cfg["spark"].get("preset") or "")
+    plan = placement_from_fit(result, preset or cfg["spark"].get("preset") or "")
     save_placement(home, plan)
     cfg["placement"] = plan
     print(f"No card here trains the brain (older than Ampere): it lives in this machine's RAM ({plan['brain']['mode']}"

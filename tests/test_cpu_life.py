@@ -289,7 +289,7 @@ def test_setup_all_on_the_owners_machine_pins_each_part_to_its_card(tmp_path, mo
     plan = json.loads((home / "placement.json").read_text())
     assert plan["brain"] == {"machine": "owner", "mode": "offload", "card": "0", "image": "pascal"}
     assert plan["roles"]["world"]["card"] == "1" and plan["roles"]["senses"]["card"] == "cpu"
-    assert plan["pace"] == "lockstep" and plan["roles"]["teacher"] is None
+    assert plan["pace"] == "lockstep" and plan["roles"]["teacher"] is None and plan["preset"] == "small-donor"
     assert "it lives in this machine's RAM (offload" in capsys.readouterr().out
     cfg = hbp.load(home)
     assert hbp.image_tag(cfg) == "pascal" and hbp.brain_on_host(cfg) == "offload" and "placement" not in json.loads(

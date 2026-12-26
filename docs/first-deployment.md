@@ -129,6 +129,14 @@ Then it builds two images (about 30-60 minutes the first time, ~15 GB on disk): 
 (PyTorch 2.7.1 with Pascal's code: the life on the offload path, and any part on a card) and
 the world's, from it. (`--anchors ""`: none yet; a NAS or another PC later, docs/setup.md.)
 
+Then the senses' feature host beside it (on the CPU until the laptop takes it, step 8), joined
+to the life by a code:
+
+```bash
+./hbp pair gpu-pc                        # prints a join code
+./hbp setup all --join <CODE>            # the feature host and the recogniser here (placement.json says where)
+```
+
 ## 2. Fetch the models (once, with the internet)
 
 ```bash
