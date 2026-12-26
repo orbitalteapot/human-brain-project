@@ -8,6 +8,14 @@
   :root {
     --bg: #0d1117; --panel: #161b22; --line: #30363d; --text: #e6edf3;
     --dim: #8b949e; --accent: #58a6ff; --good: #3fb950; --warn: #d29922;
+    --deep: #05070a; --button: #21262d; --go: #238636; --go-line: #2ea043; --go-text: #e6edf3;
+  }
+  /* Light, when the owner's console asks for it (brain/console). */
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f9f9f9; --panel: #ffffff; --line: #e7e7e7; --text: #191919;
+    --dim: #666666; --accent: #1b64be; --good: #0aac23; --warn: #8a5a00;
+    --deep: #f3f3f3; --button: #ffffff; --go: #1b64be; --go-line: #1757ac; --go-text: #ffffff;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text);
@@ -22,31 +30,31 @@
           border-radius: 8px; padding: 12px; margin-bottom: 12px; }
   .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em;
              color: var(--dim); margin: 0 0 10px; font-weight: 600; }
-  video, canvas.view { width: 100%; border-radius: 6px; background: #05070a; display: block; }
+  video, canvas.view { width: 100%; border-radius: 6px; background: var(--deep); display: block; }
   label { display: block; font-size: 12px; color: var(--dim); margin: 8px 0 3px; }
   select, input[type=range] { width: 100%; }
-  select { background: #0d1117; color: var(--text); border: 1px solid var(--line);
+  select { background: var(--bg); color: var(--text); border: 1px solid var(--line);
            border-radius: 6px; padding: 5px; }
   .row { display: flex; gap: 8px; align-items: center; }
   .toggle { display: flex; align-items: center; gap: 6px; color: var(--text);
             font-size: 13px; margin: 6px 0; }
-  #chatlog { height: 300px; overflow-y: auto; background: #05070a; border-radius: 6px;
+  #chatlog { height: 300px; overflow-y: auto; background: var(--deep); border-radius: 6px;
              padding: 10px; font-size: 13px; }
   .turn { margin-bottom: 10px; }
   .turn .who { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
   .turn.being .what { color: var(--accent); }
   .turn.heard .what { color: var(--warn); font-style: italic; }
   .composer { display: flex; gap: 6px; margin-top: 10px; }
-  .composer input { flex: 1; background: #05070a; border: 1px solid var(--line);
+  .composer input { flex: 1; background: var(--deep); border: 1px solid var(--line);
                     border-radius: 6px; color: var(--text); padding: 8px; }
-  button { background: #21262d; color: var(--text); border: 1px solid var(--line);
+  button { background: var(--button); color: var(--text); border: 1px solid var(--line);
            border-radius: 6px; padding: 8px 12px; cursor: pointer; font-size: 13px; }
   button:hover { border-color: var(--accent); }
-  button.primary { background: #238636; border-color: #2ea043; }
+  button.primary { background: var(--go); border-color: var(--go-line); color: var(--go-text); }
   button.recording { background: #da3633; border-color: #f85149; }
   .metrics { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; font-size: 12px; }
   .metrics b { font-variant-numeric: tabular-nums; }
-  .meter { height: 4px; background: #05070a; border-radius: 2px; overflow: hidden; }
+  .meter { height: 4px; background: var(--deep); border-radius: 2px; overflow: hidden; }
   .meter > div { height: 100%; background: var(--good); width: 0%; }
   .hint { font-size: 11px; color: var(--dim); margin-top: 6px; line-height: 1.4; }
 </style>
@@ -159,7 +167,32 @@ async function api(path, options = {}) {
   }
   return res;
 }
-const tokenReady = pageToken() ? Promise.resolve() : askToken();
+// Framed by the owner's console (brain/console, on this host), the page takes the token and the
+// theme from it by postMessage: only from the frame that holds it, on this host (the server lets
+// nothing else frame it: frame-ancestors).
+const framed = window.parent !== window;
+let fromConsole = null;
+window.addEventListener('message', e => {
+  let origin;
+  try { origin = new URL(e.origin); } catch (err) { return; }
+  if (!framed || e.source !== window.parent || origin.hostname !== location.hostname) return;
+  const m = e.data || {};
+  if (m.type === 'hbp-theme' && ['light', 'dark'].includes(m.theme)) {
+    document.documentElement.dataset.theme = m.theme;
+    if (typeof onTheme === 'function') onTheme();
+  }
+  if (m.type === 'hbp-page-token' && typeof m.token === 'string' && m.token) {
+    sessionStorage.setItem(PAGE_TOKEN, m.token);
+    if (fromConsole) fromConsole(true);
+  }
+});
+const consoleToken = wait => new Promise(resolve => {
+  fromConsole = resolve;
+  window.parent.postMessage({ type: 'hbp-page-ready' }, '*');
+  setTimeout(() => resolve(false), wait);
+});
+const tokenReady = pageToken() ? Promise.resolve()
+  : framed ? consoleToken(4000).then(got => got || askToken()) : askToken();
 
 const $ = id => document.getElementById(id);
 const log = $('chatlog');

@@ -79,11 +79,15 @@ def test_every_route_but_the_two_pages_needs_the_page_token(tmp_path):
             if route.path in OPEN_PAGES and method == "GET":
                 page = bare.get(route.path)
                 assert page.status_code == 200 and "token-gate" in page.text      # the form, no data
-                assert page.headers["cache-control"] == "no-store" and page.headers["x-frame-options"] == "DENY"
+                assert page.headers["cache-control"] == "no-store"
+                # Framed by the owner's console on the same host alone (brain/console: Talk, Mind).
+                assert page.headers["content-security-policy"] == "frame-ancestors 'self' http://testserver:8070"
+                assert "x-frame-options" not in page.headers
                 continue
             answer = bare.request(method, route.path, json={} if method == "POST" else None)
             assert answer.status_code == 401, (method, route.path, answer.status_code)
     assert owner.get("/api/state").status_code == 200
+    assert owner.get("/api/state").headers["x-frame-options"] == "DENY"
     wrong = _client(app, headers={"Authorization": "Bearer " + "0" * 48})
     assert wrong.get("/api/state").status_code == 401
     # Never in the address.

@@ -1,0 +1,306 @@
+"""A move's steps on real machines: the part's Docker volumes and containers (``move.py`` orders them).
+
+``DockerSource`` is the machine a part leaves (the main machine's manager, as the owner):
+whether now is a quiet moment, the part's containers stopped and started again, each of its
+volumes packed by the image's own ``python -m brain.console.move pack`` as root in a container
+with no network and the volume read-only, the record's newest row, the move's steps in the
+record. ``DockerLanding`` is the destination's agent's side: the pieces received into its own
+folder, each volume landed into a staging volume of its own, verified there by the image (the
+checkpoint loaded with torch), swapped into the part's own volume only when that is empty,
+started with ``./hbp up``, and, should anything fail, its staging discarded and the part stopped
+there again (its volumes kept: nothing here deletes a volume that may hold what was lived).
+
+Both act through ``./hbp`` (``H``: the module, with its settings, compose and images), standard
+library only, as the owner.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from . import move as MV
+from .. import placement as P
+
+
+def _image(H, cfg: dict) -> str:
+    """The image whose code packs, lands and verifies (this machine's own)."""
+    images = [i for i in H.images_for(cfg) if i.startswith("hbp:")]
+    return images[0] if images else f"hbp:{H.image_tag(cfg)}"
+
+
+def _in_image(H, cfg: dict, mounts: List[str], words: List[str], entry: str = "python") -> subprocess.CompletedProcess:
+    """``words`` in a fresh container of the image, as root, with no network and only ``mounts``."""
+    command = ["docker", "run", "--rm", "--network", "none", "--user", "0:0", "--entrypoint", entry,
+               "-w", "/opt/hbp/code", *[w for m in mounts for w in ("-v", m)], _image(H, cfg), *words]
+    return subprocess.run(command, capture_output=True, text=True, timeout=6 * 3600)
+
+
+def _json_of(done: subprocess.CompletedProcess) -> Dict[str, object]:
+    """The last JSON line a step printed, or why there is none."""
+    for line in reversed((done.stdout or "").splitlines()):
+        if line.startswith("{"):
+            try:
+                return json.loads(line)
+            except ValueError:
+                break
+    return {"ok": False, "why": (done.stderr or done.stdout or "no answer").strip()[-400:]}
+
+
+def _services(H, cfg: dict, role: str) -> List[str]:
+    """The part's containers that this machine's settings run."""
+    profiles = set(H.role_profiles(cfg))
+    wanted = list(P.SERVICES.get(role, ()))
+    if role == "brain" and "spark" not in profiles:
+        return []
+    if role == "world" and "world" not in profiles:
+        return []
+    return wanted
+
+
+class DockerSource(MV.Source):
+    """The machine a part leaves (the module docstring)."""
+
+    def __init__(self, H, cfg: dict, home: Path, record):
+        self.H, self.cfg, self.home, self._record = H, cfg, Path(home), record
+
+    def quiet(self, role: str) -> str:
+        """Never in the life's night, never while it is away on a trip."""
+        H = self.H
+        if H.away(self.home):
+            return "the life is away on a training trip: ./hbp trip home first"
+        now = H.house_now()
+        if role == "brain" and H.in_night(self.cfg, now):
+            return (f"it is {now:%H:%M} on the house's clock, inside its night ({H.night_window(self.cfg)[2]}): a move "
+                    f"waits for a quiet moment, after the night")
+        return ""
+
+    def stop(self, role: str) -> None:
+        """``docker compose stop`` its containers (the life saves as it stops: SIGINT, two minutes)."""
+        services = _services(self.H, self.cfg, role)
+        if services:
+            subprocess.run([*self.H.compose(self.cfg, self.home, self.H.role_profiles(self.cfg)), "stop", *services],
+                           capture_output=True, text=True, timeout=900)
+
+    def start(self, role: str) -> None:
+        """``docker compose start`` its containers again."""
+        services = _services(self.H, self.cfg, role)
+        if services:
+            subprocess.run([*self.H.compose(self.cfg, self.home, self.H.role_profiles(self.cfg)), "start", *services],
+                           capture_output=True, text=True, timeout=900)
+
+    def pack(self, volume: str, folder: Path) -> Dict[str, object]:
+        """One volume into ``folder/<volume>.tar`` by the image, as root, the volume read-only; the tar
+        given to the owner after."""
+        folder = Path(folder)
+        name = f"{self.cfg['project']}_{volume}"
+        done = _in_image(self.H, self.cfg, [f"{name}:/v:ro", f"{folder}:/out"],
+                         ["-m", "brain.console.move", "pack", "--root", "/v", "--out", f"/out/{volume}.tar",
+                          "--volume", volume])
+        manifest = _json_of(done)
+        if "tar" not in manifest:
+            raise MV.MoveError(f"{volume} was not packed: {manifest.get('why')}")
+        uid, gid = int(self.cfg["owner"]["uid"]), int(self.cfg["owner"]["gid"])
+        _in_image(self.H, self.cfg, [f"{folder}:/out"], ["-c", f"chown {uid}:{gid} /out/{volume}.tar"], entry="sh")
+        return manifest
+
+    def head(self) -> Dict[str, object]:
+        """The record's newest row, read from its volume by the image."""
+        done = _in_image(self.H, self.cfg, [f"{self.cfg['project']}_{MV.RECORD}:/v:ro"],
+                         ["-c", "import json; from brain.trip import record_head; print(json.dumps(record_head('/v')))"])
+        found = _json_of(done)
+        return found if "seq" in found else {}
+
+    def record(self, step: str, data: Dict[str, object]) -> str:
+        """The move's step into the record, as the owner's (``record.py`` through ``./hbp owner``)."""
+        return self._record(step, data)
+
+
+class DockerLanding:
+    """The destination's side of a move, for its agent (the module docstring): ``step`` answers each."""
+
+    def __init__(self, H, home: Path):
+        self.H, self.home = H, Path(home)
+        self.incoming = self.home / "move" / "incoming"
+
+    def _cfg(self) -> dict:
+        """This machine's settings, read now."""
+        return self.H.load(self.home)
+
+    def _volume(self, cfg: dict, volume: str, staging: bool = False) -> str:
+        """A volume's name here: the part's own, or its staging copy."""
+        return f"{cfg['project']}_{'moving-' if staging else ''}{volume}"
+
+    def _empty(self, cfg: dict, name: str) -> bool:
+        """Whether volume ``name`` is absent or holds nothing."""
+        if subprocess.run(["docker", "volume", "inspect", name], capture_output=True).returncode != 0:
+            return True
+        done = _in_image(self.H, cfg, [f"{name}:/v:ro"], ["-c", "ls -A /v | head -1"], entry="sh")
+        return not done.stdout.strip()
+
+    def step(self, step: str, data: Dict[str, object], body: bytes = b"") -> Dict[str, object]:
+        """One step (``move.py``'s), by name; any other is refused."""
+        handlers = {"check": self.check, "receive": self.receive, "land": self.land, "verify": self.verify,
+                    "swap": self.swap, "start": self.start, "running": self.running, "discard": self.discard}
+        if step not in handlers:
+            return {"ok": False, "why": f"no move step {step[:40]!r}"}
+        try:
+            return handlers[step](data, body) if step == "receive" else handlers[step](data)
+        except (OSError, ValueError, subprocess.SubprocessError, MV.MoveError) as error:
+            return {"ok": False, "why": f"{type(error).__name__}: {error}"}
+
+    def check(self, data: Dict[str, object]) -> Dict[str, object]:
+        """Set up for the part (its role in ./hbp setup), its volumes empty, the room it has."""
+        cfg = self._cfg()
+        role = str(data.get("role"))
+        need = {"brain": "spark", "world": "world"}.get(role)
+        if need is None or need not in self.H.roles_of(cfg):
+            return {"ok": False, "why": f"this machine is not set up for the {role} (./hbp setup {need} here first, "
+                                        f"without ./hbp up)"}
+        held = [v for v in data.get("volumes") or [] if not self._empty(cfg, self._volume(cfg, str(v)))]
+        if held:
+            return {"ok": False, "why": f"it holds a {role} already ({', '.join(held)}): never overwritten"}
+        self.incoming.mkdir(parents=True, exist_ok=True)
+        os.chmod(self.incoming, 0o700)
+        free = shutil.disk_usage(self.incoming).free
+        return {"ok": True, "free_gb": round(free / 1e9, 1)}
+
+    def receive(self, data: Dict[str, object], body: bytes) -> Dict[str, object]:
+        """A piece of a volume's tar, at its offset; the last answers the whole tar's digest."""
+        volume = str(data.get("volume"))
+        if volume not in {v for vs in MV.VOLUMES.values() for v in vs}:
+            return {"ok": False, "why": f"{volume!r} is not a volume a move carries"}
+        self.incoming.mkdir(parents=True, exist_ok=True)
+        file = self.incoming / f"{volume}.tar"
+        offset = int(data.get("offset") or 0)
+        have = file.stat().st_size if file.exists() else 0
+        if offset == 0 and have:
+            file.unlink()
+            have = 0
+        if offset != have:
+            return {"ok": False, "why": f"a piece at {offset}, but {have} bytes are here"}
+        with open(file, "ab") as handle:
+            handle.write(body)
+        if data.get("last"):
+            return {"ok": True, "tar": MV.digest(file)}
+        return {"ok": True}
+
+    def land(self, data: Dict[str, object]) -> Dict[str, object]:
+        """Each volume into a fresh staging volume, by the image, as root."""
+        cfg = self._cfg()
+        for volume, manifest in (data.get("manifests") or {}).items():
+            (self.incoming / f"{volume}.manifest.json").write_text(json.dumps(manifest))
+            staging = self._volume(cfg, volume, staging=True)
+            subprocess.run(["docker", "volume", "rm", "-f", staging], capture_output=True)
+            subprocess.run(["docker", "volume", "create", staging], capture_output=True, check=True)
+            said = _json_of(_in_image(self.H, cfg, [f"{staging}:/v", f"{self.incoming}:/in:ro"],
+                                      ["-m", "brain.console.move", "land", "--tar", f"/in/{volume}.tar", "--root", "/v"]))
+            if "members" not in said:
+                return {"ok": False, "why": f"{volume}: {said.get('why')}"}
+        return {"ok": True}
+
+    def verify(self, data: Dict[str, object]) -> Dict[str, object]:
+        """Each staged volume checked by the image against what left."""
+        cfg = self._cfg()
+        problems: List[str] = []
+        for volume in (data.get("manifests") or {}):
+            said = _json_of(_in_image(self.H, cfg, [f"{self._volume(cfg, volume, True)}:/v:ro", f"{self.incoming}:/in:ro"],
+                                      ["-m", "brain.console.move", "verify", "--root", "/v", "--manifest",
+                                       f"/in/{volume}.manifest.json"]))
+            problems += [f"{volume}: {p}" for p in said.get("problems") or ([said.get("why")] if not said.get("ok") else [])]
+        return {"ok": not problems, "problems": problems}
+
+    def swap(self, data: Dict[str, object]) -> Dict[str, object]:
+        """Each checked copy into the part's own volume, made as compose makes it, when that is empty."""
+        cfg = self._cfg()
+        for volume in data.get("volumes") or []:
+            real = self._volume(cfg, str(volume))
+            if not self._empty(cfg, real):
+                return {"ok": False, "why": f"{real} is not empty: never overwritten"}
+            subprocess.run(["docker", "volume", "create", "--label", f"com.docker.compose.project={cfg['project']}",
+                            "--label", f"com.docker.compose.volume={volume}", real], capture_output=True, check=True)
+            done = _in_image(self.H, cfg, [f"{self._volume(cfg, str(volume), True)}:/from:ro", f"{real}:/to"],
+                             ["-c", "cp -a /from/. /to/"], entry="sh")
+            if done.returncode != 0:
+                return {"ok": False, "why": f"{volume}: {done.stderr.strip()[-300:]}"}
+        return {"ok": True}
+
+    def start(self, data: Dict[str, object]) -> Dict[str, object]:
+        """``./hbp up`` here: the part starts from its own volumes."""
+        done = subprocess.run([sys.executable, str(self.H.REPO / "hbp"), "up"], capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL, timeout=3600, env=dict(os.environ, HBP_HOME=str(self.home)))
+        if done.returncode != 0:
+            return {"ok": False, "why": (done.stderr or done.stdout).strip()[-400:]}
+        return {"ok": True}
+
+    def running(self, data: Dict[str, object]) -> Dict[str, object]:
+        """The life: its record's head past the row it left with; the world: its container running."""
+        cfg = self._cfg()
+        if data.get("role") == "brain":
+            done = _in_image(self.H, cfg, [f"{self._volume(cfg, MV.RECORD)}:/v:ro"],
+                             ["-c", "import json; from brain.trip import record_head; print(json.dumps(record_head('/v')))"])
+            head = _json_of(done)
+            left = int((data.get("head") or {}).get("seq") or -1)
+            if int(head.get("seq", -1)) > left:
+                return {"ok": True, "seq": head["seq"]}
+            return {"ok": False, "why": f"no new row yet (still {head.get('seq')})"}
+        done = subprocess.run([*self.H.compose(cfg, self.home, self.H.role_profiles(cfg)), "ps", "--status", "running",
+                               "--services"], capture_output=True, text=True)
+        return {"ok": "world" in done.stdout.split(), "why": "the world is not running yet"}
+
+    def discard(self, data: Dict[str, object]) -> Dict[str, object]:
+        """The staging volumes and the tars removed (copies: the part's own volumes are untouched where it
+        left). After a failed start, the part stopped here first; its volumes here are kept."""
+        cfg = self._cfg()
+        if not data.get("staging_only"):
+            role = "brain" if any(v in MV.VOLUMES["brain"] for v in data.get("volumes") or []) else "world"
+            services = _services(self.H, cfg, role)
+            if services:
+                subprocess.run([*self.H.compose(cfg, self.home, self.H.role_profiles(cfg)), "stop", *services],
+                               capture_output=True, text=True, timeout=900)
+        for volume in data.get("volumes") or []:
+            subprocess.run(["docker", "volume", "rm", "-f", self._volume(cfg, str(volume), True)], capture_output=True)
+        shutil.rmtree(self.incoming, ignore_errors=True)
+        return {"ok": True}
+
+
+def moved_away(home: Path) -> Dict[str, Dict[str, object]]:
+    """The parts that moved from this machine to another (``move/moved.json``): each one's
+    destination and its move's id. ``./hbp up`` here starts none of their containers again."""
+    try:
+        value = json.loads((Path(home) / "move" / "moved.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def mark_moved(home: Path, role: str, machine: str, ident: str) -> None:
+    """Say that ``role`` moved from here to ``machine`` (``moved_away``)."""
+    from .agent import _private
+
+    known = moved_away(home)
+    known[role] = {"to": machine, "id": ident}
+    _private(Path(home) / "move" / "moved.json", json.dumps(known, indent=1).encode())
+
+
+def scale_away(home: Path) -> List[str]:
+    """``docker compose up``'s words that keep the moved-away parts' containers from starting here."""
+    words: List[str] = []
+    for role in moved_away(home):
+        for service in P.SERVICES.get(role, ()):
+            words += ["--scale", f"{service}=0"]
+    return words
+
+
+def moving_note(role: str, machine: str) -> Optional[str]:
+    """What else a move of ``role`` to ``machine`` asks of the owner, in words (or None)."""
+    if role == "brain":
+        return (f"{machine} is the main machine from now on: the console, the door and the devices' link are there. "
+                f"Each enrolled device's join code names the old address: pair them again from {machine} "
+                f"(./hbp add NAME there), and point the world PC at it.")
+    return None

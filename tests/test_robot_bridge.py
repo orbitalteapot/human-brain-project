@@ -655,6 +655,11 @@ def test_a_robot_body_makes_self_change_wait_for_the_owner(monkeypatch):
     import brain.agency.improve as improve
 
     monkeypatch.setattr(improve, "improve_phase", lambda *a, **k: captured.update(k) or "phase")
+    # The gate is the gate's own process (brain/guard/gatekeeper.py): stood in here, so the test
+    # sees the mode the night asks it for with a robot body, not whether this machine runs one.
+    import brain.guard.gatekeeper as gatekeeper
+
+    monkeypatch.setattr(gatekeeper, "connect", lambda repo, mode="auto", **k: SimpleNamespace(mode=mode))
     args = parse(["--world", "robot:world/robot/sim.toml"])
     trainer = SimpleNamespace(device="cpu", self_model=None)
     assert live_in_world.improve_night(args, trainer, None, None, None, voice=object()) == "phase"
