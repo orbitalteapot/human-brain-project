@@ -51,6 +51,9 @@ def _slug(device: str) -> str:
 
 @dataclass
 class RunLock:
+    """One device's training record: the trainer's process id, when it started, its stage, its
+    dashboard port, its checkpoint and the device it holds."""
+
     pid: int
     started: float
     stage: str = ""
@@ -77,6 +80,7 @@ class RunLock:
 
     @property
     def hours(self) -> float:
+        """How long the trainer has been running, in hours."""
         return max(time.time() - self.started, 0.0) / 3600.0
 
 

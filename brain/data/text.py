@@ -104,6 +104,8 @@ class _TokenQueue:
         return len(self._ids)
 
     def extend(self, ids: List[int], n_bytes: int) -> None:
+        """Queue the ids one piece of prose encoded to, with the UTF-8 bytes it covers. A piece that
+        encodes to nothing passes its bytes on to the next one, so no prose goes uncredited."""
         if self._head:
             del self._ids[: self._head]
             self._head = 0
@@ -117,6 +119,8 @@ class _TokenQueue:
         self._runs.append([len(ids), n_bytes])
 
     def take(self, count: int) -> Tuple[List[int], int]:
+        """The next ``count`` ids and the bytes of prose they cover. The caller makes sure ``count``
+        are queued."""
         chunk = self._ids[self._head: self._head + count]
         self._head += count
         covered, left = 0, count
@@ -136,6 +140,8 @@ class _TokenQueue:
 
 
 def find_text(root: Union[str, Path]) -> List[Path]:
+    """The text files under ``root`` (a supported suffix), sorted; ``root`` itself when it is one
+    such file."""
     root = Path(root)
     if root.is_file():
         return [root] if root.suffix.lower() in SUPPORTED else []
@@ -171,6 +177,8 @@ class TextCorpusDataset(IterableDataset):
 
     @property
     def window_bytes(self) -> int:
+        """Bytes of prose in one sample under the byte tokenizer: ``sequence_length`` windows of
+        ``text_tokens`` bytes each."""
         return self.sequence_length * self.cfg.text_tokens
 
     def _windows(self, path: Path) -> Iterator[Tuple[torch.Tensor, int]]:

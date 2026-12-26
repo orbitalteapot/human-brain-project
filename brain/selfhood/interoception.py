@@ -136,10 +136,12 @@ class InteroceptiveState:
 
     @classmethod
     def from_tensor(cls, tensor: torch.Tensor) -> "InteroceptiveState":
+        """The state in the first row of ``tensor`` ``(..., len(CHANNELS))``."""
         flat = tensor.detach().float().reshape(-1, len(CHANNELS))[0].tolist()
         return cls(**{name: flat[i] for i, name in enumerate(CHANNELS)})
 
     def as_dict(self) -> Dict[str, float]:
+        """Every channel's value, by name."""
         return {name: float(getattr(self, name)) for name in CHANNELS}
 
     def describe(self) -> str:
@@ -280,6 +282,7 @@ class InteroceptiveEncoder(nn.Module):
 
     @property
     def num_tokens(self) -> int:
+        """How many tokens it hands the workspace: one per channel group."""
         return len(self.GROUPS)
 
     def forward(self, state: torch.Tensor) -> torch.Tensor:
@@ -319,6 +322,9 @@ class InteroceptiveMonitor:
         self.since_boundary = 0
 
     def _normalize(self, name: str, value: float) -> float:
+        """``value`` scaled against channel ``name``'s running mean and spread and squashed to [0, 1]
+        (0.5 is ordinary), after the running statistics take it in. 0.5 until the warm-up is over,
+        while the statistics mean little yet."""
         mean = self._mean.get(name)
         second = self._second.get(name)
         if mean is None:
@@ -398,6 +404,7 @@ class InteroceptiveMonitor:
         )
 
     def state(self) -> Dict[str, object]:
+        """The running scales and counters, for saving."""
         return {
             "steps": self.steps,
             "mean": dict(self._mean),
@@ -407,6 +414,7 @@ class InteroceptiveMonitor:
         }
 
     def load_state(self, state: Dict[str, object]) -> None:
+        """Restore what ``state`` saved; missing entries start fresh."""
         state = state or {}
         self.steps = int(state.get("steps", 0))
         self._mean = dict(state.get("mean", {}))

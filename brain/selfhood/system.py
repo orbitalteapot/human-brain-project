@@ -165,6 +165,7 @@ class SelfSystem(nn.Module):
 
     @property
     def num_tokens(self) -> int:
+        """How many tokens the self hands the workspace."""
         return self.encoder.num_tokens
 
     # ------------------------------------------------------------------ forward
@@ -442,9 +443,11 @@ class SelfSystem(nn.Module):
 
     # -------------------------------------------------------------- persistence
     def state(self) -> Dict[str, object]:
+        """The interoceptive monitor's running scales, for saving."""
         return {"monitor": self.monitor.state()}
 
     def load_state(self, state: Dict[str, object]) -> None:
+        """Restore the interoceptive monitor's running scales."""
         self.monitor.load_state((state or {}).get("monitor", {}))
 
 

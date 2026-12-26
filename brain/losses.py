@@ -42,6 +42,8 @@ class NegativeQueue(nn.Module):
 
     @torch.no_grad()
     def enqueue(self, embeddings: torch.Tensor) -> None:
+        """Add ``embeddings`` ``(n, dim)``, unit-normalized, over the oldest entries (at most ``size`` of
+        them)."""
         embeddings = F.normalize(embeddings.detach().float(), dim=-1)
         count = min(embeddings.shape[0], self.size)
         start = int(self.pointer.item())
@@ -51,6 +53,7 @@ class NegativeQueue(nn.Module):
         self.filled[0] = min(int(self.filled.item()) + count, self.size)
 
     def negatives(self) -> Optional[torch.Tensor]:
+        """The entries filled so far, ``(filled, dim)``; None while it is empty."""
         count = int(self.filled.item())
         return self.queue[:count] if count > 0 else None
 
@@ -83,6 +86,8 @@ def masked_contrastive_loss(
     temperature: float,
     queue: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
+    """``contrastive_loss`` over the rows where ``mask`` is set. Fewer than two such rows have no
+    negatives to contrast with, so the loss is a zero that keeps the graph."""
     indices = mask.nonzero(as_tuple=False).flatten()
     if indices.numel() < 2:
         return a.sum() * 0.0
@@ -132,6 +137,8 @@ def effective_rank(embeddings: torch.Tensor) -> torch.Tensor:
 def masked_reconstruction_loss(
     prediction: torch.Tensor, target: torch.Tensor, mask: torch.Tensor
 ) -> torch.Tensor:
+    """Smooth L1 between ``prediction`` and the detached ``target`` on the rows where ``mask`` is
+    set; a zero that keeps the graph when no row is."""
     indices = mask.nonzero(as_tuple=False).flatten()
     if indices.numel() == 0:
         return prediction.sum() * 0.0

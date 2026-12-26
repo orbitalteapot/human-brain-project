@@ -84,6 +84,7 @@ class SocialCortex(nn.Module):
 
     @property
     def dtype(self) -> torch.dtype:
+        """The precision the region's weights are held at."""
         return self.bond.dtype
 
     def bond_tokens(self, bonds: torch.Tensor) -> torch.Tensor:

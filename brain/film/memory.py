@@ -49,6 +49,7 @@ class SceneRecord:
 
     @property
     def timestamp(self) -> str:
+        """The scene's span as ``start-end`` clock times."""
         return f"{_clock(self.start)}-{_clock(self.end)}"
 
     def as_context(self, with_dialogue: bool = True) -> str:
@@ -71,6 +72,7 @@ class Chapter:
 
     @property
     def timestamp(self) -> str:
+        """The chapter's span as ``start-end`` clock times."""
         return f"{_clock(self.start)}-{_clock(self.end)}"
 
 
@@ -101,10 +103,13 @@ class FilmMemory:
 
     # ---------------------------------------------------------------- building
     def add(self, record: SceneRecord) -> None:
+        """Remember one more scene, and index its summary and dialogue for lexical search."""
         self.scenes.append(record)
         self._terms.append(_tokenize(f"{record.summary} {record.dialogue}"))
 
     def set_embeddings(self, embeddings: torch.Tensor) -> None:
+        """Store one embedding per scene, ``(n_scenes, D)``, unit-normalized on the CPU, for semantic
+        search. Raises ``ValueError`` when the count does not match the scenes."""
         if embeddings.shape[0] != len(self.scenes):
             raise ValueError(
                 f"got {embeddings.shape[0]} embeddings for {len(self.scenes)} scenes"
@@ -222,6 +227,7 @@ class FilmMemory:
 
     @classmethod
     def load(cls, path: Union[str, Path]) -> "FilmMemory":
+        """The film memory ``save`` wrote at ``path``, with its scenes re-indexed for search."""
         payload = torch.load(path, map_location="cpu", weights_only=False)
         memory = cls(payload["title"], payload["path"], payload["duration"])
         memory.synopsis = payload.get("synopsis", "")

@@ -68,6 +68,7 @@ class Answer:
 
     @property
     def citations(self) -> List[str]:
+        """The timestamps of the scenes the answer drew on, in the order they were given."""
         return [scene.timestamp for scene in self.scenes]
 
     def __str__(self) -> str:
@@ -129,6 +130,9 @@ class FilmQuestioner:
         max_new_tokens: int = 256,
         kind: Optional[str] = None,
     ) -> Answer:
+        """Answer ``question`` about the film. The question is routed by kind (``classify`` unless
+        ``kind`` is given), the matching memory is written into the prompt, and the core answers it,
+        sampled at a low temperature; the answer is cut where the model starts asking a new question."""
         kind = kind or classify(question)
         scenes, context = self._context_for(question, kind, top_k, neighbours)
 
@@ -153,6 +157,10 @@ class FilmQuestioner:
     def _context_for(
         self, question: str, kind: str, top_k: int, neighbours: int
     ) -> Tuple[List[SceneRecord], str]:
+        """The scenes and the prompt text that answer one kind of question: the synopsis and chapters
+        for a global one (the whole timeline when the film has no outline), a wide list of scenes for
+        counting, the scenes in the named time range in film order for a temporal one, and ordinary
+        retrieval with ``neighbours`` scenes either side for a local one."""
         memory = self.memory
 
         if kind == "global":

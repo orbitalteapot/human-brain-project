@@ -151,6 +151,7 @@ def hearing_tokens(acoustic: Dict[str, torch.Tensor]) -> Dict[str, Optional[torc
 
 
 def hearing_target_tokens(acoustic: Dict[str, torch.Tensor]) -> Dict[str, Optional[torch.Tensor]]:
+    """What the EMA copy of hearing contributes to the world model's target: its frames and their padding."""
     return {"frames": acoustic["frames"], "padding_mask": acoustic.get("padding_mask")}
 
 
@@ -225,10 +226,12 @@ def speech_objectives(cortex, encoded: Dict[str, torch.Tensor], text: torch.Tens
 
 # --------------------------------------------------------------------- generic
 def tokens(region: str, output: Dict[str, torch.Tensor]) -> Dict[str, Optional[torch.Tensor]]:
+    """The token set the sense ``region`` hands the core, from its module's ``output``."""
     return vision_tokens(output) if region == VISION else hearing_tokens(output)
 
 
 def target_tokens(region: str, output: Dict[str, torch.Tensor]) -> Dict[str, Optional[torch.Tensor]]:
+    """What the EMA copy of the sense ``region`` contributes to the world model's target."""
     return vision_target_tokens(output) if region == VISION else hearing_target_tokens(output)
 
 

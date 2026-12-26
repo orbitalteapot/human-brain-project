@@ -33,6 +33,10 @@ from ..config import Config
 
 
 class AssociationCortex(nn.Module):
+    """Cross-modal binding: each word attends over the objects in view (``ground_words_to_objects``),
+    and sight and sound are projected into one space for audio-visual alignment when it has both.
+    Trained through its objectives; nothing in a moment reads it."""
+
     def __init__(self, cfg: Config):
         super().__init__()
         dim = cfg.model_dim

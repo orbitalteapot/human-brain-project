@@ -43,6 +43,9 @@ class LearnedEar:
 
     @torch.no_grad()
     def listen(self, waveform: np.ndarray, sample_rate: int) -> Dict[str, object]:
+        """Transcribe ``waveform`` (resampled to the brain's rate) with the auditory cortex's CTC head,
+        greedily. The confidence is the mean probability of the symbol chosen at each frame, which stays
+        low until the ear has learned."""
         if sample_rate != self.cfg.sample_rate:
             waveform = _resample(waveform, sample_rate, self.cfg.sample_rate)
         if waveform.size == 0:
@@ -86,6 +89,8 @@ class WhisperEar:
         self.language = language
 
     def listen(self, waveform: np.ndarray, sample_rate: int) -> Dict[str, object]:
+        """Transcribe ``waveform`` (resampled to 16 kHz) with Whisper, greedily; the confidence is how
+        sure Whisper was of its words (``_recognised``), or None when it did not say."""
         if sample_rate != 16_000:
             waveform = _resample(waveform, sample_rate, 16_000)
         if waveform.size == 0:

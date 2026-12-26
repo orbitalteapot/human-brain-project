@@ -19,6 +19,8 @@ from .config import PRESETS, Config, apply_overrides, apply_preset, read_config_
 
 
 def resolve_device(choice: str = "auto") -> torch.device:
+    """The torch device named by ``--device``. ``auto`` is CUDA when it is available and the CPU
+    otherwise, with a note on the usual reason a GPU that is installed is not seen."""
     if choice == "auto":
         if torch.cuda.is_available():
             return torch.device("cuda")
@@ -157,7 +159,7 @@ def load_config(
         try:
             cfg = donor.resolve(cfg)
         except donor.DonorError as error:
-            raise SystemExit(f"--language-init {cfg.language_init}: {error}")
+            raise SystemExit(f"--language-init {cfg.language_init}: {error}") from None
         if cfg.tokenizer == "byte":
             raise SystemExit("A brain that inherits language speaks its teacher's vocabulary: "
                              "name a teacher (--teacher, or a preset) or --set tokenizer=hf:<model>.")
@@ -175,6 +177,9 @@ def load_config(
 
 
 def common_arguments(parser: argparse.ArgumentParser, checkpoint: str) -> argparse.ArgumentParser:
+    """Add the options every trainer shares to ``parser`` and return it: the checkpoint (defaulting
+    to ``checkpoint``), teacher, batch and logging sizes, device, dashboard, preset and ``--set``
+    overrides, and the modality, donor and feature-host options their own modules define."""
     parser.add_argument("--checkpoint", type=Path, default=Path(checkpoint))
     parser.add_argument("--teacher", default="auto",
                         help="auto (per preset) | none | a model name; new runs only")
@@ -230,12 +235,15 @@ def start_dashboard(host: str, port: int) -> Tuple[object, object]:
 
 
 def vram_gigabytes(device: torch.device) -> float:
+    """The most GPU memory this process has allocated on ``device`` so far, in GiB (0 off CUDA)."""
     if device.type != "cuda":
         return 0.0
     return torch.cuda.max_memory_allocated(device) / 2**30
 
 
 def format_metrics(metrics: dict, keys: Tuple[str, ...]) -> str:
+    """One log line of ``key=value`` pairs for the ``keys`` present in ``metrics``, floats to four
+    places; keys that are missing are left out."""
     parts = []
     for key in keys:
         value = metrics.get(key)

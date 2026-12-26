@@ -1,3 +1,13 @@
+"""Every setting a brain is made and trained with, in one place.
+
+``Config`` holds the architecture (what it takes in, the size of each region), the
+developmental clock and the training knobs. ``PRESETS`` resize it to fill a given machine
+(``--preset``), ``apply_overrides`` takes ``--set field=value`` from the command line, and the
+sidecar functions keep the exact configuration beside a checkpoint so that a resumed run
+rebuilds the same brain (``config_from_stored`` fills in fields an older checkpoint predates).
+The module imports nothing from the rest of ``brain``, so anything can import it.
+"""
+
 from __future__ import annotations
 
 import dataclasses
@@ -69,6 +79,10 @@ WORKSPACE_ORDERS = {
 
 @dataclass
 class Config:
+    """Everything a brain is made and trained with: what it takes in, the size of each region, the
+    curriculum's clock and the training knobs. Every field can be set from the command line with
+    ``--set field=value`` (``apply_overrides``); ``__post_init__`` normalizes and checks the values."""
+
     # What the brain is made to take in: text always, hearing and vision by choice. A
     # modality left out is not built at all — no region, no parameter, no loader for it
     # (``brain/modalities.py``). The default is all three.
@@ -456,10 +470,12 @@ class Config:
 
     @property
     def has_vision(self) -> bool:
+        """Whether it is made to see."""
         return "vision" in self.modalities
 
     @property
     def has_hearing(self) -> bool:
+        """Whether it is made to hear."""
         return "hearing" in self.modalities
 
     @property
@@ -469,10 +485,12 @@ class Config:
 
     @property
     def torch_dtype(self) -> torch.dtype:
+        """The torch dtype its weights are stored in (``param_dtype``)."""
         return PARAM_DTYPES[self.param_dtype]
 
     @property
     def audio_samples(self) -> int:
+        """Waveform samples in one audio window."""
         return int(self.sample_rate * self.window_seconds)
 
     @property
@@ -482,14 +500,17 @@ class Config:
 
     @property
     def patches_per_side(self) -> int:
+        """Image patches along each side of a frame."""
         return self.image_size // self.patch_size
 
     @property
     def patch_count(self) -> int:
+        """Image patches in one frame."""
         return self.patches_per_side**2
 
     @property
     def patch_pixels(self) -> int:
+        """Values in one RGB patch, flattened."""
         return 3 * self.patch_size * self.patch_size
 
     # Interoceptive tokens: one per group in InteroceptiveEncoder.GROUPS. Named here
@@ -520,6 +541,7 @@ class Config:
 
     @property
     def target_experience_seconds(self) -> float:
+        """The experience its whole lifespan is worth, in seconds: the denominator of its age."""
         return self.lifetime_experience_hours * 3600.0
 
 

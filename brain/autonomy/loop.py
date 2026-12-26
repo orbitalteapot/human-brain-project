@@ -33,12 +33,18 @@ from ..regions.basal_ganglia import ACTIONS
 
 
 class Phase(str, Enum):
+    """Whether the loop is awake (choosing and acting) or asleep (resting until sleep pressure is
+    relieved)."""
+
     AWAKE = "awake"
     ASLEEP = "asleep"
 
 
 @dataclass
 class Decision:
+    """What the loop chose to do on one awake moment: the action (one of ``ACTIONS``), what it acts on
+    (a document's name when it reads), why, and the learning progress the action had when chosen."""
+
     action: str
     target: str = ""
     reason: str = ""

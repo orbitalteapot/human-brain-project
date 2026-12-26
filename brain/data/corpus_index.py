@@ -39,6 +39,9 @@ SUPPORTED = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
 
 @dataclass
 class Entry:
+    """One media file in the index: its path, how long it runs in seconds (0 when unreadable) and its size in
+    bytes."""
+
     path: str
     seconds: float = 0.0
     bytes: int = 0
@@ -56,21 +59,27 @@ class CorpusIndex:
     # ------------------------------------------------------------------ totals
     @property
     def paths(self) -> List[Path]:
+        """Every indexed file's path."""
         return [Path(e.path) for e in self.entries]
 
     @property
     def seconds(self) -> float:
+        """The running time of the whole corpus, in seconds."""
         return sum(e.seconds for e in self.entries)
 
     @property
     def hours(self) -> float:
+        """The running time of the whole corpus, in hours."""
         return self.seconds / 3600.0
 
     @property
     def terabytes(self) -> float:
+        """The corpus's size on disk, in terabytes (10^12 bytes)."""
         return sum(e.bytes for e in self.entries) / 1e12
 
     def summary(self) -> Dict[str, object]:
+        """The index's totals for a person to read: files, hours, the years of waking life that is
+        (sixteen waking hours a day), terabytes, and how many files' durations could not be read."""
         return {
             "files": len(self.entries),
             "hours": round(self.hours, 1),
@@ -81,6 +90,8 @@ class CorpusIndex:
 
     # ------------------------------------------------------------- persistence
     def save(self, path: Union[str, Path]) -> None:
+        """Write the index to ``path`` as JSON, through a temporary file that replaces the old one, so
+        an interrupted save never leaves half an index."""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
@@ -95,6 +106,7 @@ class CorpusIndex:
 
     @classmethod
     def load(cls, path: Union[str, Path]) -> "CorpusIndex":
+        """The index saved at ``path``."""
         payload = json.loads(Path(path).read_text())
         return cls(
             root=payload.get("root", ""),
@@ -105,6 +117,7 @@ class CorpusIndex:
 
 
 def index_path(root: Union[str, Path]) -> Path:
+    """Where the index of the corpus under ``root`` is kept: a hidden file at its top."""
     return Path(root) / INDEX_NAME
 
 

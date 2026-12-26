@@ -22,6 +22,9 @@ DRIVES = ("curiosity", "boredom", "sleep_pressure")
 
 
 class Hypothalamus(nn.Module):
+    """Drive regulation: from the memory state, how each drive in ``DRIVES`` (curiosity, boredom,
+    sleep pressure) should change, and how much learning progress the situation affords."""
+
     def __init__(self, cfg: Config):
         super().__init__()
         if cfg.drive_dim != len(DRIVES):
@@ -34,9 +37,13 @@ class Hypothalamus(nn.Module):
         self.progress_head = nn.Linear(128, 1)
 
     def forward(self, memory: torch.Tensor) -> torch.Tensor:
+        """The change to each drive, ``(batch, drive_dim)`` in [-1, 1], from ``memory`` ``(batch,
+        memory_dim)``."""
         return self.drive_delta_head(self.trunk(memory))
 
     def regulate(self, memory: torch.Tensor) -> Dict[str, torch.Tensor]:
+        """The change to each drive (``drive_delta``, ``(batch, drive_dim)``) and the learning progress
+        it expects here (``expected_progress``, ``(batch,)``), from one shared trunk."""
         hidden = self.trunk(memory)
         return {
             "drive_delta": self.drive_delta_head(hidden),

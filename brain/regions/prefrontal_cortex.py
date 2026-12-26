@@ -41,6 +41,8 @@ class PerceiverPool(nn.Module):
     def forward(
         self, sequence: torch.Tensor, padding_mask: Optional[torch.Tensor] = None
     ) -> torch.Tensor:
+        """``sequence`` ``(batch, length, dim)`` pooled to ``(batch, tokens, dim)`` by the learned
+        queries; ``padding_mask`` is True where a position is padding."""
         queries = self.queries.expand(sequence.shape[0], -1, -1).to(sequence.dtype)
         pooled, _ = self.attention(
             queries, sequence, sequence, key_padding_mask=padding_mask, need_weights=False

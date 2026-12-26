@@ -499,6 +499,10 @@ class LifespanTrainer:
         )["latent"]
 
     def _optimize(self, loss: torch.Tensor) -> float:
+        """Backpropagate ``loss`` and take one optimizer step: the gradients unscaled, clipped to
+        ``grad_clip``, stepped, the learning rate scheduled, the slow target moved toward the brain and
+        the step counted. Returns the gradient norm before clipping. Senses on other machines and a
+        pipelined workspace have their own versions."""
         if self.regions is not None:
             return self._optimize_split(loss)
         if getattr(self, "core_pipeline", None) is not None:
@@ -585,6 +589,8 @@ class LifespanTrainer:
         return pipeline.hold() if pipeline is not None and pipeline.installed else None
 
     def restore_elsewhere(self, point) -> None:
+        """Put back what is held on other machines to an undo point from ``hold_elsewhere`` (None:
+        nothing)."""
         pipeline = getattr(self, "core_pipeline", None)
         if point is not None and pipeline is not None and pipeline.installed:
             pipeline.restore(point)
@@ -598,6 +604,10 @@ class LifespanTrainer:
 
     # -------------------------------------------------------------- dispatch
     def step(self, source: str, batch: Dict[str, object]) -> Dict[str, float]:
+        """One training step on a batch from corpus ``source`` (media, text, speech, or a world's lived
+        moments). Afterwards the being ages by the experience the batch holds and the connectome may
+        form or prune pathways. Returns the step's metrics with its source, age, stage, learning rate
+        and step count."""
         handler = {
             "media": self.media_step,
             "text": self.text_step,
@@ -1735,6 +1745,9 @@ class LifespanTrainer:
     feature_depth = 4
 
     def _request_ahead(self, item):
+        """Ask for what a batch will need before it trains, so it is computed meanwhile: remote senses'
+        features (prefetched by the region hosts or the feature hosts) for a media batch, and the
+        teacher's targets for a text batch. Returns the item, with any tickets in its batch."""
         source, batch = item
         if source == "media" and isinstance(batch, dict) and self.regions is not None:
             self.regions.prefetch(batch)
@@ -1750,7 +1763,8 @@ class LifespanTrainer:
         return item
 
     def _text_step(self, batch: Dict[str, object]) -> Dict[str, float]:
-        """Next-byte modelling over contiguous prose — reading for its own sake."""
+        """Next-token modelling over contiguous prose (next-byte under the byte tokenizer) —
+        reading for its own sake."""
         tokens = self._text_tokens(batch).to(self.device, non_blocking=True)
         requested = batch.pop("teacher_targets", None) if isinstance(batch, dict) else None
 
@@ -1868,6 +1882,8 @@ class LifespanTrainer:
         }
 
     def text_step(self, batch: Dict[str, object]) -> Dict[str, float]:
+        """A text step: next-token reading of prose (``_text_step``). With senses on other machines, a
+        sense lost at the last step pauses this one first."""
         if self.regions is not None:
             self.regions.check()        # a sense lost at the last step pauses this one
         return self._text_step(batch)
@@ -2099,6 +2115,11 @@ class LifespanTrainer:
             parts, assemble.layout(self.cfg))
 
     def load(self, path: Path) -> None:
+        """Resume the life saved at ``path`` (or the newest generation of it that loads; a fresh life
+        when none does): the brain's weights through every change of senses, modalities, formed
+        pathways and growth since it was saved, the slow target, the optimizer, scheduler and scaler
+        where they still fit, the curriculum's age and every part of the self (its self-model from the
+        JSON copy beside the checkpoint when there is one), and the episodic store."""
         path = Path(path)
         pipeline = getattr(self, "core_pipeline", None)
         if pipeline is not None and pipeline.installed:

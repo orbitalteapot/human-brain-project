@@ -36,7 +36,8 @@ and conflating them would quietly lose the second dimension.
 
 from __future__ import annotations
 
-from typing import Optional, Tuple
+from dataclasses import asdict, dataclass
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import torch
 import torch.nn as nn
@@ -53,6 +54,8 @@ class RMSNorm(nn.Module):
         self.weight = nn.Parameter(torch.ones(dim))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """``x`` ``(..., dim)`` divided by its root mean square over the last axis and scaled; same
+        shape and dtype."""
         # fp32 regardless of the activation dtype: the mean of squares over a few
         # thousand channels exhausts bf16's mantissa long before its exponent, and the
         # resulting norm is visibly wrong rather than slightly wrong.
@@ -63,6 +66,7 @@ class RMSNorm(nn.Module):
 
 
 def rotate_half(x: torch.Tensor) -> torch.Tensor:
+    """The two halves of the last axis swapped, the second negated: the rotation rotary positions use."""
     first, second = x.chunk(2, dim=-1)
     return torch.cat((-second, first), dim=-1)
 
@@ -99,12 +103,16 @@ class Rotary(nn.Module):
     def forward(
         self, length: int, device: torch.device, dtype: torch.dtype
     ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """``(cos, sin)``, each ``(length, head_dim / 2)``, for positions ``0..length-1``. The table is
+        recomputed only when a longer sequence, another device or another dtype asks for it."""
         if (
             self._cos is None or length > self._length
             or self._cos.device != device or self._cos.dtype != dtype
         ):
             position = torch.arange(length, device=device, dtype=torch.float32)
             if self.scaling > 1.0:
+                # Position interpolation: a longer context is squeezed into the range of
+                # positions the stack was trained on.
                 position = position / self.scaling
             angles = torch.outer(position, self.inverse_frequency.to(device))
             self._cos, self._sin = angles.cos().to(dtype), angles.sin().to(dtype)
@@ -125,6 +133,8 @@ class SwiGLU(nn.Module):
         self.dropout = nn.Dropout(dropout)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """``down(silu(gate(x)) * up(x))`` for ``x`` ``(..., dim)``, plus the units a night is still
+        trying when it has any."""
         out = self.down_proj(F.silu(self.gate_proj(x)) * self.up_proj(x))
         # Units a night is still trying (brain/growth/ops.py's widen): their own SwiGLU,
         # added until they are folded into this one or taken out again.
@@ -264,6 +274,8 @@ class CorticalBlock(nn.Module):
         padding_mask: Optional[torch.Tensor] = None,
         causal: bool = False,
     ) -> torch.Tensor:
+        """``x`` ``(batch, tokens, dim)`` through attention and the feed-forward, each pre-normed and
+        added back to the residual stream. ``padding_mask`` here is True where a token is real."""
         x = x + self.attention(self.attention_norm(x), padding_mask, causal)
         return x + self.ffn(self.ffn_norm(x))
 
@@ -307,6 +319,9 @@ class CorticalEncoder(nn.Module):
         src_key_padding_mask: Optional[torch.Tensor] = None,
         is_causal: bool = False,
     ) -> torch.Tensor:
+        """``src`` ``(batch, tokens, dim)`` through every block, with ``src_key_padding_mask`` True where a
+        token is padding, as ``nn.TransformerEncoder`` takes it. Layers are recomputed in the backward
+        pass when ``gradient_checkpointing`` is on and the module is training."""
         if mask is not None:
             # Refusing is the point. The narrative cortex passes an explicit causal
             # mask, and an encoder that accepted the argument and quietly dropped it
@@ -350,9 +365,6 @@ class CorticalEncoder(nn.Module):
 # Both mixers are causal by construction (the recurrence has no future to read), and
 # both can carry a cache, so speech generates one token at a time without recomputing.
 
-from dataclasses import asdict, dataclass
-from typing import Dict, List, Sequence
-
 
 @dataclass
 class HybridShape:
@@ -374,10 +386,12 @@ class HybridShape:
     conv_kernel: int = 4
 
     def to_dict(self) -> Dict[str, object]:
+        """The shape as a plain dict, to store beside a checkpoint."""
         return asdict(self)
 
     @staticmethod
     def from_dict(data: Dict[str, object]) -> "HybridShape":
+        """The shape a stored dict describes; keys this version does not know are ignored."""
         names = set(HybridShape.__dataclass_fields__)
         return HybridShape(**{k: v for k, v in data.items() if k in names})
 
@@ -394,6 +408,7 @@ class ZeroCenteredRMSNorm(nn.Module):
         self.weight = nn.Parameter(torch.zeros(dim))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """``x`` normalized in fp32 and scaled by ``1 + weight``; same shape and dtype."""
         out = x.float()
         out = out * torch.rsqrt(out.pow(2).mean(-1, keepdim=True) + self.eps)
         return (out * (1.0 + self.weight.float())).type_as(x)
@@ -408,6 +423,8 @@ class GatedRMSNorm(nn.Module):
         self.weight = nn.Parameter(torch.ones(dim))
 
     def forward(self, x: torch.Tensor, gate: torch.Tensor) -> torch.Tensor:
+        """``x`` normalized in fp32, scaled by ``weight``, then gated by ``silu(gate)``; same shape
+        and dtype."""
         dtype = x.dtype
         out = x.float()
         out = out * torch.rsqrt(out.pow(2).mean(-1, keepdim=True) + self.eps)
@@ -546,6 +563,10 @@ class GatedDeltaNet(nn.Module):
     def forward(self, x: torch.Tensor, keep: Optional[torch.Tensor] = None,
                 cache: Optional[Dict[str, torch.Tensor]] = None, offset: int = 0,
                 want_cache: bool = False):
+        """Mix ``x`` ``(batch, tokens, hidden)`` causally; returns ``(out, cache)`` with ``out`` the same
+        shape. ``keep`` (True where a token is real) zeroes padding before it can enter the recurrence.
+        Given a ``cache`` (or ``want_cache``) the convolution's last inputs and the recurrent state are
+        carried on, so one token at a time costs a single recurrent step; otherwise the cache is None."""
         if keep is not None:
             # Padding is silenced before it can enter the recurrence.
             x = x * keep[..., None].to(x.dtype)
@@ -623,6 +644,10 @@ class GatedAttention(nn.Module):
     def forward(self, x: torch.Tensor, keep: Optional[torch.Tensor] = None,
                 cache: Optional[Dict[str, torch.Tensor]] = None, offset: int = 0,
                 want_cache: bool = False):
+        """Attend ``x`` ``(batch, tokens, hidden)`` causally; returns ``(out, cache)`` with ``out`` the
+        same shape. ``offset`` is the position of the first token (for rotary positions after a cache);
+        a ``cache`` puts the earlier keys and values in front. ``keep`` (True where a token is real)
+        hides padding keys. The cache is None unless given or asked for."""
         batch, length, _ = x.shape
         query, gate = torch.chunk(
             self.q_proj(x).view(batch, length, self.heads, self.head_dim * 2), 2, dim=-1)
@@ -682,6 +707,8 @@ class HybridBlock(nn.Module):
 
     def forward(self, x: torch.Tensor, keep: Optional[torch.Tensor] = None,
                 cache=None, offset: int = 0, want_cache: bool = False):
+        """``x`` ``(batch, tokens, hidden)`` through the token mixer and the feed-forward, each pre-normed
+        and residual. Returns ``(x, cache)``, the mixer's cache as it returns it."""
         mixed, new = self.attention(self.attention_norm(x), keep, cache=cache, offset=offset,
                                     want_cache=want_cache)
         x = x + mixed
@@ -715,6 +742,7 @@ class HybridStack(nn.Module):
 
     @property
     def kinds(self) -> List[str]:
+        """Each layer's kind, ``linear_attention`` or ``full_attention``, in order."""
         return [layer.kind for layer in self.layers]
 
     def run(self, x: torch.Tensor, keep: Optional[torch.Tensor] = None,
@@ -739,6 +767,8 @@ class HybridStack(nn.Module):
     def forward(self, src: torch.Tensor, mask: Optional[torch.Tensor] = None,
                 src_key_padding_mask: Optional[torch.Tensor] = None,
                 is_causal: bool = True) -> torch.Tensor:
+        """``src`` ``(batch, tokens, hidden)`` through the stack, causally; ``src_key_padding_mask`` is True
+        where a token is padding, as ``CorticalEncoder`` takes it. Refuses an explicit ``mask``."""
         if mask is not None:
             raise NotImplementedError("HybridStack is causal by construction; pass no mask")
         keep = None if src_key_padding_mask is None else ~src_key_padding_mask.bool()

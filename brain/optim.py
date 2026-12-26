@@ -23,7 +23,7 @@ import torch.nn as nn
 def parameter_groups(model: nn.Module, weight_decay: float) -> List[dict]:
     """Split into decayed matrices and undecayed 1-D parameters."""
     decayed, spared = [], []
-    for name, param in model.named_parameters():
+    for param in model.parameters():
         if not param.requires_grad:
             continue
         # Anything one-dimensional is a gain, bias, or learned prior — never a weight
@@ -197,6 +197,11 @@ def adam_moments(entry) -> Optional[Tuple[torch.Tensor, torch.Tensor, float]]:
 
 
 def _own_form(optimizer, group: dict, gindex: int, pindex: int, parameter, moments) -> dict:
+    """One parameter's optimizer state rebuilt in ``optimizer``'s own form from ``moments`` (first,
+    second, step) read from another backend's: bitsandbytes' buffers made by the optimizer itself
+    and filled (quantized when they are 8-bit), or torch Adam's ``exp_avg``/``exp_avg_sq`` in the
+    parameter's dtype, with its step on the device the group's ``capturable``/``fused`` setting
+    expects."""
     first, second, step = moments
     first = first.reshape(parameter.shape).to(parameter.device)
     second = second.reshape(parameter.shape).to(parameter.device)

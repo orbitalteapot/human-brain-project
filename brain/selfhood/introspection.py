@@ -91,6 +91,9 @@ class RunningStandardiser(nn.Module):
         self.register_buffer("seen", torch.zeros((), dtype=torch.float32))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """``x`` ``(..., width)`` minus the running mean, over the running spread (never scaled up more
+        than ``GAIN`` past the features' typical spread). In training the statistics then take in
+        this batch, so the batch is scaled by what was known before it."""
         variance = self.square - self.mean.pow(2)
         floor = variance.mean().clamp_min(1e-8) / self.GAIN ** 2
         variance = variance.clamp_min(float(floor)).clamp_min(1e-6)

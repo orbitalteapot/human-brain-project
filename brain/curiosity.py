@@ -41,6 +41,7 @@ class Stream:
 
     @property
     def error(self) -> float:
+        """The recent (fast-averaged) prediction error here; 0 before the first visit."""
         return self.fast if self.fast is not None else 0.0
 
 
@@ -82,6 +83,8 @@ class Curiosity:
         return stream.progress if stream.visits >= self.warmup_visits else 0.0
 
     def progress(self, name: str) -> float:
+        """The learning progress on stream ``name``; 0 for a stream never seen or not yet past its
+        warm-up visits."""
         stream = self.streams.get(name)
         if stream is None or stream.visits < self.warmup_visits:
             return 0.0
@@ -106,6 +109,8 @@ class Curiosity:
         return max(names, key=self.progress)
 
     def ranking(self, candidates: Optional[List[str]] = None) -> List[Tuple[str, float]]:
+        """``(name, progress)`` for each candidate (every stream seen when None), the most learning
+        first."""
         names = candidates if candidates is not None else list(self.streams)
         return sorted(((n, self.progress(n)) for n in names), key=lambda p: p[1], reverse=True)
 
@@ -126,6 +131,7 @@ class Curiosity:
         return stream.progress < floor and typical <= stream.error
 
     def state(self) -> Dict[str, object]:
+        """The averages and visit count of every stream, for saving (the error history is not kept)."""
         return {
             "streams": {
                 name: {"fast": s.fast, "slow": s.slow, "visits": s.visits}
@@ -134,6 +140,7 @@ class Curiosity:
         }
 
     def load_state(self, state: Dict[str, object]) -> None:
+        """Restore the streams ``state`` saved; streams it does not name are kept as they are."""
         for name, values in (state or {}).get("streams", {}).items():
             self.streams[name] = Stream(
                 name=name,

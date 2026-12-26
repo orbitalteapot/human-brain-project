@@ -316,6 +316,7 @@ class CorrectnessLog:
         return len(self.confidence)
 
     def record(self, confidence, correct) -> None:
+        """Add one (confidence, correct) pair, or a tensor's worth, to the rolling record."""
         if torch.is_tensor(confidence):
             confidence = confidence.detach().float().reshape(-1).tolist()
             correct = correct.detach().float().reshape(-1).tolist()
@@ -325,6 +326,8 @@ class CorrectnessLog:
         self.correct.extend(correct)
 
     def metrics(self) -> Dict[str, float]:
+        """How well its confidence tracks its correctness over the record: AUROC, calibration errors,
+        Brier score, the meta-ratio, accuracy, mean confidence and the number of pairs."""
         confidence, correct = list(self.confidence), list(self.correct)
         return {
             "auroc": confidence_auroc(confidence, correct),
@@ -338,9 +341,11 @@ class CorrectnessLog:
         }
 
     def state(self) -> Dict[str, object]:
+        """The record, for saving."""
         return {"confidence": list(self.confidence), "correct": list(self.correct)}
 
     def load_state(self, state: Dict[str, object]) -> None:
+        """Restore the record ``state`` saved, keeping this log's capacity."""
         state = state or {}
         self.confidence = deque(state.get("confidence", []), maxlen=self.confidence.maxlen)
         self.correct = deque(state.get("correct", []), maxlen=self.correct.maxlen)

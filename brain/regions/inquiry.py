@@ -44,6 +44,10 @@ class InquiryCortex(nn.Module):
     def forward(
         self, state: torch.Tensor, entity: torch.Tensor, kind: str = "object"
     ) -> Dict[str, torch.Tensor]:
+        """The question to ask about an uncertain ``entity`` ``(batch, dim)`` of ``kind`` (one of
+        ``KINDS``) in cognitive ``state`` ``(batch, dim)``: ``prompt`` ``(batch, dim)``, the vector
+        Broca's area speaks the question from, and ``worth`` ``(batch,)`` in [0, 1], how worth asking it
+        is."""
         if kind not in KINDS:
             raise ValueError(f"kind must be one of {KINDS}")
         tag = self.kind_embedding[KINDS.index(kind)].to(entity.dtype)

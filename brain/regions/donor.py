@@ -80,11 +80,14 @@ class DonorError(ValueError):
 
 # ------------------------------------------------------------------- the donor
 def donor_name(cfg) -> str:
+    """The donor model ``cfg.language_init`` names (``donor:<model>``), or the empty string when the
+    brain grows its own language."""
     spec = (getattr(cfg, "language_init", "") or "").strip()
     return spec[len(PREFIX):].strip() if spec.startswith(PREFIX) else ""
 
 
 def enabled(cfg) -> bool:
+    """Whether ``cfg`` asks for its language to be inherited from a donor."""
     return bool(donor_name(cfg))
 
 
@@ -100,24 +103,27 @@ def locate(name: str, download: bool = False) -> Path:
     try:
         from huggingface_hub import snapshot_download
     except Exception as error:      # pragma: no cover - huggingface_hub ships with transformers
-        raise DonorError(f"{name} is not a folder and huggingface_hub does not import ({error})")
+        raise DonorError(f"{name} is not a folder and huggingface_hub does not import "
+                         f"({error})") from error
     patterns = ["*.json", "*.safetensors", "tokenizer*", "*.txt", "*.model"]
     from ..hub import fetch_command, offline
 
     try:
         with offline():
             return Path(snapshot_download(name, allow_patterns=patterns, local_files_only=True))
-    except Exception:
+    except Exception as error:
         if not download:
             raise DonorError(f"{name} is not in the local Hugging Face cache; fetch it once "
-                             f"with `{fetch_command(name)}`")
+                             f"with `{fetch_command(name)}`") from error
     try:
         return Path(snapshot_download(name, allow_patterns=patterns))
     except Exception as error:
-        raise DonorError(f"{name} could not be had here ({type(error).__name__}: {error})")
+        raise DonorError(f"{name} could not be had here "
+                         f"({type(error).__name__}: {error})") from error
 
 
 def read_config(name: str) -> Dict[str, object]:
+    """The donor's ``config.json``, parsed. Raises ``DonorError`` when the donor has none."""
     path = locate(name) / "config.json"
     if not path.exists():
         raise DonorError(f"{name} has no config.json")
@@ -207,9 +213,11 @@ class Plan:
 
     @property
     def depth(self) -> int:
+        """How many layers the donor has."""
         return len(self.layer_types)
 
     def kinds(self, layers: Sequence[int]) -> List[str]:
+        """The kind of each donor layer in ``layers``, in order."""
         return [self.layer_types[i] for i in layers]
 
 
@@ -387,9 +395,14 @@ class DonorWeights:
             raise DonorError(f"no token embedding in {self.folder}'s weights")
 
     def has(self, name: str, text: bool = True) -> bool:
+        """Whether the donor's weights hold ``name`` (under its text model's prefix unless ``text`` is
+        False)."""
         return ((self.prefix + name) if text else name) in self.weight_map
 
     def get(self, name: str, text: bool = True) -> torch.Tensor:
+        """The donor's tensor ``name`` (under its text model's prefix unless ``text`` is False), read from
+        its safetensors file, which stays open for the next read. Raises ``DonorError`` when it has
+        none."""
         key = (self.prefix + name) if text else name
         file = self.weight_map.get(key)
         if file is None:
@@ -421,6 +434,7 @@ _FULL.update({"attention.q_norm.weight": "self_attn.q_norm.weight",
 
 
 def layer_names(kind: str) -> Dict[str, str]:
+    """Brain parameter name to donor tensor name (relative to the layer), for a block of ``kind``."""
     return {**_COMMON, **(_LINEAR if kind == "linear_attention" else _FULL)}
 
 
@@ -576,7 +590,7 @@ def parameter_table(model) -> List[Tuple[str, int, int]]:
         if region is None:
             continue
         total = inherited = 0
-        for module_name, module in region.named_modules():
+        for module in region.modules():
             if isinstance(module, HybridStack):
                 inherited += sum(p.numel() for n, p in module.named_parameters()
                                  if not n.startswith("entry"))

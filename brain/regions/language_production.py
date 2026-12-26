@@ -1,14 +1,15 @@
 """Broca's area: language production.
 
-An autoregressive byte decoder. The cognitive state is injected as a prefix token and a
-causal transformer predicts each following byte, so what it says is grounded in what it
-currently perceives and remembers rather than free-floating.
+An autoregressive decoder over the language path's tokens (bytes under the default byte
+tokenizer, a teacher's ids under a subword one). The cognitive state is injected as a
+prefix token and a causal transformer predicts each following token, so what it says is
+grounded in what it currently perceives and remembers rather than free-floating.
 
 Two objectives train it. Grounded production conditions on the memory state and learns
-to describe; plain next-byte modelling over a text corpus teaches the structure of
+to describe; plain next-token modelling over a text corpus teaches the structure of
 written language itself. The same weights serve reading and writing.
 
-Generation keeps a key/value cache. Without one, emitting sixty bytes means sixty full
+Generation keeps a key/value cache. Without one, emitting sixty tokens means sixty full
 forward passes through the stack, which is affordable in a training loop and not
 affordable in a conversation.
 """
@@ -45,11 +46,16 @@ class _CachedBlock(nn.Module):
         cache: Optional[torch.Tensor] = None,
         causal: bool = True,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """``hidden`` ``(batch, tokens, dim)`` through causal self-attention and the feed-forward, both
+        pre-normed and residual. ``cache`` holds the normed inputs of the positions before (as keys and
+        values); returns ``(hidden, keys)``, the keys being the next call's cache."""
         normed = self.norm_attention(hidden)
         keys = normed if cache is None else torch.cat([cache, normed], dim=1)
 
         mask = None
         if causal and normed.shape[1] > 1:
+            # The cached positions come first: new position i may see every cached key
+            # and the new ones up to itself, hence the diagonal's offset.
             length = normed.shape[1]
             mask = torch.triu(
                 torch.full((length, keys.shape[1]), float("-inf"), device=hidden.device),
@@ -63,6 +69,10 @@ class _CachedBlock(nn.Module):
 
 
 class LanguageProductionCortex(nn.Module):
+    """Broca's area: an autoregressive decoder that writes in the language path's tokens, conditioned
+    on the cognitive state as a prefix (and optionally on the workspace's tokens). Its output head
+    is tied to its embedding; generation keeps a key/value cache per block."""
+
     def __init__(self, cfg: Config):
         super().__init__()
         self.cfg = cfg

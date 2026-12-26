@@ -177,6 +177,7 @@ class TeacherSpec:
 
     @property
     def enabled(self) -> bool:
+        """Whether a teacher is asked for at all (it has a name)."""
         return bool(self.name)
 
 
@@ -257,6 +258,7 @@ class LanguageTeacher:
 
     @property
     def ready(self) -> bool:
+        """Whether a teacher core was loaded (locally or on another machine)."""
         return self.core is not None
 
     @property
@@ -426,6 +428,10 @@ class LanguageTeacher:
         return verdict
 
     def _same_vocabulary(self, student, teacher_vocab: int) -> bool:
+        """Whether ``student`` (a tokenizer) reads the same token ids as this teacher. A sub-vocabulary
+        agrees only when it was cut from this teacher's tokenizer and is the cut the teacher translates
+        with; any other tokenizer must have the same size and the same vocabulary fingerprint. A pair
+        whose fingerprints cannot be read is refused, and said so."""
         if student is self.tokenizer:
             return True
         cut = getattr(student, "subvocab", None)

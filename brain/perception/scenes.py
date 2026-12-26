@@ -44,6 +44,7 @@ class Scene:
 
     @property
     def duration(self) -> float:
+        """How long the scene runs, in seconds (never negative)."""
         return max(self.end - self.start, 0.0)
 
     def timestamp(self) -> str:

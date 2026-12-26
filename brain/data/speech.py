@@ -33,6 +33,8 @@ AUDIO_SUFFIXES = {".flac", ".wav", ".mp3", ".ogg", ".opus", ".m4a"}
 
 
 class Utterance(NamedTuple):
+    """One recorded utterance: its audio file and the transcript of what is said in it."""
+
     audio: Path
     text: str
 
@@ -166,6 +168,9 @@ class SpeechCorpusDataset(IterableDataset):
         return len(self.utterances)
 
     def _sample(self, utterance: Utterance) -> Optional[Dict[str, object]]:
+        """One training sample from an utterance: its waveform, its transcript in the language path's
+        tokens and spelled as bytes for CTC, and their lengths. None when the audio is shorter than
+        ``min_seconds`` or longer than ``max_seconds``, or the transcript encodes to nothing."""
         audio = decode_audio_file(utterance.audio, self.cfg.sample_rate)
         # Over-long utterances are skipped rather than cropped: cropping the audio
         # while keeping the full transcript would hand CTC an impossible alignment.

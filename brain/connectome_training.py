@@ -64,6 +64,7 @@ Objective = Callable[..., torch.Tensor]     # (trainer, states, tokens) -> loss
 
 
 def connectome_of(holder) -> Optional[Connectome]:
+    """The connectome of a trainer (through its ``model``) or of a brain; None when it has none."""
     model = getattr(holder, "model", holder)
     connectome = getattr(model, "connectome", None)
     return connectome if isinstance(connectome, Connectome) else None
@@ -83,6 +84,8 @@ def begin(trainer, remote: Sequence[str] = ()) -> Optional[Probe]:
     if connectome is None:
         return None
     every = int(getattr(trainer.cfg, "connectome_evidence_every", 0) or 0)
+    # With evidence off, every fourth step is still probed, to measure what the formed
+    # pathways contribute (pruning reads it).
     if trainer.steps % (every if every > 0 else 4):
         model._connectome_probe = None
         return None
@@ -102,6 +105,8 @@ def end(trainer, probe: Optional[Probe]) -> int:
 
 @contextlib.contextmanager
 def probing(model, probe: Probe) -> Iterator[Probe]:
+    """Install ``probe`` on ``model`` for the duration of a ``with`` block, then put back whatever probe
+    was there before."""
     previous = getattr(model, "_connectome_probe", None)
     model._connectome_probe = probe
     try:
@@ -160,6 +165,8 @@ def unform(trainer, names: Sequence[str], kind: str = "undone") -> None:
 
 
 def prune(trainer) -> List[str]:
+    """Take out the mature pathways that never came to matter (``Connectome.prunable``), from the
+    brain and the optimizer, and return their names."""
     connectome = connectome_of(trainer)
     if connectome is None:
         return []
@@ -183,6 +190,7 @@ def tick(trainer) -> Optional[Dict[str, List[str]]]:
 
 # -------------------------------------------------------------------- checkpoints
 def state(model) -> Optional[Dict[str, object]]:
+    """The connectome's state for a checkpoint, or None for a brain without one."""
     connectome = connectome_of(model)
     return None if connectome is None else connectome.state()
 
@@ -211,6 +219,8 @@ def adopt(trainer, checkpoint: dict) -> None:
 
 # ------------------------------------------------------------ reading as moments
 def reading_gate(trainer) -> float:
+    """How far it can read: the larger of the curriculum's grounding and reading gates. The night's
+    round reads its text as moments only when this is above zero."""
     gates = trainer.curriculum.gates()
     return float(max(gates.get("grounding", 0.0), gates.get("reading", 0.0)))
 
@@ -446,6 +456,10 @@ def alongside(trainer, train: Callable[[torch.Tensor], Dict[str, float]]) -> Ite
 # --------------------------------------------------------------------- the night
 def _material(trainer, journal: Path, corpus: Path, since: Optional[int], length: int,
               eval_windows: int, seed: int):
+    """The night's material for the round: the windows of what it was told since ``since`` (the
+    journal's consolidated offset when None), the held-out windows of ordinary text it is measured
+    on, and an endless replay stream of the rest of that text (never the held-out windows). With no
+    corpus the last two are empty."""
     from .agency.sleep import (_key, _replay_stream, consolidated_offset, corpus_paths,
                                held_out_windows, journal_windows)
 
@@ -667,6 +681,8 @@ def _promising(connectome: Connectome) -> str:
 
 
 def _summary(report: Dict[str, object], why: str) -> str:
+    """The round's report as one sentence: what formed and how promising it was, what was kept (with
+    its lesion gain), left silent, undone (and why) or pruned, and the held-out loss before and after."""
     tried = report["tried"]
     head = "Formed " + ", ".join(f"{n} ({report['evidence'].get(n, 0):.1f}x chance)" for n in tried)
     parts = [head]
@@ -687,6 +703,7 @@ def _summary(report: Dict[str, object], why: str) -> str:
 
 
 def describe_round(report: Dict[str, object]) -> str:
+    """The one-line summary a round's report carries (empty for a report without one)."""
     return str(report.get("summary", ""))
 
 
