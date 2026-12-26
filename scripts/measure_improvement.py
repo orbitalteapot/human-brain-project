@@ -86,10 +86,11 @@ def morning(brain, improver, journal, corpus, workspace, args):
                          texts=ctx.texts)
 
 
-def main() -> int:
+def main(argv=None) -> int:
     """The command line (the module docstring): the twin brains live ``--nights`` nights, the treated
     one improving; then the twin comparison, the means and the lived tool use are printed (and written
-    to ``--out``)."""
+    to ``--out``). Everything the brains need is made in a temporary folder, removed at the end
+    whatever happens."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--nights", type=int, default=4)
     parser.add_argument("--n", type=int, default=24, help="items per domain in every measurement")
@@ -101,11 +102,16 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--morning-seed", type=int, default=12345)
     parser.add_argument("--out", type=Path, default=None)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     torch.set_num_threads(1)
+    with tempfile.TemporaryDirectory(prefix="measure-improvement-") as folder:
+        return live_and_measure(args, Path(folder))
 
+
+def live_and_measure(args, root: Path) -> int:
+    """The twin brains' nights and the report (``main``), their books, journal, checkpoint and
+    workspaces made in ``root``."""
     cfg = dataclasses.replace(Config(), **TINY)
-    root = Path(tempfile.mkdtemp(prefix="measure-improvement-"))
     corpus = root / "text"
     (corpus / "learned").mkdir(parents=True)
     for name, text in BOOKS.items():

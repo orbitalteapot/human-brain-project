@@ -2,14 +2,18 @@
 
 * a scanned wall turned round keeps its gaps whole (``import_home.Wall.order``): the door's
   scanned element and the rooms on its two sides, swapped, so ``_house`` can read them;
-* ``get_godot.find_binary`` finds the macOS release's binary inside ``Godot.app``.
+* ``get_godot.find_binary`` finds the macOS release's binary inside ``Godot.app``;
+* ``scripts/measure_improvement.py`` leaves no temporary folder behind, even when it fails.
 """
 
 from __future__ import annotations
 
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -71,3 +75,22 @@ def test_find_binary_still_finds_the_linux_and_windows_binaries(tmp_path):
     assert get_godot.find_binary(tmp_path / "windows") == windows
     assert get_godot.find_binary(tmp_path / "empty") is None
 
+
+def test_measure_improvement_removes_its_temporary_folder_when_it_fails(tmp_path, monkeypatch):
+    sys.path.insert(0, str(ROOT / "scripts"))
+    try:
+        import measure_improvement
+    finally:
+        sys.path.remove(str(ROOT / "scripts"))
+
+    def broken(cfg, seed):
+        made = list(tmp_path.glob("measure-improvement-*"))
+        assert made and (made[0] / "text" / "learned" / "journal.txt").exists()   # it got this far
+        raise RuntimeError("a brain that would not build")
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(measure_improvement, "trainer", broken)
+    monkeypatch.setattr(sys, "argv", ["measure_improvement.py", "--nights", "0"])
+    with pytest.raises(RuntimeError, match="would not build"):
+        measure_improvement.main()
+    assert not list(tmp_path.glob("measure-improvement-*"))
