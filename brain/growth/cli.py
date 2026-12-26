@@ -109,16 +109,7 @@ def cmd_grow(args) -> int:
 
     cfg, source = _config(args.checkpoint, args.preset)
     budget = measured(args, cfg)
-    filling = True
-    episodes = args.checkpoint.with_name(args.checkpoint.name + ".episodes")
-    if episodes.exists():
-        try:
-            import torch
-
-            stored = torch.load(episodes, map_location="cpu", weights_only=False)
-            filling = int(stored.get("count", 0)) >= 0.5 * int(stored.get("capacity", 1))
-        except Exception:  # noqa: BLE001 — unknown: plan as if it were filling
-            filling = True
+    filling = owner.memory_filling(args.checkpoint)        # the store's counts, not the store
     target = owner.largest(cfg, budget, memory_filling=filling).at_least(owner.shape_of(cfg, budget))
     sight = owner.sight_offer(cfg, budget)
     if args.sight and sight["able"]:

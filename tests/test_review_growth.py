@@ -211,3 +211,36 @@ def test_a_life_whose_brain_is_in_the_pcs_ram_is_not_budgeted_as_the_spark(monke
     # The Spark's own life (no --compute: its card decides) is the Spark's plan, as before.
     sign.write_text("LIFE_ARGS=--preset spark-donor --modalities text,hearing,vision,scene\n")
     assert B.on_the_spark(ram) and B.on_the_spark({"gpu": True, "unified": False})
+
+
+def test_how_full_its_memory_is_is_read_without_loading_the_store(monkeypatch, tmp_path):
+    # ./hbp fit and ./hbp grow ask only whether the episodic store is half full; they loaded the
+    # whole store for it (at 250,000 episodes, its vectors and every episode's record).
+    from brain.growth import owner
+    from brain.memory.episodic import EpisodicStore
+
+    real_load = torch.load
+    checkpoint = tmp_path / "life.pt"
+    store = EpisodicStore(8, 10)
+    for i in range(6):
+        store.write(torch.randn(8), text=f"moment {i}")
+    store.save(checkpoint.with_name(checkpoint.name + ".episodes"))
+
+    def no_load(*args, **kwargs):
+        raise AssertionError("the store was loaded")
+
+    monkeypatch.setattr(torch, "load", no_load)
+    assert EpisodicStore.counts(checkpoint.with_name(checkpoint.name + ".episodes")) == (6, 10)
+    assert owner.memory_filling(checkpoint) is True                  # 6 of 10: half full
+    assert owner.memory_filling(tmp_path / "none.pt") is True        # unknown: planned as filling
+    # A store saved before headers: its tensors mapped from the file, not read.
+    episodes = checkpoint.with_name(checkpoint.name + ".episodes")
+    episodes.with_name(episodes.name + EpisodicStore.HEADER_SUFFIX).unlink()
+    asked = []
+
+    def mapped(*args, **kwargs):
+        asked.append(kwargs.get("mmap"))
+        return real_load(*args, **kwargs)
+
+    monkeypatch.setattr(torch, "load", mapped)
+    assert EpisodicStore.counts(episodes) == (6, 10) and asked == [True]
