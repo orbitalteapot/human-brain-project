@@ -47,9 +47,11 @@ def test_each_committed_picture_is_what_the_code_draws_now(name, theme):
         f"docs/img/{name}-{theme}.svg is stale: python docs/img/make_illustrations.py {name}")
 
 
+@pytest.mark.parametrize("layout", sorted(brain_anatomy_draw.LAYOUTS))
 @pytest.mark.parametrize("theme", brain_anatomy_draw.THEMES)
-def test_the_brain_drawn_as_a_human_brain_is_what_the_code_draws_now(theme):
+def test_the_brain_drawn_as_a_human_brain_is_what_the_code_draws_now(theme, layout):
     data = json.loads((HERE / "brain-map.json").read_text(encoding="utf-8"))
-    committed = (HERE / f"{brain_anatomy_draw.NAME}-{theme}.svg").read_text(encoding="utf-8")
-    assert brain_anatomy_draw.draw_anatomy(data, theme).render() == committed, (
-        f"docs/img/{brain_anatomy_draw.NAME}-{theme}.svg is stale: python scripts/brain_map_draw.py anatomy")
+    name = f"{brain_anatomy_draw.NAME}{layout}-{theme}.svg"
+    committed = (HERE / name).read_text(encoding="utf-8")
+    drawn = brain_anatomy_draw.draw_anatomy(data, theme, brain_anatomy_draw.LAYOUTS[layout]).render()
+    assert drawn == committed, f"docs/img/{name} is stale: python scripts/brain_map_draw.py anatomy"

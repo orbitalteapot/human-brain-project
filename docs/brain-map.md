@@ -1,6 +1,8 @@
 # The brain's map: every region, its layers and matrices, and how they connect
 
 <picture>
+  <source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset="img/brain-anatomy-narrow-dark.svg">
+  <source media="(max-width: 700px)" srcset="img/brain-anatomy-narrow-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="img/brain-anatomy-dark.svg">
   <img alt="The brain drawn as a human brain, in two views with the front to the left. From the side, the left hemisphere: the prefrontal cortex (the workspace), Broca's area (speaking), the motor cortex on the precentral gyrus, the auditory cortex on the superior temporal gyrus (hearing), Wernicke's area (reading), the angular gyrus (association), the visual cortex at the occipital pole, and the insula beneath the lateral sulcus (the self). Cut down the middle: the medial prefrontal cortex, the paracentral lobule, the thalamus (relay and gain), the hypothalamus (drives), the brainstem, the cerebellum (prediction), the precuneus (the narrative), the primary visual cortex, and, projected from off the midline, the basal ganglia (choosing), the hippocampus (memory) and the amygdala (the self). Outside the brain: the eyes and DINOv2 on the optic path to the visual cortex, the ears and Whisper's encoder to the auditory cortex, the mouth from Broca's area, its world and measured state coming up the spinal cord and the action it sends going down it. The main pathways: the senses to the thalamus and the workspace; the workspace to memory, prediction, the self, speaking and the motor cortex; memory to choosing, drives, prediction, the narrative, speaking and the motor cortex; and top-down gain from memory, the narrative and the self onto the thalamus. In a margin box, with no single place: inquiry, the scene cortex, its bonds, the connectome's night pathways, and the lexicon, life memory, the episodic store, event boundaries and curiosity." src="img/brain-anatomy-light.svg" width="100%">
 </picture>
@@ -10,7 +12,7 @@ brain it stands for, and every connection a moment makes is a line between them,
 tracts are. [`scripts/brain_anatomy_draw.py`](../scripts/brain_anatomy_draw.py) draws it from the
 same JSON as the pictures below; its outlines are its own coordinates, from general anatomy.
 
-- **Two views, front to the left.**
+- **Two views, front to the left**, side by side (on a narrow screen, one above the other).
   - The left hemisphere from the side. The insula, beneath the lateral sulcus, is a dashed
     outline.
   - The brain cut down the middle. The hippocampus, the amygdala and the basal ganglia lie off

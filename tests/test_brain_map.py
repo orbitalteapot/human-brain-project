@@ -159,7 +159,7 @@ def test_the_pictures_exist_parse_and_are_plain(tiny):
     _, out, paths = tiny
     svgs = [p for p in paths if p.suffix == ".svg"]
     assert {p.name for p in svgs} == ({f"brain-map-{n}-{t}.svg" for n in PICTURES for t in ("light", "dark")}
-                                      | {f"brain-anatomy-{t}.svg" for t in ("light", "dark")})
+                                      | {f"brain-anatomy{n}-{t}.svg" for n in ("", "-narrow") for t in ("light", "dark")})
     for path in svgs:
         text = path.read_text(encoding="utf-8")
         root = ET.fromstring(text)
@@ -221,9 +221,10 @@ def test_every_traced_connection_is_drawn_once_on_the_human_brain(tiny, which):
             assert any(p.view == view for p in out.places[link.b]), (link.b, view)
 
 
+@pytest.mark.parametrize("narrow", [False, True], ids=["side-by-side", "narrow"])
 @pytest.mark.parametrize("theme", ["light", "dark"])
-def test_the_human_brain_is_legible_no_words_overlap_or_overflow(theme):
-    svg = brain_anatomy_draw.draw_anatomy(_committed(), theme)
+def test_the_human_brain_is_legible_no_words_overlap_or_overflow(theme, narrow):
+    svg = brain_anatomy_draw.draw_anatomy(_committed(), theme, narrow)
     boxes = svg.texts
     clashes = [(a[1], b[1]) for i, a in enumerate(boxes) for b in boxes[i + 1:]
                if brain_anatomy_draw.overlap(a[0], b[0], -0.5)]

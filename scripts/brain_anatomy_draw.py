@@ -2,7 +2,8 @@
 
     python scripts/brain_map_draw.py anatomy        # docs/img/brain-anatomy-light.svg and -dark.svg
 
-Two views of one human brain, side by side, front to the left in both:
+Two views of one human brain, side by side, front to the left in both (and one above the
+other in ``brain-anatomy-narrow-*.svg``, which a page shows on a phone's narrow screen):
 
 * **the left hemisphere from the side**, with its lobes, its main sulci, the cerebellum and
   the brainstem, and the insula beneath the lateral sulcus as a dashed outline;
@@ -53,10 +54,14 @@ import brain_map_draw as bmd
 Point = Tuple[float, float]
 Rect = Tuple[float, float, float, float]
 
-#: The picture's width; each view's frame in its own coordinates (x from in front of the brain
-#: to behind it, y from above it to below the spinal cord).
+#: The picture's width (views side by side), and the narrow one's (one view above the other,
+#: for a phone); each view's frame in its own coordinates (x from in front of the brain to
+#: behind it, y from above it to below the spinal cord).
 W = 1360
+W_NARROW = 700
 FRAME = (-48.0, -30.0, 624.0, 516.0)
+#: How far down each view's frame reaches (the side view has no spinal cord to show).
+FRAME_BOTTOM = {"lateral": 474.0, "medial": 516.0}
 
 # ------------------------------------------------------------------------------ the outlines
 #: The left hemisphere from the side: the cerebrum, its sulci, the cerebellum and brainstem.
@@ -213,12 +218,12 @@ PLACES: Dict[str, Place] = {
     "raphe": Place("medial", 324, 318, "Raphe nuclei", rx=6, ry=14),
     # outside the brain
     "eye": Place("medial", 6, 283, "Its eyes", icon="eye", label=(-42, 324), anchor="start"),
-    "dinov2": Place("medial", 40, 264, "DINOv2", icon="box", w=146, h=38,
+    "dinov2": Place("medial", 34, 264, "DINOv2", icon="box", w=156, h=38,
                     via=((206, 268), (262, 262), (340, 244))),
-    "world": Place("medial", 376, 410, "Its world", icon="chip", w=160, h=38, via=((352, 470), (336, 420))),
+    "world": Place("medial", 376, 410, "Its world", icon="chip", w=176, h=38, via=((352, 470), (336, 420))),
     "state": Place("medial", 110, 452, "Its measured state", icon="chip", w=172, h=38,
                    via=((312, 488), (324, 424))),
-    "body": Place("medial", 376, 458, "The action sent", icon="chip", w=160, h=38, via=((348, 494), (338, 440))),
+    "body": Place("medial", 376, 458, "The action sent", icon="chip", w=176, h=38, via=((348, 494), (338, 440))),
     "ear": Place("lateral", 196, 384, "Its ears", icon="ear", label=(222, 388), anchor="start",
                  via=((240, 330),)),
     "whisper": Place("lateral", -44, 414, "Whisper's encoder", icon="box", w=196, h=40,
@@ -677,6 +682,7 @@ class Canvas(bmd.Svg):
         self.views: Dict[str, View] = {}
         self.bands: Dict[str, Rect] = {}
         self.moved: List[str] = []
+        self.desc_caption = ""
 
     def text(self, x, y, s, size=12.5, weight=400, fill=None, anchor="start", layer="boxes",
              halo=False, italic=False):
@@ -861,13 +867,14 @@ def _label(svg: Canvas, view: View, place: Place, job: str, key: str) -> None:
     if place.label is not None:
         tries.append((*view.at(*place.label), place.anchor, False))
     r = max(place.rx, place.ry, place.width, 14) * view.s
-    for dist in (r + 8, r + 30, r + 56, r + 84, r + 120):
-        for ang in range(-90, 270, 30):
+    for dist in (r + 8, r + 30, r + 56, r + 84, r + 120, r + 160, r + 200):
+        for ang in range(-90, 270, 20):
             a = math.radians(ang)
             x, y = centre[0] + dist * math.cos(a), centre[1] + dist * math.sin(a)
             anchor_ = "start" if math.cos(a) > 0.3 else "end" if math.cos(a) < -0.3 else "middle"
             tries.append((x, y + FONT_NAME / 2 - h / 2 + 4, anchor_, True))
     x, y, anchor_ = tries[0][:3]
+    least = None  # with nowhere clear: the spot within the band that overlaps the fewest words
     for i, (tx, ty, ta, soft) in enumerate(tries):
         box = box_at(tx, ty, ta)
         within = band[0] + 4 <= box[0] and box[2] <= band[2] - 4 and band[1] + 22 <= box[1] and box[3] <= band[3] - 4
@@ -876,6 +883,14 @@ def _label(svg: Canvas, view: View, place: Place, job: str, key: str) -> None:
             if i and place.label is not None:
                 svg.moved.append(f"{key} at {place.name}")  # the table's spot was taken
             break
+        if within:
+            clashes = sum(overlap(box, b, 3) for b in [t for t, _ in svg.texts] + svg.solid)
+            if least is None or clashes < least[0]:
+                least = (clashes, tx, ty, ta)
+    else:
+        if least is not None:
+            _, x, y, anchor_ = least
+        svg.moved.append(f"{key} at {place.name}: nowhere clear")
     box = box_at(x, y, anchor_)
     if not (box[0] - 6 <= centre[0] <= box[2] + 6 and box[1] - 6 <= centre[1] <= box[3] + 6):
         bx = min(max(centre[0], box[0] + 4), box[2] - 4)
@@ -1024,9 +1039,13 @@ def _note(svg: Canvas, view: View, out: Layout) -> None:
         return
     names = ", ".join(dict.fromkeys(n.lower() for n in deep))
     words = (f"Dashed: beneath the surface ({names})" if view.name == "lateral"
-             else f"Dashed: off the midline, projected onto the cut ({names})")
+             else f"Dashed: off the midline, projected ({names})")
     band = svg.bands[view.name]
-    svg.text(band[0] + 12, band[1] + 17, words, size=11.5, fill=svg["ink2"], layer="labels", italic=True)
+    title = {"lateral": "The left side, from outside", "medial": "Cut down the middle"}[view.name].upper()
+    if bmd.tw(words, 11.5) + bmd.tw(title, 11.5, True) + 40 < band[2] - band[0]:
+        svg.text(band[0] + 12, band[1] + 17, words, size=11.5, fill=svg["ink2"], layer="labels", italic=True)
+    else:
+        svg.text(band[0] + 12, band[3] - 9, words, size=11.5, fill=svg["ink2"], layer="labels", italic=True)
 
 
 # ----------------------------------------------------------------------------- the margin box
@@ -1059,7 +1078,7 @@ def _margin(svg: Canvas, out: Layout, data: Dict[str, Any], y: float) -> float:
     groups = [(title, keys) for title, keys in groups if keys]
     if not groups:
         return y
-    cols = 5
+    cols = 5 if svg.w >= W else 2
     cw = (svg.w - 24 - 24 - (cols - 1) * 10) / cols
     inner = cw - 20
     chips = []
@@ -1137,15 +1156,15 @@ def _margin(svg: Canvas, out: Layout, data: Dict[str, Any], y: float) -> float:
 
 def _legend(svg: Canvas, out: Layout, y: float) -> float:
     """What the lines and patches mean, in a band of its own: each kind's line with its words
-    and how many there are; the widths; the patches' colours; the dashed outlines. Returns its
-    bottom."""
+    and how many there are; the widths; the patches' colours; the dashed outlines. Side by
+    side on the wide picture, one under the other on the narrow one. Returns its bottom."""
     counts: Dict[str, int] = defaultdict(int)
     for lk in out.links():
         counts[lk.kind] += 1
     counts["night"] = sum(len(v) for v in out.night.values())
-    height = 30 + 19 * len(KINDS) + 6
-    svg.band(y, height, "How to read it")
-    x, yy = 28, y + 24
+    narrow = svg.w < W
+    first = len(svg.layers["back"])
+    x, yy = 28, y + (40 if narrow else 24)
     for name, kind in KINDS.items():
         if name == "night":
             svg.layers["back"].append(
@@ -1154,10 +1173,13 @@ def _legend(svg: Canvas, out: Layout, y: float) -> float:
         else:
             svg.line(f"M{x:.1f},{yy - 4:.1f} L{x + 40:.1f},{yy - 4:.1f}", name, 2.0, layer="back")
         n = counts.get(name, 0)
-        svg.text(x + 50, yy, kind.words + (f" ({n})" if n else " (none in this brain yet)"), size=12.5,
-                 fill=svg["ink2"], layer="back")
+        words = kind.words + (f" ({n})" if n else " (none in this brain yet)")
+        for i, piece in enumerate(bmd.wrap(words, (svg.w if narrow else W / 2) - x - 90, 12.5)):
+            yy += 17 if i else 0
+            svg.text(x + 50, yy, piece, size=12.5, fill=svg["ink2"], layer="back")
         yy += 19
-    x2, yy = W / 2 + 30, y + 24
+    bottom = yy
+    x2, yy = (x, yy + 8) if narrow else (svg.w / 2 + 30, y + 24)
     svg.text(x2, yy, "Width: the numbers a line carries each moment", size=12.5, fill=svg["ink2"], layer="back")
     yy += 20
     for i, (flow, words) in enumerate(((1, "one"), (1e3, "a thousand"), (1e6, "a million"))):
@@ -1175,32 +1197,44 @@ def _legend(svg: Canvas, out: Layout, y: float) -> float:
                                   f'stroke="{colour}" stroke-width="1.2"/>')
         svg.text(x2 + 28, yy, words, size=12.5, fill=svg["ink2"], layer="back")
         yy += 19
+    height = max(bottom, yy) - y + 4
+    svg.band(y, height, "How to read it")
+    svg.layers["back"].insert(first, svg.layers["back"].pop())  # the band under what it holds
     return y + height
 
 
 # -------------------------------------------------------------------------------- the picture
-def draw_anatomy(data: Dict[str, Any], theme: str) -> Canvas:
+def draw_anatomy(data: Dict[str, Any], theme: str, narrow: bool = False) -> Canvas:
     """The picture: the two views with every region at its place, every traced connection as
-    a line or a stub, the night's candidates, the legend, the margin box, a title and caption."""
+    a line or a stub, the night's candidates, the legend, the margin box, a title and caption.
+    ``narrow``: one view above the other, for a phone's width."""
     out = layout(data)
     regions = len(data["regions"])
-    svg = Canvas(W, 1000, theme, "The brain's map as a human brain", describe(data, out))
+    width = W_NARROW if narrow else W
+    svg = Canvas(width, 1000, theme, "The brain's map as a human brain", describe(data, out))
     svg.card()
     pairs = len({(e["from"], e["to"]) for e in data["connections"]})
-    svg.heading("Its brain, drawn as a human brain",
-                [f"{data['preset']}: its {regions} regions at the places in a human brain they stand for, and the "
-                 f"{len(data['connections'])} connections a moment makes between them, as {pairs} tracts. Read from "
-                 "the code (docs/img/brain-map.json); the outlines follow general anatomy. Front is to the left in "
-                 "both views."], width=W - 60)
-    top, gap = 98, 10
+    svg.desc_caption = (f"{data['preset']}: its {regions} regions at the places in a human brain they stand for, "
+                        f"and the {len(data['connections'])} connections a moment makes between them, as {pairs} "
+                        "tracts. Read from the code (docs/img/brain-map.json); the outlines follow general anatomy. "
+                        "Front is to the left in both views.")
+    svg.heading("Its brain, drawn as a human brain", [svg.desc_caption], width=width - 60)
+    gap = 10
+    top = 98 + 19 * (len(bmd.wrap(svg.desc_caption, width - 60, 13.5)) - 2) if narrow else 98
     fx0, fy0, fx1, fy1 = FRAME
-    band_w = (W - 24 - gap) / 2
+    band_w = width - 24 if narrow else (width - 24 - gap) / 2
     scale = (band_w - 12) / (fx1 - fx0)
     band_h = (fy1 - fy0) * scale + 30
-    svg.bands = {"lateral": (12, top, 12 + band_w, top + band_h),
-                 "medial": (12 + band_w + gap, top, W - 12, top + band_h)}
-    views = {name: View(name, x0 + 6 - fx0 * scale, top + 26 - fy0 * scale, scale)
-             for name, (x0, _, _, _) in svg.bands.items()}
+    if narrow:
+        lat_h = (FRAME_BOTTOM["lateral"] - fy0) * scale + 30 + 16
+        med_h = (FRAME_BOTTOM["medial"] - fy0) * scale + 30 + 16
+        svg.bands = {"lateral": (12, top, width - 12, top + lat_h),
+                     "medial": (12, top + lat_h + gap, width - 12, top + lat_h + gap + med_h)}
+    else:
+        svg.bands = {"lateral": (12, top, 12 + band_w, top + band_h),
+                     "medial": (12 + band_w + gap, top, width - 12, top + band_h)}
+    views = {name: View(name, x0 + 6 - fx0 * scale, y0 + 26 - fy0 * scale, scale)
+             for name, (x0, y0, _, _) in svg.bands.items()}
     svg.views = views
     titles = {"lateral": "The left side, from outside", "medial": "Cut down the middle"}
     for name, (x0, y0, x1, y1) in svg.bands.items():
@@ -1243,7 +1277,7 @@ def draw_anatomy(data: Dict[str, Any], theme: str) -> Canvas:
             _draw_stub(svg, views[place.view], link, place, words, outgoing, _title(link, out, data))
     for view in views.values():
         _note(svg, view, out)
-    bottom = _legend(svg, out, top + band_h + gap)
+    bottom = _legend(svg, out, max(b[3] for b in svg.bands.values()) + gap)
     end = _margin(svg, out, data, bottom + 10)
     svg.h = int(end + 14)
     return svg
@@ -1270,11 +1304,17 @@ THEMES = ("light", "dark")
 NAME = "brain-anatomy"
 
 
+#: The picture's two layouts: views side by side, and one above the other for a phone
+#: (``docs/img/brain-anatomy-narrow-{theme}.svg``, which a page shows on a narrow screen).
+LAYOUTS = {"": False, "-narrow": True}
+
+
 def render(data: Dict[str, Any], out_dir: Path) -> List[Path]:
-    """Write the picture in both themes into ``out_dir``; returns the paths."""
+    """Write the picture in both themes and both layouts into ``out_dir``; returns the paths."""
     written = []
-    for theme in THEMES:
-        path = Path(out_dir) / f"{NAME}-{theme}.svg"
-        path.write_text(draw_anatomy(data, theme).render(), encoding="utf-8")
-        written.append(path)
+    for suffix, narrow in LAYOUTS.items():
+        for theme in THEMES:
+            path = Path(out_dir) / f"{NAME}{suffix}-{theme}.svg"
+            path.write_text(draw_anatomy(data, theme, narrow).render(), encoding="utf-8")
+            written.append(path)
     return written

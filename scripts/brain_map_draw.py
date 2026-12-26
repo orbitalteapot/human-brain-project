@@ -12,7 +12,7 @@ Five pictures, each a light and a dark file:
 | ``brain-map-mind`` | from the workspace on: memory, the narrative, prediction, the self, drives, choosing, speaking and the motor cortex; what carries to the next moment; the instruments; the night's pathways |
 | ``brain-map-block`` | inside one block of the workspace (both kinds the donor has) and the grown block, every matrix with its shape |
 | ``brain-map-parameters`` | where the parameters are, region by region, grown, inherited and frozen, for two presets |
-| ``brain-anatomy`` | the brain drawn as a human brain, from the side and cut down the middle: every region at the place it stands for, every connection as a tract (``scripts/brain_anatomy_draw.py``) |
+| ``brain-anatomy`` | the brain drawn as a human brain, from the side and cut down the middle: every region at the place it stands for, every connection as a tract (``scripts/brain_anatomy_draw.py``); ``brain-anatomy-narrow`` is the same with one view above the other, for a phone |
 
 Every number and shape is read from the JSON; the positions are written here. An arrow
 stands for the traced connections between two nodes (``data-pairs`` names them), and its
