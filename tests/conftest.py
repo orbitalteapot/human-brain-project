@@ -76,6 +76,23 @@ def _a_life_is_awake_whatever_the_hour(monkeypatch):
     monkeypatch.setattr(embodied_night.Night, "__init__", init)
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _what_a_life_keeps_stays_in_the_suite(tmp_path_factory):
+    """For the whole session, before any module's life is made: what a life saw is archived in a
+    folder of the suite's (never ``~/day-frames`` of whoever runs it), and no life pauses for the
+    disk of the machine running the suite (it may well have less free than a life's floor)."""
+    names = ("HBP_DAY_ARCHIVE_DIR", "HBP_DISK_FLOOR_GB")
+    saved = {name: os.environ.get(name) for name in names}
+    os.environ["HBP_DAY_ARCHIVE_DIR"] = str(tmp_path_factory.mktemp("day-frames-archive-session"))
+    os.environ["HBP_DISK_FLOOR_GB"] = "0"
+    yield
+    for name, value in saved.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
+
+
 @pytest.fixture(autouse=True)
 def _what_it_saw_is_kept_in_the_test(monkeypatch, tmp_path_factory):
     """A life keeps the frames it saw in ``~/day-frames`` (``brain/embodiment/day_frames.py``);

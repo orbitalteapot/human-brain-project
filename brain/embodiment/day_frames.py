@@ -310,15 +310,15 @@ class Day:
         return {str(s.get("source")) for e in self.entries() for s in e.get("stretches", [])}
 
     def tidy(self) -> List[str]:
-        """Remove what an interrupted run left: partial files, and segments the index does not
-        name (their frames are still raw in the spill: a crash came before the commit). Returns
-        their names."""
+        """Remove what an interrupted run left: partial files (a segment being written, or a
+        forgetting's scratch copy), and segments the index does not name (their frames are still
+        raw in the spill: a crash came before the commit). Returns their names."""
         if not self.folder.is_dir():
             return []
         named = {str(e["segment"]) for e in self.entries()}
         removed = []
         for path in self.folder.iterdir():
-            if (path.name.startswith(".") and path.name.endswith(".partial")) or (
+            if (path.name.startswith(".") and path.name.endswith((".partial", ".forget.npy"))) or (
                     path.suffix == ".mp4" and path.name not in named):
                 path.unlink(missing_ok=True)
                 removed.append(path.name)
@@ -365,8 +365,8 @@ class Day:
         stretches_out, position = [], 0
         for info, frames in parts:
             stretches_out.append({**info, "first": position, "frames": int(len(frames))})
-            samples[position] = frames[0].transpose(1, 2, 0)
-            samples[position + len(frames) - 1] = frames[-1].transpose(1, 2, 0)
+            samples[position] = np.array(frames[0].transpose(1, 2, 0))
+            samples[position + len(frames) - 1] = np.array(frames[-1].transpose(1, 2, 0))
             position += len(frames)
 
         def pictures() -> Iterator[np.ndarray]:
@@ -453,7 +453,9 @@ def archive(folder: Path, root: Path, everything: bool = False, at_least: int = 
                 counts["deleted"] += 1
                 continue
             try:
-                frames = np.load(npy)
+                # Mapped, not read: a segment's stretches are encoded a frame at a time, and a
+                # whole segment's frames (5 GB at 448 px) never sit in the life's memory.
+                frames = np.load(npy, mmap_mode="r")
             except (OSError, ValueError) as error:
                 log(f"[frames] {npy} cannot be read ({error}): kept as it is")
                 counts["left"] += 1
@@ -492,6 +494,7 @@ def _commit(day: Day, folder: Path, batch: List[Tuple[Path, Dict[str, object], n
         for npy, _, frames in group:
             counts["archived"] += 1
             counts["frames"] += len(frames)
+            del frames                                   # its mapping, before the file goes
             _delete_raw(npy)
             counts["deleted"] += 1
 
@@ -554,14 +557,25 @@ def forget(root: Path, spans: Sequence[Tuple[float, float]], dry_run: bool = Fal
             if dry_run:
                 continue
             old = folder / str(entry["segment"])
-            frames = list(decode(old))
-            parts = []
-            for stretch in entry["stretches"]:
-                if not within(stretch):
-                    first, n = int(stretch["first"]), int(stretch["frames"])
-                    part = np.stack(frames[first:first + n]).transpose(0, 3, 1, 2)
-                    parts.append(({k: v for k, v in stretch.items() if k not in ("first", "frames")}, part))
-            new = day.write_segment(parts, log, commit=False) if parts else None
+            height, width = (int(x) for x in entry.get("size", (0, 0)))
+            # Decoded to a scratch file beside it, not into memory (a segment is up to 5 GB raw).
+            scratch = folder / f".{old.stem}.forget.npy"
+            frames = np.lib.format.open_memmap(scratch, mode="w+", dtype=np.uint8,
+                                               shape=(int(entry["frames"]), height, width, 3))
+            try:
+                for n, image in enumerate(decode(old)):
+                    if n < len(frames):
+                        frames[n] = image
+                parts = []
+                for stretch in entry["stretches"]:
+                    if not within(stretch):
+                        first, n = int(stretch["first"]), int(stretch["frames"])
+                        part = frames[first:first + n].transpose(0, 3, 1, 2)
+                        parts.append(({k: v for k, v in stretch.items() if k not in ("first", "frames")}, part))
+                new = day.write_segment(parts, log, commit=False) if parts else None
+            finally:
+                del frames
+                scratch.unlink(missing_ok=True)
             if parts and new is None:
                 raise OSError(f"{folder.name}/{entry['segment']} could not be written again without them")
             # The old segment's line becomes the new one's (or goes) in one rename of the index;
@@ -600,7 +614,7 @@ class Archiver:
         with self._lock:
             self._flush = self._flush or flush
             self._idle.clear()
-        self._wanted.set()
+            self._wanted.set()
 
     def wait(self, timeout: Optional[float] = None) -> bool:
         """Until nothing is asked of it (True), or ``timeout`` seconds pass (False)."""
@@ -616,6 +630,8 @@ class Archiver:
         return finished
 
     def _run(self) -> None:
+        """The archiver's thread: at nice 10, waits to be asked, then sweeps (once) and archives
+        its own folder, until ``stop``; a failure is said and the frames stay raw."""
         try:
             os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 10)
         except (AttributeError, OSError):
