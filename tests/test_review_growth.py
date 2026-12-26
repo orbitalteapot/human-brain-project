@@ -159,8 +159,10 @@ def test_whole_night_steps_on_two_cards_learn_what_the_plain_path_learns():
         if options is not None:
             sizes = sorted(offload.unit_bytes(u) for u in offload.units_of(trainer.model))
             card = offload.Offload(["cpu", "cpu"], budget=[sum(sizes[:4]), sum(sizes[:3])], stream_dtype=None,
-                                   **options).attach(trainer.model)
+                                   **options).attach_trainer(trainer)
             assert {e.card for e in card.units.values()} == {0, 1} and card.streamed_bytes > 0
+            slow = offload.units_of(trainer.target)               # the slow copy computes there too
+            assert slow and all(id(u) in card.units for u in slow)
         batch = speed.night_batch(cfg, trainer.model.language_production.vocab_size, 2, 3)
         for _ in range(3):
             torch.manual_seed(7)
@@ -192,6 +194,24 @@ def test_a_fused_optimizer_step_does_not_leave_a_stale_copy_on_the_card():
     with torch.no_grad():
         assert torch.allclose(plain.language_logits(state, tokens), moved.language_logits(state, tokens),
                               rtol=1e-5, atol=1e-6)
+
+
+def test_by_night_the_life_computes_its_trainers_slow_copy_on_the_card_and_by_day_lets_it_go(tmp_path):
+    from test_cpu_life import _living
+
+    living = _living(tmp_path, donor_cfg(param_dtype="bf16"), "--compute", "offload:cpu,cpu")
+    try:
+        living.run(4)
+        living._phases()
+        trainer, card = living.trainer, living.offload
+        assert trainer.offload is card
+        for model in (trainer.model, trainer.target, living.model):
+            assert all(id(u) in card.units for u in offload.units_of(model))
+        living.trainer = None
+        living._offload_to(living.model)                            # the morning
+        assert set(card.units) == {id(u) for u in offload.units_of(living.model)}
+    finally:
+        living.close()
 
 
 # ------------------------------------------------------------------ the budget
@@ -256,7 +276,8 @@ def test_a_layer_grown_at_night_computes_on_the_card_at_once_and_leaves_it_when_
     assert trainer.offload is card
     before = len(card.units)
     growth = ops.deepen(trainer)
-    assert id(growth.block) in card.units and len(card.units) == before + 1
+    assert id(growth.block) in card.units and id(growth.replica) in card.units    # the layer and its slow copy
+    assert len(card.units) == before + 2
     x = torch.randn(1, 5, 64)
     assert torch.equal(growth.block(x)[0], x)                       # on the card, as the identity it was born
     growth.take_back()

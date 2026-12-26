@@ -287,10 +287,21 @@ def _night_trainer(cfg, device, offload=None):
     curriculum = Curriculum(cfg)
     curriculum.experience_seconds = cfg.target_experience_seconds
     trainer = LifespanTrainer(Brain(cfg), cfg, torch.device(device), total_steps=10, curriculum=curriculum)
-    installed = offload(trainer.model) if offload is not None else None
+    installed = _install(offload, trainer)
     if getattr(cfg, "senses", "grown") == "pretrained":
         trainer.sense_features = _Given()
     return trainer, installed
+
+
+def _install(offload, trainer):
+    """``offload`` (a function given the trainer's model) installed, and where it returns an
+    ``Offload``, the trainer attached to it as the life attaches its night's (``attach_trainer``:
+    its slow copy too, and its growth followed): what is timed is the life's night. Returns
+    what it returned."""
+    installed = offload(trainer.model) if offload is not None else None
+    if hasattr(installed, "attach_trainer"):
+        installed.attach_trainer(trainer)
+    return installed
 
 
 def _let_go(installed) -> None:
@@ -400,7 +411,7 @@ def tune_infancy(cfg, device="cpu", ticks: int = 2, offload=None, choices=TUNE_C
     torch.manual_seed(0)
     # Random weights, the donor's not read (begin_life would graft them): the time is the same.
     trainer = LifespanTrainer(Brain(cfg), cfg, torch.device(device), total_steps=100, curriculum=Curriculum(cfg))
-    installed = offload(trainer.model) if offload is not None else None
+    installed = _install(offload, trainer)
     tried: Dict[int, float] = {}
     try:
         for beings in choices:

@@ -80,8 +80,14 @@ def units_of(model: nn.Module) -> List[nn.Module]:
 
 
 def trainer_models(trainer) -> List[nn.Module]:
-    """What of a trainer the offload computes: its brain."""
-    return [trainer.model]
+    """What of a trainer the offload computes, in the order it is placed: its brain, then its slow
+    copy (``trainer.target``, the EMA target every step runs, forward only: resident where room is
+    left after the brain, else streamed), where it has one."""
+    out = [trainer.model]
+    target = getattr(trainer, "target", None)
+    if isinstance(target, nn.Module):
+        out.append(target)
+    return out
 
 
 def unit_bytes(unit: nn.Module, dtype: torch.dtype = torch.float32) -> int:
