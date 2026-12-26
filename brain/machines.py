@@ -4,7 +4,8 @@ Standard library only, so that ``./hbp`` (any Python 3.9 on a host, no torch) re
 same table as ``scripts/preflight.py``, ``system_check.py`` and the tests. The brain's
 own memory on the Spark is computed by ``brain.hardware.life_plan`` (parameters counted on
 the meta device); this module holds what is *not* the brain: the machines, the frozen
-models the GPU PCs serve and what each of them costs resident.
+models the GPU PCs serve and what each of them costs resident. (``host_dtype`` is the one
+function that imports torch, when the hosts call it; ``./hbp`` never does.)
 
 **The hard rule.** The Spark holds only what is trained: the brain, its stores and its
 record. Every borrowed model that is not trained there (the senses' frozen encoders, the
@@ -12,12 +13,28 @@ speaker model, the teacher, the speech recogniser) runs on a GPU PC; the phones 
 people's small models. The donor is the one exception, because it is not borrowed: its
 layers *become* the brain's at the run's start and train with it.
 
-**Which figures are what.** ``parameters`` are the counts the models' makers publish
-(``facebook/dinov2-base``'s is the one the project measured, ``brain/regions/frozen.py``).
-Every memory figure here is an *estimate* from those counts, the precision each model is
-loaded in, and a working allowance for one request; nothing in this file was measured on
-the machines it describes. ``./hbp check`` and ``scripts/preflight.py`` compare a plan
-with the machine they run on, and the loaders print what they really hold.
+**Which figures are what.** The frozen models' ``parameters`` are counted on PyTorch's
+meta device from each model's configuration (``config``: the published configuration's
+shape, as recalled; ``tests/test_pascal_helpers.py`` counts them again), and agree with
+the counts their makers publish. The memory a model holds on an fp16 card is an
+*estimate*: those counts at the precision it is loaded in, and an allowance for one
+request. On a card that runs the helpers in fp32 (``8gb-pascal``) the working memory is
+*measured*: one request at its real size (16 frames at 448 px, a shard of 16 two-second
+windows, a 20 s utterance, a 30 s window transcribed to its longest), in fp32, on this
+repository's CPU, with one layer at full width (a layer's activations are let go before
+the next one runs, so the peak does not grow with depth), as the process's peak resident
+memory above what it held before. Nothing here was measured on the machines it describes:
+``./hbp check`` and ``scripts/preflight.py`` compare a plan with the machine they run on,
+and the loaders print what they really hold.
+
+**What a card can run** is told by its compute capability, not only its memory
+(``refusal``, ``card_abilities``). The images' PyTorch is built for some architectures
+only (``IMAGES``): the main image's (CUDA 13.2) for Turing (7.5) and newer, so an older
+card cannot run it at all; the Pascal helpers' image (``pascal``: PyTorch 2.7.1, CUDA
+12.6) for Maxwell (5.0) to Hopper (9.0). Training needs the main image, and the core's
+bf16 needs Ampere (8.0) or newer; an older card serves inference only (the senses' frozen
+encoders, the speech recogniser, the household's small models), in fp32 where its fp16 is
+slow (``inference_precision``).
 
 **Which models exist.** ``evidence`` says what was checked where this was written:
 huggingface.co was not reachable from here, so no model below was confirmed on the hub.
@@ -29,38 +46,98 @@ hub has no such model).
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 GB = 1e9
 #: The Qwen3.5 family's vocabulary (teacher, donor and the brain's tokenizer).
 QWEN_VOCAB = 248_320
+#: A CUDA compute capability, (major, minor): (6, 1) for a GeForce GTX 1080.
+Capability = Tuple[int, int]
 
 # ------------------------------------------------------------------ frozen models
-#: The frozen models a GPU PC may serve. ``parameters`` as published; ``loaded``: bytes
-#: per parameter as the host holds it (fp16 on a GPU); ``working_gb``: what one request
-#: holds beside the weights (a batch of frames through the encoder, an utterance through
-#: the recogniser). Estimates. DINOv2's does not grow with the size it reads frames at:
-#: the host runs a shard's frames in passes sized to the image (64 frames at 224 px, 16 at
-#: the presets' 448: ``brain/regions/frozen.py``, ``FRAMES_PER_PASS``).
+# The published configurations' shapes (as recalled: to be checked against each model's
+# config.json on its first fetch). DINOv2's checkpoints carry a 518 px position table.
+_DINOV2 = {"image_size": 518, "patch_size": 14, "mlp_ratio": 4, "qkv_bias": True, "layerscale_value": 1.0}
+_WHISPER = {"d_model": 1280, "encoder_layers": 32, "encoder_attention_heads": 20, "encoder_ffn_dim": 5120,
+            "decoder_attention_heads": 20, "decoder_ffn_dim": 5120, "num_mel_bins": 128,
+            "vocab_size": 51866, "max_source_positions": 1500, "max_target_positions": 448}
+
+#: The frozen models a GPU PC may serve. ``parameters``: counted (above; for Whisper its
+#: encoder, which the hearing sense reads; ``whole``: the model with its decoder, which the
+#: recogniser runs); ``config``: the ``transformers`` class and the shape they are counted
+#: from; ``loaded``: bytes per parameter as an fp16 host holds it; ``working_gb``: what one
+#: request holds beside the weights on an fp16 card (an estimate); ``fp32_working_gb`` (and
+#: ``fp32_whole_working_gb`` for the recogniser): one request's working memory in fp32,
+#: measured (the module docstring says how). DINOv2's does not grow with the size it reads
+#: frames at: the host runs a shard's frames in passes sized to the image (64 frames at
+#: 224 px, 16 at the presets' 448: ``brain/regions/frozen.py``, ``FRAMES_PER_PASS``).
 FROZEN: Dict[str, dict] = {
-    # The senses (brain/regions/frozen.py).
-    "facebook/dinov2-base": {"kind": "vision", "parameters": 86.6e6, "width": 768,
-                             "loaded": 2.0, "working_gb": 1.0, "evidence": "project, transformers"},
-    "facebook/dinov2-large": {"kind": "vision", "parameters": 304.4e6, "width": 1024,
-                              "loaded": 2.0, "working_gb": 1.5, "evidence": "to verify"},
-    "facebook/dinov2-giant": {"kind": "vision", "parameters": 1136e6, "width": 1536,
-                              "loaded": 2.0, "working_gb": 2.5, "evidence": "to verify"},
+    # The senses (brain/regions/frozen.py). Measured in fp32: 16 frames at 448 px.
+    "facebook/dinov2-base": {"kind": "vision", "parameters": 86_580_480, "width": 768,
+                             "loaded": 2.0, "working_gb": 1.0, "fp32_working_gb": 0.57,
+                             "config": ("Dinov2Model", dict(_DINOV2, hidden_size=768, num_hidden_layers=12,
+                                                            num_attention_heads=12)),
+                             "evidence": "project, transformers"},
+    "facebook/dinov2-large": {"kind": "vision", "parameters": 304_368_640, "width": 1024,
+                              "loaded": 2.0, "working_gb": 1.5, "fp32_working_gb": 0.76,
+                              "config": ("Dinov2Model", dict(_DINOV2, hidden_size=1024, num_hidden_layers=24,
+                                                             num_attention_heads=16)),
+                              "evidence": "to verify"},
+    "facebook/dinov2-giant": {"kind": "vision", "parameters": 1_136_480_768, "width": 1536,
+                              "loaded": 2.0, "working_gb": 2.5,
+                              "config": ("Dinov2Model", dict(_DINOV2, hidden_size=1536, num_hidden_layers=40,
+                                                             num_attention_heads=24, use_swiglu_ffn=True)),
+                              "evidence": "to verify"},
     # Whisper's encoder: large-v3-turbo's is large-v3's (32 layers at 1,280), the largest
-    # Whisper has, so the hearing sense is already at its family's top.
-    "openai/whisper-large-v3-turbo": {"kind": "hearing", "parameters": 635e6, "width": 1280,
-                                      "whole": 809e6, "loaded": 2.0, "working_gb": 0.5,
+    # Whisper has, so the hearing sense is already at its family's top. Measured in fp32:
+    # a shard of 16 two-second windows through the encoder; and, as the recogniser, a 30 s
+    # window transcribed to its longest (444 new tokens, the scores kept as world/asr_host.py
+    # asks for them), with its four decoder layers.
+    "openai/whisper-large-v3-turbo": {"kind": "hearing", "parameters": 636_968_960, "width": 1280,
+                                      "whole": 808_878_080, "loaded": 2.0, "working_gb": 0.5,
+                                      "fp32_working_gb": 0.14, "fp32_whole_working_gb": 0.47,
+                                      "config": ("WhisperForConditionalGeneration",
+                                                 dict(_WHISPER, decoder_layers=4)),
                                       "evidence": "project"},
-    "microsoft/wavlm-base-plus-sv": {"kind": "speaker", "parameters": 101.1e6, "width": 512,
-                                     "loaded": 2.0, "working_gb": 0.2, "evidence": "project"},
-    # The speech recogniser (world/asr_host.py): Whisper whole, its full decoder.
-    "openai/whisper-large-v3": {"kind": "asr", "parameters": 1550e6, "whole": 1550e6,
-                                "loaded": 2.0, "working_gb": 1.5, "evidence": "to verify"},
+    # WavLM Base+ with its x-vector head, 1,211 VoxCeleb1 speakers in its classifier.
+    # Measured in fp32: one 20 s utterance (its max_seconds).
+    "microsoft/wavlm-base-plus-sv": {"kind": "speaker", "parameters": 101_112_153, "width": 512,
+                                     "loaded": 2.0, "working_gb": 0.2, "fp32_working_gb": 0.34,
+                                     "config": ("WavLMForXVector", {
+                                         "hidden_size": 768, "num_hidden_layers": 12, "num_attention_heads": 12,
+                                         "intermediate_size": 3072, "use_weighted_layer_sum": True,
+                                         "tdnn_dim": (512, 512, 512, 512, 1500), "tdnn_kernel": (5, 3, 3, 1, 1),
+                                         "tdnn_dilation": (1, 2, 3, 1, 1), "xvector_output_dim": 512,
+                                         "num_labels": 1211}),
+                                     "evidence": "project"},
+    # The speech recogniser (world/asr_host.py): Whisper whole, its full decoder (32 layers).
+    # In fp32: turbo's measured 0.47 GB, and the exact caches of the 28 decoder layers more
+    # (cross-attention over 1,500 positions and self-attention over 448, 20 MB a layer).
+    "openai/whisper-large-v3": {"kind": "asr", "parameters": 636_968_960, "whole": 1_543_490_560,
+                                "loaded": 2.0, "working_gb": 1.5, "fp32_whole_working_gb": 1.03,
+                                "config": ("WhisperForConditionalGeneration", dict(_WHISPER, decoder_layers=32)),
+                                "evidence": "to verify"},
 }
+#: The speech recogniser's uploads transcribed at once (``world/asr_host.py``, MAX_UPLOADS):
+#: an fp32 plan counts its measured working memory this many times.
+ASR_AT_ONCE = 4
+
+#: The household's small models (``world/people_host.py`` asks each person's "mind": an
+#: OpenAI-compatible endpoint, llama.cpp's server or Ollama, never a model of its own):
+#: Qwen3-1.7B in llama.cpp's Q4_K_M, the model ``world/household.json`` and docs/setup.md
+#: name, for the household's four people, each a 4,096-token slot of one server
+#: (``-c 16384 -np 4``). ``parameters`` counted from ``config`` as the frozen models are;
+#: ``bits_per_weight``: Q4_K_M's average, from llama.cpp's own table (Llama 3.1 8B, 8.03B
+#: parameters, is 4.9 GB in Q4_K_M); ``kv_bytes_per_token``: its fp16 cache, exact from the
+#: shape (28 layers x keys and values x 8 heads x 128 x 2 bytes); ``compute_gb``: llama.cpp's
+#: compute buffers (an estimate).
+HOUSEHOLD = {"model": "Qwen/Qwen3-1.7B", "parameters": 1_720_574_976, "bits_per_weight": 4.88,
+             "kv_bytes_per_token": 28 * 2 * 8 * 128 * 2, "people": 4, "context": 4096, "compute_gb": 0.5,
+             "config": ("Qwen3ForCausalLM", {"hidden_size": 2048, "intermediate_size": 6144,
+                                             "num_hidden_layers": 28, "num_attention_heads": 16,
+                                             "num_key_value_heads": 8, "head_dim": 128, "vocab_size": 151936,
+                                             "tie_word_embeddings": True}),
+             "evidence": "to verify"}
 
 #: Teachers (brain/teachers.py): dense models of the Qwen3.5 family (a mixture of experts
 #: does not shrink under 4-bit: bitsandbytes leaves fused experts unquantized).
@@ -85,15 +162,31 @@ CUDA_CONTEXT_GB = 0.6
 WORLD_GB = {"medium": 6.0, "high": 12.0, "ultra": 16.0}
 
 
-def frozen_gb(name: str, whole: bool = False) -> float:
-    """What a frozen model holds where it runs, in GB: weights as loaded plus one
-    request's working memory (an estimate). ``whole``: the whole model (the recogniser's
-    Whisper, decoder included), not only the encoder a sense reads."""
+def frozen_gb(name: str, whole: bool = False, precision: str = "fp16", at_once: int = 1) -> float:
+    """What a frozen model holds where it runs, in GB: its weights at ``precision`` ("fp16"
+    or "fp32") plus the working memory of ``at_once`` requests. ``whole``: the whole model
+    (the recogniser's Whisper, decoder included), not only the encoder a sense reads. In
+    fp16 the working memory is the estimated allowance; in fp32 the measured figure (twice
+    the fp16 allowance for a model not measured)."""
     info = FROZEN.get(name)
     if info is None:
         return 0.0
     count = info.get("whole", info["parameters"]) if whole else info["parameters"]
-    return count * info["loaded"] / GB + info["working_gb"]
+    if precision == "fp32":
+        measured = info.get("fp32_whole_working_gb" if whole else "fp32_working_gb")
+        working = measured if measured is not None else 2.0 * info["working_gb"]
+        return count * 4.0 / GB + working * at_once
+    return count * info["loaded"] / GB + info["working_gb"] * at_once
+
+
+def household_gb(people: Optional[int] = None, context: Optional[int] = None) -> float:
+    """What one llama.cpp server holds on a card for the household's models (``HOUSEHOLD``),
+    in GB: the weights in Q4_K_M, a ``context``-token cache for each of ``people``, and its
+    compute buffers (its CUDA context is counted apart)."""
+    people = HOUSEHOLD["people"] if people is None else people
+    context = HOUSEHOLD["context"] if context is None else context
+    weights = HOUSEHOLD["parameters"] * HOUSEHOLD["bits_per_weight"] / 8 / GB
+    return weights + people * context * HOUSEHOLD["kv_bytes_per_token"] / GB + HOUSEHOLD["compute_gb"]
 
 
 def teacher_gb(name: str, quantize: str = "4bit") -> float:
@@ -104,10 +197,184 @@ def teacher_gb(name: str, quantize: str = "4bit") -> float:
     return info["parameters"] * TEACHER_BYTES.get(quantize, 2.0) / GB + TEACHER_WORKING_GB
 
 
+# ------------------------------------------------------------------ what a card can run
+#: NVIDIA's architectures by the first compute capability of each (NVIDIA's table of CUDA
+#: GPUs): a card is the newest one at or below its own capability (8.7, Jetson Orin, is
+#: Ampere; 12.1, the Spark's GB10, Blackwell).
+ARCHITECTURES: Tuple[Tuple[Capability, str], ...] = (
+    ((3, 0), "Kepler"), ((5, 0), "Maxwell"), ((6, 0), "Pascal"), ((7, 0), "Volta"), ((7, 5), "Turing"),
+    ((8, 0), "Ampere"), ((8, 9), "Ada"), ((9, 0), "Hopper"), ((10, 0), "Blackwell"))
+
+#: The images a GPU machine's Python parts run from (deploy/container/Dockerfile, built by
+#: ``./hbp build`` as ``hbp:TAG``), and the CUDA architectures their PyTorch carries code for
+#: (amd64; the Spark's arm64 wheels have their own list). ``torch``: what pip installs;
+#: ``index``: where from ("" is PyPI); ``driver``: the NVIDIA driver the card's machine needs.
+#:
+#: * ``gpu``, the main image: PyPI's newest torch, CUDA 13.2. Its list was read where this was
+#:   written from torch 2.16.0+cu132 itself (``torch._C._cuda_getArchFlags()``: sm_75 sm_80
+#:   sm_86 sm_90 sm_100 sm_120). CUDA 13 has no code for cards older than Turing at all, so
+#:   no later torch of it will run on one either.
+#: * ``pascal``, the helpers' image for older cards: torch 2.7.1 from PyPI, whose Linux
+#:   x86_64 wheels are PyTorch's CUDA 12.6 build (it requires nvidia-cuda-runtime-cu12
+#:   12.6.77, PyPI's metadata says) with a cp313 wheel for the images' Python 3.13. Its list
+#:   was read from the official wheel itself without downloading it: one file,
+#:   ``torch/include/ATen/cuda/CUDAConfig.h`` (its ``NVCC_FLAGS_EXTRA``), fetched from
+#:   files.pythonhosted.org by HTTP range requests: compute_50/sm_50, 60, 70, 75, 80, 86,
+#:   90. The newest torch on PyPI with Pascal code: 2.8.0 is CUDA 12.8 and starts at sm_70,
+#:   2.11 and later are CUDA 13. (PyTorch's own build tables say its cu126 wheels on
+#:   download.pytorch.org kept sm_50 and sm_60 up to 2.14.1, and 2.15 has none; that index
+#:   was not reachable from here, so the image takes the one that was read.) A card of 6.1
+#:   runs sm_60's code: CUDA runs code built for X.y on any X.z with z >= y.
+IMAGES: Dict[str, dict] = {
+    "gpu": {"torch": "torch", "index": "", "cuda": "13.2",
+            "arches": ((7, 5), (8, 0), (8, 6), (9, 0), (10, 0), (12, 0)),
+            "driver": "one that runs CUDA 13.2 (580 or newer)"},
+    "pascal": {"torch": "torch==2.7.1", "index": "", "cuda": "12.6",
+               "arches": ((5, 0), (6, 0), (7, 0), (7, 5), (8, 0), (8, 6), (9, 0)),
+               "driver": "525.60.13 or newer (CUDA 12's minor-version compatibility), within NVIDIA's "
+                         "580 branch, which NVIDIA has said is the last to support Pascal"},
+}
+
+#: Cards whose fp16 arithmetic is at least as fast as their fp32: 5.3 (Jetson TX1), 6.0
+#: (Tesla P100), 6.2 (Jetson TX2), and Volta (7.0) and newer. Other Maxwell and Pascal cards
+#: (GeForce GTX 9xx and 10xx) run fp16 at 1/64 of fp32 (the throughput table of NVIDIA's
+#: CUDA programming guide; not measured here): they run the helpers in fp32.
+FAST_FP16: Tuple[Capability, ...] = ((5, 3), (6, 0), (6, 2))
+
+#: What each role needs of a card: the oldest capability it runs on, and why. The inference
+#: roles run on any card an image runs on; the teacher needs the main image (and its 4-bit
+#: weights bitsandbytes'), and so does a region host training a sense (``train``); the core and
+#: the life train the brain in bf16 (Ampere or newer).
+ROLE_NEEDS: Dict[str, Tuple[Capability, str]] = {
+    "features": ((5, 0), "the oldest the images' PyTorch runs on"),
+    "asr": ((5, 0), "the oldest the images' PyTorch runs on"),
+    "people": ((5, 0), "llama.cpp's CUDA 12 server image carries code for 5.0 and newer"),
+    "teacher": ((7, 5), "it runs from the main image, whose PyTorch (CUDA 13.2) has code for 7.5 and newer only"),
+    "train": ((7, 5), "training runs from the main image, whose PyTorch (CUDA 13.2) has code for 7.5 and newer only"),
+    "core": ((8, 0), "it trains the brain's layers in bf16, which needs Ampere (8.0) or newer"),
+    "life": ((8, 0), "it trains the brain in bf16, which needs Ampere (8.0) or newer"),
+}
+#: ``./hbp add``'s names for the same roles.
+ROLE_ALIASES = {"encoders": "features"}
+#: Each role in words, for a refusal.
+ROLE_WORDS = {"features": "a feature host (the frozen senses)", "asr": "the speech recogniser",
+              "people": "a server of the household's models", "teacher": "the teacher", "core": "a core shard",
+              "life": "the life", "train": "training a sense"}
+#: The roles a card serves inference only for: what a card that cannot train is for.
+HELPER_ROLES = ("features", "asr", "people")
+
+
+def parse_capability(value: Union[str, Sequence[int], None]) -> Optional[Capability]:
+    """A compute capability from what nvidia-smi or torch says ("6.1", (6, 1)); None when it
+    is not one ("[N/A]", "", None)."""
+    if value is None:
+        return None
+    if isinstance(value, (tuple, list)):
+        return (int(value[0]), int(value[1])) if len(value) == 2 else None
+    major, _, minor = str(value).strip().partition(".")
+    try:
+        return int(major), int(minor or 0)
+    except ValueError:
+        return None
+
+
+def architecture(capability: Capability) -> str:
+    """The architecture of a card of this compute capability ("Pascal" for 6.1); "" for one
+    older than Kepler."""
+    name = ""
+    for first, called in ARCHITECTURES:
+        if tuple(capability) >= first:
+            name = called
+    return name
+
+
+def describe_card(capability: Capability) -> str:
+    """A card's architecture and capability in words: "Pascal (6.1)"."""
+    return f"{architecture(capability) or 'an older architecture'} ({capability[0]}.{capability[1]})"
+
+
+def runs(image: str, capability: Capability) -> bool:
+    """Whether ``image``'s PyTorch has code a card of this capability runs: code built for
+    X.y runs on X.z for any z >= y (CUDA's binary compatibility), never across a major."""
+    return any(major == capability[0] and minor <= capability[1] for major, minor in IMAGES[image]["arches"])
+
+
+def image_for(capability: Capability) -> str:
+    """The image a card of this capability runs: "gpu" (the main image) where it can, else
+    "pascal" (the helpers' image), else "" (no image here runs on it)."""
+    for image in ("gpu", "pascal"):
+        if runs(image, capability):
+            return image
+    return ""
+
+
+def has_bf16(capability: Capability) -> bool:
+    """Whether the card computes in bf16 itself (Ampere, 8.0, and newer)."""
+    return tuple(capability) >= (8, 0)
+
+
+def inference_precision(capability: Capability) -> str:
+    """The precision a frozen model runs in on a card of this capability: "fp16" where the
+    card's fp16 is fast (``FAST_FP16``, and 7.0 and newer), "fp32" where it is slow."""
+    return "fp16" if tuple(capability) >= (7, 0) or tuple(capability) in FAST_FP16 else "fp32"
+
+
+def host_dtype(device):
+    """The torch dtype a frozen model runs in on ``device`` (a torch device or its name):
+    fp32 on the CPU, and on a GPU whose fp16 is slow (``inference_precision``); fp16 on any
+    other GPU. Imports torch: for the hosts, never for ``./hbp``."""
+    import torch
+
+    device = torch.device(device)
+    if device.type != "cuda":
+        return torch.float32
+    fast = inference_precision(torch.cuda.get_device_capability(device)) == "fp16"
+    return torch.float16 if fast else torch.float32
+
+
+def refusal(role: str, capability: Optional[Capability]) -> str:
+    """Why a card of this compute capability cannot run ``role`` (a key of ``ROLE_NEEDS``, or
+    ``./hbp add``'s name for one): "the teacher needs Turing or newer: this card is Pascal
+    (6.1); it runs from the main image, ...". "" when it can, when the role asks nothing of
+    the card, or when the capability is not known (nothing is refused for want of it)."""
+    role = ROLE_ALIASES.get(role, role)
+    if capability is None or role not in ROLE_NEEDS:
+        return ""
+    capability = (int(capability[0]), int(capability[1]))
+    need, why = ROLE_NEEDS[role]
+    if role in ("features", "asr"):
+        able = bool(image_for(capability))
+    elif role == "people":
+        able = capability >= need
+    else:                       # the teacher, training, the core and the life: the main image
+        able = runs("gpu", capability) and capability >= need
+    if able:
+        return ""
+    return f"{ROLE_WORDS[role]} needs {architecture(need)} or newer: this card is {describe_card(capability)}; {why}"
+
+
+def card_abilities(capability: Capability, memory_gb: Optional[float] = None) -> dict:
+    """What a card of this compute capability (and memory, in GB, when known) can do here:
+    its ``architecture``, the ``image`` it runs, whether it ``trains``, its inference
+    ``precision``, whether it has ``bf16``, the ``roles`` it may run and why it may not run
+    the others (``refused``), and the GPU PC ``card`` plan it follows."""
+    capability = (int(capability[0]), int(capability[1]))
+    refused = {role: refusal(role, capability) for role in ROLE_NEEDS if role not in ("life", "train")}
+    return {"capability": capability, "architecture": architecture(capability), "image": image_for(capability),
+            "trains": runs("gpu", capability), "bf16": has_bf16(capability),
+            "precision": inference_precision(capability),
+            "roles": [role for role, why in refused.items() if not why],
+            "refused": {role: why for role, why in refused.items() if why},
+            "card": card_for(memory_gb, capability) if memory_gb else ""}
+
+
 # ------------------------------------------------------------------ the GPU PCs
-#: What each GPU PC serves, by the memory of its card. ``hosts``: the GPU containers of
-#: ``./hbp setup gpu`` it runs (features: the frozen senses and the speaker model;
-#: teacher; asr: the speech recogniser); ``world``: it is also the world PC.
+#: What each GPU PC serves, by the memory of its card (and, for an older card, its
+#: architecture). ``hosts``: the GPU containers of ``./hbp setup gpu`` it runs (features: the
+#: frozen senses and the speaker model; teacher; asr: the speech recogniser), by default;
+#: ``world``: it is also the world PC; ``image``: the image it runs (``IMAGES``, "gpu" when
+#: not said); ``precision``: what its frozen models run in ("fp16" when not said);
+#: ``capability``: the card the plan is for, when it is for one architecture only.
 #:
 #: * ``32gb``: the teacher, the largest dense one of its family that fits in 4-bit beside
 #:   the senses, and the senses at their largest sensible size: DINOv2 ViT-L/14 (3.5
@@ -118,6 +385,13 @@ def teacher_gb(name: str, quantize: str = "4bit") -> float:
 #:   transcriber).
 #: * ``12gb``: one GPU PC for every host, as the project began: DINOv2-B, the 9B teacher
 #:   in 4-bit and Whisper turbo.
+#: * ``8gb-pascal``: a helper with an 8 GB card older than Turing (a GeForce GTX 1080, 6.1):
+#:   inference only, in fp32, from the Pascal helpers' image. One helper role a card: the
+#:   senses at ``spark-max``'s size (DINOv2-L, Whisper's encoder, the speaker model: 6.0 GB),
+#:   or the speech recogniser (Whisper turbo whole, four uploads at once: 5.7 GB; large-v3
+#:   whole would be 7.8 GB for one upload, over the card), or the household's small models
+#:   (``people``: 4.0 GB, under llama.cpp's server rather than an image of this project).
+#:   Two of them together are over the card. Never the teacher or a core shard.
 GPU_PCS: Dict[str, dict] = {
     "32gb": {"memory_gb": 32.0, "hosts": ("features", "teacher"), "world": False,
              "teacher": "Qwen/Qwen3.5-27B", "teacher_quantize": "4bit",
@@ -137,25 +411,39 @@ GPU_PCS: Dict[str, dict] = {
              "vision": "facebook/dinov2-base", "hearing": "openai/whisper-large-v3-turbo",
              "speaker": "microsoft/wavlm-base-plus-sv", "asr": "openai/whisper-large-v3-turbo",
              "serves": "every GPU host, as one GPU PC"},
+    "8gb-pascal": {"memory_gb": 8.0, "hosts": ("features",), "world": False, "image": "pascal",
+                   "precision": "fp32", "capability": (6, 1),
+                   "teacher": "", "vision": "facebook/dinov2-large", "hearing": "openai/whisper-large-v3-turbo",
+                   "speaker": "microsoft/wavlm-base-plus-sv", "asr": "openai/whisper-large-v3-turbo",
+                   "serves": "one helper role, inference only in fp32: the frozen senses, the speech "
+                             "recogniser (Whisper turbo) or the household's small models"},
 }
+#: The plan for a card the main image cannot run (``card_for``).
+HELPER_CARD = "8gb-pascal"
 #: A card keeps this share free: its CUDA allocator's slack, a desktop if one is drawn.
 CARD_HEADROOM = 0.10
+#: The GPU hosts ``./hbp setup gpu`` runs as containers (``people`` is llama.cpp's server,
+#: which ``card_plan`` counts too).
 HOSTS = ("features", "teacher", "asr")
 #: The Spark preset each card's plan serves (the senses' encoders are the brain's choice).
-PRESET_FOR_CARD = {"32gb": "spark-max", "16gb": "spark-max", "12gb": "spark-donor"}
+PRESET_FOR_CARD = {"32gb": "spark-max", "16gb": "spark-max", "12gb": "spark-donor", "8gb-pascal": "spark-max"}
 
 
 def card_plan(card: str, hosts: Optional[Sequence[str]] = None,
               world: Optional[bool] = None) -> List[Tuple[str, float, str]]:
-    """``(part, GB, what)`` for each thing a GPU PC holds on its card (estimates)."""
+    """``(part, GB, what)`` for each thing a GPU PC holds on its card, in its plan's
+    precision (estimates in fp16; in fp32 the measured working memory, the recogniser's for
+    ``ASR_AT_ONCE`` uploads). ``hosts`` may name ``people``: the household's models under
+    llama.cpp's server."""
     plan = GPU_PCS[card]
     hosts = tuple(plan["hosts"] if hosts is None else hosts)
     world = plan["world"] if world is None else world
+    precision = plan.get("precision", "fp16")
     parts: List[Tuple[str, float, str]] = []
     if "features" in hosts:
         for key in ("vision", "hearing", "speaker"):
             name = plan.get(key) or GPU_PCS["12gb"][key]
-            parts.append((f"{key} encoder", frozen_gb(name), name + " (fp16)"))
+            parts.append((f"{key} encoder", frozen_gb(name, precision=precision), f"{name} ({precision})"))
         parts.append(("feature host's CUDA context", CUDA_CONTEXT_GB, "one process"))
     if "teacher" in hosts:
         name = plan.get("teacher") or GPU_PCS["12gb"]["teacher"]
@@ -165,8 +453,17 @@ def card_plan(card: str, hosts: Optional[Sequence[str]] = None,
         parts.append(("teacher's CUDA context", CUDA_CONTEXT_GB, "one process"))
     if "asr" in hosts:
         name = plan.get("asr") or GPU_PCS["12gb"]["asr"]
-        parts.append(("speech recogniser", frozen_gb(name, whole=True), name + " whole (fp16)"))
+        # The fp16 plans' allowance is for one upload (an estimate); an fp32 plan counts the
+        # measured figure for every upload the host takes at once.
+        at_once = ASR_AT_ONCE if precision == "fp32" else 1
+        parts.append(("speech recogniser", frozen_gb(name, whole=True, precision=precision, at_once=at_once),
+                      f"{name} whole ({precision})" + (f", {at_once} uploads at once" if at_once > 1 else "")))
         parts.append(("recogniser's CUDA context", CUDA_CONTEXT_GB, "one process"))
+    if "people" in hosts:
+        parts.append(("the household's models", household_gb(),
+                      f"{HOUSEHOLD['model']} (Q4_K_M) under llama.cpp's server, {HOUSEHOLD['people']} people x "
+                      f"{HOUSEHOLD['context']:,} tokens"))
+        parts.append(("llama.cpp's CUDA context", CUDA_CONTEXT_GB, "one process"))
     if world:
         quality = plan.get("world_quality", "medium")
         parts.append(("Godot world", WORLD_GB[quality], f"the being's eyes, {quality} quality"))
@@ -187,12 +484,24 @@ def card_fits(card: str, hosts: Optional[Sequence[str]] = None, world: Optional[
     return needed <= usable, needed, usable
 
 
-def card_for(memory_gb: float) -> str:
-    """The plan for a card of this much memory (GB as its driver reports it)."""
+def card_for(memory_gb: float, capability: Optional[Capability] = None) -> str:
+    """The plan for a card of this much memory (GB as its driver reports it) and, when known,
+    this compute capability: ``HELPER_CARD`` for a card the main image cannot run but the
+    helpers' image can, "" for one neither runs on."""
+    if capability is not None:
+        image = image_for((int(capability[0]), int(capability[1])))
+        if image != "gpu":
+            return HELPER_CARD if image else ""
     for name in ("32gb", "16gb", "12gb"):
         if memory_gb >= 0.9 * GPU_PCS[name]["memory_gb"]:
             return name
     return "12gb"
+
+
+def plan_capability(card: str) -> Optional[Capability]:
+    """The compute capability a card plan is for, when it is for one architecture only (the
+    helpers' plan: Pascal, 6.1); None for the plans any card of the main image may follow."""
+    return GPU_PCS.get(card, {}).get("capability")
 
 
 def teacher_args(card: str) -> str:
