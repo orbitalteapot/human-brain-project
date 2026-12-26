@@ -46,7 +46,9 @@ device — and for vision the size it reads a frame at and its pool, which make 
 function of the same weights — and the coordinator refuses a host whose fingerprint
 differs from the others' — features from two different functions would be one sense
 seeing two worlds (a 224 px host beside a 448 px one), while a GPU host in fp16 and a CPU
-host in fp32 serve the same function and may work side by side.
+host in fp32 serve the same function and may work side by side. A GPU whose fp16 is slow (a
+GeForce GTX 10xx, Pascal 6.1: ``brain.machines.inference_precision``) runs them in fp32, as the
+CPU does (``brain.machines.host_dtype``).
 
 **DINOv2 at 448 px.** Its checkpoints carry a 37×37 position table (518 px, the size its
 training ended at); ``transformers``' ``Dinov2Embeddings`` interpolates the table
@@ -251,10 +253,12 @@ class VisionEncoder(_Frozen):
     def build(cls, spec: dict, device="cpu") -> "VisionEncoder":
         """The DINOv2 a spec names, from the local model cache only, or a randomly initialized stand-in
         built from the spec's config with its own seed (the global random stream is left as it was).
-        fp16 on a GPU, fp32 on the CPU."""
+        fp16 on a GPU, fp32 on the CPU and on a GPU whose fp16 is slow (``host_dtype``)."""
         from transformers import Dinov2Config, Dinov2Model
 
-        dtype = torch.float16 if torch.device(device).type == "cuda" else torch.float32
+        from brain.machines import host_dtype
+
+        dtype = host_dtype(device)
         if spec.get("name"):
             from brain.hub import cached
 
@@ -333,11 +337,14 @@ class HearingEncoder(_Frozen):
     def build(cls, spec: dict, device="cpu", window_seconds: float = 2.0) -> "HearingEncoder":
         """Whisper's encoder as a spec names it (from the local model cache only), or a randomly
         initialized stand-in, with its position table cut to one window's positions (50 a second) so
-        a window is not padded to Whisper's thirty seconds. fp16 on a GPU, fp32 on the CPU."""
+        a window is not padded to Whisper's thirty seconds. fp16 on a GPU, fp32 on the CPU and on a GPU
+        whose fp16 is slow (``host_dtype``)."""
         from transformers import WhisperConfig
         from transformers.models.whisper.modeling_whisper import WhisperEncoder
 
-        dtype = torch.float16 if torch.device(device).type == "cuda" else torch.float32
+        from brain.machines import host_dtype
+
+        dtype = host_dtype(device)
         # Encoder positions for one window: 100 mel frames a second, halved by its conv.
         positions = int(round(float(spec.get("window_seconds", window_seconds)) * 50))
         if spec.get("name"):
@@ -410,10 +417,13 @@ class SpeakerEncoder(_Frozen):
     def build(cls, spec: dict, device="cpu") -> "SpeakerEncoder":
         """The speaker model a spec names, from this machine's cache only (``SpeakerNotFetched`` when it
         was never fetched), taking its normalization from the cached feature extractor where there is
-        one; or a randomly initialized stand-in. fp16 on a GPU, fp32 on the CPU."""
+        one; or a randomly initialized stand-in. fp16 on a GPU, fp32 on the CPU and on a GPU whose fp16
+        is slow (``host_dtype``)."""
         from transformers import WavLMConfig, WavLMForXVector
 
-        dtype = torch.float16 if torch.device(device).type == "cuda" else torch.float32
+        from brain.machines import host_dtype
+
+        dtype = host_dtype(device)
         normalize = bool(spec.get("normalize", False))
         if spec.get("name"):
             # From this machine's cache only: fetched once by its owner
@@ -505,10 +515,12 @@ def key(spec: dict) -> str:
 
 
 def to_device(encoder: _Frozen, device) -> _Frozen:
-    """Move a built encoder (fp16 on a GPU, fp32 on the CPU)."""
+    """Move a built encoder (fp16 on a GPU, fp32 on the CPU and on a GPU whose fp16 is slow)."""
+    from brain.machines import host_dtype
+
     device = torch.device(device)
     if encoder.device != device:
-        encoder.dtype = torch.float16 if device.type == "cuda" else torch.float32
+        encoder.dtype = host_dtype(device)
         encoder.model = encoder.model.to(device, encoder.dtype)
         encoder.device = device
     return encoder
