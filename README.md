@@ -187,7 +187,7 @@ when it is not sure it treats them as someone new rather than guess. Its life me
 every turn word for word with who said it, so a quote is exact and "what did Tobias say
 about the ball?" has an answer. Each moment, what it recalls comes back into its workspace;
 each night, the day is written, relived and consolidated. A visitor who withdraws is
-removed from all of it ([faces and voices](docs/region-parallel.md#faces-the-borrowed-vision-encoder-on-a-face-crop),
+removed from every one of these stores; only what its weights already learned stays ([faces and voices](docs/region-parallel.md#faces-the-borrowed-vision-encoder-on-a-face-crop),
 [consent](docs/research/consent.md)).
 
 ### How it changes itself
