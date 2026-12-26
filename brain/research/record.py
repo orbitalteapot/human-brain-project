@@ -1125,11 +1125,47 @@ def session_info(root: PathLike, sid: str) -> Dict[str, Any]:
 
 
 def session_rows(root: PathLike, sid: str, kinds: Optional[Sequence[str]] = None) -> Iterator[Dict[str, Any]]:
-    """The rows written while session ``sid`` was open, its begin and end included."""
-    info = session_info(root, sid)
-    end = info.get("ended")
-    yield from rows(root, start=info["started"], end=None if end is None else end + 1e-6,
-                    kinds=kinds, session=sid)
+    """The rows written while session ``sid`` was open, its begin and end included
+    (``rows_of_session``)."""
+    yield from rows_of_session(root, session_info(root, sid), kinds)
+
+
+def rows_of_session(root: PathLike, info: Dict[str, Any],
+                    kinds: Optional[Sequence[str]] = None) -> Iterator[Dict[str, Any]]:
+    """The rows written while the session ``info`` describes (its session file) was open,
+    its begin and end included, in chain order: those carrying its id from its
+    ``session.begin`` row (``first_seq``) to its ``session.end`` row (``last_seq``; to the
+    end of the record while it is open). Found by seq, not by time: a clock stepped back
+    while it was open (a time sync) leaves rows whose ``t`` is before its start, or after
+    its end. A session file without ``first_seq`` (written before it was kept) is read by
+    its times."""
+    sid = str(info["id"])
+    first, last = info.get("first_seq"), info.get("last_seq")
+    started, ended = info.get("started"), info.get("ended")
+    if not isinstance(first, int) or (ended is not None and not isinstance(last, int)):
+        # A row's ``t`` is rounded to the microsecond, its session file's times are not.
+        yield from rows(root, start=None if started is None else float(started) - 1e-6,
+                        end=None if ended is None else float(ended) + 1e-6, kinds=kinds, session=sid)
+        return
+    wanted = set(kinds) if kinds else None
+    # Its begin row is in the day file of its start or a later one: days only move forward.
+    since = utc_day(float(started)) if started is not None else None
+    for path in day_files(root):
+        if since and path.stem < since:
+            continue
+        with path.open("r", encoding="utf-8") as handle:
+            for line in handle:
+                if not line.endswith("\n"):
+                    return                                  # being written: not committed yet
+                row = json.loads(line)
+                seq = int(row["seq"])
+                if seq < first:
+                    continue
+                if last is not None and seq > last:
+                    return
+                if (wanted and row["kind"] not in wanted) or not _in_session(row, sid):
+                    continue
+                yield row
 
 
 # ------------------------------------------------------------------ checking

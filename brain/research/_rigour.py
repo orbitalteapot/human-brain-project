@@ -329,15 +329,13 @@ def in_session(row: Dict[str, Any], sid: str) -> bool:
 
 def session_rows(root: PathLike, info: Dict[str, Any]) -> List[Dict[str, Any]]:
     """The rows written while a session was open (its begin and end included), read from
-    the day files it spans."""
-    from .record import rows as read_rows
+    the day files it spans by their seq (``record.rows_of_session``: a clock stepped back
+    while it was open loses none of them)."""
+    from .record import rows_of_session
 
-    started, ended = info.get("started"), info.get("ended")
-    if started is None:
+    if info.get("started") is None and not isinstance(info.get("first_seq"), int):
         return []
-    end = None if ended is None else float(ended) + 1e-6
-    return [row for row in read_rows(root, start=float(started) - 1e-6, end=end)
-            if in_session(row, info["id"])]
+    return list(rows_of_session(root, info))
 
 
 def sessions_of(root: PathLike) -> List[Dict[str, Any]]:

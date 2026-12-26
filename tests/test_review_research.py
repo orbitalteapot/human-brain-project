@@ -97,3 +97,34 @@ def test_withdrawing_forgets_the_nicknames_the_registry_lists(tmp_path):
     assert rec.verify(root).ok
     with pytest.raises(rec.ParticipantRefused):
         rec.check_participants(root, [{"name": "Annie", "role": "researcher"}])
+
+
+# ------------------------------------------------------------------ a clock stepped back
+def test_a_session_keeps_its_rows_when_the_clock_is_stepped_back_inside_it(tmp_path):
+    """The record keeps each row's ``t`` as the writer's clock said, and a time sync may
+    step that clock back while a session is open (``record.py``: days only move forward,
+    the row's own ``t`` says what the clock said). Reading the session must still give
+    every row written while it was open: its rows are those between its begin and end
+    rows, whatever their times say. Read by time, a step back longer than what was left of
+    the session lost all of them (its end came before its start)."""
+    from brain.research import _rigour as rg
+
+    root = tmp_path / "research"
+    clock = Clock()
+    with rec.ResearchRecord(root, clock=clock, provenance_of={"commit": "test"}) as record:
+        clock.t += 1
+        sid = record.begin("mirror", participants=[])
+        clock.t += 1
+        record.event("heard", {"text": "one", "speaker": "Anna"}, who="Anna")
+        clock.t -= 30                                 # the time sync steps the clock back
+        record.event("heard", {"text": "two", "speaker": "Anna"}, who="Anna")
+        clock.t += 1
+        record.end(sid, reason="done")
+        clock.t += 1
+        record.event("heard", {"text": "after", "speaker": "Anna"}, who="Anna")
+    kinds = ["session.begin", "heard", "heard", "session.end"]
+    assert [row["kind"] for row in rec.session_rows(root, sid)] == kinds
+    assert [row["kind"] for row in rg.session_rows(root, rec.session_info(root, sid))] == kinds
+    data = an.load(root, session=sid)
+    assert data.utterances["text"].tolist() == ["one", "two"]
+    assert data.sessions["id"].tolist() == [sid] and data.sessions["last_seq"].notna().all()

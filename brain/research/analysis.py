@@ -259,16 +259,18 @@ def load(root: PathLike = DEFAULT_ROOT, session: Union[None, str, Sequence[str]]
     ids = _ids(session)
     lo, hi = _seconds(start), _seconds(end)
     infos = {info["id"]: info for info in list_sessions(root) if info.get("id")}
-    read_lo, read_hi = lo, hi
+    from_day, until_seq, began = None, None, lo
     if ids and all(sid in infos for sid in ids):           # read only the days the sessions span
+        # From the day the first began to the last one's end row, by seq: by time, a clock
+        # stepped back while one was open would leave its rows outside its own times.
         first = min(float(infos[sid].get("started") or 0) for sid in ids)
-        ends = [infos[sid].get("ended") for sid in ids]
-        last = None if any(e is None for e in ends) else max(float(e) for e in ends) + 1e-3
-        read_lo = first - 1e-3 if read_lo is None else max(read_lo, first - 1e-3)
-        read_hi = last if read_hi is None else (read_hi if last is None else min(read_hi, last))
-    rows, session_rows, skipped = _read(root, read_lo, read_hi, kinds, ids, verdict, allow_broken)
+        from_day, began = utc_day(first), (first if lo is None else max(lo, first))
+        lasts = [infos[sid].get("last_seq") for sid in ids]
+        until_seq = None if not all(isinstance(s, int) for s in lasts) else max(lasts)
+    rows, session_rows, skipped = _read(root, lo, hi, kinds, ids, verdict, allow_broken,
+                                        from_day=from_day, until_seq=until_seq)
     provenance_rows = [r for r in rows if isinstance((r.get("data") or {}).get("provenance"), dict)]
-    first_t = rows[0]["t"] if rows else read_lo
+    first_t = rows[0]["t"] if rows else began
     earlier = _provenance_before(root, first_t, rows[0]["seq"] if rows else None) if first_t is not None else None
     if earlier is not None:
         provenance_rows.insert(0, earlier)
@@ -376,12 +378,17 @@ def in_sessions(frame: pd.DataFrame, ids: Union[str, Sequence[str]]) -> pd.Serie
 
 
 def _read(root: Path, lo: Optional[float], hi: Optional[float], kinds: Optional[Sequence[str]],
-          ids: Sequence[str], verdict: Verdict, tolerant: bool):
+          ids: Sequence[str], verdict: Verdict, tolerant: bool, from_day: Optional[str] = None,
+          until_seq: Optional[int] = None):
     """Rows in chain order within the filters, each with ``_verified`` (it lies before
     the verdict's break: verify walks the same lines in the same order). Also the
-    ``session.begin``/``end`` rows whatever ``kinds`` says, for the sessions table."""
+    ``session.begin``/``end`` rows whatever ``kinds`` says, for the sessions table.
+    ``from_day``: day files before it are not read; ``until_seq``: nothing after that row
+    is (the sessions asked for, found by seq rather than by time)."""
     wanted = set(kinds) if kinds else None
     first = utc_day(lo) if lo is not None else None
+    if from_day is not None:
+        first = max(first or from_day, from_day)
     last = utc_day(hi) if hi is not None else None
     anchored = verdict.ok or not verdict.problem.startswith("the anchor")
     good = verdict.rows if anchored else 0
@@ -406,6 +413,8 @@ def _read(root: Path, lo: Optional[float], hi: Optional[float], kinds: Optional[
                         raise
                     skipped += 1
                     continue
+                if until_seq is not None and isinstance(row.get("seq"), int) and row["seq"] > until_seq:
+                    return out, sessions, skipped
                 if (lo is not None and t < lo) or (hi is not None and t >= hi):
                     continue
                 if ids and not _in_session(row, ids):
