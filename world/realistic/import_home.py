@@ -1327,7 +1327,6 @@ class Importer:
                   ("garden_e", "garden_s"), ("garden_s", "gate"), ("gate", "away")]
         if self.front is not None:
             edges.append(("front_door", "porch"))
-        corners = [outside(0.0, 9.0), outside(6.0, -9.0)]
         if abs(out[1]) > 0.5:                          # the garden: a band before the house's front
             yb = mid[1]
             ye = mid[1] + out[1] * 6.0
@@ -1341,7 +1340,6 @@ class Importer:
                                    "indoor": False, "daylight": 1.0, "floor": "grass", "walls": "",
                                    "floor_color": [0.3, 0.52, 0.25]})
         zone_wp["garden"] = ["porch", "garden_w", "garden_e", "garden_s"]
-        del corners
         # The rooms the household's routines name, mapped to this home's.
         aliases: Dict[str, str] = {}
         names = set(self.room_name.values()) | {"garden"}
