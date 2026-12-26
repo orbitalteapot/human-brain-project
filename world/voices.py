@@ -706,7 +706,9 @@ MAX_BUSY = 8
 class Speaker:
     """The voices service without its socket: ``handle(client, method, path, body, headers)``
     is a ``Reply``. It answers the home network only, and never a browser's page (an
-    ``Origin``, or a ``Host`` that names an internet name). Lines are cached (``cache``)."""
+    ``Origin``, or a ``Host`` that names an internet name). Lines are cached (``cache``). A
+    voice it does not have is never looked for elsewhere: the default voice speaks instead
+    (as ``Spec.of`` gives it to the reference world), said once, and named in ``X-Voice``."""
 
     def __init__(self, synthesiser, cache: Optional[LineCache] = None, log: Callable[[str], None] = print,
                  household=None):
@@ -716,6 +718,7 @@ class Speaker:
         self.household = household
         self.busy = threading.BoundedSemaphore(MAX_BUSY)
         self.made = 0
+        self._unknown: set = set()
 
     def refusal(self, client: str, headers) -> Optional[Reply]:
         """403 for a client off the home network or a browser's request; else None."""
@@ -752,8 +755,9 @@ class Speaker:
             return _json(400, {"error": "send JSON: {\"text\", \"model\", \"pitch\", \"pace\"}"})
         if not isinstance(asked, dict) or not isinstance(asked.get("text"), str):
             return _json(400, {"error": "send JSON: {\"text\", \"model\", \"pitch\", \"pace\"}"})
-        if asked.get("model") and str(asked["model"]) not in VOICES:
-            return _json(404, {"error": f"no voice {str(asked['model'])[:80]!r} here", "voices": list(VOICES)})
+        if asked.get("model") and str(asked["model"]) not in VOICES and str(asked["model"]) not in self._unknown:
+            self._unknown.add(str(asked["model"])[:80])                 # said once: a card names a voice
+            self.log(f"no voice {str(asked['model'])[:80]!r} here: {DEFAULT_MODEL} speaks for it")   # it has not
         text, spec = clean(asked["text"]), Spec.of(asked)
         if not text:
             return _json(400, {"error": "no words to say"})

@@ -131,7 +131,8 @@ def test_the_service_speaks_a_line_in_the_asked_voice_and_refuses_the_rest():
     assert speaker.handle("192.168.1.20", "POST", "/speak", asked).body == reply.body and speaker.made == 1
     assert speaker.handle("8.8.8.8", "POST", "/speak", asked).status == 403        # off the home network
     assert speaker.handle("10.0.0.2", "POST", "/speak", asked, headers={"Origin": "https://x.example"}).status == 403
-    assert speaker.handle("10.0.0.2", "POST", "/speak", b'{"text": "hi", "model": "nobody"}').status == 404
+    unknown = speaker.handle("10.0.0.2", "POST", "/speak", b'{"text": "hi", "model": "../nobody"}')
+    assert unknown.status == 200 and dict(unknown.headers)["X-Voice"] == DEFAULT_MODEL    # never a path
     assert speaker.handle("10.0.0.2", "POST", "/speak", b"not json").status == 400
     assert speaker.handle("10.0.0.2", "GET", "/speak").status == 405
     listed = json.loads(speaker.handle("127.0.0.1", "GET", "/voices").body)

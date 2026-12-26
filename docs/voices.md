@@ -65,8 +65,8 @@ that do not exist officially yet.
 
 Which voice is whose is the household file's (`world/household.json`: `"voice"` on each card:
 `model`, `pitch` 0.7-1.5, `pace` 0.6-1.6); both worlds read it. A model the service does not
-have is not loaded from anywhere else: such a person is heard as words only, and the world
-says so once.
+have is never looked for anywhere else: the default voice speaks for that person instead, and
+the service says so once.
 
 ## How the sound reaches the being
 
