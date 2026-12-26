@@ -165,7 +165,7 @@ class Sanitiser:
         self.sources = [Path(p) for p in sources]
         self.given = [str(n) for n in names if str(n).strip()]
         self._lock = threading.Lock()
-        self._seen: Tuple = ()
+        self._seen: Optional[Tuple] = None            # the sources' stamp when last read; None: never
         self._names: List[str] = []
         self._regex: Optional[re.Pattern] = None
         self._load()
@@ -183,7 +183,7 @@ class Sanitiser:
     def _load(self) -> None:
         with self._lock:
             stamp = self._stamp()
-            if stamp == self._seen and self._names:
+            if stamp == self._seen:                   # no file changed: what was read stands, names or none
                 return
             names = list(self.given)
             for path in self.sources:
