@@ -28,7 +28,8 @@ head (the row the chain must pass through when it comes home), who was held back
 
 **What stays home** (``stays_home``): the keys and tokens that open the house's other doors
 (the world's being token, the enrolled devices' keys, the research and page tokens, the
-visitors' join tokens; the rented machine is given tokens of its own), and the books ``./hbp
+visitors' join tokens; the rented machine is given tokens of its own), what it saw (the day's
+frames, archived or still raw: nothing on a trip reads them), and the books ``./hbp
 fetch`` fetches again where the internet is (``corpora/``, but for its journal and the owner's
 own books, ``corpora/text/learned`` and ``corpora/text/own``, which go). Coming home, what
 stays home is never overwritten.
@@ -90,8 +91,11 @@ VERSION = 1
 #: The life's own clone of the code, in its home (deploy/container/entry.sh).
 CLONE = "human-brain-project"
 #: What of the life's home stays home: its world's being token (.config), the enrolled devices'
-#: keys (.brain), and the research and page tokens (the rented machine is given its own).
-LIFE_STAYS = (".config", ".brain", f"{CLONE}/research/.token", f"{CLONE}/research/.page-token")
+#: keys (.brain), and the research and page tokens (the rented machine is given its own); and what
+#: it saw, the day's frames (``brain/embodiment/day_frames.py``: the archive, and any frames not yet
+#: archived), which nothing on a trip reads and which would otherwise travel by the hundred GB.
+LIFE_STAYS = (".config", ".brain", f"{CLONE}/research/.token", f"{CLONE}/research/.page-token",
+              "day-frames", ".cache/hbp/day-frames")
 #: Its books stay home (./hbp fetch fetches them again there), but its journal and the owner's
 #: own books, which nothing fetches.
 BOOKS = f"{CLONE}/corpora"

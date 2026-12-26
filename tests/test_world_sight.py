@@ -196,63 +196,92 @@ def test_a_frame_goes_to_the_encoder_once_however_many_windows_hold_it():
     assert memo.encode(frames[11:12].unsqueeze(0) * 0 + 0.5, lambda part: None) is None   # no host now
 
 
-def test_the_days_frames_can_wait_for_the_night_on_disk(tmp_path):
+def test_the_days_frames_can_wait_for_the_night_on_disk(tmp_path, monkeypatch):
     """At 448 px a day's frames are 12 GB: the life keeps each closed stretch's frames in a
     file (its leading frames with it) and the night rebuilds the very windows it would have
-    rebuilt from memory; a stretch let go takes its file with it, and so does the night."""
+    rebuilt from memory. A stretch let go from the night's sample keeps its file until the
+    archive holds it (``day_frames``), and so does the night's: once the night lets the day
+    go, every frame it saw is in the archive and the raw files are gone."""
+    from brain.embodiment import day_frames
+
+    archive = tmp_path / "archive"
+    monkeypatch.setenv(day_frames.ARCHIVE_ENV, str(archive))
     cfg = _cfg()
 
     class Tick:
         def __init__(self):
             self.change, self.change_mask, self.value = [[0.0]], [0.0], 0.0
 
-    kept, spilled = Recorder(cfg, 0, "kit", limit=6), Recorder(cfg, 0, "kit", limit=6, spill=tmp_path)
+    kept, spilled = Recorder(cfg, 0, "kit", limit=6), Recorder(cfg, 0, "kit", limit=6, spill=tmp_path / "spill")
     for i in range(1, 14):
         frame = torch.full((3, 8, 8), (i % 10) / 10.0)
         for recorder in (kept, spilled):
             recorder.add(Tick(), {"needs": torch.zeros(6)}, torch.zeros(4, dtype=torch.long), frame=frame)
     assert [i for i, _, _ in kept.stretches] == [i for i, _, _ in spilled.stretches]
+    spilled.archiver.wait(30)
     files = sorted(spilled.spill.glob("*.npy"))
-    assert len(files) == len(spilled.stretches) == 2, "one file a kept stretch; the dropped one's gone"
+    assert len(spilled.stretches) == 2 and len(files) == 4, "the two let go wait for a segment's worth"
     assert all(t.frame is None for _, ticks, _ in spilled.stretches for t in ticks)
     for (index, mine, _), (_, theirs, _) in zip(kept.stretches, spilled.stretches):
         kept._windows(index, mine)
         spilled._windows(index, theirs)
         for a, b in zip(mine, theirs):
             assert torch.equal(a.video, b.video)
+    sampled = sorted(i for i, _, _ in spilled.stretches)
     spilled.clear()
+    assert spilled.archiver.wait(60)
     assert not list(spilled.spill.glob("*.npy"))
+    (day,) = day_frames.days(archive)
+    held = [s for e in day.entries() for s in e["stretches"]]
+    assert sorted(s["index"] for s in held) == [0, 1, 2, 3] and sum(s["frames"] for s in held) == 12
+    assert sorted(s["index"] for s in held if s["sampled"]) == sampled, "it says which the night relived"
+    assert day.check() == []
     spilled.close()
     assert not spilled.spill.exists()
 
 
-def test_a_crashed_lifes_day_frames_are_swept_away_when_the_next_one_starts(tmp_path):
-    """A life killed before its night never runs ``close``, and its day's frames (up to
-    ~17 GB at 448 px) would stay on disk for ever. The next life's recorder deletes every
-    day-frame folder whose process has ended, and leaves alone one whose process still runs
-    and one with no owner file (not ours to judge)."""
+def test_a_crashed_lifes_day_frames_are_archived_when_the_next_one_starts(tmp_path, monkeypatch):
+    """A life killed before its night never lets its day go, and its day's frames (up to ~17
+    GB at 448 px) would stay raw on disk for ever. The next life's recorder archives every
+    day-frame folder whose process has ended and then removes it, leaves alone one whose
+    process still runs and one with no owner file (not ours to judge), and never deletes a
+    frames file it cannot archive."""
     import os
     import subprocess
     import sys
 
+    import numpy as np
+
+    from brain.embodiment import day_frames
     from brain.embodiment.life import OWNER_FILE, sweep_day_frames
 
+    archive = tmp_path / "archive"
+    monkeypatch.setenv(day_frames.ARCHIVE_ENV, str(archive))
     gone = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"],
                           capture_output=True, text=True, check=True)
     dead_pid = int(gone.stdout)                       # a process that has certainly ended
-    crashed = tmp_path / "kit-crashed"
-    crashed.mkdir()
+    spill = tmp_path / "spill"
+    crashed = spill / "kit-crashed"
+    crashed.mkdir(parents=True)
     (crashed / OWNER_FILE).write_text(f"{dead_pid}\n")
-    (crashed / "0.npy").write_bytes(b"\0" * 1024)
-    running = tmp_path / "kit-running"
+    day_frames.write_stretch(crashed, "0-0", 0, np.full((5, 3, 8, 8), 90, np.uint8), lead=1, day="2027-01-05")
+    broken = spill / "kit-broken"
+    broken.mkdir()
+    (broken / OWNER_FILE).write_text(f"{dead_pid}\n")
+    (broken / "0-0.npy").write_bytes(b"\0" * 1024)   # cut short: cannot be read, so cannot be kept
+    running = spill / "kit-running"
     running.mkdir()
     (running / OWNER_FILE).write_text(f"{os.getppid()}\n")
-    unowned = tmp_path / "something-else"
+    unowned = spill / "something-else"
     unowned.mkdir()
 
-    recorder = Recorder(_cfg(), 0, "kit", limit=6, spill=tmp_path)
-    assert not crashed.exists(), "a dead life's frames are swept"
+    recorder = Recorder(_cfg(), 0, "kit", limit=6, spill=spill)
+    assert recorder.archiver.wait(60)
+    assert not crashed.exists(), "a dead life's frames are archived, then its folder goes"
+    (day,) = day_frames.days(archive)
+    assert day.day == "2027-01-05" and [e["frames"] for e in day.entries()] == [4]   # its lead is the stretch before's
+    assert (broken / "0-0.npy").exists(), "frames it could not archive are never deleted"
     assert running.exists() and unowned.exists()
     assert (recorder.spill / OWNER_FILE).read_text().split()[0] == str(os.getpid())
-    assert sweep_day_frames(tmp_path) == [], "its own folder is never swept"
+    assert sweep_day_frames(spill) == [], "its own folder is never swept, nor what cannot be archived"
     recorder.close()

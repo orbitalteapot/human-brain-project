@@ -76,6 +76,14 @@ def _a_life_is_awake_whatever_the_hour(monkeypatch):
     monkeypatch.setattr(embodied_night.Night, "__init__", init)
 
 
+@pytest.fixture(autouse=True)
+def _what_it_saw_is_kept_in_the_test(monkeypatch, tmp_path_factory):
+    """A life keeps the frames it saw in ``~/day-frames`` (``brain/embodiment/day_frames.py``);
+    a test's life keeps them in a folder of the test's own, never in the home of whoever runs
+    the suite."""
+    monkeypatch.setenv("HBP_DAY_ARCHIVE_DIR", str(tmp_path_factory.mktemp("day-frames-archive")))
+
+
 @pytest.fixture(scope="session")
 def video_file(tmp_path_factory, cfg) -> Path:
     """7 s of 16:9 video: a bar sliding left to right over a static stripe, plus a tone."""

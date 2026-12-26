@@ -449,17 +449,20 @@ def test_a_restarted_life_with_the_same_process_id_sweeps_the_frames_of_the_one_
 
     from test_world_sight import _cfg
 
+    import numpy as np
+
     before = tmp_path / "kit-before"                  # as the life before wrote it, same pid
     before.mkdir()
     (before / OWNER_FILE).write_text(f"{os.getpid()}\n")
-    (before / "0.npy").write_bytes(b"\0" * 1024)
+    np.save(before / "0.npy", np.zeros((3, 3, 8, 8), np.uint8))       # frames from before their descriptions
     marked = tmp_path / "kit-marked"                  # same pid, another process's start
     marked.mkdir()
     (marked / OWNER_FILE).write_text(f"{os.getpid()}\n0:1\n")
 
     recorder = Recorder(_cfg(), 0, "kit", limit=6, spill=tmp_path)
     try:
-        assert not before.exists() and not marked.exists(), "the life before's frames are swept"
+        assert recorder.archiver.wait(60)
+        assert not before.exists() and not marked.exists(), "the life before's frames are archived and swept"
         owner = (recorder.spill / OWNER_FILE).read_text().split()
         assert owner == [str(os.getpid()), lives._started(os.getpid())]
         assert sweep_day_frames(tmp_path) == [], "its own folder is never swept"

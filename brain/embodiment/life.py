@@ -446,7 +446,15 @@ class Recorder:
     leading frames with it), read back when the night relives it; the frames of the
     stretch being lived stay in memory. At 448 px a full day's frames are 12 GB — on the
     Spark, whose memory is its GPU's, the night's trainer needs that room, and a disk
-    has it (``day_frames_folder``). None keeps them in memory (tests, short runs)."""
+    has it (``day_frames_folder``). None keeps them in memory (tests, short runs), and
+    they go with the day.
+
+    With a spill, what it saw is kept for good (``day_frames``: compressed into video in
+    ``~/day-frames/<day>/``): a stretch let go from the night's sample, and the sample once
+    the night has relived it, is archived in the background (``day_frames.Archiver``) and
+    its raw file deleted only once the archive holds it, checked. A life that ended before
+    its night (stopped, or crashed) leaves its folder; the next one archives it as it
+    starts (``sweep_day_frames``)."""
 
     def __init__(self, cfg, pad_id: int, name: str, limit: Optional[int] = None, seed: int = 0,
                  spill: Optional[Union[str, "os.PathLike"]] = None):
@@ -454,14 +462,21 @@ class Recorder:
         from ..hardware import DAY_TICKS_KEPT       # what the life's memory plan counts
 
         self.spill = None
+        self.archiver = None
+        self.day: Optional[str] = None             # the house's day its spilled stretches belong to
         if spill is not None:
             import tempfile
             from pathlib import Path
 
+            from . import day_frames
+
             Path(spill).mkdir(parents=True, exist_ok=True)
-            sweep_day_frames(spill)
             self.spill = Path(tempfile.mkdtemp(prefix=f"{name or 'day'}-", dir=str(spill)))
             (self.spill / OWNER_FILE).write_text(f"{os.getpid()}\n{_started(os.getpid())}\n")
+            # The folders of lives that ended are archived first (``sweep_day_frames``), then
+            # this one's stretches as the night lets them go: in the background.
+            self.archiver = day_frames.Archiver(Path(spill), self.spill, day_frames.archive_root(),
+                                                running=_folder_running)
         self._spilled: Dict[int, object] = {}       # stretch index -> its frames' file
         self.length = int(cfg.sequence_length)
         self.limit = max(int(DAY_TICKS_KEPT if limit is None else limit), self.length)
@@ -492,9 +507,10 @@ class Recorder:
             self.lived += 1
             self.open = []
             if len(self.stretches) * self.length > self.limit:
+                # Let go from the night's sample, not from what it saw: its frames are archived.
                 dropped = self.stretches.pop(self.rng.randrange(len(self.stretches)))
                 self._leads.pop(dropped[0], None)
-                self._unspill(dropped[0])
+                self._release(dropped[0], dropped=True)
         if frame is not None:                      # >>> sight
             if not self.open:
                 self._leads[self.lived] = list(self._before)
@@ -507,27 +523,33 @@ class Recorder:
         self.open.append(tick)
 
     def _spill(self, index: int, ticks: List[TickRecord]) -> None:
-        """A closed stretch's frames (its leading frames first) to a file of its own."""
+        """A closed stretch's frames (its leading frames first) to a file of its own, described
+        beside it (``day_frames.write_stretch``: its day, its lead, in the night's sample)."""
         if self.spill is None or not ticks or getattr(ticks[0], "frame", None) is None:
             return
-        import numpy as np
+        from . import day_frames
 
+        if self.day is None:
+            self.day = day_frames.house_day()
         frames = list(self._leads.get(index, [])) + [t.frame for t in ticks]
-        path = self.spill / f"{index}.npy"
-        np.save(path, torch.stack(frames).numpy())
+        path = day_frames.write_stretch(self.spill, f"{self.days}-{index}", index, torch.stack(frames).numpy(),
+                                        lead=len(frames) - len(ticks), day=self.day)
         self._spilled[index] = (path, len(frames) - len(ticks))
         self._leads.pop(index, None)
         for tick in ticks:
             tick.frame = None
             tick.spilled = True
 
-    def _unspill(self, index: int) -> None:
+    def _release(self, index: int, dropped: bool = False) -> None:
+        """The night no longer wants stretch ``index`` (``dropped``: let go from its sample, never
+        relived): its file is archived (or, with no archive, deleted) in the background."""
         found = self._spilled.pop(index, None)
         if found is not None:
-            try:
-                found[0].unlink()
-            except OSError:
-                pass
+            from . import day_frames
+
+            day_frames.release(self.spill, found[0].stem, dropped=dropped)
+            if self.archiver is not None:
+                self.archiver.poke()
 
     def _windows(self, index: int, ticks: List[TickRecord]) -> None:
         """Rebuild each tick's window of frames (float, [T, 3, H, W]) from the bytes kept."""
@@ -586,19 +608,36 @@ class Recorder:
                     tick.video = None
 
     def clear(self) -> None:
-        """Let the day go (after the night relived it): every stretch and its frames, on disk too,
-        and count the day."""
+        """Let the day go (after the night relived it): every stretch, and its frames to the
+        archive (on disk, in the background), and count the day."""
         for index in list(self._spilled):
-            self._unspill(index)
+            self._release(index)
+        if self.archiver is not None:
+            self.archiver.poke(flush=True)
         self.stretches, self.open = [], []
         self._before, self._leads = [], {}
         self.lived = 0
         self.days += 1
+        self.day = None
 
-    def close(self) -> None:
-        """Let the day's files go (the life is ending)."""
+    def close(self, wait: float = 30.0) -> None:
+        """The life is ending: the frames of the stretch it was living go to disk too (seen,
+        though never to be trained on), everything is let go to the archive, and the archiver is
+        given ``wait`` seconds to finish; what it has not archived by then stays in the folder,
+        which the next life archives as it starts. The folder goes once nothing is left in it."""
+        if self.spill is not None and self.open and getattr(self.open[0], "frame", None) is not None:
+            from . import day_frames
+
+            frames = list(self._leads.get(self.lived, [])) + [t.frame for t in self.open if t.frame is not None]
+            if self.day is None:
+                self.day = day_frames.house_day()
+            day_frames.write_stretch(self.spill, f"{self.days}-{self.lived}", self.lived, torch.stack(frames).numpy(),
+                                     lead=len(self._leads.get(self.lived, [])), day=self.day, sampled=False,
+                                     open_stretch=True)
         self.clear()
-        if self.spill is not None:
+        if self.archiver is not None:
+            self.archiver.stop(timeout=wait)
+        if self.spill is not None and not any(self.spill.glob("*.npy")):
             import shutil
 
             shutil.rmtree(self.spill, ignore_errors=True)
@@ -642,44 +681,45 @@ def _started(pid: int) -> str:
     return f"{boot}:{ticks}"
 
 
-def sweep_day_frames(spill) -> List[str]:
-    """Delete the day-frame folders whose process has ended. A life that crashed or was
-    killed never ran ``close``, and its day's frames (up to ~17 GB a day at 448 px) would
-    otherwise stay on disk for ever; those frames are of no use to anyone, since only that
-    process's night could relive them. A folder's process is running when a process with its
-    id started when its owner file says (``_started``); where start times cannot be read, or
-    for an owner file without one, when its id is this process's or a running one's (but on a
-    machine that reads start times, a file without one and with this process's id is an earlier
-    process's: this one writes its start). A folder with no owner file, or an owner still
-    running, is left alone. Returns the names of the folders removed."""
-    import shutil
+def _folder_running(folder) -> bool:
+    """Whether the life that owns a day-frame folder still runs (or the folder is not a life's
+    at all: no owner file, not ours to judge). A folder's process is running when a process
+    with its id started when its owner file says (``_started``); where start times cannot be
+    read, or for an owner file without one, when its id is this process's or a running one's
+    (but on a machine that reads start times, a file without one and with this process's id is
+    an earlier process's: this one writes its start)."""
     from pathlib import Path
 
-    removed: List[str] = []
-    root = Path(spill)
-    if not root.is_dir():
-        return removed
-    for folder in root.iterdir():
-        owner = folder / OWNER_FILE
-        if not folder.is_dir() or not owner.is_file():
-            continue
-        try:
-            words = owner.read_text().split()
-            pid = int(words[0])
-        except (OSError, ValueError, IndexError):
-            continue
-        started = words[1] if len(words) > 1 else ""
-        if started:
-            running = _started(pid) == started
-        elif pid == os.getpid():
-            running = not _started(pid)
-        else:
-            running = _alive(pid)
-        if running:
-            continue
-        shutil.rmtree(folder, ignore_errors=True)
-        removed.append(folder.name)
-    return removed
+    owner = Path(folder) / OWNER_FILE
+    if not owner.is_file():
+        return True
+    try:
+        words = owner.read_text().split()
+        pid = int(words[0])
+    except (OSError, ValueError, IndexError):
+        return True
+    started = words[1] if len(words) > 1 else ""
+    if started:
+        return _started(pid) == started
+    if pid == os.getpid():
+        return not _started(pid)
+    return _alive(pid)
+
+
+def sweep_day_frames(spill) -> List[str]:
+    """Archive the day-frame folders whose life has ended, then remove them. A life that
+    crashed or was stopped before its night never let its day go, and its frames (up to ~17
+    GB a day at 448 px) would otherwise stay raw on disk for ever; what it saw is kept like
+    every other day's (``day_frames.sweep``: compressed, checked, and only then its raw files
+    deleted; with no archive, ``$HBP_DAY_ARCHIVE_DIR`` empty, deleted as they once were). A
+    folder with no owner file, or whose owner still runs (``_folder_running``), is left alone,
+    and so is one whose frames could not all be archived. Returns the names of the folders
+    removed."""
+    from pathlib import Path
+
+    from . import day_frames
+
+    return day_frames.sweep(Path(spill), day_frames.archive_root(), _folder_running)
 
 
 def day_frames_folder():
