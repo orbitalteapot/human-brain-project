@@ -953,6 +953,11 @@ record_socket = "/run/hbp-record/record.sock"
 """
 
 
+#: The owner's settings the tools in the life's network (compose.yaml, owner-live) are given, copied into
+#: their own folder of the settings by ``render``: the life's page token and the world's two tokens.
+LIVE_FOLDER = "live"
+LIVE_TOKENS = ("page-token", "world-admin-token", "world-being-token")
+
 OWNER_FILES = {
     "welfare.toml": "# The welfare rules the record's writer runs (brain/research/welfare.py). Empty: the\n"
                     "# defaults. ./hbp owner python -m brain.research.welfare --root /work defaults\n"
@@ -1008,6 +1013,16 @@ def render(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> List[Path]
             written.append(write_private(home / name, text(cfg)))
         elif (home / name).exists():
             (home / name).unlink()                # off again: provisioning then removes its copies
+    if "spark" in roles:
+        # What the owner's tools in the life's network (owner-live) are given of these settings: the tokens
+        # they need, copied here (never the folder, with the console's, agents' and gateway's keys).
+        live = home / LIVE_FOLDER
+        live.mkdir(mode=0o700, exist_ok=True)
+        for name in LIVE_TOKENS:
+            if (home / name).is_file() and not (home / name).is_symlink():
+                written.append(write_private(live / name, (home / name).read_text()))
+            elif (live / name).exists():
+                (live / name).unlink()
     # The owner's own files: the welfare rules and the names to strip where the life is; the
     # sites to block wherever its computer's gateway or relay is.
     owned = [n for n in OWNER_FILES if "spark" in roles or (n == "web-blocklist.txt" and gateway_mode(cfg))]

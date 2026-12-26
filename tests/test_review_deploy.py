@@ -682,3 +682,34 @@ def test_the_speech_recogniser_is_published_only_where_its_users_are(tmp_path, m
     assert "--asr http://asr:8300/v1" in services["world"]["environment"]["WORLD_ARGS"]
     gpu_pc = _cfg("gpu", gpu={"card": "12gb", "hosts": "asr"})               # the world on a PC of its own
     assert test_wiring.render(gpu_pc, tmp_path / "gpupc")["services"]["asr"]["ports"] == ["0.0.0.0:8300:8300"]
+
+
+def test_the_owners_tools_in_the_lifes_network_mount_only_the_tokens_they_need(tmp_path, monkeypatch):
+    """``owner-live`` (./hbp check's system_check, ./hbp owner --live) runs in the life's own network
+    namespace and mounted the owner's whole settings folder: the console token, the machines' agents' keys,
+    the gateway's pairing key, the code writer's API key, beside a life whose code can change itself. It
+    needs the life's page token and the world's two tokens: only those are mounted (copies ./hbp keeps in
+    ~/.config/hbp/live), and the owner's other tools (``owner``, no network) still have the whole folder."""
+    pytest.importorskip("yaml")
+    import test_wiring
+
+    cfg = _set_up_the_pc(tmp_path, monkeypatch)
+    home = tmp_path / "hbp"
+    for name in ("page-token", "world-admin-token", "world-being-token", "console-token", "gateway.key"):
+        hbp.write_private(home / name, "x" * 40 + "\n")
+    cfg = hbp.load(home)
+    cfg["_home"] = str(home)
+    deployed = test_wiring.render(cfg, home)
+    import yaml
+
+    services = {}
+    for path in hbp.compose_files(cfg):
+        for name, service in (yaml.safe_load(path.read_text()).get("services") or {}).items():
+            services.setdefault(name, {}).update(service)
+    services = {name: test_wiring.interpolate(services[name], deployed["env"]) for name in ("owner", "owner-live")}
+    live = [v for v in services["owner-live"]["volumes"] if v.endswith(":/srv/hbp/owner/.config/hbp:ro")]
+    assert live == [f"{home / 'live'}:/srv/hbp/owner/.config/hbp:ro"], services["owner-live"]["volumes"]
+    assert sorted(p.name for p in (home / "live").iterdir()) == ["page-token", "world-admin-token",
+                                                                 "world-being-token"]
+    owner = [v for v in services["owner"]["volumes"] if v.endswith(":/srv/hbp/owner/.config/hbp:ro")]
+    assert owner == [f"{home}:/srv/hbp/owner/.config/hbp:ro"]
