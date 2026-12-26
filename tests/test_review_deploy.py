@@ -607,3 +607,47 @@ def test_up_removes_the_container_of_a_part_the_plan_no_longer_runs_here(tmp_pat
     gone = {w for c in removed for w in c[2:] if not w.startswith("-")}
     assert gone == {"f00d01"}, gone                                     # the feature host alone
     assert not any("volume" in c and "rm" in c for c in ran)
+
+
+# ------------------------------------------------------------------ hardening
+def test_a_landing_takes_only_the_volumes_a_move_carries(tmp_path, monkeypatch):
+    """The destination's agent checked the volume a piece arrives for (``receive``), but ``land``,
+    ``verify``, ``swap`` and ``discard`` took any name the frame gave: ``land`` wrote
+    ``incoming/<name>.manifest.json`` (a name with ``../`` writes outside it) and made volumes of any name,
+    ``swap`` and ``discard`` created and removed ``<project>_<name>`` and ``<project>_moving-<name>``. Each
+    takes only the volumes a move carries (``move.VOLUMES``), and refuses anything else before it acts."""
+    from brain.console import move as MV
+    from brain.console import volumes
+
+    ran = []
+    monkeypatch.setattr(volumes.subprocess, "run", lambda command, **kw: ran.append(list(command)) or
+                        volumes.subprocess.CompletedProcess(command, 0, "", ""))
+
+    class H:
+        """./hbp on the destination."""
+
+        @staticmethod
+        def load(where):
+            return {"project": "hbp", "roles": ["spark"]}
+
+        @staticmethod
+        def role_profiles(cfg):
+            return ["spark"]
+
+        @staticmethod
+        def compose(cfg, where, profiles):
+            return ["docker", "compose"]
+
+        @staticmethod
+        def images_for(cfg):
+            return ["hbp:pascal"]
+
+    home = tmp_path / "laptop"
+    landing = volumes.DockerLanding(H, home)
+    bad = "../../escaped"
+    for step, data in (("land", {"manifests": {bad: {"volume": bad}}}), ("verify", {"manifests": {bad: {}}}),
+                       ("swap", {"volumes": [bad]}), ("discard", {"volumes": ["life-home", "x:/etc"]})):
+        said = landing.step(step, data)
+        assert not said["ok"] and "not a volume a move carries" in said["why"], (step, said)
+    assert not ran and not (tmp_path / "escaped.manifest.json").exists()
+    assert landing.step("discard", {"volumes": list(MV.VOLUMES["brain"]), "staging_only": True})["ok"]

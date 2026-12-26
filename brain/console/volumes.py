@@ -155,11 +155,17 @@ class DockerLanding:
         return not done.stdout.strip()
 
     def step(self, step: str, data: Dict[str, object], body: bytes = b"") -> Dict[str, object]:
-        """One step (``move.py``'s), by name; any other is refused."""
+        """One step (``move.py``'s), by name; any other is refused, and so is a step that names a volume
+        a move does not carry (``move.VOLUMES``), before it acts."""
         handlers = {"check": self.check, "receive": self.receive, "land": self.land, "verify": self.verify,
                     "swap": self.swap, "start": self.start, "running": self.running, "discard": self.discard}
         if step not in handlers:
             return {"ok": False, "why": f"no move step {step[:40]!r}"}
+        named = [*(data.get("manifests") or {}), *(data.get("volumes") or [])] if isinstance(data, dict) else [None]
+        carried = {v for vs in MV.VOLUMES.values() for v in vs}
+        strange = [str(v)[:60] for v in named if v not in carried]
+        if strange:
+            return {"ok": False, "why": f"{', '.join(strange)}: not a volume a move carries"}
         try:
             return handlers[step](data, body) if step == "receive" else handlers[step](data)
         except (OSError, ValueError, subprocess.SubprocessError, MV.MoveError) as error:
