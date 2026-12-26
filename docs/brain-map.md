@@ -4,7 +4,7 @@
   <source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset="img/brain-anatomy-narrow-dark.svg">
   <source media="(max-width: 700px)" srcset="img/brain-anatomy-narrow-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="img/brain-anatomy-dark.svg">
-  <img alt="The brain drawn as a human brain, in two views with the front to the left. From the side, the left hemisphere: the prefrontal cortex (the workspace), Broca's area (speaking), the motor cortex on the precentral gyrus, the auditory cortex on the superior temporal gyrus (hearing), Wernicke's area (reading), the angular gyrus (association), the visual cortex at the occipital pole, and the insula beneath the lateral sulcus (the self). Cut down the middle: the medial prefrontal cortex, the paracentral lobule, the thalamus (relay and gain), the hypothalamus (drives), the brainstem, the cerebellum (prediction), the precuneus (the narrative), the primary visual cortex, and, projected from off the midline, the basal ganglia (choosing), the hippocampus (memory) and the amygdala (the self). Outside the brain: the eyes and DINOv2 on the optic path to the visual cortex, the ears and Whisper's encoder to the auditory cortex, the mouth from Broca's area, its world and measured state coming up the spinal cord and the action it sends going down it. The main pathways: the senses to the thalamus and the workspace; the workspace to memory, prediction, the self, speaking and the motor cortex; memory to choosing, drives, prediction, the narrative, speaking and the motor cortex; and top-down gain from memory, the narrative and the self onto the thalamus. In a margin box, with no single place: inquiry, the scene cortex, its bonds, the connectome's night pathways, and the lexicon, life memory, the episodic store, event boundaries and curiosity." src="img/brain-anatomy-light.svg" width="100%">
+  <img alt="The brain drawn as a human brain, in two views with the front to the left. From the side, the left hemisphere: the prefrontal cortex (the workspace), Broca's area (speaking), the motor cortex (acting), the auditory cortex (hearing), Wernicke's area (reading), the angular gyrus (association), the parietal cortex (felt agency, its body), the temporoparietal junction (self and other), the visual cortex, and the insula beneath the lateral sulcus (the felt state). Cut down the middle: the medial prefrontal cortex (the self-model), the anterior cingulate (metacognition, control), the posterior cingulate (the self's own cortex), the precuneus (the narrative), the paracentral lobule, the thalamus (relay, gain), the hypothalamus (drives), the brainstem, the cerebellum (prediction), the primary visual cortex, and, projected from off the midline, the basal ganglia (choosing), the hippocampus (memory) and the amygdala (what matters); its small nuclei, labelled together, are the VTA and substantia nigra (dopamine), the locus coeruleus (noradrenaline) and the basal forebrain (acetylcholine), each broadcasting as one fan. Outside the brain: the eyes and DINOv2 on the optic path to the visual cortex, the ears and Whisper's encoder to the auditory cortex, the mouth from Broca's area, the words it reads, and its world and measured state coming up the spinal cord and the action it sends going down it. The main pathways: the senses to the thalamus and the workspace; the workspace to memory, prediction, the self's regions, speaking and the motor cortex; memory to choosing, drives and the narrative; top-down gain onto the thalamus. Connections between the two views are short ticks, listed by name in a box beneath: the thalamus, brainstem and hippocampus to the prefrontal cortex, the insula with the cingulate, the thalamus and the nuclei. In a margin box, with no single place: inquiry, the scene cortex, its bonds, the connectome's night pathways, and the lexicon, life memory, the episodic store, event boundaries and curiosity." src="img/brain-anatomy-light.svg" width="100%">
 </picture>
 
 **The brain drawn as a human brain.** Every region of the map sits at the place in a human
@@ -17,8 +17,8 @@ same JSON as the pictures below; its outlines are its own coordinates, from gene
     outline.
   - The brain cut down the middle. The hippocampus, the amygdala and the basal ganglia lie off
     the midline, so they are projected onto the cut, dashed.
-  - A region whose area shows in both views is drawn in both: the prefrontal cortex, the motor
-    cortex, the visual cortex, and the self as the insula and the amygdala.
+  - A region whose area shows in both views is drawn in both: the motor cortex and the visual
+    cortex.
 - **Outside the brain.**
   - The eyes, with DINOv2 on the optic path, which runs past the thalamus to the visual cortex.
   - The ears, with Whisper's encoder, below the temporal lobe.
@@ -28,11 +28,16 @@ same JSON as the pictures below; its outlines are its own coordinates, from gene
 - **The lines.**
   - One line stands for all the tensors between two nodes. Its width is the numbers they carry
     each moment.
-  - A line is drawn in the view where both its ends are. The two connections between the views
-    (hearing to the thalamus, memory to speaking) are a short stub at each end.
+  - A line is drawn in the view where both its ends are. A connection between the views is a
+    short tick at each end: one a region for what it sends there and one for what it gets, so
+    a region has two at most. Where each goes is listed by name under "Between the two views".
+  - A small nucleus's broadcasts are one fan: a trunk that branches to each region it reaches.
   - Colour, dash and the legend tell the kinds apart: onward from the senses, top-down, to
     action and speech, memory and loops, a neuromodulator's broadcast, and the pathways the
     night may grow (faint and dotted).
+- **The labels.** Each region's name and job sit where no line runs: inside its patch when they
+  fit, else at the nearest clear spot, with a leader line to it, as atlases set them. The small
+  nuclei share one block in the margin, a leader from each entry to its nucleus.
 - **The margin.** What has no single place is in a box beside the views, each with where its
   connections come from and go:
   - inquiry, the scene cortex and its bonds, whose area is "no single area";
@@ -41,7 +46,8 @@ same JSON as the pictures below; its outlines are its own coordinates, from gene
     episodic store, event boundaries, curiosity.
 - **Where each thing is.** One table, `ANATOMY`, keyed by the map's keys. A region it does not
   name yet is placed by the anatomy its area names. `tests/test_brain_map.py` fails if a region
-  has no place, a connection is not drawn once, or two of its words overlap.
+  has no place, a connection is not drawn once, two of its words overlap, or a label sits on a
+  line.
 
 ```bash
 python scripts/brain_map_draw.py anatomy        # redraw it from docs/img/brain-map.json
