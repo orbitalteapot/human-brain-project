@@ -29,11 +29,20 @@ place is shown in the margin box as unplaced, and ``tests/test_brain_map.py`` fa
 **The lines.** Every traced connection in the JSON is drawn. The tensors between two nodes
 are one line (``data-pairs`` names it), its width by how many numbers they carry each
 moment. A line is drawn in the view where both its ends are, as a curve that bends around
-the view's core (the insula, the thalamus), the way white-matter tracts are drawn. A
-connection between the views is a short labelled stub at each end; one with an end in the
-margin is a stub in that end's box. Its kind (onward from the senses, top-down, to action
-and speech, memory and loops, a neuromodulator's broadcast, a pathway the night may grow)
-is its colour, its dash and the legend's words, never its colour alone.
+the view's core (the insula, the thalamus), the way white-matter tracts are drawn; a small
+nucleus's broadcasts are one fan, a trunk that branches to each region it reaches. A
+connection between the views is a short tick at each end, one a region a direction, and is
+listed by name under "Between the two views"; one with an end in the margin is a row in that
+end's box. Its kind (onward from the senses, top-down, to action and speech, memory and
+loops, a neuromodulator's broadcast, a pathway the night may grow) is its colour, its dash
+and the legend's words, never its colour alone.
+
+**The labels.** Every line is drawn first, and kept (``courses``, and a grid of the cells they
+cross), so the words go where no line runs: inside a region's patch when they fit, else at
+the nearest clear spot, chosen for the shortest leader that crosses the fewest lines and no
+other region's patch. The labels with the least room near them are set first; the small
+nuclei share one block, a leader from each entry to its nucleus, as atlases label them.
+``tests/test_brain_map.py`` holds that no label sits on a line.
 
 Nothing here is copied, traced or fetched: the outlines are this file's own coordinates,
 written from general anatomy. The file has no scripts and no fonts or images from
@@ -57,11 +66,16 @@ Rect = Tuple[float, float, float, float]
 #: The picture's width (views side by side), and the narrow one's (one view above the other,
 #: for a phone); each view's frame in its own coordinates (x from in front of the brain to
 #: behind it, y from above it to below the spinal cord).
-W = 1360
-W_NARROW = 700
+W = 1440
+W_NARROW = 860
+#: Each view's scale: the cut, where most lines run and the smallest places are, gets what the
+#: side view leaves of the width; on the narrow picture each gets its own width.
+SCALES = {"lateral": 0.9, "narrow lateral": 1.0, "narrow medial": 1.2}
 FRAME = (-48.0, -30.0, 624.0, 516.0)
-#: How far down each view's frame reaches (the side view has no spinal cord to show).
-FRAME_BOTTOM = {"lateral": 474.0, "medial": 516.0}
+#: How far down each view's frame reaches (the side view has no spinal cord to show), and how far
+#: up (the cut keeps a strip above the brain for the labels of its crowded middle).
+FRAME_BOTTOM = {"lateral": 490.0, "medial": 516.0}
+FRAME_TOP = {"lateral": -60.0, "medial": -50.0}
 
 # ------------------------------------------------------------------------------ the outlines
 #: The left hemisphere from the side: the cerebrum, its sulci, the cerebellum and brainstem.
@@ -182,7 +196,7 @@ class Place:
 PLACES: Dict[str, Place] = {
     # the left hemisphere, from the side
     "prefrontal": Place("lateral", 122, 120, "Prefrontal cortex", rx=74, ry=50, rot=-16, label=(124, 118)),
-    "broca": Place("lateral", 206, 202, "Broca's area", rx=30, ry=16, rot=-14, label=(104, 196)),
+    "broca": Place("lateral", 206, 202, "Broca's area", rx=30, ry=16, rot=-14, label=(152, 190), anchor="end"),
     "precentral": Place("lateral", 300, 112, "Motor cortex", strip=((324, 22), (316, 66), (302, 116),
                                                                     (286, 166), (272, 204)), width=20,
                         label=(244, -14), anchor="end"),
@@ -219,7 +233,7 @@ PLACES: Dict[str, Place] = {
     "raphe": Place("medial", 324, 318, "Raphe nuclei", rx=6, ry=14),
     # outside the brain
     "eye": Place("medial", 6, 283, "Its eyes", icon="eye", label=(15, 234), anchor="middle"),
-    "dinov2": Place("medial", 34, 264, "DINOv2", icon="box", w=156, h=38,
+    "dinov2": Place("medial", 40, 264, "DINOv2", icon="box", w=126, h=38,
                     via=((206, 268), (262, 262), (340, 244))),
     "world": Place("medial", 376, 410, "Its world", icon="chip", w=176, h=38, via=((352, 470), (336, 420))),
     "state": Place("medial", 110, 452, "Its measured state", icon="chip", w=172, h=38,
@@ -229,7 +243,7 @@ PLACES: Dict[str, Place] = {
                  via=((240, 330),)),
     "whisper": Place("lateral", -44, 414, "Whisper's encoder", icon="box", w=196, h=40,
                      via=((176, 352), (230, 322))),
-    "mouth": Place("lateral", 20, 290, "Its mouth", icon="mouth", label=(20, 318)),
+    "mouth": Place("lateral", 20, 290, "Its mouth", icon="mouth", label=(26, 320)),
     "words": Place("lateral", -44, 352, "Words", icon="chip", w=196, h=40),
 }
 
@@ -253,7 +267,7 @@ ANATOMY: Dict[str, Seat] = {
     "motor_cortex": Seat(("precentral", "paracentral"), "acting: aim, move, a verb"),
     # The self's regions (docs/brain-anatomy.md), each where it is in us.
     "insula": Seat(("insula",), "the felt state"),
-    "amygdala": Seat(("amygdala",), "what matters, good or bad"),
+    "amygdala": Seat(("amygdala",), "what matters"),
     "anterior_cingulate": Seat(("anterior cingulate",), "metacognition, control"),
     "parietal": Seat(("superior parietal",), "felt agency, its body"),
     "temporoparietal": Seat(("tpj",), "self and other"),
@@ -264,8 +278,8 @@ ANATOMY: Dict[str, Seat] = {
     "basal_forebrain": Seat(("basal forebrain",), "acetylcholine"),
     "social": Seat((), "bonds: the value of a person"),
     "association": Seat(("angular",), "association: word to object"),
-    "thalamus": Seat(("thalamus",), "relay and gain"),
-    "brainstem": Seat(("brainstem",), "its state, one token"),
+    "thalamus": Seat(("thalamus",), "relay, gain"),
+    "brainstem": Seat(("brainstem",), "its state"),
     "hypothalamus": Seat(("hypothalamus",), "drives"),
     "hippocampus": Seat(("hippocampus",), "memory"),
     "cerebellum": Seat(("cerebellum",), "prediction, surprise"),
@@ -695,6 +709,15 @@ class Canvas(bmd.Svg):
         self.bands: Dict[str, Rect] = {}
         self.moved: List[str] = []
         self.desc_caption = ""
+        #: every line's course on the canvas, as points, and whose it is ("line", "night", a
+        #: label's leader as "leader:<key>"), so labels are placed off them and tests can check
+        self.courses: List[Tuple[List[Point], str]] = []
+        #: every label's box and words, and the key it labels
+        self.labels: List[Tuple[Rect, str, str]] = []
+        self.grid: Optional["Grid"] = None
+        #: each region's patch box, and its key; and its place and view, for exact tests
+        self.patches: List[Tuple[Rect, str]] = []
+        self.shapes: List[Tuple[Place, "View", str]] = []
 
     def text(self, x, y, s, size=12.5, weight=400, fill=None, anchor="start", layer="boxes",
              halo=False, italic=False):
@@ -708,6 +731,19 @@ class Canvas(bmd.Svg):
         brain (and, if ``soft``, of the regions' patches)."""
         others = [b for b, _ in self.texts] + self.solid + (self.obstacles if soft else [])
         return not any(overlap(box, b, pad) for b in others)
+
+    def cover(self) -> Dict[Tuple[int, int], set]:
+        """Which regions' patches cover each cell of the grid (their shapes), worked out once."""
+        if getattr(self, "_cover", None) is None:
+            cells: Dict[Tuple[int, int], set] = defaultdict(set)
+            c = Grid.CELL
+            for (box, key), (place, view, _) in zip(self.patches, self.shapes):
+                for gx in range(int(box[0] // c), int(box[2] // c) + 1):
+                    for gy in range(int(box[1] // c), int(box[3] // c) + 1):
+                        if inside(place, view.back((gx + 0.5) * c, (gy + 0.5) * c)):
+                            cells[(gx, gy)].add(key)
+            self._cover = cells
+        return self._cover
 
     def marker(self, colour: str) -> str:
         """An arrowhead in ``colour``, the same size whatever the line's width."""
@@ -723,9 +759,14 @@ class Canvas(bmd.Svg):
         return self["ink"] if hue == "ink" else self.hue(hue)
 
     def line(self, d: str, kind: str, sw: float, end: bool = True, start: bool = False,
-             attrs: str = "", layer: str = "lines", title: str = ""):
+             attrs: str = "", layer: str = "lines", title: str = "", course: Optional[Sequence[Point]] = None):
         """A line of one kind along the path ``d``, with arrowheads at its end (and start), and a
-        title a browser shows when the picture is opened on its own."""
+        title a browser shows when the picture is opened on its own. ``course``: the points it
+        runs through on the canvas, kept so no label is put on it."""
+        if course is not None:
+            self.courses.append((list(course), "line"))
+            if self.grid is not None:
+                self.grid.mark(course, sw)
         k = KINDS[kind]
         colour = self.colour(k.hue)
         a = (f'd="{d}" fill="none" stroke="{colour}" stroke-width="{sw:.2f}" stroke-linejoin="round" '
@@ -738,6 +779,103 @@ class Canvas(bmd.Svg):
             a += f' marker-start="url(#{self.marker(colour)})"'
         head = f"<title>{bmd.escape(title)}</title>" if title else ""
         self.layers[layer].append(f"<g{attrs}>{head}<path {a}/></g>")
+
+
+class Grid:
+    """Where lines run on the canvas, cell by cell (a summed-area table over them), so a label
+    can be tested against every line at once."""
+
+    CELL = 3
+
+    def __init__(self, width: float, height: float):
+        self.nx, self.ny = int(width / self.CELL) + 3, int(height / self.CELL) + 3
+        self.cells = bytearray(self.nx * self.ny)
+        self.table: Optional[List[int]] = None
+
+    def mark(self, points: Sequence[Point], width: float) -> None:
+        """The cells a line through ``points``, ``width`` wide, runs over (with a pixel to spare)."""
+        c, r = self.CELL, width / 2 + 1.5
+        for (x1, y1), (x2, y2) in zip(points, points[1:]):
+            n = max(1, int(math.hypot(x2 - x1, y2 - y1) / 1.5))
+            for i in range(n + 1):
+                x, y = x1 + (x2 - x1) * i / n, y1 + (y2 - y1) * i / n
+                for gy in range(max(0, int((y - r) // c)), min(self.ny - 1, int((y + r) // c)) + 1):
+                    row = gy * self.nx
+                    for gx in range(max(0, int((x - r) // c)), min(self.nx - 1, int((x + r) // c)) + 1):
+                        self.cells[row + gx] = 1
+        self.table = None
+
+    def along(self, p: Point, q: Point) -> int:
+        """How many points along the segment from ``p`` to ``q`` (every 3 px) lie on a line."""
+        n = max(1, int(math.hypot(q[0] - p[0], q[1] - p[1]) / 3))
+        c = self.CELL
+        hits = 0
+        for i in range(n + 1):
+            x, y = p[0] + (q[0] - p[0]) * i / n, p[1] + (q[1] - p[1]) * i / n
+            gx, gy = int(x // c), int(y // c)
+            if 0 <= gx < self.nx and 0 <= gy < self.ny and self.cells[gy * self.nx + gx]:
+                hits += 1
+        return hits
+
+    def busy(self, box: Rect) -> bool:
+        """Whether any line runs through ``box``."""
+        nx, c = self.nx, self.CELL
+        if self.table is None:
+            table = [0] * ((nx + 1) * (self.ny + 1))
+            for gy in range(self.ny):
+                run, base, above = 0, (gy + 1) * (nx + 1), gy * (nx + 1)
+                for gx in range(nx):
+                    run += self.cells[gy * nx + gx]
+                    table[base + gx + 1] = table[above + gx + 1] + run
+            self.table = table
+        x0, y0 = max(0, int(box[0] // c)), max(0, int(box[1] // c))
+        x1, y1 = min(nx, int(box[2] // c) + 1), min(self.ny, int(box[3] // c) + 1)
+        if x1 <= x0 or y1 <= y0:
+            return False
+        t, w = self.table, nx + 1
+        return t[y1 * w + x1] - t[y0 * w + x1] - t[y1 * w + x0] + t[y0 * w + x0] > 0
+
+
+def crosses(p: Point, q: Point, box: Rect) -> bool:
+    """Whether the segment from ``p`` to ``q`` passes through ``box`` (Liang and Barsky's clip)."""
+    dx, dy = q[0] - p[0], q[1] - p[1]
+    t0, t1 = 0.0, 1.0
+    for edge, room in ((-dx, p[0] - box[0]), (dx, box[2] - p[0]), (-dy, p[1] - box[1]), (dy, box[3] - p[1])):
+        if edge == 0:
+            if room < 0:
+                return False
+            continue
+        t = room / edge
+        if edge < 0:
+            t0 = max(t0, t)
+        else:
+            t1 = min(t1, t)
+        if t0 > t1:
+            return False
+    return True
+
+
+def course_crosses(points: Sequence[Point], box: Rect) -> bool:
+    """Whether a line through ``points`` passes through ``box``."""
+    return any(crosses(a, b, box) for a, b in zip(points, points[1:]))
+
+
+def curve(points: Sequence[Point], steps: int = 6) -> List[Point]:
+    """The points ``smooth`` draws its curve through, sampled ``steps`` times a stretch."""
+    if len(points) <= 2:
+        return list(points)
+    out = [points[0]]
+    pts = [points[0], *points, points[-1]]
+    for i in range(1, len(pts) - 2):
+        p0, p1, p2, p3 = pts[i - 1], pts[i], pts[i + 1], pts[i + 2]
+        c1 = (p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6)
+        c2 = (p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6)
+        for k in range(1, steps + 1):
+            t = k / steps
+            m = 1 - t
+            out.append((m ** 3 * p1[0] + 3 * m * m * t * c1[0] + 3 * m * t * t * c2[0] + t ** 3 * p2[0],
+                        m ** 3 * p1[1] + 3 * m * m * t * c1[1] + 3 * m * t * t * c2[1] + t ** 3 * p2[1]))
+    return out
 
 
 def overlap(a: Rect, b: Rect, pad: float = 0.0) -> bool:
@@ -781,11 +919,33 @@ def _outline(svg: Canvas, view: View) -> None:
                 p(parts["chiasm"], width=4, extra=soft)]
     out.append("</g>")
     svg.layers["back"] += out
+
+
+def _landmarks(svg: Canvas, view: View) -> None:
+    """The words for a view's landmarks (its lobes; the structures of the cut), each at its
+    spot or the nearest one clear of every line and word; one with no clear spot near is left
+    out (``moved`` says so)."""
+    band = svg.bands[view.name]
+    leaders = [c for c, owner in svg.courses if owner.startswith("leader:")]
     for text, x, y, anchor_ in LANDMARKS[view.name]:
-        gx, gy = view.at(x, y)
         upper = text.isupper()
-        svg.text(gx, gy, text, size=11.5, weight=700 if upper else 400, fill=svg["ink2"], anchor=anchor_,
-                 layer="back", italic=not upper)
+        gx, gy = view.at(x, y)
+        for dx, dy in sorted(((dx, dy) for dx in range(-120, 121, 6) for dy in range(-36, 37, 4)),
+                             key=lambda d: abs(d[0]) + 3 * abs(d[1])):
+            box = text_box(gx + dx, gy + dy, text, 11.5, upper, anchor_)
+            if band[0] + 4 < box[0] and box[2] < band[2] - 4 and band[1] + 22 < box[1] and box[3] < band[3] - 4 \
+                    and not svg.grid.busy(_grow(box, 1)) and svg.free(box, pad=2, soft=False) \
+                    and not any(course_crosses(c, _grow(box, 1)) for c in leaders):
+                svg.text(gx + dx, gy + dy, text, size=11.5, weight=700 if upper else 400, fill=svg["ink2"],
+                         anchor=anchor_, layer="back", italic=not upper)
+                svg.labels.append((box, text, "landmark"))
+                break
+        else:
+            svg.moved.append(f"landmark {text}: nowhere clear")
+
+
+def _grow(box: Rect, by: float) -> Rect:
+    return box[0] - by, box[1] - by, box[2] + by, box[3] + by
 
 
 def _patch(svg: Canvas, view: View, place: Place, hue: Optional[str], key: str) -> None:
@@ -804,6 +964,8 @@ def _patch(svg: Canvas, view: View, place: Place, hue: Optional[str], key: str) 
         xs = [view.at(*p)[0] for p in place.strip]
         ys = [view.at(*p)[1] for p in place.strip]
         svg.obstacles.append((min(xs) - w / 2, min(ys) - w / 2, max(xs) + w / 2, max(ys) + w / 2))
+        svg.patches.append((svg.obstacles[-1], key))
+        svg.shapes.append((place, view, key))
     else:
         cx, cy = view.at(place.x, place.y)
         rx, ry = place.rx * view.s, place.ry * view.s
@@ -812,6 +974,8 @@ def _patch(svg: Canvas, view: View, place: Place, hue: Optional[str], key: str) 
                  f'stroke="{colour}" stroke-width="1.2"{dash}/>')
         r = max(rx, ry) if place.rot else 0
         svg.obstacles.append((cx - (r or rx), cy - (r or ry), cx + (r or rx), cy + (r or ry)))
+        svg.patches.append((svg.obstacles[-1], key))
+        svg.shapes.append((place, view, key))
     g.append("</g>")
     svg.layers["boxes"] += g
 
@@ -862,63 +1026,203 @@ def _icon(svg: Canvas, view: View, place: Place, key: str, hue: Optional[str], j
         svg.text(x + 9, y + 31, bmd.fit(job, w - 14, 11.5), size=11.5, fill=svg["ink2"])
 
 
+#: How wide a label's name and its job may run before they wrap to a second line.
+NAME_WIDTH, JOB_WIDTH = 132.0, 140.0
+
+
 def _label(svg: Canvas, view: View, place: Place, job: str, key: str) -> None:
-    """A place's label: its anatomical name and, smaller, its job; where the table says, or the
-    first spot around it clear of the others; with a leader line when it stands apart."""
-    rows = [(place.name, FONT_NAME, True), (job, FONT_JOB, False)]
-    w = max(bmd.tw(t, s, b) for t, s, b in rows)
-    h = FONT_NAME + 3 + FONT_JOB
+    """A place's label: its anatomical name and, smaller, its job, each on up to two lines
+    (``callout``)."""
+    rows = [(piece, FONT_NAME, True) for piece in bmd.wrap(place.name, NAME_WIDTH, FONT_NAME, True)]
+    rows += [(piece, FONT_JOB, False) for piece in bmd.wrap(job, JOB_WIDTH, FONT_JOB)]
+    callout(svg, view, place, rows, key)
 
-    def box_at(x: float, y: float, anchor_: str) -> Rect:
-        x0 = x if anchor_ == "start" else x - w / 2 if anchor_ == "middle" else x - w
-        return x0, y - 0.8 * FONT_NAME, x0 + w, y - 0.8 * FONT_NAME + h + 3
 
-    centre = view.at(*_centre(place))
+Member = Tuple[Place, int, str]
+
+
+def callout(svg: Canvas, view: View, place: Place, rows: Sequence[Tuple[str, float, bool]], key: str,
+            near: Optional[Point] = None, reach: float = 560, italic: bool = False, optional: bool = False,
+            members: Sequence[Member] = ()) -> bool:
+    """Words for a place, as atlases set them: inside its patch when they fit there, else at the
+    nearest spot (to ``near``, a point on the canvas, or the place) where they cross no line and
+    no other words or patch, with a leader line to the place when they stand apart. Each row is
+    ``(text, size, bold)``. ``members``: one block of words for several places (each its place,
+    the row its words start at, and its key), a leader from that row to each. Of the clear spots,
+    the one whose leaders are shortest, cross the fewest lines and pass over no other patch.
+    Returns whether a clear spot was found within ``reach``; with none, an ``optional`` label is
+    left out, and any other is set where it overlaps the fewest lines (``moved`` says so)."""
+    gap = 3.0
+    members = list(members) or [(place, 0, key)]
+    keys = {k for _, _, k in members}
+    w = max(bmd.tw(t, size, bold) for t, size, bold in rows)
+    h = sum(size for _, size, _ in rows) + gap * (len(rows) - 1) + 3
+    first = rows[0][1]
+    tops = [sum(size + gap for _, size, _ in rows[:i]) for i in range(len(rows))]
+    spots_of = [view.at(*_centre(p)) for p, _, _ in members]
+    centre = near or (sum(x for x, _ in spots_of) / len(spots_of), sum(y for _, y in spots_of) / len(spots_of))
     band = svg.bands[view.name]
-    tries: List[Tuple[float, float, str, bool]] = []
-    if place.label is not None:
-        tries.append((*view.at(*place.label), place.anchor, False))
-    r = max(place.rx, place.ry, place.width, 14) * view.s
-    for dist in (r + 8, r + 30, r + 56, r + 84, r + 120, r + 160, r + 200):
-        for ang in range(-90, 270, 20):
-            a = math.radians(ang)
-            x, y = centre[0] + dist * math.cos(a), centre[1] + dist * math.sin(a)
-            anchor_ = "start" if math.cos(a) > 0.3 else "end" if math.cos(a) < -0.3 else "middle"
-            tries.append((x, y + FONT_NAME / 2 - h / 2 + 4, anchor_, True))
-    x, y, anchor_ = tries[0][:3]
-    least = None  # with nowhere clear: the spot within the band that overlaps the fewest words
-    for i, (tx, ty, ta, soft) in enumerate(tries):
-        box = box_at(tx, ty, ta)
-        within = band[0] + 4 <= box[0] and box[2] <= band[2] - 4 and band[1] + 22 <= box[1] and box[3] <= band[3] - 4
-        if within and svg.free(box, soft=soft):
-            x, y, anchor_ = tx, ty, ta
-            if i and place.label is not None:
-                svg.moved.append(f"{key} at {place.name}")  # the table's spot was taken
-            break
-        if within:
-            clashes = sum(overlap(box, b, 3) for b in [t for t, _ in svg.texts] + svg.solid)
-            if least is None or clashes < least[0]:
-                least = (clashes, tx, ty, ta)
-    else:
-        if least is not None:
-            _, x, y, anchor_ = least
+    own = [b for b, k in svg.patches if k == key]
+    leaders = [c for c, owner in svg.courses if owner.startswith("leader:")]
+    cover = svg.cover()
+
+    def box_of(x: float, y: float, anchor_: str) -> Rect:
+        x0 = x if anchor_ == "start" else x - w / 2 if anchor_ == "middle" else x - w
+        return x0, y - 0.8 * first, x0 + w, y - 0.8 * first + h
+
+    def leaders_of(box: Rect) -> List[Tuple[Point, Point]]:
+        lines = []
+        for (p, row, _), spot in zip(members, spots_of):
+            target = near or spot
+            if len(members) == 1:
+                if box[0] - 4 <= target[0] <= box[2] + 4 and box[1] - 4 <= target[1] <= box[3] + 4:
+                    continue
+                bx, by = min(max(target[0], box[0]), box[2]), min(max(target[1], box[1]), box[3])
+            else:  # from the side of its row nearer the place
+                bx = box[2] + 2 if target[0] > (box[0] + box[2]) / 2 else box[0] - 2
+                by = box[1] + tops[row] + rows[row][1] * 0.45
+            edge = target if (near or p.icon) else view.at(*anchor(p, view.back(bx, by))[0])
+            lines.append(((bx, by), edge))
+        return lines
+
+    def over(line: Tuple[Point, Point]) -> int:
+        """How many other regions' patches a leader passes over (their shapes, not their boxes)."""
+        (bx, by), (ex, ey) = line
+        n, c, found = max(1, int(math.hypot(ex - bx, ey - by) / 3)), Grid.CELL, set()
+        for i in range(n + 1):
+            found |= cover.get((int((bx + (ex - bx) * i / n) // c), int((by + (ey - by) * i / n) // c)), set())
+        return len(found - keys)
+
+    tries: List[Tuple[float, float, str]] = []
+    if own and not place.icon and not place.strip and near is None and len(members) == 1:
+        # inside its own patch, where the words fit within it: its middle first
+        room_x, room_y = place.rx * view.s - w / 2, place.ry * view.s * 0.95 - h / 2
+        if room_x >= 0 and room_y >= -2:
+            inside_spots = sorted(((dx, dy) for dx in range(-int(room_x), int(room_x) + 1, 4)
+                                   for dy in range(-int(max(room_y, 0)), int(max(room_y, 0)) + 1, 3)),
+                                  key=lambda d: math.hypot(*d))
+            tries += [(centre[0] + dx, centre[1] + dy - h / 2 + 0.8 * first, "middle") for dx, dy in inside_spots]
+    if place.label is not None and near is None:
+        tries.append((*view.at(*place.label), place.anchor))
+    spots = sorted((math.hypot(dx * 0.75, dy), dx, dy) for dx in range(-int(reach), int(reach) + 1, 6)
+                   for dy in range(-int(reach), int(reach) + 1, 6) if math.hypot(dx * 0.75, dy) <= reach)
+    for _, dx, dy in spots:
+        anchor_ = "start" if dx > 10 else "end" if dx < -10 else "middle"
+        tries.append((centre[0] + dx, centre[1] + dy - h / 2 + 0.8 * first, anchor_))
+
+    def roomy(box: Rect) -> bool:
+        return (band[0] + 4 <= box[0] and box[2] <= band[2] - 4 and band[1] + 22 <= box[1] and box[3] <= band[3] - 4
+                and not svg.grid.busy(_grow(box, 2)))
+
+    def on_patch(box: Rect) -> bool:
+        """Whether ``box`` covers any of another region's patch (its shape, cell by cell)."""
+        c = Grid.CELL
+        return any(cover.get((gx, gy), set()) - keys for gx in range(int(box[0] // c), int(box[2] // c) + 1)
+                   for gy in range(int(box[1] // c), int(box[3] // c) + 1))
+
+    def clear(box: Rect) -> bool:
+        if not roomy(box) or any(course_crosses(c, _grow(box, 2)) for c in leaders):
+            return False
+        if not svg.free(box, pad=3, soft=False) or on_patch(box):
+            return False
+        solid = [b for b in svg.solid if not any(b[0] <= x <= b[2] and b[1] <= y <= b[3] for x, y in spots_of)]
+        return not any(crosses(a, e, _grow(b, 1)) for a, e in leaders_of(box) for b in [t for t, _ in svg.texts] + solid)
+
+    def cost(t: Tuple[float, float, str], i: int) -> float:
+        lines = leaders_of(box_of(*t))
+        if not lines:
+            return i * 1e-3
+        return sum(math.hypot(e[0] - a[0], e[1] - a[1]) + 1.5 * svg.grid.along(a, e) + 140 * over((a, e))
+                   for a, e in lines)
+
+    clear_ones: List[Tuple[float, float, str]] = []
+    for t in tries:  # the nearest clear spots; of them, the cheapest
+        box = box_of(*t)
+        if roomy(box) and clear(box):
+            clear_ones.append(t)
+            if len(clear_ones) >= 60 or not leaders_of(box):
+                break
+    chosen = min(clear_ones, key=lambda t: cost(t, clear_ones.index(t))) if clear_ones else None
+    found = chosen is not None
+    if chosen is None and optional:
+        return False
+    if chosen is None:  # nowhere clear of lines: clear of words and patches, over the fewest lines
         svg.moved.append(f"{key} at {place.name}: nowhere clear")
-    box = box_at(x, y, anchor_)
-    if not (box[0] - 6 <= centre[0] <= box[2] + 6 and box[1] - 6 <= centre[1] <= box[3] + 6):
-        bx = min(max(centre[0], box[0] + 4), box[2] - 4)
-        by = box[3] - 1 if centre[1] > box[3] else box[1] + 2 if centre[1] < box[1] else (box[1] + box[3]) / 2
-        if box[1] <= centre[1] <= box[3]:
-            bx = box[2] + 2 if centre[0] > box[2] else box[0] - 2
-        edge = view.at(*anchor(place, view.back(bx, by))[0]) if not place.icon else centre
+
+        def fair(box: Rect) -> bool:
+            return (band[0] + 4 <= box[0] and box[2] <= band[2] - 4 and band[1] + 22 <= box[1]
+                    and box[3] <= band[3] - 4 and svg.free(box, pad=3, soft=False) and not on_patch(box)
+                    and not any(crosses(a, e, _grow(b, 1)) for a, e in leaders_of(box) for b, _ in svg.texts))
+
+        def lines_under(t: Tuple[float, float, str]) -> int:
+            return sum(course_crosses(c, box_of(*t)) for c, owner in svg.courses if owner != "night")
+
+        within = [t for t in tries[:4000] if fair(box_of(*t))]
+        chosen = min(within[:600], key=lines_under) if within else tries[0]
+    x, y, anchor_ = chosen
+    box = box_of(x, y, anchor_)
+    for (bx, by), (ex, ey) in leaders_of(box):
+        svg.courses.append(([(bx, by), (ex, ey)], f"leader:{key}"))
         svg.layers["labels"].append(
-            f'<g data-leader="{key}"><path d="M{bx:.1f},{by:.1f} L{edge[0]:.1f},{edge[1]:.1f}" stroke="{svg["ink2"]}" '
-            f'stroke-width="0.9" fill="none"/><circle cx="{edge[0]:.1f}" cy="{edge[1]:.1f}" r="2.2" '
+            f'<g data-leader="{key}"><path d="M{bx:.1f},{by:.1f} L{ex:.1f},{ey:.1f}" stroke="{svg["ink2"]}" '
+            f'stroke-width="0.9" fill="none"/><circle cx="{ex:.1f}" cy="{ey:.1f}" r="2.2" '
             f'fill="{svg["ink2"]}"/></g>')
-    svg.layers["labels"].append(f'<g data-label="{key}" data-view="{view.name}">')
+    ty = y
+    member_at = {row: k for _, row, k in members}
     for i, (text, size, bold) in enumerate(rows):
-        svg.text(x, y + i * (FONT_NAME + 3), text, size=size, weight=700 if bold else 400,
-                 fill=svg["ink"] if bold else svg["ink2"], anchor=anchor_, layer="labels", halo=True)
+        if i:
+            ty += size + gap
+        if i in member_at:
+            if i:
+                svg.layers["labels"].append("</g>")
+            svg.layers["labels"].append(f'<g data-label="{member_at[i]}" data-view="{view.name}">')
+        svg.text(x, ty, text, size=size, weight=700 if bold else 400, fill=svg["ink"] if bold else svg["ink2"],
+                 anchor=anchor_, layer="labels", halo=True, italic=italic)
+        owner = max((row, k) for _, row, k in members if row <= i)[1]
+        svg.labels.append((text_box(x, ty, text, size, bold, anchor_), text, owner))
     svg.layers["labels"].append("</g>")
+    return found
+
+
+def _nuclei_label(svg: Canvas, view: View, out: Layout, group: Sequence[Tuple[str, Place]]) -> None:
+    """The small nuclei of a view in one block of words, as atlases label them: each its name and
+    what it sends, a leader from its entry to it."""
+    rows: List[Tuple[str, float, bool]] = []
+    members: List[Member] = []
+    for key, place in group:
+        members.append((place, len(rows), key))
+        rows += [(piece, FONT_NAME, True) for piece in bmd.wrap(place.name, NAME_WIDTH + 40, FONT_NAME, True)]
+        rows += [(piece, FONT_JOB, False) for piece in bmd.wrap(out.jobs[key], JOB_WIDTH, FONT_JOB)]
+    callout(svg, view, group[0][1], rows, group[0][0], members=members)
+
+
+def _room(svg: Canvas, view: View, place: Place, reach: int = 160) -> int:
+    """How many spots within ``reach`` px of a place a label of a usual size would fit, clear of
+    lines and of other regions' patches: the fewer, the sooner its label is placed."""
+    cx, cy = view.at(*_centre(place))
+    band, cover, c = svg.bands[view.name], svg.cover(), Grid.CELL
+    w, h = 120.0, 34.0
+    n = 0
+    for dx in range(-reach, reach + 1, 12):
+        for dy in range(-reach, reach + 1, 12):
+            box = (cx + dx - w / 2, cy + dy - h / 2, cx + dx + w / 2, cy + dy + h / 2)
+            if band[0] + 4 <= box[0] and box[2] <= band[2] - 4 and band[1] + 22 <= box[1] and box[3] <= band[3] - 4 \
+                    and not svg.grid.busy(box) and not any(
+                        cover.get((int(x // c), int(y // c)), set()) - {""} for x, y in
+                        ((box[0], box[1]), (box[2], box[1]), (box[0], box[3]), (box[2], box[3]), (cx + dx, cy + dy))):
+                n += 1
+    return n
+
+
+def _fan_labels(svg: Canvas, out: Layout, forks: Sequence[Tuple[str, Point]]) -> None:
+    """Each fan's transmitter, small, by the point it branches at, where there is room for it."""
+    for source, fork in forks:
+        place = out.places[source][0]
+        view = svg.views[place.view]
+        word = out.jobs.get(source, "")
+        if word:  # with no room by the fork, the nucleus's own label names it
+            callout(svg, view, place, [(word, 11.5, False)], f"fan:{source}", near=fork, reach=70, italic=True,
+                    optional=True)
 
 
 #: Names that keep their capital in the middle of a sentence.
@@ -957,13 +1261,16 @@ def _draw_link(svg: Canvas, view: View, link: Link, pa: Place, pb: Place, lane: 
     """One line between two places in a view, as a tract."""
     pts, a_gap, b_gap = route(view.name, pa, pb, lane)
     pts = trim([view.at(*p) for p in pts], a_gap * view.s + (4 if link.both else 0), b_gap * view.s + 3)
-    svg.line(smooth(pts), link.kind, width_of(link.flow), start=link.both, attrs=_attrs(link), title=title)
+    svg.line(smooth(pts), link.kind, width_of(link.flow), start=link.both, attrs=_attrs(link), title=title,
+             course=curve(pts))
 
 
 def _draw_night(svg: Canvas, view: View, pa: Place, pb: Place, names: Sequence[str]) -> None:
     """A candidate pathway of the night: faint and dotted, under the traced lines."""
     pts, _, _ = route(view.name, pa, pb, 1)
-    d = smooth([view.at(*p) for p in pts])
+    pts = [view.at(*p) for p in pts]
+    d = smooth(pts)
+    svg.courses.append((curve(pts), "night"))  # faint, under everything: words may sit over it
     svg.layers["back"].append(
         f'<g data-night="{" ".join(sorted(names))}"><path d="{d}" fill="none" stroke="{svg["line"]}" '
         f'stroke-width="1.3" stroke-dasharray="{KINDS["night"].dash}" stroke-linecap="round" '
@@ -986,7 +1293,7 @@ def _draw_sinks(svg: Canvas, out: Layout, data: Dict[str, Any]) -> None:
         shapes = "; ".join(f"{k} {bmd.dims(v)}" for k, v in found["outputs"].items())
         svg.line(smooth(pts), "output", width_of(sum(_numel(v) for v in found["outputs"].values())),
                  attrs=f' data-output="{region}" data-kind="output"',
-                 title=f"{name_of(region, out, data)} → {place.name.lower()}: {shapes}")
+                 title=f"{name_of(region, out, data)} → {place.name.lower()}: {shapes}", course=curve(pts))
         out.jobs[name] = job
         out.sinks.append((name, place))
 
@@ -1000,86 +1307,92 @@ def _draw_loop(svg: Canvas, view: View, link: Link, place: Place, title: str) ->
     else:
         x, y = cx + place.rx * view.s * 0.5, cy - place.ry * view.s * 0.85 - r + 3
     d = f"M{x - r * 0.85:.1f},{y + r * 0.55:.1f} A{r},{r} 0 1 1 {x + r * 0.85:.1f},{y + r * 0.55:.1f}"
-    svg.line(d, link.kind, 1.5, attrs=_attrs(link, ' data-loop="1"'), title=title)
+    ring = [(x + r * math.cos(math.radians(a)), y + r * math.sin(math.radians(a))) for a in range(150, 400, 25)]
+    svg.line(d, link.kind, 1.5, attrs=_attrs(link, ' data-loop="1"'), title=title, course=ring)
 
 
-def _draw_stub(svg: Canvas, view: View, link: Link, place: Place, words: str, outgoing: bool, title: str) -> None:
-    """One end of a connection between the views: a short line from its place, toward the other
-    view where there is room, and the words saying where the other end is."""
-    toward = 1 if view.name == "lateral" else -1
-    centre = _centre(place)
-    band = svg.bands[view.name]
-    best = None
-    for length in (34, 56, 80, 110, 145, 185, 230, 280):
-        for turn in (30, -30, 60, -60, 90, -90, 0, 120, -120, 150, -150, 180, 45, -45, 75, -75, 105, -105,
-                     135, -135, 165, -165):
-            a = math.radians(turn)
-            dx, dy = toward * math.cos(a), math.sin(a)
-            edge = anchor(place, (centre[0] + dx * 200, centre[1] + dy * 200))[0]
-            ex, ey = view.at(*edge)
-            tx, ty = ex + dx * length, ey + dy * length
-            anchor_ = "start" if dx > 0.2 else "end" if dx < -0.2 else "middle"
-            box = text_box(tx + (4 if dx > 0.2 else -4 if dx < -0.2 else 0), ty + (14 if dy > 0.5 else -6 if dy < -0.5 else 4),
-                           words, 11.5, False, anchor_)
-            if band[0] + 4 < box[0] and box[2] < band[2] - 4 and band[1] + 22 < box[1] and box[3] < band[3] - 4 \
-                    and svg.free(box, soft=False):
-                best = (ex, ey, tx, ty, box, anchor_)
-                break
-        if best:
-            break
-    if best is None:  # nowhere clear: the first way, toward the other view
-        edge = anchor(place, (centre[0] + toward * 200, centre[1] + 100))[0]
-        ex, ey = view.at(*edge)
-        tx, ty = ex + toward * 30, ey + 15
-        anchor_ = "start" if toward > 0 else "end"
-        box = text_box(tx + toward * 4, ty + 4, words, 11.5, False, anchor_)
-        best = (ex, ey, tx, ty, box, anchor_)
-    ex, ey, tx, ty, box, anchor_ = best
-    d = f"M{ex:.1f},{ey:.1f} L{tx:.1f},{ty:.1f}" if outgoing else f"M{tx:.1f},{ty:.1f} L{ex:.1f},{ey:.1f}"
-    svg.line(d, link.kind, width_of(link.flow), attrs=_attrs(link, f' data-stub="{view.name}"'), title=title)
-    svg.layers["labels"].append(f'<g data-pairs="{" ".join(sorted(link.pairs))}">')
-    x = box[0] if anchor_ == "start" else box[2] if anchor_ == "end" else (box[0] + box[2]) / 2
-    svg.text(x, box[3] - 0.25 * 11.5, words, size=11.5, fill=svg["ink2"], anchor=anchor_, layer="labels",
-             halo=True, italic=True)
-    svg.solid.append(box)
-    svg.layers["labels"].append("</g>")
-
-
-#: A grouped stub to this many other regions or more gives their count, not their names (its
-#: title, on hover, names them all).
-STUB_NAMES = 2
-
-
-def _stub_groups(out: Layout) -> Dict[str, List[Tuple[Link, str, bool]]]:
-    """The stubs between the views, grouped by the region they leave from or arrive at: each
-    region's end of every connection to the other view, ``(link, the other end, outgoing)``. One
-    stub a region, however many regions of the other view it is joined to: with the self's
-    regions on both sides (docs/brain-anatomy.md) a stub a connection left no room to read."""
-    groups: Dict[str, List[Tuple[Link, str, bool]]] = defaultdict(list)
+def _ticks(out: Layout) -> Dict[Tuple[str, str], List[Link]]:
+    """The connections between the views, by the region at each end and the way they go there:
+    ``(region, "out")`` for those it sends to the other view (and both ways), ``(region, "in")``
+    for those it gets from there. One tick each: a region's stubs merged, one a direction."""
+    ticks: Dict[Tuple[str, str], List[Link]] = defaultdict(list)
     for link in out.stubs:
-        groups[link.a].append((link, link.b, True))
-        groups[link.b].append((link, link.a, False))
-    return groups
+        ticks[(link.a, "out")].append(link)
+        ticks[(link.b, "out" if link.both else "in")].append(link)
+    return ticks
 
 
-def _grouped(end: str, group: Sequence[Tuple[Link, str, bool]], out: Layout,
-             data: Dict[str, Any]) -> Tuple[Link, str, bool]:
-    """One stub for ``end``'s connections to the other view: a link carrying all their pairs (the
-    kind and width of the widest), the words (the other end by name, or how many there are when
-    ``STUB_NAMES`` or more, and which view), and whether it leaves (all outgoing) or arrives."""
-    widest = max(group, key=lambda item: item[0].flow)[0]
-    pairs = sorted({pair for link, _, _ in group for pair in link.pairs})
-    others = list(dict.fromkeys(other for _, other, _ in group))
-    outgoing = {o for _, _, o in group}
-    direction = "to" if outgoing == {True} else "from" if outgoing == {False} else "with"
-    view = out.places[others[0]][0].view
-    if len(others) <= STUB_NAMES - 1:
-        words = f"{direction} {name_of(others[0], out, data)}, {view} view"
-    else:   # the names are in its title (hover), the count on the picture
-        words = f"{direction} {len(others)} in the {view} view"
-    link = Link(widest.a, widest.b, widest.kind, pairs, max(lk.flow for lk, _, _ in group),
-                [c for lk, _, _ in group for c in lk.carries], both=len(outgoing) > 1)
-    return link, words, outgoing != {False}
+#: How long a tick is, in pixels on the canvas, and how far apart two ticks' ends must be.
+TICK, TICK_ROOM = 20.0, 12.0
+
+
+def _draw_ticks(svg: Canvas, out: Layout, data: Dict[str, Any]) -> None:
+    """Each region's connections to the other view as short arrows from its patch, one a
+    direction (out of it, or into it), pointing away from the view's core so they keep out of
+    its crowded middle; where they go is listed under "Between the two views". Set where they
+    clear each other and what is outside the brain."""
+    ends: List[Point] = []
+    for (key, way), links in sorted(_ticks(out).items()):
+        place = out.places[key][0]
+        view = svg.views[place.view]
+        centre = _centre(place)
+        (cx, cy), _ = CORE[view.name]
+        outward = math.atan2(centre[1] - cy, centre[0] - cx)
+        widest = max(links, key=lambda lk: lk.flow)
+        best = None
+        for turn in (0, 25, -25, 50, -50, 75, -75, 100, -100, 130, -130, 160, -160, 180):
+            a = outward + math.radians(turn)
+            dx, dy = math.cos(a), math.sin(a)
+            edge = view.at(*anchor(place, (centre[0] + dx * 300, centre[1] + dy * 300))[0])
+            tip = (edge[0] + dx * TICK, edge[1] + dy * TICK)
+            box = (min(edge[0], tip[0]) - 2, min(edge[1], tip[1]) - 2, max(edge[0], tip[0]) + 2, max(edge[1], tip[1]) + 2)
+            if all(math.hypot(tip[0] - e[0], tip[1] - e[1]) > TICK_ROOM for e in ends) and \
+                    not any(overlap(box, b) for b in svg.solid):
+                best = (edge, tip)
+                break
+        if best is None:
+            edge = view.at(*anchor(place, (centre[0] + math.cos(outward) * 300, centre[1] + math.sin(outward) * 300))[0])
+            best = (edge, (edge[0] + math.cos(outward) * TICK, edge[1] + math.sin(outward) * TICK))
+        edge, tip = best
+        ends.append(tip)
+        course = [edge, tip] if way == "out" else [tip, edge]
+        pairs = sorted({p for lk in links for p in lk.pairs})
+        others = sorted({name_of(lk.b if lk.a == key else lk.a, out, data) for lk in links}, key=str.lower)
+        title = (f"{name_of(key, out, data)} {'to' if way == 'out' else 'from'} the other view: "
+                 + "; ".join(_title(lk, out, data) for lk in links))
+        svg.line(f"M{course[0][0]:.1f},{course[0][1]:.1f} L{course[1][0]:.1f},{course[1][1]:.1f}", widest.kind,
+                 width_of(widest.flow), attrs=f' data-pairs="{" ".join(pairs)}" data-kind="{widest.kind}" '
+                 f'data-stub="{view.name}" data-way="{way}" data-to="{", ".join(others)}"', title=title, course=course)
+
+
+def _draw_fans(svg: Canvas, out: Layout, data: Dict[str, Any], lines: Dict[str, List[Link]]) -> List[Tuple[str, Point]]:
+    """A neuromodulator's broadcasts in a view as one fan: a trunk from its nucleus that branches
+    to every region it reaches (each branch one traced connection, ``data-pairs``). Returns each
+    fan's nucleus and the point it branches at, for its label."""
+    forks = []
+    for name, links in lines.items():
+        view = svg.views[name]
+        by_source: Dict[str, List[Link]] = defaultdict(list)
+        for link in links:
+            if link.kind == "broadcast":
+                by_source[link.a].append(link)
+        for source, group in sorted(by_source.items()):
+            pa = next(p for p in out.places[source] if p.view == name)
+            targets = [next(p for p in out.places[lk.b] if p.view == name) for lk in group]
+            cx = sum(_centre(t)[0] for t in targets) / len(targets)
+            cy = sum(_centre(t)[1] for t in targets) / len(targets)
+            start, gap = anchor(pa, (cx, cy))
+            reach = math.hypot(cx - start[0], cy - start[1])
+            k = min(0.4, 34.0 / max(reach, 1e-6))
+            fork = (start[0] + (cx - start[0]) * k, start[1] + (cy - start[1]) * k)
+            for link, pb in zip(group, targets):
+                end, b_gap = anchor(pb, fork)
+                pts = [start] + tract(name, fork, end)
+                pts = trim([view.at(*p) for p in pts], gap * view.s + 1, b_gap * view.s + 3)
+                svg.line(smooth(pts), "broadcast", width_of(link.flow), attrs=_attrs(link, ' data-fan="1"'),
+                         title=_title(link, out, data), course=curve(pts))
+            forks.append((source, view.at(*fork)))
+    return forks
 
 
 def _note(svg: Canvas, view: View, out: Layout) -> None:
@@ -1099,15 +1412,18 @@ def _note(svg: Canvas, view: View, out: Layout) -> None:
 
 
 # ----------------------------------------------------------------------------- the margin box
-def _chip_rows(key: str, out: Layout, data: Dict[str, Any]) -> List[Tuple[str, str, List[str], List[Link]]]:
-    """A margin key's connections, as rows: which way (``in``, ``out``, ``both``), the kind,
-    and the names at their other ends (itself, for one carried to its own next moment)."""
+Row = Tuple[str, str, List[str], List[Link]]
+Chip = Tuple[str, str, List[str], List[Row]]
+
+
+def _rows(key: str, links: Sequence[Link], out: Layout, data: Dict[str, Any], there: str = "") -> List[Row]:
+    """``key``'s connections among ``links`` as rows: which way (``in``, ``out``, ``both``), the
+    kind, and the names at their other ends (itself, for one carried to its own next moment),
+    each followed by ``there``."""
     grouped: Dict[Tuple[str, str], List[Link]] = defaultdict(list)
-    for lk in out.beside:
-        if key not in (lk.a, lk.b):
-            continue
-        way = "both" if lk.both else "in" if lk.b == key else "out"
-        grouped[(way, lk.kind)].append(lk)
+    for lk in links:
+        if key in (lk.a, lk.b):
+            grouped[("both" if lk.both else "in" if lk.b == key else "out", lk.kind)].append(lk)
     rows = []
     for way in ("in", "both", "out"):
         for kind in KINDS:
@@ -1115,24 +1431,83 @@ def _chip_rows(key: str, out: Layout, data: Dict[str, Any]) -> List[Tuple[str, s
             if lks:
                 names = {("itself" if lk.a == lk.b else name_of(lk.a if lk.b == key else lk.b, out, data))
                          for lk in lks}
-                rows.append((way, kind, sorted(names, key=str.lower), lks))
+                rows.append((way, kind, [n + there for n in sorted(names, key=str.lower)], lks))
     return rows
+
+
+def _chip_band(svg: Canvas, y: float, title: str, sections: Sequence[Tuple[str, List[Chip]]], cols: int,
+               out: Layout, data: Dict[str, Any], stub: str, x: float = 12, width: Optional[float] = None) -> float:
+    """A band of boxes under the views: for each section (its heading, its boxes), each box a key
+    with its name, its words, and its connections as rows, each row a short line of its kind (its
+    arrow the way they go) and the names at the other ends (``data-stub`` says which band). The
+    band is ``width`` wide from ``x`` (the picture's width by default); returns its bottom."""
+    sections = [(heading, chips) for heading, chips in sections if chips]
+    if not sections:
+        return y
+    width = svg.w - 2 * x if width is None else width
+    cw = (width - 24 - (cols - 1) * 10) / cols
+    inner = cw - 20
+
+    def height(chip: Chip) -> float:
+        h = 26 + 15 * len(bmd.wrap(chip[2], inner, 11.5)) if chip[2] else 26
+        for _, _, names, _ in chip[3]:
+            h += 15 * len(bmd.wrap("with " + ", ".join(names), inner - 36, 11.5)) + 2
+        return h + 6
+
+    rows_h = []
+    for heading, chips in sections:
+        for i in range(0, len(chips), cols):
+            rows_h.append((heading, chips[i:i + cols], max(height(c) for c in chips[i:i + cols])))
+    total = 14 + sum((22 if heading else 8) + h + 8 for heading, _, h in rows_h) + 4
+    svg.band(y, total, title, x=x, w=width)
+    cy, last = y + 14, None
+    for heading, row, rh in rows_h:
+        if heading and heading != last:
+            svg.text(x + 12, cy + 12, heading.upper(), size=11.5, weight=700, fill=svg["ink2"], layer="back")
+        cy += 22 if heading else 8
+        last = heading
+        for c, (key, name, words, rows) in enumerate(row):
+            cx = x + 12 + c * (cw + 10)
+            hue = hue_of(key, data)
+            # the margin's boxes are where a key is drawn; the other bands' only list its connections
+            tag = f'data-node="{key}" data-view="{stub}"' if stub == "margin" else f'data-listed="{key}" data-band="{stub}"'
+            svg.layers["boxes"].append(f"<g {tag}>")
+            svg.rect(cx, cy, cw, rh, r=8, fill=svg["panel"], stroke=svg["stroke"])
+            if hue:
+                svg.rect(cx, cy, cw, rh, r=8, fill=svg.hue(hue), opacity=svg["tint"], stroke=svg.hue(hue), sw=1)
+            svg.layers["boxes"].append("</g>")
+            ty = cy + 18
+            svg.text(cx + 10, ty, bmd.fit(name, inner, 13, True), size=13, weight=700)
+            for piece in (bmd.wrap(words, inner, 11.5) if words else []):
+                ty += 15
+                svg.text(cx + 10, ty, piece, size=11.5, fill=svg["ink2"])
+            for way, kind, names, lks in rows:
+                ty += 15
+                sx = cx + 10
+                link = Link(key, key, kind, sorted({p for lk in lks for p in lk.pairs}), 0, [])
+                # the arrow points the way the connection goes: from the names, to them, or both
+                d = (f"M{sx + 26:.1f},{ty - 4:.1f} L{sx:.1f},{ty - 4:.1f}" if way == "in"
+                     else f"M{sx:.1f},{ty - 4:.1f} L{sx + 26:.1f},{ty - 4:.1f}")
+                svg.line(d, kind, 1.8, end=True, start=way == "both", attrs=_attrs(link, f' data-stub="{stub}"'),
+                         layer="labels", title="; ".join(_title(lk, out, data) for lk in lks))
+                said = {"in": "from ", "out": "to ", "both": "with "}[way] + ", ".join(names)
+                for j, piece in enumerate(bmd.wrap(said, inner - 36, 11.5)):
+                    if j:
+                        ty += 15
+                    svg.text(sx + 34, ty, piece, size=11.5)
+                ty += 2
+        cy += rh + 8
+    return y + total
 
 
 def _margin(svg: Canvas, out: Layout, data: Dict[str, Any], y: float) -> float:
     """The keys with no one place, in two groups (regions with no single area; what is kept
-    beside the brain), each with what it is and its connections as stubs (in, out, both ways)."""
+    beside the brain), each with what it is and its connections (in, out, both ways)."""
     regions = {r["name"] for r in data["regions"]}
-    groups = [("No single place in the brain", [k for k in out.margin + out.unplaced if k in regions]),
-              ("Kept beside the brain: stores and processes", [k for k in out.margin if k not in regions])]
-    groups = [(title, keys) for title, keys in groups if keys]
-    if not groups:
-        return y
-    cols = 5 if svg.w >= W else 2
-    cw = (svg.w - 24 - 24 - (cols - 1) * 10) / cols
-    inner = cw - 20
-    chips = []
-    for title, keys in groups:
+    sections = []
+    for heading, keys in (("No single place in the brain", [k for k in out.margin + out.unplaced if k in regions]),
+                          ("Kept beside the brain: stores and processes", [k for k in out.margin if k not in regions])):
+        chips: List[Chip] = []
         for key in keys:
             item = _item(key, data)
             words = out.jobs.get(key) or item.get("does", "")
@@ -1147,61 +1522,25 @@ def _margin(svg: Canvas, out: Layout, data: Dict[str, Any], y: float) -> float:
                          + ".")
             if key in out.unplaced:
                 words = "UNPLACED: the anatomy table has no place for its area. " + words
-            chips.append((title, key, item.get("title", key), bmd.wrap(words, inner, 11.5),
-                          _chip_rows(key, out, data)))
+            chips.append((key, item.get("title", key), words, _rows(key, out.beside, out, data)))
+        sections.append((heading, chips))
+    return _chip_band(svg, y, "Not at one place", sections, 5 if svg.w >= W else 2, out, data, "margin")
 
-    def height(chip) -> float:
-        rows = chip[4]
-        h = 26 + 15 * len(chip[3])
-        for _, _, names, _ in rows:
-            h += 15 * len(bmd.wrap("with " + ", ".join(names), inner - 36, 11.5)) + 2
-        return h + 6
 
-    rows_h = []
-    for title, _ in groups:
-        group = [c for c in chips if c[0] == title]
-        for i in range(0, len(group), cols):
-            rows_h.append((title, group[i:i + cols], max(height(c) for c in group[i:i + cols])))
-    total = 14 + sum(22 + h + 8 for _, _, h in rows_h) + 4
-    svg.band(y, total, "Not at one place")
-    cy = y + 14
-    last_title = None
-    for title, row, rh in rows_h:
-        if title != last_title:
-            svg.text(24, cy + 12, title.upper(), size=11.5, weight=700, fill=svg["ink2"], layer="back")
-            last_title = title
-        cy += 22
-        for c, (_, key, name, words, rows) in enumerate(row):
-            cx = 24 + c * (cw + 10)
-            hue = hue_of(key, data)
-            svg.layers["boxes"].append(f'<g data-node="{key}" data-view="margin">')
-            svg.rect(cx, cy, cw, rh, r=8, fill=svg["panel"], stroke=svg["stroke"])
-            if hue:
-                svg.rect(cx, cy, cw, rh, r=8, fill=svg.hue(hue), opacity=svg["tint"], stroke=svg.hue(hue), sw=1)
-            svg.layers["boxes"].append("</g>")
-            ty = cy + 18
-            svg.text(cx + 10, ty, bmd.fit(name, inner, 13, True), size=13, weight=700)
-            for piece in words:
-                ty += 15
-                svg.text(cx + 10, ty, piece, size=11.5, fill=svg["ink2"])
-            for direction, kind, names, lks in rows:
-                ty += 15
-                sx = cx + 10
-                link = Link(key, key, kind, sorted({p for lk in lks for p in lk.pairs}), 0, [])
-                title_ = "; ".join(_title(lk, out, data) for lk in lks)
-                # the arrow points the way the connection goes: from the names, to them, or both
-                d = (f"M{sx + 26:.1f},{ty - 4:.1f} L{sx:.1f},{ty - 4:.1f}" if direction == "in"
-                     else f"M{sx:.1f},{ty - 4:.1f} L{sx + 26:.1f},{ty - 4:.1f}")
-                svg.line(d, kind, 1.8, end=True, start=direction == "both", attrs=_attrs(link, ' data-stub="margin"'),
-                         layer="labels", title=title_)
-                said = {"in": "from ", "out": "to ", "both": "with "}[direction] + ", ".join(names)
-                for j, piece in enumerate(bmd.wrap(said, inner - 36, 11.5)):
-                    if j:
-                        ty += 15
-                    svg.text(sx + 34, ty, piece, size=11.5)
-                ty += 2
-        cy += rh + 8
-    return y + total
+def _between(svg: Canvas, out: Layout, data: Dict[str, Any], y: float, x: float = 12,
+             width: Optional[float] = None, cols: Optional[int] = None) -> float:
+    """The connections between the two views, which the views show as ticks: by the region at
+    their end in the side view, what each sends to and gets from the cut."""
+    ends: Dict[str, List[Link]] = defaultdict(list)
+    for link in out.stubs:
+        side = link.a if out.places[link.a][0].view == "lateral" else link.b
+        ends[side].append(link)
+    chips: List[Chip] = [(key, name_of(key, out, data)[:1].upper() + name_of(key, out, data)[1:], "",
+                          _rows(key, links, out, data))
+                         for key, links in sorted(ends.items(), key=lambda kv: -len(kv[1]))]
+    cols = cols or (min(len(chips), 6) if svg.w >= W else 2)
+    return _chip_band(svg, y, "Between the two views", [("From the side view to the cut and back: the ticks", chips)],
+                      max(min(cols, len(chips)), 1), out, data, "between", x=x, width=width)
 
 
 def _legend(svg: Canvas, out: Layout, y: float) -> float:
@@ -1224,6 +1563,16 @@ def _legend(svg: Canvas, out: Layout, y: float) -> float:
             svg.line(f"M{x:.1f},{yy - 4:.1f} L{x + 40:.1f},{yy - 4:.1f}", name, 2.0, layer="back")
         n = counts.get(name, 0)
         words = kind.words + (f" ({n})" if n else " (none in this brain yet)")
+        for i, piece in enumerate(bmd.wrap(words, (svg.w if narrow else W / 2) - x - 90, 12.5)):
+            yy += 17 if i else 0
+            svg.text(x + 50, yy, piece, size=12.5, fill=svg["ink2"], layer="back")
+        yy += 19
+    if out.stubs:
+        svg.layers["back"].append(f'<ellipse cx="{x + 8:.1f}" cy="{yy - 4:.1f}" rx="8" ry="6" fill="{svg.hue("aqua")}" '
+                                  f'fill-opacity="{svg["tint"] * 1.9:.2f}" stroke="{svg.hue("aqua")}" stroke-width="1.2"/>')
+        svg.line(f"M{x + 17:.1f},{yy - 4:.1f} L{x + 17 + TICK:.1f},{yy - 4:.1f}", "onward", 1.6, layer="back")
+        words = (f"a tick: a region's connections to the other view, one for those it sends and one for those it "
+                 f"gets, listed under Between the two views ({len(out.stubs)})")
         for i, piece in enumerate(bmd.wrap(words, (svg.w if narrow else W / 2) - x - 90, 12.5)):
             yy += 17 if i else 0
             svg.text(x + 50, yy, piece, size=12.5, fill=svg["ink2"], layer="back")
@@ -1272,19 +1621,25 @@ def draw_anatomy(data: Dict[str, Any], theme: str, narrow: bool = False) -> Canv
     gap = 10
     top = 98 + 19 * (len(bmd.wrap(svg.desc_caption, width - 60, 13.5)) - 2) if narrow else 98
     fx0, fy0, fx1, fy1 = FRAME
-    band_w = width - 24 if narrow else (width - 24 - gap) / 2
-    scale = (band_w - 12) / (fx1 - fx0)
-    band_h = (fy1 - fy0) * scale + 30
+    frame_w = fx1 - fx0
+    tall = {v: FRAME_BOTTOM[v] - FRAME_TOP[v] for v in ("lateral", "medial")}
     if narrow:
-        lat_h = (FRAME_BOTTOM["lateral"] - fy0) * scale + 30 + 16
-        med_h = (FRAME_BOTTOM["medial"] - fy0) * scale + 30 + 16
+        scales = {"lateral": SCALES["narrow lateral"], "medial": SCALES["narrow medial"]}
+        lat_h = tall["lateral"] * scales["lateral"] + 30 + 16
+        med_h = tall["medial"] * scales["medial"] + 30 + 16
         svg.bands = {"lateral": (12, top, width - 12, top + lat_h),
                      "medial": (12, top + lat_h + gap, width - 12, top + lat_h + gap + med_h)}
     else:
-        svg.bands = {"lateral": (12, top, 12 + band_w, top + band_h),
-                     "medial": (12 + band_w + gap, top, width - 12, top + band_h)}
-    views = {name: View(name, x0 + 6 - fx0 * scale, y0 + 26 - fy0 * scale, scale)
-             for name, (x0, y0, _, _) in svg.bands.items()}
+        lat_w = frame_w * SCALES["lateral"] + 12
+        med_w = width - 24 - gap - lat_w
+        scales = {"lateral": SCALES["lateral"], "medial": (med_w - 12) / frame_w}
+        svg.bands = {"lateral": (12, top, 12 + lat_w, top + tall["lateral"] * scales["lateral"] + 30),
+                     "medial": (12 + lat_w + gap, top, width - 12, top + tall["medial"] * scales["medial"] + 30)}
+    views = {}
+    for name, (x0, y0, x1, _) in svg.bands.items():
+        s = scales[name]
+        left = x0 + (x1 - x0 - frame_w * s) / 2  # the frame in the middle of its band
+        views[name] = View(name, left - fx0 * s, y0 + 26 - FRAME_TOP[name] * s, s)
     svg.views = views
     titles = {"lateral": "The left side, from outside", "medial": "Cut down the middle"}
     for name, (x0, y0, x1, y1) in svg.bands.items():
@@ -1298,6 +1653,7 @@ def draw_anatomy(data: Dict[str, Any], theme: str, narrow: bool = False) -> Canv
                 _icon(svg, view, place, key, hue_of(key, data), out.jobs[key])
             else:
                 _patch(svg, view, place, hue_of(key, data), key)
+    svg.grid = Grid(width, 6000)
     for name, cands in out.night.items():
         for a, b, names in cands:
             pa = next(p for p in out.places[a] if p.view == name)
@@ -1306,28 +1662,51 @@ def draw_anatomy(data: Dict[str, Any], theme: str, narrow: bool = False) -> Canv
     for name, links in out.lines.items():
         lanes: Dict[Tuple[str, str], int] = defaultdict(int)
         for link in links:
+            if link.kind == "broadcast":
+                continue  # drawn as its nucleus's fan
             pa = next(p for p in out.places[link.a] if p.view == name)
             pb = next(p for p in out.places[link.b] if p.view == name)
             ends = tuple(sorted((pa.name, pb.name)))
             _draw_link(svg, views[name], link, pa, pb, lanes[ends], _title(link, out, data))
             lanes[ends] += 1
+    forks = _draw_fans(svg, out, data, out.lines)
     for link in out.loops:
         place = out.places[link.a][0]
         _draw_loop(svg, views[place.view], link, place, _title(link, out, data))
     _draw_sinks(svg, out, data)
-    # labels: the regions' first, at the places the table gives them; then what is outside
+    _draw_ticks(svg, out, data)
+    # the words, once every line is drawn: what is outside the brain (its spots are in the margins),
+    # then the regions' labels, those with the least room near them first; then the fans'
+    # transmitters, then the landmarks where there is room left
     labelled = [(key, place) for key, places in out.places.items() for place in places] + out.sinks
-    for key, place in sorted(labelled, key=lambda kp: bool(kp[1].icon)):
-        if place.icon not in ("box", "chip"):
+    nuclei = {name: [(k, p) for k, p in labelled if p.view == name and any(p is PLACES[n] for n in NUCLEI)]
+              for name in views}
+    room = {id(place): _room(svg, views[place.view], place) for _, place in labelled}
+    done = set()
+    for key, place in sorted(labelled, key=lambda kp: (not kp[1].icon, room[id(kp[1])])):
+        group = nuclei[place.view]
+        if (key, place) in group and len(group) > 1:
+            if place.view not in done:
+                _nuclei_label(svg, views[place.view], out, group)
+                done.add(place.view)
+        elif place.icon not in ("box", "chip"):
             _label(svg, views[place.view], place, out.jobs[key], key)
-    for end, group in _stub_groups(out).items():
-        place = out.places[end][0]
-        link, words, outgoing = _grouped(end, group, out, data)
-        _draw_stub(svg, views[place.view], link, place, words, outgoing,
-                   "; ".join(_title(lk, out, data) for lk, _, _ in group))
+    _fan_labels(svg, out, forks)
+    for view in views.values():
+        _landmarks(svg, view)
     for view in views.values():
         _note(svg, view, out)
-    bottom = _legend(svg, out, max(b[3] for b in svg.bands.values()) + gap)
+    lx0, _, lx1, ly1 = svg.bands["lateral"]
+    below = max(b[3] for b in svg.bands.values())
+    if not narrow:
+        probe = Canvas(width, 1000, theme, "", "")
+        fits = _between(probe, out, data, ly1 + gap, x=lx0, width=lx1 - lx0, cols=2) <= below
+    if not narrow and fits:
+        _between(svg, out, data, ly1 + gap, x=lx0, width=lx1 - lx0, cols=2)
+        bottom = below + gap
+    else:
+        bottom = _between(svg, out, data, below + gap) + gap
+    bottom = _legend(svg, out, bottom)
     end = _margin(svg, out, data, bottom + 10)
     svg.h = int(end + 14)
     return svg
