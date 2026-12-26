@@ -177,8 +177,8 @@ def rank0(ports, out: Path, registry: Path) -> None:
     worst, missing = compare(ref_grads, grads)
     after, ref_after = whole(split), whole(reference)
     report["before"] = {"loss": loss, "reference": ref_loss, "grads": worst, "missing": missing,
-                        "count": len(grads), "shard_grads": sum(1 for k in grads if ".layers.1." in k
-                                                                or ".layers.2." in k),
+                        "count": len(grads), "shard_grads": sum(1 for k in grads if "workspace.layers.1." in k
+                                                                or "workspace.layers.2." in k),
                         "weights": largest_change(ref_after, after), "sent": pipe.link.sent,
                         "target": largest_change(slow_copy(ref_after), slow_copy(after)),
                         "lr": max(g["lr"] for g in reference.optimizer.param_groups)}

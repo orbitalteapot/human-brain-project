@@ -46,7 +46,17 @@ def mind(tiny):
 
 
 def test_the_map_is_whole():
-    assert len(REGIONS) == 14
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import brain_map
+
+    # Every region of the brain map's table a conversation runs, the self's regions among them
+    # (docs/brain-anatomy.md); not the body's, the scene's or bonds, nor the narrative or the
+    # learnt pathways, which are no one region's work.
+    unwatched = {"narrative", "connectome", "social", "scene_cortex", "motor_cortex"}
+    assert set(REGIONS) == set(brain_map.CATALOGUE) - unwatched, set(REGIONS) ^ set(brain_map.CATALOGUE)
     for a, b in EDGES:
         assert a in REGIONS and b in REGIONS
 
@@ -55,9 +65,9 @@ def test_regions_are_measured_where_their_work_runs(mind):
     view = MindView(session=mind.session, mind=mind)
     mind.turn("hello there")
     activity = view.snapshot()["activity"]
-    # The self does its work in observe(), not forward(); a forward-only probe read it
-    # as idle. It must be measured.
-    assert "self_system" in activity and "cerebellum" in activity
+    # The self's regions do their work in methods, not forward(); a forward-only probe read
+    # them as idle. They must be measured (docs/brain-anatomy.md).
+    assert {"insula", "anterior_cingulate", "amygdala"} <= set(activity) and "cerebellum" in activity
     assert all(0.0 <= v <= 1.0 for v in activity.values())
     # Regions that never ran in conversation are absent, not zero.
     assert all(v is not None for v in activity.values())

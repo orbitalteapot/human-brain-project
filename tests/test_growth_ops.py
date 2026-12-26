@@ -308,19 +308,21 @@ def test_the_night_chooses_among_the_ways_to_grow_by_credit(deep):
     tuner = Tuner(seed=3)
     tuner.set_budget(measure(deep))
     _plateau(tuner)
-    assert set(GROWTH_PLANS) == {"grow", "widen", "remember"}
+    # The self cortex grows as the workspace does (docs/brain-anatomy.md).
+    assert set(GROWTH_PLANS) == {"grow", "widen", "remember", "grow_self", "widen_self"}
     options = tuner.growth_options(deep.model, deep.cfg, stores=[deep.episodic])
     assert options["grow"][0] and options["widen"][0]
+    assert options["grow_self"][0] and options["widen_self"][0]
     assert not options["remember"][0] and "not nearly full" in options["remember"][1]
     tried = []
-    for _ in range(2):
+    for _ in range(4):
         plan, why = tuner.choose(deep.model, deep.cfg, stores=[deep.episodic])
         assert "not tried yet" in why
         tried.append(plan)
         tuner.credit(plan, {"kept": True, "learned": 0.4 if plan == "widen" else 0.001,
                             "forgetting": 0.0})
         _plateau(tuner)
-    assert tried == ["grow", "widen"]
+    assert tried == ["grow", "widen", "grow_self", "widen_self"]
     picks = [tuner.choose(deep.model, deep.cfg, temperature=0.2)[0] for _ in range(40)]
     assert picks.count("widen") > 35                # what helped it is what it asks for
     # A full memory makes remembering more a way to grow too.

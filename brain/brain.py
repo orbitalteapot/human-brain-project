@@ -722,17 +722,9 @@ class Brain(nn.Module):
         # identity at first)
         streams = self.locus_coeruleus.stream_gains(noradrenaline, dtype)
         bias = self.anterior_cingulate.bias_workspace(carried.get("control"))
-
-        def modulate(tokens, spans):
-            if streams is not None:
-                factor = torch.ones(tokens.shape[:2], device=tokens.device, dtype=tokens.dtype)
-                for index, name in enumerate(self.locus_coeruleus.streams):
-                    if name in spans:
-                        factor[:, slice(*spans[name])] = streams[:, index : index + 1].to(tokens.dtype)
-                tokens = tokens * factor.unsqueeze(-1)
-            if bias is not None:
-                tokens = tokens * bias[0].to(tokens.dtype).unsqueeze(1) + bias[1].to(tokens.dtype).unsqueeze(1)
-            return tokens
+        modulation = dict(stream_gain=streams, stream_names=tuple(self.locus_coeruleus.streams),
+                          control_gain=None if bias is None else bias[0],
+                          control_shift=None if bias is None else bias[1])
         # <<< anatomy
 
         # A sense the brain was made without hands the workspace no stream at all.
@@ -747,7 +739,7 @@ class Brain(nn.Module):
             audio_padding=None if heard is None else heard["padding_mask"],
             text_padding=text_padding,
             **embodied.extra(scene),                                    # embodiment
-            modulate=modulate,                                          # anatomy
+            **modulation,                                               # anatomy
         )
         workspace_latent = workspace["latent"]
         new_memory = self.hippocampus(
@@ -848,7 +840,7 @@ class Brain(nn.Module):
         # >>> anatomy: what the moment hands on, and the self's readings
         self._finish_selfhood(output, selfhood, choice_input, action_logits,
                               dopamine, noradrenaline, acetylcholine)
-        if getattr(self, "motor_cortex", None) is not None:
+        if getattr(self, "motor_cortex", None) is not None and motivation["motor"] is not None:
             # The hypothalamus's pull on acting: added to the state the motor cortex acts from.
             acting = output.get("motor_input", output["memory_latent"])
             output["motor_input"] = acting + motivation["motor"].to(acting.dtype)

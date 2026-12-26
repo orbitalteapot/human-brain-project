@@ -14,7 +14,7 @@ which is the whole point of a workspace. Depth moves to where the evidence is in
 
 from __future__ import annotations
 
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple
 
 import torch
 import torch.nn as nn
@@ -124,7 +124,10 @@ class PrefrontalCortex(nn.Module):
         text_padding: Optional[torch.Tensor] = None,
         extra_tokens: Optional[torch.Tensor] = None,                # embodiment
         extra_padding: Optional[torch.Tensor] = None,               # embodiment
-        modulate=None,                                              # anatomy
+        stream_gain: Optional[torch.Tensor] = None,                 # anatomy
+        stream_names: Tuple[str, ...] = (),                         # anatomy
+        control_gain: Optional[torch.Tensor] = None,                # anatomy
+        control_shift: Optional[torch.Tensor] = None,               # anatomy
     ) -> Dict[str, torch.Tensor]:
         """``slots`` [B,K,D] · ``audio_frames`` [B,Ta,D] · ``text_tokens`` [B,Tt,D].
 
@@ -141,9 +144,10 @@ class PrefrontalCortex(nn.Module):
         ``tokens``. Whatever reads one stream's tokens back out of the workspace (the
         motor cortex reads the scene's) reads them by span, never by position.
 
-        ``modulate(tokens, spans)`` (anatomy, ``Brain.encode``): the neuromodulators' and the
-        anterior cingulate's gain on the sequence before the stack reads it — noradrenaline's
-        per stream, the cingulate's control per channel. None: the sequence as it is."""
+        Before the stack reads the sequence (anatomy, ``Brain.encode``): ``stream_gain``
+        ``[B, len(stream_names)]``, noradrenaline's gain on each of the ``stream_names`` streams
+        (the locus coeruleus's); ``control_gain`` and ``control_shift`` ``[B, D]``, the anterior
+        cingulate's control on every channel. None: the sequence as it is."""
         batch = text_tokens.shape[0]
         dtype = (slots if slots is not None else
                  audio_frames if audio_frames is not None else sensor).dtype
@@ -173,8 +177,17 @@ class PrefrontalCortex(nn.Module):
                 spans[name] = (at, at + streams[name].shape[1])
                 at += streams[name].shape[1]
         tokens = torch.cat(parts, dim=1)
-        if modulate is not None:                                    # anatomy
-            tokens = modulate(tokens, spans)
+        # >>> anatomy: noradrenaline's gain per stream, then the cingulate's control
+        if stream_gain is not None:
+            factor = torch.ones(tokens.shape[:2], device=tokens.device, dtype=tokens.dtype)
+            for index, name in enumerate(stream_names):
+                if name in spans:
+                    factor[:, slice(*spans[name])] = stream_gain[:, index : index + 1].to(tokens.dtype)
+            tokens = tokens * factor.unsqueeze(-1)
+        if control_gain is not None:
+            tokens = (tokens * control_gain.to(tokens.dtype).unsqueeze(1)
+                      + control_shift.to(tokens.dtype).unsqueeze(1))
+        # <<< anatomy
         # >>> embodiment
         padding = None
         if "scene" in spans and extra_padding is not None:

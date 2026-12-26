@@ -124,7 +124,7 @@ it (`self_system.metacognition`, `.monitor` ...) reaches the region it is in now
 | Pathway | In the code | Basis |
 |---|---|---|
 | **Thalamus → insula → cortex (interoception)** | the relayed body state reaches the workspace's `sensor` token through `insula.receive`, not beside the insula | Craig 2002: VMpo → posterior insula; the lesion study's redundancy |
-| **Hypothalamus → striatum, and the motor loop** | drives and the felt needs (energy, rest, warmth, pain, health) through `motivation` into the striatum's input and `to_motor` into the motor cortex's state | Berridge 2004; Kandel ch. 41 (LH → VTA → ventral striatum) |
+| **Hypothalamus → striatum, and the motor loop** | drives and the felt needs (energy, rest, warmth, pain, health) through `motivation` into the striatum's input and, in a body, `to_motor` into the motor cortex's state | Berridge 2004; Kandel ch. 41 (LH → VTA → ventral striatum) |
 | **Cerebellum → parietal (felt agency)** | the efference model's predictions with and without the action, compared with what was felt, by `parietal.felt_agency` | Frith, Blakemore & Wolpert 2000; Blakemore, Wolpert & Frith 2002 |
 | **Cortico-basal ganglia-thalamo-cortical loop** | the last choice's probabilities, through `thalamus.gate` (zero at first), set a gain on each relayed stream next moment | Alexander, DeLong & Strick 1986; the striatum's output disinhibits the thalamic nuclei of the channel it selects |
 | **ACC → striatum** | the cingulate's control, through `to_choice` (zero), added to the striatum's input now | Haber & Knutson 2010 (cortico-striatal projections from ACC); Shenhav et al. 2013 |
@@ -186,9 +186,12 @@ growth (`brain/growth/ops.py`: the same operations, a layer born as the identity
 with zero outgoing weights), and keeps whichever its measurements say helped. Its layers are
 `HybridBlock`s, so the offload path (`brain/offload.py`'s `units_of`) moves them to the card
 like the workspace's. It stays with the core on region-parallel placement
-(`brain/regionparallel/placement.py`'s `CORE`); a partial night trains it with the rest of
-the brain, as the night's text phases need (`brain/growth/partial.py` says why the rest of
-the brain is not rotated).
+(`brain/regionparallel/placement.py`'s `CORE`). On a partial night, when the brain's
+training state does not fit whole, its layers take turns with the workspace's: each
+self-cortex layer trains and rests with the workspace layer at its depth
+(`brain/growth/partial.py`'s `paired`; `frozen.py` freezes them together, and the budget
+counts a workspace layer with its pair). Its other parts train every night with the rest of
+the brain.
 
 ### How big the self cortex is
 

@@ -28,7 +28,13 @@ from torch.utils.data import DataLoader
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from brain.brain import Brain  # noqa: E402
-from brain.checkpoint import ADDED_SINCE, layout_before, load_compatible, seed_self_cortex  # noqa: E402
+from brain.checkpoint import (  # noqa: E402
+    ADDED_SINCE,
+    QUIET_FOR_A_LIFE,
+    layout_before,
+    load_compatible,
+    seed_self_cortex,
+)
 from brain.config import PERTURBATION_KINDS, Config, read_config_sidecar, write_config_sidecar  # noqa: E402
 from brain.curriculum import Curriculum  # noqa: E402
 from brain.data import MediaWindowDataset  # noqa: E402
@@ -403,6 +409,12 @@ def old_brain(tiny, monkeypatch):
         patch.setattr(InteroceptiveEncoder, "APPENDED", {"condition": 2})
         torch.manual_seed(0)
         brain = Brain(tiny).eval()
+    # A life from before the anatomy had no default-mode writes nor drives' pull: they are quiet
+    # in a life that gains them (``checkpoint.QUIET_FOR_A_LIFE``), so they are here.
+    with torch.no_grad():
+        for name, tensor in brain.state_dict().items():
+            if name.startswith(QUIET_FOR_A_LIFE):
+                tensor.zero_()
     return brain, {k: v for k, v in brain.state_dict().items() if not k.startswith(ADDED_SINCE)}
 
 
