@@ -905,7 +905,10 @@ class FakeWorld(WorldClient):
 
     def _render(self, seen: List[Seen]) -> bytes:
         """A crude first-person picture: floor and wall, and each thing a coloured bar
-        where it is, taller the nearer and bigger it is."""
+        where it is, taller the nearer and bigger it is (a mirror's glass shows what it
+        reflects, a covered one does not); a body with a visible mark (its own
+        reflection in the mirror, or someone else) with a bright yellow spot at the top of its
+        bar, so a mark can be seen with the eyes alone (the mirror mark test, through vision)."""
         n = self.view_size
         image = bytearray(n * n * 3)
         for row in range(n):
@@ -918,10 +921,21 @@ class FakeWorld(WorldClient):
             half = max(1, int(n * min(thing.size / max(thing.distance, 0.3), 1.0) / 2))
             width = max(1, half // 2)
             colour = bytes(int(255 * max(min(c, 1.0), 0.0)) for c in thing.color)
+            # An uncovered mirror is glass in a frame: only its frame is drawn, so what it
+            # reflects (drawn before it, farther away) shows through it.
+            glass = thing.kind == "mirror" and not thing.reflection and not (thing.state or {}).get("covered")
             for row in range(max(n // 2 - half, 0), min(n // 2 + half, n)):
                 for c in range(max(col - width, 0), min(col + width + 1, n)):
+                    if glass and col - width < c < col + width and n // 2 - half < row < n // 2 + half - 1:
+                        continue
                     k = (row * n + c) * 3
                     image[k:k + 3] = colour
+            if thing.marks:
+                top = max(n // 2 - half, 0)
+                for row in range(top, min(top + max(1, half // 2), n)):
+                    for c in range(max(col - width, 0), min(col + width + 1, n)):
+                        k = (row * n + c) * 3
+                        image[k:k + 3] = bytes((255, 230, 0))
         return bytes(image)
 
     # ------------------------------------------------------------- ground truth

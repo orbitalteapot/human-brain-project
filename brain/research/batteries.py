@@ -487,7 +487,7 @@ BATTERIES: Dict[str, Battery] = {
         {"quick": True, "hippocampus": True}, _memory, _memory_summary),
     "embodied": Battery(
         "embodied", "1", ("brain/eval/embodied.py",),
-        {"episodes": 4, "plumbing": False, "rooms": "reference"}, _embodied, _embodied_summary,
+        {"episodes": 4, "plumbing": False, "rooms": None}, _embodied, _embodied_summary,
         claims=("self", "visual cortex", "parietal")),
     "selfstate": Battery(
         "selfstate", "1", ("brain/eval/selfstate.py", "brain/selfhood/system.py", "brain/eval/selfhood.py"),

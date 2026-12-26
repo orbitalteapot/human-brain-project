@@ -538,3 +538,42 @@ def test_a_self_measure_says_what_carried_its_result(made):
     assert row["carried_by"]["verdict"] in ("nothing above chance to carry",
                                             "not carried by self_system: it survives their lesion, so it is not theirs")
     assert batteries.BATTERIES["embodied"].claims and batteries.BATTERIES["memory"].claims == ()
+
+
+def test_the_mirror_mark_is_seen_through_the_eyes_alone(made):
+    """The mark test used to hand the brain a scene token for its reflection, flagged a reflection
+    and marked: the answer, not evidence. Now a brain that sees is handed no token for anything in
+    a mirror (``EyesOnly``) and its room is rendered with the mark drawn and the mirror's glass
+    showing its reflection, so a visible and an invisible mark differ only in its eyes, and with
+    its visual cortex silenced not at all."""
+    from brain.embodiment.senses import Perceiver
+    from brain.eval import embodied
+
+    brain, narrative, cfg, bench = made
+
+    def seen(condition, perceiver):
+        world, being = embodied.mirror_room(embodied.HELD_OUT_SEED, condition, render=True)
+        being.perceiver = perceiver(cfg.scene_objects)
+        for _ in range(cfg.video_frames):
+            being.perceive(cfg)
+        return P.Scene(being, being.observation, being.perceiver.moment(being.observation), being.video(cfg))
+
+    assert any(s.reflection and s.marks for s in seen("mirror", Perceiver).observation.seen)
+    handed = bench.inputs([seen("mirror", Perceiver), seen("invisible", Perceiver)])["world"]["features"]
+    assert not torch.equal(handed[0], handed[1]), "a scene token carried its marked reflection"
+    marked, plain = seen("mirror", embodied.EyesOnly), seen("invisible", embodied.EyesOnly)
+    inputs = bench.inputs([marked, plain], texts=["", ""])
+    world = inputs["world"]
+    for key in ("features", "mask", "words", "types"):
+        assert torch.equal(world[key][0], world[key][1]), key
+    assert not torch.equal(inputs["video"][0], inputs["video"][1]), "the mark is drawn in its view"
+    harness = L.Harness(brain, narrative)
+    with torch.no_grad():
+        with harness.recording():
+            intact = brain.think(**inputs)["workspace"]
+        with harness.lesioned("visual_cortex"):
+            blind = brain.think(**inputs)["workspace"]
+    assert not torch.allclose(intact[0], intact[1])
+    assert torch.allclose(blind[0], blind[1]), "without its eyes the mark is not there for it"
+    result = embodied.mark_test(embodied.Actor(brain, cfg), episodes=1, ticks=2)
+    assert result.evidence == "eyes"

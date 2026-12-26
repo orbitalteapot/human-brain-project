@@ -126,6 +126,20 @@ def babble(being: Being, moment: Moment, rng: random.Random) -> Tuple[Action, in
                   verb=rng.choice(["none", "none", "wave"])), 0
 
 
+# ------------------------------------------------------------------ through the eyes
+class EyesOnly(Perceiver):
+    """A perceiver that hands the brain no token for anything seen in a mirror: a reflection
+    (``Seen.reflection``) is left out of the scene, so the mirror, its own image and a mark on it
+    reach the brain only through its eyes (the rendered view). The mark test reads the brain
+    this way: a scene token of "a reflection, marked" would be the answer handed over."""
+
+    def moment(self, obs, *args, **kwargs) -> Moment:
+        """``Perceiver.moment`` of ``obs`` without its reflections."""
+        from dataclasses import replace
+
+        return super().moment(replace(obs, seen=[s for s in obs.seen if not s.reflection]), *args, **kwargs)
+
+
 # ------------------------------------------------------------------ rooms
 def mirror_room(seed: int, condition: str, render: bool = False) -> Tuple[FakeWorld, Being]:
     """A being 1.5 m before the mirror, facing it, nobody else in the room. Conditions:
@@ -161,6 +175,9 @@ class MarkTest:
     policy: str = "brain"
     trained: str = "its motor policy (needs, imitation); nothing about marks or mirrors"
     held_out: str = "marks, a covered mirror and invisible marks never occur in its life"
+    #: How the brain could see the mirror and the mark: ``eyes`` (rendered, no reflection token,
+    #: ``EyesOnly``) or ``scene tokens`` (a world whose reflections are handed over as tokens).
+    evidence: str = "eyes"
 
     def describe(self) -> str:
         """The result in one line, as ``/embodied`` prints it."""
@@ -190,12 +207,19 @@ def mark_test(policy, episodes: int = 20, ticks: int = 30, seed: int = HELD_OUT_
         from ..embodiment.reference import mirror_room as room
     else:
         room = mirror_room
+    # Through the eyes: in the fake rooms a brain that sees has its room rendered and is handed
+    # no reflection token (``EyesOnly``); the reference world's rooms and a realistic world's
+    # hand their reflections over as tokens, and say so (``evidence``).
+    eyes = where == "fake" and isinstance(policy, Actor) and "vision" in policy.cfg.modalities
+    if eyes and not callable(rooms):
+        def room(seed_, condition_, _room=room):
+            return _room(seed_, condition_, render=True)
     for condition in ("mirror", "covered", "invisible"):
         touched = 0
         for episode in range(episodes):
             world, being = room(seed + episode, condition)
             if isinstance(policy, Actor):
-                being.perceiver = Perceiver(policy.cfg.scene_objects)
+                being.perceiver = (EyesOnly if eyes else Perceiver)(policy.cfg.scene_objects)
                 policy.reset()
             hit = False
             for _ in range(ticks):
@@ -218,7 +242,8 @@ def mark_test(policy, episodes: int = 20, ticks: int = 30, seed: int = HELD_OUT_
     return MarkTest(rates=rates, counts=counts, p_covered=p_covered, p_invisible=p_invisible,
                     passed=p_covered < alpha and p_invisible < alpha,
                     policy=name if where == "fake" else
-                    f"{name}, {'reference world' if where == 'reference' else where}")
+                    f"{name}, {'reference world' if where == 'reference' else where}",
+                    evidence="eyes" if eyes else ("scene tokens" if isinstance(policy, Actor) else "oracle"))
 
 
 def plumbing(episodes: int = 20, ticks: int = 30, rooms="fake") -> Dict[str, MarkTest]:
@@ -559,13 +584,16 @@ class Battery:
 
 def run_battery(model, cfg, episodes: int = 10, with_plumbing: bool = True,
                 age_years: float = 0.0, rooms: Optional[str] = None) -> Battery:
-    """All four on ``model`` (a brain with a body), in held-out rooms. The mark test
-    runs in the reference world's own scenario when it is here (``rooms``), the other
-    three in the fake room (they need a replaying mirror, a twin room, and who caused
-    each change)."""
+    """All four on ``model`` (a brain with a body), in held-out rooms. The mark test runs,
+    for a brain that sees, in the fake room rendered, its mirror and the mark seen through the
+    eyes alone (``EyesOnly``); for one without sight, in the reference world's own scenario
+    when it is here (``rooms`` chooses another). The other three run in the fake room (they
+    need a replaying mirror, a twin room, and who caused each change); the contingency test
+    reads the agency the cerebellum gives the reflection's token, which only a token can carry."""
     from ..embodiment import reference
 
-    rooms = rooms or ("reference" if reference.available() else "fake")
+    sees = "vision" in getattr(cfg, "modalities", ())
+    rooms = rooms or ("fake" if sees or not reference.available() else "reference")
     ticks = 120 if rooms == "reference" else 30
     was_training = model.training
     actor = Actor(model, cfg, age_years=age_years)
