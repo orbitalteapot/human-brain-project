@@ -109,6 +109,10 @@ RELEVANT = 0.2                   # below this a row is not a memory of what was 
 FEEL_EVERY = 300.0               # seconds between rows of how it feels, at most
 GONE_AFTER = 60.0                # seconds out of sight before someone has left
 REPEAT_EVENT = 60.0              # the same event again within this is not a new row
+#: Things it is doing (a film, a book, a page on its computer: each page its own) whose last
+#: line it keeps, to write a row only when the line changes: past this many the newest half
+#: are kept. Every page it ever read was kept, with its text, for as long as it lived.
+MEDIA_KEPT = 512
 
 
 @dataclass
@@ -707,7 +711,10 @@ class LifeMemory:
             line = media.text or ""
             if self._media.get(key) != line:
                 first = key not in self._media
+                self._media.pop(key, None)                 # the newest last
                 self._media[key] = line
+                if len(self._media) > MEDIA_KEPT:
+                    self._media = dict(list(self._media.items())[-(MEDIA_KEPT // 2):])
                 verb = {"screen": "watching", "book": "reading", "music": "listening to",
                         "computer": "reading"}.get(media.source, "with")
                 title = media.title or ("my computer" if media.source == "computer" else "")

@@ -3,6 +3,8 @@ and scripts/): each test fails without its fix.
 
 * a person met just before a crash keeps an id no one else is given after it
   (``PeopleMemory``: the ids it has given are kept the moment one is given);
+* its life memory keeps the last line of what it did lately, not of every page it ever read
+  (``LifeMemory._media``);
 * a life restarted in a container, where it gets the same process id as the life before it,
   sweeps that life's day frames (``brain/embodiment/life.py``: ``sweep_day_frames``);
 * the activity chooser keeps its newest choices, not every one its life made
@@ -69,6 +71,33 @@ def test_the_ids_given_are_kept_beside_the_records_and_read_back_with_them(tmp_p
     # A memory with no folder writes nothing (a measure's, a test's).
     PeopleMemory().perceive(name="Anna", when=0.0)
     assert sorted(p.name for p in root.iterdir()) == sorted(["people.json", "views.npz", "issued.json"])
+
+
+def test_its_life_memory_keeps_the_last_line_of_what_it_did_lately_not_of_everything(tmp_path):
+    """To write a row only when what it is reading or watching changes, its life memory kept
+    the last line of every film, book and page it ever took in (each page on its computer
+    its own, with its text) for as long as it lived."""
+    from brain.memory.recollection import LifeMemory
+    from world.api import Body, Media, Observation
+
+    clock = {"t": 1_767_700_000.0}
+    life = LifeMemory(tmp_path / "memory", clock=lambda: clock["t"], block=256, lists=16)
+    try:
+        for n in range(2000):
+            clock["t"] += 1.0
+            page = Media(source="computer", title=f"Page {n}", item=f"https://example.org/{n}",
+                         text=f"what page {n} says")
+            life.observe(Observation(agent="Kit", tick=n, clock=10.0, day=0, media=[page], body=Body()))
+        assert len(life._media) <= 512, "the last line of every page it ever read"
+        rows = life.log.rows(life.log.postings("k:media").tolist())
+        assert sum(1 for r in rows if r.get("url") == "https://example.org/1999") == 1
+        # What it is doing now is kept however many came before it: a new line, not a first look.
+        clock["t"] += 1.0
+        page = Media(source="computer", title="Page 1999", item="https://example.org/1999", text="more of it")
+        life.observe(Observation(agent="Kit", tick=2000, clock=10.0, day=0, media=[page], body=Body()))
+        assert life.log.row(life.last_row)["text"] == "more of it"
+    finally:
+        life.close()
 
 
 # ------------------------------------------------------------------ day frames
