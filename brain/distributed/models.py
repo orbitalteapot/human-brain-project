@@ -180,7 +180,16 @@ class ModelHost:
                 found = self._models.get(key)
                 if found is not None:
                     return found
-            hosted = self._loader(name, quantize, device)
+            try:
+                hosted = self._loader(name, quantize, device)
+            except BaseException:
+                # Nothing is cached and no gate is left behind for a model that failed: the
+                # next ask makes a gate of its own and loads (a task waiting on this one
+                # meanwhile tries the load itself once it has the gate).
+                with self._lock:
+                    if self._loading.get(key) is gate:
+                        self._loading.pop(key, None)
+                raise
             with self._lock:
                 self._models[key] = hosted
                 self.loads += 1

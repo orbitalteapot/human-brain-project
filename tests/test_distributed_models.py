@@ -617,3 +617,23 @@ def test_an_idle_teacher_device_transcodes_and_gives_way(reserving, world):
     assert "preempt" in events
     stats = cluster.coordinator.stats[worker.device.id]
     assert stats["failed"] == 0 and stats["vanished"] == 0
+
+
+def test_a_failed_load_leaves_nothing_behind_and_a_retry_loads():
+    """A load that fails leaves no model cached and no loading gate behind for its key
+    (one gate per failed model, kept for the worker's life), and the next ask loads."""
+    attempts = []
+
+    def loader(name, quantize, device):
+        attempts.append(name)
+        if len(attempts) == 1:
+            raise tasks.TaskError("the download is not here yet")
+        return models.Hosted(name, quantize, device, core=None, tokenizer=None,
+                             fingerprint="f" * 64, vocab_size=1)
+
+    cache = models.ModelHost(capacity=2, loader=loader)
+    with pytest.raises(tasks.TaskError):
+        cache.get("teacher", "none", "cpu")
+    assert ("teacher", "none", "cpu") not in cache and cache._loading == {}
+    assert cache.get("teacher", "none", "cpu").name == "teacher"
+    assert cache.loads == 1 and cache._loading == {}
