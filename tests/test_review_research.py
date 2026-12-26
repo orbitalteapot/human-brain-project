@@ -653,3 +653,28 @@ def test_a_measure_delivered_to_the_life_is_written_once_when_its_answer_was_los
     measures = [row for row in rec.rows(root, kinds=["measure"])]
     assert len(measures) == 1 and measures[0]["data"]["name"] == "drift"
     assert rec.verify(root).ok
+
+
+def test_a_forked_life_whose_perturbation_cannot_stop_still_closes_the_rest(tmp_path):
+    """``ForkLife.close`` stopped the perturbation, then closed the life, its capture, the
+    world's admin connection and the film library, one after the other: a part that raised
+    left every later one open. Every part is closed now, and the first error raised."""
+    from types import SimpleNamespace
+
+    from brain.research.targets import ForkLife
+
+    closed = []
+    life = object.__new__(ForkLife)
+
+    def stuck(why):
+        raise RuntimeError("the perturbation's hook would not come off")
+
+    life.stop_perturbation = stuck
+    life.living = SimpleNamespace(close=lambda: closed.append("life"),
+                                  research=SimpleNamespace(close=lambda: closed.append("capture")))
+    life.captures = True
+    life.admin = SimpleNamespace(close=lambda: closed.append("admin"))
+    life.library = SimpleNamespace(close=lambda: closed.append("library"))
+    with pytest.raises(RuntimeError, match="would not come off"):
+        life.close()
+    assert closed == ["life", "capture", "admin", "library"]
