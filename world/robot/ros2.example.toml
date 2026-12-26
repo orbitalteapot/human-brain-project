@@ -52,7 +52,10 @@ config = "/etc/hbp/safety.toml"   # the owner's limits for this home (start from
 
 [estop]                        # the hardware emergency stop, read from the robot's estop topic
 source = "topic"               # ([driver.options.topics] estop; docs/robot.md, before power-on).
-                               # Without it the robot role never serves the body (world/robot/serve.py)
+                               # Without it the robot role never serves the body (world/robot/serve.py).
+                               # The topic must publish at least once a second: silent (no message within
+                               # estop_wait = 5 s of starting) or stale (none for estop_timeout = 1 s), the
+                               # e-stop reads pressed, and a body whose e-stop is silent at start is not served.
 
 [bridge]
 trace = "/var/lib/hbp/robot-trace.jsonl"   # every tick, for sim2real (no words, no names)

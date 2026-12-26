@@ -7,6 +7,7 @@ test client, which runs its lifespan (and so the world's clock) on a thread of i
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 import pytest
 
@@ -409,3 +410,69 @@ def test_the_remote_takes_no_moment_or_volume_that_is_not_a_number(tmp_path):
             ws.send_json({"type": "screen", **asked})
             assert not ws.receive_json()["ok"], asked
         json.dumps(world.snapshot(), allow_nan=False)
+
+
+# ------------------------------------------------------------------ the ROS 2 body's e-stop
+def _ros2(monkeypatch, **options):
+    """A ROS 2 driver built where there is no ROS 2 (nothing of it is connected)."""
+    from world.robot import ros2_driver
+
+    monkeypatch.setattr(ros2_driver, "available", lambda: True)
+    return ros2_driver.Ros2Driver(**options)
+
+
+def test_a_ros2_e_stop_that_is_silent_or_stale_reads_pressed(monkeypatch):
+    """The ROS 2 driver read its e-stop topic as "not pressed" before its first message and
+    for ever after its publisher went quiet: a robot whose e-stop nobody could see was served
+    and walked. Silent or stale now reads pressed."""
+    from types import SimpleNamespace
+
+    assert _ros2(monkeypatch).estop(), "an e-stop never heard from read as released"
+    now = [100.0]
+    driver = _ros2(monkeypatch, clock=lambda: now[0], estop_timeout=1.0)
+    assert driver.estop() and not driver.estop_known()          # nothing heard yet: pressed
+    driver._store("estop", SimpleNamespace(data=False))
+    assert not driver.estop() and driver.estop_known()
+    now[0] += 0.9
+    assert not driver.estop()
+    now[0] += 0.2                                               # silent for more than a second
+    assert driver.estop() and not driver.estop_known()
+    began = time.monotonic()
+    assert not driver.wait_for_estop(0.2)                       # the start-up wait is bounded
+    assert time.monotonic() - began < 2.0
+    driver._store("estop", SimpleNamespace(data=True))
+    assert driver.wait_for_estop(0.2) and driver.estop()
+
+
+def test_the_robot_role_does_not_serve_a_body_whose_e_stop_it_cannot_read(tmp_path):
+    from world.robot.serve import RobotServer
+
+    safety = (Path(__file__).resolve().parents[1] / "world" / "robot" / "safety.toml").as_posix()
+    config = tmp_path / "robot.toml"
+    config.write_text(f"""
+[driver]
+kind = "test_review_world:SilentEstop"
+[driver.options]
+start = "08:00"
+[perception]
+detector = "standin"
+[safety]
+config = "{safety}"
+[estop]
+source = "sim"
+""")
+    server = RobotServer(config, tmp_path / "robot.sock", tmp_path / "status.json", view=32,
+                         log=lambda *_: None)
+    with pytest.raises(SystemExit, match="e-stop cannot be read"):
+        server.start()
+    assert not (tmp_path / "robot.sock").exists()
+
+
+from world.robot.sim_driver import SimDriver  # noqa: E402
+
+
+class SilentEstop(SimDriver):
+    """A simulated body whose e-stop says nothing (as a silent ROS 2 estop topic)."""
+
+    def estop_known(self) -> bool:
+        return False

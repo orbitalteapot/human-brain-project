@@ -22,7 +22,8 @@ socket only its account may use (``SO_PEERCRED``)::
    change it (``safety.check_protected``);
 2. the body is connected and **the safety layer started**: the owner's limits sent to the
    driver, its watchdog running (the heartbeat and the e-stop, every 20 ms), the e-stop
-   read once — a driver whose e-stop cannot be read is not served;
+   read once — a driver whose e-stop cannot be read (it fails, or ``estop_known`` is
+   False: a silent ROS 2 estop topic) is not served;
 3. only then is the socket opened and a being accepted. One body is one being: a second
    connection is refused while one is joined.
 
@@ -155,9 +156,14 @@ class RobotServer:
         bridge.start(PLACEHOLDER)                             # the body, and its safety layer
         try:
             bridge.driver.estop()
+            known = getattr(bridge.driver, "estop_known", lambda: True)()
         except Exception as error:  # noqa: BLE001 — an e-stop that cannot be read is no e-stop
             bridge.leave(PLACEHOLDER)
             self._refuse(f"its e-stop cannot be read ({type(error).__name__}: {error})")
+        if not known:                 # a silent e-stop (no message, or none of late): no body
+            bridge.leave(PLACEHOLDER)
+            self._refuse("its e-stop cannot be read: the robot has not said whether it is pressed "
+                         "(a ROS 2 robot's estop topic must publish at least once a second)")
         alive = bridge.safety._thread is not None and bridge.safety._thread.is_alive()
         if not alive:
             self._refuse("its safety layer did not start")
