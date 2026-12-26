@@ -267,7 +267,7 @@ def life_memory_env(plan: dict, names: Set[str]) -> Dict[str, str]:
     shares the machine's RAM with it as ``./hbp fit`` counts it for the night
     (``brain.growth.fit``'s ``_host_neighbours``: the other containers, each part placed here, and
     for a part on the CPU its models: the speech recogniser, the household's, the advisor's
-    working memory; its weights are mapped from their file, and the night takes them back), which
+    working memory and its weights, mapped from their file: it is consulted at night too), which
     the growth budget subtracts (``brain/growth/budget.py``); and on the offload path
     ``HBP_CARD_RESERVE_GB``, what each part placed on a card the brain borrows by night declares
     it needs there (the world's figure, ``brain.machines.WORLD_GB`` at the quality it runs at,

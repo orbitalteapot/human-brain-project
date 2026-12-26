@@ -59,7 +59,7 @@ two brains at their real width, their depth and vocabulary extrapolated from sma
 | brain | understands language | this repository's CPU (4 threads, measured) | the PC's CPU alone (estimate) | offloaded to the 1080 (estimate) | a 4 h night |
 |---|---|---|---|---|---|
 | `small-donor` (1.32B, Qwen3.5-0.8B's layers) | yes, as a 0.8B model does | 3.4 s a moment | 1.6 s (AVX2 Xeon), 3.2 s (AVX only) | **~0.16-0.21 s: about real time** | whole: ~11,500-14,700 windows offloaded, ~800-1,600 on the CPU |
-| `spark-donor` (4.08B, Qwen3.5-2B's layers) | yes, better | 5.7 s a moment | 2.7 s (AVX2), 5.4 s (AVX) | ~0.5-0.8 s: 3-4x slower than real time | 1 of its 16 workspace layers a night with its advisor beside it (3 without), all in 16 (the rest of the brain every night), and only with the senses on the laptop: with them on the PC's CPU too its nights rest |
+| `spark-donor` (4.08B, Qwen3.5-2B's layers) | yes, better | 5.7 s a moment | 2.7 s (AVX2), 5.4 s (AVX) | ~0.5-0.8 s: 3-4x slower than real time | with its advisor beside it (its weights resident by night too) its nights rest; without it 3 of its 16 workspace layers a night, all in 6 (the rest of the brain every night), and only with the senses on the laptop: with them on the PC's CPU too its nights rest |
 
 The PC's CPU: "an old 12-core Xeon at 2.7 GHz" is most likely an E5-2697 v2 (Ivy Bridge: AVX
 without FMA, half the arithmetic of AVX2). `lscpu | grep -o 'avx2\|fma'` says which; `./hbp
@@ -113,9 +113,10 @@ kept for later nights and trips.
 **The PC's 128 GB, all of it together** (`./hbp fit`'s count, `small-donor`, the senses on the
 laptop): by day **65.6 GB**: the brain (~43 GB with its daily battery's fork and a moment's
 working memory), the speech recogniser (3.7 GB) and the household's models (3.4 GB) on the CPU,
-the containers and the world's process, and the advisor (22.4 GB); by night **69.5 GB**, the
-whole brain training, the advisor's weights (mapped from its file) left resident beside it or
-taken back if the night needs them. Without the laptop: 73.0 and 76.9 GB.
+the containers and the world's process, and the advisor (22.4 GB); by night **90.7 GB**, the
+whole brain training with the advisor whole beside it: its weights (mapped from its file) stay
+resident by night too, for the being consults it at night as well. Without the laptop: 73.0 and
+98.0 GB.
 
 ## 0. Before tomorrow: the machines' software
 

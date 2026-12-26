@@ -83,21 +83,20 @@ the policy chooses consult ──> the Mind composes the question ──> Adviso
 Q4_K_M, 34.66B × 4.88 bits = **21.1 GB**; one 8,192-token conversation's key-value cache (only its
 10 full-attention layers have one: 20 KB a token, 0.17 GB) and its 30 DeltaNet layers' fixed state
 (66 MB); compute buffers ~1 GB: **~22.4 GB** in all. llama.cpp maps the weights from the file (no
-`--mlock`, no `--no-mmap`), so they are the kernel's page cache: resident while it answers by day,
-and taken back by the brain's night if the night needs the room (its first answer after such a
-night reads them from disk again, a minute or two). `./hbp fit` counts them in the day's need and
-its working memory (~1.2 GB) day and night.
+`--mlock`, no `--no-mmap`), so they are the kernel's page cache. The being consults it at night
+too, and pages the night's training had taken back would be read from disk again (21 GB, a minute
+or two) while the night trains: `./hbp fit` counts the weights and its working memory (~1.2 GB) by
+day and by night alike, and the life's growth budget subtracts them (`HBP_NEIGHBOURS_GB`).
 
 **The whole PC in 128 GB**, as `./hbp fit` counts it for `small-donor` with the senses on the
 laptop: by day **65.6 GB** (the brain and a fork for its daily battery, a moment's working memory,
 the containers, the world's process, the speech recogniser and the household's models in fp32 on
-the CPU, and the advisor whole); by night **69.5 GB**, the whole brain training, with the advisor's
-weights still resident beside it (90.6 GB) if nothing needs them. Without the laptop (the senses
-on the CPU too): 73.0 GB by day, 76.9 GB by night. **The cost, for a larger brain:**
-`spark-donor`'s nights on this PC already train part of its workspace in turn, and the advisor's
-working memory (1.2 GB, which the night cannot take back) leaves them room for 1 of its 16 layers
-a night instead of 3 (its mapped weights are the night's to take, so they cost nothing there).
-`small-donor`, the brain recommended here, trains whole either way.
+the CPU, and the advisor whole); by night **90.7 GB**, the whole brain training with the advisor
+whole beside it. Without the laptop (the senses on the CPU too): 73.0 GB by day, 98.0 GB by night.
+**The cost, for a larger brain:** `spark-donor`'s nights on this PC already train only part of its
+workspace in turn (3 of its 16 layers a night without the advisor); with the advisor whole beside
+them (22.4 GB, by night too) they rest. `small-donor`, the brain recommended here, trains whole
+either way.
 
 **Speed** (`brain/growth/speed.py`, `advisor_speed`). Writing an answer a token at a time, a CPU
 reads every active weight once a token: 2.95B × 4.88 bits = 1.8 GB. Two bounds, the slower wins:

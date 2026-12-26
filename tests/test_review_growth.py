@@ -10,6 +10,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -529,3 +530,28 @@ def test_after_a_night_that_left_a_phase_behind_the_living_brain_gets_the_room_t
         assert card.resident_bytes > 0 and not living._replace_after
     finally:
         living.close()
+
+
+
+def test_the_advisors_weights_are_counted_by_night_too_and_by_day_once(monkeypatch):
+    # The being consults its advisor at night too: its weights (mapped from its file, 21 GB) stay
+    # resident beside the night's training, so the night's budget counts them as the day's does.
+    from brain import machines, placement
+    from brain.growth import fit
+    from test_advisor import OWNER
+
+    owner, laptop = fit.parse_spec(OWNER), fit.parse_spec("laptop=2060")
+    where = fit._where(fit.request([owner, laptop], fit.place([owner, laptop])))
+    rows = {}
+    for roles in (where["roles"], [r for r in where["roles"] if r != "advisor"]):
+        rows["advisor" in roles] = fit._count(fit.new_life("small-donor"), "small-donor", owner, [], roles, "8bit",
+                                              True, **{k: v for k, v in where.items() if k != "roles"})
+    beside, alone = rows[True], rows[False]
+    assert beside["night_gb"] - alone["night_gb"] == pytest.approx(machines.advisor_gb(), abs=0.15)
+    assert beside["day_gb"] - alone["day_gb"] == pytest.approx(machines.advisor_gb(), abs=0.15)   # once
+    assert beside["night"]["mode"] == "whole"                       # small-donor trains whole even so
+    env = placement.life_memory_env(OWNERS_PLAN, {"owner"})
+    gone = dict(OWNERS_PLAN, roles={k: v for k, v in OWNERS_PLAN["roles"].items() if k != "advisor"})
+    without = placement.life_memory_env(gone, {"owner"})
+    assert float(env["HBP_NEIGHBOURS_GB"]) - float(without["HBP_NEIGHBOURS_GB"]) == pytest.approx(
+        machines.advisor_gb(), abs=0.15)
