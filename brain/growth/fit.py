@@ -1566,6 +1566,14 @@ def _pace_lines(sized: Dict[str, object], best: Optional[Dict[str, object]]) -> 
     speed = best["speed"]
     out = [f"By day: {best['preset']} thinks a moment in ~{speed['moment']:.2f} s ({speed['how']}); real time "
            f"needs 0.2 s (a tick of the world, five a second)."]
+    if speed.get("day_every"):
+        # Day learning (brain/day_learning.py): its step in two stages, each in a tick's spare time.
+        spare = speed["moment"] + speed["day_stage"] <= 0.2
+        out.append(f"  Day learning (the cerebellum's predictor and the striatum's critic, --day-learning): a step "
+                   f"every {speed['day_every']} moments, ~{speed['day_step'] * 1000:.0f} ms on its CPU in two stages, "
+                   f"~{speed['day_per_moment'] * 1000:.1f} ms a moment on average; "
+                   + ("each stage in the time a tick has to spare, so still real time." if spare else
+                      f"a tick with a stage in it takes ~{speed['tick']:.2f} s at most (the world waits no longer)."))
     if not speed["real_time"]:
         slower = (f"about {speed['slowdown']:.0f}x slower than real time" if speed["slowdown"] >= 1.5 else
                   "a little slower than real time")

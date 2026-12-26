@@ -15,6 +15,12 @@ the machine it runs on. Two figures, each for one **compute path** (``brain/comp
   relives its day as media windows: forward, backward through every objective, the
   optimizer's update), per window of 2 s, and so how many windows a night of the life's
   window trains.
+* **a day step** (``time_day_step``, ``day_cost``): the day learning's step
+  (``brain/day_learning.py``): the cerebellum's predictor and the striatum's critic learning
+  from the newest moments' errors, every ``every`` moments, in two stages (the gradients, the
+  update) that each fit in the time a tick has to spare. Its cost a moment is the step over
+  ``every``; the longest a tick takes is ``tick_allowance``: a tick of the world, or the
+  moment and one stage where that is longer. The world in lockstep never waits longer.
 
 **Measured on the machine itself** (``measure``): the real brain at its real size, built
 with random weights (nothing of a life is read or written: safe before a life has ever
@@ -87,6 +93,13 @@ REFERENCE: Dict[str, object] = {
     #: How a moment's time grows with the brain between the two measured: seconds ~ trainable
     #: parameters to this power (the smaller brain is less efficient per FLOP on a CPU).
     "size_power": 0.46,
+    #: The day learning's step (``time_day_step``), measured 2026-12-26 on ``small-donor``'s two
+    #: day groups (19.8M parameters: the cerebellum's predictor 19.3M, the critic 0.5M) over a
+    #: buffer of 32 moments: its stages' seconds. Measured with 2 threads (4 were slower: the
+    #: machine was shared with other work, a load of ~2.5 on 4 cores; 1 thread: 0.063 s and
+    #: 0.053 s), and taken as the reference's. Both stages read every weight a few times and do
+    #: little arithmetic on each: their time grows with the groups' parameters.
+    "day": {"params": 19.79e6, "rows": 32, "every": 8, "grad": 0.0324, "update": 0.0293},
 }
 #: Beyond the reference's 4 threads, a CPU's extra cores are counted at this efficiency
 #: (measured: 1 to 4 threads gave 3.0x on a moment at width 512; a wider brain does better).
@@ -115,11 +128,27 @@ class Speed:
     #: What ``tune`` found here: the night's rows and the infancy's beings that learn the most a
     #: second (``tune_night``, ``tune_infancy``); None where not tuned.
     tuning: Optional[Dict[str, object]] = None
+    #: The day learning's step (``day_cost``, ``time_day_step``): its longer stage's seconds, the
+    #: whole step's, and the moments between steps; 0 where it is not counted.
+    day_stage: float = 0.0
+    day_step: float = 0.0
+    day_every: int = 0
 
     @property
     def real_time(self) -> bool:
         """Whether it thinks a moment within a tick of world time (0.2 s)."""
         return self.moment <= TICK_SECONDS
+
+    @property
+    def day_per_moment(self) -> float:
+        """Seconds the day learning adds to a moment, on average (its step over ``day_every``)."""
+        return self.day_step / self.day_every if self.day_every else 0.0
+
+    @property
+    def tick(self) -> float:
+        """The longest a tick takes with the day learning's stage in it (``tick_allowance``): what
+        the world in lockstep waits for one tick at most."""
+        return tick_allowance(self.moment, self.day_stage)
 
     @property
     def slowdown(self) -> float:
@@ -135,8 +164,53 @@ class Speed:
         out = dataclasses.asdict(self)
         out.update(real_time=self.real_time, slowdown=round(self.slowdown, 1),
                    night_windows=self.night_windows(),
-                   day_seconds_relived=self.night_windows() * WINDOW_SECONDS)
+                   day_seconds_relived=self.night_windows() * WINDOW_SECONDS,
+                   day_per_moment=round(self.day_per_moment, 4), tick=round(self.tick, 3))
         return out
+
+
+def tick_allowance(moment: float, stage: float) -> float:
+    """The longest a tick may take with the day learning in it: a tick of the world
+    (``TICK_SECONDS``), or the ``moment`` and one ``stage`` of a day step where that is longer.
+    A stage that fits in what a tick has to spare costs the world nothing; one that does not
+    waits for a tick with room (``DayLearner.work``), so a tick never takes longer than this."""
+    return max(TICK_SECONDS, float(moment) + float(stage))
+
+
+def day_parameters(cfg) -> float:
+    """The day learning's parameters for ``cfg``'s brain (``Brain.day_learning_groups``),
+    counted from its shape without building it: the cerebellum's forward-model blocks and
+    world-model head, and the basal ganglia's value head."""
+    memory, dim = int(cfg.memory_dim), int(cfg.model_dim)
+    hidden = memory * max(int(getattr(cfg, "cerebellum_expansion", 4)), 1)
+    blocks = int(getattr(cfg, "cerebellum_layers", 0)) * (2 * memory + memory * hidden + hidden + hidden * memory
+                                                          + memory)
+    head = memory * memory + memory + memory * dim + dim
+    critic = memory * (memory // 4) + memory // 4 + memory // 4 + 1
+    return float(blocks + head + critic)
+
+
+def day_cost(cfg, factor: float = 1.0, reference: Optional[dict] = None) -> Dict[str, float]:
+    """The day learning's step for ``cfg``'s brain on a CPU ``factor`` times the reference's
+    (``cpu_factor``; a card's: its moment's ratio to the reference's): the reference's stages
+    (``REFERENCE["day"]``) scaled by the day groups' parameters (``day_parameters``) and divided
+    by ``factor``. ``{"grad", "update", "stage", "step", "every", "per_moment", "params"}``,
+    seconds. An estimate."""
+    ref = reference or REFERENCE["day"]
+    size = day_parameters(cfg) / float(ref["params"])
+    grad = float(ref["grad"]) * size / max(float(factor), 1e-9)
+    update = float(ref["update"]) * size / max(float(factor), 1e-9)
+    every = int(ref["every"])
+    return {"grad": grad, "update": update, "stage": max(grad, update), "step": grad + update, "every": every,
+            "per_moment": (grad + update) / every, "params": day_parameters(cfg)}
+
+
+def with_day(speed: Optional[Speed], cost: Optional[Dict[str, float]]) -> Optional[Speed]:
+    """``speed`` with the day learning's step counted (``day_cost``)."""
+    if speed is None or not cost:
+        return speed
+    speed.day_stage, speed.day_step, speed.day_every = cost["stage"], cost["step"], int(cost["every"])
+    return speed
 
 
 # ------------------------------------------------------------------ inputs
@@ -281,6 +355,65 @@ def time_speech(model, cfg, tokens: int = 24) -> float:
     with torch.no_grad():
         model.speak(state, max_len=tokens, greedy=True)
     return time.perf_counter() - began
+
+
+def day_parts(cfg):
+    """Only what the day learning steps (``Brain.day_learning_groups``): ``cfg``'s cerebellum and
+    basal ganglia at their real size, for timing a day step without the brain around them (its
+    stages touch nothing else)."""
+    import torch.nn as nn
+
+    from ..regions import BasalGanglia, Cerebellum
+
+    class Parts(nn.Module):
+        """The cerebellum and the basal ganglia, with the brain's day groups."""
+
+        def __init__(self):
+            super().__init__()
+            self.cerebellum = Cerebellum(cfg)
+            self.basal_ganglia = BasalGanglia(cfg)
+
+        def day_learning_groups(self):
+            """As ``Brain.day_learning_groups``."""
+            return {"cerebellum": self.cerebellum.predictor_parameters(),
+                    "critic": self.basal_ganglia.critic_parameters()}
+
+    return Parts()
+
+
+def time_day_step(cfg, repeats: int = 3, model=None) -> Dict[str, float]:
+    """Seconds the day learning's two stages take here (``DayLearner``'s gradients and update) on
+    ``cfg``'s day groups (``model``'s, else built alone: ``day_parts``) over a full buffer of moments
+    with random contents, the fastest of ``repeats`` after one untimed; as ``day_cost`` gives them."""
+    import torch
+
+    from ..day_learning import DayLearner, DaySettings
+
+    settings = DaySettings()
+    parts = model if model is not None else day_parts(cfg)
+    day = DayLearner(parts, settings, log=lambda line: None)
+    generator = torch.Generator().manual_seed(0)
+    device = next(iter(day.groups["cerebellum"].master)).device
+    for _ in range(settings.buffer):
+        day.predictions.append((torch.randn(cfg.memory_dim, generator=generator).to(device),
+                                torch.randn(cfg.model_dim, generator=generator).to(device)))
+        day.values.append((torch.randn(cfg.memory_dim, generator=generator).to(device),
+                           torch.randn((), generator=generator).to(device)))
+    grads, updates = [], []
+    for index in range(max(int(repeats), 1) + 1):
+        began = time.perf_counter()
+        day._gradients()
+        middle = time.perf_counter()
+        day._update()
+        if index:
+            grads.append(middle - began)
+            updates.append(time.perf_counter() - middle)
+    if model is not None:                         # the brain's own weights: back as they were
+        day.night()
+    grad, update = min(grads), min(updates)
+    return {"grad": grad, "update": update, "stage": max(grad, update), "step": grad + update,
+            "every": settings.every, "per_moment": (grad + update) / settings.every,
+            "params": float(sum(p.numel() for g in day.groups.values() for p in g.params))}
 
 
 def _night_trainer(cfg, device, offload=None):
@@ -591,21 +724,25 @@ def estimate_for(preset: str, cfg, path: str, cpu: Dict[str, object], card: Opti
     ratio = float(REFERENCE["night_ratio"])
     moment = float(ref["moment"]) / factor
     how = "estimated" + (", scaled by size from a measured brain" if ref.get("scaled") else "")
+    # The day learning's step runs on the CPU on both paths: its groups are not the offload's units.
+    day = day_cost(cfg, factor) if cfg is not None else None
     if path == "cpu":
-        return Speed("cpu", moment, moment * ratio, how,
-                     f"the reference CPU's measurement scaled by cores, clock and vector width (x{factor:.2f})")
+        return with_day(Speed("cpu", moment, moment * ratio, how,
+                              f"the reference CPU's measurement scaled by cores, clock and vector width "
+                              f"(x{factor:.2f})"), day)
     if path == "offload" and card:
         tflops = float(card.get("tflops") or 0.0) or 4.0
         rest = moment - float(ref["units"]) / factor
         crossing = streamed(float(ref["unit_params"]), float(card.get("memory") or 0.0))
-        day = rest + card_seconds(float(ref["unit_gflop"]), crossing, tflops)
+        moment_there = rest + card_seconds(float(ref["unit_gflop"]), crossing, tflops)
         # By night each layer crosses three times a window (forward, its recompute, backward)
         # and its gradients come home once: the card's part three times, the CPU's at the ratio.
         home = float(ref["unit_params"]) * 4.0 / PCIE_BYTES
         night = ratio * rest + 3.0 * card_seconds(float(ref["unit_gflop"]), crossing, tflops) + home
-        return Speed("offload", day, night, how,
-                     f"the CPU's part scaled from the reference (x{factor:.2f}); the card's from its {tflops:.1f} "
-                     f"TFLOPS at {CARD_EFFICIENCY:.0%} and PCIe 3.0 x16 at {PCIE_BYTES / 1e9:.0f} GB/s")
+        return with_day(Speed("offload", moment_there, night, how,
+                              f"the CPU's part scaled from the reference (x{factor:.2f}); the card's from its "
+                              f"{tflops:.1f} TFLOPS at {CARD_EFFICIENCY:.0%} and PCIe 3.0 x16 at "
+                              f"{PCIE_BYTES / 1e9:.0f} GB/s"), day)
     return None
 
 
@@ -627,7 +764,19 @@ def summary_lines(speeds: List[Speed]) -> List[str]:
         out.append(f"  {s.path:<14} {s.moment:6.2f} s a moment ({world}); {s.night_window:6.1f} s a night window: "
                    f"{s.night_windows():,} windows ({s.night_windows() * WINDOW_SECONDS / 60:.0f} min of its day) "
                    f"a {NIGHT_HOURS:.0f} h night  [{s.how}]")
+        if s.day_every:
+            out.append(f"  {'':<14} {day_words(s)}")
     return out
+
+
+def day_words(speed: Speed) -> str:
+    """The day learning's cost at ``speed``, in words: its step, what it adds to a moment on
+    average, and the longest a tick takes with it."""
+    return (f"day learning: a step every {speed.day_every} moments, {speed.day_step * 1000:.0f} ms in two stages "
+            f"(the longer {speed.day_stage * 1000:.0f} ms), {speed.day_per_moment * 1000:.1f} ms a moment on "
+            f"average; the longest tick {speed.tick:.3f} s"
+            + (" (each stage in the time a tick has to spare: still real time)"
+               if speed.moment + speed.day_stage <= TICK_SECONDS else ""))
 
 
 def describe_speed(speed: Optional[Speed]) -> str:
@@ -672,6 +821,8 @@ def measure(cfg, path: str, device: str = "", repeats: int = 2, log: Callable[[s
             log(f"  {offload.describe()}")
         log("  a moment...")
         day = time_moment(model, counted, repeats=repeats)
+        log("  a day step...")
+        stepped = time_day_step(counted, repeats=repeats, model=model)
         if offload is not None:
             offload.detach()
         del model
@@ -684,9 +835,9 @@ def measure(cfg, path: str, device: str = "", repeats: int = 2, log: Callable[[s
             tuning = {"night": tune_night(counted, offload=install, log=log),
                       "infancy": tune_infancy(counted, offload=install, log=log)}
     where = f"offload:{','.join(targets)}" if path == "offload" else "cpu"
-    return Speed(where, day["moment"], night, "measured",
-                 f"here, the brain at its real size with random weights, {torch.get_num_threads()} threads",
-                 tuning=tuning)
+    return with_day(Speed(where, day["moment"], night, "measured",
+                          f"here, the brain at its real size with random weights, {torch.get_num_threads()} threads",
+                          tuning=tuning), stepped)
 
 
 # ------------------------------------------------------------------ how fast it learns
@@ -724,8 +875,10 @@ def gpu_estimate(preset: str, cfg, trainable: float, tflops: float, where: str) 
     rate = float(ref["unit_gflop"]) / max(float(ref["units"]), 1e-9)          # GFLOP/s the CPU reached
     total = float(ref["unit_gflop"]) + (float(ref["moment"]) - float(ref["units"])) * rate
     moment = total / (tflops * 1e3 * GPU_EFFICIENCY) + LAUNCH_SECONDS
-    return Speed(where, moment, moment * float(REFERENCE["night_ratio"]), "estimated",
-                 f"its arithmetic ({total:,.0f} GFLOP a moment) at {GPU_EFFICIENCY:.0%} of {tflops:,.0f} bf16 TFLOPS")
+    day = day_cost(cfg, float(ref["moment"]) / moment) if cfg is not None else None
+    return with_day(Speed(where, moment, moment * float(REFERENCE["night_ratio"]), "estimated",
+                          f"its arithmetic ({total:,.0f} GFLOP a moment) at {GPU_EFFICIENCY:.0%} of {tflops:,.0f} "
+                          f"bf16 TFLOPS"), day)
 
 
 def learning(speed: Optional[Speed], kind: str) -> Optional[Dict[str, object]]:
@@ -736,7 +889,8 @@ def learning(speed: Optional[Speed], kind: str) -> Optional[Dict[str, object]]:
     if speed is None:
         return None
     infancy = TICK_SECONDS * BATCH_GAIN.get(kind, 1.0) / max(speed.moment + speed.night_window, 1e-9)
-    return {"path": speed.path, "day": round(min(TICK_SECONDS / max(speed.moment, 1e-9), 1.0), 2),
+    lived = speed.moment + speed.day_per_moment
+    return {"path": speed.path, "day": round(min(TICK_SECONDS / max(lived, 1e-9), 1.0), 2),
             "infancy": round(infancy, 2), "night": int(3600 / max(speed.night_window, 1e-9)), "how": speed.how,
             "moment": round(speed.moment, 3), "night_window": round(speed.night_window, 3)}
 
