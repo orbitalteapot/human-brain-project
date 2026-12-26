@@ -13,7 +13,9 @@ What is restored, and from where:
 
 * **Instruments** — the borrowed models named on the command line. A model that fails to
   load is reported and left out; the being still answers in its own words. Nothing is
-  loaded that was not named.
+  loaded that was not named. ``advisor:http://HOST:PORT`` is the being's advisor, a large
+  open model under llama.cpp's server that answers later (``brain/agency/advisor.py``); what
+  its server says it is becomes an innate prior.
 
 * **The self-model** — ``<checkpoint>.self.json``, the same file the trainer writes, so
   what it learns about itself in conversation and what it learned while living are one
@@ -44,8 +46,12 @@ from .tools import ToolBox
 
 # --------------------------------------------------------------- instruments
 def load_instrument(spec: str, device: str):
-    """``open:<name>``, ``scratch:<preset>``, ``remote:<device|auto>:<model>``, or
-    ``remote:<device>:aux:<NAME>``. A failure is reported, not fatal.
+    """``open:<name>``, ``scratch:<preset>``, ``remote:<device|auto>:<model>``,
+    ``remote:<device>:aux:<NAME>``, or ``advisor:http://HOST:PORT``. A failure is reported, not
+    fatal.
+
+    ``advisor:`` is the being's advisor (``brain/agency/advisor.py``): a large open model under
+    llama.cpp's server, asked only when the being consults it, whose answer comes later.
 
     ``remote:`` is a model hosted on another of the owner's machines. It is reached
     through ``brain.remote``, imported only for such a spec: what comes back can generate
@@ -55,6 +61,10 @@ def load_instrument(spec: str, device: str):
     """
     kind, _, rest = spec.partition(":")
     try:
+        if kind == "advisor":
+            from .advisor import advisor_instrument
+
+            return advisor_instrument(spec)
         if kind == "remote":
             from ..remote import remote_instrument
 
@@ -125,6 +135,7 @@ def build_mind(
             consultants[name] = model
             print(f"  consult {name}" + ("" if name == spec else f"  ({spec})"))
     instruments = Instruments(voice=spoken, consultants=consultants)
+    priors = {name: model.prior() for name, model in consultants.items() if callable(getattr(model, "prior", None))}
 
     workspace = Path(workspace)
     toolbox = ToolBox(workspace=workspace)
@@ -133,6 +144,10 @@ def build_mind(
                 journal=journal, max_deliberation=deliberation, body=view,
                 instrument_loader=(lambda spec: loader(spec, device))
                 if view is not None else None)
+    for name, prior in priors.items():           # an advisor's size, as its server says it
+        if prior is not None:
+            mind.advisors.instinct(name, *prior)
+            print(f"  {name}: innate prior {prior[0]:.2f} ({prior[1]})")
     if view is not None:
         parts = view.parts()
         print(f"Body: {len(parts)} part(s) — "

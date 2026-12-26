@@ -97,6 +97,11 @@ fields they do not know, and the writer may add more):
   what), ``"truncated"``, ``"at_computer"``, ``"shown"`` (it reached its screen),
   ``"seconds"`` (how long the gateway took)}``. The text itself is in its life memory, not
   here.
+* ``advice`` — a consultation of its advisor (``brain/agency/advisor.py``, ``docs/advisor.md``),
+  written when its answer, or its failure, is taken in: ``{"advisor", "asked"`` (when it was
+  asked, Unix time), ``"answered": bool, "seconds"`` (wall time it took), ``"text"`` (the
+  question the being asked: sealed), ``"reply"`` (the answer: sealed), ``"chars", "reason"``
+  (why it did not answer: sealed), ``"tokens"`` (``read``, ``written``), ``"model"}``.
 * ``code_writer`` — an exchange with the writer of its code changes (``world/code_relay.py``,
   ``docs/self-change.md``), written by the code relay's account alone: ``{"op": "choose"|"write"|
   "check", "night", "refused": bool, "code", "reason"`` (sealed), ``"by"`` (who answered or refused:

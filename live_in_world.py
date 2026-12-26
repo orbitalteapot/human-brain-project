@@ -543,6 +543,12 @@ class Living:
             self.computer = open_computer(self.mind, research=self.research,
                                           socket=getattr(args, "web_socket", None))
         # <<< computer
+        # >>> advisor (docs/advisor.md): an advisor that answers later records each consultation
+        # (an ``advice`` row); its answers are taken in on this thread, every tick (_advised_now)
+        for model in (self.mind.instruments.consultants.values() if self.mind is not None else ()):
+            if callable(getattr(model, "submit", None)) and hasattr(model, "research"):
+                model.research = self.research
+        # <<< advisor
         if self.research is not None:                                        # research
             self.research.lock = self.lock
             self.research.save_life = self.save     # a fork asks it to save first (POST /api/research/save)
@@ -1251,6 +1257,7 @@ class Living:
             # >>> research: what it heard and what happened, before it answers; its inside
             # sampled on this tick (the region hooks measure only on such a tick)
             self._learning_now()
+            self._advised_now(obs.tick)                                 # advisor: what it answered since
             sample = research is not None and research.state_due()
             heard_rows = self._record_heard(obs) if research is not None else {}
             # <<< research
@@ -1466,6 +1473,19 @@ class Living:
         row = self.research.words(str(heard), speaker=str(speaker or ""), via="page", **reached())
         self.research.turn(result, to=str(speaker or ""), via="page", policy=mind_policy(self.mind),
                            answers=row["seq"] if row is not None else None)
+
+    def _advised_now(self, tick: Optional[int]) -> None:
+        """What its advisor answered since it asked, taken in on the life's thread (docs/advisor.md):
+        perceived as the advisor's words before this moment's perception. The world never waited
+        for it: it answers in wall time, whatever the pace."""
+        if self.mind is None or not hasattr(self.mind, "take_advice"):
+            return
+        for model in self.mind.instruments.consultants.values():
+            if callable(getattr(model, "submit", None)):
+                model.tick = tick
+        for came in self.mind.take_advice():
+            print(f"[advisor] {came['who']} " + (f"answered in {float(came['seconds'] or 0):.0f} s" if came["answered"]
+                                                 else "did not answer") + f" (confidence {came['gain']:+.3f})")
 
     def _learning_now(self) -> None:
         """(Under the life's lock.) What may be learned from follows the record: a session
@@ -1775,6 +1795,10 @@ class Living:
             computer = getattr(self, "computer", None)      # computer: a look-up under way keeps its row
             if computer is not None:
                 computer.close()
+            mind = getattr(self, "mind", None)               # advisor: a question under way keeps its row
+            for model in (mind.instruments.consultants.values() if mind is not None else ()):
+                if callable(getattr(model, "submit", None)) and callable(getattr(model, "close", None)):
+                    model.close()
             if self.research is not None and not self._stopped:        # research
                 self._stopped = True
                 self.research.life_stop(reason=reason, ticks=self.timing["ticks"],
