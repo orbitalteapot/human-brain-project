@@ -192,6 +192,7 @@ class PeopleMinds(TemplateMind):
         self.minds: Dict[str, LLMMind] = {}
         self.reachable: Dict[str, bool] = {}
         self.checked: Dict[str, float] = {}
+        self.failures_seen: Dict[str, int] = {}       # each model's failures already acted on
         self._lock = threading.Lock()
         for name, endpoint in config.endpoints().items():
             if not endpoint:
@@ -230,23 +231,37 @@ class PeopleMinds(TemplateMind):
             return None
         return mind
 
+    def _failed(self, name: str, mind: LLMMind) -> bool:
+        """Whether a call to ``name``'s model failed since this was last asked. A model is
+        asked on a thread and fails there, after ``reply`` has returned, so this is asked each
+        tick (``poll``) and before each line: a failure sets the model aside (templates) until
+        a probe ``retry_seconds`` from now finds it answering."""
+        with self._lock:
+            if mind.failures <= self.failures_seen.get(name, 0):
+                return False
+            self.failures_seen[name] = mind.failures
+            self.reachable[name] = False
+            self.checked[name] = time.monotonic()
+        return True
+
     def reply(self, person, speaker, text: str) -> Optional[str]:
         """``person``'s answer to ``text`` from ``speaker``: through their model while it
         answers, else the template's."""
         mind = self._mind_of(person)
-        if mind is None:
+        if mind is None or self._failed(person.agent.name, mind):
             return TemplateMind.reply(self, person, speaker, text)
-        failures = mind.failures
-        answer = mind.reply(person, speaker, text)
-        if mind.failures > failures:                  # a failure: try it again later
-            self.reachable[person.agent.name] = False
-        return answer
+        return mind.reply(person, speaker, text)
 
     def poll(self, person) -> List[str]:
         """The lines ``person``'s model has said since it was last asked (it answers on a
-        thread); none for a person without a model."""
+        thread; a call that failed gives the template's line); none for a person without a
+        model."""
         mind = self.minds.get(person.agent.name)
-        return mind.poll(person) if mind is not None else []
+        if mind is None:
+            return []
+        lines = mind.poll(person)
+        self._failed(person.agent.name, mind)
+        return lines
 
     def describe(self) -> List[str]:
         """One line a person: templates, or their model, where it is and whether it answers."""

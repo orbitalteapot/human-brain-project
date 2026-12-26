@@ -143,10 +143,10 @@ def _read_locale(path: Path) -> Locale:
     file that is not JSON, a place off the earth, or a climate without twelve months."""
     data = json.loads(path.read_text())
     known = {f: data[f] for f in Locale.__dataclass_fields__ if f in data}
-    for name in ("latitude", "longitude"):
+    for name, limit in (("latitude", 90.0), ("longitude", 180.0)):
         if name in known:
             known[name] = float(known[name])
-            if not -90.0 <= known[name] <= 180.0:
+            if not -limit <= known[name] <= limit:
                 raise ValueError(f"{path}: {name} {known[name]} is not on the earth")
     if "utc_offset_hours" in known:
         known["utc_offset_hours"] = float(known["utc_offset_hours"])
