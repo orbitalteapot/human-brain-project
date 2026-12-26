@@ -72,16 +72,17 @@ def cached(load: Callable[..., T], name: str, *args, **kwargs) -> T:
                              f"fetched, fetch it once with `{fetch_command(name)}`") from error
 
 
-def fetch(name: str, patterns: Optional[Sequence[str]] = None) -> str:
+def fetch(name: str, patterns: Optional[Sequence[str]] = None, revision: Optional[str] = None) -> str:
     """Download ``name`` into this machine's cache and return its folder. This is the only
     function here that uses the network. Weights come as safetensors, or as ``.bin`` when
-    the repository has no safetensors."""
+    the repository has no safetensors. ``revision``: a commit of the repository to take
+    (the advisor's is pinned: ``brain/machines.py`` ``ADVISOR_MODELS``), else its newest."""
     from huggingface_hub import snapshot_download
 
     allowed = list(patterns or PATTERNS)
-    folder = snapshot_download(name, allow_patterns=allowed)
+    folder = snapshot_download(name, allow_patterns=allowed, revision=revision)
     from pathlib import Path
 
     if not any(Path(folder).rglob("*.safetensors")) and "*.bin" not in allowed:
-        folder = snapshot_download(name, allow_patterns=allowed + ["*.bin"])
+        folder = snapshot_download(name, allow_patterns=allowed + ["*.bin"], revision=revision)
     return folder
