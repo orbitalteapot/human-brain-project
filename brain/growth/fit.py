@@ -82,10 +82,10 @@ CARDS: Dict[str, Tuple[str, float, Tuple[int, int]]] = {
     "3090": ("GeForce RTX 3090", 24.0, (8, 6)),
     "1080": ("GeForce GTX 1080", 8.0, (6, 1)),
     "1080ti": ("GeForce GTX 1080 Ti", 11.0, (6, 1)),
-    "h100-80gb": ("H100 80GB", 80.0, (9, 0)),
+    "h100-80gb": ("H100", 80.0, (9, 0)),
     "h200": ("H200", 141.0, (9, 0)),
-    "a100-80gb": ("A100 80GB", 80.0, (8, 0)),
-    "a100-40gb": ("A100 40GB", 40.0, (8, 0)),
+    "a100-80gb": ("A100", 80.0, (8, 0)),
+    "a100-40gb": ("A100", 40.0, (8, 0)),
     "l40s": ("L40S", 48.0, (8, 9)),
     "rtx6000-ada": ("RTX 6000 Ada", 48.0, (8, 9)),
     "b200": ("B200", 180.0, (10, 0)),
@@ -215,10 +215,10 @@ class Machine:
         if self.kind == "spark":
             card = self.card
             what = f"{card.name}, {plans.describe_card(card.capability)}" if card and card.capability else "GB10"
-            return f"DGX Spark, {self.memory / GB:.0f} GB unified ({what})"
+            return f"DGX Spark, {_gb(self.memory):.0f} GB unified ({what})"
         head = {"cloud": "rented: ", "cpu": "no GPU"}.get(self.kind, "")
         cards = "; ".join(c.words() for c in self.cards)
-        ram = f"; {self.memory / GB:.0f} GB memory" if self.memory and self.kind != "cloud" else ""
+        ram = f"; {self.memory / GIB:.0f} GB memory" if self.memory and self.kind != "cloud" else ""
         return (head + cards + ram).strip("; ") or "nothing known"
 
     def as_dict(self) -> Dict[str, object]:
@@ -335,8 +335,7 @@ def parse_spec(text: str, taken: Sequence[str] = ()) -> Machine:
             capability = _capability(parts[2]) if len(parts) > 2 else None
             if len(parts) > 2 and capability is None:
                 raise ValueError(f"--with {text!r}: {parts[2]!r} is not a compute capability (8.9, 12.0)")
-            machine = Machine(name="", kind=kind, memory=0.0,
-                              cards=[Card(f"a {size:g} GB card", size * GIB, capability)])
+            machine = Machine(name="", kind=kind, memory=0.0, cards=[Card("a GPU", size * GIB, capability)])
         else:
             raise ValueError(f"--with {text!r}: {parts[1]!r} is neither a size (32gb) nor a card "
                              f"({', '.join(sorted(CARDS))})")
@@ -561,8 +560,10 @@ def placement_lines(machine_list: Sequence[Machine], placement: Placement) -> Li
         if not m.counted:
             continue
         roles = placement.roles.get(m.name) or []
-        said = ", ".join(ROLE_WORDS[r] if r not in placement.on_core else f"{ROLE_WORDS[r]} (on the same card)"
-                         for r in roles) or ("at home, while it is away" if placement.trip else "nothing")
+        own = [ROLE_WORDS[r] for r in roles if r not in placement.on_core]
+        shared = [ROLE_WORDS[r] for r in roles if r in placement.on_core]
+        said = "; ".join(own) + (f"; and on the same card: {'; '.join(shared)}" if shared else "")
+        said = said or ("at home, while it is away" if placement.trip else "nothing")
         load = placement.loads.get(m.name)
         if load:
             said += f"; card {load['need_gb']:.1f} of {load['usable_gb']:.1f} GB ({load['plan']} plan)"
@@ -657,8 +658,8 @@ def _neighbours_on_core(preset: Optional[str], cfg, roles: Sequence[str], core: 
     if "teacher" in roles and choice is not None and choice.name.startswith("remote:"):
         from ..teachers import model_id
 
-        out[f"the teacher ({model_id(choice.name)}, {choice.quantize})"] = \
-            (plans.teacher_gb(model_id(choice.name), choice.quantize) + plans.CUDA_CONTEXT_GB) * GB
+        out["the teacher's host"] = (plans.teacher_gb(model_id(choice.name), choice.quantize)
+                                     + plans.CUDA_CONTEXT_GB) * GB
     return {k: v for k, v in out.items() if v}
 
 
@@ -850,9 +851,15 @@ def sizes(req: Dict[str, object], checkpoint=None) -> Dict[str, object]:
                            optimizer, life_copy))
     fitting = [r for r in rows if r["fits"]]
     largest = max(fitting, key=lambda r: r["trainable"], default=None)
-    roomy = [r for r in fitting if r["headroom"]]
-    pool = roomy or fitting
-    recommended = max(pool, key=lambda r: (r["language"], r["trainable"]), default=None)
+    # Recommended: the largest that fits whole and understands language (any that fits, when
+    # none does). Fitting keeps the machine's own headroom (on the Spark the system, the other
+    # containers, the runtime and the page cache, and the allocator's slack); when its night
+    # has less than ``MARGIN`` to spare beyond that, the largest with that room is named too.
+    pool = [r for r in fitting if r["language"]] or fitting
+    recommended = max(pool, key=lambda r: r["trainable"], default=None)
+    roomier = None
+    if recommended is not None and not recommended["headroom"]:
+        roomier = max((r for r in pool if r["headroom"]), key=lambda r: r["trainable"], default=None)
     grown = _grown(largest, memory_filling=False) if largest is not None else None
     speaking = [r for r in rows if r["language"]]
     smallest = min(speaking, key=lambda r: r["trainable"], default=None)
@@ -861,6 +868,7 @@ def sizes(req: Dict[str, object], checkpoint=None) -> Dict[str, object]:
     return {"rows": [_public(r) for r in rows], "largest": largest["preset"] if largest else None,
             "recommended": recommended["preset"] if recommended else None,
             "recommended_roomy": bool(recommended and recommended["headroom"]),
+            "roomier": roomier["preset"] if roomier else None,
             "grown": grown, "brain": brain, "language_fits": language_fits,
             "smallest_language": None if language_fits else _public(smallest), "optimizer": _optimizer(optimizer)}
 
@@ -876,13 +884,21 @@ def _night_words(row: Dict[str, object]) -> str:
     return "whole, across the core shards" if night["mode"] == "across" else "whole"
 
 
-def _beside(rows: Sequence[Dict[str, object]]) -> Dict[str, float]:
-    """What shares the core's memory beside the brain, the most any row counts of each part."""
-    out: Dict[str, float] = {}
+def _beside(rows: Sequence[Dict[str, object]]) -> str:
+    """What shares the core's memory beside the brain, in words: each part with what it takes,
+    a range where the presets ask for different ones (a Spark preset's teacher is served beside
+    the brain; a card preset's small teacher loads with the brain itself)."""
+    seen: Dict[str, List[float]] = {}
     for row in rows:
         for name, gb in (row.get("neighbours_gb") or {}).items():
-            out[name] = max(out.get(name, 0.0), float(gb))
-    return out
+            seen.setdefault(name, []).append(float(gb))
+    parts = []
+    for name, values in seen.items():
+        low, high = min(values), max(values)
+        some = len(values) < len(rows)
+        said = f"{high:.1f}" if low == high else f"{low:.1f} to {high:.1f}"
+        parts.append(f"{name} {said}" + (" (the presets that borrow it)" if some else ""))
+    return ", ".join(parts)
 
 
 def sizes_lines(result: Dict[str, object], core: str) -> List[str]:
@@ -895,12 +911,14 @@ def sizes_lines(result: Dict[str, object], core: str) -> List[str]:
     if not rows:
         return [f"  {result.get('sizes_why') or 'not counted'}"]
     device = rows[0]["device_gb"]
-    out = [f"  GB of {core}'s {device:.0f}: by day, and by night with the whole brain training on {core} alone "
-           f"({sized.get('optimizer')})"]
+    trip = bool((result.get("placement") or {}).get("trip"))
+    out = [f"  GB of {core}'s {device:.0f}: "
+           + ("each round of the stretch, the whole brain training there (no living copy beside it)" if trip else
+              f"by day, and by night with the whole brain training on {core} alone")
+           + f" ({sized.get('optimizer')})"]
     beside = _beside(rows)
     if beside:
-        out.append(f"  beside the brain on {core} (counted in each): "
-                   + ", ".join(f"{name} {gb:.1f}" for name, gb in beside.items()))
+        out.append(f"  beside the brain on {core}'s card: {beside}")
     out.append(f"  {'preset':<12} {'size':>6}  {'understands language':<30} {'day':>5} {'night':>6}  "
                f"{'fits':<5} its nights")
     marks: Dict[str, List[str]] = {}
@@ -910,8 +928,9 @@ def sizes_lines(result: Dict[str, object], core: str) -> List[str]:
     for row in rows:
         fits = "yes" if row["fits"] else ("day" if row["lives"] else "no")
         mark = f"   <- {', '.join(marks[row['preset']])}" if row["preset"] in marks else ""
+        day = "-" if trip else f"{row['day_gb']:.0f}"
         out.append(f"  {row['preset']:<12} {row['trainable_b']:>5.2f}B  {row['language_words']:<30} "
-                   f"{row['day_gb']:>5.0f} {row['night_gb']:>6.0f}  {fits:<5} {_night_words(row)}{mark}")
+                   f"{day:>5} {row['night_gb']:>6.0f}  {fits:<5} {_night_words(row)}{mark}")
     grown = sized.get("grown")
     if grown:
         out.append(f"  {'grown':<12} {grown['trainable_b']:>5.2f}B  {grown['language_words']:<30} "
@@ -937,16 +956,20 @@ def verdict_lines(result: Dict[str, object]) -> List[str]:
         return []
     out = []
     best, largest = rows.get(sized.get("recommended") or ""), rows.get(sized.get("largest") or "")
+    roomier = rows.get(sized.get("roomier") or "")
     if best:
         out.append(f"Recommended: {best['preset']} ({best['trainable_b']:.2f}B trainable; understands language: "
                    f"{best['language_words']}): {_spare(best)}"
                    + ("." if sized.get("recommended_roomy") else
-                      " (a thin margin: the estimates may be out by that much)."))
+                      ": at the edge of the estimates. If the machine measures more, its nights train part of "
+                      "its workspace in turn, and nothing is lost."))
+    if roomier:
+        out.append(f"With room to spare: {roomier['preset']} ({roomier['trainable_b']:.2f}B; "
+                   f"{roomier['language_words']}): {_spare(roomier)} (./hbp fit --apply --preset "
+                   f"{roomier['preset']} sets it).")
     if largest and largest is not best:
-        out.append(f"The largest that fits, {largest['preset']} ({largest['trainable_b']:.2f}B; "
-                   f"{largest['language_words']}), has {_spare(largest)}: at the edge of the estimates. If the "
-                   f"machine measures more, its nights train part of its workspace in turn and nothing is lost. "
-                   f"./hbp fit --apply --preset {largest['preset']} sets it.")
+        out.append(f"The largest that fits is {largest['preset']} ({largest['trainable_b']:.2f}B; "
+                   f"{largest['language_words']}): {_spare(largest)}.")
     if not sized.get("language_fits"):
         small = sized.get("smallest_language")
         said = ""

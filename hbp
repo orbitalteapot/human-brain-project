@@ -2682,6 +2682,8 @@ def fit_enrolled(cfg: dict, home: Path, docker: Optional["Docker"], fit) -> list
                                       f"./hbp fit --with {name}=SPEC describes it)")
         machine.roles = roles
         out.append(machine)
+    # The largest first, as the plans read them: Sparks, then cards by their memory.
+    out.sort(key=lambda m: (not m.counted, ("spark", "cloud", "gpu", "cpu").index(m.kind), -m.device, m.name))
     world = (cfg["spark"].get("world") or "").split(":")[0] if "spark" in roles_of(cfg) and not single(cfg) else ""
     if world and world.lower() not in {m.name.lower() for m in out}:
         out.append(fit.Machine(name=world, kind="gpu", memory=0.0, source="enrolled", counted=False,
@@ -2726,7 +2728,10 @@ def fit_count(cfg: Optional[dict], home: Path, docker: Optional["Docker"], reque
         done = docker.run(command, check=False, capture=True)
     lines = [line for line in (done.stdout or "").splitlines() if line.startswith("{")]
     if done.returncode != 0 or not lines:
-        return None, f"not counted: {(done.stderr or done.stdout or '').strip()[-600:] or 'no answer'}"
+        said = (done.stderr or done.stdout or "").strip()
+        if "invalid choice: 'fit'" in said or "brain.growth.fit" in said:
+            return None, "not counted: this machine's images are older than ./hbp fit (./hbp update brings them up to date)"
+        return None, f"not counted: {said[-600:] or 'no answer'}"
     return json.loads(lines[-1]), ""
 
 
@@ -2742,15 +2747,21 @@ def fit_changes(cfg: Optional[dict], result: dict, chosen: str) -> Tuple[List[di
     placement = result.get("placement") or {}
     living = bool(sizes.get("brain"))
     roles = roles_of(cfg) if cfg else []
-    here = next((m["name"] for m in result.get("machines") or [] if m.get("source") == "here"), "")
-    if chosen and not living:
-        if "spark" in roles and (cfg["spark"].get("preset") or "spark-donor") != chosen:
+    here = next((m["name"] for m in result.get("machines") or [] if m.get("source") == "here" and m.get("counted")),
+                "")
+    # This machine's settings change only for a set it is in: a "what if" without it, or a trip (the
+    # living brain travels; its preset is the one it was born with), changes nothing here.
+    ours = bool(here) and not placement.get("trip")
+    if chosen and not living and ours:
+        if "spark" in roles and placement.get("core") == here and \
+                (cfg["spark"].get("preset") or "spark-donor") != chosen:
             changes.append({"setting": "spark.preset", "from": cfg["spark"].get("preset") or "spark-donor",
                             "to": chosen, "why": "the brain a new life is made as (./hbp setup spark --preset)"})
-        if "gpu" in roles and "spark" not in roles and (cfg["gpu"].get("preset") or "") != chosen:
+        if "gpu" in roles and "spark" not in roles and here in (placement.get("roles") or {}) and \
+                (cfg["gpu"].get("preset") or "") != chosen:
             changes.append({"setting": "gpu.preset", "from": cfg["gpu"].get("preset") or "",
                             "to": chosen, "why": "the Spark's preset this PC's hosts serve (./hbp setup gpu --serves)"})
-    if "gpu" in roles and here in (placement.get("roles") or {}) and not placement.get("trip"):
+    if ours and "gpu" in roles and here in (placement.get("roles") or {}):
         mine = [fit.HOSTS[r] for r in placement["roles"][here] if r in fit.HOSTS]
         if mine and here != placement.get("core") and sorted(mine) != sorted(gpu_hosts(cfg)):
             changes.append({"setting": "gpu.hosts", "from": ",".join(gpu_hosts(cfg)), "to": ",".join(mine),
@@ -2816,6 +2827,10 @@ def cmd_fit(args) -> int:
         raise SystemExit(f"--preset {args.preset}: not one fit counted ({', '.join(rows) or 'none'})")
     changes, commands = fit_changes(cfg, result, chosen)
     result["apply"] = {"preset": chosen, "changes": changes, "commands": commands, "applied": False}
+    joined = (load_machines(home).get("this") or {}).get("spark") if cfg is not None else ""
+    if joined and "spark" not in roles_of(cfg) and not args.json:
+        print(f"This machine is part of the brain at {joined.rsplit(':', 1)[0]}: ./hbp fit there counts every "
+              f"machine; here only this one, and what --with adds (--with spark: the Spark).\n")
     if not args.json:
         for line in fit.result_lines(result):
             print(line)

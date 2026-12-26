@@ -145,7 +145,9 @@ def test_the_owners_machines_give_spark_max_with_the_1080s_as_helpers(owners):
     assert sizes["largest"] == "spark-max"
     assert table["spark-max"]["fits"] and table["spark-max"]["night"]["mode"] == "whole"
     assert table["spark-max"]["language"] and table["spark-donor"]["language"] and not table["32gb"]["language"]
-    assert sizes["language_fits"] and sizes["recommended"] in ("spark-max", "spark-donor")
+    # spark-max fits whole with little to spare at night: recommended, and the roomier one named.
+    assert sizes["language_fits"] and sizes["recommended"] == "spark-max" and not sizes["recommended_roomy"]
+    assert sizes["roomier"] == "spark-donor" and table["spark-donor"]["headroom"]
     assert sizes["grown"]["from"] == "spark-max" and sizes["grown"]["trainable"] >= table["spark-max"]["trainable"]
     assert "-chat" not in " ".join(table) and "cpu" not in table           # the twins and the plumbing preset
     text = "\n".join(fit.result_lines({"machines": [m.as_dict() for m in machines],
@@ -312,6 +314,12 @@ def test_apply_writes_only_what_it_says_and_nothing_without_a_yes(tmp_path, monk
                for c in result["apply"]["commands"])
     with pytest.raises(SystemExit, match="--preset nonsense"):
         _run(tmp_path, monkeypatch, "fit", "--apply", "--preset", "nonsense")
+    # A "what if" without this machine (or a trip) changes nothing of this machine's settings.
+    for what_if in (["--without", "all", "--with", "gpu:32gb:12.0"], ["--with", "cloud:h100-80gb"]):
+        _run(tmp_path, monkeypatch, "fit", "--apply", "--yes", "--json", *what_if)
+        result = json.loads(capsys.readouterr().out)
+        assert not result["apply"]["changes"] and not result["apply"]["applied"]
+        assert json.loads((tmp_path / "hbp" / "hbp.json").read_text()) == after
 
 
 def test_apply_never_changes_a_living_brains_size(tmp_path, monkeypatch, capsys, owners, grown_brain):
