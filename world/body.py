@@ -39,10 +39,13 @@ class Mark:
     visible: bool = True           # a sham mark is felt but cannot be seen
 
     def describe(self) -> str:
+        """The mark in words: "red spot on the forehead"."""
         return f"{self.text} on the {self.place}"
 
     @property
     def front(self) -> bool:
+        """Whether it is on the front of the body (the face or the chest): where a mirror or
+        someone facing it sees it."""
         return self.place in FRONT_PLACES
 
 
@@ -52,6 +55,8 @@ def _clamp(value: float, lo: float = 0.0, hi: float = 1.0) -> float:
 
 @dataclass
 class Needs:
+    """The body's needs, each from 0 to 1, and how they move with time (see the module)."""
+
     energy: float = 0.8
     rest: float = 0.9
     health: float = 1.0
@@ -95,4 +100,5 @@ class Needs:
         return events
 
     def hurt(self, amount: float) -> None:
+        """Add ``amount`` of pain (a bump, a fall, a burn), up to 1."""
         self.pain = _clamp(self.pain + amount)

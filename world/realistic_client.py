@@ -141,6 +141,13 @@ class WorldTokenRefused(WorldError):
 
 
 class RealisticWorld(WorldClient):
+    """The ``WorldClient`` contract over a world server's socket, kept connected (see the
+    module): a connection for each body joined, and one admin connection for the world's
+    extensions. ``reconnect``: join again after a dropped connection, up to ``retries`` times,
+    waiting ``backoff`` seconds, doubled each time; ``audio``: ask for the owner's voice as
+    sound. ``depth``, ``sensors``, ``media_size`` and ``body`` are as
+    ``world.client.RemoteWorld``'s; the tokens are the module's."""
+
     def __init__(self, url: str = "ws://127.0.0.1:8800/ws", view_size: int = 0, timeout: float = 30.0,
                  reconnect: bool = True, retries: int = 5, backoff: float = 0.5, audio: bool = False,
                  admin_token: Optional[str] = None, media_size: Optional[int] = None,
@@ -187,6 +194,10 @@ class RealisticWorld(WorldClient):
             pass
 
     def _receive(self, name: str) -> Observation:
+        """Wait on ``name``'s connection for its next observation, with the binary messages
+        that follow it (the view, the depth, any film frames). Sound that comes first is kept
+        in ``audio``; a stray binary message is passed over. An error from the world raises
+        ``WorldTokenRefused`` when it is about the token, else ``WorldError``."""
         socket = self._sockets[name]
         while True:
             raw = socket.recv(timeout=self.timeout)
@@ -310,6 +321,9 @@ class RealisticWorld(WorldClient):
         return self._rejoin(name, again=False)
 
     def act(self, name: str, action: Action) -> Observation:
+        """Send ``name``'s action and wait for the observation after the world applied it
+        (joining again first when the connection dropped). Raises ValueError for a verb the
+        API does not have."""
         if action.verb not in VERBS:
             raise ValueError(f"unknown verb {action.verb!r}; one of {VERBS}")
         if name not in self._sockets:
@@ -340,6 +354,8 @@ class RealisticWorld(WorldClient):
             self.audio[new] = self.audio.pop(name)
 
     def leave(self, name: str) -> None:
+        """Take ``name``'s body out of the world and close its connection, after giving the
+        world up to two seconds to close it first (see below)."""
         socket = self._sockets.pop(name, None)
         self._kinds.pop(name, None)
         self._unnamed.discard(name)
@@ -364,6 +380,7 @@ class RealisticWorld(WorldClient):
             self._close(socket)
 
     def close(self) -> None:
+        """Drop every connection, the admin one too; the bodies stay in the world."""
         for name in list(self._sockets):
             self.disconnect(name)
         if self._admin is not None:
@@ -409,6 +426,8 @@ class RealisticWorld(WorldClient):
         raise ConnectionError("unreachable")              # pragma: no cover
 
     def hello(self) -> Dict[str, Any]:
+        """What the world says of itself: its kind, the tick, the pace, its scenarios, the
+        household's modes, its house and body. It needs no token."""
         return self._call("hello")
 
     def household(self) -> Dict[str, Any]:
@@ -416,38 +435,52 @@ class RealisticWorld(WorldClient):
         return self._call("household")
 
     def scenario(self, name: str, **options) -> Dict[str, Any]:
+        """Stage scenario ``name`` with ``options`` (``world/live_scenarios.py``); returns
+        what the world answered: the result so far, or why it cannot be played."""
         return self._call("scenario", name=name, options=options)["result"]
 
     def scenario_result(self) -> Dict[str, Any]:
+        """The scenario's result as it stands, with ``done`` and the counts ``so_far``."""
         reply = self._call("scenario_result")
         return {**reply.get("result", {}), "done": reply.get("done", True),
                 "so_far": reply.get("so_far", {})}
 
     def ask(self, person: str, question: str, asker: str = "") -> str:
+        """What ``person`` answers to ``question`` (from ``asker``): ``World.ask``, never
+        paced."""
         return self._call("ask", person=person, question=question, asker=asker)["text"]
 
     def advance(self, seconds: float) -> int:
+        """Step the world ``seconds`` of world time at once; returns the tick it reached."""
         return int(self._call("advance", seconds=seconds)["tick"])
 
     def snapshot(self) -> Dict[str, Any]:
+        """The whole house's state now (as the snapshots record it)."""
         return self._call("snapshot")["state"]
 
     def set_time(self, hours: float, day: int = -1) -> float:
+        """Set the clock to ``hours`` (on ``day``; below 1 keeps the day); returns the clock."""
         return float(self._call("set_time", hours=hours, day=day)["clock"])
 
     def log(self, since: int = 0) -> List[list]:
+        """The world's log entries from tick ``since`` on."""
         return self._call("log", since=since)["entries"]
 
     def say_as(self, name: str, text: str) -> bool:
+        """Make ``name`` say ``text`` aloud; whether it was said."""
         return bool(self._call("say_as", name=name, text=text)["ok"])
 
     def mark(self, name: str, text: str = "red spot", place: str = "forehead", visible: bool = True) -> bool:
+        """Put a mark on ``name``'s skin (``world.body.Mark``); whether it was put."""
         return bool(self._call("mark", name=name, text=text, place=place, visible=visible)["ok"])
 
     def cover_mirror(self, covered: bool = True) -> bool:
+        """Cover or uncover the mirror; whether it was done."""
         return bool(self._call("cover_mirror", covered=covered)["ok"])
 
     def place(self, name: str, x: float, y: float, heading: Optional[float] = None) -> bool:
+        """Stand ``name`` at (``x``, ``y``), facing ``heading`` when given; whether it was
+        done."""
         return bool(self._call("place", name=name, x=x, y=y, heading=heading)["ok"])
 
     def control(self, op: str, player: str = "tv", item: Optional[str] = None,
@@ -458,6 +491,7 @@ class RealisticWorld(WorldClient):
         return {k: v for k, v in reply.items() if k not in ("type", "id")}
 
     def catalogue(self, kind: Optional[str] = None) -> List[Dict[str, Any]]:
+        """The library's catalogue as the world serves it (of ``kind`` when given)."""
         return self._call("catalogue", of_kind=kind)["items"]
 
     def needs(self, name: str, **values: float) -> Dict[str, float]:

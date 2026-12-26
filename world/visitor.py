@@ -33,6 +33,10 @@ from .realistic_client import normalize_url
 
 
 class Visitor:
+    """One visitor in a world. It joins when it is made (with the first of its tokens the
+    world takes: see the module); a listening thread then gathers what each tick brings into
+    ``heard``, ``events`` and ``state``. Use it as a context manager, or ``close`` it."""
+
     def __init__(self, url: str, name: str = "Owner", timeout: float = 30.0, token: str = "",
                  token_file=None, admin_token: Optional[str] = None):
         from websockets.sync.client import connect
@@ -82,6 +86,10 @@ class Visitor:
             return json.loads(raw, strict=False)
 
     def _listen(self) -> None:
+        """The listening thread: each tick's state, the lines heard (not its own) and the
+        events, gathered under the lock, waking whoever waits in ``wait_for``, until the
+        visitor is closed or the connection fails. Other messages and binary frames are passed
+        over."""
         while self._open:
             try:
                 raw = self._socket.recv(timeout=1.0)
@@ -104,9 +112,12 @@ class Visitor:
 
     # ------------------------------------------------------------------ acting
     def say(self, text: str) -> None:
+        """Say ``text`` aloud in the house."""
         self._socket.send(json.dumps({"type": "say", "text": text}))
 
     def walk(self, forward: float = 0.0, strafe: float = 0.0, turn: float = 0.0) -> None:
+        """Walk forward, sideways (``strafe``) and turning, as an ``Action`` does; the world
+        holds it until it is changed."""
         self._socket.send(json.dumps({"type": "input", "forward": forward, "strafe": strafe,
                                       "turn": turn}))
 
@@ -116,6 +127,7 @@ class Visitor:
                                       "pitch": pitch}))
 
     def verb(self, verb: str, target: Optional[str] = None) -> None:
+        """Do ``verb`` (one of ``world.api.VERBS``) to ``target`` in the next tick."""
         self._socket.send(json.dumps({"type": "verb", "verb": verb, "target": target}))
 
     # ---------------------------------------------------------------- listening
@@ -143,6 +155,8 @@ class Visitor:
         return None
 
     def close(self) -> None:
+        """Leave the world and close the connection; the listening thread stops with it.
+        Calling it again does no harm."""
         self._open = False
         try:
             self._socket.send(json.dumps({"type": "leave"}))

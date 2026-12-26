@@ -92,6 +92,8 @@ class CameraSpec:
 
     @property
     def ideal(self) -> bool:
+        """Whether the camera is a perfect pinhole: no distortion, vignetting, auto-exposure
+        lag, noise, white balance model or motion blur."""
         return (self.k1 == 0.0 and self.k2 == 0.0 and self.vignetting == 0.0
                 and self.ae_time_constant_s == 0.0 and self.full_well_e == 0.0
                 and self.read_noise_e == 0.0 and self.awb_time_constant_s == 0.0
@@ -225,6 +227,12 @@ class ThermalPart:
 
 @dataclass
 class ThermalSpec:
+    """The actuators' heat: off (``enabled`` False) unless a set of sensors models it. Each
+    part (``ThermalPart``) warms with its work and cools to the air, which is ``ambient_c`` at
+    the world's warmth 0.5 and ``ambient_per_warmth_c`` more for each unit of it; past
+    ``warm_c`` the body feels warm, past ``pain_c`` it hurts, and past ``fault_c`` the part
+    overheats (a fault, its work derated) until it cools below ``recover_c``."""
+
     enabled: bool = False
     ambient_c: float = 22.0            # a comfortable room (the world's warmth 0.5)
     ambient_per_warmth_c: float = 40.0  # degrees per unit of the world's warmth scale
@@ -237,6 +245,9 @@ class ThermalSpec:
 
 @dataclass
 class SensorSpec:
+    """A body's whole set of sensors (one of ``SPECS`` by its ``name``, or a sensors section
+    built on one), and where each figure comes from."""
+
     name: str = "ideal"
     camera: CameraSpec = field(default_factory=CameraSpec)
     depth: DepthSpec = field(default_factory=DepthSpec)
@@ -251,13 +262,18 @@ class SensorSpec:
 
     @property
     def ideal(self) -> bool:
+        """Whether these are the ideal senses (the set named ``ideal``): both worlds as they
+        were before API 3."""
         return self.name == "ideal"
 
     def to_dict(self) -> Dict[str, object]:
+        """The spec as plain data (a join's or a body file's ``sensors``)."""
         return asdict(self)
 
     @staticmethod
     def from_dict(data: Dict[str, object]) -> "SensorSpec":
+        """A spec from plain data (``to_dict``): what is not given is the dataclasses'
+        default, and what this version does not know is ignored."""
         return _build(SensorSpec, data)
 
 
@@ -394,10 +410,12 @@ def sensor_spec(value=None) -> SensorSpec:
 
 # ======================================================================= the camera ==
 def to_linear(srgb: np.ndarray) -> np.ndarray:
+    """sRGB values (0..1) to linear light, by the plain 2.2 power."""
     return np.power(np.clip(srgb, 0.0, 1.0), 2.2)
 
 
 def to_srgb(linear: np.ndarray) -> np.ndarray:
+    """Linear light (0..1) to sRGB values, by the plain 1/2.2 power."""
     return np.power(np.clip(linear, 0.0, 1.0), 1.0 / 2.2)
 
 
@@ -446,6 +464,8 @@ class Lens:
 
     @property
     def identity(self) -> bool:
+        """Whether the lens changes nothing: no distortion, and the render is the view's own
+        size."""
         return self.spec.k1 == 0.0 and self.spec.k2 == 0.0 and self.render_size == self.size
 
     def source(self) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -533,6 +553,8 @@ class CameraModel:
 
     @property
     def ideal(self) -> bool:
+        """Whether the camera is a perfect pinhole (``CameraSpec.ideal``): its frames are the
+        render as it is."""
         return self.spec.ideal
 
     def exposure_split(self) -> Tuple[float, float]:
@@ -571,6 +593,11 @@ class CameraModel:
         return out
 
     def _adapt(self, linear: np.ndarray, out: np.ndarray, dt: float) -> None:
+        """Move the camera's adaptation on by ``dt`` seconds after a frame: auto-exposure
+        steps the exposure towards the one that brings the frame's mean luminance (``out``) to
+        ``ae_target``, within the exposure and gain the camera has; white balance steps its
+        gains towards a grey world (each channel's mean to green's, ``linear``), its residual
+        error drifting as a random walk."""
         s = self.spec
         if s.ae_time_constant_s > 0.0:
             mean = float(luminance(out.astype(np.float64) / 255.0).mean())
@@ -585,7 +612,7 @@ class CameraModel:
             self.gains = self.gains + (target - self.gains) * step
             if s.awb_drift > 0.0:
                 self.drift = np.clip(self.drift + self.rng.normal(0.0, s.awb_drift * math.sqrt(dt), 3), -0.15, 0.15)
-                self.drift[1] = 0.0
+                self.drift[1] = 0.0                     # green is the reference: only red and blue drift
 
 
 # ======================================================================== depth ==
@@ -703,10 +730,13 @@ def lens_of(camera: Dict[str, float], size: int) -> Lens:
 
 # ===================================================================== acoustics ==
 def db_gain(db: float) -> float:
+    """Decibels to an amplitude ratio."""
     return 10.0 ** (db / 20.0)
 
 
 def room_volume_surface(rect: Sequence[float], height: float) -> Tuple[float, float]:
+    """The volume (m³) and the surface (m²: floor, ceiling and walls) of a box-shaped room of
+    ``rect`` and ``height``, for Sabine's reverberation time."""
     x0, y0, x1, y1 = rect
     w, d = abs(x1 - x0), abs(y1 - y0)
     return w * d * height, 2.0 * (w * d + w * height + d * height)
@@ -750,6 +780,7 @@ class Arrival:
 
     @property
     def delay_s(self) -> float:
+        """How long the sound takes along this path (seconds)."""
         return self.path_m / SPEED_OF_SOUND
 
 
@@ -856,6 +887,8 @@ MASSES = {"cup": 0.3, "apple": 0.2, "bread": 0.5, "ball": 0.4, "book": 0.6, "lam
 
 
 def mass_of(kind: str, size: float = 0.1) -> float:
+    """A thing's mass (kg): ``MASSES`` for the house's kinds, else from its size at about 300
+    kg/m³, between 50 g and 10 kg."""
     if kind in MASSES:
         return MASSES[kind]
     return float(min(max(300.0 * max(size, 0.02) ** 3, 0.05), 10.0))
@@ -930,16 +963,20 @@ class RobotBody:
 
     @property
     def has_battery(self) -> bool:
+        """Whether it has a battery (a capacity above 0)."""
         return self.capacity_wh > 0.0
 
     @property
     def hottest(self) -> Tuple[str, float]:
+        """The hottest part and its temperature (°C); ``("", ambient)`` without a thermal
+        model."""
         if not self.temperatures:
             return "", self.spec.thermal.ambient_c
         part = max(self.temperatures, key=self.temperatures.get)
         return part, self.temperatures[part]
 
     def warm(self) -> bool:
+        """Whether its hottest part is warm enough to be felt (``warm_c``)."""
         return bool(self.temperatures) and self.hottest[1] >= self.spec.thermal.warm_c
 
     def power(self, speed: float, carrying_kg: float, acting: bool, asleep: bool,
@@ -1021,6 +1058,7 @@ class RobotBody:
         self.faults.append(what)
 
     def derated(self, part: str) -> bool:
+        """Whether ``part`` is overheated: its work is derated until it cools."""
         return f"{part} overheated" in self.faults
 
     def feel(self, energy: float, warmth: float, pain: float, health: float, seconds: float
@@ -1055,6 +1093,8 @@ class RobotBody:
                 "faults": [f for f in self.faults if f.endswith("overheated")]}
 
     def state(self) -> Dict[str, object]:
+        """The battery's charge, whether it is charging, the temperatures and the faults, as
+        plain data."""
         return {"soc": self.soc, "charging": self.charging, "temperatures": dict(self.temperatures),
                 "faults": list(self.faults)}
 
@@ -1159,6 +1199,8 @@ def godot_data() -> Dict[str, object]:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The command line: print a set of sensors as JSON, or (``--write-godot``) write the
+    realistic world's copy of the defaults."""
     import argparse
 
     parser = argparse.ArgumentParser(description="A body's sensors: show a spec, or write the "

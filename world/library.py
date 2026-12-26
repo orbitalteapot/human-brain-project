@@ -79,6 +79,8 @@ class Item:
     added: float = 0.0              # the file's modification time
 
     def to_dict(self, root: Optional[Path] = None) -> Dict[str, object]:
+        """The item as the catalogue lists it, its file relative to ``root`` (its name alone
+        when no root is given or it is not under it)."""
         try:
             rel = str(self.path.relative_to(root)) if root else self.path.name
         except ValueError:
@@ -185,6 +187,8 @@ def _sidecars(path: Path) -> List[Path]:
 
 
 def glob_escape(text: str) -> str:
+    """``text`` with glob's special characters (``[``, ``]``, ``*``, ``?``) made literal, so a
+    film's own name can stand in a glob pattern."""
     return re.sub(r"([\[\]*?])", r"[\1]", text)
 
 
@@ -233,22 +237,26 @@ class _Text(HTMLParser):
         self.skip = 0
 
     def handle_starttag(self, tag, attrs):
+        """Script, style and the head are skipped; a block element begins a new paragraph."""
         if tag in ("script", "style", "head"):
             self.skip += 1
         elif tag in self.BLOCKS:
             self.parts.append("\n\n")
 
     def handle_endtag(self, tag):
+        """The end of a skipped element, or of a block (a paragraph break)."""
         if tag in ("script", "style", "head"):
             self.skip = max(0, self.skip - 1)
         elif tag in self.BLOCKS:
             self.parts.append("\n\n")
 
     def handle_data(self, data):
+        """Text, kept unless it is inside a skipped element."""
         if not self.skip:
             self.parts.append(data)
 
     def text(self) -> str:
+        """The text read so far."""
         return "".join(self.parts)
 
 
@@ -386,6 +394,7 @@ class FilmReader:
         self.lock = threading.Lock()
 
     def close(self) -> None:
+        """Close the film's file (an error closing it is ignored)."""
         try:
             self.container.close()
         except Exception:
@@ -515,6 +524,10 @@ class Library:
         return self
 
     def _describe(self, item: Item) -> None:
+        """Fill in what a file says of itself: a film's or a track's length and title (a
+        track's artist before its title), and where a film's dialogue comes from; an EPUB's
+        title. Raises for a file PyAV cannot read, and OSError for a film with no picture:
+        ``scan`` leaves such a file out."""
         if item.kind in ("film", "music"):
             import av
 
@@ -538,6 +551,9 @@ class Library:
 
     @staticmethod
     def _dialogue_source(path: Path) -> str:
+        """Where a film's dialogue will come from: "srt" or "vtt" (a subtitle file beside it),
+        "transcript" (a transcription sidecar), "embedded" (a text subtitle stream inside it),
+        or "" (none yet)."""
         for side in _sidecars(path):
             return side.suffix.lower().lstrip(".")
         if path.with_name(path.stem + TRANSCRIPT_SUFFIX).exists():
@@ -554,14 +570,17 @@ class Library:
 
     # ---------------------------------------------------------------- catalogue --
     def get(self, item_id: str) -> Item:
+        """The item ``item_id``; KeyError for one the library does not hold."""
         if item_id not in self.items:
             raise KeyError(f"nothing in the library is called {item_id!r}")
         return self.items[item_id]
 
     def catalogue(self, kind: Optional[str] = None) -> List[Dict[str, object]]:
+        """Every item (of ``kind``, when given) as the catalogue lists it (``Item.to_dict``)."""
         return [i.to_dict(self.root) for i in self.items.values() if kind is None or i.kind == kind]
 
     def of_kind(self, kind: str) -> List[Item]:
+        """Every item of ``kind`` ("film", "book" or "music")."""
         return [i for i in self.items.values() if i.kind == kind]
 
     def pending(self) -> List[Item]:
@@ -607,6 +626,9 @@ class Library:
 
     # ------------------------------------------------------------------- frames --
     def reader(self, item_id: str, size: int = 224, fit: str = "crop") -> FilmReader:
+        """A ``FilmReader`` of ``item_id`` at ``size`` and ``fit``, kept open for the next
+        frames; only the ``readers`` used last are kept, the one used longest ago closed
+        first."""
         key = (item_id, int(size), fit)
         with self._lock:
             reader = self._readers.get(key)
@@ -625,10 +647,14 @@ class Library:
         return self.reader(item_id, size, fit).frame_at(moment)
 
     def audio(self, item_id: str, start: float, seconds: float, rate: int = 16000, channels: int = 1) -> np.ndarray:
+        """``seconds`` of a film's or a track's sound from ``start``, as PCM16 samples at
+        ``rate`` (``read_audio``)."""
         return read_audio(self.get(item_id).path, start, seconds, rate, channels)
 
     # -------------------------------------------------------------------- books --
     def text(self, item_id: str) -> str:
+        """A book's whole text: an EPUB's chapters, a PDF's pages, else the file read as
+        UTF-8."""
         item = self.get(item_id)
         suffix = item.path.suffix.lower()
         if suffix == ".epub":
@@ -638,6 +664,9 @@ class Library:
         return item.path.read_text(encoding="utf-8", errors="replace")
 
     def pages(self, item_id: str) -> List[str]:
+        """A book's pages (``paginate``), cut once and kept; the book's ``duration`` becomes
+        its number of pages. A book that cannot be read is one page that says so. Raises
+        KeyError for an item that is not a book."""
         if item_id not in self._pages:
             item = self.get(item_id)
             if item.kind != "book":
@@ -655,6 +684,7 @@ class Library:
         return pages[number - 1] if 1 <= number <= len(pages) else ""
 
     def close(self) -> None:
+        """Close every film reader it holds."""
         with self._lock:
             for reader in self._readers.values():
                 reader.close()
@@ -773,6 +803,8 @@ def create_app(library: Library):
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The command line: ``list`` prints what it found, ``pending`` the films still without
+    dialogue, and ``serve`` serves the library to the home network until stopped."""
     parser = argparse.ArgumentParser(description="The owner's library of films, books and music.")
     parser.add_argument("command", choices=("list", "pending", "serve"))
     parser.add_argument("--root", required=True, help="the library folder (local or a NAS mount)")

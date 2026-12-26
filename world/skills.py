@@ -70,6 +70,8 @@ class Goal:
     stand_off: float = 0.8
 
     def distance(self, x: float, y: float) -> float:
+        """How far (x, y) is from the goal: from the nearest of its boxes, from its segment,
+        or from a point's edge (its centre less ``size``)."""
         if self.kind == "boxes":
             return min(_rect_distance(x, y, *b) for b in self.boxes)
         if self.kind == "segment":
@@ -132,15 +134,19 @@ class FloorPlan:
 
     # ------------------------------------------------------------------ cells
     def cell(self, x: float, y: float) -> int:
+        """The index of the cell (x, y) is in, clamped to the plan's edge."""
         i = min(max(int((x - self.x0) / GRID), 0), self.nx - 1)
         j = min(max(int((y - self.y0) / GRID), 0), self.ny - 1)
         return j * self.nx + i
 
     def centre(self, index: int) -> Tuple[float, float]:
+        """The centre (x, y) of cell ``index``, in metres."""
         j, i = divmod(index, self.nx)
         return self.x0 + (i + 0.5) * GRID, self.y0 + (j + 0.5) * GRID
 
     def blocked(self, index: int, extra: Set[int]) -> bool:
+        """Whether cell ``index`` cannot be walked through: solid, or one of the ``extra``
+        cells (round small obstacles on the floor, ``discs``)."""
         return bool(self.solid[index]) or index in extra
 
     def discs(self, discs: Sequence[Tuple[float, float, float]]) -> Set[int]:
@@ -287,6 +293,11 @@ def _segment_grid(X, Y, ax, ay, bx, by):
 # ------------------------------------------------------------------------ skills --
 @dataclass
 class Skill:
+    """One skill under way: the verb, its target and the held thing it uses; for a timed
+    skill, its length and the ticks done; for ``go_to``, the path, the goal, whether the plan
+    reaches it, the metres planned and walked, how long it has waited for someone or been
+    stuck, and how often it planned again."""
+
     verb: str
     target: Optional[str]
     item: Optional[str] = None
@@ -304,6 +315,8 @@ class Skill:
 
     @property
     def progress(self) -> float:
+        """How far along it is, 0 to 1: metres walked over metres planned, or ticks done over
+        its length."""
         if self.verb == "go_to":
             return min(self.walked / self.length, 1.0) if self.length > 1e-6 else 1.0
         return min(self.done / self.ticks, 1.0) if self.ticks else 1.0
@@ -323,6 +336,10 @@ class Skills:
 
     # --------------------------------------------------------------- requests
     def request(self, agent, verb: str, target: Optional[str], item: Optional[str]) -> None:
+        """A verb the body asked for this tick. ``stop`` ends what it does and forgets what
+        waited. While it is busy, the same verb for the same target is carrying on, one other
+        verb waits (``queued``), and any more is refused, said at most once a second.
+        Otherwise it starts."""
         world = self.world
         if verb == "stop":
             if agent.skill is not None or agent.queued is not None:
@@ -342,7 +359,7 @@ class Skills:
             if agent.queued is None:
                 agent.queued = (verb, target, item)
                 return
-            if world.tick - agent.last_busy >= 5:
+            if world.tick - agent.last_busy >= 5:      # said at most once a second, not every tick
                 agent.last_busy = world.tick
                 text = f"you are busy: you are still {DOING.get(running.verb, running.verb + 'ing')}"
                 world._event(agent, text)
@@ -351,6 +368,9 @@ class Skills:
         self.start(agent, verb, target, item)
 
     def start(self, agent, verb: str, target: Optional[str], item: Optional[str]) -> None:
+        """Begin ``verb``: ``go_to`` plans its walk; a skill this body does within its tick is
+        done now; a timed one is first checked for what the body could already know (out of
+        reach, its hands full, too heavy) and then runs for its ticks."""
         world = self.world
         if verb == "go_to":
             self._go(agent, target)
@@ -389,6 +409,9 @@ class Skills:
 
     # --------------------------------------------------------------- each tick
     def advance(self, agent) -> None:
+        """One tick of the skill under way: a step of the walk, or a tick of a timed skill
+        (done at its last tick, which gives its result). When it has finished, the skill that
+        waited starts."""
         skill = agent.skill
         if skill is None:
             return
@@ -409,6 +432,8 @@ class Skills:
             self.start(agent, verb, target, item)
 
     def cancel(self, agent) -> None:
+        """Forget the skill under way and the one that waited, saying nothing (a robot
+        bridge's controllers stopped them)."""
         agent.skill, agent.queued = None, None
 
     def activity(self, agent) -> str:
@@ -448,6 +473,8 @@ class Skills:
 
     # ------------------------------------------------------------------ go
     def floor_plan(self, agent) -> FloorPlan:
+        """The floor plan for a body of this radius and step, built once and kept: the house's
+        walls, its doors, and the furniture boxes too tall to step over."""
         key = (round(agent.radius, 3), round(agent.spec.step_over, 3))
         plan = self._plans.get(key)
         if plan is None:
@@ -464,6 +491,9 @@ class Skills:
         return plan
 
     def goal_of(self, agent, kind: str, obj) -> Goal:
+        """Where a walk to ``obj`` (of ``kind``) ends: near a thing, a piece of furniture's
+        boxes, a door's, a window's or the mirror's segment, a room lamp's switch, or a body
+        (at least 0.6 m off). It stops ``STAND_OFF`` of the body's reach away."""
         world = self.world
         stand_off = STAND_OFF * agent.reach
         if kind == "thing":
@@ -485,6 +515,10 @@ class Skills:
         return f"the {getattr(obj, 'kind', kind)}"
 
     def _go(self, agent, target: Optional[str]) -> None:
+        """Start a walk to ``target``. It is refused, said, and what waited forgotten, when
+        there is nothing like it there, it is the body itself, the body is not standing, or no
+        way is found; nothing happens when the body already holds it. Within reach already,
+        only turning to face it is left; otherwise a path is planned and the walk begins."""
         world = self.world
         kind, obj = world.resolve(agent, target) if target is not None else (None, None)
         if kind is None or kind == "self":
@@ -607,6 +641,10 @@ class Skills:
         return True
 
     def _blocked(self, agent, skill: Skill, hit: str, moved: float) -> bool:
+        """The walk ran into ``hit`` this tick, after ``moved`` metres. A closed door ends it;
+        someone in the way is waited for ``WAIT_TICKS`` ticks; anything else is planned round,
+        twice at most, once it has been stuck three ticks, and then ends it. Returns whether
+        the walk is over."""
         world = self.world
         agent.speed = moved / TICK_SECONDS
         if hit in world.doors and not world.doors[hit].open:

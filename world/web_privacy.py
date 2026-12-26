@@ -86,6 +86,7 @@ class Cleaned:
 
     @property
     def changed(self) -> bool:
+        """Whether anything was taken out."""
         return any(self.removed.values())
 
 
@@ -114,6 +115,9 @@ def names_in(path: PathLike) -> List[str]:
 
 
 def _names_of(data) -> List[str]:
+    """The names in a source file's parsed JSON: a participants registry's people (not a
+    forgotten one's), a household file's people, a visitors file's visitors, a JSON names
+    list, or a bare list of strings; each with its spaces made single."""
     out: List[str] = []
     if isinstance(data, dict):
         if isinstance(data.get("people"), dict):                 # the participants registry
@@ -130,6 +134,11 @@ def _names_of(data) -> List[str]:
 
 
 def _pattern(names: Iterable[str]) -> Optional[re.Pattern]:
+    """One regular expression for all of ``names``, matched whole, in any letter case, where
+    they stand alone (see the module): each name of two letters or more, and each word of
+    three letters or more of a name of several words. Longest first, so a full name is taken
+    before a word of it; the words of a name may be joined in the text by spaces, underscores
+    or dashes. None when there is no name to match."""
     forms = set()
     for name in names:
         name = " ".join(str(name).split())
@@ -263,6 +272,8 @@ def write_names(sources: Sequence[PathLike], out: PathLike, mode: int = 0o640) -
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The command line: ``names`` writes the names-only file, ``check`` prints what a text
+    would become and how much of each kind was taken out. Returns the exit status."""
     parser = argparse.ArgumentParser(prog="python -m world.web_privacy",
                                      description="The names the web gateway strips, and a check of a text.")
     sub = parser.add_subparsers(dest="command", required=True)

@@ -165,6 +165,8 @@ class Memory:
 
     @staticmethod
     def room_at(rooms: List[Dict[str, object]], x: float, y: float) -> str:
+        """The room (of the world's ``rooms``, as its ``hosted`` message gives them) that
+        holds (x, y), or "outside"."""
         for room in rooms:
             x0, y0, x1, y1 = room["rect"]
             if x0 <= x <= x1 and y0 <= y <= y1:
@@ -172,6 +174,10 @@ class Memory:
         return "outside"
 
     def update(self, perception: Dict[str, object], rooms: List[Dict[str, object]]) -> None:
+        """Take in one perception as the person's own senses give it: where each thing seen is
+        (worked out from their own pose and the thing's direction and distance; reflections
+        left out), who was seen where, what was heard and what happened, and their beliefs as
+        the world keeps them."""
         obs = perception.get("observation", {})
         me = perception.get("person", {})
         body = obs.get("body", {})
@@ -212,6 +218,7 @@ class Memory:
             self.beliefs = list(me["beliefs"])
 
     def note(self, text: str, when: str = "") -> None:
+        """Keep a note the model wrote, stamped ``when`` if given."""
         if text:
             self.notes.append(f"[{when}] {text}" if when else text)
 
@@ -233,6 +240,8 @@ class Memory:
         return out
 
     def save(self, force: bool = False) -> None:
+        """Write the memory to its file (the whole file replaced), at most every 30 seconds
+        unless ``force``; nothing without a file."""
         if self.path is None or (not force and time.monotonic() - self.saved_at < 30.0):
             return
         self.saved_at = time.monotonic()
@@ -254,6 +263,8 @@ class Pace:
         self.calls: Deque[float] = deque()
 
     def ready(self, urgent: bool = False) -> bool:
+        """Whether a call may start now: fewer than ``per_minute`` in the last minute and,
+        unless ``urgent`` (someone waits for an answer), ``least`` seconds since the last."""
         now = self.clock()
         while self.calls and now - self.calls[0] > 60.0:
             self.calls.popleft()
@@ -262,6 +273,7 @@ class Pace:
         return len(self.calls) < self.per_minute
 
     def take(self) -> None:
+        """Count a call starting now."""
         self.calls.append(self.clock())
 
 
@@ -310,6 +322,10 @@ class HostedPerson:
 
     # what the world says --
     def receive(self, message: Dict[str, object]) -> None:
+        """Take in a message from the world: a perception (into the memory; the lines said to
+        them that still wait for an answer; the goals that ended, after which they choose
+        again soon), or the reply to a goal or a line (a refusal, or a line the world guarded,
+        logged)."""
         kind = message.get("type")
         if kind == "perception":
             self.latest = message
@@ -325,7 +341,7 @@ class HostedPerson:
                     tick = int(message.get("observation", {}).get("tick", 0))
                     every = int(float(self.settings["decide_every_seconds"]) / float(self.hello.get("tick_seconds", 0.2)))
                     self.last_decided = min(self.last_decided, tick - every + 10)
-            del self.pending[:-6]
+            del self.pending[:-6]                         # the newest six lines said to them are enough
         elif kind in ("goal", "said"):
             self.history.append({"reply": message})
             if kind == "goal" and not message.get("ok"):
@@ -339,6 +355,10 @@ class HostedPerson:
 
     # deciding --
     def step(self, executor: ThreadPoolExecutor, send: Callable[[Dict[str, object]], None]) -> None:
+        """One turn of the runner for this person, never blocking. A finished answer is
+        delivered. Otherwise, unless a scenario has them or they are away or asleep, the model
+        is asked (on the executor's threads) when someone waits for an answer or
+        ``decide_every_seconds`` have passed, as far as the pace allows."""
         if self.future is not None and self.future.done():
             future, self.future = self.future, None
             self._deliver(future, send)
@@ -370,6 +390,11 @@ class HostedPerson:
         self.future = executor.submit(self.model, messages)
 
     def _deliver(self, future: Future, send: Callable[[Dict[str, object]], None]) -> None:
+        """Act on the model's finished answer: its note kept, its words passed through the
+        honesty rule, and its goal (with the words) or the words alone sent to the world, as
+        the reply to the last line said to them. A failed call, an answer that comes after a
+        scenario began, a goal already under way, and plain-text chatter nobody asked for
+        change nothing."""
         try:
             text = future.result()
         except Exception as error:                          # slow, down, refused: the routine goes on
@@ -414,6 +439,11 @@ class HostedPerson:
 
     # the prompt --
     def prompt(self, perception: Dict[str, object], said: List[Dict[str, object]]) -> List[Dict[str, str]]:
+        """The chat messages for the model. The system message: their role card, the honesty
+        rule, how to answer (one JSON object), the goals and the places. Then what they
+        perceive now (where they are, the day, their routine and goal, the household's mode,
+        what they see and what is playing), what they remember, the talk and events of late,
+        their notes, and the lines said to them that wait for an answer."""
         hello = self.hello
         card = hello.get("card", {})
         goals = hello.get("goals", {})
@@ -521,12 +551,15 @@ class PeopleHost:
             self.people[name] = HostedPerson(name, model, self.settings, self.nature, memory, self.log, clock)
 
     def log(self, line: str) -> None:
+        """Keep ``line`` (the newest 2,000) and pass it to the log given."""
         self.lines.append(line)
         del self.lines[:-2000]
         if self._log is not None:
             self._log(line)
 
     def start(self) -> None:
+        """Host every person it has a model for (``link.open``), keeping each one's ``hosted``
+        message."""
         for name, person in self.people.items():
             person.hello = self.link.open(name, self.every)
             self.log(f"{name}: hosted ({person.hello.get('world', 'world')})")
@@ -543,6 +576,7 @@ class PeopleHost:
             person.memory.save()
 
     def busy(self) -> bool:
+        """Whether any person's model call is still running."""
         return any(p.future is not None and not p.future.done() for p in self.people.values())
 
     def settle(self, timeout: float = 10.0) -> None:
@@ -553,12 +587,15 @@ class PeopleHost:
         self.pump()
 
     def run(self, seconds: Optional[float] = None, interval: float = 0.05) -> None:
+        """Pump every ``interval`` seconds, for ``seconds`` (default: until interrupted)."""
         end = None if seconds is None else time.monotonic() + seconds
         while end is None or time.monotonic() < end:
             self.pump()
             time.sleep(interval)
 
     def close(self) -> None:
+        """Save every memory and release everyone back to their routines; calls in flight are
+        dropped."""
         for person in self.people.values():
             person.memory.save(force=True)
         try:
@@ -585,6 +622,9 @@ class SocketLink:
         self.lock = threading.Lock()
 
     def open(self, name: str, every: Optional[int] = None) -> Dict[str, object]:
+        """Host ``name`` on a connection of its own (``every``: ticks between perceptions) and
+        start reading it on a thread; returns the ``hosted`` message. Raises PermissionError
+        when the world refuses."""
         from websockets.sync.client import connect
 
         self.every[name] = every
@@ -607,6 +647,8 @@ class SocketLink:
         return reply
 
     def _read(self, name: str, socket) -> None:
+        """The reading thread for ``name``: each JSON message queued for ``poll`` until the
+        connection ends, then the person is marked to be hosted again in two seconds."""
         try:
             for raw in socket:
                 if isinstance(raw, (bytes, bytearray)):
@@ -625,6 +667,9 @@ class SocketLink:
                 self.retry_at[name] = time.monotonic() + 2.0
 
     def poll(self, name: str) -> List[Dict[str, object]]:
+        """The messages that came for ``name`` since the last poll. A connection that dropped
+        is opened again here (the world restarted, or the line dropped), its ``hosted``
+        message among them; a failed try is tried again five seconds later."""
         with self.lock:
             queue = self.queues.get(name)
             out = list(queue) if queue else []
@@ -641,6 +686,8 @@ class SocketLink:
         return out
 
     def send(self, name: str, message: Dict[str, object]) -> None:
+        """Send ``message`` for ``name``; nothing when it has no connection or the send fails
+        (the reading thread notices a dropped connection)."""
         socket = self.sockets.get(name)
         if socket is None:
             return
@@ -650,6 +697,7 @@ class SocketLink:
             pass
 
     def close(self, name: Optional[str] = None) -> None:
+        """Release ``name`` (default: everyone hosted) and close their connections."""
         for each in ([name] if name else list(self.sockets)):
             socket = self.sockets.pop(each, None)
             self.retry_at.pop(each, None)
@@ -707,6 +755,9 @@ def models_for(household: Dict[str, object], default_url: Optional[str], default
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    """The command line: host every person with a model (their own ``mind``, or ``--mind``) in
+    the world at ``--world`` until stopped. Returns the exit status: 2 for an address off the
+    home network, 1 when there is no one to host."""
     parser = argparse.ArgumentParser(description="Play the people of the house with small models on the home network.")
     parser.add_argument("--world", default="ws://127.0.0.1:8800/ws", help="the world's socket (either world)")
     parser.add_argument("--household", default=None, help="the household file (default world/household.json)")

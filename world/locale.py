@@ -66,6 +66,9 @@ class Locale:
     precipitation_mm: Tuple[float, ...] = OSLO_PRECIPITATION_MM
 
     def zone(self) -> Optional[dt.tzinfo]:
+        """The house's time zone from the zone database; None when this machine has none (or
+        does not know the zone), and then the file's own rule (``utc_offset_hours``,
+        ``summer_time``) is used."""
         if ZoneInfo is None:
             return None
         try:
@@ -104,6 +107,7 @@ class Locale:
         return wall.replace(tzinfo=zone).utcoffset().total_seconds() / 3600.0
 
     def today(self) -> dt.date:
+        """The date in the house now."""
         return self.now().date()
 
     def where(self) -> str:
@@ -134,6 +138,9 @@ _LOADED: Dict[str, Tuple[Tuple[str, int, int, int], "Locale"]] = {}
 
 
 def _read_locale(path: Path) -> Locale:
+    """The locale a file gives: its known fields (any others are ignored), the latitude and
+    longitude as numbers, and the climate's twelve months of each. Raises ValueError for a
+    file that is not JSON, a place off the earth, or a climate without twelve months."""
     data = json.loads(path.read_text())
     known = {f: data[f] for f in Locale.__dataclass_fields__ if f in data}
     for name in ("latitude", "longitude"):

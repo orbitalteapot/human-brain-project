@@ -198,6 +198,11 @@ def _false_belief(world, floor: Floor) -> Dict[str, object]:
 
 
 def _laid(floor: Floor, room: str, centre: Point, turn: float, flip: float) -> Optional[Dict[str, Point]]:
+    """The false-belief staging (``FALSE_BELIEF``) laid around ``centre`` of ``room``: each
+    spot's offset turned by ``turn`` radians (and mirrored across the long axis when ``flip``
+    is -1), moved to the nearest free floor apart from the spots already laid. None when a
+    spot finds no floor, or when the lines of sight the scenario needs are blocked: the being
+    must see the basket and the box, Marit the box and Tobias the basket."""
     c, s = math.cos(turn), math.sin(turn)
     spots: Dict[str, Point] = {}
     for name, (u, v) in FALSE_BELIEF.items():

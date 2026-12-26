@@ -435,6 +435,10 @@ class DnsResolver:
         return found
 
     def _lookup(self, host: str, qtype: int, deadline: float) -> List[str]:
+        """The addresses of type ``qtype`` (A or AAAA) for ``host``, following its CNAME chain
+        as the answers give it, and asking again for the name the chain ends at when an answer
+        stops there (``_CNAME_HOPS`` names at most). Empty for a name that does not exist
+        (NXDOMAIN)."""
         name = host.rstrip(".").lower()
         for _ in range(_CNAME_HOPS):
             rcode, records = self._ask(name, qtype, deadline)
@@ -453,12 +457,17 @@ class DnsResolver:
         raise socket.gaierror(f"{host}: more than {_CNAME_HOPS} names in a row")
 
     def _ask(self, name: str, qtype: int, deadline: float) -> Tuple[int, List[Tuple[str, int, str]]]:
+        """Ask each server in turn for ``name``'s records of ``qtype`` (a fresh random id each
+        time), over UDP and again over TCP when the answer was cut, until one answers or
+        ``deadline`` passes. Returns ``(rcode, records)`` for an answer or "no such name";
+        raises the last failure when no server gave either."""
         wire = _dns_name(name)
         last: Exception = socket.gaierror(f"{name}: no DNS server answered")
         for family, where in self.servers:
             if time.monotonic() >= deadline:
                 break
             ident = secrets.randbits(16)
+            # Flags 0x0100: a standard query, recursion desired; one question, no other records.
             query = _DNS_HEADER.pack(ident, 0x0100, 1, 0, 0, 0) + wire + struct.pack(">HH", qtype, 1)
             try:
                 rcode, truncated, records = self._udp(family, where, query, ident, wire, qtype, deadline)
@@ -475,6 +484,10 @@ class DnsResolver:
     @staticmethod
     def _udp(family: int, where: Tuple, query: bytes, ident: int, wire: bytes, qtype: int,
              deadline: float) -> Tuple[int, bool, List[Tuple[str, int, str]]]:
+        """One question over UDP on a socket connected to the server (the kernel drops
+        datagrams from anyone else), waiting until ``deadline`` for a datagram that answers
+        it: one that is not its answer is passed over. Returns ``(rcode, truncated,
+        records)``."""
         with socket.socket(family, socket.SOCK_DGRAM) as sock:
             sock.connect(where)                              # only the server's datagrams arrive
             sock.send(query)
@@ -569,6 +582,9 @@ class Blocklist:
         self._load()
 
     def _load(self) -> None:
+        """Read the blocklist again when a file changed (or was never read): the entries given
+        and each file's lines, a ``#`` comment cut off, as domains (``*.`` and dots trimmed)
+        and ``keyword:`` entries. A file that cannot be read adds nothing."""
         with self._lock:
             stamp = []
             for path in self.paths:
@@ -651,6 +667,10 @@ class Reader(HTMLParser):
 
     # -------------------------------------------------------------- the parser
     def handle_starttag(self, tag: str, attrs) -> None:
+        """An element begins: the title is collected apart; a skipped element (script, style,
+        a form...) hides everything inside it; a heading becomes a ``#`` line, a list item a
+        ``-`` line, a block a paragraph or a line, a table cell a space; a link to an http(s)
+        address begins."""
         tag = tag.lower()
         if tag == "title":
             self._in_title = True
@@ -689,6 +709,9 @@ class Reader(HTMLParser):
                     self._link = (url.split("#", 1)[0] or url, len(self._out))
 
     def handle_endtag(self, tag: str) -> None:
+        """An element ends: a skipped one ends its hiding; a link ends and, when it has text,
+        gets its number ``[n]`` after that text; a heading, a block or a list item ends its
+        line or paragraph."""
         tag = tag.lower()
         if tag == "title":
             self._in_title = False
@@ -716,6 +739,8 @@ class Reader(HTMLParser):
             self._newline(1)
 
     def handle_data(self, data: str) -> None:
+        """Text: kept for the title, nothing inside a skipped element, as it is inside
+        ``pre``, and otherwise with its white space made single."""
         if self._in_title:
             self.title += data
             return
@@ -751,6 +776,8 @@ class Reader(HTMLParser):
         return number
 
     def text(self) -> str:
+        """The text read so far: lines trimmed of extra spaces, empty lines dropped, and
+        paragraphs one blank line apart."""
         raw = "".join(self._out)
         paragraphs = []
         for block in re.split(r"\n\s*\n", raw):
@@ -796,6 +823,9 @@ class _PinnedHTTP(http.client.HTTPConnection):
 
 
 class _PinnedHTTPS(http.client.HTTPSConnection):
+    """HTTPS to ``host``, made to one of ``addresses`` (already checked, never resolved
+    again), the certificate checked for ``host``."""
+
     def __init__(self, host: str, port: int, addresses: Sequence[Tuple[int, Tuple]], timeout: float,
                  context: ssl.SSLContext):
         super().__init__(host, port, timeout=timeout, context=context)
@@ -811,6 +841,7 @@ class _UnixHTTP(http.client.HTTPConnection):
         self._path = path
 
     def connect(self) -> None:
+        """Connect to the Unix socket at its path."""
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         sock.settimeout(self.timeout)
         try:
@@ -831,6 +862,10 @@ class _HomeHTTP(http.client.HTTPConnection):
 
 @dataclass
 class Response:
+    """A page as it came back: where it ended up (after ``redirects``), its status, content
+    type, charset, the body (up to the size limit: ``truncated`` when cut) and the headers
+    (never a cookie)."""
+
     url: str
     status: int
     content_type: str
@@ -923,6 +958,9 @@ class Gateway:
         return self._done(result, who)
 
     def status(self) -> Dict[str, Any]:
+        """What it is, for ``status`` and the start-up line: the protocol, safe search, where
+        its search engine is, the blocklist's size, how names are resolved, how many names it
+        strips, robots.txt, the rate limit, and its counts."""
         return {"protocol": PROTOCOL, "safe_search": self.config["safe_search"],
                 "searxng": _where(self.config["searxng"]), "blocklist": len(self.blocklist),
                 "resolver": ("dns " + ", ".join(self.resolver.names)) if isinstance(self.resolver, DnsResolver)
@@ -947,6 +985,10 @@ class Gateway:
         return self.config.get("audit_detail") == "minimal"
 
     def _audit(self, result: Dict[str, Any], who: str) -> None:
+        """Append one line to its own audit log (``audit_log``, never through a link): who
+        asked, what and with what result. ``audit_detail = "minimal"`` (the gateway PC) keeps
+        no query, no address and no reason; never the page's text either way. A log it cannot
+        write is said, and the answer goes on."""
         path = self.config.get("audit_log")
         if not path:
             return
@@ -1036,6 +1078,11 @@ class Gateway:
 
     def _get(self, url: str, deadline: float, accept: Sequence[str], max_bytes: int,
              robots: bool = True) -> Response:
+        """GET ``url``: each hop's address checked (``_check``) and its host resolved and
+        checked (``_addresses``), robots.txt asked unless ``robots`` is False, the connection
+        pinned to a checked address, and each redirect followed and checked the same way,
+        ``redirects`` at most, within ``deadline``. Raises ``Refused`` (with its code) for
+        every way it can fail."""
         hops: List[str] = []
         current = url
         for _ in range(int(self.config["redirects"]) + 1):
@@ -1079,6 +1126,9 @@ class Gateway:
         raise Refused(f"more than {self.config['redirects']} redirects", "redirects")
 
     def _read(self, response, url: str, deadline: float, max_bytes: int, hops: List[str]) -> Response:
+        """Read a response's body up to ``max_bytes`` (``truncated`` when cut, or when
+        ``deadline`` passed), unpacking gzip or deflate; any other content encoding is
+        refused, and so is broken compressed data. Its cookies are dropped."""
         kind = (response.getheader("Content-Type") or "").split(";")
         mime = kind[0].strip().lower()
         charset = ""
@@ -1090,6 +1140,7 @@ class Gateway:
         if encoding not in ("identity", "", "gzip", "x-gzip", "deflate"):
             raise Refused(f"the page came encoded as {encoding}, which it cannot read", "encoding")
         chunks, size, truncated = [], 0, False
+        # Compressed, up to four times the limit is read; what it unpacks to past the limit is cut below.
         raw_limit = max_bytes + 1 if encoding in ("identity", "") else max_bytes * 4 + 1
         while True:
             if self.clock() > deadline:
@@ -1116,6 +1167,10 @@ class Gateway:
         return Response(url, int(response.status), mime, charset, body, truncated, hops, headers)
 
     def _page(self, response: Response) -> Dict[str, Any]:
+        """A response as a page it can read: an error status, a PDF, or anything but HTML or
+        plain text is refused. The text is decoded by its charset (the header's, else the
+        page's own ``meta``, else UTF-8), HTML read as text with numbered links, cut at
+        ``max_chars``, and hashed."""
         if response.status >= 400:
             raise Refused(f"the site answered {response.status}", f"http {response.status}")
         mime = response.content_type
@@ -1146,6 +1201,10 @@ class Gateway:
 
     # -------------------------------------------------------------- robots.txt
     def _robots_allow(self, scheme: str, host: str, port: int, url: str, deadline: float) -> bool:
+        """Whether robots.txt lets it read ``url``, read once an hour for each scheme, host
+        and port. A server error, or a site that cannot be reached, allows nothing; a missing
+        robots.txt, or one it may not fetch (an address it refuses itself), allows everything:
+        the page is then checked on its own."""
         key = f"{scheme}://{host}:{port}"
         now = self.clock()
         with self._robots_lock:
@@ -1178,6 +1237,11 @@ class Gateway:
 
     # -------------------------------------------------------------- SearXNG
     def _searxng(self, query: str, page: int) -> List[Dict[str, Any]]:
+        """Ask the house's SearXNG (a ``unix:`` socket, or http on the home network only) for
+        ``query``'s ``page`` of results, in JSON with the configured safe search and language:
+        each http(s) result once, not on the blocklist, numbered with its title, address and
+        snippet, up to ``max_results``. Raises ``Refused`` when there is no search engine, it
+        is off the home network, or it does not answer in JSON."""
         where = str(self.config["searxng"] or "")
         if not where:
             raise Refused("the house has no search engine set up (searxng in the gateway's settings)",
@@ -1248,6 +1312,8 @@ def _where(searxng: str) -> str:
 
 # ------------------------------------------------------------------ the wire
 def _exactly(conn: socket.socket, size: int, deadline: float) -> bytes:
+    """Exactly ``size`` bytes from ``conn`` before ``deadline``. Raises on a timeout, or when
+    the connection closes before they have all come."""
     chunks, got = [], 0
     while got < size:
         left = deadline - time.monotonic()
@@ -1263,6 +1329,7 @@ def _exactly(conn: socket.socket, size: int, deadline: float) -> bytes:
 
 
 def send_message(conn: socket.socket, value: Any, timeout: float = IO_SECONDS) -> None:
+    """Send ``value`` as one message: a 4-byte big-endian length, then its compact UTF-8 JSON."""
     body = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     conn.settimeout(timeout)
     conn.sendall(_HEADER.pack(len(body)) + body)
@@ -1270,6 +1337,10 @@ def send_message(conn: socket.socket, value: Any, timeout: float = IO_SECONDS) -
 
 def receive_message(conn: socket.socket, limit: int, timeout: float = IO_SECONDS,
                     idle: Optional[float] = None) -> Optional[Any]:
+    """The next message from ``conn`` (the framing of ``send_message``), or None when the peer
+    closed the connection, or, with ``idle``, sent nothing for that long. Once its first byte
+    has come, the rest must within ``timeout``. Raises ``GatewayError`` for a message over
+    ``limit`` bytes or one that is not JSON."""
     conn.settimeout(idle if idle is not None else timeout)
     try:
         first = conn.recv(1)
@@ -1296,6 +1367,8 @@ def peer_credentials(conn: socket.socket) -> Tuple[int, int, int]:
 
 
 def account_ids(names: Iterable[Union[str, int]]) -> List[int]:
+    """The numeric account ids of ``names`` (a number is taken as it is, a name is looked up).
+    Raises KeyError for an account this machine does not have."""
     import pwd
 
     out = []
@@ -1338,6 +1411,9 @@ class GatewayServer:
         self.refused = 0
 
     def bind(self) -> "GatewayServer":
+        """Make its socket, with mode ``socket_mode``. A stale socket left by an earlier run
+        is replaced; anything else at that path, or a socket another gateway answers, is a
+        ValueError."""
         path = self.socket_path
         if path.is_symlink() or path.exists():
             if not stat.S_ISSOCK(os.lstat(path).st_mode):
@@ -1361,6 +1437,7 @@ class GatewayServer:
         return self
 
     def start(self) -> "GatewayServer":
+        """Serve on a thread of its own, binding first if it is not yet bound."""
         if self._server is None:
             self.bind()
         self._thread = threading.Thread(target=self.serve_forever, daemon=True, name="web-gateway")
@@ -1368,6 +1445,10 @@ class GatewayServer:
         return self
 
     def serve_forever(self) -> None:
+        """Accept connections until stopped. Each peer's account is read from the socket
+        (``credentials``): one that is neither the life's nor the owner's is refused, told
+        why, and so is one past ``max_clients`` at once; each other is served on a thread of
+        its own (``_client``)."""
         if self._server is None:
             self.bind()
         server = self._server
@@ -1413,6 +1494,9 @@ class GatewayServer:
             conn.close()
 
     def _client(self, conn: socket.socket, role: str, uid: int) -> None:
+        """Serve one connection: answer its requests (``role``: the life or the owner) until
+        it closes, it is idle ``idle_seconds``, or the server stops. A request outside the
+        framing is answered with a protocol error and the connection closed."""
         try:
             while not self._stopping.is_set():
                 try:
@@ -1434,11 +1518,14 @@ class GatewayServer:
                 pass
 
     def handle(self, request: Any, role: str, uid: int) -> Dict[str, Any]:
+        """The gateway's answer to one request from ``role``'s account ``uid``."""
         return answer(self.gateway, request, f"{role}:{uid}",
                       {"protocol": PROTOCOL, "role": role, "uid": uid,
                        "allowed": {"life": sorted(self.life_uids), "admin": sorted(self.admin_uids)}}, self.log)
 
     def interrupt(self) -> None:
+        """Ask ``serve_forever`` to stop (safe from a signal handler: it only shuts the
+        listening socket)."""
         self._stopping.set()
         if self._server is not None:
             try:
@@ -1447,6 +1534,8 @@ class GatewayServer:
                 pass
 
     def stop(self) -> None:
+        """Stop serving: the listening socket closed, every client's connection shut down, the
+        serving thread joined (up to five seconds), and the socket file removed."""
         self.interrupt()
         if self._server is not None:
             self._server.close()
@@ -1522,6 +1611,11 @@ class WebClient:
         self.timeout = float(timeout)
 
     def call(self, op: str, **arguments) -> Dict[str, Any]:
+        """Say hello and then ask ``op`` with ``arguments``, on a connection of its own.
+        Returns the result. Raises ``GatewayRefused`` when the gateway refuses this account,
+        and ``GatewayError`` when it does not answer or answers outside the protocol; a
+        refusal sent before the gateway closed is read even when the request could no longer
+        be written."""
         conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             conn.settimeout(self.timeout)
@@ -1559,12 +1653,15 @@ class WebClient:
             conn.close()
 
     def search(self, query: str, page: int = 1) -> Dict[str, Any]:
+        """Search the web for ``query`` (``page`` of the results)."""
         return self.call("search", query=str(query), page=int(page))
 
     def open(self, url: str) -> Dict[str, Any]:
+        """Read the page at ``url`` as text, its links numbered."""
         return self.call("open", url=str(url))
 
     def status(self) -> Dict[str, Any]:
+        """The gateway's status."""
         return self.call("status")
 
     def hello(self) -> Dict[str, Any]:
@@ -1605,6 +1702,9 @@ def load_config(path: Optional[PathLike]) -> Dict[str, Any]:
 
 
 def _serve(args) -> int:
+    """``serve``: the gateway on its socket (the Spark's relay instead when ``remote`` is
+    set), and the gateway PC's TLS listener for the Spark when ``listen`` is set, until
+    SIGTERM or SIGINT. Returns the exit status, 1 when it could not start."""
     try:
         config = load_config(args.config)
     except (ValueError, tomllib.TOMLDecodeError) as error:
@@ -1677,6 +1777,9 @@ def _serve(args) -> int:
 
 
 def _ask(args) -> int:
+    """``search``, ``open`` or ``status`` through the gateway's socket, printed: an open page
+    as its text and links (as JSON with ``--json``), anything else as JSON. Returns 1 for a
+    refusal or a gateway that does not answer."""
     client = WebClient(args.socket or web_socket() or DEFAULT_SOCKET)
     try:
         if args.command == "search":
@@ -1698,6 +1801,9 @@ def _ask(args) -> int:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The command line: ``serve`` (the default), ``search``, ``open``, ``status``, and
+    ``resolver``, which says where names go and what the gateway's unit must allow. Returns
+    the exit status."""
     argv = list(sys.argv[1:] if argv is None else argv)
     command = argv.pop(0) if argv and argv[0] in ("serve", "search", "open", "status", "resolver") else "serve"
     parser = argparse.ArgumentParser(prog=f"python -m world.web_gateway {command}",

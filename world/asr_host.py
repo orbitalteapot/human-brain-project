@@ -182,6 +182,7 @@ class Thresholds:
 
     @classmethod
     def off(cls) -> "Thresholds":
+        """Thresholds that drop nothing (every rule off): the stand-in's default."""
         return cls(None, None, None)
 
     def reason(self, segment: Segment) -> Optional[str]:
@@ -199,6 +200,7 @@ class Thresholds:
         return None
 
     def describe(self) -> str:
+        """What the thresholds drop, in words, for the start-up line."""
         rules = []
         if self.no_speech is not None:
             rules.append(f"silence (no_speech_prob > {self.no_speech:g}"
@@ -365,6 +367,8 @@ class StandInWords:
         self.special = set(special)
 
     def decode(self, ids, skip_special_tokens: bool = True) -> str:
+        """The ids as placeholder words ("w17 w4"), the special tokens left out unless asked
+        for."""
         return " ".join(f"w{int(i)}" for i in ids if not (skip_special_tokens and int(i) in self.special))
 
 
@@ -547,6 +551,8 @@ def _mean_logprob(scores, tokens) -> Optional[float]:
 # ------------------------------------------------------------------ the endpoint --
 @dataclass
 class Reply:
+    """An HTTP answer without its socket: the status, the body and its content type."""
+
     status: int
     body: bytes
     content_type: str = "application/json"
@@ -575,9 +581,11 @@ class Transcriber:
 
     @staticmethod
     def home(client: str) -> bool:
+        """Whether ``client`` (an address) is on the home network (``world/home_network.py``)."""
         return private_address(client)
 
     def refuse(self, client: str) -> Reply:
+        """The answer to a client off the home network (403), logged."""
         self.log(f"refused {client}: not on the home network")
         return _error(403, "this transcription host answers the home network only")
 
@@ -597,6 +605,10 @@ class Transcriber:
 
     def handle(self, client: str, method: str, path: str, content_type: str, body: bytes,
                headers=None) -> Reply:
+        """Answer one request (see the class): a client off the home network or a browser's
+        request is refused (403), any path but the transcription endpoint is 404 and any
+        method but POST 405. A bad upload is answered with its own status and a model that
+        fails with 500, so the host keeps serving either way."""
         if not self.home(client):
             return self.refuse(client)
         refused = self.browser(client, headers)
@@ -617,6 +629,12 @@ class Transcriber:
                                          "type": "server_error"}})
 
     def _transcribe(self, client: str, content_type: str, body: bytes) -> Reply:
+        """Transcribe one upload: read the multipart form and its WAV (at most
+        ``MAX_SECONDS``), mix and resample it, and, unless it is silent, ask the model, one
+        utterance at a time (``lock``). Segments the thresholds judge silence or a repetition
+        are dropped. The answer is in the asked ``response_format`` (json, text or
+        verbose_json). The log line says how long, how sure and what was dropped, never the
+        words. Raises ``BadRequest`` for an upload it cannot use."""
         fields = parse_multipart(content_type, body)
         if "file" not in fields:
             raise BadRequest("no 'file' field (the audio, a WAV)")
@@ -671,6 +689,10 @@ class Transcriber:
 
 
 def handler_for(transcriber: Transcriber):
+    """The ``http.server`` handler class for ``transcriber``: it refuses a client off the home
+    network and a browser's request before reading the body, asks for a Content-Length (at
+    most ``MAX_BYTES``), turns uploads away with 503 while ``MAX_UPLOADS`` are being read or
+    transcribed, and logs no request lines."""
     class Handler(BaseHTTPRequestHandler):
         server_version = "hbp-asr/1"
         timeout = 60
@@ -723,6 +745,8 @@ def handler_for(transcriber: Transcriber):
 
 
 def make_server(transcriber: Transcriber, host: str = "0.0.0.0", port: int = PORT) -> ThreadingHTTPServer:
+    """A threaded HTTP server for ``transcriber`` on ``host``:``port`` (its threads do not
+    keep the process alive)."""
     server = ThreadingHTTPServer((host, port), handler_for(transcriber))
     server.daemon_threads = True
     return server
@@ -730,6 +754,7 @@ def make_server(transcriber: Transcriber, host: str = "0.0.0.0", port: int = POR
 
 # ------------------------------------------------------------------ running --
 def default_device() -> str:
+    """The device to run on: "cuda" when torch sees a GPU, else "cpu"."""
     import torch
 
     return "cuda" if torch.cuda.is_available() else "cpu"
@@ -746,6 +771,9 @@ def _threshold(text: str) -> Union[float, str]:
 
 
 def main(argv=None) -> int:
+    """The command line: load the model (or the stand-in), warm it up on a second of noise,
+    and serve transcriptions until interrupted. Returns the exit status: 2 when the model is
+    not in this machine's cache."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--host", default="0.0.0.0", help="where to listen (clients off the "

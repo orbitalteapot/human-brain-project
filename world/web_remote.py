@@ -98,6 +98,8 @@ def new_key() -> Tuple[str, bytes]:
 
 
 def key_text(identity: str, key: bytes) -> str:
+    """The key file's text for ``identity`` and ``key`` (JSON, the key in hex). Raises
+    ValueError for an empty identity or a key that is not 32 bytes."""
     if not identity or len(key) != KEY_BYTES:
         raise ValueError("a gateway key is an identity and 32 bytes")
     return json.dumps({"identity": identity, "key": key.hex()}) + "\n"
@@ -185,6 +187,10 @@ class RemoteGateway(Gateway):
             raise
 
     def _ask_once(self, op: str, who: str, key: Optional[Tuple[str, bytes]], **arguments) -> Dict[str, Any]:
+        """One request to the gateway PC: connect, complete the TLS 1.3 handshake with the
+        pre-shared key, send ``op`` for ``who`` (the life or the owner) and read the reply,
+        closing the connection either way. Returns the result; raises ``RemoteError``
+        (``unauthenticated``, ``connection`` or ``remote``) for each way it can fail."""
         try:
             identity, secret = key or load_key(self.config["remote_key"])
         except ValueError as error:
@@ -247,6 +253,11 @@ class RemoteGateway(Gateway):
 
     # -------------------------------------------------------------- the operations
     def search(self, query: str, page: int = 1, who: str = "") -> Dict[str, Any]:
+        """Search the web for ``query`` (``page`` of the results) through the gateway PC: the
+        query cleaned of the house's names, email addresses and phone numbers here first, and
+        results on the owner's blocklist left out. Returns the result as the gateway gives it,
+        audited here; a refusal (nothing to search for, a gateway PC that does not answer or
+        refuses) is a result too."""
         asked = " ".join(str(query or "").split())[:MAX_QUERY]
         cleaned = self.sanitiser.clean(asked)
         result: Dict[str, Any] = {"op": "search", "query": cleaned.text, "sanitised": cleaned.changed,
@@ -271,6 +282,11 @@ class RemoteGateway(Gateway):
         return self._done(result, who)
 
     def open(self, url: str, who: str = "") -> Dict[str, Any]:
+        """Read the page at ``url`` through the gateway PC. The address is cleaned here first
+        (``https://`` assumed when it names no scheme) and refused here for what the Spark can
+        tell itself (the scheme, a name or password in it, its port, the blocklist, a literal
+        home address); a page a redirect brought from a blocked site is refused after the fact
+        and its text not kept. Returns the result, audited here."""
         asked = str(url or "").strip()[:MAX_URL]
         given_scheme = "://" in asked
         cleaned = self.sanitiser.clean_url(asked if given_scheme or not asked else "https://" + asked)
@@ -312,6 +328,9 @@ class RemoteGateway(Gateway):
         return self._done(result, who)
 
     def status(self) -> Dict[str, Any]:
+        """The relay's own state (its names, blocklist and counts, and where the gateway PC
+        is) with the gateway PC's status, which is kept ``STATUS_SECONDS``; ``reachable``
+        False, and why, when it does not answer."""
         here = {"protocol": PROTOCOL, "names": self.sanitiser.count, "blocklist": len(self.blocklist),
                 "counts": dict(self.counts), "remote": "%s:%d" % self.where,
                 "via": "TLS 1.3 with a pre-shared key, through the door"}
@@ -331,6 +350,7 @@ class RemoteGateway(Gateway):
 
 
 def urlsplit_host(url: str) -> str:
+    """The host in ``url``, or "" when it names none or cannot be read."""
     from urllib.parse import urlsplit
 
     try:
@@ -375,6 +395,8 @@ class RemoteServer:
         self.answered = 0
 
     def bind(self) -> "RemoteServer":
+        """Listen on the configured address and port (port 0: a free one, read back into
+        ``port``)."""
         host = self.host or "0.0.0.0"
         family = socket.AF_INET6 if ":" in host else socket.AF_INET
         server = socket.socket(family, socket.SOCK_STREAM)
@@ -386,6 +408,7 @@ class RemoteServer:
         return self
 
     def start(self) -> "RemoteServer":
+        """Serve on a thread of its own, binding first if it is not yet bound."""
         if self._server is None:
             self.bind()
         self._thread = threading.Thread(target=self.serve_forever, daemon=True, name="web-remote")
@@ -393,12 +416,17 @@ class RemoteServer:
         return self
 
     def allowed(self, address: str) -> bool:
+        """Whether ``address`` is one of the Spark's (an IPv4-mapped IPv6 address read as
+        IPv4)."""
         try:
             return _address(address) in self.allow
         except ValueError:
             return False
 
     def serve_forever(self) -> None:
+        """Accept connections until stopped. One from an address not allowed is closed before
+        a byte of it is read, one past ``max_clients`` at once is closed, and each other is
+        served on a thread of its own (``_client``)."""
         if self._server is None:
             self.bind()
         server = self._server
@@ -437,6 +465,10 @@ class RemoteServer:
         return key if hmac.compare_digest(identity.encode("utf-8"), known.encode("utf-8")) else None
 
     def _client(self, raw: socket.socket, address: str) -> None:
+        """Serve one connection from the Spark: the TLS handshake with the pre-shared key (a
+        failure is logged and the connection closed), then requests in the gateway's framing
+        until the Spark closes it, it is idle ``idle_seconds``, or the server stops. A request
+        outside the framing is answered with a protocol error, and the connection closed."""
         conn: Optional[socket.socket] = None
         try:
             raw.settimeout(self.handshake_seconds)
@@ -465,11 +497,15 @@ class RemoteServer:
             _close(conn or raw)
 
     def handle(self, request: Any) -> Dict[str, Any]:
+        """The gateway's answer to one request from the Spark, as the life or the owner it was
+        asked for."""
         role = _role(request.get("who") if isinstance(request, dict) else "")
         return answer(self.gateway, request, f"spark-{role}", {"protocol": PROTOCOL, "role": "spark", "as": role},
                       self.log)
 
     def interrupt(self) -> None:
+        """Ask ``serve_forever`` to stop (safe from a signal handler: it only shuts the
+        listening socket)."""
         self._stopping.set()
         if self._server is not None:
             try:
@@ -478,6 +514,8 @@ class RemoteServer:
                 pass
 
     def stop(self) -> None:
+        """Stop serving: the listening socket closed, every client's connection shut down, and
+        the serving thread joined (up to five seconds)."""
         self.interrupt()
         if self._server is not None:
             _close(self._server)
@@ -531,6 +569,8 @@ def probe(config: Dict[str, Any], connect: Optional[Callable] = None) -> Dict[st
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The command line: ``probe`` prints whether the gateway PC answers this Spark's key and
+    refuses a wrong one (JSON). Returns 0 only when both hold."""
     parser = argparse.ArgumentParser(prog="python -m world.web_remote",
                                      description="Its computer's gateway on another PC (docs/computer.md).")
     sub = parser.add_subparsers(dest="command", required=True)

@@ -90,6 +90,7 @@ NOMINAL_YEAR = 2027
 
 
 def smooth(edge0: float, edge1: float, x: float) -> float:
+    """Smoothstep: 0 at or below ``edge0``, 1 at or above ``edge1``, an S-curve between."""
     t = min(max((x - edge0) / (edge1 - edge0), 0.0), 1.0)
     return t * t * (3.0 - 2.0 * t)
 
@@ -187,6 +188,7 @@ def day_range_c(locale: Locale, day: dt.date) -> Tuple[float, float]:
 
 
 def day_mean_c(locale: Locale, day: dt.date) -> float:
+    """The day's usual mean temperature there (°C): halfway between its lowest and highest."""
     low, high = day_range_c(locale, day)
     return (low + high) * 0.5
 
@@ -256,6 +258,7 @@ def shower(seed: int, day: dt.date) -> Optional[float]:
 
 
 def precipitating(seed: int, day: dt.date, hours: float) -> bool:
+    """Whether the day's shower is falling at ``hours`` (wall hours)."""
     start = shower(seed, day)
     return start is not None and start <= hours < start + SHOWER_HOURS
 
@@ -308,6 +311,7 @@ def flag_hours(locale: Locale, day: dt.date) -> Optional[Tuple[float, float]]:
 
 
 def flag_flying(locale: Locale, day: dt.date, hours: float) -> bool:
+    """Whether the flag is up at ``hours`` (wall hours) on ``day``."""
     hours_up = flag_hours(locale, day)
     return hours_up is not None and hours_up[0] <= hours < hours_up[1]
 

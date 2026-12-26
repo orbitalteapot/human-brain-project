@@ -25,6 +25,10 @@ DEFLECTION = "That's a question for the owner."
 
 
 class Nature:
+    """The rule about what the people say they are, as one household file states it: the
+    questions answered with the deflection, and the patterns of a claim or a revelation that
+    replace a line with it. Every replaced line is kept in ``log`` (the newest 1,000)."""
+
     def __init__(self, spec: Optional[Dict[str, object]] = None):
         spec = dict(spec or {})
         self.deflection = str(spec.get("deflection") or DEFLECTION)

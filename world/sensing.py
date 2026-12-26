@@ -65,6 +65,7 @@ class Senses:
 
     @property
     def ideal(self) -> bool:
+        """Whether its sensors are ideal (the reference world's perfect eyes, ears and touch)."""
         return self.spec.ideal
 
 
@@ -109,6 +110,7 @@ def embodied(world, agent) -> Optional[Senses]:
 
 
 def of(agent) -> Optional[Senses]:
+    """A body's senses (``Senses``), or None when it has the reference world's ideal ones."""
     return getattr(agent, "senses", None)
 
 
@@ -133,6 +135,7 @@ def ensure_charger(world) -> None:
 
 
 def charger(world):
+    """The house's charger thing, or None when there is none."""
     return next((t for t in world.things.values() if t.kind == "charger"), None)
 
 
@@ -380,11 +383,15 @@ def body_fields(agent, needs) -> Dict[str, object]:
 
 # ------------------------------------------------------------------- the eyes --
 def fov(agent) -> Optional[float]:
+    """The field of view (radians) of a body's real camera, its square view's; None for a body
+    with ideal eyes (the world's ``FIELD_OF_VIEW``)."""
     s = real(agent)
     return None if s is None else s.spec.camera.square_fov
 
 
 def wants_sensing(agent) -> bool:
+    """Whether its view is made through its sensors (``see``) rather than rendered plainly: it
+    has real sensors, or it asked for depth."""
     s = of(agent)
     return s is not None and (not s.ideal or s.depth)
 

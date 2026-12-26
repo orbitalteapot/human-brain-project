@@ -89,6 +89,9 @@ class TemplateMind:
 
     # ------------------------------------------------------------- reference --
     def thing_in(self, person, words: List[str]) -> Optional[str]:
+        """The id of the first thing the words name, by its kind or a synonym of it
+        (``SYNONYMS``), plural or not: of the house's own things first, then of those in the
+        world now, then furniture by kind or id. None when they name none."""
         world = person.world
         kinds: Dict[str, str] = {}
         for spec in world.place.things:
@@ -107,6 +110,7 @@ class TemplateMind:
         return None
 
     def agent_in(self, person, words: List[str]):
+        """The first body whose name is one of ``words`` (lower case), or None."""
         world = person.world
         for agent in world.agents.values():
             if agent.name.lower() in words:
@@ -134,6 +138,8 @@ class TemplateMind:
         return f"on the floor {room}" if zone != "garden" else "on the ground in the garden"
 
     def kind(self, person, thing_id: str) -> str:
+        """What kind of thing ``thing_id`` is (a thing, one the house keeps, or furniture);
+        the id itself when it is none of these."""
         world = person.world
         if thing_id in world.things:
             return world.things[thing_id].kind
@@ -247,6 +253,8 @@ class TemplateMind:
 
     @staticmethod
     def time_words(clock: float) -> str:
+        """The clock (hours) in words, to the hour from a quarter to it: "about 3 o'clock in
+        the afternoon"."""
         hour = int(clock + 0.25) % 24
         twelve = hour % 12 or 12
         part = ("at night" if hour < 5 or hour >= 22 else "in the morning" if hour < 12
@@ -259,12 +267,18 @@ class TemplateMind:
         return reply if reply else "Hmm."
 
     def reply(self, person, speaker, text: str) -> Optional[str]:
+        """A reply to ``text`` from ``speaker``: the grounded answer when there is one, else
+        small talk. Whether they answer at all was decided before (``world/conversation.py``)."""
         grounded = self.grounded(person, speaker, text)
         if grounded is not None:
             return grounded
         return self.chat(person, speaker, text)
 
     def chat(self, person, speaker, text: str) -> Optional[str]:
+        """Small talk: taking in where something is when told ("the ball is in the box"),
+        greetings, how they are, thanks, goodbyes, what they are doing, food, the cold,
+        tiredness, what is pointed at and a name someone gives; else a word of their own, of
+        the day or of the season."""
         words = _words(text)
         joined = " ".join(words)
         me = person.agent
@@ -324,6 +338,8 @@ class TemplateMind:
 
     @staticmethod
     def activity(person) -> str:
+        """What they are doing, in words: their plan's ``doing`` in the household file, else
+        the words for one of the designed house's plans, else "nothing much"."""
         plan = getattr(person.world, "household", {}).get("plans", {}).get(person.doing)
         if isinstance(plan, dict) and plan.get("doing"):
             return str(plan["doing"])
@@ -360,6 +376,9 @@ class LLMMind(TemplateMind):
         self.failures = 0
 
     def prompt(self, person, speaker, text: str) -> List[Dict[str, str]]:
+        """The chat messages for the model: a system line saying who they are, the day, what
+        they are doing, the time, what they believe (never the world's truth) and the honesty
+        rule; then the last eight lines said, and ``text`` from its speaker."""
         world = person.world
         beliefs = []
         for thing_id, belief in sorted(person.beliefs.items()):
@@ -378,6 +397,8 @@ class LLMMind(TemplateMind):
                 {"role": "user", "content": "Recent talk:\n" + "\n".join(lines) + f"\n{who} says: {text}"}]
 
     def _complete(self, messages: List[Dict[str, str]]) -> str:
+        """The model's reply to ``messages``: the callable's, else one request to the endpoint
+        (no proxies, no redirects: it stays on the home network). Raises on any failure."""
         if self.call is not None:
             return str(self.call(messages)).strip()
         body = json.dumps({"model": self.model, "messages": messages, "max_tokens": self.max_tokens,
@@ -392,6 +413,9 @@ class LLMMind(TemplateMind):
         return data["choices"][0]["message"]["content"].strip()
 
     def reply(self, person, speaker, text: str) -> Optional[str]:
+        """A grounded answer at once when the question has one. Otherwise None now: the model
+        is asked on a thread and its reply comes later through ``poll`` (the template's line
+        instead when the request fails, counted in ``failures``)."""
         grounded = self.grounded(person, speaker, text)
         if grounded is not None:
             return grounded
@@ -412,6 +436,8 @@ class LLMMind(TemplateMind):
         return None
 
     def poll(self, person) -> List[str]:
+        """The replies for ``person`` that have come since the last poll, each passed through
+        the honesty rule (``world/nature.py``)."""
         box = self._ready.get(person.agent.id)
         out = []
         nature = getattr(person.world, "nature", None)

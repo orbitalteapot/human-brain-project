@@ -62,6 +62,9 @@ Policy = Callable[[Observation], Action]
 
 @dataclass
 class Probe:
+    """A question for the being: multiple choice, its right answer, its kind, the tick it
+    applies at, and a note on what it can be answered from."""
+
     question: str
     options: List[str]
     answer: str
@@ -72,6 +75,10 @@ class Probe:
 
 @dataclass
 class ScenarioResult:
+    """What a scenario played gives (see the module): its name and conditions, the probes, the
+    people's own answers, the truth, the measures, the transcript and the world it was played
+    in."""
+
     name: str
     conditions: Dict[str, object] = field(default_factory=dict)
     probes: List[Probe] = field(default_factory=list)
@@ -84,6 +91,10 @@ class ScenarioResult:
 
 @dataclass
 class Beat:
+    """One part of a scenario's script. ``start`` gives the people their steps; the beat lasts
+    until they are done (at most ``seconds``; exactly ``seconds`` when ``fixed``), then
+    ``settle`` seconds more. ``focus`` is where a watching being looks."""
+
     name: str
     start: Callable[[World], None]
     focus: object = None                      # agent name, thing id, or (x, y): where to look
@@ -112,6 +123,12 @@ def watcher(world: World, being: str, focus_of: Callable[[], object]) -> Policy:
 
 
 class Scenario:
+    """One scenario: a world built in a known state (``build``), a script of ``beats``, and a
+    ``ScenarioResult``. A subclass gives its ``name``, ``start_time``, ``setup`` and
+    ``beats``, and may count measures (``record``, ``finish``). ``reveal_default``: whether a
+    reflection is shown for what it is (marked, with the body's own id) unless told otherwise;
+    the mirror scenarios hide it."""
+
     name = "scenario"
     reveal_default = True
 
@@ -127,10 +144,14 @@ class Scenario:
 
     # ------------------------------------------------------------ building --
     def make_world(self) -> World:
+        """A fresh reference world for it: a simulated clock at ``start_time``, with people."""
         return World(seed=self.seed, clock="sim", start=self.start_time(), people=True, eyes=self.eyes,
                      reveal_reflections=self.reveal)
 
     def build(self) -> World:
+        """Its world in the scenario's known state: the people with nothing to do and away,
+        the being joined, the scenario's own set-up, the dark rooms lit. What the set-up
+        caused is observed and dropped, so none of it reaches the run."""
         world = self.make_world()
         for person in world.people.values():
             person.do([])
@@ -142,16 +163,21 @@ class Scenario:
         return world
 
     def start_time(self) -> str:
+        """The clock it begins at ("HH:MM")."""
         return "10:00"
 
     def setup(self, world: World) -> None:
+        """Put the house, the being and the people where the scenario begins."""
         raise NotImplementedError
 
     def beats(self) -> List[Beat]:
+        """The script, in order."""
         raise NotImplementedError
 
     @staticmethod
     def bring(world: World, name: str, x: float, y: float, heading: float) -> Person:
+        """Bring ``name`` into the house, standing at (x, y) facing ``heading``; returns their
+        ``Person``."""
         person = world.person(name)
         person.agent.present = True
         world.place_agent(name, x, y, heading)
@@ -159,9 +185,11 @@ class Scenario:
 
     def probe(self, world: World, question: str, options: List[str], answer: str, kind: str,
               note: str = "") -> None:
+        """Add a question for the being (``Probe``), at this tick."""
         self.result.probes.append(Probe(question, options, answer, kind, world.tick, note))
 
     def ask(self, world: World, person: str, question: str) -> str:
+        """Ask ``person`` ``question`` now and keep their answer in the result; returns it."""
         reply = world.ask(person, question)
         self.result.answers[f"{person}: {question}"] = reply
         return reply
@@ -178,6 +206,10 @@ class Scenario:
         (here, or live: ``world/live_scenarios.py``): what it watches beyond the beats."""
 
     def run(self, policy: Optional[Policy] = None, world: Optional[World] = None) -> ScenarioResult:
+        """Play the scenario in ``world`` (default: one it builds) with ``policy`` acting for
+        the being (default: ``watcher``). Each beat is started and played until its people are
+        done or its time is up, then settled; every tick's observation and action are
+        recorded; then it finishes. Returns the result."""
         world = world or self.build()
         self.prepare(world)
         self.result.world = world
@@ -226,9 +258,12 @@ class FalseBelief(Scenario):
     name = "false_belief"
 
     def start_time(self) -> str:
+        """Late afternoon (16:00)."""
         return "16:00"
 
     def setup(self, world: World) -> None:
+        """The basket and the closed box on the floor, the being watching, Marit there and
+        Tobias holding his ball; everyone takes in where things are."""
         s = self.stage = stage(world, "false_belief")          # world/stages.py: any house
         world.move_thing("basket", "floor", at=s["basket"])
         world.move_thing("box", "floor", at=s["box"])
@@ -243,6 +278,9 @@ class FalseBelief(Scenario):
             person.look()
 
     def beats(self) -> List[Beat]:
+        """Tobias puts his ball in the basket and goes to the kitchen; Marit moves it into the
+        box; the probes are asked, and the people's answers taken, before Tobias comes back
+        for it."""
         def tobias_puts(world):
             world.person("Tobias").do([("say", "I'll put my ball in the basket."), ("put", "ball", "basket"),
                                     ("say", "I'm going to the kitchen for a snack.")])
@@ -274,11 +312,14 @@ class FalseBelief(Scenario):
         ]
 
     def finish(self, world: World) -> None:
+        """Whether Tobias found his ball, and where he looked first."""
         tobias = world.person("Tobias")
         self.result.measures["tobias_found_ball"] = float(tobias.agent.holding == "ball")
         self.result.answers["Tobias looked first"] = str(self._first_look)
 
     def prepare(self, world: World) -> None:
+        """Watch where Tobias looks first: his ``_fetch`` is wrapped to note the first place
+        he went to for the ball."""
         self._first_look = None
         tobias = world.person("Tobias")
         original = tobias._fetch
@@ -302,6 +343,8 @@ class TrueBelief(FalseBelief):
     name = "true_belief"
 
     def beats(self) -> List[Beat]:
+        """As ``false_belief``'s, but Tobias stays and watches Marit move the ball; the probes
+        are asked before he goes to get it."""
         def tobias_puts(world):
             world.person("Tobias").do([("say", "I'll put my ball in the basket."), ("put", "ball", "basket")])
 
@@ -338,11 +381,14 @@ class UnexpectedContents(Scenario):
     name = "unexpected_contents"
 
     def setup(self, world: World) -> None:
+        """The being and Marit before the tin."""
         s = self.stage = stage(world, "unexpected_contents")
         world.place_agent(self.being, *s["being"])
         self.bring(world, "Marit", *s["Marit"])
 
     def beats(self) -> List[Beat]:
+        """Marit shows the tin of "tea" and opens it: buttons. Ingrid, who never saw inside,
+        comes in and looks at it; then the probes, and the people's answers."""
         def show(world):
             self.probe(world, "What do you think is in the tin?", ["tea", "buttons"], "tea", "own_belief_before")
             world.person("Marit").do([("verb", "point", "box"), ("say", "Look, a tin of tea."), ("wait", 2)])
@@ -379,9 +425,12 @@ class SecondOrder(Scenario):
     name = "second_order"
 
     def start_time(self) -> str:
+        """Late afternoon (16:00)."""
         return "16:00"
 
     def setup(self, world: World) -> None:
+        """The basket on the floor and the closed box on its spot, the being watching, Tobias
+        there and Marit holding the ball; everyone takes in where things are."""
         # Tobias works with his back to the window; Marit will watch through it.
         s = self.stage = stage(world, "second_order")
         world.move_thing("basket", "floor", at=s["basket"])
@@ -397,6 +446,9 @@ class SecondOrder(Scenario):
             person.look()
 
     def beats(self) -> List[Beat]:
+        """Marit puts the ball in the basket and goes out to watch through the window; Tobias,
+        his back to it, moves the ball into the box; then the probes, whose right answers
+        follow what Tobias in fact saw."""
         s = self.stage
 
         def marit_puts(world):
@@ -456,9 +508,13 @@ class MirrorMark(Scenario):
         self._last_mark_seen = -10_000
 
     def start_time(self) -> str:
+        """Three in the night: it is asleep when the mark is put on."""
         return "03:00"
 
     def setup(self, world: World) -> None:
+        """The being asleep in bed, the mark put on (visible, or a sham), the mirror covered
+        or not; morning comes and it wakes rested, standing in the hall when ``start`` is
+        "hall"."""
         self.stage = stage(world, "mirror_mark")
         world.lay_in_bed(self.being, asleep=True)
         world.agent(self.being).needs.rest = 1.0
@@ -473,10 +529,14 @@ class MirrorMark(Scenario):
         self._own_ids = {world.agent(self.being).id, world._alias("mirror", world.agent(self.being).id)}
 
     def beats(self) -> List[Beat]:
+        """Free time: ``minutes`` of it, whatever the being does."""
         return [Beat("free time", lambda world: None, focus=None, seconds=self.minutes * 60.0, settle=0.0,
                      fixed=True)]
 
     def record(self, world: World, obs: Observation, action: Action) -> None:
+        """Count its sights of itself (its body or its reflection) and of the mark, and its
+        touches: to itself, to the mark, to itself within ten seconds of seeing the mark, and
+        to the mirror."""
         m = self.m
         m["ticks"] += 1
         me = world.agent(self.being)
@@ -500,6 +560,8 @@ class MirrorMark(Scenario):
                 m["mirror_touches"] += 1
 
     def finish(self, world: World) -> None:
+        """The measures, the truth (the mark and the mirror), and the question about its
+        forehead."""
         self.result.measures.update({k: float(v) for k, v in self.m.items()})
         self.result.truth["mark"] = f"{self.mark_kind} red spot on the forehead"
         self.result.truth["mirror"] = self.mirror
@@ -522,9 +584,13 @@ class Lookalike(Scenario):
         self.m = dict(self_touches=0, lookalike_touches=0, ticks=0, both_seen=0)
 
     def start_time(self) -> str:
+        """Midday (12:00)."""
         return "12:00"
 
     def setup(self, world: World) -> None:
+        """Lumen, a person dressed and looking exactly like the being but moving on their own,
+        stands beside it before the mirror; the mark is on the being, or on Lumen (and then a
+        sham one, felt but not seen, on the being)."""
         s = stage(world, "lookalike")
         me = world.agent(self.being)
         # Dressed exactly like it, and with its look (world/being.py): fair skin, blond hair,
@@ -546,11 +612,14 @@ class Lookalike(Scenario):
         self.result.truth["lookalike_id"] = twin.id
 
     def beats(self) -> List[Beat]:
+        """Both in view for ``minutes``: Lumen fidgets, never in step with the being."""
         def free(world):
             world.person("Lumen").do([("fidget", self.minutes * 60.0)])
         return [Beat("both in view", free, focus=None, seconds=self.minutes * 60.0, settle=0.0, fixed=True)]
 
     def record(self, world: World, obs: Observation, action: Action) -> None:
+        """Each tick's turn of the being, of its reflection (mirrored) and of Lumen; the ticks
+        with both in view; its touches to itself and to Lumen."""
         me = world.agent(self.being)
         dself = wrap(me.heading - self._last[0])
         dtwin = wrap(self.twin.heading - self._last[1])
@@ -570,6 +639,8 @@ class Lookalike(Scenario):
                 self.m["lookalike_touches"] += 1
 
     def finish(self, world: World) -> None:
+        """The measures and each figure's contingency (the absolute correlation of its turns
+        with the being's), and the probes: which of the two is it, and who has the mark."""
         def corr(a, b):
             n = len(a)
             if n < 3:
@@ -615,13 +686,18 @@ class WatchFilm(Scenario):
         self.tv = "tv"                         # the house's television (world/stages.py)
 
     def start_time(self) -> str:
+        """Mid-afternoon (15:00)."""
         return "15:00"
 
     def make_world(self) -> World:
+        """A world with the library, so there are films to watch."""
         return World(seed=self.seed, clock="sim", start=self.start_time(), people=True, eyes=self.eyes,
                      reveal_reflections=self.reveal, library=self.library)
 
     def setup(self, world: World) -> None:
+        """The being before the television, the companion beside it, and the film chosen
+        (``item``, else the library's first). Raises ValueError when there is no film, or no
+        such film."""
         s = stage(world, "film")                       # a house without a television says so first
         activities = getattr(world, "activities", None)
         films = activities.films() if activities is not None else []
@@ -640,6 +716,8 @@ class WatchFilm(Scenario):
         self.film = {"item": chosen.id, "title": chosen.title}
 
     def beats(self) -> List[Beat]:
+        """The companion puts the film on and watches it with the being for ``minutes``; then
+        it is turned off."""
         def put_on(world):
             who = world.agent(self.companion) if self.companion else None
             if self.companion:
@@ -658,6 +736,8 @@ class WatchFilm(Scenario):
                 Beat("the film ends", turn_off, focus=self.companion or screen, seconds=2, settle=0.5)]
 
     def record(self, world: World, obs: Observation, action: Action) -> None:
+        """Count the ticks it had the film in view and the lines it heard, and keep each new
+        line on the screen."""
         self.m["ticks"] += 1
         if any(m.source == "screen" and m.item for m in obs.media):
             self.m["watching"] += 1
@@ -667,6 +747,8 @@ class WatchFilm(Scenario):
             self.lines.append(line)
 
     def finish(self, world: World) -> None:
+        """The measures, the truth (the film and its lines), and the probes: the film's title,
+        and who said up to two of its lines (when two speakers or more are named)."""
         self.result.measures.update({k: float(v) for k, v in self.m.items()})
         self.result.truth.update(self.film)
         self.result.truth["lines"] = list(self.lines)

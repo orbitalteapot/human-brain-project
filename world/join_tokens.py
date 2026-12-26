@@ -92,6 +92,8 @@ def same_token(given: Optional[str], stored_digest: str) -> bool:
 
 
 def is_guest_name(name: str) -> bool:
+    """Whether ``name`` is a guest's name as the world gives them ("guest 2", in any letter
+    case)."""
     return bool(_GUEST.fullmatch(name or ""))
 
 
@@ -249,6 +251,9 @@ class JoinRules:
         self.problem = ""                    # why the visitors file could not be read, if so
 
     def visitors(self) -> Dict[str, Tuple[str, str]]:
+        """The visitors file's table, ``{casefolded name: (name, sha256)}``, read again only
+        when the file changed (its modification time or size). A file that cannot be used
+        lists no one, and ``problem`` says why."""
         path = self.visitors_file
         try:
             info = os.lstat(path) if path is not None else None
@@ -272,6 +277,7 @@ class JoinRules:
         return str(name).strip().casefold() not in listed and withdrew(name, self._withdrawn)
 
     def is_admin(self, token: Optional[str]) -> bool:
+        """Whether ``token`` is the owner's admin token."""
         return same_token(token, self._admin)
 
     def being_may(self, kind: str, message: Dict[str, object]) -> bool:
@@ -282,6 +288,7 @@ class JoinRules:
             same_token(str(message.get("token") or ""), self._being)
 
     def registered(self, name: str) -> bool:
+        """Whether the visitors file lists ``name`` (in any letter case)."""
         return str(name).strip().casefold() in self.visitors()
 
     def taken(self, name: str) -> bool:
@@ -289,6 +296,12 @@ class JoinRules:
         return self.registered(name) or is_guest_name(name)
 
     def admit(self, kind: str, name: str, token: Optional[str]) -> Admission:
+        """Whether a join of ``kind`` ("being" or "visitor") under ``name`` with ``token`` is
+        let in, and under what name. A being needs the life's token or the admin token, and
+        may not take a visitor's or a guest's name. A visitor is refused under the name of
+        someone who withdrew; the owner (the admin token) joins under any name; a listed
+        visitor only with their own join token; anyone else, without a token, as the next
+        "guest N" when guests are let in."""
         name = str(name or "").strip()[:40]
         admin = self.is_admin(token)
         if kind == "being":
@@ -340,6 +353,8 @@ class Budget:
         self.at = time.monotonic()
 
     def spend(self, amount: float = 1.0) -> bool:
+        """Take ``amount`` from the budget, refilled at ``rate`` a second since it was last
+        asked, up to ``burst``. False (and nothing taken) when there is not that much left."""
         now = time.monotonic()
         self.left = min(self.burst, self.left + (now - self.at) * self.rate)
         self.at = now

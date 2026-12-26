@@ -75,6 +75,9 @@ def wants_answer(text: str) -> bool:
 
 @dataclass
 class Conversation:
+    """One conversation with one body (``partner``): the tick it began, the tick of its last
+    line, the answers given in it so far and how many it has before it is closed."""
+
     partner: str
     started: int
     last: int                     # the tick of the last line in it, from either side
@@ -178,6 +181,7 @@ class Conversations:
         self.resting[partner] = tick + int(round(self.rng.uniform(low, high) / TICK_SECONDS))
 
     def closing(self) -> str:
+        """A closing line, drawn from ``CLOSINGS`` on their own random stream."""
         return self.rng.choice(CLOSINGS)
 
     def talking_with(self, tick: int, partner: str) -> bool:
@@ -191,6 +195,8 @@ class Conversations:
         return self.budget_left(tick) > 0
 
     def spoke(self, tick: int) -> None:
+        """They said a line of their own (a hosted model's unasked words): it counts against
+        this minute's bound."""
         self._tidy(tick)
         self.spoken.append(tick)
 

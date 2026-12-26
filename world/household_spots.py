@@ -113,6 +113,12 @@ class HouseholdSpots:
         return self.cache[name]
 
     def _find(self, name: str) -> Tuple[Optional[str], bool]:
+        """What stands in for the spot ``name`` here, worked out once (``spot`` caches it),
+        and whether it is the same spot or the same kind of spot. In order: a name this world
+        already has (a body, a door, furniture, a thing, a waypoint); the world's comings and
+        goings; then what the name is in the designed house (a door to the outside, a piece of
+        furniture, a room's waypoint, a kind of thing) and its like here. None when nothing
+        here is like it."""
         world, place = self.world, self.world.place
         if name in ("floor", "self") or name in world.agents or name in world.names:
             return name, True

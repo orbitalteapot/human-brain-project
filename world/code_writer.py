@@ -155,6 +155,8 @@ class Refused(Exception):
 
 
 def refusal(reason: str, code: str, **more) -> Dict[str, Any]:
+    """A refusal as the night reads it: ``{"refused": True, "reason", "code"}`` and anything
+    in ``more``."""
     return {"refused": True, "reason": reason, "code": code, **more}
 
 
@@ -404,6 +406,8 @@ class Budget:
 
     @classmethod
     def of(cls, given: Any) -> "Budget":
+        """A budget from what the gateway PC said (a dict; anything else gives the defaults):
+        each field a whole number, its default where it is missing or not a number."""
         given = given if isinstance(given, dict) else {}
         out = {}
         for key, default in asdict(cls()).items():
@@ -457,6 +461,7 @@ class Ledger:
         return {"requests": 0, "input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0, "checks": 0}
 
     def tonight(self, night: str) -> Dict[str, int]:
+        """What ``night`` has used so far (all 0 for a night not yet begun)."""
         with self._lock:
             return dict(self._nights.get(night) or self._empty())
 
@@ -499,6 +504,9 @@ class Ledger:
             return "", left
 
     def spend(self, night: str, usage: Dict[str, int], check: bool = False) -> Dict[str, int]:
+        """Count what a response used (``usage``) against ``night``, and save it; ``check``:
+        it was the owner's key check. Returns the night's use now. The request itself was
+        counted by ``take``."""
         with self._lock:
             used = self._nights.setdefault(night, self._empty())
             used["input_tokens"] += input_of(usage)
@@ -595,6 +603,7 @@ class CodeWriter:
     # -------------------------------------------------------------- what it holds
     @property
     def model(self) -> str:
+        """The model the owner chose at setup, by its name ("" when none is set)."""
         return str(self.config.get("model") or "").strip()
 
     def _key(self) -> str:
@@ -617,9 +626,13 @@ class CodeWriter:
         return ""
 
     def night(self) -> str:
+        """Tonight's key (``night_key``), by this writer's clock."""
         return night_key(self.clock())
 
     def status(self) -> Dict[str, Any]:
+        """What it is now, for the relay and ``./hbp status``: configured or why not, its
+        model, the budget, what tonight has used, the last night it kept, the prices, the
+        effort and whether the refusal fallback is on."""
         night = self.night()
         problem = self.unconfigured()
         return {"protocol": PROTOCOL, "configured": not problem, "why": problem, "model": self.model,
@@ -630,6 +643,9 @@ class CodeWriter:
 
     # -------------------------------------------------------------- the audit log (no content)
     def _audit(self, entry: Dict[str, Any]) -> None:
+        """Append one line of JSON to its own log (``log``: owner-only, never through a link):
+        the time and ``entry`` without its empty fields. A log it cannot write is said, and
+        the answer goes on."""
         path = self.config.get("log")
         if not path:
             return
@@ -719,6 +735,9 @@ class CodeWriter:
         return self._done(op, night, out, started)
 
     def _done(self, op: str, night: str, result: Dict[str, Any], started: float) -> Dict[str, Any]:
+        """Finish an answer: ``result`` with whether it was refused, the night, tonight's use
+        and the seconds it took. Written to its log (never the files or the model's words) and
+        said in a line when tokens were used."""
         result.setdefault("refused", False)
         result.setdefault("night", night)
         result.setdefault("tonight", self.ledger.tonight(night))
@@ -872,6 +891,9 @@ def _servers(writer: CodeWriter, config: Dict[str, Any], log: Callable[[str], No
 
 
 def _serve(args) -> int:
+    """``serve``: answer the relay on its Unix socket, the Spark on its TLS port, or both,
+    until SIGTERM or SIGINT; the first server serves in this thread, any other on its own.
+    Returns the exit status, 1 when it could not start."""
     import signal
 
     try:
@@ -910,6 +932,9 @@ def _serve(args) -> int:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The command line: ``serve`` answers the relay, ``status`` prints tonight's use and the
+    budget, ``check`` prints whether it is configured and how its key file is kept (with
+    ``--key``, whether the API takes the key). Returns the exit status."""
     parser = argparse.ArgumentParser(prog="python -m world.code_writer",
                                      description="The writer of its code changes, on the gateway PC "
                                                  "(docs/self-change.md).")

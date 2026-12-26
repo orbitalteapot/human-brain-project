@@ -72,11 +72,14 @@ def house_of(world) -> Dict[str, object]:
 
 
 def history_file(checkpoint: Path) -> Path:
+    """The life's house history file, beside its checkpoint: ``<checkpoint>.houses.json``."""
     checkpoint = Path(checkpoint)
     return checkpoint.with_name(checkpoint.name + ".houses.json")
 
 
 def history(checkpoint: Path) -> List[Dict[str, object]]:
+    """The houses this life has lived in, oldest first (``note_house`` adds them); empty when
+    there is no history yet or the file cannot be read."""
     path = history_file(checkpoint)
     if not path.exists():
         return []

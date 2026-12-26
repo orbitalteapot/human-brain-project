@@ -43,6 +43,8 @@ Color = Tuple[float, float, float]
 
 @dataclass
 class Wall:
+    """A straight stretch of wall, fence or window from ``a`` to ``b``."""
+
     id: str
     a: Tuple[float, float]
     b: Tuple[float, float]
@@ -51,6 +53,7 @@ class Wall:
 
     @property
     def height(self) -> float:
+        """How high it stands: a fence ``FENCE_HEIGHT``, anything else ``WALL_HEIGHT``."""
         return FENCE_HEIGHT if self.kind == "fence" else WALL_HEIGHT
 
     def bands(self) -> List[Tuple[float, float]]:
@@ -62,6 +65,9 @@ class Wall:
 
 @dataclass
 class Door:
+    """A door in the gap from ``a`` to ``b``: open or shut, locked or not, and the rooms on
+    its two sides (``("", "")`` when not known)."""
+
     id: str
     a: Tuple[float, float]
     b: Tuple[float, float]
@@ -73,6 +79,9 @@ class Door:
 
 @dataclass
 class Mirror:
+    """A mirror on a wall from ``a`` to ``b``, its glass from ``z0`` to ``z1`` high,
+    reflecting towards ``front``."""
+
     id: str
     a: Tuple[float, float]
     b: Tuple[float, float]
@@ -84,6 +93,9 @@ class Mirror:
 
 @dataclass
 class Furniture:
+    """A piece of furniture: solid boxes, and what it is for (a surface to put things on, a
+    seat, a bed, a tap, a hearth, a television, a stove, a door of its own)."""
+
     id: str
     kind: str
     boxes: List[Tuple[float, float, float, float, float]]   # x0, y0, x1, y1, top
@@ -128,19 +140,27 @@ class Furniture:
 
     @property
     def top(self) -> float:
+        """The height of its highest box."""
         return self._extent()[0]
 
     @property
     def center(self) -> Tuple[float, float]:
+        """The centre of its boxes' extent (x, y)."""
         return self._extent()[1]
 
     @property
     def size(self) -> float:
+        """Its largest measure (metres): the width or depth of its boxes' extent, or its
+        height."""
         return self._extent()[2]
 
 
 @dataclass
 class Zone:
+    """A room, or a part of one: a rectangle with its name (several rectangles of one name are
+    one room), whether it is indoors, the share of daylight that reaches in, and the floor's
+    colour."""
+
     name: str
     rect: Tuple[float, float, float, float]  # x0, y0, x1, y1
     indoor: bool = True
@@ -148,12 +168,17 @@ class Zone:
     floor: Color = (0.62, 0.48, 0.32)
 
     def contains(self, x: float, y: float) -> bool:
+        """Whether (x, y) is inside the rectangle (its edges included)."""
         x0, y0, x1, y1 = self.rect
         return x0 <= x <= x1 and y0 <= y <= y1
 
 
 @dataclass
 class ThingSpec:
+    """A thing as the house keeps it: where it belongs (on furniture, on the floor or in a
+    container), its size and colour, and what it is (food, a container with or without a lid,
+    a lamp, a book with a title, an ingredient)."""
+
     id: str
     kind: str
     on: str                                  # furniture id, "floor", or a container id
@@ -197,6 +222,10 @@ class Light:
 
 @dataclass
 class Place:
+    """A house as data: its walls, doors, mirrors, furniture, rooms, lamps and the things it
+    keeps, the paths people walk (waypoints, the edges between them and each room's
+    waypoints), where bodies appear, the gate and the place beyond it (``away``)."""
+
     walls: List[Wall]
     doors: List[Door]
     mirrors: List[Mirror]
@@ -245,15 +274,19 @@ class Place:
         return cached[2], cached[3]
 
     def zone_at(self, x: float, y: float) -> str:
+        """The room (x, y) is in, by the first rectangle that holds it; "away" outside every
+        one."""
         for x0, y0, x1, y1, name in self._zone_index()[0]:
             if x0 <= x <= x1 and y0 <= y <= y1:
                 return name
         return "away"
 
     def zone(self, name: str) -> Optional[Zone]:
+        """The room called ``name`` (its first rectangle), or None."""
         return self._zone_index()[1].get(name)
 
     def furniture_by_id(self) -> Dict[str, Furniture]:
+        """Every piece of furniture by its id."""
         return {f.id: f for f in self.furniture}
 
     def to_dict(self) -> Dict[str, object]:

@@ -105,6 +105,7 @@ def _dumps(value: Any) -> str:
 
 
 def utc_stamp(t: float) -> str:
+    """A Unix time as a segment's name gives it, in UTC: ``20261226-101530``."""
     return dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
 
 
@@ -244,6 +245,9 @@ def apply(state: Dict[str, Any], change: Dict[str, Any]) -> Dict[str, Any]:
 
 
 class _Missing:
+    """What a field a state lacks reads as when states are compared, so that an absent field
+    differs from every value, None included."""
+
     def __repr__(self) -> str:                                          # pragma: no cover
         return "missing"
 
@@ -254,6 +258,10 @@ _MISSING = _Missing()
 # ------------------------------------------------------------------ writing
 @dataclass
 class _Segment:
+    """The segment being written: its file (open) and its hash so far, the sessions it covers,
+    its first and last tick and time, how many frames, keyframes and bytes it holds, and the
+    lines waiting to be compressed and written, with when that last happened."""
+
     path: Path
     handle: Any
     hasher: Any
@@ -322,6 +330,9 @@ class SnapshotWriter:
         return self
 
     def after_tick(self, world=None) -> None:
+        """The reference world's hook after every tick: a frame on every ``every``-th tick
+        while it records, the house read again (and the next segment begun) when the place or
+        its variation is another."""
         world = world if world is not None else self._world
         if world is None or self.closed or not self.recording():
             return
@@ -336,6 +347,7 @@ class SnapshotWriter:
         self.record(world.tick, state_of(world, house["key"]), plan=lambda: plan_of(world), house=house)
 
     def recording(self) -> bool:
+        """Whether it records now: always, or while a research session is open."""
         return self.mode == "always" or bool(self.open_sessions)
 
     # -------------------------------------------------------------- frames
@@ -374,6 +386,8 @@ class SnapshotWriter:
         self._write(segment, line, t)
 
     def _open(self, tick: int, t: float) -> _Segment:
+        """Begin a new segment file (``snap-<UTC start>-t<tick>``, numbered when that name is
+        taken) with its header, written to disk at once; its first frame is a keyframe."""
         stem = f"snap-{utc_stamp(t)}-t{int(tick)}"
         path = self.directory / (stem + SUFFIX)
         n = 1
@@ -413,6 +427,9 @@ class SnapshotWriter:
         segment.flushed_at = time.monotonic()
 
     def _seal(self) -> Optional[Dict[str, Any]]:
+        """End the segment being written: its ``end`` line, the file closed, and a line for it
+        in ``index.jsonl`` (its hash, size, frames, ticks, times and sessions). Returns that
+        line's data, or None when no segment was open."""
         segment = self._segment
         if segment is None:
             return None
@@ -466,6 +483,8 @@ class SnapshotWriter:
         return [{k: v for k, v in info.items() if k != "_returned"} for info in out]
 
     def status(self) -> Dict[str, Any]:
+        """What it is doing, for the owner: where, how, whether it records now, the open
+        sessions, the segment being written and its frames, and how many it has sealed."""
         segment = self._segment
         return {"directory": str(self.directory.resolve()), "mode": self.mode, "rate": self.rate,
                 "recording": self.recording(), "sessions": list(self.open_sessions),
@@ -488,6 +507,7 @@ class SnapshotWriter:
 
 # ------------------------------------------------------------------ reading
 def sha256_file(path: PathLike) -> str:
+    """The SHA-256 of a file in hex, read a megabyte at a time."""
     hasher = hashlib.sha256()
     with open(path, "rb") as handle:
         for block in iter(lambda: handle.read(1 << 20), b""):
@@ -527,6 +547,7 @@ class Segment:
 
     @property
     def plan(self) -> Dict[str, Any]:
+        """The house from above as the header carries it (``{}`` when it has none)."""
         return self.head.get("plan") or {}
 
 
@@ -587,6 +608,8 @@ def read_index(directory: PathLike) -> List[Dict[str, Any]]:
 
 
 def segment_files(directory: PathLike) -> List[Path]:
+    """The segment files in ``directory``, in the order they began (their names start with
+    their UTC start)."""
     return sorted(Path(directory).glob("*" + SUFFIX))
 
 
