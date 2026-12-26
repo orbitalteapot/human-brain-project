@@ -20,7 +20,7 @@ import torch
 import torch.nn as nn
 
 from .. import modalities
-from ..config import WORKSPACE_ORDERS, Config
+from ..config import WORKSPACE_ORDERS, Config, born_width
 from ._encoder import build_encoder, sinusoidal_position
 
 
@@ -198,7 +198,7 @@ class PrefrontalCortex(nn.Module):
         # embedding already separates the streams from each other.
         if not self.workspace.rotary:
             tokens = tokens + sinusoidal_position(
-            tokens.shape[1], tokens.shape[-1], tokens.device, dtype
+            tokens.shape[1], tokens.shape[-1], tokens.device, dtype, born=born_width(self.cfg)
         )
 
         encoded = (self.workspace(tokens) if padding is None                 # embodiment

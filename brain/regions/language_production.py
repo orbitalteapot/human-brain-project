@@ -22,7 +22,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from ..config import Config
+from ..config import Config, born_width
 from ..data.tokenizer import tokenizer_for
 from ._encoder import sinusoidal_position
 
@@ -120,8 +120,8 @@ class LanguageProductionCortex(nn.Module):
     ) -> Tuple[torch.Tensor, List[torch.Tensor]]:
         """Everything ``_run`` does except the vocabulary projection."""
         positions = sinusoidal_position(
-            offset + sequence.shape[1], sequence.shape[-1], sequence.device, sequence.dtype
-        )
+            offset + sequence.shape[1], sequence.shape[-1], sequence.device, sequence.dtype,
+            born=born_width(self.cfg))
         hidden = sequence + positions[:, offset : offset + sequence.shape[1]]
 
         updated: List[torch.Tensor] = []

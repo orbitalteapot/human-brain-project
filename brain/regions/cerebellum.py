@@ -17,7 +17,7 @@ import torch
 import torch.nn as nn
 
 from .. import modalities
-from ..config import Config
+from ..config import Config, born_width
 
 
 class Cerebellum(nn.Module):
@@ -87,4 +87,5 @@ class Cerebellum(nn.Module):
 
     def surprise(self, predicted: torch.Tensor, actual: torch.Tensor) -> torch.Tensor:
         """Per-sample prediction error — the signal curiosity and segmentation read."""
-        return (predicted.float() - actual.float()).pow(2).mean(dim=-1)
+        # Over the width it was born at (a brain grown wider computes what it did: growth/width.py).
+        return (predicted.float() - actual.float()).pow(2).sum(dim=-1) / born_width(self.cfg)

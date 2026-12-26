@@ -34,6 +34,9 @@ class NarrativeCortex(nn.Module):
         self.context = build_encoder(cfg, cfg.narrative_layers, rotary=True)
         self.predict = nn.Sequential(nn.Linear(dim, 2 * dim), nn.GELU(), nn.Linear(2 * dim, dim))
         self.norm = nn.LayerNorm(dim)
+        from ..nn import born_norms
+
+        born_norms(self, cfg, prefix="narrative.")    # grown wider: computes what it did (growth/width.py)
 
     def initial_state(self, batch_size: int, device: torch.device) -> torch.Tensor:
         """The narrative state before any event: zeros, ``[batch_size, model_dim]``."""

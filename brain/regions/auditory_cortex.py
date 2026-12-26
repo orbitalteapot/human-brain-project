@@ -23,7 +23,7 @@ import torch
 import torch.nn as nn
 
 from ..audio import AudioFrontEnd
-from ..config import Config
+from ..config import Config, born_width
 from ..data.tokenizer import ByteTokenizer
 from ._encoder import build_encoder, sinusoidal_position
 from .modulation import TopDownModulation
@@ -103,7 +103,7 @@ class AuditoryCortex(nn.Module):
         tokens = self.subsample(observed.transpose(1, 2)).transpose(1, 2)
         if not self.encoder.rotary:
             tokens = tokens + sinusoidal_position(
-            tokens.shape[1], tokens.shape[-1], tokens.device, tokens.dtype
+            tokens.shape[1], tokens.shape[-1], tokens.device, tokens.dtype, born=born_width(self.cfg)
         )
         tokens = self.top_down(tokens, modulation)
 

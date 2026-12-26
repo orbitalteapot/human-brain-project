@@ -38,7 +38,7 @@ from typing import Callable, Dict, Optional
 import torch
 import torch.nn as nn
 
-from .config import Config
+from .config import Config, born_width
 from .data.tokenizer import ByteTokenizer
 from . import modalities
 from .eval.perturbation import streams_of
@@ -209,11 +209,17 @@ class Brain(nn.Module):
         from .regions.temporoparietal import TemporoparietalJunction
         from .selfhood.interoception import CHANNELS
 
-        self.temporoparietal = TemporoparietalJunction(cfg.model_dim, embodied=modalities.embodied(cfg))
+        self.temporoparietal = TemporoparietalJunction(cfg.model_dim, embodied=modalities.embodied(cfg),
+                                                       born=born_width(cfg))
         self.basal_forebrain = BasalForebrain(Thalamus.RELAYED)
         self.self_cortex = SelfCortex(cfg, queries=self.insula.num_tokens)
         self.default_mode = DefaultMode(cfg.model_dim, cfg.memory_dim, len(CHANNELS))
         # <<< anatomy
+        # >>> width: a brain grown wider than it was born computes what it did (brain/nn.py)
+        from .nn import born_norms
+
+        born_norms(self, cfg)
+        # <<< width
 
     # ------------------------------------------------------------------ memory
     def initial_memory(self, batch_size: int, device: torch.device) -> torch.Tensor:
@@ -536,7 +542,7 @@ class Brain(nn.Module):
             vision = self.vision_bridge.bridge(vision)
         if vision is not None and sees:
             visual = self.visual_cortex(features=vision, decode=decode_visual)
-            seen = sense_tokens.vision_tokens(visual)
+            seen = sense_tokens.vision_tokens(visual, born_width(self.cfg))
         hearing = features.get("hearing")
         if hearing is None and hears:
             hearing = self._fetch("hearing", audio)
@@ -649,7 +655,7 @@ class Brain(nn.Module):
         else:
             if seen is None and self.visual_cortex is not None:
                 visual = self.visual_cortex(video, decode=decode_visual, modulation=context)
-                seen = sense_tokens.vision_tokens(visual)
+                seen = sense_tokens.vision_tokens(visual, born_width(self.cfg))
             if heard is None and self.auditory_cortex is not None:
                 acoustic = self.auditory_cortex(
                     audio, lengths=audio_lengths, mask_input=mask_audio, modulation=context

@@ -865,12 +865,16 @@ class LifeMemory:
         speaker = self.speaker.person if self.speaker is not None else None
         if speaker is not None:
             vector = self.people.vectors.get(speaker.pid)
+            if vector is not None and vector.size < dim:            # from before it grew wider
+                vector = np.pad(vector, (0, dim - vector.size))
             if vector is not None and vector.size == dim:
                 tokens.append(vector * max(speaker.familiarity(), 0.05))
         episodes = self._episode_store(dim)
         recent = self._moments_since_recall < 3          # a reminder fades after a few moments
         for hit in (self.recalled[:2] if recent else []):
             vector = episodes.get(int(hit["id"])) if episodes is not None else None
+            if vector is None:
+                vector = self._narrower(int(hit["id"]), dim)          # from before it grew wider
             if vector is not None:
                 tokens.append(vector)
         if not tokens:
@@ -906,6 +910,18 @@ class LifeMemory:
                                      ("curious", getattr(state, "learning_progress", 0) > 0.01))
                      if on]
             self._feel(", ".join([mood] + extra), self.now())
+
+    def _narrower(self, row: int, dim: int) -> Optional[np.ndarray]:
+        """A moment's summary kept at a narrower width (before the brain grew wider: one folder a
+        width, ``EpisodeVectors``), zero-padded to ``dim``; None when there is none."""
+        folder = self.root / "episodes"
+        widths = sorted((int(p.name[1:]) for p in folder.glob("d*") if p.name[1:].isdigit()
+                         and int(p.name[1:]) < dim), reverse=True) if folder.is_dir() else []
+        for width in widths:
+            vector = EpisodeVectors(folder, width).get(row)
+            if vector is not None:
+                return np.pad(vector, (0, dim - width))
+        return None
 
     def _episode_store(self, dim: int) -> Optional[EpisodeVectors]:
         if self._episodes is None or self._episodes.dim != dim:

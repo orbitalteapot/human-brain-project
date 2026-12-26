@@ -247,6 +247,15 @@ class Config:
     # Brain scale. Sized so state fits alongside the activations that truncated BPTT
     # needs — sequence length buys more language than extra parameters do.
     model_dim: int = 1536
+    # The residual width it was born at, when it has grown wider since (``./hbp grow --width``,
+    # brain/growth/width.py); 0 when it is the width it was made with. What depended on the width
+    # when it was born keeps depending on that width (``born_width``): its norms' statistics and
+    # epsilon, attention scales, position tables, means over the channels; so a widened brain
+    # rebuilt from its config computes what the widened one did.
+    model_dim_born: int = 0
+    # The norms that grew with it, by path (JSON, written by the widening: ``nn.born_norms``), so a
+    # brain made again from its config normalises as the grown one did.
+    width_norms: str = ""
     memory_dim: int = 2048
     transformer_heads: int = 16
     dropout: float = 0.1
@@ -826,6 +835,12 @@ PRESETS = {
         "note": "17M · for checking the plumbing works, not for learning anything",
     },
 }
+
+
+def born_width(cfg) -> int:
+    """The residual width a brain was born at (``model_dim_born``), or its ``model_dim`` when it
+    never grew wider: what width-dependent scales, positions and means are computed at."""
+    return int(getattr(cfg, "model_dim_born", 0) or cfg.model_dim)
 
 
 def parse_modalities(value) -> Tuple[str, ...]:
