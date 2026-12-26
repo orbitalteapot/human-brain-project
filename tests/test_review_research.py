@@ -380,3 +380,39 @@ def test_the_writer_tells_the_life_what_is_withheld(tmp_path):
         recorder.stop()
     assert view["withheld"]["Gina"] == ["face", "voice", "words"]
     assert view["withheld"]["Olav"] == ["face", "movement", "voice", "words"] and "Anna" not in view["withheld"]
+
+
+# ------------------------------------------------------------------ prereg and the chain
+def test_a_study_reads_its_sessions_from_the_chain_not_their_files(tmp_path):
+    """Study membership by name (``meta.prereg``) is what a session said as it began, in
+    its chained ``session.begin`` row: a session file edited afterwards (it is not chained)
+    neither takes a session out of a study nor puts one in, and the difference is a
+    deviation."""
+    import numpy as np
+
+    from brain.research import prereg as pr
+    from brain.research import synthetic_study as ss
+
+    root = tmp_path / "research"
+    plan_path = tmp_path / "plan.toml"
+    plan_path.write_text(ss.PLAN.read_text().replace('membership = "protocol"', 'membership = "named"'))
+    plan = pr.load_plan(plan_path)
+    clock, rng = ss.Clock(ss.START), np.random.default_rng(1)
+    with rec.ResearchRecord(root, clock=clock, provenance_of={}) as record:
+        record.event("prereg", {"action": "register", "study": plan.study, "sha256": plan.sha256, "plan": plan.text,
+                                "protocols": {}, "schemes": {}}, who="R01")
+        ids = []
+        for number in range(13):
+            clock.t += 600
+            ids.append(ss.write_session(record, clock, rng, number + 1, name_study=number < 12)["id"])
+    taken, slipped = ids[3], ids[12]
+    for sid, change in ((taken, lambda meta: meta.pop("prereg")), (slipped, lambda meta: meta.update(prereg=plan.study))):
+        path = root / "sessions" / f"{sid}.json"
+        info = json.loads(path.read_text())
+        change(info["meta"])
+        path.write_text(json.dumps(info))
+    check = pr.check_study(plan_path, root)
+    named = {s.id for s in check.sessions}
+    assert taken in named and slipped not in named and len(check.included) == 12
+    assert any(taken in d and "chain" in d for d in check.deviations)
+    assert any(slipped in d and "chain" in d for d in check.deviations)

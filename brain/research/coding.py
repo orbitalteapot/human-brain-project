@@ -413,7 +413,8 @@ def _sessions_for(scheme: Scheme, records: rg.Records) -> List[Tuple[str, Path, 
     else:
         wanted_ids = set(chosen.get("ids") or [])
         for root in records.roots:
-            for info in rg.sessions_of(root):
+            begun = rg.chained_begins(root)                  # the chain's protocol, not the file's
+            for info in (rg.as_chained(filed, begun)[0] for filed in rg.sessions_of(root)):
                 if ("ids" in chosen and info["id"] in wanted_ids) or \
                         ("protocol" in chosen and rg.protocol_matches(str(chosen["protocol"]), info.get("protocol"))):
                     out.append((records.label(root), root, info))
