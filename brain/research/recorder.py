@@ -278,13 +278,6 @@ class _Refused(Exception):
     pass
 
 
-class _Protocol(Exception):
-    """A request that breaks the protocol. Nothing raises it now: protocol errors are
-    answered where they are found (``handle``, ``_refuse``)."""
-
-    pass
-
-
 class _Typed(Exception):
     """A refusal of a kind of its own (``AlreadyWithdrawn``, ``LifeIsRunning``)."""
 
