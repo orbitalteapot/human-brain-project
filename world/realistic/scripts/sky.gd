@@ -30,11 +30,11 @@ var night_sky: Texture2D           # the stars (or the owner's own night sky), d
 
 
 ## Makes the sky: the sun and moon lights, a physical sky with the night sky (the assets'
-## own, or ``_stars``), and the environment for the quality asked: "low" has no glow or
-## screen-space effects, and with Forward+ "high" and "ultra" add SDFGI, SSIL and automatic
-## exposure ("ultra" also screen-space reflections and volumetric fog). ``sun_model``
-## "solar" draws the real sun where the house is; anything else the reference day, until the
-## world says otherwise.
+## own, or ``_stars``), and the environment for the quality asked. "low" has no glow, no
+## moon shadows and no screen-space effects; with Forward+, any other quality adds SSAO and
+## automatic exposure, "high" and "ultra" SDFGI and SSIL, and "ultra" screen-space
+## reflections and volumetric fog. ``sun_model`` "solar" draws the real sun where the house
+## is; anything else the reference day, until the world says otherwise.
 func setup(assets, quality: String, sun_model: String, lat: float, lon: float) -> void:
 	model = "solar" if sun_model == "solar" else "reference"   # "auto": the world says (world.gd)
 	latitude = lat

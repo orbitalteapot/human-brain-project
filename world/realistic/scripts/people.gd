@@ -742,9 +742,9 @@ class Person:
 
 	## Puts them where their day has them now, at once (the world's start, a scenario's
 	## end): present at the part's place (asleep in their own bed if the part rests), or
-	## away; the plan's remaining steps from there. The one with the key locks the door out
-	## while they are all away; the fire is as their day has left it (``_fire_by_now``), and
-	## the dark room they are in gets its lamp.
+	## away; the plan's remaining steps from there. The one with the key shuts the door out,
+	## locked while their own day has them away; the fire is as their day has left it
+	## (``_fire_by_now``), and the dark room they are in gets its lamp.
 	func settle() -> void:
 		var me = agent
 		var active = _active()

@@ -2041,7 +2041,7 @@ func _bearing(listener, x: float, y: float) -> float:
 
 
 ## The house's own sounds each tick: footsteps of anyone walking (louder the faster; not
-## heard by the walker), a lit fire's crackle, and rain heard on the roof indoors and loudly
+## heard by the walker), a lit fire's crackle, and rain while it rains, soft indoors and loud
 ## outside.
 func _ambient() -> void:
 	for a in agents.values():
