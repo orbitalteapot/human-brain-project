@@ -416,3 +416,23 @@ def test_a_study_reads_its_sessions_from_the_chain_not_their_files(tmp_path):
     assert taken in named and slipped not in named and len(check.included) == 12
     assert any(taken in d and "chain" in d for d in check.deviations)
     assert any(slipped in d and "chain" in d for d in check.deviations)
+
+
+def test_rows_in_a_window_are_all_found_after_the_clock_was_stepped_back(tmp_path):
+    """``record.rows(start, end)`` gives every row whose time is in the window. A clock
+    stepped back writes rows of the window after rows beyond it, in the same day file or,
+    across midnight, in the next day's (days only move forward): reading stopped at the
+    first row past the window's end, and never read a day after the end's."""
+    import datetime as dt
+
+    midnight = dt.datetime(2027, 1, 6, tzinfo=dt.timezone.utc).timestamp()
+    root = tmp_path / "research"
+    clock = Clock(midnight - 3600)
+    with rec.ResearchRecord(root, clock=clock, provenance_of={"commit": "test"}) as record:
+        for offset, text in ((-600, "inside, before"), (-300, "after the window"), (-500, "inside, stepped back"),
+                             (60, "the next day"), (-450, "inside, the next day's file"), (120, "later")):
+            clock.t = midnight + offset
+            record.event("note", {"text": text})
+    found = [row["data"]["text"] for row in rec.rows(root, start=midnight - 700, end=midnight - 400, kinds=["note"])]
+    assert found == ["inside, before", "inside, stepped back", "inside, the next day's file"]
+    assert {p.stem for p in rec.day_files(root)} == {"2027-01-05", "2027-01-06"}

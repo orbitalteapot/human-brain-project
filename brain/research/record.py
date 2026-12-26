@@ -222,6 +222,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import socket
 import stat
 import subprocess
@@ -1117,25 +1118,43 @@ def day_files(root: PathLike = DEFAULT_ROOT) -> List[Path]:
     return sorted((Path(root) / "days").glob("*.jsonl"))
 
 
+#: A row's time, read from the start of its line without parsing the rest: the writer
+#: writes ``seq`` first and ``t`` second (``_append``).
+_TIME = re.compile(rb'^\{"seq":\d+,"t":(-?[0-9][0-9.eE+-]*)[,}]')
+
+
 def rows(root: PathLike = DEFAULT_ROOT, start: Optional[float] = None, end: Optional[float] = None,
          kinds: Optional[Sequence[str]] = None, session: Optional[str] = None) -> Iterator[Dict[str, Any]]:
     """Rows in order, optionally within ``[start, end)`` (Unix seconds), of some kinds,
-    or written while a session was open. Reading never needs the writer's lock."""
+    or written while a session was open. Reading never needs the writer's lock.
+
+    A row's time need not be after the row before it (a time sync may step the writer's
+    clock back), and a row is in the day file of its time or a later one (days only move
+    forward: a clock set back across midnight keeps writing the newest day). So the day
+    files before ``start``'s day are not read, and every one from it on is, the days after
+    ``end``'s too (a clock set back may have left rows of the window there): each line's
+    time is read from its start (``_TIME``), and only the lines inside the window are
+    parsed."""
     wanted = set(kinds) if kinds else None
     first = utc_day(start) if start is not None else None
-    last = utc_day(end) if end is not None else None
     for path in day_files(root):
-        if (first and path.stem < first) or (last and path.stem > last):
+        if first and path.stem < first:
             continue
-        with path.open("r", encoding="utf-8") as handle:
-            for line in handle:
-                if not line.endswith("\n"):
+        with path.open("rb") as handle:
+            for raw in handle:
+                if not raw.endswith(b"\n"):
                     break                                   # being written: not committed yet
-                row = json.loads(line)
+                if start is not None or end is not None:
+                    found = _TIME.match(raw)
+                    if found is not None:
+                        t = float(found.group(1))
+                        if (start is not None and t < start) or (end is not None and t >= end):
+                            continue
+                row = json.loads(raw)
                 if start is not None and row["t"] < start:
                     continue
                 if end is not None and row["t"] >= end:
-                    return
+                    continue
                 if wanted and row["kind"] not in wanted:
                     continue
                 if session is not None and not _in_session(row, session):
