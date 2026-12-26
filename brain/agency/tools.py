@@ -496,6 +496,10 @@ class ToolBox:
         review and are never restored as approved. Descriptions are escaped so one
         cannot close the header's docstring and put code above the reviewed source.
 
+        Each file is written whole beside its place and then put there, the manifest last:
+        a save cut short (a full disk, a crash) leaves the files and the approvals of the save
+        before, never half a manifest, which reads as none and lost every approval for good.
+
         Returns the tool files written, approved first.
         """
         directory = Path(directory or (self.workspace / "tools"))
@@ -520,10 +524,10 @@ class ToolBox:
                 path = waiting
                 path.parent.mkdir(parents=True, exist_ok=True)
             header = _header(tool.description, approved, tool.needs_network)
-            path.write_bytes((header + tool.source).encode("utf-8"))
+            _replace(path, (header + tool.source).encode("utf-8"))
             written.append(path)
         if manifest:
-            (directory / MANIFEST).write_text(json.dumps(manifest, indent=2, sort_keys=True))
+            _replace(directory / MANIFEST, json.dumps(manifest, indent=2, sort_keys=True).encode("utf-8"))
         return written
 
     def restore(self, directory: Optional[Path] = None) -> List[str]:
@@ -742,6 +746,13 @@ def _header(description: str, approved: bool, needs_network: bool) -> str:
     network = " Needs network: True." if needs_network else ""
     return (f'"""{_inert(description)}\n\nWritten by the being. '
             f'Approved: {approved}.{network}\n"""\n\n')
+
+
+def _replace(path: Path, data: bytes) -> None:
+    """``data`` at ``path``, written whole beside it and then renamed over it."""
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_bytes(data)
+    os.replace(temporary, path)
 
 
 def _read_manifest(path: Path) -> Dict[str, Dict[str, Any]]:

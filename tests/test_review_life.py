@@ -6,7 +6,8 @@ and scripts/): each test fails without its fix.
 * a life restarted in a container, where it gets the same process id as the life before it,
   sweeps that life's day frames (``brain/embodiment/life.py``: ``sweep_day_frames``);
 * the toolbox keeps the newest results of its calls, not every one its life made
-  (``ToolBox.history``);
+  (``ToolBox.history``), and a save of its tools cut short keeps the approvals it had
+  (``ToolBox.save_authored``);
 * the ``change`` action reads and offers its voice only files it may change, never a
   protected one nor one outside its repository (``Mind._change_own_code``);
 * a life whose save fails as it stops still leaves the world and closes its memory and its
@@ -107,6 +108,37 @@ def test_the_toolbox_keeps_the_newest_results_not_every_one_its_life_made(tmp_pa
         assert box.call("echo", text=str(n)).ok
     assert len(box.history) <= 256, "every call its life made, kept in memory"
     assert box.history[-1].value == "999"
+
+
+def test_a_save_of_its_tools_cut_short_keeps_the_approvals_it_had(tmp_path, monkeypatch):
+    """The manifest of what a person approved was written in place: a save cut short (a full
+    disk) left half of it, which reads as no manifest, so every tool approved before came
+    back unapproved, and the next save wrote a manifest without them, for good."""
+    from brain.agency.tools import ToolBox
+
+    box = ToolBox(workspace=tmp_path, timeout=20.0)
+    box.propose("double", "doubles", "def double(x):\n    return 2 * int(x)\n", x="int")
+    box.approve("double")
+    box.save_authored()
+    box.propose("triple", "triples", "def triple(x):\n    return 3 * int(x)\n", x="int")
+    box.approve("triple")
+    real_text, real_bytes = Path.write_text, Path.write_bytes
+
+    def cut(real):
+        def write(self, data, *args, **kwargs):
+            if self.name.startswith("approved.json"):
+                real(self, data[: len(data) // 2], *args, **kwargs)
+                raise OSError(28, "No space left on device")
+            return real(self, data, *args, **kwargs)
+        return write
+
+    monkeypatch.setattr(Path, "write_text", cut(real_text))
+    monkeypatch.setattr(Path, "write_bytes", cut(real_bytes))
+    with pytest.raises(OSError):
+        box.save_authored()
+    monkeypatch.undo()
+    later = ToolBox(workspace=tmp_path, timeout=20.0)
+    assert later.restore() == ["double"] and later.call("double", x=4).value == 8
 
 
 # ------------------------------------------------------------------ changing its code
