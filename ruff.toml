@@ -1,0 +1,19 @@
+# The lint rules this project holds its Python to: `ruff check .` (ruff is a developer's
+# tool, not a dependency of the being). Alongside: `python scripts/explain_check.py`, which
+# says what is still unexplained (docs/setup.md, "Running the tests").
+
+# The life's containers run Python 3.13 (docs/setup.md); ./hbp itself runs on 3.9 and newer.
+target-version = "py39"
+
+[lint]
+# E4/E7/E9: imports, statements, syntax. F: pyflakes (unused or undefined names).
+# B: flake8-bugbear (likely bugs, such as a closure that reads its loop's variable late).
+select = ["E4", "E7", "E9", "F", "B"]
+# zip(..., strict=...): most zips here pair lists built together, and the others truncate on
+# purpose; making each say which is churn this project has not taken on.
+ignore = ["B905"]
+
+[lint.per-file-ignores]
+# A pytest fixture is a function's parameter named as the fixture: pyflakes reads it as
+# redefining the imported fixture.
+"tests/*" = ["F811"]
