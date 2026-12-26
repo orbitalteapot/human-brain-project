@@ -859,10 +859,15 @@ def main() -> None:
     print(f"Visitors join with their join token ({args.visitors_file}); guests "
           + ("may join as 'guest N'" if args.allow_guests else "are not let in (--allow-guests)"))
     print(f"The world is at http://{args.host}:{args.port}/  (beings: ws://{args.host}:{args.port}/ws)")
+    from .home_network import uvicorn_proxy_options
+
+    # X-Forwarded-For only from the door (HBP_TRUSTED_PROXY), else never: uvicorn would
+    # otherwise take any client address from a request made on this machine.
     uvicorn.run(create_app(world, args.pace, args.speed, admin_token=token, being_token=being,
                            visitors_file=Path(args.visitors_file), allow_guests=args.allow_guests,
                            max_sessions=args.max_sessions, lockstep_patience=args.lockstep_patience),
-                host=args.host, port=args.port, log_level="warning", ws_max_size=MAX_MESSAGE)
+                host=args.host, port=args.port, log_level="warning", ws_max_size=MAX_MESSAGE,
+                **uvicorn_proxy_options())
     if snapshots is not None:
         snapshots.close()
 

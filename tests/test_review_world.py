@@ -543,3 +543,26 @@ def test_a_malformed_message_is_answered_and_the_connection_kept():
         ws.send_json({"type": "act", "action": {"forward": 1.0}})
         message = ws.receive_json()
         assert message["type"] == "observation" and message["observation"]["tick"] > tick
+
+
+def test_the_world_believes_x_forwarded_for_from_the_door_only(monkeypatch, tmp_path):
+    """``python -m world.server`` ran uvicorn with its default proxy headers, which take
+    ``X-Forwarded-For`` from 127.0.0.1: a request made on this machine could name any client
+    address. Servers here believe it from the door alone (``uvicorn_proxy_options``)."""
+    import sys
+
+    import uvicorn
+
+    from world import server
+
+    ran = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **options: ran.update(options))
+    monkeypatch.delenv("HBP_TRUSTED_PROXY", raising=False)
+    monkeypatch.setattr(sys, "argv", ["world.server", "--no-people", "--clock", "sim",
+                                      "--admin-token", ADMIN, "--being-token-file", str(tmp_path / "being"),
+                                      "--visitors-file", str(tmp_path / "visitors.json")])
+    server.main()
+    assert ran.get("proxy_headers") is False
+    monkeypatch.setenv("HBP_TRUSTED_PROXY", "10.0.0.2")
+    server.main()
+    assert ran["proxy_headers"] is True and ran["forwarded_allow_ips"] == "10.0.0.2"
