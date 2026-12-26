@@ -602,3 +602,15 @@ def test_a_fork_whose_life_fails_to_close_still_stops_its_world_and_closes_its_r
     with pytest.raises(RuntimeError, match="could not close"):
         target.close()
     assert stopped == ["godot"] and target.record.closed and target._verdict.ok
+
+
+def test_a_film_answer_in_norwegian_is_graded_by_its_own_letters():
+    """``filmqa`` kept only ``a-z0-9`` of an answer, so "Øl" became "l" (found in "milk")
+    and "Å" became nothing (found in every answer): a Norwegian answer was graded correct
+    whatever was said. Letters of every script are kept."""
+    from brain.eval.filmqa import Question
+
+    beer = Question("What did he drink?", answers=["Øl"])
+    assert not beer.matches("milk") and beer.matches("He drank øl.")
+    assert not Question("Who?", answers=["Å"]).matches("nobody")
+    assert Question("Who?", answers=["Kåre"]).matches("it was KÅRE")

@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Union
@@ -54,15 +55,19 @@ class Question:
 
         Deliberately lenient — normalized substring containment — because the failure
         this suite exists to catch is "answered about the wrong scene", not "phrased
-        it differently". Use a ``judge`` for anything stricter.
+        it differently". An answer that normalizes to nothing never matches. Use a
+        ``judge`` for anything stricter.
         """
         normalized = _normalize(text)
-        return any(_normalize(a) in normalized for a in self.answers if a.strip())
+        wanted = [_normalize(a) for a in self.answers]
+        return any(a in normalized for a in wanted if a)
 
 
 def _normalize(text: str) -> str:
-    text = text.lower()
-    text = re.sub(r"[^a-z0-9 ]+", " ", text)
+    """Text as answers are compared: case folded, compatibility forms unified, anything
+    but letters and digits (in any script: "øl", "Kåre") as spaces."""
+    text = unicodedata.normalize("NFKC", str(text)).casefold()
+    text = re.sub(r"[\W_]+", " ", text)
     return " ".join(text.split())
 
 
