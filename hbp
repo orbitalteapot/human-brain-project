@@ -2763,7 +2763,7 @@ def card_of(resources: dict) -> str:
     return machines().card_for(max(float(g.get("memory_gib") or 0.0) for g in gpus) * 2**30 / 1e9)
 
 
-def say_card(card: str, join: str) -> None:
+def say_card(card: str) -> None:
     """Tells the owner, after a GPU PC is set up to host the teacher, which Spark preset its card
     serves and how to make the life ask for that teacher."""
     plan = machines()
@@ -2904,7 +2904,7 @@ def add_here(args) -> int:
         print(f"\nSetting up {' and '.join(gpu + (['a core shard'] if 'core' in chosen else []))} (./hbp setup gpu):")
         code |= main(setup)
         if card and "teacher" in gpu:
-            say_card(card, args.join)
+            say_card(card)
     if "gateway" in chosen:
         # Its own key, not this machine's join code: the Spark's web relay and the gateway
         # speak TLS with a pre-shared key of their own (./hbp pair gateway).

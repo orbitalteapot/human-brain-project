@@ -126,6 +126,21 @@ def test_a_machine_given_the_gateway_is_told_how_to_pair_it(tmp_path, monkeypatc
     assert "runs on the Spark" not in out and join not in out
 
 
+def test_a_teachers_card_is_named_with_the_preset_it_serves_and_nothing_secret(tmp_path, monkeypatch, capsys):
+    from brain.distributed.devices import Registry
+
+    hbp.say_card("32gb")                       # the card alone: its join code is not its to say
+    said = capsys.readouterr().out
+    assert "Its card is 32gb" in said and "--card 32gb" in said
+    registry = Registry(tmp_path / "devices.json")
+    join = registry.join_code(registry.add("pc32"), "spark.lan:47475")
+    monkeypatch.setattr(hbp, "machine_resources", lambda: dict(PC32))
+    code, _ = _run(tmp_path, monkeypatch, "--dry-run", "add", "--join", join, "--roles", "teacher", "--yes",
+                   "--no-build")
+    out = capsys.readouterr().out
+    assert code == 0 and "Its card is 32gb" in out and join not in out
+
+
 def test_status_on_the_spark_lists_every_machine_and_what_it_gives(tmp_path, monkeypatch, capsys):
     _run(tmp_path, monkeypatch, "setup", "spark", "--yes", "--owner-name", "Kari", "--world", "w",
          "--no-build", "--cpu", "--owner-uid", "1000")
