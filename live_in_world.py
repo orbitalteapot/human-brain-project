@@ -1052,9 +1052,31 @@ class Living:
                 phases.update(waiting(f"tonight {self.plan.trains_words()}, and the accelerated days "
                                       f"train the whole brain", ["grow"]))
         # <<< life
+        # >>> night teacher: once the day is relived its senses rest, where the plan hosts a teacher by
+        # night on the card they hold (brain/night_teacher.py); they come back before it wakes (_woke)
+        features = getattr(self, "features", None)
+        if trainer is not None and features is not None:
+            from brain.night_teacher import rest_senses
+
+            def resting(run):
+                def phase(minutes):
+                    rest_senses(features)                # once: the hosts let their encoders go
+                    return run(minutes)
+                return phase
+            phases = {name: (run if name == "relive" else resting(run)) for name, run in phases.items()}
+        # <<< night teacher
         if self.research is not None:                                   # research
             phases = {name: self._recorded_phase(name, run) for name, run in phases.items()}
         return phases
+
+    def _wake_senses(self) -> None:
+        """Its senses back before it wakes (``brain/night_teacher.py``): the teacher host by night lets
+        its model go first, then the feature hosts serve its encoders again. Nothing if they did not rest."""
+        features = getattr(self, "features", None)
+        if features is not None:
+            from brain.night_teacher import wake_senses
+
+            wake_senses(features, getattr(self, "_night_teacher", None))
 
     # >>> research ------------------------------------------------------- the night
     def _night_begins(self):
@@ -1141,7 +1163,7 @@ class Living:
                        trained=getattr(report, "trained", "") or None,
                        plan=plan.as_dict() if plan is not None and not plan.whole else None,
                        # its teacher by night: how often it was asked, and what it cost (brain/night_teacher.py)
-                       teacher=governor.report() if (governor := getattr(self, "_night_teacher", None)) else None,
+                       teacher=tonight.report() if (tonight := getattr(self, "_night_teacher", None)) else None,
                        provenance=provenance(checkpoint=self.args.checkpoint))
 
     def _night_moved(self, before: str, now: str) -> None:
@@ -1193,6 +1215,7 @@ class Living:
         from brain.agency.night import remember_night
         from brain.checkpoint import load_compatible
 
+        self._wake_senses()                                             # night teacher: its senses back
         trainer = getattr(self, "trainer", None)
         core = getattr(self, "core", None)                              # core across machines
         if trainer is None:
@@ -1293,6 +1316,8 @@ class Living:
                 session.life.observe(obs)
         research, night_was = self.research, self.night.state          # research
         override = self.night.tick(obs)
+        if self.night.state != night_was and self.night.state in ("waking", "awake"):
+            self._wake_senses()             # night teacher: a night that ended without its morning too
         if research is not None and self.night.state != night_was:      # research
             self._night_moved(night_was, self.night.state)
         if research is not None:                                        # research: sessions

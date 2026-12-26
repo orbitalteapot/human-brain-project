@@ -6,13 +6,21 @@ teacher comes from, in the owner's order (``choose``, which ``./hbp fit`` runs a
 
 1. **The teacher host on a card** (``./hbp fit``'s ``teacher`` part: a family model under
    transformers on a GPU PC's card, reached as the senses are), where fit placed one: a GPU.
-2. **The advisor's model on a card of its own machine** with room for its layers (llama.cpp with
+2. **A teacher host by night on the card its senses hold by day** (the owner's laptop's RTX 2060):
+   after the day is relived the senses rest (``rest_senses``: the feature hosts let their encoders
+   go), and the largest of the family that fits that card (``teachers.largest_teacher``: the 2B in
+   4-bit on 6 GB) is hosted there by the teacher worker beside them, through the distributed
+   layer the feature host already uses (an enrolled device, its own join code, TLS-PSK: no new
+   network). In the morning the life asks it to let the model go (``release_models``; idle, it
+   lets go itself) and the senses come back before it wakes (``wake_senses``). Beside it the
+   advisor's model keeps teaching on what is free (below): the two together (``Choir``).
+3. **The advisor's model on a card of its own machine** with room for its layers (llama.cpp with
    ``--cpu-moe``: ~3.3 GB of a card, its routed experts in RAM, shared with the advisor's own
    server through the file both map): the ``night-teacher`` service, a second llama.cpp server on
    the advisor's GGUF giving hidden states (``--embeddings --pooling none``), the head multiplied
    by the life (``brain/llama_teacher.py``). It runs where the advisor does, on the advisor's own
    network, the one way the life reaches a model server (docs/advisor.md).
-3. **The advisor's model on its machine's CPU**, with the threads the advisor has (half the cores):
+4. **The advisor's model on its machine's CPU**, with the threads the advisor has (half the cores):
    what the night's own training leaves.
 
 Nothing on a trip (the trip has its own teacher: ``./hbp trip --teacher``), and nothing where no
@@ -40,7 +48,7 @@ import os
 import statistics
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Callable, Deque, Dict, Optional, Sequence
+from typing import Callable, Deque, Dict, List, Optional, Sequence
 
 #: The slowdown of the night's own training it may cause, without a measured one.
 LIMIT = 0.10
@@ -61,20 +69,43 @@ FIRST_ENV = "HBP_NIGHT_TEACHER_FIRST"
 #: The night teacher's server (deploy/compose.yaml, service night-teacher): its port on the
 #: advisor's network.
 PORT = 8091
+#: A teacher host by night (``remote:auto:<model>``), and whether the senses rest for it.
+HOST_ENV = "HBP_NIGHT_TEACHER_HOST"
+REST_ENV = "HBP_NIGHT_SENSES_REST"
+#: What its parts must be, for a card whose memory is free at night: the senses' encoders alone
+#: (their host lets them go: ``rest_senses``).
+RESTING = ("senses",)
+#: A teacher host by night lets its model go this long after the last request (the worker's
+#: ``--release-after``), should the morning's word not reach it.
+RELEASE_AFTER = 900
 
 
 def choose(teacher_card: Optional[Dict[str, object]], advisor: Optional[Dict[str, object]],
-           cards: Sequence[Dict[str, object]], card_gb: float, trip: bool = False) -> Dict[str, object]:
+           cards: Sequence[Dict[str, object]], card_gb: float, trip: bool = False,
+           resting: Sequence[Dict[str, object]] = ()) -> Dict[str, object]:
     """Where tonight's teacher is, in the owner's order (the module docstring): ``teacher_card``, the
-    teacher host's place (``{"machine", "card"}``) where fit gave it a card; ``advisor``, the advisor's
-    place (``fit.advisor_place``'s entry) or None; ``cards``, the advisor's machine's cards with what
-    each has free (``{"index", "free_gb"}``); ``card_gb``, what its layers need of a card.
-    ``{"kind": "host"|"llama"|"", "machine", "card", "threads", "why"}``; ``kind`` "" when none."""
+    teacher host's place (``{"machine", "card"}``) where fit gave it a card; ``resting``, the cards whose
+    senses rest at night and the teacher each would hold then (``{"machine", "index", "model",
+    "gb"}``); ``advisor``, the advisor's place (``fit.advisor_place``'s entry) or None; ``cards``, the
+    advisor's machine's cards with what each has free (``{"index", "free_gb"}``); ``card_gb``, what its
+    layers need of a card. ``{"kind": "host"|"llama"|"", "machine", "card", "threads", "why"}``, a host
+    by night with its ``model``, ``night_only`` and the advisor's model ``beside`` it; ``kind`` "" when
+    none."""
     if trip:
         return {"kind": "", "why": "on a trip the trip's own teacher teaches (./hbp trip --teacher)"}
     if teacher_card:
         return {"kind": "host", "machine": teacher_card.get("machine"), "card": str(teacher_card.get("card")),
                 "why": "the teacher host's card (a GPU)"}
+    if resting:
+        card = max(resting, key=lambda c: (float(c.get("gb") or 0.0), str(c.get("machine"))))
+        out = {"kind": "host", "machine": card.get("machine"), "card": str(card.get("index")),
+               "model": str(card.get("model")), "quantize": "4bit", "night_only": True,
+               "why": (f"its senses rest at night: card {card.get('index')}'s room holds "
+                       f"{str(card.get('model')).split('/')[-1]} in 4-bit ({float(card.get('gb') or 0):.1f} GB)")}
+        beside = choose(None, advisor, cards, card_gb) if advisor else {}
+        if beside.get("kind"):
+            out["beside"] = beside
+        return out
     if not advisor:
         return {"kind": "", "why": "no advisor is placed, whose model it would be"}
     threads = max(MIN_THREADS, int(advisor.get("threads") or MIN_THREADS))
@@ -96,6 +127,17 @@ def words(entry: Optional[Dict[str, object]]) -> str:
         return "by night, its teacher: off (the owner's choice)"
     if not entry.get("kind"):
         return f"by night, its teacher: none ({entry.get('why', 'not placed')})"
+    if entry["kind"] == "host" and entry.get("night_only"):
+        beside = entry.get("beside") or {}
+        also = ""
+        if beside.get("kind") == "llama":
+            where = (f"{beside.get('machine')}'s CPU" if str(beside.get("card")) == "cpu"
+                     else f"card {beside.get('card')} of {beside.get('machine')}")
+            also = (f"; beside it, the advisor's model on {where}, {beside.get('threads')} threads, as far as "
+                    f"slowing the night's training by at most {float(entry.get('limit') or LIMIT):.0%} allows")
+        return (f"by night, its teacher: {str(entry.get('model')).split('/')[-1]} in 4-bit on card "
+                f"{entry.get('card')} of {entry.get('machine')}, its senses resting there after the day is "
+                f"relived{also}")
     if entry["kind"] == "host":
         return f"by night, its teacher: the teacher host on card {entry.get('card')} of {entry.get('machine')}"
     machine = entry.get("machine")
@@ -198,28 +240,193 @@ class Governor:
                 "cost": round(self.share, 3), "baseline_s": None if base is None else round(base, 3)}
 
 
-def attach(trainer, log: Callable[[str], None] = print) -> Optional[Governor]:
-    """Tonight's teacher, the advisor's model where the plan places it (``ADDRESS_ENV``), for a
-    night without a teacher of its own (or ``FIRST_ENV``): the trainer's teacher for this process
-    only, governed. Returns the governor, or None (nothing placed, or it is not answering)."""
+class Choir:
+    """Tonight's two teachers together, as one teacher's core: the host on a card (``host``, a
+    ``LanguageTeacher`` whose core is remote) is asked for every step the advisor's model is not;
+    the advisor's model (``advisor``, the llama.cpp teacher, its ``Governor`` attached) for each step
+    its limit allows, the stronger of the two. The trainer sees one remote teacher."""
+
+    remote = True
+    quantization = "a teacher host and the advisor's model"
+
+    def __init__(self, host, advisor):
+        # The host's own core (the host teacher's core becomes this choir) and its words.
+        self.host_core = host.core
+        self.host_words = host.describe()
+        self.advisor = advisor
+        self.governor = getattr(advisor.core, "governor", None)
+        self.asked = {"host": 0, "advisor": 0}
+        self.collected = ""             # whose targets the step being trained has
+
+    @property
+    def mismatch(self) -> str:
+        """Why the host's model does not speak the brain's vocabulary, once a device said so."""
+        return str(getattr(self.host_core, "mismatch", None) or "")
+
+    @property
+    def model(self) -> str:
+        """The host's model."""
+        return str(getattr(self.host_core, "model", "") or "")
+
+    @property
+    def served(self) -> int:
+        """Answers the host gave."""
+        return int(getattr(self.host_core, "served", 0) or 0)
+
+    def agrees(self, student) -> bool:
+        """Whether both speak the brain's vocabulary (the host's was checked as it was loaded)."""
+        return not self.mismatch and bool(self.advisor.agrees_with(student))
+
+    def request(self, tokens, k: int, temperature: float, subvocab=None):
+        """Tonight's targets for ``tokens``: the advisor's where its limit allows (its request then
+        is already under way), else the host's."""
+        asked = self.advisor.core.request(tokens, k, temperature, subvocab)
+        member = "advisor"
+        if asked.done() and not asked.cancelled() and asked.exception() is None and asked.result() is None:
+            asked = self.host_core.request(tokens, k, temperature, subvocab)
+            member = "host"
+        asked.member = member  # type: ignore[attr-defined]
+        self.asked[member] += 1
+        return asked
+
+    def _core(self, future):
+        return self.advisor.core if getattr(future, "member", "host") == "advisor" else self.host_core
+
+    def wait(self, future):
+        """The targets a ``request`` future holds, waited for as its own teacher waits."""
+        out = self._core(future).wait(future)
+        self.collected = getattr(future, "member", "host") if out is not None else ""
+        return out
+
+    def cancel(self, future) -> None:
+        """Withdraw a request not yet begun."""
+        self._core(future).cancel(future)
+
+    def observe_step(self, kind: str, seconds: float, taught: bool) -> None:
+        """A step's time, for the advisor's governor (what the host's teaching costs is the night's
+        baseline: the advisor is held to its limit beside it)."""
+        observe = getattr(self.advisor.core, "observe_step", None)
+        if observe is not None:
+            observe(kind, seconds, bool(taught and self.collected == "advisor"))
+        self.collected = ""
+
+    def describe(self) -> str:
+        """Both, in a line."""
+        return f"{self.host_words}; beside it, as its limit allows, {self.advisor.describe()}"
+
+    def release(self) -> List[str]:
+        """The morning: the host lets its model go (``RemoteTeacherCore.release``)."""
+        release = getattr(self.host_core, "release", None)
+        return release() if release is not None else []
+
+
+@dataclass
+class Tonight:
+    """What ``attach`` gave tonight's trainer: the teachers, the advisor's governor (or None), and
+    what the morning must do (``release``)."""
+
+    host: object = None
+    governor: Optional[Governor] = None
+    log: Callable[[str], None] = print
+
+    def report(self) -> Dict[str, object]:
+        """What tonight's teachers did, for the night's report."""
+        out: Dict[str, object] = dict(self.governor.report()) if self.governor is not None else {}
+        if self.host is not None:
+            core = getattr(self.host, "core", None)
+            out["host"] = str(getattr(core, "model", "") or getattr(core, "name", ""))
+            out["host_served"] = int(getattr(core, "served", 0) or 0)
+        return out
+
+    def release(self) -> List[str]:
+        """The morning: the host lets its model go, and its card with it, before the senses come
+        back to that card. The names let go."""
+        release = getattr(getattr(self.host, "core", None), "release", None)
+        if release is None:
+            return []
+        let_go = release()
+        self.log(f"[night teacher] the teacher host let {', '.join(let_go) or 'nothing'} go for the morning")
+        return let_go
+
+
+def _answering(teacher) -> bool:
+    """Whether a remote teacher has a device that hosts it now (a local one always answers)."""
+    capable = getattr(getattr(teacher, "core", None), "_capable", None)
+    try:
+        return bool(capable("teacher_targets")) if capable is not None else True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def attach(trainer, log: Callable[[str], None] = print) -> Optional[Tonight]:
+    """Tonight's teachers where the plan places them, for a night without a teacher of its own that
+    answers (or ``FIRST_ENV``): a teacher host by night (``HOST_ENV``) and the advisor's model
+    (``ADDRESS_ENV``, governed), together where both are (``Choir``): the trainer's teacher for this
+    process only. Returns what tonight has (``Tonight``), or None (nothing placed or answering)."""
+    host_name = os.environ.get(HOST_ENV, "").strip()
     name = os.environ.get(ADDRESS_ENV, "").strip()
-    if not name:
+    if not (name or host_name):
         return None
     own = getattr(trainer, "teacher", None)
-    if own is not None and getattr(own, "ready", False) and not os.environ.get(FIRST_ENV):
+    if own is not None and getattr(own, "ready", False) and _answering(own) and not os.environ.get(FIRST_ENV):
         return None
     from .teacher import LanguageTeacher, TeacherSpec
 
+    temperature = float(trainer.cfg.distillation_temperature)
+
+    def load(spec: TeacherSpec):
+        try:
+            teacher = LanguageTeacher.load(spec)
+        except Exception as error:  # noqa: BLE001 — a night goes on without it
+            log(f"[night teacher] {spec.name} not here tonight ({error})")
+            return None
+        if not teacher.ready or not teacher.agrees_with(trainer.tokenizer):
+            log(f"[night teacher] {spec.name} is not answering, or its vocabulary is not the being's")
+            return None
+        return teacher
+
+    host = load(TeacherSpec(name=host_name, quantize="4bit", device="cuda", temperature=temperature)) \
+        if host_name else None
+    advisor = load(TeacherSpec(name=name, temperature=temperature)) if name else None
+    governor = None
+    if advisor is not None:
+        governor = Governor.from_env(log=log)
+        advisor.core.governor = governor
+    if host is not None and advisor is not None:
+        host.core = Choir(host, advisor)
+        trainer.teacher = host
+    elif host is not None or advisor is not None:
+        trainer.teacher = host if host is not None else advisor
+    else:
+        return None
+    limit = f", slowing the night's training by at most {governor.limit:.0%}" if governor is not None else ""
+    log(f"[night teacher] {trainer.teacher.describe()}{limit}")
+    return Tonight(host=trainer.teacher if host is not None else None, governor=governor, log=log)
+
+
+def rest_senses(features, log: Callable[[str], None] = print) -> bool:
+    """After the day is relived: where the plan hosts a teacher by night on the card the senses hold
+    (``REST_ENV``), the senses rest (``HostFeatures.rest``: every feature host lets its encoders go).
+    Whether they rest."""
+    if not os.environ.get(REST_ENV) or not hasattr(features, "rest"):
+        return False
     try:
-        teacher = LanguageTeacher.load(TeacherSpec(name=name, temperature=float(trainer.cfg.distillation_temperature)))
-    except Exception as error:  # noqa: BLE001 — a night goes on without it
-        log(f"[night teacher] not here tonight ({error})")
-        return None
-    if not teacher.ready or not teacher.agrees_with(trainer.tokenizer):
-        log("[night teacher] not answering, or its vocabulary is not the being's: tonight without it")
-        return None
-    governor = Governor.from_env(log=log)
-    teacher.core.governor = governor
-    trainer.teacher = teacher
-    log(f"[night teacher] {teacher.describe()}, slowing the night's training by at most {governor.limit:.0%}")
-    return governor
+        features.rest()
+    except Exception as error:  # noqa: BLE001 — the teacher host then finds no room, and says so
+        log(f"[senses] could not rest ({error}); the teacher host by night may find no room")
+        return False
+    return True
+
+
+def wake_senses(features, tonight: Optional[Tonight], log: Callable[[str], None] = print) -> bool:
+    """The morning, before it wakes: the teacher host lets its model go (``Tonight.release``), then the
+    senses come back (``HostFeatures.wake``). Whether they were resting."""
+    if getattr(features, "resting", None) is None:
+        return False
+    if tonight is not None:
+        try:
+            tonight.release()
+        except Exception as error:  # noqa: BLE001 — it lets go itself when idle (RELEASE_AFTER)
+            log(f"[night teacher] the teacher host was not asked to let go ({error})")
+    features.wake()
+    return True

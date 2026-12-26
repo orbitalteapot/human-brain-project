@@ -707,6 +707,15 @@ def teacher_targets(params: dict, body: bytes, workdir: Path, limits: Limits
                                 fingerprint, raw, sub_digest)
 
 
+@register("release_models", needs={"hosting": True})
+def release_models(params: dict, body: bytes, workdir: Path, limits: Limits) -> Tuple[dict, bytes]:
+    """Let every hosted model go and free the card they held (the morning, before the senses
+    take the card back: ``brain/night_teacher.py``). No parameters; answers the names let go."""
+    Params(params).done()
+    host = MODELS.get()
+    return {"released": host.release() if host is not None else []}, b""
+
+
 @register("generate", needs={"hosting": True}, needs_for=_model_needs)
 def generate(params: dict, body: bytes, workdir: Path, limits: Limits
              ) -> Tuple[dict, bytes]:

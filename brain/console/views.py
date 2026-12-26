@@ -217,9 +217,13 @@ def machines_view(status: Dict[str, object], now: Optional[float] = None) -> Dic
         # Its teacher by night (brain/night_teacher.py), on the machine that runs it, in words.
         night["limit"] = night.get("limit") or (plan.get("tuning") or {}).get("night_teacher_limit")
         night["words"] = night_teacher.words(night)
+        beside = dict(night.get("beside") or {})
         for machine in out:
             if machine["name"] == night.get("machine"):
                 machine["by_night"] = night["words"]
+            elif beside and machine["name"] == beside.get("machine"):
+                # The advisor's model beside a teacher host by night on another machine.
+                machine["by_night"] = night_teacher.words(dict(beside, limit=night.get("limit")))
     return {"machines": out, "blocks": blocks, "unplaced": unplaced, "shards": plan.get("shards") or [],
             "plan": {k: plan.get(k) for k in ("written", "by", "saved", "preset", "pace")}, "here": here,
             "trip": status.get("trip") or {}, "night_teacher": night}

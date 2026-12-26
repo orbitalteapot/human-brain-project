@@ -416,6 +416,22 @@ class RemoteTeacherCore(RemoteModel):
         """Never valid: a remote teacher sends top-k targets (``request``), not logits."""
         raise RuntimeError("a remote teacher sends top-k targets, not logits")
 
+    def release(self, wait: float = 60.0) -> List[str]:
+        """Ask the device that hosts it (the one named, else the one that last answered) to let it
+        go and free its card (``release_models``: the morning, before the senses take that card
+        back, ``brain/night_teacher.py``). The names it let go; [] when none was asked or none
+        answered in ``wait`` seconds (the device then lets it go itself, idle: ``--release-after``)."""
+        device = self.device_name if self.device_name != "auto" else getattr(self, "served_by", None)
+        if not device:
+            return []
+        try:
+            answer = self._coordinator.submit("release_models", {}, b"", needs={"device": device})
+            result = answer.result(timeout=wait)
+        except Exception as error:  # noqa: BLE001 — the device lets it go itself when idle
+            self.log(f"Remote {self.role} {self.name}: {device} was not asked to let it go ({error})")
+            return []
+        return [str(n) for n in ((result.meta or {}).get("released") or [])]
+
     def request(self, tokens: torch.Tensor, k: int, temperature: float, subvocab=None
                 ) -> concurrent.futures.Future:
         """Ask for ``tokens``' targets now; the future resolves to the dict

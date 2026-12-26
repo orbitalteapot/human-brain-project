@@ -635,7 +635,7 @@ def place(machine_list: Sequence[Machine]) -> Placement:
     if "people" not in placed:
         out.phones.append("people")            # on the phones, as before a card older than Turing serves them
     advisor_place(core, out)
-    night_teacher_place(core, out)
+    night_teacher_place(core, out, machines=counted)
     for m in pcs:
         hosts = [HOSTS[r] for r in out.roles.get(m.name, []) if r in HOSTS]
         world = "world" in out.roles.get(m.name, [])
@@ -749,7 +749,7 @@ def _place_host(core: Machine, counted: Sequence[Machine], out: Placement) -> Pl
         if len(out.brain_night) > 1:
             out.notes.append("by night and in its infancy (every being asleep, the world drawing nothing) the brain "
                              "takes the world's card too: its layers split across both (brain/offload.py)")
-    night_teacher_place(core, out, taken)
+    night_teacher_place(core, out, taken, machines=counted)
     for machine in counted:
         if machine is not core and not out.roles.get(machine.name):
             out.roles[machine.name] = []
@@ -836,12 +836,47 @@ def advisor_place(core: Machine, out: Placement, taken: Optional[Dict[Tuple[str,
     out.advisor = entry
 
 
-def night_teacher_place(core: Machine, out: Placement, taken: Optional[Dict[Tuple[str, int], float]] = None) -> None:
+def resting_cards(machines: Sequence[Machine], out: Placement) -> List[Dict[str, object]]:
+    """The cards free at night for a teacher host: a card whose parts are the senses' encoders alone
+    (``night_teacher.RESTING``: their host lets them go once the day is relived), of a GPU PC, never
+    one the night's own training takes, able to run the teacher (Turing or newer); each with the
+    largest of the family it holds then in 4-bit beside the resting host's CUDA context
+    (``teachers.largest_teacher``), when that is larger than the 0.8B a small brain is born from."""
+    from .. import night_teacher, teachers
+
+    out_cards: List[Dict[str, object]] = []
+    for m in machines:
+        if m.kind != "gpu" or not m.counted:
+            continue
+        by_card = dict(out.cards.get(m.name) or {})
+        if not by_card and m.cards and len(m.cards) == 1 and m.name in out.roles:
+            by_card = {"0": [r for r in out.roles[m.name] if r != "gateway"]}      # the card path
+        for index, parts in by_card.items():
+            key = f"{m.name}:{index}"
+            if not parts or not set(parts) <= set(night_teacher.RESTING) or key in (out.brain_night or []) \
+                    or key == out.brain_card or not str(index).isdigit() or int(index) >= len(m.cards):
+                continue
+            card = m.cards[int(index)]
+            if plans.refusal("teacher", card.capability):
+                continue
+            member = teachers.largest_teacher(card.memory / GB, plans.CUDA_CONTEXT_GB, "4bit",
+                                              headroom=plans.CARD_HEADROOM)
+            if member is None or member.parameters <= 1e9:
+                continue
+            out_cards.append({"machine": m.name, "index": int(index), "model": member.name,
+                              "gb": round(teachers.resident_gb(member, "4bit"), 1)})
+    return out_cards
+
+
+def night_teacher_place(core: Machine, out: Placement, taken: Optional[Dict[Tuple[str, int], float]] = None,
+                        machines: Sequence[Machine] = ()) -> None:
     """Its teacher by night (``brain/night_teacher.py``), into ``out``, the owner's way: a GPU first.
-    The teacher host where a card was given it; else the advisor's model on a card of the advisor's
-    machine with room for its layers beside what it holds (``taken``: never a card the night's own
-    training takes, ``brain_card`` and ``brain_night``), its experts in RAM beside the advisor's own;
-    else that machine's CPU, with the advisor's threads. Never on a trip (the trip's own teacher)."""
+    The teacher host where a card was given it; else a teacher host by night on a card whose senses
+    rest then (``resting_cards``: the largest of the family it holds), the advisor's model beside it;
+    else the advisor's model on a card of the advisor's machine with room for its layers beside what
+    it holds (``taken``: never a card the night's own training takes, ``brain_card`` and
+    ``brain_night``), its experts in RAM beside the advisor's own; else that machine's CPU, with the
+    advisor's threads. Never on a trip (the trip's own teacher)."""
     from .. import night_teacher
 
     teacher = None
@@ -862,9 +897,11 @@ def night_teacher_place(core: Machine, out: Placement, taken: Optional[Dict[Tupl
                     or plans.refusal("advisor", card.capability):
                 continue
             cards.append({"index": index, "free_gb": card.memory / GB * (1.0 - plans.CARD_HEADROOM) - used})
-    chosen = night_teacher.choose(teacher, out.advisor or None, cards, need, trip=out.trip)
-    if chosen.get("kind") == "llama" and chosen.get("card") != "cpu" and taken is not None:
-        index = int(chosen["card"])
+    chosen = night_teacher.choose(teacher, out.advisor or None, cards, need, trip=out.trip,
+                                  resting=[] if teacher else resting_cards(machines, out))
+    llama = chosen.get("beside") if chosen.get("kind") == "host" else chosen
+    if (llama or {}).get("kind") == "llama" and llama.get("card") != "cpu" and taken is not None:
+        index = int(llama["card"])
         taken[(core.name, index)] = taken.get((core.name, index), 0.0) + need
     out.night_teacher = chosen
 

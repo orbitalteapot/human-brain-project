@@ -247,10 +247,19 @@ order, chosen by `./hbp fit` and shown there (under the machine that runs it) an
 Machines section:
 
 1. the **teacher host** on a card (a GPU PC's), where fit placed one;
-2. else the **advisor's model on a card of the advisor's machine** with room for its layers beside
+2. else a **teacher host by night on the card the senses hold by day** (a card whose only part is
+   the senses' encoders, Turing or newer): once the day is relived the senses rest (every feature
+   host lets its encoders go and frees the card), and the teacher worker on that machine hosts the
+   largest of the family that card holds then, in 4-bit, through the distributed layer the feature
+   host already uses (an enrolled device with its own join code, TLS-PSK: no new network). In the
+   morning the life asks it to let the model go (`release_models`; idle for 15 minutes, it lets go
+   itself), then the senses come back, before the morning's battery and before it wakes. Beside
+   it the advisor's model keeps teaching as its limit allows (3 or 4 below): each step asks the
+   advisor where its limit allows, the host otherwise;
+3. else the **advisor's model on a card of the advisor's machine** with room for its layers beside
    what it holds by day and never a card the night's own training takes (llama.cpp with
    `--cpu-moe`: 3.3 GB of a card, its experts in RAM, mapped from the same file as the advisor's);
-3. else the **advisor's model on that machine's CPU**, with the advisor's threads (half the cores).
+4. else the **advisor's model on that machine's CPU**, with the advisor's threads (half the cores).
 
 It runs as the `night-teacher` service (`deploy/compose.yaml`: a second llama.cpp server on the
 advisor's GGUF, `--embeddings --pooling none`, pinned image, no tools, on the advisor's own
@@ -272,9 +281,12 @@ that costs a fifth of a step, at 18%. Each night's report (the research record, 
 Nights section) says how often it was asked, how often the limit held it back, and what it cost.
 
 **On the owner's machines** (`owner=cpu:128gb+1080+1070`, the laptop's 2060), `./hbp fit` places
-it on the PC's CPU, 6 threads: the 1080 trains, the 1070 is the night's too (the world rests), and
-no card of the PC has 3.3 GB free. The laptop's 2060 is idle at night but holds the senses' models
-(3.9 of 5.8 GB), and the life reaches model servers only on its own machine (open questions).
+**Qwen3.5-2B in 4-bit on the laptop's 2060 by night** (4.7 GB with a request, in the card's 5.8
+usable beside the resting host's CUDA context; the 4B needs 6.1 GB and does not fit), and beside
+it the advisor's model on the PC's CPU, 6 threads: the 1080 trains, the 1070 is the night's too
+(the world rests), and no card of the PC has 3.3 GB free. The laptop's teacher worker needs its
+own join code (`./hbp setup gpu --teacher-join CODE` on the laptop); `./hbp place teacher` and
+`./hbp place night-teacher` change either part.
 
 ## Upgraded senses without forgetting faces and voices
 
@@ -362,12 +374,6 @@ the presets' `memory_dim` are not reached by growth.
 1. **The hippocampus's width and spark-max's DeltaNet heads** have no growth path. Both can be
    made function-preserving the same way (new units silent, read by small random columns); they
    are the next growth operations if the being is to have every dimension of spark-max.
-2. **A GPU for the advisor's model at night.** On the owner's machines no card of the PC is free at
-   night (the 1080 and the 1070 both train), and the laptop's 2060 holds the senses' models (3.9 of
-   5.8 GB). Two ways to give it a card: unload the senses' encoders at bedtime (they are idle at
-   night) so the 2060 has room for a teacher; and reach a model server on another machine, which
-   the life's network does not allow today (the advisor's network has the life and itself alone).
-   The first is the smaller change; the second needs a decision on the house's network.
-3. **Version 1 participants agree again** before their next session (version 2 of the consent text
+2. **Version 1 participants agree again** before their next session (version 2 of the consent text
    adds voice clips and face crops, ticked apart). Nobody is registered yet if the being is born
    tomorrow; otherwise each needs `participants consent NAME --consent-version 2`.

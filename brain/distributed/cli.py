@@ -210,9 +210,12 @@ def cmd_worker(args) -> int:
     def log(message: str) -> None:
         print(f"{time.strftime('%H:%M:%S')} {message}", flush=True)
 
+    from .models import ModelHost
+
     worker = Worker(join, limits=limits, workdir=args.workdir,
                     coordinator=args.coordinator, beacon_port=args.beacon_port,
-                    gpu_probe=not args.no_gpu_probe, log=log, aux=aux)
+                    gpu_probe=not args.no_gpu_probe, log=log, aux=aux,
+                    models=ModelHost(idle_release=args.release_after))
     log(f"worker for device {join.device_id}: {threads} thread(s)"
         + (", GPU allowed" if limits.gpu else "")
         + (f", hours {limits.hours}" if limits.hours else "")
@@ -295,6 +298,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="comma-separated models this device may host, named exactly "
                              "as the trainer names them (e.g. Qwen/Qwen3.5-9B); needs "
                              "torch and the brain package; uses the GPU only with --gpu")
+    worker.add_argument("--release-after", type=float, default=0.0, metavar="SECONDS",
+                        help="let a hosted model go this long after the last task asked for it (0: never); "
+                             "a teacher hosted by night on a card the senses hold by day")
     worker.add_argument("--tasks", type=int, default=1, help="tasks at once (default 1)")
     worker.add_argument("--aux", action="append", default=[], metavar="NAME=BACKEND:...",
                         help="a small model served on this device, offered as an aux "
