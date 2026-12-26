@@ -11,6 +11,8 @@ measures that, on the machine that holds it).
 from __future__ import annotations
 
 import importlib.util
+import itertools
+import json
 import math
 import os
 import shutil
@@ -92,10 +94,8 @@ def test_the_world_gives_the_box_of_a_face_turned_towards_it_and_none_from_behin
     left, top, right, bottom = seen.face
     assert 0.0 < left < 0.5 < right < 1.0 and top < bottom
     image = np.frombuffer(obs.view, np.uint8).reshape(224, 224, 3)
-    from world.being import named
-
     inside = image[int(top * 224) + 2:int(bottom * 224) - 2, int(left * 224) + 2:int(right * 224) - 2]
-    skin = np.asarray(named("Marit").skin_color)
+    skin = np.asarray(world.looks.person("Marit").skin_color)
     # Her face is what is in the box: mostly her skin (in the room's light), not the wall.
     tone = inside.reshape(-1, 3).astype(float) / 255.0
     lit = tone / np.maximum(tone.max(axis=1, keepdims=True), 1e-6)
@@ -109,14 +109,73 @@ def test_the_world_gives_the_box_of_a_face_turned_towards_it_and_none_from_behin
     assert Observation.from_dict(plain).seen[0].face == _person(world.observe("Ada")).face
 
 
-def test_the_reference_world_draws_the_households_faces_as_godot_does():
-    from world.being import NAMED_HAIRS, NAMED_SKINS, name_hash, named
+LOOKS = json.loads((ROOT / "tests" / "looks.json").read_text(encoding="utf-8"))
 
-    # Godot's String.hash (djb2), as humanoid.gd's _colors reads it: checked against Godot 4.4.1.
-    assert [name_hash(n) for n in ("Marit", "Tobias", "Ingrid", "Nora")] == [
-        229081762, 3554705991, 3123220482, 2089401429]
-    assert named("Marit").skin_color == NAMED_SKINS[2] and named("Marit").hair_color == NAMED_HAIRS[0]
-    assert named("Tobias").skin_color == NAMED_SKINS[3]
+
+def test_the_reference_world_draws_everyone_as_the_vectors_godot_is_held_to_say():
+    from world.being import default_looks, mixed_hash, name_hash
+
+    # Godot's String.hash (djb2): checked against Godot 4.4.1 (tests/godot_look_checks.gd).
+    assert {n: name_hash(n) for n in LOOKS["hash"]} == LOOKS["hash"]
+    assert {n: mixed_hash(n) for n in LOOKS["mixed"]} == LOOKS["mixed"]
+    looks = default_looks()
+    now = {"household": {n: looks.person(n).to_dict() for n in LOOKS["household"]},
+           "visitors": {n: looks.named(n).to_dict() for n in LOOKS["visitors"]}}
+    for part in ("household", "visitors"):
+        assert json.loads(json.dumps(now[part])) == LOOKS[part], (
+            f"tests/looks.json's {part} is not what the reference world draws now: {json.dumps(now[part])}")
+    from world import World
+
+    world = World(seed=0, clock="sim", start="12:00", people=True)
+    for agent in world.agents.values():                 # the world draws the household in their own
+        assert world.looks.drawn(agent) == looks.person(agent.name), agent.name
+
+
+def test_no_two_people_of_the_house_and_not_the_being_look_alike():
+    from world.being import Looks, default_looks, in_words, load_look
+
+    household = json.loads((ROOT / "world" / "household.json").read_text(encoding="utf-8"))
+    names = [card["name"] for card in household["household"]]
+    looks = default_looks()
+    assert sorted(looks.people) == sorted(names), "everyone in the house has a look of their own"
+    being = load_look()
+    faces = {n: looks.person(n) for n in names}
+    for a, b in itertools.combinations(names, 2):
+        assert faces[a].words() != faces[b].words(), (a, b)
+        # Their faces (skin and hair: the eyes are a few pixels) differ too.
+        assert (faces[a].skin, faces[a].hair) != (faces[b].skin, faces[b].hair), (a, b)
+    for name, look in faces.items():
+        assert (look.skin, look.hair) != (being.skin, being.hair), name
+    # Each keeps the skin tone their name gave them before, and the household is not uniform.
+    assert {n: faces[n].skin for n in names} == {"Marit": "brown", "Tobias": "light", "Ingrid": "brown",
+                                                   "Nora": "olive"}
+    assert len({f.eyes for f in faces.values()}) > 1 and len({f.hair for f in faces.values()}) > 1
+    # Nobody without a look of their own has the face of the being or of one of the house,
+    # and the faces by name are many: two thousand names draw most of them.
+    drawn = [looks.named(f"visitor {i}") for i in range(2000)]
+    assert not {(d.skin, d.hair) for d in drawn} & ({(f.skin, f.hair) for f in faces.values()}
+                                                       | {(being.skin, being.hair)})
+    assert len({d.skin for d in drawn}) == len(looks.palette["skin"])
+    assert len({tuple(d.words().values()) for d in drawn}) >= 150
+    # Another being file's look is not given to a visitor either.
+    other = Looks(in_words({"skin": "brown", "hair": "black", "eyes": "green"}, looks.palette, "another"),
+                  looks.palette, looks.people)
+    assert all((d.skin, d.hair) != ("brown", "black") for d in (other.named(f"visitor {i}") for i in range(2000)))
+
+
+def test_a_household_look_the_palette_does_not_give_is_refused(tmp_path):
+    from world.being import Looks
+
+    household = json.loads((ROOT / "world" / "household.json").read_text(encoding="utf-8"))
+    household["household"][0]["look"] = {"skin": "brown", "hair": "purple", "eyes": "brown"}
+    path = tmp_path / "household.json"
+    path.write_text(json.dumps(household), encoding="utf-8")
+    with pytest.raises(ValueError, match="Marit's hair is 'purple'"):
+        Looks.load(None, path)
+    del household["household"][0]["look"]                # without one: drawn by her name
+    path.write_text(json.dumps(household), encoding="utf-8")
+    looks = Looks.load(None, path)
+    assert looks.person("Marit") is None and looks.of("Marit") == looks.named("Marit")
 
 
 # ------------------------------------------------------------------ the cue reaches the memory

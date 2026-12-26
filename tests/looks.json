@@ -1,0 +1,24 @@
+{
+  "about": "How the people are drawn, as test vectors both worlds are checked against, with world/being.json and world/household.json as they are: the reference world (world/being.py Looks; tests/test_faces.py) and the realistic world (scripts/being.gd drawn, as humanoid.gd draws a figure; tests/godot_look_checks.gd, run by tests/test_being_look.py with Godot). 'hash': Godot's String.hash of the name (djb2, 32 bits); 'mixed': that hash with its bits mixed (MurmurHash3's finaliser). 'household': each person of the house in their own look (their card's 'look'): no two alike, and none the being's. 'visitors': anyone without a look of their own, by their name: a skin, a hair and eyes from the being file's palette by the mixed hash, never with the skin and hair of the being or of one of the house. A look changed on purpose in either file changes these: tests/test_faces.py says what the reference world draws now.",
+  "hash": {"Marit": 229081762, "Tobias": 3554705991, "Ingrid": 3123220482, "Nora": 2089401429, "Owner": 232239728, "Lena": 2089318533, "Sander": 3499393634, "Kari": 2089278380, "Anna": 2088933027, "Ola": 193466689, "Bjørn": 216506281, "Åse": 193595426, "Guest": 222671149, "Astrid": 2816534124, "Emil": 2089075532},
+  "mixed": {"Marit": 3689541835, "Tobias": 3629676010, "Ingrid": 3841395839, "Nora": 2263251367, "Owner": 53677769, "Lena": 1878758883, "Sander": 454273575, "Kari": 1237183214, "Anna": 632140945, "Ola": 1994037907, "Bjørn": 1512841678, "Åse": 1946081654, "Guest": 626517545, "Astrid": 592228686, "Emil": 1441011319},
+  "household": {
+    "Marit": {"skin": "brown", "hair": "brown", "eyes": "brown", "colors": {"skin": [0.55, 0.38, 0.27], "hair": [0.22, 0.15, 0.1], "eyes": [0.18, 0.13, 0.1]}},
+    "Tobias": {"skin": "light", "hair": "light brown", "eyes": "blue", "colors": {"skin": [0.93, 0.78, 0.67], "hair": [0.55, 0.4, 0.22], "eyes": [0.27, 0.5, 0.8]}},
+    "Ingrid": {"skin": "brown", "hair": "grey", "eyes": "brown", "colors": {"skin": [0.55, 0.38, 0.27], "hair": [0.62, 0.6, 0.58], "eyes": [0.18, 0.13, 0.1]}},
+    "Nora": {"skin": "olive", "hair": "light brown", "eyes": "green", "colors": {"skin": [0.72, 0.53, 0.4], "hair": [0.55, 0.4, 0.22], "eyes": [0.33, 0.52, 0.32]}}
+  },
+  "visitors": {
+    "Owner": {"skin": "dark", "hair": "blond", "eyes": "green", "colors": {"skin": [0.36, 0.24, 0.17], "hair": [0.88, 0.74, 0.46], "eyes": [0.33, 0.52, 0.32]}},
+    "Lena": {"skin": "olive", "hair": "brown", "eyes": "brown", "colors": {"skin": [0.72, 0.53, 0.4], "hair": [0.22, 0.15, 0.1], "eyes": [0.18, 0.13, 0.1]}},
+    "Sander": {"skin": "olive", "hair": "brown", "eyes": "green", "colors": {"skin": [0.72, 0.53, 0.4], "hair": [0.22, 0.15, 0.1], "eyes": [0.33, 0.52, 0.32]}},
+    "Kari": {"skin": "medium", "hair": "dark blond", "eyes": "hazel", "colors": {"skin": [0.87, 0.7, 0.58], "hair": [0.72, 0.58, 0.36], "eyes": [0.5, 0.38, 0.2]}},
+    "Anna": {"skin": "light", "hair": "grey", "eyes": "brown", "colors": {"skin": [0.93, 0.78, 0.67], "hair": [0.62, 0.6, 0.58], "eyes": [0.18, 0.13, 0.1]}},
+    "Ola": {"skin": "light", "hair": "blond", "eyes": "hazel", "colors": {"skin": [0.93, 0.78, 0.67], "hair": [0.88, 0.74, 0.46], "eyes": [0.5, 0.38, 0.2]}},
+    "Bjørn": {"skin": "brown", "hair": "blond", "eyes": "brown", "colors": {"skin": [0.55, 0.38, 0.27], "hair": [0.88, 0.74, 0.46], "eyes": [0.18, 0.13, 0.1]}},
+    "Åse": {"skin": "medium", "hair": "brown", "eyes": "green", "colors": {"skin": [0.87, 0.7, 0.58], "hair": [0.22, 0.15, 0.1], "eyes": [0.33, 0.52, 0.32]}},
+    "Guest": {"skin": "dark", "hair": "light brown", "eyes": "brown", "colors": {"skin": [0.36, 0.24, 0.17], "hair": [0.55, 0.4, 0.22], "eyes": [0.18, 0.13, 0.1]}},
+    "Astrid": {"skin": "fair", "hair": "dark blond", "eyes": "hazel", "colors": {"skin": [0.96, 0.82, 0.74], "hair": [0.72, 0.58, 0.36], "eyes": [0.5, 0.38, 0.2]}},
+    "Emil": {"skin": "light", "hair": "brown", "eyes": "hazel", "colors": {"skin": [0.93, 0.78, 0.67], "hair": [0.22, 0.15, 0.1], "eyes": [0.5, 0.38, 0.2]}}
+  }
+}

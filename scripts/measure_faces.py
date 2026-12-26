@@ -11,8 +11,9 @@ repository under a licence that allows this use. This is the measure that decide
 
 **The faces.** The people of the house (``world/household.json``), the owner's avatar and
 a few visitors, in the reference world, which draws each face as the realistic world does
-(``world/being.py`` ``named``: skin and hair by the name, the same colours and the same
-hash as Godot's ``humanoid.gd``). Each is seen through the being's own eyes at
+(``world/being.py`` ``Looks``: each person of the house in their own look, from the
+household file, and anyone else in skin, hair and eyes by their name, by the same palette
+and hash as Godot's ``being.gd``; ``tests/looks.json``). Each is seen through the being's own eyes at
 ``--view`` pixels, as the life sees them: at 1 to 2.5 m, turned up to 57 degrees from
 facing it, left, centre and right in the view, in two rooms' light. The face's box is the
 world's (``Seen.face``) and the crop the life's (``faces.crop``); every view goes through
@@ -30,9 +31,10 @@ world's (``Seen.face``) and the crop the life's (``faces.crop``); every view goe
   else), **not sure**; and each visitor, never met, taken for someone (**stranger
   accepted**);
 * **pair EER** — single view against single view, same person or not;
-* **faces the world draws alike** — people whose skin and hair are the same by their
-  names (no encoder can tell those apart; it is the world's limit, said, not counted
-  against the encoder).
+* **faces the world draws alike** — people of the house drawn in the same skin and hair
+  (no encoder can tell those apart; it is the world's limit, said, not counted against the
+  encoder). There are none now: each has a look of their own, no two with the same skin
+  and hair (when the looks came from the names, Marit and Ingrid's were the same).
 
 **Verdict** (fixed before any run): the encoder is kept when, over the people whose faces
 the world draws differently, the hit rate is at least ``KEEP_HIT`` (0.9), no view is taken
@@ -76,11 +78,13 @@ def household_names() -> List[str]:
 
 
 def drawn_alike(names: Sequence[str]) -> List[Tuple[str, str]]:
-    """Pairs whose faces the worlds draw in the same skin and hair (``being.named``)."""
-    from world.being import named
+    """Pairs whose faces the worlds draw in the same skin and hair (``being.Looks``: their
+    own looks, or their names')."""
+    from world.being import default_looks
 
-    looks = {n: (named(n).skin_color, named(n).hair_color) for n in names}
-    return [(a, b) for a, b in itertools.combinations(names, 2) if looks[a] == looks[b]]
+    looks = default_looks()
+    faces = {n: (looks.of(n).skin_color, looks.of(n).hair_color) for n in names}
+    return [(a, b) for a, b in itertools.combinations(names, 2) if faces[a] == faces[b]]
 
 
 # ------------------------------------------------------------------ the views

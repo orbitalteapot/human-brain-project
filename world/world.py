@@ -33,7 +33,7 @@ import numpy as np
 
 from . import seasons, sensing
 from .api import TICK_SECONDS, VERBS, Action, Body, Heard, Observation, Seen, Sound, WorldClient
-from .being import Look, load_look
+from .being import Look, Looks, load_look
 from .being import shown as shown_look
 from .bodies import BodySpec, load_body, object_info
 from .body import FACE_PLACES, Mark, Needs
@@ -386,6 +386,10 @@ class World(WorldClient):
         from .nature import Nature
         from .people import Person, character_of, load_household, plans_of
         self.household = load_household(household)
+        # How everyone is drawn (world/being.py Looks): the being by its look, the people of
+        # the house by their own (the household file's), anyone else by their name.
+        self.looks = Looks.load(self.being_look if look is None or isinstance(look, Look) else look,
+                                household)
         from .household_spots import HouseholdSpots
         self.household_spots = HouseholdSpots(self)     # the routines' spots in this house (any house)
         self.plans = self.household_spots.adapt_plans(plans_of(self.household))
