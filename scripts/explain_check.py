@@ -5,7 +5,7 @@
     python scripts/explain_check.py --same-code HEAD~1   # only docstrings/comments changed since?
 
 **The rule** (PEP 257, applied as this project applies it). Every Python file outside
-``tests/`` has a module docstring that says what the file is for. Every class has a
+``tests/`` (and ``./hbp``) has a module docstring that says what the file is for. Every class has a
 docstring. Every function or method that is public (its name does not start with ``_``) has
 one, however short, and so does every private one longer than 12 lines. Not required:
 ``__init__`` and the other dunder methods (the class docstring says what the object is),
@@ -35,12 +35,15 @@ ROOT = Path(__file__).resolve().parents[1]
 #: A private function longer than this many lines (its ``def`` to its last line) is explained.
 PRIVATE_LINES = 12
 
+#: Python programs without the ``.py`` ending: the owner's one command.
+SCRIPTS = ("hbp",)
+
 
 def python_files(paths: Sequence[str] = ()) -> List[Path]:
     """The tracked Python files outside ``tests/`` (under ``paths`` when given), as paths
     relative to the repository's root."""
-    listed = subprocess.run(["git", "ls-files", "*.py"], cwd=ROOT, capture_output=True, text=True,
-                            check=True).stdout.split()
+    listed = subprocess.run(["git", "ls-files", "*.py", *SCRIPTS], cwd=ROOT, capture_output=True,
+                            text=True, check=True).stdout.split()
     files = [Path(f) for f in listed if not f.startswith("tests/")]
     if paths:
         wanted = [Path(p).as_posix().rstrip("/") for p in paths]
@@ -119,7 +122,7 @@ def _without_docstrings(source: str, name: str) -> str:
 def code_changed(revision: str, paths: Sequence[str] = ()) -> List[str]:
     """The Python files (under ``paths`` when given) whose code differs from ``revision``'s,
     docstrings and comments aside. A file that is new or gone counts as changed."""
-    listed = subprocess.run(["git", "diff", "--name-only", revision, "--", "*.py"], cwd=ROOT,
+    listed = subprocess.run(["git", "diff", "--name-only", revision, "--", "*.py", *SCRIPTS], cwd=ROOT,
                             capture_output=True, text=True, check=True).stdout.split()
     changed: List[str] = []
     for name in listed:
