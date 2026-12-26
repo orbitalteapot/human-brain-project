@@ -654,3 +654,27 @@ def test_a_measure_with_nothing_passed_has_nothing_to_carry(made, monkeypatch):
     row = batteries.measure("stub", batteries.Context(mind=Mind(InteractionSession(brain, cfg, torch.device("cpu"))),
                                                       seed=0, forked=True))
     assert row["carried_by"]["verdict"] == "nothing above chance to carry" and not row["carried_by"]["carried"]
+
+
+def test_the_embodied_sense_of_agency_is_read_through_the_parietal_cortex(made):
+    """The new wiring makes felt agency the parietal cortex's comparison of the cerebellum's
+    prediction with what came; the embodied measures computed that comparison themselves, so a
+    lesion of the part they claim changed nothing. They now read it through the parietal cortex
+    (its static comparator a way into it the harness silences too): with it silenced, its own
+    changes and others' feel the same."""
+    from brain.eval import embodied
+
+    brain, narrative, cfg, _ = made
+    harness = L.Harness(brain, narrative)
+    null, actual = torch.rand(2, 3, 4), torch.rand(2, 3, 4)
+    with harness.recording():
+        a = embodied.felt(brain, torch.rand(2, 3, 4), null, actual)
+        b = embodied.felt(brain, torch.rand(2, 3, 4), null, actual)
+    assert not torch.equal(a, b)
+    with harness.lesioned("parietal"):
+        a = embodied.felt(brain, torch.rand(2, 3, 4), null, actual)
+        b = embodied.felt(brain, torch.rand(2, 3, 4), null, actual)
+    assert torch.equal(a, b), "the comparator silenced gives the same for everything"
+    actor = embodied.Actor(brain, cfg)
+    with harness.lesioned("parietal"):
+        assert embodied.agency_test(actor, episodes=1, ticks=25).auroc == 0.5

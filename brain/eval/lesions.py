@@ -434,6 +434,18 @@ def _put_back(original, snapshot):
 
 
 # ------------------------------------------------------------------ the harness
+def _static_methods(module: nn.Module) -> List[str]:
+    """The public static methods a region's own classes define."""
+    names = []
+    for cls in type(module).__mro__:
+        if cls in (nn.Module, object):
+            break
+        for name, value in vars(cls).items():
+            if isinstance(value, staticmethod) and not name.startswith("_") and name not in names:
+                names.append(name)
+    return names
+
+
 class Harness:
     """Lesions of one brain (and its narrative cortex): ``recording`` (intact, keeping each
     region's typical outputs), ``lesioned(key)`` (that part silenced), ``preserved``."""
@@ -481,9 +493,28 @@ class Harness:
         undo: List[Callable[[], None]] = []
         bm = _brain_map()
         methods = [m for m in bm._public_methods(module) if only is None or m in only]
-        if methods:
+        statics = [m for m in _static_methods(module) if only is None or m in only]
+        if methods or statics:
             original = module.__class__
             namespace = {}
+            for name in statics:
+                # A static method the rest of the brain calls on the region (the parietal
+                # cortex's comparator) is a way into it too.
+                def make_static(name=name):
+                    function = getattr(original, name)
+
+                    def wrapped(*args, **kwargs):
+                        outer = key not in harness._active
+                        harness._active.append(key)
+                        try:
+                            result = function(*args, **kwargs)
+                        finally:
+                            harness._active.pop()
+                        return act(key, name, result) if outer else result
+                    wrapped.__name__ = name
+                    wrapped.__doc__ = function.__doc__
+                    return staticmethod(wrapped)
+                namespace[name] = make_static()
             for name in methods:
                 def make(name=name):
                     def wrapped(this, *args, **kwargs):
