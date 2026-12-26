@@ -8,6 +8,18 @@
 #   ./hbp build                         # GPU (the default), or CPU when setup said so
 #   ./hbp build --cpu                   # a CPU image: tests, or a machine without a GPU
 #
+# Three images come from it, by VARIANT (./hbp names each hbp:VARIANT):
+#   gpu     the main image: PyPI's newest torch (CUDA 13.2: code for Turing, 7.5, and newer only)
+#   cpu     tests, and machines without an NVIDIA GPU
+#   pascal  the helpers' image, for a GPU PC whose card is older than Turing (a GeForce GTX 1080,
+#           Pascal, 6.1), which the main image's torch has no code for: TORCH_SPEC=torch==2.7.1
+#           from PyPI, PyTorch's CUDA 12.6 build, which carries code for sm_50 to sm_90 (its own
+#           CUDAConfig.h says so; brain/machines.py IMAGES has the evidence). Inference only: the
+#           senses' frozen encoders and the speech recogniser, in fp32; no bitsandbytes (the
+#           teacher and the 8-bit optimizer never run there). Its machine needs an NVIDIA driver
+#           of 525.60.13 or newer, within the 580 branch (NVIDIA's last with Pascal). The build
+#           stops, saying why, if its torch has no Pascal code or transformers turns it off.
+#
 # The build context is a folder ./hbp makes: requirements.txt and code.bundle (a git bundle
 # of the owner's commit, with its history, so the life's own clone can take the owner's
 # later changes as merges: docs/operations.md, "Updating the code").
@@ -69,7 +81,10 @@ RUN --mount=type=secret,id=ca,required=false set -eu; \
         pip install --index-url "$TORCH_INDEX" "$TORCH_SPEC"; \
     else \
         pip install "$TORCH_SPEC"; \
-    fi
+    fi; \
+    # The torch chosen here stays: a requirement below that wants another one fails the build
+    # rather than swap it (for the Pascal image, a newer torch would have no code for its card).
+    python -c 'import torch; print("torch==" + torch.__version__.split("+")[0])' > /opt/hbp/torch-constraint.txt
 
 ARG VARIANT=gpu
 ENV HBP_VARIANT=${VARIANT}
@@ -78,12 +93,19 @@ COPY requirements.txt /tmp/requirements.txt
 # kernels for the Spark's sm_121); where none installs, torchao (pure Python) is the second
 # 8-bit optimizer, and without either the optimizer keeps bf16 moments and says so
 # (requirements.txt; brain.hardware.life_plan sizes the Spark both ways).
+# The Pascal helpers' image (VARIANT=pascal) runs no teacher and no optimizer: no bitsandbytes,
+# and two checks that it can do what it is for (see the top of this file).
 RUN --mount=type=secret,id=ca,required=false set -eu; \
     if [ -s /run/secrets/ca ]; then export PIP_CERT=/run/secrets/ca SSL_CERT_FILE=/run/secrets/ca; fi; \
     grep -v -E '^[[:space:]]*(torch|bitsandbytes)([[:space:]]|#|$)' /tmp/requirements.txt > /tmp/rest.txt; \
-    pip install -r /tmp/rest.txt cryptography; \
-    if [ "$VARIANT" != cpu ]; then pip install bitsandbytes || { echo "no bitsandbytes for $(uname -m): torchao instead"; \
-        pip install torchao || echo "no 8-bit optimizer for $(uname -m): bf16 moments"; }; fi; \
+    pip install -c /opt/hbp/torch-constraint.txt -r /tmp/rest.txt cryptography; \
+    if [ "$VARIANT" = gpu ]; then pip install -c /opt/hbp/torch-constraint.txt bitsandbytes || { \
+        echo "no bitsandbytes for $(uname -m): torchao instead"; \
+        pip install -c /opt/hbp/torch-constraint.txt torchao || echo "no 8-bit optimizer for $(uname -m): bf16 moments"; }; fi; \
+    if [ "$VARIANT" = pascal ]; then \
+        python -c 'import sys, torch; flags = torch._C._cuda_getArchFlags().split(); sys.exit(0 if any(f.startswith("sm_6") for f in flags) else "This torch (%s) has no code for Pascal (6.x): it carries %s. The Pascal image needs torch==2.7.1 from PyPI (TORCH_SPEC), on a base without a torch of its own." % (torch.__version__, " ".join(flags)))'; \
+        python -c 'import sys, torch, transformers; from transformers.utils import is_torch_available; sys.exit(0 if is_torch_available() else "transformers %s turns off torch %s (it needs a newer one): pin transformers for the Pascal image." % (transformers.__version__, torch.__version__))'; \
+    fi; \
     rm -f /tmp/rest.txt /tmp/requirements.txt
 
 # Accounts: one per role, distinct ids, no logins. The record's readers are a group. The
