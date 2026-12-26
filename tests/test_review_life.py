@@ -3,6 +3,9 @@ and scripts/): each test fails without its fix.
 
 * a person met just before a crash keeps an id no one else is given after it
   (``PeopleMemory``: the ids it has given are kept the moment one is given);
+* the same words said again within half a minute are kept again where only one way brings
+  them, and a line brought both by the world and by the turn that answers it, once
+  (``LifeMemory.heard``, ``LifeMemory.said``);
 * its life memory keeps the last line of what it did lately, not of every page it ever read
   (``LifeMemory._media``);
 * a life restarted in a container, where it gets the same process id as the life before it,
@@ -54,6 +57,53 @@ def test_a_person_met_before_a_crash_keeps_an_id_no_one_else_is_given(tmp_path):
         assert [row["text"] for row in theirs] == ["Good morning."]
     finally:
         again.close()
+
+
+def test_the_same_words_said_again_are_kept_again_and_a_line_by_two_ways_once(tmp_path):
+    """A line said in the world reaches its life memory twice, by its observation and by the
+    turn that answers it, and was kept once by dropping any line heard or said again within
+    30 seconds. Where there is no world (talk.py, the page) that dropped what was really said
+    again: the owner's second "yes", its second "I don't know.". A line now comes in by the turn
+    as the world's only when the world brought it and no turn has claimed it yet."""
+    from brain.memory.recollection import LifeMemory
+    from world.api import Body, Heard, Observation
+
+    clock = {"t": 1_767_700_000.0}
+    life = LifeMemory(tmp_path / "memory", clock=lambda: clock["t"], block=256, lists=16)
+    try:
+        def texts(kind):
+            return [r["text"] for r in life.log.rows(life.log.postings(f"k:{kind}").tolist())]
+
+        life.heard("Marit", "yes")
+        life.said("I don't know.")
+        clock["t"] += 5.0
+        life.heard("Marit", "yes")
+        life.said("I don't know.")
+        assert texts("heard") == ["yes", "yes"] and texts("said") == ["I don't know.", "I don't know."]
+
+        # In the world: heard by its observation, then by the turn that answers it (kept once);
+        # its own words said by the turn, then heard back from the world (kept once).
+        clock["t"] += 60.0
+        line = Heard("Tobias", "Where is the ball?", 0.0, 1.0, 1.0)
+        life.observe(Observation(agent="Kit", tick=1, clock=10.0, day=0, heard=[line], body=Body()))
+        life.heard("Tobias", "Where is the ball?")
+        life.said("In the garden.")
+        clock["t"] += 0.2
+        echo = Heard("Kit", "In the garden.", 0.0, 0.0, 1.0, own=True)
+        life.observe(Observation(agent="Kit", tick=2, clock=10.0, day=0, heard=[echo], body=Body()))
+        assert texts("heard").count("Where is the ball?") == 1
+        assert texts("said").count("In the garden.") == 1
+        # Asked again, it is heard again (and its answer kept again).
+        clock["t"] += 5.0
+        life.observe(Observation(agent="Kit", tick=3, clock=10.0, day=0, heard=[line], body=Body()))
+        life.heard("Tobias", "Where is the ball?")
+        life.said("In the garden.")
+        clock["t"] += 0.2
+        life.observe(Observation(agent="Kit", tick=4, clock=10.0, day=0, heard=[echo], body=Body()))
+        assert texts("heard").count("Where is the ball?") == 2
+        assert texts("said").count("In the garden.") == 2
+    finally:
+        life.close()
 
 
 def test_the_ids_given_are_kept_beside_the_records_and_read_back_with_them(tmp_path):
