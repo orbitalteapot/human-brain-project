@@ -140,7 +140,9 @@ def test_the_owners_machines_give_spark_max_with_the_1080s_as_helpers(owners):
     assert roles["gtx1080-a"] == ["senses"] and roles["gtx1080-b"] == ["asr"]
     assert all(placement.loads[name]["fits"] for name in ("pc32", "pc16", "gtx1080-a", "gtx1080-b"))
     assert placement.loads["gtx1080-a"]["plan"] == "8gb-pascal"
-    assert not placement.on_core and not placement.unplaced and placement.phones == ["people"]
+    assert not placement.on_core and placement.phones == ["people"]
+    # The advisor (docs/advisor.md) is not put on the Spark, which holds only what is trained.
+    assert set(placement.unplaced) == {"advisor"} and "only what is trained" in placement.unplaced["advisor"]
     table = rows(sizes)
     assert sizes["largest"] == "spark-max"
     assert table["spark-max"]["fits"] and table["spark-max"]["night"]["mode"] == "whole"
@@ -222,10 +224,10 @@ def test_cards_that_cannot_train_leave_no_core():
     request = fit.request([], placement)
     assert fit.sizes(request)["rows"] == []
     # A machine without a GPU holds the brain in its RAM, on its CPU (brain/compute.py): the
-    # senses, the recogniser and the household's models on its CPU too, the teacher nowhere.
+    # senses, the recogniser, the household's models and the advisor on its CPU too, the teacher nowhere.
     office = fit.place([fit.parse_spec("office=cpu:64gb")])
     assert office.core == "office" and office.path == "cpu" and not office.brain_card
-    assert set(office.cpu_roles["office"]) == {"world", "senses", "asr", "people"}
+    assert set(office.cpu_roles["office"]) == {"world", "senses", "asr", "people", "advisor"}
     assert set(office.unplaced) == {"teacher"}
 
 
