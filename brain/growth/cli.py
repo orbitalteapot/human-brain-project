@@ -110,7 +110,15 @@ def cmd_grow(args) -> int:
     cfg, source = _config(args.checkpoint, args.preset)
     budget = measured(args, cfg)
     filling = owner.memory_filling(args.checkpoint)        # the store's counts, not the store
+    toward = owner.preset_shape(args.to, cfg) if getattr(args, "to", "") else None
+    if getattr(args, "width", 0):
+        from .width import wider_config
+
+        wider_config(cfg, args.width)                       # refused now, with why, not at night
+        toward = (toward or owner.Shape(0, 0, 0)).at_least(owner.Shape(0, 0, 0, width=int(args.width)))
     target = owner.largest(cfg, budget, memory_filling=filling).at_least(owner.shape_of(cfg, budget))
+    if toward is not None:
+        target = target.at_least(toward)
     sight = owner.sight_offer(cfg, budget)
     if args.sight and sight["able"]:
         target.grid = int(sight["to"])
@@ -128,7 +136,7 @@ def cmd_grow(args) -> int:
         print("\nThat is the plan; nothing was changed. Without --plan the next nights grow it.")
         return 0
     plan = owner.ask(args.checkpoint, cfg, budget, per_night=args.per_night, memory_filling=filling,
-                     sight=bool(args.sight))
+                     sight=bool(args.sight), toward=toward)
     if plan.status == "reached":
         print("\nNothing to grow: it already is the largest this machine allows.")
         return 0
@@ -278,6 +286,12 @@ def parser() -> argparse.ArgumentParser:
                                               "next nights grow it in steps (--plan: show only)"))
     grow.add_argument("--plan", action="store_true", help="show the plan; change nothing")
     grow.add_argument("--per-night", type=int, default=1, help="steps a night takes (1)")
+    grow.add_argument("--width", type=int, default=0,
+                      help="its residual width (model_dim) grown to N, every region, function-preserving "
+                           "(brain/growth/width.py): a whole number of its attention heads")
+    grow.add_argument("--to", default="", metavar="PRESET",
+                      help="toward a bigger preset's shape: its width, workspace and self cortex depth and "
+                           "memory, over nights, each step within the budget measured that night")
     grow.add_argument("--sight", action="store_true",
                       help="sharper sight too: borrowed vision's scene grid 8x8 -> 16x16, when the "
                            "budget measured now allows it (--plan shows whether it does)")
