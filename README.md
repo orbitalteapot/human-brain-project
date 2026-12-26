@@ -384,6 +384,15 @@ what it gives. The core grows only inside a memory budget measured on the Spark 
 second Spark on the direct cable. Built and tested here on a CPU; nothing of it has run on
 real Sparks ([docs/hardware.md](docs/hardware.md#growing-the-main-brain)).
 
+**Fitting it to your machines.** `./hbp fit` says which brain the machines you have hold,
+where each part runs and how its nights train, and answers "what if" too: `--with spark` (a
+second Spark), `--without all --with gpu:16gb` (one PC alone), `--with cloud:h100-80gb` (a trip
+to a rented GPU), `--without NAME`. It says plainly which sizes understand language (only those
+that begin from a donor model's layers) and that one GPU PC alone holds none of them; a living
+brain that no longer fits keeps living and trains less, never made smaller; `--apply` sets the
+size for a new brain
+([docs/hardware.md](docs/hardware.md#fit-it-to-your-machines)).
+
 ## Start here
 
 The life runs as containers, set up machine by machine as [docs/setup.md](docs/setup.md)
