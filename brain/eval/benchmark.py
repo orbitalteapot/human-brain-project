@@ -13,6 +13,7 @@ gamble on a checkpoint.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Union
@@ -53,7 +54,9 @@ class RegressionAlarm:
         return value < current if direction == "lower" else value > current
 
     def check(self, benchmark: Benchmark) -> Dict[str, object]:
-        """Record a benchmark and report any regressions worth acting on."""
+        """Record a benchmark and report any regressions worth acting on. A guarded metric
+        that is not a finite number (a diverged model scores NaN) is never taken as a best,
+        and is a regression whenever there is a best to fall from."""
         self.history.append(benchmark)
         regressions = []
 
@@ -63,6 +66,11 @@ class RegressionAlarm:
             direction, tolerance = self.guarded[name]
             reference = self.best.get(name)
 
+            if not math.isfinite(float(value)):
+                if reference is not None:
+                    regressions.append({"metric": name, "value": value, "best": reference,
+                                        "drift": float("inf"), "tolerance": tolerance})
+                continue
             if reference is None or self._improved(name, value):
                 self.best[name] = value
                 continue

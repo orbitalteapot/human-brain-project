@@ -154,3 +154,25 @@ def test_a_pseudonymised_replay_hides_a_name_in_the_sessions_title(tmp_path):
     assert "Anna" not in html and "R01" in html
     assert rp.payload(data, sid, rp.Frames({}, [], [], []), identified=False)["title"] == "R01's first visit"
     assert "Anna" in rp.browser_replay(data, sid, rp.Frames({}, [], [], []), identified=True)
+
+
+# ------------------------------------------------------------------ the instruments
+def test_the_regression_alarm_rolls_back_on_a_metric_that_is_not_a_number():
+    """A diverged model scores NaN (or infinity): the worst erosion there is, and the
+    alarm must say roll back. Compared as a number, NaN is neither better nor worse than
+    the best, so it passed; and a NaN taken as the first best disabled the metric's alarm
+    for good."""
+    from brain.eval.benchmark import Benchmark, RegressionAlarm
+
+    alarm = RegressionAlarm()
+    assert not alarm.check(Benchmark(1, 1.0, {"bits_per_byte": 2.0}))["should_rollback"]
+    verdict = alarm.check(Benchmark(2, 2.0, {"bits_per_byte": float("nan")}))
+    assert verdict["should_rollback"] and verdict["regressions"][0]["metric"] == "bits_per_byte"
+    assert alarm.best["bits_per_byte"] == 2.0
+    alarm.check(Benchmark(3, 3.0, {"recall": 0.4}))
+    assert alarm.check(Benchmark(4, 4.0, {"recall": float("inf")}))["should_rollback"]
+    first = RegressionAlarm()
+    first.check(Benchmark(1, 1.0, {"wer": float("nan")}))
+    assert "wer" not in first.best
+    first.check(Benchmark(2, 2.0, {"wer": 0.2}))
+    assert first.check(Benchmark(3, 3.0, {"wer": 0.5}))["should_rollback"]
