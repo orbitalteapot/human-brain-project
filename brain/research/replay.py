@@ -1109,13 +1109,17 @@ def forget(root: PathLike, names: Iterable[str], record: Optional[ResearchRecord
     (``redact``, or ``FORGOTTEN``). Each rewritten file's index entry is updated and,
     with ``record``, a ``replay`` row with the new hash, ``"supersedes"`` (the old one)
     and ``"reason": "forget"`` is written. Returns counts; never their name."""
+    from world.join_tokens import fold_name
+
+    from .names import NameFinder
+
     root = Path(root)
-    folded = {str(n).strip().casefold() for n in names if n and str(n).strip()}
+    # Their names in every spelling (world.join_tokens.fold_name), as forgetting finds them.
+    folded = {fold_name(n) for n in names if n and fold_name(n)}
     if not folded:
         return {"files": 0, "bodies": 0}
-    pattern = re.compile(r"(?<!\w)(" + "|".join(re.escape(n) for n in sorted(folded, key=len, reverse=True))
-                         + r")(?!\w)", re.IGNORECASE)
-    redact = redact or (lambda text: pattern.sub(FORGOTTEN, text))
+    finder = NameFinder([str(n) for n in names if n and str(n).strip()])
+    redact = redact or (lambda text: finder.sub(text, lambda _name: FORGOTTEN))
     files: Dict[str, Tuple[Path, Optional[Dict[str, Any]]]] = {}
     for row in replay_rows(root):
         path = locate(root, row["data"], directories)
@@ -1130,7 +1134,7 @@ def forget(root: PathLike, names: Iterable[str], record: Optional[ResearchRecord
         found = False
         for line in sn.lines(path):
             for key, body in ((line.get("s") or {}).get("bodies") or {}).items():
-                if isinstance(body, dict) and str(body.get("name", "")).strip().casefold() in folded:
+                if isinstance(body, dict) and fold_name(str(body.get("name", ""))) in folded:
                     found = True
                     removed.add(key)
         if not found:

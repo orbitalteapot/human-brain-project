@@ -271,6 +271,17 @@ def test_a_withdrawn_person_leaves_the_snapshots(session, tmp_path):
     assert rec.verify(root).ok
 
 
+def test_a_withdrawn_person_leaves_the_snapshots_in_any_spelling(session, tmp_path):
+    """Their body is found by its name in every spelling (``world.join_tokens.fold_name``):
+    registered as "Ánna", the world's "Anna" is theirs."""
+    root = _copy(session, tmp_path)
+    with rec.ResearchRecord(root, clock=Clock(START + 86_400), provenance_of={}) as record:
+        counts = rp.forget(root, ["ÁNNA"], record=record)
+    assert counts == {"files": 1, "bodies": 1}
+    for line in sn.lines(rp.verify(root, session["sid"]).files[0].path):
+        assert "Anna" not in json.dumps(line)
+
+
 def test_withdrawing_forgets_them_in_the_snapshots_too(session, tmp_path):
     """The governance path (``participants withdraw``): the snapshot files are part of it."""
     from brain.research import governance as gov
