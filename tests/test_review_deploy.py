@@ -573,3 +573,37 @@ def test_on_one_machine_the_nightly_backup_holds_the_world_beside_the_life(tmp_p
 
     spark = _cfg("spark", backup={"to": "kari@nas:/backups/hbp"})            # the world on a PC of its own
     assert not {"world-home", "people-home"} & sources(spark, tmp_path / "spark")
+
+
+# ------------------------------------------------------------------ a part moved off this machine stops here
+def test_up_removes_the_container_of_a_part_the_plan_no_longer_runs_here(tmp_path, monkeypatch):
+    """docs/first-deployment.md step 8: the senses move to the laptop (./hbp fit --with laptop=2060 --apply,
+    then ./hbp up). The PC's feature host is then in no profile this machine starts, and Compose does not
+    count a container of a service whose profile is off as an orphan (``--remove-orphans`` keeps it), so the
+    PC's CPU went on serving the senses beside the laptop: what moved kept running where it left. The same
+    for anything ./hbp place or a machine's agent moves away. ./hbp up now removes the containers of the
+    parts that keep nothing of a life and that this machine no longer runs (their volumes stay: docker rm
+    without -v, never a volume), and never the life's, the record's or the world's."""
+    _set_up_the_pc(tmp_path, monkeypatch)
+    _run(tmp_path, monkeypatch, "fit", "--with", "laptop=2060", "--apply", "--yes")
+    cfg = hbp.load(tmp_path / "hbp")
+    cfg["_home"] = str(tmp_path / "hbp")
+    assert "features" not in hbp.role_profiles(cfg)                     # the senses: the laptop's now
+    existing = {"features": "f00d01", "asr": "a5a501", "life": "11fe01", "world": "3041d1", "writer": "3e1101"}
+
+    def output(self, command, check=True):
+        self.ran.append(list(command))
+        if command[:2] == ["docker", "ps"]:
+            service = next((w.rsplit("=", 1)[1] for w in command if w.startswith("label=com.docker.compose.service=")),
+                           "")
+            return existing.get(service, "") + "\n"
+        return ""
+
+    monkeypatch.setattr(hbp.Docker, "output", output)
+    code, ran = _run(tmp_path, monkeypatch, "up")
+    assert code == 0
+    removed = [c for c in ran if c[:2] == ["docker", "rm"]]
+    assert removed and all("-v" not in c and "--volumes" not in c for c in removed)
+    gone = {w for c in removed for w in c[2:] if not w.startswith("-")}
+    assert gone == {"f00d01"}, gone                                     # the feature host alone
+    assert not any("volume" in c and "rm" in c for c in ran)

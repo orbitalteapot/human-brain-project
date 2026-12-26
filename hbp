@@ -2646,6 +2646,7 @@ def cmd_up(args) -> int:
         print(f"NOTE: {note}", file=sys.stderr)
     provision(cfg, home, docker)
     ensure_owner(cfg, home, docker)          # the owner registered, with a join token of their own
+    remove_moved_away(cfg, docker)           # a part the plan no longer runs here: its container goes
     docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--remove-orphans",
                 *console_module("volumes").scale_away(home),     # parts moved to another machine: not here
                 *(["--wait"] if args.wait else [])])
@@ -2654,6 +2655,35 @@ def cmd_up(args) -> int:
     console_module("commands").console_up(sys.modules[__name__], cfg, home, docker)    # the owner's console
     print("Starting takes a minute or two: then ./hbp status names anything that keeps failing, and why.")
     return 0
+
+
+#: The containers of the parts that keep nothing of a life (brain/placement.py SERVICES, all but the life's
+#: and the world's): where this machine no longer runs one, ./hbp up removes its container.
+STATELESS_SERVICES = ("features", "teacher", "asr", "advisor", "web-net", "gateway", "searxng", "code-writer")
+
+
+def remove_moved_away(cfg: dict, docker: Docker) -> List[str]:
+    """The containers of this deployment's stateless services (``STATELESS_SERVICES``) that no profile this
+    machine starts holds any more (a part the placement plan moved to another machine, a GPU host set up
+    away), stopped and removed: Compose does not count a container of a service whose profile is off as an
+    orphan, so ``--remove-orphans`` would leave it running. ``docker rm -f`` without ``-v``: never a
+    volume, and never a container of the life, its record or the world. Returns the services removed."""
+    here = {s for p in role_profiles(cfg) for s in SERVICES_BY_PROFILE.get(p, ())}
+    gone: List[str] = []
+    ids: List[str] = []
+    for service in STATELESS_SERVICES:
+        if service in here:
+            continue
+        found = docker.output(["docker", "ps", "-a", "-q", "--filter", f"label=com.docker.compose.project={cfg['project']}",
+                               "--filter", f"label=com.docker.compose.service={service}"], check=False).split()
+        if found:
+            gone.append(service)
+            ids += found
+    if ids:
+        docker.run(["docker", "rm", "-f", *ids], check=False, capture=True)
+        print(f"Stopped and removed here (this machine no longer runs them; their volumes are kept): "
+              f"{', '.join(gone)}")
+    return gone
 
 
 def say_after_up(cfg: dict, home: Path) -> None:
