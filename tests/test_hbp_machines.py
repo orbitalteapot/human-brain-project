@@ -111,6 +111,39 @@ def test_add_on_the_machine_sets_up_only_what_was_confirmed(tmp_path, monkeypatc
     assert code == 0 and not (other / "hbp").exists()
 
 
+def test_a_machine_given_the_gateway_is_told_how_to_pair_it(tmp_path, monkeypatch, capsys):
+    from brain.distributed.devices import Registry
+
+    registry = Registry(tmp_path / "devices.json")
+    join = registry.join_code(registry.add("office"), "spark.lan:47475")
+    monkeypatch.setattr(hbp, "machine_resources", lambda: dict(CPU))
+    code, _ = _run(tmp_path, monkeypatch, "--dry-run", "add", "--join", join, "--roles", "gateway", "--yes",
+                   "--no-build")
+    out = capsys.readouterr().out
+    assert code == 0
+    # The gateway is a role of its own: paired with a key of its own, never "on the Spark".
+    assert "./hbp pair gateway" in out and "./hbp setup gateway --join THAT_CODE" in out
+    assert "runs on the Spark" not in out and join not in out
+
+
+def test_a_teachers_card_is_named_with_the_preset_it_serves_and_nothing_secret(tmp_path, monkeypatch, capsys):
+    from brain.distributed.devices import Registry
+
+    hbp.say_card("32gb")                       # the card alone: its join code is not its to say
+    said = capsys.readouterr().out
+    assert "Its card is 32gb" in said and "--card 32gb" in said
+    # Said on a PC the Spark has enrolled already, where pairing it again is refused: the
+    # preset is set on its own.
+    assert "./hbp setup spark --preset spark-max" in said and "./hbp pair" not in said
+    registry = Registry(tmp_path / "devices.json")
+    join = registry.join_code(registry.add("pc32"), "spark.lan:47475")
+    monkeypatch.setattr(hbp, "machine_resources", lambda: dict(PC32))
+    code, _ = _run(tmp_path, monkeypatch, "--dry-run", "add", "--join", join, "--roles", "teacher", "--yes",
+                   "--no-build")
+    out = capsys.readouterr().out
+    assert code == 0 and "Its card is 32gb" in out and join not in out
+
+
 def test_status_on_the_spark_lists_every_machine_and_what_it_gives(tmp_path, monkeypatch, capsys):
     _run(tmp_path, monkeypatch, "setup", "spark", "--yes", "--owner-name", "Kari", "--world", "w",
          "--no-build", "--cpu", "--owner-uid", "1000")
@@ -304,7 +337,8 @@ def test_enrolling_the_gpu_pc_offers_the_spark_the_preset_its_card_serves(tmp_pa
     _run(tmp_path / "pc", monkeypatch, "--dry-run", "add", "--join", join, "--roles", "teacher,encoders", "--yes",
          "--no-build")
     assert hbp.load(tmp_path / "pc" / "hbp")["gpu"]["card"] == "32gb"
-    assert "./hbp pair NAME --card 32gb" in capsys.readouterr().out
+    # (pc32 is enrolled already: pairing it again would be refused, so the preset is named)
+    assert "./hbp setup spark --preset spark-max" in capsys.readouterr().out
 
 
 def test_check_says_reachable_authenticated_and_speed_and_warns_when_slow(tmp_path, monkeypatch):

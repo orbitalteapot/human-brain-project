@@ -43,7 +43,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import shutil
 import signal
 import subprocess
@@ -132,6 +131,7 @@ def load_fetcher():
 
 
 def video_files(folder: Path) -> List[Path]:
+    """The videos under ``folder`` (``VIDEO_SUFFIXES``), sorted; none when it is not a folder."""
     if not folder.is_dir():
         return []
     return sorted(p for p in folder.rglob("*") if p.suffix.lower() in VIDEO_SUFFIXES)
@@ -181,6 +181,8 @@ class FetchJob:
 
 @dataclass
 class StageState:
+    """One stage's record: its status (pending, running, done, failed or skipped), when it
+    started and finished, the hours it has run, and a note (why it failed or was skipped)."""
     status: str = "pending"  # pending | running | done | failed | skipped
     started: Optional[str] = None
     finished: Optional[str] = None
@@ -190,12 +192,15 @@ class StageState:
 
 @dataclass
 class PipelineState:
+    """The run's record (pipeline.state.json beside the checkpoints): when it started, the
+    owner's answer about its own ear, and each stage's ``StageState``."""
     started: Optional[str] = None
     own_senses: Optional[bool] = None
     stages: Dict[str, StageState] = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: Path) -> "PipelineState":
+        """The record at ``path``, or a new one when there is none."""
         if not path.exists():
             return cls()
         raw = json.loads(path.read_text())
@@ -206,6 +211,7 @@ class PipelineState:
         )
 
     def save(self, path: Path) -> None:
+        """Writes the record to ``path`` whole (a temporary file moved into place)."""
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "started": self.started,
@@ -217,14 +223,17 @@ class PipelineState:
         temporary.replace(path)
 
     def stage(self, name: str) -> StageState:
+        """Stage ``name``'s record, made (pending) the first time it is asked for."""
         return self.stages.setdefault(name, StageState())
 
 
 def now() -> str:
+    """The local time now, to the second, as ISO text."""
     return datetime.now().isoformat(timespec="seconds")
 
 
 def banner(text: str) -> None:
+    """Prints ``text`` between two rules, so a stage's start stands out in the log."""
     print(f"\n{'=' * 72}\n  {text}\n{'=' * 72}", flush=True)
 
 
@@ -255,7 +264,7 @@ def run(command: List[str], log: Path, budget_hours: float = 0.0) -> int:
                 except subprocess.TimeoutExpired:
                     pass
                 if deadline and time.time() > deadline:
-                    print(f"  budget reached — stopping gracefully")
+                    print("  budget reached — stopping gracefully")
                     process.send_signal(signal.SIGINT)
                     try:
                         return process.wait(timeout=600)
@@ -316,6 +325,9 @@ def ask_own_senses(state: PipelineState, approve_file: Path) -> bool:
 
 
 class Pipeline:
+    """The unattended run: each stage's share of the --days budget (a sense the brain is made
+    without gives its share to the lifecycle), the teacher and vocabulary every stage shares, and the
+    stages themselves, run by ``run_all``."""
     def __init__(self, args):
         self.args = args
         self.corpora = args.corpora
@@ -363,6 +375,8 @@ class Pipeline:
                 "--set", f"tokenizer={self.teacher.tokenizer(trimmed)}"]
 
     def user_overrides(self) -> List[str]:
+        """The owner's choices, as every stage is given them: --preset, each --set,
+        --gpu-decode, then the teacher and vocabulary (``teacher_overrides``)."""
         overrides = ["--preset", self.args.preset] if self.args.preset else []
         overrides += sum((["--set", o] for o in (self.args.set or [])), [])
         if self.args.gpu_decode:
@@ -574,12 +588,15 @@ class Pipeline:
         )
 
     def stage_reading(self, budget: float) -> int:
+        """Trains reading and writing (train_reading.py) on corpora/text within ``budget`` hours."""
         return self._train("reading", "train_reading.py", self.corpora / "text", budget)
 
     def stage_vision(self, budget: float) -> int:
+        """Trains seeing (train_vision.py) on corpora/video within ``budget`` hours."""
         return self._train("vision", "train_vision.py", self.corpora / "video", budget)
 
     def stage_hearing(self, budget: float) -> int:
+        """Trains its own ear (train_hearing.py) on corpora/speech within ``budget`` hours."""
         return self._train("hearing", "train_hearing.py", self.corpora / "speech", budget)
 
     def _merge(self) -> int:
@@ -592,12 +609,19 @@ class Pipeline:
         )
 
     def stage_merge(self, budget: float) -> int:
+        """Assembles the module checkpoints trained so far into checkpoints/brain.pt
+        (``_merge``); merging is quick, so ``budget`` is not used."""
         return self._merge()
 
     def stage_remerge(self, budget: float) -> int:
+        """The same merge again once its own ear is trained (``_merge``): brain.pt is written
+        afresh from the three module checkpoints."""
+        # scripts/merge_brains.py starts from a new brain, not from brain.pt: what the
+        # lifecycle trained is replaced here (its copy stays in milestones/lifecycle.pt).
         return self._merge()
 
     def stage_lifecycle(self, budget: float) -> int:
+        """Lives the lifecycle (train.py) on checkpoints/brain.pt within ``budget`` hours."""
         return run(
             [PYTHON, "train.py", self.corpora,
              "--checkpoint", self.checkpoints / "brain.pt", *self._common(budget)],
@@ -606,6 +630,7 @@ class Pipeline:
 
     # ------------------------------------------------------------------- drive
     def milestone_for(self, name: str) -> Path:
+        """Where stage ``name``'s permanent copy is kept: checkpoints/milestones/NAME.pt."""
         return self.milestones / f"{name}.pt"
 
     def preserve(self, name: str) -> None:
@@ -621,6 +646,11 @@ class Pipeline:
                 return
 
     def run_all(self) -> None:
+        """Runs every stage not yet done, in order, each within its share of the time, recording
+        each one's status as it goes, so the same command resumes at the stage that was interrupted. A
+        stage for a sense the brain is made without is skipped; the own-ear stages ask first
+        (``ask_own_senses``) unless --own-senses answered; a failed stage stops the run, nothing after it
+        running. Ctrl-C leaves the stage pending."""
         if self.state.started is None:
             self.state.started = now()
         approve_file = self.checkpoints / "approve_own_senses"
@@ -631,7 +661,7 @@ class Pipeline:
         print(f"  checkpoints {self.checkpoints}")
         print(f"  dashboard   http://{self.args.host}:{self.args.port}")
         print(f"  expected    ~{finish:%Y-%m-%d %H:%M}")
-        print(f"  resume any time with the same command; finished stages are skipped")
+        print("  resume any time with the same command; finished stages are skipped")
 
         for name, _, description in STAGES:
             stage = self.state.stage(name)
@@ -706,6 +736,8 @@ class Pipeline:
 
     # ------------------------------------------------------------------ report
     def report(self) -> None:
+        """Prints, from the saved record, each stage's status, hours and note, the total, and the
+        milestones kept."""
         state = PipelineState.load(self.state_path)
         if not state.stages:
             print("Not started yet.")
@@ -729,10 +761,12 @@ class Pipeline:
                 print(f"  {path.name:<16} {path.stat().st_size / 2**30:.1f} GiB")
 
     def plan(self) -> None:
+        """Prints what the run would do: each stage's budget (or why it is skipped), the teacher,
+        the vocabulary, the modalities, and how transcoding is left to the owner."""
         banner(f"Plan for {self.args.days:.1f} days")
         print(f"{'stage':<12} {'budget':>9}  what")
         print("-" * 68)
-        for name, share, description in STAGES:
+        for name, _, description in STAGES:
             hours = self.budget[name]
             gate = "  (asks first)" if name in OWN_SENSES else ""
             absent = self.absent_reason(name)
@@ -777,6 +811,7 @@ class _ModalitiesFlag(argparse.Action):
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """The pipeline's command line."""
     parser = argparse.ArgumentParser(
         description="Run the whole pipeline unattended.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -836,6 +871,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> None:
+    """Runs the pipeline; or, with --plan, --status or --reset STAGE, says the plan, says where it is,
+    or marks a stage to run again."""
     args = build_parser().parse_args()
 
     pipeline = Pipeline(args)

@@ -175,6 +175,9 @@ def _construct(kind, **options):
 
 
 def embodied_config(args):
+    """The brain's settings for a life in a world: the checkpoint's own, or for a new life the
+    preset's with its teacher and that teacher's vocabulary; given a body (the scene modality), and told
+    so, when it was made without one."""
     from brain import modalities
     from brain.cli import load_config
 
@@ -382,6 +385,9 @@ def say_self_change(args, log: Callable[[str], None] = print) -> str:
 
 # ------------------------------------------------------------------ accelerated
 def accelerated(args, cfg, device) -> int:
+    """--accelerated STEPS: --beings headless worlds, one being each, lived and learned from step
+    after step with a caregiver's fading guidance, logged every --log-every steps and saved every
+    --save-every and at the end. Returns 1 when a save is refused, else 0."""
     from brain import Brain
     from brain.curriculum import Curriculum
     from brain.embodiment.life import Life, fading
@@ -788,6 +794,11 @@ class Living:
 
     # --------------------------------------------------------------- the night
     def _night(self):
+        """The night it keeps (``brain/embodiment/night.py``): the owner's window, its phases (built
+        when it falls asleep: ``_phases``), what it does on waking, the ledger of its nights beside the
+        checkpoint, and the research record's word on whether tonight's was slept. While it grows up by
+        night, the accelerated day's relive and grow come first and the usual phases share the rest, each
+        at half its time."""
         from brain.agency.night import Window
         from brain.embodiment.night import Night
 
@@ -823,8 +834,6 @@ class Living:
         and, with a research record, as that night's ``report`` (unless the record has one) —
         and settled in the ledger, so that a start inside the same window rests rather than
         sleeping it again (docs/night.md, "One night a night")."""
-        import datetime as dt
-
         from brain.agency.night import NightLedger
 
         ledger = getattr(self.night, "ledger", None)
@@ -856,7 +865,6 @@ class Living:
 
     def _phases(self) -> Dict[str, object]:
         """The night's phases on a trainer holding this brain's current weights."""
-        from brain import Brain
         from brain.agency.night import connect_phase, consolidate_phase, tonight, tune_phase
         from brain.agency.practice import practice_phase
         from brain.agency.sleep import text_root
@@ -1156,7 +1164,13 @@ class Living:
 
     # ------------------------------------------------------------- each tick
     def tick(self) -> None:
-        from brain.embodiment.life import decide, live_tick, sent_and_felt
+        """One tick of its life. It perceives what the world sent; the night may take the tick over
+        (going to bed, asleep, waking). Otherwise the line most likely said to it is answered by the self
+        (or the session); its motor cortex chooses an action (a caregiver's hand may guide it early in
+        life, and an errand it chose may lead it); the action, with its reply, is sent; what it felt is
+        kept for its nights unless a session asked not to be learned from; and the research record gets
+        the tick."""
+        from brain.embodiment.life import decide, sent_and_felt
         from brain.embodiment.senses import INTEROCEPTION, NEEDS, stack
         from world.api import MEDIA_SPEAKERS
 
@@ -1520,6 +1534,9 @@ class Living:
 
     def _status(self, obs, action, asleep: bool = False, value: float = float("nan"),
                 needs: Optional[dict] = None) -> None:
+        """What its page shows of it now (``session.embodied``): its name, its world, whether it is
+        asleep, the house's clock, its last action, its needs, its felt agency, the value its motor cortex
+        put on that choice, and the world's last twelve events."""
         # Felt agency: how much of what followed its last action its cerebellum credits to
         # that action (``brain/embodiment/forward.py``) — what it perceives next moment.
         agency = self.being.last_agency
@@ -1537,6 +1554,8 @@ class Living:
 
     # ---------------------------------------------------------------- running
     def run(self, ticks: Optional[int] = None) -> None:
+        """Lives tick after tick until stopped (/quit) or ``ticks`` are lived, each tick paced to the
+        world's ``TICK_SECONDS`` unless --fast or the world is served elsewhere (it paces the ticks then)."""
         from world.api import TICK_SECONDS
 
         count = 0
@@ -1556,6 +1575,9 @@ class Living:
         return ticks
 
     def command(self, line: str) -> None:
+        """One typed line: /quit, /embodied (measured in held-out rooms, and recorded), /how,
+        /name, /latency, /improve-status; anything else is said to it by the fake world's person, where
+        there is one."""
         line = line.strip()
         if not line:
             return
@@ -1594,6 +1616,8 @@ class Living:
                       "visitor and talk where it can hear you)")
 
     def save(self) -> None:
+        """Saves what it lives with: its session (its mind state and episodes), its name, its
+        friendships, and the self beside the checkpoint."""
         with self.lock:
             self.session.save()
             self.identity.save()                                        # life
@@ -1801,6 +1825,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The being in its world (``argv``, default the command line): accelerated with --accelerated,
+    else in real time, its page on --port and typed lines read at a terminal, until stopped. However
+    it ends, it saves and leaves the world. Returns 0, or what the accelerated life returned."""
     from brain.cli import resolve_device
     from brain.runlock import choose_device
 

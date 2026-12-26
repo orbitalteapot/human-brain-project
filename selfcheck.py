@@ -68,6 +68,7 @@ from brain.selfhood import CorrectnessLog, SelfModel
 
 
 def load_state(checkpoint: Path) -> dict:
+    """The checkpoint's saved state, read on the CPU; it stops, saying so, when there is none."""
     if not checkpoint.exists():
         raise SystemExit(f"No checkpoint at {checkpoint}")
     return torch.load(checkpoint, map_location="cpu", weights_only=False)
@@ -179,6 +180,11 @@ def self_state(checkpoint: Path, payload: dict, device: str = "cpu", seed: int =
 
 
 def main(argv=None) -> None:
+    """Prints what a checkpoint says about its self-knowledge: metacognition (whether its
+    confidence separates its right answers from its wrong ones, and how well calibrated it is), its life
+    and autobiography, the trajectory, what its wanting and feeling do, its privileged self-knowledge
+    from the decision log, the self-state ablation (unless --no-self-state) and its practice; then what
+    none of it can tell."""
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )

@@ -58,12 +58,16 @@ SUPPORTED = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
 
 
 def find_media(root: Path) -> List[Path]:
+    """The videos to transcribe: ``root`` itself when it is one, else every video under it
+    (``SUPPORTED``), sorted."""
     if root.is_file():
         return [root] if root.suffix.lower() in SUPPORTED else []
     return sorted(p for p in root.rglob("*") if p.suffix.lower() in SUPPORTED)
 
 
 def _pick_backend(requested: str) -> str:
+    """The Whisper backend: the one asked for, else faster-whisper where it is installed,
+    else openai-whisper; it stops, saying how to install one, when neither is."""
     def available(name: str) -> bool:
         import importlib.util
 
@@ -97,6 +101,9 @@ def _segments_openai(model, path: Path, language) -> Iterator[Tuple[float, float
 
 
 def transcribe_file(model, backend: str, path: Path, language) -> int:
+    """Transcribes one video into its sidecar (``<name>.transcript.jsonl``, written over any
+    there), a line for each segment with words in it; returns how many. A silent video keeps its empty
+    sidecar, so it is not transcribed again."""
     sidecar = path.with_suffix(".transcript.jsonl")
     emitter = _segments_faster if backend == "faster" else _segments_openai
     written = 0
@@ -119,6 +126,8 @@ def transcribe_file(model, backend: str, path: Path, language) -> int:
 
 
 def load_model(backend: str, model_size: str, device: str, compute_type: str):
+    """The Whisper model of ``model_size`` for ``backend`` (``compute_type`` is faster-whisper's;
+    openai-whisper chooses its own device when ``device`` is auto)."""
     if backend == "faster":
         from faster_whisper import WhisperModel
 
@@ -129,6 +138,9 @@ def load_model(backend: str, model_size: str, device: str, compute_type: str):
 
 
 def main() -> None:
+    """Transcribes every video under the folder (or the one file) that has no sidecar yet (every
+    one with --overwrite). Where the GPU fails mid-way (often a CUDA library mismatch), it moves to the
+    CPU and does that file again there."""
     parser = argparse.ArgumentParser(description="Generate Whisper transcript sidecars.")
     parser.add_argument("media_root", type=Path, help="Video file or folder")
     parser.add_argument("--model", default="small", help="Whisper model size (tiny/base/small/medium/large-v3)")

@@ -72,6 +72,9 @@ def hook_reason(hook: Dict[str, Any]) -> str:
 
 
 def _filter_edits(edits: Dict[str, Any], where: str, removed: List[str]) -> None:
+    """Takes out of one ``containerEdits``, in place, every mount and device node whose
+    container path is /proc or under it and every hook ``hook_reason`` refuses; each is named in
+    ``removed``, after ``where`` (the device it was in)."""
     mounts = edits.get("mounts")
     if isinstance(mounts, list):
         kept = []
@@ -155,6 +158,8 @@ def nvidia_spec(ctk: str = "nvidia-ctk", extra: Sequence[str] = ()) -> Dict[str,
 
 
 def write_atomically(path: Path, text: str, mode: int = 0o644) -> None:
+    """Writes ``text`` to ``path`` whole: a new file with ``mode`` (never written through a
+    link), renamed over the old."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.new")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), mode)
@@ -189,6 +194,9 @@ def write(out: Path, nvidia: Optional[Path], ctk: str = "nvidia-ctk") -> Dict[st
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """``cdi.py write | filter | check``. What it did, or the error, goes to standard output as one
+    line of JSON, the last (./hbp reads it). Returns 1 on an error or, for check, when a file the
+    spec names is gone; else 0."""
     parser = argparse.ArgumentParser(prog="cdi.py", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="action", required=True)
     w = sub.add_parser("write", help="NVIDIA's spec and the life's copy (as root)")

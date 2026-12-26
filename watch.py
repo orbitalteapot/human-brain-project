@@ -31,6 +31,9 @@ from brain.perception import VisionProjector, VisionSpec, build_vision
 
 
 def parse_core(spec: str, quantize: str, tokenizer: str, context: int) -> CoreSpec:
+    """``--core`` as a core's spec: ``open:NAME`` a borrowed model (``quantize`` applies), anything
+    else a scratch core of that preset (350m by default) with ``tokenizer``; ``context`` extends its
+    window."""
     kind, _, rest = spec.partition(":")
     if kind == "open":
         return CoreSpec(kind="open", name=rest, quantize=quantize, max_context=context)
@@ -75,6 +78,7 @@ def build_stack(args):
 
 
 def progress(event: dict) -> None:
+    """Prints a line for each stage of watching a film that the watcher reports."""
     stage = event.get("stage")
     if stage == "scene":
         summary = (event.get("summary") or "")[:90]
@@ -90,6 +94,9 @@ def progress(event: dict) -> None:
 
 
 def main() -> None:
+    """Watches the film (or re-opens a film memory with --memory), saving the memory and a readable
+    copy beside it, and prints its synopsis. Then it grades it (--eval, the results also in
+    filmqa_results.json), answers the --ask questions, or takes questions at the prompt until Ctrl-D."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("film", nargs="?", type=Path, help="the film to watch")
     parser.add_argument("--memory", type=Path, help="load a film already watched")
@@ -114,6 +121,9 @@ def main() -> None:
 
     if not args.film and not args.memory:
         parser.error("give a film to watch, or --memory to re-open one")
+    if not args.film and not args.memory.exists():          # said before any model is built
+        parser.error(f"no film memory at {args.memory}: give the film to watch (its memory is saved with "
+                     f"--save, else to memories/FILM.pt)")
 
     core, vision, projector = build_stack(args)
 

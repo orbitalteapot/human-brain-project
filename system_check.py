@@ -81,6 +81,8 @@ ROLES = ("spark", "world", "gpu", "phone", "all")
 
 @dataclass
 class Check:
+    """One finding: its name, its state (ok, fail, warn, skip), what was found and, for a red or
+    warning line, what to do."""
     name: str
     state: str
     detail: str = ""
@@ -89,20 +91,25 @@ class Check:
 
 @dataclass
 class Checklist:
+    """The report: every finding in order, and the checks to run (``--only``)."""
     checks: List[Check] = field(default_factory=list)
     #: The checks to run, by name (``--only``); empty: all of them.
     only: Tuple[str, ...] = ()
 
     def add(self, name: str, state: str, detail: str = "", fix: str = "") -> Check:
+        """Adds a finding and returns it."""
         check = Check(name, state, detail, fix)
         self.checks.append(check)
         return check
 
     @property
     def failures(self) -> int:
+        """How many findings are red."""
         return sum(1 for c in self.checks if c.state == FAIL)
 
     def lines(self, color: bool = False) -> List[str]:
+        """The report as printed: a line for each finding (coloured with ``color``) and, under a
+        red or warning line, its fix."""
         paint = {OK: ("32", " OK "), FAIL: ("31", "FAIL"), WARN: ("33", "WARN"),
                  SKIP: ("90", "skip")}
         out = []
@@ -293,6 +300,9 @@ def check_page(checklist: Checklist, life: str, token: str = "", timeout: float 
 
 def check_world(checklist: Checklist, url: str, sees: bool = False, timeout: float = 10.0,
                 admin_token: str = "", being_token_file: Optional[Path] = None) -> None:
+    """The world server at ``url``: on the home network; a probe body (unnamed, with the being
+    token where the world wants one) joins, acts one tick and leaves; the realistic world's admin hello
+    says what it is; with ``sees``, the rendered view arrives."""
     from world.api import Action
     from world.home_network import home_network
     from world.realistic_client import RealisticWorld, normalize_url
@@ -364,6 +374,10 @@ def _status(registry=None) -> Optional[dict]:
 
 
 def check_feature_hosts(checklist: Checklist, cfg, wait: float, encode_here: bool = False) -> None:
+    """With borrowed senses, whether an enrolled feature host serves each frozen encoder
+    within ``wait`` seconds (listened for on the feature port, which this opens for that while). A
+    warning with --encode-on-coordinator, or when the port is held by the life or a training run, which
+    check their hosts themselves."""
     from brain import modalities
 
     if cfg is None:
@@ -419,6 +433,8 @@ def check_feature_hosts(checklist: Checklist, cfg, wait: float, encode_here: boo
 
 
 def check_teacher(checklist: Checklist, cfg) -> None:
+    """With a remote teacher, whether a connected device hosts it, from the device coordinator's
+    last status."""
     if cfg is None:
         checklist.add("teacher host", SKIP, "no brain configured (--preset/--checkpoint)")
         return
@@ -447,6 +463,8 @@ def check_teacher(checklist: Checklist, cfg) -> None:
 
 
 def check_aux(checklist: Checklist) -> None:
+    """The aux brains connected, from the coordinator's last status, and any that does not answer;
+    they are optional, so a warning at most."""
     status = _status()
     if status is None:
         checklist.add("aux brains", SKIP, "no coordinator status (aux brains are optional)")
@@ -504,6 +522,9 @@ def in_containers() -> bool:
 
 
 def check_containment(checklist: Checklist) -> None:
+    """Whether the self-change gate's sandbox holds where its changes are tested: here
+    (probed), or, in containers, in the gate container beside the life. Skipped in any container but the
+    life's: ./hbp check probes the life's own."""
     from brain.guard import containment
 
     if in_containers() and os.getuid() != 10001:
@@ -763,6 +784,9 @@ def check_accounts(checklist: Checklist, record_root: Path = RECORD_ROOT,
 
 def _check_record_owner(checklist: Checklist, root: Path, life, record_account,
                         readable: Callable[..., bool] = readable_by) -> None:
+    """The record is the record's account's and nobody else's (its folder, its days, the
+    newest day's file), its join tokens' folder is 0700, and the life's account cannot read the newest
+    day."""
     import grp
     import pwd
 
@@ -805,10 +829,15 @@ def _check_record_owner(checklist: Checklist, root: Path, life, record_account,
 
 
 def stat_mode(mode: int) -> str:
+    """A file's permission bits as four octal digits (``0640``)."""
     return f"{mode & 0o7777:04o}"
 
 
 def _check_writer(checklist: Checklist, socket_path: str, life, record_account) -> None:
+    """The record's writer on ``socket_path``: it runs as the record's account (read from its
+    peer credentials), and, asked hello, lets only the life's account write, does not let the life lift
+    the welfare pause, and watches the welfare rules. A writer that refuses this account outright is
+    right too."""
     import socket as sockets
     import struct
 
@@ -872,6 +901,8 @@ def _check_writer(checklist: Checklist, socket_path: str, life, record_account) 
 
 
 def _check_anchor(checklist: Checklist, path: Path, now: Optional[float]) -> None:
+    """The newest daily anchor in the local copy at ``path`` is under ``ANCHOR_HOURS`` old;
+    lines that are not anchors make it a warning."""
     from brain.research.anchor import parse, read_text
 
     try:
@@ -1113,6 +1144,8 @@ def check_withdrawals(checklist: Checklist, record_root: Path, checkpoint: Optio
 
 
 def check_disk(checklist: Checklist, checkpoints: Path, needed_gb: float = 60.0) -> None:
+    """The space free where the checkpoints are (Docker's disk, in containers) against what a life
+    needs (``needed_gb``)."""
     target = checkpoints if checkpoints.exists() else (checkpoints.parent if checkpoints.parent.exists()
                                                          else Path.cwd())
     free = shutil.disk_usage(target).free / 2 ** 30
@@ -1126,6 +1159,8 @@ def check_disk(checklist: Checklist, checkpoints: Path, needed_gb: float = 60.0)
 
 
 def machine_memory_gb() -> float:
+    """The memory the brain trains in, in GB: the first CUDA device's, else the machine's
+    (/proc/meminfo); 0 when neither is known."""
     try:
         import torch
 
@@ -1188,7 +1223,17 @@ def check_memory(checklist: Checklist, cfg, batch: int, encode_here: bool = Fals
                   "docs/hardware.md has the table.")
 
 
+def godot_version(text: str) -> Optional[Tuple[int, ...]]:
+    """The version ``godot --version`` prints (``4.4.1.stable.official.49a5bc7b6``) as numbers
+    to compare, ``(4, 4, 1)``; None when it does not start with MAJOR.MINOR. Each part is read
+    whole, so 4.10 is after 4.9."""
+    found = re.match(r"(\d+)\.(\d+)(?:\.(\d+))?", text.strip())
+    return tuple(int(part) for part in found.groups() if part is not None) if found else None
+
+
 def check_godot(checklist: Checklist) -> None:
+    """On the world PC: a Godot binary (``GODOT_BIN``, on the PATH, or the one get_godot.py
+    fetched) that runs and is 4.3 or newer."""
     sys.path.insert(0, str(ROOT / "world" / "realistic"))
     try:
         import get_godot
@@ -1206,8 +1251,8 @@ def check_godot(checklist: Checklist) -> None:
     except (OSError, subprocess.TimeoutExpired, IndexError) as error:
         checklist.add("godot", FAIL, f"{found} does not run: {error}")
         return
-    parts = version.split(".")
-    good = len(parts) > 1 and parts[0].isdigit() and (int(parts[0]), int(parts[1][:1] or 0)) >= (4, 3)
+    number = godot_version(version)
+    good = number is not None and number >= (4, 3)
     checklist.add("godot", OK if good else FAIL, f"{found}: {version}",
                   "" if good else "Godot 4.3 or newer is needed (4.4+ for Jolt physics).")
 
@@ -1230,6 +1275,7 @@ def check_assets(checklist: Checklist) -> None:
 
 
 def check_llama(checklist: Checklist, url: str = "http://127.0.0.1:8080") -> None:
+    """On a phone: the local llama-server answers its /health within 3 seconds."""
     import urllib.request
 
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -1320,6 +1366,8 @@ def check_asr(checklist: Checklist, url: Optional[str] = None, world: Optional[s
 
 
 def check_python(checklist: Checklist, psk: bool = True) -> None:
+    """Python 3.11 or newer here and, where devices link (``psk``), built with TLS-PSK (3.13 and
+    newer can be)."""
     import ssl
 
     version = ".".join(map(str, sys.version_info[:3]))
@@ -1366,6 +1414,9 @@ def _gigabytes(text: Optional[str]) -> Optional[float]:
 
 
 def run_checks(args, cfg=None) -> Checklist:
+    """Every check ``args.role`` needs (only those --only names, when it names any), each guarded
+    so that one that raises is a red line; returns the checklist. ``cfg``: the brain's settings, None
+    when none could be read."""
     checklist = Checklist(only=tuple(n.strip() for n in (getattr(args, "only", "") or "").split(",") if n.strip()))
     role = args.role
     every = role == "all"
@@ -1429,6 +1480,8 @@ def run_checks(args, cfg=None) -> Checklist:
 
 
 def main(argv=None) -> int:
+    """Runs the checks for --role and prints the green and red list, the fix under each red line.
+    Returns 1 when anything is red, else 0. Nothing is changed."""
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--role", choices=ROLES, default="spark")

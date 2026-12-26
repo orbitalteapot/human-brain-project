@@ -27,6 +27,9 @@ from brain.perception import VisionProjector, VisionSpec, build_vision
 
 
 def main() -> None:
+    """Trains the projector: the core and vision tower named, each film's scenes paired with its
+    dialogue (from its transcript sidecar), some pairs held out to score scene-to-text matching
+    before and after, then training and the projector saved to --out."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("videos", type=Path, help="folder of films with transcript sidecars")
     parser.add_argument("--out", type=Path, default=Path("checkpoints/projector.pt"))

@@ -111,6 +111,9 @@ def one(make) -> str:
 
 
 def main(argv=None) -> int:
+    """Tries each call (``attempts``) in a child of its own and says how it was answered: a table,
+    or with --json one line (``refused_all`` and each call's answer) for ./hbp check. Returns 0 when
+    every one was refused, 1 when any was not, 2 on a machine whose call numbers it does not know."""
     argv = sys.argv[1:] if argv is None else argv
     nr = NUMBERS.get(platform.machine())
     if nr is None:

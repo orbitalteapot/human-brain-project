@@ -68,6 +68,8 @@ import live_in_world
 
 
 def growing_parser() -> argparse.ArgumentParser:
+    """The options of its growing up, without a --help of their own: ``main`` adds them to
+    live_in_world.py's parser, so one --help shows both."""
     parser = argparse.ArgumentParser(add_help=False)
     group = parser.add_argument_group("growing up (brain/embodiment/growing.py)")
     group.add_argument("--accelerated-days", type=int, default=None,
@@ -87,7 +89,6 @@ def growing_parser() -> argparse.ArgumentParser:
 def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool:
     """Live the remaining accelerated days now: day, compressed night, saved; repeat.
     ``research``: the record, which gets each accelerated night and the gate's decisions."""
-    from brain import Brain
     from brain.agency.build import load_tuner, self_model_path
     from brain.agency.tuning import Tuner
     from brain.curriculum import Curriculum
@@ -211,6 +212,11 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """One life (``argv``, default the command line). Refused while a training run writes the
+    checkpoint; its schedule loaded and saved; with --grow-when now, the accelerated days still to live,
+    lived now in the reference house (``grow_now``); then, unless --only-grow, real time in its world
+    (``live``). The research record is open across both, and the GPU marked as the life's while it
+    lives. Returns 1 when it could not live or its growing up failed, else 0."""
     from brain.agency.sleep import training_on
     from brain.cli import resolve_device
     from brain.embodiment.growing import LifeSchedule

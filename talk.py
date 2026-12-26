@@ -128,6 +128,13 @@ def open_research(args):
 
 
 def main(argv=None, read=input) -> None:
+    """The conversation at the terminal (``argv``, default the command line). The research record
+    opened (unless --no-research, or the life writes it), then the brain, its senses, its memory, the
+    self and its body; then lines read with ``read`` (``input``; tests pass their own) until /quit or
+    the end of input. A slash command is answered at once; anything else is a turn the self takes,
+    recorded where research records it, and every --learn-every turns its policy learns, unless a
+    session asked not to be learned from. Its state and the self are saved, and the record closed, on
+    the way out."""
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -329,7 +336,9 @@ def main(argv=None, read=input) -> None:
                             brain, cfg, device, args.checkpoint, args.corpora, args.journal,
                             episodic=episodic, self_model=self_model, loaded_steps=loaded_steps,
                             log=print, minutes=float(argument) if argument else DEFAULT_MINUTES,
-                            run=lambda trainer, *rest, **options: tune(trainer, plan, *rest, **options),
+                            # This turn's plan, bound now (the round runs before the loop moves on).
+                            run=lambda trainer, *rest, plan=plan, **options: tune(trainer, plan, *rest,
+                                                                                  **options),
                         )
                     except ValueError as error:
                         print(f"Not tuning: {error}")

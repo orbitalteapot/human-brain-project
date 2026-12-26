@@ -26,11 +26,15 @@ from brain.guard.selfchange import SelfChange  # noqa: E402 — the image's code
 
 
 def git(repo: Path, *argv: str) -> str:
+    """git's output in ``repo``, as the owner (a name and an address of its own); a failure raises."""
     return subprocess.run(["git", "-C", str(repo), "-c", "user.name=Owner", "-c", "user.email=owner@localhost",
                            *argv], check=True, capture_output=True, text=True).stdout
 
 
 def main() -> int:
+    """The trial: a one-line change to a throwaway repository, given to the gate in ``auto``, with a
+    test that also fails if the life's home is visible to it. Prints the result as JSON and in a
+    sentence; 0 when the change was kept by itself, 1 when the gate asked instead."""
     home = Path(os.environ.get("HOME") or "/srv/hbp/life")
     marker = home / ".selfchange-trial"            # something of its own the box must not see
     marker.write_text("the life's own\n")

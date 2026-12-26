@@ -30,6 +30,7 @@ _PIN = loader_settings()["pin_memory"]
 
 
 def main() -> None:
+    """Trains the language cortex and language production on ``corpus`` (``brain.modular.run_module``)."""
     parser = argparse.ArgumentParser(description="Train the language cortex on text.")
     parser.add_argument("corpus", type=Path, help="folder of .txt files")
     common_arguments(parser, "checkpoints/reading.pt")

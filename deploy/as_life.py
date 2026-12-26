@@ -264,6 +264,8 @@ def _what(command: Sequence[str]) -> str:
 
 
 def log_path() -> Path:
+    """Where a run without the sandbox is logged: the caller's own
+    ~/.local/state/hbp/as-life.log (under ``XDG_STATE_HOME`` when that is set)."""
     state = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
     return Path(state) / "hbp" / "as-life.log"
 
@@ -313,6 +315,7 @@ def _split(argv: Sequence[str]) -> Tuple[List[str], List[str]]:
 
 
 def _parser() -> argparse.ArgumentParser:
+    """Its own options; ``_split`` has already taken the command off after them."""
     parser = argparse.ArgumentParser(
         prog="deploy/as_life.py", usage="deploy/as_life.py [OPTIONS] [--] COMMAND [ARG...]",
         description="Run a command as the life's account inside its service's sandbox (a transient "
@@ -343,6 +346,10 @@ def _stop_after_interrupt(unit_name: str, sudo: Optional[str]) -> None:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """Runs the command as the life's account and returns its exit code: in a transient systemd
+    unit with the sandbox of ``--unit``, or, with --no-sandbox, through ``sudo -u`` without it (said
+    on the terminal and logged). A refusal runs nothing and returns ``REFUSED`` (``USAGE`` when no
+    command was given). After Ctrl-C it makes sure the run's unit is stopped too."""
     options, command = _split(sys.argv[1:] if argv is None else argv)
     parser = _parser()
     args = parser.parse_args(options)

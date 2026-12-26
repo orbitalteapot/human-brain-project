@@ -44,6 +44,11 @@ from brain.runlock import choose_device, explain
 
 
 def main() -> None:
+    """Serves the live interface until stopped: the brain and its checkpoint (an untrained one
+    babbles), its senses from a feature host where it was made with borrowed ones, its mind state and
+    episodes, the session and the self over them, its body (this machine and the enrolled devices) and,
+    with --autonomous, the loop that acts when nobody speaks. SIGINT and SIGTERM save its state and the
+    self before it exits, and so does the end of serving."""
     parser = argparse.ArgumentParser(description="Live interface: see, hear, read, write.")
     parser.add_argument("--checkpoint", type=Path, default=Path("checkpoints/brain.pt"))
     parser.add_argument(

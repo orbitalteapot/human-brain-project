@@ -47,6 +47,9 @@ def house_now() -> dt.datetime:
 
 @dataclass
 class Job:
+    """One schedule: its command; a time of the house's day (with ``weekday``, once a week) or the
+    files it watches and how often it looks (``every``); how it runs (up to ``spread`` seconds late at
+    random, at ``nice``, with ``idle_io`` in ionice's idle class); and its ``name`` in the log."""
     command: List[str]
     hour: int = 0
     minute: int = 0
@@ -59,10 +62,13 @@ class Job:
     every: float = 10.0
 
     def label(self) -> str:
+        """Its name in the log: ``name``, else its command's last word, cut to 60 characters."""
         return self.name or (self.command[-1] if self.command else "?")[:60]
 
 
 def parse_at(text: str) -> Tuple[Optional[int], int, int]:
+    """``HH:MM``, or ``DAY HH:MM`` (a weekday's first three letters, or more), as (weekday or None,
+    hour, minute); ValueError for anything else."""
     parts = text.strip().lower().split()
     weekday = None
     if len(parts) == 2:
@@ -79,6 +85,8 @@ def parse_at(text: str) -> Tuple[Optional[int], int, int]:
 
 
 def parse(argv: Sequence[str]) -> List[Job]:
+    """The jobs on a command line: each ``OPTIONS -- COMMAND``, separated by ``;;``. ValueError says
+    what is wrong (an unknown option, a job without a command, or with neither --at nor --watch)."""
     jobs: List[Job] = []
     groups: List[List[str]] = [[]]
     for word in argv:
@@ -149,6 +157,9 @@ def next_time(job: Job, now: dt.datetime) -> dt.datetime:
 
 
 def run(job: Job, log: Callable[[str], None] = print) -> int:
+    """Runs one job's command to its end (under ionice's idle class with ``idle_io``, lowered by
+    ``nice``), saying in the log when it starts and how it ended. Returns its exit code; 127 when it
+    could not start."""
     command = list(job.command)
     if job.idle_io:
         command = ["ionice", "-c", "3", *command]
@@ -169,6 +180,8 @@ def run(job: Job, log: Callable[[str], None] = print) -> int:
 
 
 def stamp(paths: Sequence[str]) -> Tuple:
+    """The watched files as they are now (each one's inode, modification time and size; a missing
+    file is a state too): when this changes, the files did."""
     out = []
     for path in paths:
         try:
@@ -181,6 +194,11 @@ def stamp(paths: Sequence[str]) -> Tuple:
 
 def serve(jobs: List[Job], now: Callable[[], dt.datetime] = house_now, sleep: Callable[[float], None] = time.sleep,
           log: Callable[[str], None] = print, rounds: Optional[int] = None) -> None:
+    """Runs ``jobs`` until SIGTERM (or ``rounds`` turns, in tests): a watching job once at the start
+    and again whenever its files change; a timed job when it is due by the house's clock, then at its
+    next time plus its random spread. Jobs run one at a time, in this loop, so a run that has not
+    ended when the next is due is never started twice. Between looks it sleeps until the next is due
+    (a second at least, a minute at most) or a watcher's ``every``, whichever is sooner."""
     stop: List[int] = []
     try:
         signal.signal(signal.SIGTERM, lambda *_: stop.append(1))
@@ -217,6 +235,8 @@ def serve(jobs: List[Job], now: Callable[[], dt.datetime] = house_now, sleep: Ca
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The jobs on ``argv`` (default: the command line), served until stopped; the usage without
+    any, and 2 for a command line it cannot read."""
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv or argv[0] in ("-h", "--help"):
         print(__doc__)

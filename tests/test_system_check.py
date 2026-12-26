@@ -50,6 +50,21 @@ def test_the_world_server_is_checked_by_its_protocol():
     assert public.checks[0].name == "world network" and public.checks[0].state == FAIL
 
 
+@pytest.mark.parametrize("printed, state", [
+    ("4.4.1.stable.official.49a5bc7b6", OK), ("4.3.stable.official.77dcf97d8", OK),
+    ("4.10.stable.official.0123abcd", OK),          # a minor of two digits: after 4.9, not "4.1"
+    ("4.2.2.stable.official.15073afe3", FAIL), ("3.6.stable", FAIL), ("not a version", FAIL),
+])
+def test_godot_is_held_to_4_3_or_newer_by_its_whole_version(printed, state, tmp_path, monkeypatch):
+    godot = tmp_path / "godot"
+    godot.write_text(f"#!/bin/sh\necho '{printed}'\n")
+    godot.chmod(0o755)
+    monkeypatch.setenv("GODOT_BIN", str(godot))
+    checklist = Checklist()
+    system_check.check_godot(checklist)
+    assert checklist.checks[-1].state == state and printed in checklist.checks[-1].detail
+
+
 def test_the_godot_world_and_its_view():
     from test_realistic_world import GODOT, GodotWorld
 

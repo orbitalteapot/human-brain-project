@@ -21,8 +21,8 @@ only that one (``ct state established``): it still cannot open one to the Spark.
 ``--check`` sends a datagram to a few home addresses. Behind the wall the kernel refuses
 each at once (EPERM: only a local firewall's verdict gives that); anything else means the
 wall is not up, and the caller does not start (fail closed: its restart policy tries
-again). A connection the gateway tries there fails at once (no route to host). Only the standard library: it also runs in
-SearXNG's image.
+again). A connection the gateway tries there fails at once (no route to host). Only the
+standard library: it also runs in SearXNG's image.
 """
 
 from __future__ import annotations
@@ -112,6 +112,10 @@ def fence_ports(text: str = "") -> list:
 
 
 def apply() -> int:
+    """--apply, as root with CAP_NET_ADMIN in the web-net container: the namespace's firewall set
+    (an earlier table replaced) and checked, a mark left for its health check (/tmp/fenced), then held
+    until stopped, so the container keeps the namespace for the gateway and SearXNG. Returns 1 when
+    the rules could not be set or do not refuse a home address."""
     subprocess.run(["nft", "delete", "table", "inet", TABLE], capture_output=True)
     done = subprocess.run(["nft", "-f", "-"], input=configured(), text=True, capture_output=True)
     if done.returncode != 0:
@@ -136,6 +140,9 @@ def apply() -> int:
 
 
 def check(quiet: bool = False) -> bool:
+    """Whether the wall is up: a datagram to each of a few home addresses (``PROBES``) must be
+    refused by the kernel at once (EPERM: only a local firewall gives that). Unless ``quiet``, it says
+    why not."""
     for host, port in PROBES:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
@@ -158,6 +165,8 @@ def check(quiet: bool = False) -> bool:
 
 
 def main(argv) -> int:
+    """``fence.py --apply | --check | --rules`` (--rules prints the rules this environment makes);
+    the usage and 2 for anything else."""
     if argv[:1] == ["--apply"]:
         return apply()
     if argv[:1] == ["--check"]:
