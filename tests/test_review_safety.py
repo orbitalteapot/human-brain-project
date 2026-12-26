@@ -274,3 +274,47 @@ def test_a_gate_record_cut_short_by_a_power_cut_does_not_keep_the_gate_from_star
     assert set(selfchange.SelfChange(repo, mode="propose", record=record).changes) == \
         {"aaaa000001", "cccc000003", "dddd000004"}
     assert record.read_text().endswith('"by": ""}\n') and "\n\n" not in record.read_text()
+
+
+# ------------------------------------------------------------------ what it saw, archived
+def test_two_archivers_of_one_day_never_lose_each_others_frames(tmp_path, monkeypatch):
+    """The life's archiver and a fork's (the daily battery lives a fork beside the life, whose
+    archiver writes the same ``~/day-frames``) can archive the same day at once. One tidying the
+    day (removing segments its index does not name yet) while the other has just renamed its
+    segment into place, before committing it, removed that segment; the other then committed
+    it and deleted its raw frames: they were gone. A day is archived by one at a time."""
+    import threading
+
+    import numpy as np
+
+    from brain.embodiment import day_frames
+
+    root = tmp_path / "archive"
+    spills = []
+    for name, shade in (("life-aaaa", 40), ("fork-bbbb", 160)):
+        spill = tmp_path / "spill" / name
+        spill.mkdir(parents=True)
+        for n in range(2):
+            day_frames.write_stretch(spill, f"0-{n}", n, np.full((5, 3, 8, 8), shade + n, np.uint8), lead=0,
+                                     day="2027-01-05", t1=1_800_000_000.0 + 60 * n)
+            day_frames.release(spill, f"0-{n}")
+        spills.append(spill)
+    real = day_frames.Day.append
+    other = {}
+
+    def append(day, entry):
+        if not other:                                    # the life's commit: the fork archives meanwhile
+            other["thread"] = threading.Thread(target=lambda: other.setdefault(
+                "counts", day_frames.archive(spills[1], root, log=lambda text: None)))
+            other["thread"].start()
+            other["thread"].join(timeout=3.0)
+        real(day, entry)
+
+    monkeypatch.setattr(day_frames.Day, "append", append)
+    first = day_frames.archive(spills[0], root, log=lambda text: None)
+    other["thread"].join(timeout=30.0)
+    (day,) = day_frames.days(root)
+    assert first["archived"] == 2 and other["counts"]["archived"] == 2
+    assert day.check() == [], "every segment the index names is there, whole"
+    sources = sorted(s["source"] for e in day.entries() for s in e["stretches"])
+    assert sources == ["fork-bbbb/0-0", "fork-bbbb/0-1", "life-aaaa/0-0", "life-aaaa/0-1"]
