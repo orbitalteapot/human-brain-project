@@ -247,6 +247,7 @@ import subprocess
 import threading
 import time
 import uuid
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple, Union
@@ -297,6 +298,9 @@ TRIP_RULE = "trip"
 #: unless the writer is given another: ``--night-window`` or ``$HBP_NIGHT_WINDOW``.
 NIGHT_WINDOW = "01:00-05:00"
 NIGHT_ENV = "HBP_NIGHT_WINDOW"
+#: The requests (with an id) whose rows a writer remembers, newest first kept: one sent
+#: again is answered with its row, never written twice (``ResearchRecord.event``).
+REQUESTS_KEPT = 1024
 #: The participants registry, in the record's folder (``brain/research/participants.py``).
 REGISTRY = "participants.json"
 #: The kinds of row a walk notes the place of, day by day, with every row that holds a
@@ -618,6 +622,11 @@ class ResearchRecord:
         self._consents_of: Optional[Tuple] = None
         #: The newest row written for a request that carried an id (``request``).
         self.answered: Optional[Dict[str, Any]] = None
+        #: The rows written for the newest requests that carried an id, by that id (read back
+        #: from the end of the record as it opens): the same request again is answered with
+        #: its row, never written twice, whichever writer it reaches (``event``).
+        self._requested: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+        self._recall_requests()
         # ``paused``: the pause as this writer found it, so reading back stops here (pause_of).
         self.event("record.open", {"pid": os.getpid(), "host": socket.gethostname(),
                                    "provenance": provenance_of if provenance_of is not None
@@ -673,6 +682,9 @@ class ResearchRecord:
             # Written, whatever fails after it (a sync, head.json): the writer process answers
             # a request sent again with this row, never a second one (recorder.Recorder.handle).
             self.answered = row
+            self._requested[str(request)] = row
+            while len(self._requested) > REQUESTS_KEPT:
+                self._requested.popitem(last=False)
         self._unsynced += 1
         self._sync()
         effect = _pausing(row)
@@ -701,11 +713,16 @@ class ResearchRecord:
     def event(self, kind: str, data: Optional[Dict[str, Any]] = None, who: str = "",
               tick: Optional[int] = None, t: Optional[float] = None,
               request: Optional[str] = None) -> Dict[str, Any]:
-        """Append a row and return it. ``request``: the id of the request it answers
-        (the record's writer process, ``recorder.py``), kept in the row outside its hash."""
+        """Append a row and return it. ``request``: the id of the request it answers (the
+        record's writer process, ``recorder.py``; a measure delivered to the life's record,
+        ``targets.Deliverer``), kept in the row outside its hash: a request whose row this
+        record already holds (among the newest ``REQUESTS_KEPT``) is answered with that row,
+        and nothing is written."""
         with self._lock:
             if self.closed:
                 raise RuntimeError("the research record is closed")
+            if request and str(request) in self._requested:
+                return self._requested[str(request)]
             when = float(self.clock() if t is None else t)
             # When it arrived, by the writer's own clock: what a night's report is judged
             # by, whatever time a caller gave the row.
@@ -759,6 +776,23 @@ class ResearchRecord:
                     self._consents = self._consents or Consents()
             self._consents_of = identity
         return self._consents
+
+    def _recall_requests(self) -> None:
+        """The rows of the newest requests that carried an id, read back from the end of the
+        two newest day files (a writer before this one may have written one and stopped
+        before its answer left)."""
+        from .recorder import last_rows
+
+        found: List[Dict[str, Any]] = []
+        count = REQUESTS_KEPT
+        for path in sorted((self.root / "days").glob("*.jsonl"), reverse=True)[:2]:
+            tail = last_rows(path, count)
+            count -= len(tail)
+            found = [row for row in tail if isinstance(row.get("request"), str)] + found
+            if count <= 0:
+                break
+        for row in found[-REQUESTS_KEPT:]:
+            self._requested[row["request"]] = row
 
     def _night_reported(self, row: Dict[str, Any], arrived: float) -> None:
         """A night's ``report`` row arrived at ``arrived`` (the writer's clock). It lifts

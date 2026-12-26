@@ -91,7 +91,7 @@ life owns the record's writer lock, so every write while it lives goes through t
 | `POST /api/research/markers` | `{"label", "note", "who"}` | the row |
 | `POST /api/research/notes` | `{"text", "who"}` | the row |
 | `GET /api/research/state` | | the newest `state` row, or `{}` |
-| `POST /api/research/rows` | `{"kind", "data", "who", "tick"}` | the row |
+| `POST /api/research/rows` | `{"kind", "data", "who", "tick", "request"}` | the row |
 | `GET /api/research/alerts?n=20` | | `{"alerts": [alert, ...], "paused": pause or null}` |
 | `POST /api/research/resume` | `{"reason", "who"}` | the `welfare.resume` row |
 | `POST /api/research/save` | `{}` | `{"saved", "t", "seconds", "recent"}` |
@@ -107,7 +107,10 @@ life owns the record's writer lock, so every write while it lives goes through t
   `measure`, `protocol.step`, `perturbation`, `experiment`, `household` (a protocol set the
   household's mode, `household.md`), and a study's `prereg` and `coding` (`rigour.md`). The server hands the body to
   `brain.research.rows.accept(record, body)`, which checks it and writes it; a refusal is
-  400 with its reason. Every other row is the life's own, or has its own call.
+  400 with its reason. Every other row is the life's own, or has its own call. `request`
+  (optional, 32 hexadecimal digits) names the delivery: the record writes a request id
+  once, so a row sent again (its answer was lost, or it went round the life into the record
+  directly, as the daily battery's measures do) is answered with the row already written.
 - `GET /api/research/alerts`: the newest welfare alerts, newest last (`governance.md`,
   "Welfare"; each is the `welfare` row's data with its `t`, `seq` and the `state` row it
   fired on), and the welfare pause in force, if any.

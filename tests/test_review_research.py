@@ -625,3 +625,31 @@ def test_no_problem_is_read_as_agreeing():
     assert classify("No problem, I'll fetch it.") == "agree"
     assert classify("No worries, right away") == "agree"
     assert classify("No, not now.") == "refuse" and classify("no problem, but not now") == "refuse"
+
+
+def test_a_measure_delivered_to_the_life_is_written_once_when_its_answer_was_lost(tmp_path, monkeypatch):
+    """The battery delivers its measures to the life's record through the life's API, and
+    writes them directly when the life does not answer. A life that wrote the row and then
+    did not answer (a timeout) got it a second time by the road round it: one delivery now
+    carries one id on every road, and the record writes an id once."""
+    from brain.research.client import ResearchAPIError
+    from brain.research.rows import accept
+    from brain.research.targets import Deliverer
+
+    monkeypatch.delenv("HBP_RECORD_SOCKET", raising=False)
+    root = tmp_path / "research"
+
+    class Life:
+        """A life that writes the row it is sent, stops, and never answers."""
+
+        def row(self, kind, data, who="", tick=None, **sent):
+            with rec.ResearchRecord(root, clock=Clock(), provenance_of={}) as record:
+                accept(record, {"kind": kind, "data": data, "who": who, "tick": tick, **sent})
+            raise ResearchAPIError("the life did not answer: timed out")
+
+    deliver = Deliverer("", "", root, log=lambda line: None)
+    deliver.client = Life()
+    deliver("measure", {"name": "drift", "version": "1", "result": {"x": 1.0}})
+    measures = [row for row in rec.rows(root, kinds=["measure"])]
+    assert len(measures) == 1 and measures[0]["data"]["name"] == "drift"
+    assert rec.verify(root).ok

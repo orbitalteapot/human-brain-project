@@ -1402,7 +1402,8 @@ def live_target(args) -> LiveTarget:
 # ------------------------------------------------------------------ development over time
 class Deliverer:
     """Measure rows into the LIVE record: through the life's research API when it answers,
-    else directly into its record when no one holds it (the life is not running)."""
+    else directly into its record when no one holds it (the life is not running), each
+    exactly once (``__call__``)."""
 
     def __init__(self, life: str, token: str, record: Path, log=print):
         self.life, self.token, self.record, self.log = life, token, Path(record), log
@@ -1417,11 +1418,18 @@ class Deliverer:
                 raise SystemExit(str(error)) from None
 
     def __call__(self, kind: str, data: Dict[str, Any]) -> None:
+        """Deliver one row, exactly once: it carries one id on every road it takes (the
+        life's API, then the record directly), and the record writes an id once
+        (``record.ResearchRecord.event``): a life that wrote it and did not answer (a
+        timeout) is not given a second copy by the road round it."""
+        import secrets
+
         from .client import ResearchAPIError
 
+        request = secrets.token_hex(16)
         if self.client is not None:
             try:
-                self.client.row(kind, data)
+                self.client.row(kind, data, request=request)
                 self.delivered.append(f"{data.get('name')} via the life's API")
                 return
             except ResearchAPIError as error:
@@ -1432,7 +1440,7 @@ class Deliverer:
 
         try:
             with open_writer(self.record) as record:     # the writer process's, when there is one
-                record.event(kind, data)
+                record.event(kind, data, request=request)
         except RecordLocked:
             raise StepFailed(f"the life holds {self.record} but its API did not answer: the measure "
                              f"stays in the experiment's record only") from None
