@@ -289,12 +289,12 @@ def write_diary(life, prefix: Union[str, Path], day: Optional[dt.date] = None,
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    _write_readable(prefix)
+    write_readable(prefix)
     life.write({"t": now, "k": "diary", "text": f"I wrote in my diary: {text}"[:2000]})
     return entry
 
 
-def _write_readable(prefix: Union[str, Path]) -> None:
+def write_readable(prefix: Union[str, Path]) -> None:
     """Write ``<prefix>.diary.md`` again from the entries: a heading per day, the entry, and what
     was left out as not in its memory, with why. Written to a temporary file and renamed, so a
     reader never sees half of it. Also called by the research governance after forgetting a person

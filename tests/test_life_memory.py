@@ -625,3 +625,18 @@ def test_a_session_keeps_whom_it_saw_and_what_it_learns_from_across_a_restart(tm
         assert again.segmenter.boundaries == session.segmenter.boundaries
     finally:
         again.life.close()
+
+
+def test_the_readable_diary_is_written_again_through_a_public_door(tmp_path):
+    """Forgetting a person rewrites the diary's entries and then its readable copy, from
+    another module (``brain/research/governance.py``): that door is public,
+    ``diary.write_readable``, and the private name it used is gone."""
+    from brain.memory import diary
+
+    prefix = tmp_path / "brain.pt"
+    with open(f"{prefix}.diary.jsonl", "w", encoding="utf-8") as handle:
+        handle.write(json.dumps({"date": "2026-01-06", "text": "I talked with [forgotten]."}) + "\n")
+    diary.write_readable(prefix)
+    assert Path(f"{prefix}.diary.md").read_text(encoding="utf-8").splitlines()[:5] == [
+        "# Diary", "", "## 2026-01-06", "", "I talked with [forgotten]."]
+    assert not hasattr(diary, "_write_readable")
