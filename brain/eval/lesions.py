@@ -133,10 +133,12 @@ def region_table() -> "OrderedDict[str, Dict[str, str]]":
 
 def describes(entry: Dict[str, str], key: str, phrases: Sequence[str]) -> bool:
     """Whether the table's entry for ``key`` (its key, title, area and what it does) names
-    any of ``phrases`` — each matched from the start of a word, case aside."""
+    any of ``phrases`` — each matched from the start of a word, case aside, and not as another
+    part's possession: a part whose entry reads "the cerebellum's prediction" or "the basal
+    ganglia's loop" names that part's work, not its own."""
     text = " ".join([key.replace("_", " "), entry.get("title", ""), entry.get("area", ""),
                      entry.get("does", "")]).lower()
-    return any(re.search(r"\b" + re.escape(p.lower()), text) for p in phrases)
+    return any(re.search(r"\b" + re.escape(p.lower()) + r"\w*(?!\w)(?!['\u2019]s\b)", text) for p in phrases)
 
 
 #: Which modality each frozen encoder of the table serves.

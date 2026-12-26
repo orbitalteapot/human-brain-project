@@ -115,6 +115,9 @@ def test_probes_wait_for_the_parts_the_map_does_not_have_yet(made):
     assert homes["selfother"] == ["temporoparietal"] and set(homes["selfref"]) == {"self_cortex", "default_mode"}
     assert homes["learning"] == ["vta"] and homes["surprise"] == ["locus_coeruleus"]
     assert homes["gain"] == ["basal_forebrain"]
+    # A part that names another's work in passing ("the cerebellum's prediction", "the basal
+    # ganglia's loop") is not given that part's job.
+    assert homes["predict"] == ["cerebellum"] and homes["choose"] == ["basal_ganglia"]
 
 
 # ------------------------------------------------------------------ restored exactly
