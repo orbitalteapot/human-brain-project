@@ -176,7 +176,9 @@ it perceives first, so the self's tokens, near the end, see all of it. Its reado
 memory, prediction and the self; from memory it chooses one of eight actions, speaks and
 moves, and what it recalled and how it felt come back the next moment. Every region with
 its layers and matrices, and the shape on every connection, read from the code:
-**[docs/brain-map.md](docs/brain-map.md)**.
+**[docs/brain-map.md](docs/brain-map.md)**. Which part does which job, found by silencing
+each in turn and measuring what is lost, and whether the measures of its self see the right
+parts: **[docs/lesions.md](docs/lesions.md)**.
 
 ### Its brain, drawn as a human brain
 
@@ -559,7 +561,7 @@ where that can be watched, and a suite that catches it when it doesn't.
 | For | Read |
 |---|---|
 | **Set it up and run it** | [setup.md](docs/setup.md) (every machine, the first day) · [operations.md](docs/operations.md) (daily and weekly) · [data.md](docs/data.md) (what it keeps, for good; the nightly backup; the disk) · [trips.md](docs/trips.md) (training trips: the whole life on a rented machine for a while) · [wiring.md](docs/wiring.md) (each capability, from `./hbp up` to its code) · [rehearsal.md](docs/rehearsal.md) · [soak.md](docs/soak.md) · [distributed.md](docs/distributed.md) (enrolled devices) · [region-parallel.md](docs/region-parallel.md) (one brain on several machines) |
-| **How it works** | [architecture.md](docs/architecture.md) (the self, the Mind, the awareness tests) · [advisor.md](docs/advisor.md) (its advisor: a large open model at home, consulted when it chooses) · [brain-map.md](docs/brain-map.md) (every region, layer, matrix and connection, from the code) · [language.md](docs/language.md) · [night.md](docs/night.md) · [self-change.md](docs/self-change.md) · [friendship.md](docs/friendship.md) · [introspection.md](docs/introspection.md) · [senses.md](docs/senses.md) · [drift.md](docs/drift.md) |
+| **How it works** | [architecture.md](docs/architecture.md) (the self, the Mind, the awareness tests) · [advisor.md](docs/advisor.md) (its advisor: a large open model at home, consulted when it chooses) · [brain-map.md](docs/brain-map.md) (every region, layer, matrix and connection, from the code) · [lesions.md](docs/lesions.md) (which part does which job: each silenced in turn) · [language.md](docs/language.md) · [night.md](docs/night.md) · [self-change.md](docs/self-change.md) · [friendship.md](docs/friendship.md) · [introspection.md](docs/introspection.md) · [senses.md](docs/senses.md) · [drift.md](docs/drift.md) |
 | **Its world** | [world.md](docs/world.md) (the reference world) · [realistic-world.md](docs/realistic-world.md) (Godot) · [houses.md](docs/houses.md) · [people.md](docs/people.md) · [computer.md](docs/computer.md) |
 | **Its body, and a robot** | [body.md](docs/body.md) · [body-change.md](docs/body-change.md) · [robot.md](docs/robot.md) |
 | **Research** | [research/README.md](docs/research/README.md), starting with the [handbook](docs/research/handbook.md) |

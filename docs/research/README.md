@@ -25,6 +25,7 @@ Read the first two before your first visit. The rest when you need them.
 |---|---|
 | [governance.md](governance.md) | The participants registry, forgetting a person store by store, the welfare rules, and the owner's decisions. |
 | [capture.md](capture.md) | What the living entity writes into the record, row kind by row kind; the research API; what `learn: false` keeps from its nights; the record's writer process. |
+| [../lesions.md](../lesions.md) | The lesion study: each part of its brain silenced in turn, one probe per job, the dissociation matrix; whether the self-awareness measures see the parts they should. The `lesions` battery runs it on a fork. |
 | [contract.md](contract.md) | What every part shares: the record, the registry, the API's shape, the welfare pause, learning from a session. |
 
 ## For the owner
