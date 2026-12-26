@@ -1,8 +1,10 @@
 # 🧠 Human Brain Project — a mind that sees, hears, reads, and writes
 
-A from-scratch, self-supervised being with **no body and no motor system of any kind**.
-It watches through a camera, listens through a microphone, reads what you give it, and
-answers in writing — while you watch its brain work in a browser.
+A from-scratch, self-supervised being, first built with **no body and no motor system of
+any kind**. It watches through a camera, listens through a microphone, reads what you give
+it, and answers in writing — while you watch its brain work in a browser. (It has a body
+now where it lives in a world: a brain made with the `scene` modality has a motor cortex.
+See [Brain regions](#brain-regions).)
 
 Vision and hearing in; text out. That boundary is the design, not a stage still to be
 built: speaking is motor output — the motor cortex is precisely what drives the larynx —
@@ -86,8 +88,8 @@ whose name and shape still match.
 | [`train_vision.py`](../train_vision.py) | seeing, objects | your video | slots separate; retrieval above chance |
 | [`train_hearing.py`](../train_hearing.py) | hearing | LibriSpeech | WER < 30% |
 
-There is no fourth trainer. A `train_voice.py` would be training a motor output, and the
-being has none.
+There is no fourth trainer. A `train_voice.py` would be training a vocal motor output, and
+the being has none: with or without a body, its words come out as text.
 
 **2. Live the lifecycle.** [`train.py`](../train.py) loads all three and trains the workspace,
 memory, and grounding jointly on a mixed corpus, over eighteen simulated years.
@@ -104,12 +106,12 @@ before the whole mind runs, which is roughly the order it happens in anyway.
 | [`VisualCortex`](../brain/regions/visual_cortex.py) | Occipital / ventral stream | RGB → features → object "slots" |
 | [`AuditoryCortex`](../brain/regions/auditory_cortex.py) | Temporal lobe | Waveform → **mel frame sequence** → CTC, prosody |
 | [`LanguageCortex`](../brain/regions/language_cortex.py) | Wernicke | Comprehension, as a **token sequence** |
-| [`LanguageProductionCortex`](../brain/regions/language_production.py) | Broca | Writes text, byte by byte, with a KV cache — the only output there is |
-| [`Thalamus`](../brain/regions/thalamus.py) | Thalamus | Relays interoceptive input |
+| [`LanguageProductionCortex`](../brain/regions/language_production.py) | Broca | Writes text with a KV cache (bytes, or a teacher's tokens; the donor's decoder when language is inherited) — the only output of a brain without a body |
+| [`Thalamus`](../brain/regions/thalamus.py) | Thalamus | Relays interoceptive input; with borrowed senses, the top-down gain on their tokens |
 | [`Brainstem`](../brain/regions/brainstem.py) | Brainstem | Homeostasis: drives + developmental age |
 | [`PrefrontalCortex`](../brain/regions/prefrontal_cortex.py) | Prefrontal cortex | **Token workspace** — binds words to things |
 | [`Hippocampus`](../brain/regions/hippocampus.py) | Hippocampus | Recurrent trace + episodic recall |
-| [`BasalGanglia`](../brain/regions/basal_ganglia.py) | Basal ganglia | **Epistemic** action: attend / ask / read / replay / speak |
+| [`BasalGanglia`](../brain/regions/basal_ganglia.py) | Basal ganglia | **Epistemic** action, eight of them: attend / ask / consult / use_tool / read / replay / report / think |
 | [`AffectCore`](../brain/selfhood/affect.py) | Amygdala | Core affect from appraisal — and it changes what is attended to and remembered |
 | [`Metacognition`](../brain/selfhood/metacognition.py) | — | How confident it is that its own answer is right |
 | [`InteroceptiveEncoder`](../brain/selfhood/interoception.py) | Insula (loosely) | Its own state, as workspace tokens |
@@ -118,14 +120,26 @@ before the whole mind runs, which is roughly the order it happens in anyway.
 | [`AssociationCortex`](../brain/regions/association_cortex.py) | Association cortex | Word ↔ object binding |
 | [`InquiryCortex`](../brain/regions/inquiry.py) | — | Turns uncertainty into a question |
 | [`NarrativeCortex`](../brain/memory/narrative.py) | — | The slow timescale a plot lives on |
+| [`SceneCortex`](../brain/embodiment/scene.py) | Dorsal stream, body schema | With a body: each thing, voice and sound it perceives, its body and its last action, as workspace tokens |
+| [`SocialCortex`](../brain/selfhood/empathy.py) | — | With a body: each person's bond added to their token; how they seem to feel |
+| [`MotorCortex`](../brain/regions/motor_cortex.py) | Motor cortex | With a body: what to aim at, how to move, which verb, whether to speak — every moment |
+| [`Connectome`](../brain/regions/connectome.py) | Long-range white matter | Pathways between regions, formed and pruned at night |
 
-**There is no motor cortex, and nothing inherits its role.** With no body there are no
-limbs to drive, and a vocal cortex would not have been a way around that — the motor
-cortex is exactly what drives the larynx, so speaking is motor output wearing a
-sensory-sounding name. Both are absent by design.
+**A motor cortex only with a body.** A brain made without the `scene` modality has no
+body, so it has no motor cortex and nothing inherits its role: there are no limbs to
+drive, and a vocal cortex would not have been a way around that — the motor cortex is
+exactly what drives the larynx, so speaking is motor output wearing a sensory-sounding
+name. A brain made with `scene` — the life's brain, living in a world — has a body, and
+with it [`MotorCortex`](../brain/regions/motor_cortex.py) (built by
+[`brain/embodiment/wiring.py`](../brain/embodiment/wiring.py)). Each moment it reads the
+workspace's tokens of the things it sees and of its own body, and chooses what to aim at,
+how to move, which verb to do and whether to speak. What it says is still Broca's, as
+text: there is no vocal cortex in either brain. Every action's efference copy goes to the
+cerebellum. The body is in [body.md](body.md); every region and connection, with its
+shapes, is in [brain-map.md](brain-map.md).
 
-What that leaves is genuinely asymmetric, and deliberately so: two senses in (sight and
-hearing), one channel out (text). `AuditoryCortex` stays because hearing is sensory;
+Without a body, what that leaves is genuinely asymmetric, and deliberately so: two senses
+in (sight and hearing), one channel out (text). `AuditoryCortex` stays because hearing is sensory;
 `LanguageProductionCortex` stays because bytes are expression with no muscle anywhere in
 the path. Nothing in `brain/` synthesizes audio, and `brain/periphery/` holds one
 peripheral — the borrowed ear.
@@ -548,8 +562,8 @@ for region, live in m.active_regions(out).items(): print(('  OK ' if live else '
 "
 ```
 
-All fourteen should read `OK`. There is no fifteenth: the vocal cortex is gone, and with
-it every motor path out of the brain.
+All fourteen should read `OK`. A brain made with a body (`scene`) also lists its scene
+cortex and its motor cortex. There is no vocal cortex in either: words come out as text.
 
 **The training dashboard** (`--viz`) shows loss curves, the collapse monitor, curriculum
 gates, input beside its reconstruction, slot masks as a colour overlay so you can watch

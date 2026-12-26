@@ -13,6 +13,8 @@ picture.*
 - [Senses only, and a self that is measured](#senses-only-and-a-self-that-is-measured)
   (with [the anti-confabulation test](#the-anti-confabulation-test))
 - The film system's modules: [films.md, "Architecture"](films.md#architecture)
+- Every region, its layers and matrices, and how they connect, read from the code:
+  [brain-map.md](brain-map.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="img/how-it-works-dark.svg">
