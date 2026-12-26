@@ -1991,7 +1991,7 @@ func _say(a, text: String, source: String = "", confidence = null) -> void:
 	if said["source"] == "speech" and typeof(confidence) in [TYPE_INT, TYPE_FLOAT]:
 		said["confidence"] = snappedf(clampf(float(confidence), 0.0, 1.0), 0.001)
 	_speech.append(said)
-	if voices != null and a.kind == "person":
+	if voices != null and (a.kind == "person" or a.kind == "being"):
 		voices.speak(a, cleaned, float(origin[1]))     # its sound comes when it is made
 	a.speaking_until = tick + maxi(2, int(cleaned.split(" ", false).size() / 2.5 / C.TICK_SECONDS))
 	transcript.append([tick, a.name, cleaned])
@@ -2163,21 +2163,39 @@ func deliver_audio(speaker_name: String, pcm: PackedByteArray, rate: int) -> voi
 		_sound_from(s, pcm, rate, 1.0)
 
 
-## A person's voice as sound (scripts/voices.gd: their line, made), from where they stand now,
-## as loud as the line was said ("!" is louder): heard as the owner's voice is. A speaker who
-## has left is heard no more.
+## A voice as sound (scripts/voices.gd: a person's or a being's line, made), from where they
+## stand now, as loud as the line was said ("!" is louder): heard as the owner's voice is, and
+## by the speaker itself when it is a being, through its own ears. A speaker who has left is
+## heard no more.
 func deliver_voice(speaker_id: String, pcm: PackedByteArray, rate: int, source: float) -> void:
 	var s = agents.get(speaker_id, null)
 	if s != null and s.present:
 		_sound_from(s, pcm, rate, source)
 
 
-## A voice's sound from ``s`` to every being in earshot but itself: attenuated by distance and
-## walls (``loudness``), from where (``bearing``), named only to a being that knows them, through
-## its own ears (Sensors.hear_audio, API 3); a sleeper hears only what would wake it.
+## A voice's sound from ``s`` to every being in earshot: attenuated by distance and walls
+## (``loudness``), from where (``bearing``), named only to a being that knows them, through its
+## own ears (Sensors.hear_audio, API 3); a sleeper hears only what would wake it. A being hears
+## its own voice too, as its own ears do (Sensors.own_voice: at its head, or from its
+## microphones), unnamed: nothing in the sound says whose it is. A visitor (the owner's visit
+## client) is sent every voice but their own, with where it came from, to play it there.
 func _sound_from(s, pcm: PackedByteArray, rate: int, source: float) -> void:
 	for l in agents.values():
-		if not l.present or l.kind != "being" or l.id == s.id:
+		if not l.present or l.id == s.id and l.kind != "being":
+			continue
+		if l.kind == "visitor":
+			var heard_level = loudness(s.x, s.y, l.x, l.y, source)
+			if heard_level >= C.SOUND_LOUDNESS:
+				heard_audio.get_or_add(l.id, []).append({"speaker": s.name if l.known.has(s.id) else "",
+					"from": s.id, "rate": rate, "loudness": C.r4(heard_level), "bearing": C.r4(_bearing(l, s.x, s.y)),
+					"pcm": pcm})
+			continue
+		if l.kind != "being":
+			continue
+		if l.id == s.id:                         # its own voice, through its own ears
+			var own: Dictionary = Sensors.own_voice(l, "", source)
+			heard_audio.get_or_add(l.id, []).append({"speaker": "", "rate": rate, "loudness": own["loudness"],
+				"bearing": 0.0, "pcm": pcm})
 			continue
 		var level = loudness(s.x, s.y, l.x, l.y, source)
 		if level < C.SOUND_LOUDNESS or (l.asleep and level < C.WAKE_LOUDNESS):

@@ -25,6 +25,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import math
+import os
 import random
 from collections import deque
 from dataclasses import dataclass, field
@@ -368,11 +369,12 @@ class World(WorldClient):
     locale: where the house is (``world/locale.py``; ``world/locale.json`` by default).
     sun: ``"auto"`` (the real sun with a date, the reference day without), ``"reference"``
         or ``"solar"`` (a dateless world's day N drawn as day 172 + N of the year).
-    voices: the people's voices (``world.voices.Voices``): a line a person says is heard as
+    voices: the voices (``world.voices.Voices``): a line a person or a being says is heard as
         words at once, as ever, and as sound once its voice has made it (the world never waits
         for it), from where they stand, as loud as their words there (distance and walls). A
         being takes the sound from ``audio[name]`` as ``(meta, PCM16 bytes)`` pieces, as from
-        the realistic world's client. None: words only.
+        the realistic world's client; it hears its own voice too, as its own ears would, and
+        nothing in the piece says whose it is. None: words only.
     """
 
     def __init__(self, seed: int = 0, clock: str = "sim", start: str = "07:00", day: int = 1,
@@ -442,6 +444,10 @@ class World(WorldClient):
         # The people's voices: lines whose sound is being made, and what each being heard of
         # them and has not taken yet (by its name, as the realistic world's client keeps it).
         self.voices = voices
+        from .voices import being_voice
+
+        # The being's own voice: the being file's (world/being.json), beside its look.
+        self.being_voice = being_voice(look if isinstance(look, (str, os.PathLike)) else None)
         self._voicing: List[Tuple[object, str, float, float, float]] = []
         self.audio: Dict[str, List[Tuple[Dict[str, object], bytes]]] = {}
         self.transcript: Deque[Tuple[int, str, str]] = deque(maxlen=200)
@@ -1803,7 +1809,8 @@ class World(WorldClient):
     def _say(self, agent: Agent, text: str, source: str = "") -> None:
         """Words said this tick, from its head: every run of white space one space, at most
         500 characters, louder when they end with "!". They travel at the end of the tick
-        (``_deliver``); a person's are given to their voice too (``voices``: ``_voice``)."""
+        (``_deliver``); a person's or a being's are given to their voice too (``voices``:
+        ``_voice``)."""
         text = " ".join(text.split())[:500]
         if not text:
             return
@@ -1814,9 +1821,11 @@ class World(WorldClient):
                                    source or SOURCE_OF_KIND.get(agent.kind, "world")))
         agent.speaking_until = self.tick + max(2, int(len(text.split()) / 2.5 / TICK_SECONDS))
         self.transcript.append((self.tick, agent.name, text))
-        if self.voices is not None and agent.kind == "person":
+        if self.voices is not None and agent.kind in ("person", "being"):
             person = self.people.get(agent.id)
-            line = self.voices.line(text, getattr(getattr(person, "character", None), "voice", None))
+            spec = (self.being_voice if agent.kind == "being"
+                    else getattr(getattr(person, "character", None), "voice", None))
+            line = self.voices.line(text, spec)
             if line is not None:
                 self._voicing.append((line, agent.id, x, y, loudness))
 
@@ -1912,12 +1921,14 @@ class World(WorldClient):
         self._speech = []
 
     def _voice(self) -> None:
-        """The people's lines whose sound is ready by now, heard by every being present that
-        is near enough, from where the speaker stands now (where they said it, if they have
-        gone): as loud as their words would be there (``loudness``: distance and walls),
-        from where (``bearing``), and named only for a being that knows them. A sleeper hears
-        only what is loud enough to wake it; a line too quiet is not heard. Lines not yet
-        made wait for a later tick: the world never waits for a voice."""
+        """The lines whose sound is ready by now, heard by every being present that is near
+        enough, from where the speaker stands now (where they said it, if they have gone): as
+        loud as their words would be there (``loudness``: distance and walls), from where
+        (``bearing``), and named only for a being that knows them. A being that spoke hears
+        its own voice through its own ears (``sensing.own_voice``: at its head, or from its
+        microphones), unnamed like any voice it does not know: the sound says nothing of
+        whose it is. A sleeper hears only what is loud enough to wake it; a line too quiet is
+        not heard. Lines not yet made wait for a later tick: the world never waits for a voice."""
         waiting = []
         for line, speaker_id, x, y, loudness in self._voicing:
             if not line.done():
@@ -1931,7 +1942,14 @@ class World(WorldClient):
             if speaker is not None and speaker.present:
                 x, y = speaker.x, speaker.y
             for listener in self.agents.values():
-                if not listener.present or listener.kind != "being" or listener.id == speaker_id:
+                if not listener.present or listener.kind != "being":
+                    continue
+                if listener.id == speaker_id:                 # its own voice, through its own ears
+                    heard = self.audio.setdefault(listener.name, [])
+                    level = sensing.own_voice(listener, "", loudness).loudness
+                    heard.append(({"speaker": "", "rate": rate, "loudness": _r(level), "bearing": 0.0,
+                                   "distance": 0.0, "voice": True}, pcm))
+                    del heard[:-AUDIO_KEEP]
                     continue
                 level = self.loudness(x, y, listener.x, listener.y, loudness)
                 if level < SOUND_LOUDNESS or (listener.asleep and level < WAKE_LOUDNESS):

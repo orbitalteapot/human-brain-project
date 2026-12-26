@@ -168,6 +168,13 @@ VOICES: Dict[str, Voice] = {v.name: v for v in (
             "af60f177b6b550f3d7a302720c0fb89e7f94a82b5dca464775ef63b1c69ba09a",
             "a056da65cd70dcbda96fc3420fe8d3442dbf3c8b75f49cdf800a715b42e299d1"),
            "a man, US English (LibriVox recordings)", "public domain", "https://librivox.org"),
+    # The being's own (world/being.json): one of 109 young adults reading, aged 18 to 38.
+    _voice("en_GB-vctk-medium", "en/en_GB/vctk/medium", (76972979, 8061, 581),
+           ("fc3d92d266b1a6c03af2a38215e0eee430ca7fb360f641d7c3dcb17c7670c0f3",
+            "8cc5a7678bf893c35cb6fde5d0812fb7e2b63e1eef54db250afd525277471f2d",
+            "ab7216e9aba1f493781c47fabab1078eeae2ea2b1ec29e41653249b007b959c0"),
+           "109 young adults of the British Isles, 18 to 38 (the VCTK corpus); a speaker is chosen",
+           "CC BY 4.0 (CSTR VCTK Corpus, University of Edinburgh)", "https://datashare.ed.ac.uk/handle/10283/3443"),
 )}
 
 #: The voice of anyone who speaks as a person and whose card names none (a scenario's
@@ -187,11 +194,13 @@ class Spec:
     ``pitch`` raises (or lowers) the voice and its throat together, as a smaller (or larger)
     speaker's are: the line is made ``pitch`` times slower and played ``pitch`` times faster
     (its sample rate is ``pitch`` times the model's), so it lasts as long as before, an octave
-    higher at 2. ``pace`` above 1 is slower speech, below 1 faster (Piper's length scale)."""
+    higher at 2. ``pace`` above 1 is slower speech, below 1 faster (Piper's length scale).
+    ``speaker``: which reader of a voice with many (VCTK's ``p226``); "" its first."""
 
     model: str = DEFAULT_MODEL
     pitch: float = 1.0
     pace: float = 1.0
+    speaker: str = ""
 
     @classmethod
     def of(cls, given) -> "Spec":
@@ -204,16 +213,21 @@ class Spec:
             given = {"model": given}
         given = given if isinstance(given, dict) else {}
         model = str(given.get("model") or DEFAULT_MODEL)
+        speaker = str(given.get("speaker") or "")
+        speaker = speaker if len(speaker) <= 16 and speaker.replace("_", "").isalnum() else ""
         return cls(model if model in VOICES else DEFAULT_MODEL, _held(given.get("pitch"), PITCH),
-                   _held(given.get("pace"), PACE))
+                   _held(given.get("pace"), PACE), speaker)
 
     def as_dict(self) -> Dict[str, object]:
         """The spec as the service is asked for it."""
-        return {"model": self.model, "pitch": self.pitch, "pace": self.pace}
+        out: Dict[str, object] = {"model": self.model, "pitch": self.pitch, "pace": self.pace}
+        if self.speaker:
+            out["speaker"] = self.speaker
+        return out
 
     def key(self, text: str) -> str:
         """The cache's key for ``text`` said in this voice."""
-        return hashlib.sha256(json.dumps([self.model, self.pitch, self.pace, text]).encode()).hexdigest()
+        return hashlib.sha256(json.dumps([self.model, self.pitch, self.pace, self.speaker, text]).encode()).hexdigest()
 
 
 def _held(value, bounds: Tuple[float, float]) -> float:
@@ -251,12 +265,13 @@ class ToneSynthesiser:
         self._lock = threading.Lock()
 
     @staticmethod
-    def frequency(model: str) -> float:
+    def frequency(model: str, speaker: str = "") -> float:
         """The tone of ``model`` at pitch 1: 200 Hz and up in steps of 40, by the voices' order
-        (an unknown model's from its name)."""
+        (an unknown model's from its name); a speaker of a voice with many, 8 to 32 Hz above it."""
         names = list(VOICES)
         index = names.index(model) if model in names else 10 + int(hashlib.sha256(model.encode()).hexdigest(), 16) % 10
-        return 200.0 + 40.0 * index
+        lift = 8.0 * (1 + int(hashlib.sha256(speaker.encode()).hexdigest(), 16) % 4) if speaker else 0.0
+        return 200.0 + 40.0 * index + lift
 
     def synthesise(self, text: str, spec: Spec) -> Sound:
         """The line as a tone of its voice (see the class)."""
@@ -269,7 +284,7 @@ class ToneSynthesiser:
         words = max(len(text.split()), 1)
         count = int(self.RATE * 0.25 * words * spec.pace * spec.pitch)
         t = np.arange(count, dtype=np.float64) / self.RATE
-        samples = self.amplitude * np.sin(2 * math.pi * self.frequency(spec.model) * t)
+        samples = self.amplitude * np.sin(2 * math.pi * self.frequency(spec.model, spec.speaker) * t)
         pcm = (np.clip(samples, -1.0, 1.0) * 32767).astype("<i2").tobytes()
         return pcm, int(round(self.RATE * spec.pitch))
 
@@ -334,7 +349,9 @@ class PiperSynthesiser:
             voice = self.voice(spec.model)
             *_, SynthesisConfig = self._modules()
             base = float(getattr(voice.config, "length_scale", 1.0) or 1.0)
-            config = SynthesisConfig(length_scale=base * spec.pace * spec.pitch)
+            speakers = dict(getattr(voice.config, "speaker_id_map", None) or {})
+            config = SynthesisConfig(length_scale=base * spec.pace * spec.pitch,
+                                     speaker_id=speakers.get(spec.speaker) if spec.speaker else None)
             parts, rate = [], int(voice.config.sample_rate)
             for chunk in voice.synthesize(text, config):
                 if parts:
@@ -529,11 +546,25 @@ def cast(household=None) -> Dict[str, Spec]:
     return {str(card["name"]): Spec.of(card.get("voice")) for card in data.get("household", [])}
 
 
+def being_voice(path=None) -> Spec:
+    """The being's own voice: the being file's "voice" (``world/being.json``, beside its look;
+    the owner's choice, as the household's are on their cards), or the default voice."""
+    from .being import BEING_FILE
+
+    try:
+        data = json.loads(Path(path or BEING_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return Spec()
+    return Spec.of(data.get("voice") if isinstance(data, dict) else None)
+
+
 def spec_for(name: str, household=None) -> Spec:
-    """The voice of ``name``: their card's, a model's (a model's name given), else the
-    default voice."""
+    """The voice of ``name``: their card's, the being's (``being``), a model's (a model's name
+    given), else the default voice."""
     if name in VOICES:
         return Spec(name)
+    if name == "being":
+        return being_voice()
     return cast(household).get(str(name), Spec())
 
 
@@ -743,7 +774,8 @@ class Speaker:
         if route == "/voices" and method == "GET":
             return _json(200, {"voices": {n: {"who": v.who, "licence": v.licence, "dataset": v.dataset}
                                           for n, v in VOICES.items()},
-                               "cast": {n: s.as_dict() for n, s in cast(self.household).items()},
+                               "cast": {**{n: s.as_dict() for n, s in cast(self.household).items()},
+                                        "(the being)": being_voice().as_dict()},
                                "default": DEFAULT_MODEL})
         if route != "/speak":
             return _json(404, {"error": "POST /speak, GET /voices, GET /health"})

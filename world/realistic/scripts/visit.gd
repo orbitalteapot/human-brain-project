@@ -70,6 +70,8 @@ var _capture: AudioEffectCapture
 var _talking := false
 var _mic := {}                       # the voice's downsampler between pieces of one utterance
 var _tts_voices: Dictionary = {}
+var _voice_coming := {}               # the "audio" message whose PCM16 is the next binary frame
+var _voiced := false                  # the world sends voices as sound (--voices): no OS speech then
 var _said_test := false
 var xr := false
 var join_token := ""                # sent with the join only (world/join_tokens.py)
@@ -395,7 +397,7 @@ func _poll() -> void:
 	var st := ws.get_ready_state()
 	if st == WebSocketPeer.STATE_OPEN:
 		if not joined:
-			var hello := {"type": "join", "name": my_name, "kind": "visitor"}
+			var hello := {"type": "join", "name": my_name, "kind": "visitor", "audio": true}
 			if join_token != "":
 				hello["token"] = join_token
 			_send(hello)
@@ -403,6 +405,9 @@ func _poll() -> void:
 		while ws.get_available_packet_count() > 0:
 			var packet := ws.get_packet()
 			if not ws.was_string_packet():
+				if not _voice_coming.is_empty():
+					_play_voice(_voice_coming, packet)
+					_voice_coming = {}
 				continue
 			var m = JSON.parse_string(packet.get_string_from_utf8())
 			if typeof(m) == TYPE_DICTIONARY:
@@ -417,8 +422,37 @@ func _poll() -> void:
 			_connect()
 
 
+## A voice the world sent (a person's or a being's line, --voices): played once from where its
+## speaker's figure stands (at its head), as loud as the world says it is here (distance and
+## walls; Godot adds none of its own), and gone when it ends. Once voices come as sound, --tts
+## speaks nobody's lines: they are heard in their own voices.
+func _play_voice(m: Dictionary, pcm: PackedByteArray) -> void:
+	var rate := int(m.get("rate", 0))
+	if rate < 4000 or rate > 96000 or pcm.size() < 2 or pcm.size() % 2 != 0:
+		return
+	_voiced = true
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.stereo = false
+	wav.data = pcm
+	var player := AudioStreamPlayer3D.new()
+	player.stream = wav
+	player.attenuation_model = AudioStreamPlayer3D.ATTENUATION_DISABLED
+	player.volume_db = linear_to_db(clampf(float(m.get("loudness", 1.0)), 0.001, 2.0))
+	add_child(player)
+	var body = others.get(str(m.get("from", "")), null)
+	if body != null:
+		player.global_position = (body as Node3D).global_position + Vector3(0, 0.9 * float(body.height), 0)
+	elif cam != null:
+		player.global_position = cam.global_position
+	player.finished.connect(player.queue_free)
+	player.play()
+
+
 ## A message from the world: "joined" (the name given, the house), "tick" (the world's
-## state, what was heard, events, the media), "error", and the remote's replies.
+## state, what was heard, events, the media), "error", the remote's replies, and a voice's
+## sound ("audio", its PCM16 the next frame).
 func _handle(m: Dictionary) -> void:
 	match str(m.get("type", "")):
 		"joined":
@@ -448,6 +482,8 @@ func _handle(m: Dictionary) -> void:
 			_log("[color=red]%s[/color]" % plain(m.get("error", "error")))
 		"control":
 			media_view.on_message(m)
+		"audio":
+			_voice_coming = m                       # its PCM16 is the next binary frame
 
 
 ## A line heard: written in the talk log, and with --tts spoken aloud, each speaker in a
@@ -461,7 +497,7 @@ func _on_heard(h: Dictionary) -> void:
 		_log("[b]you[/b]%s: %s" % [_voice_note(h), plain(text)])
 		return
 	_log("[b]%s[/b]%s: %s" % [plain(who), _voice_note(h), plain(text)])
-	if args.has("tts") and DisplayServer.tts_is_speaking() == false:
+	if args.has("tts") and not _voiced and DisplayServer.tts_is_speaking() == false:
 		var voices := DisplayServer.tts_get_voices_for_language(OS.get_locale_language())
 		if voices.is_empty():
 			voices = DisplayServer.tts_get_voices_for_language("en")
