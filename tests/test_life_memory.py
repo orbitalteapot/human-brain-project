@@ -313,13 +313,15 @@ def test_questions_made_only_of_common_words_find_the_statements_that_answer_the
     assert life.recall("What did Tobias say about the ball?", k=1)[0]["name"] == "Tobias"
 
 
-def test_a_lifelog_indexed_before_statement_forms_is_indexed_again_once(tmp_path, monkeypatch):
-    """The forms are part of the word index, which is derived from the rows: a log
-    written before they were indexed gets them the first time it is opened for writing,
-    in its sealed blocks and its tail, and nothing else in it changes."""
+def test_a_lifelog_indexed_by_an_older_version_is_indexed_again_once(tmp_path, monkeypatch):
+    """The word index is derived from the rows (``row_terms``): when what it holds changes,
+    ``TERMS_VERSION`` rises, and a log indexed by an older version is indexed again the first
+    time it is opened for writing, in its sealed blocks and its tail, and nothing else in it
+    changes. Shown with the statement forms left out of an older index."""
     from brain.memory import lifelog
 
-    monkeypatch.setattr(lifelog, "STATEMENT_FORMS", {})                 # as it was
+    monkeypatch.setattr(lifelog, "STATEMENT_FORMS", {})                 # the older index
+    monkeypatch.setattr(lifelog, "TERMS_VERSION", lifelog.TERMS_VERSION - 1)
     log = LifeLog(tmp_path / "log", dim=32, block=64, lists=4)
     for i in range(100):
         text = "You live here with us in Oslo, Norway." if i in (10, 90) else f"the cup is on shelf {i}"
@@ -327,9 +329,6 @@ def test_a_lifelog_indexed_before_statement_forms_is_indexed_again_once(tmp_path
     assert log.sealed == 1 and not len(log.postings("form:home"))
     before = (log.postings("cup").tolist(), log.nearest(np.ones(32), 5))
     log.close()
-    meta = json.loads((tmp_path / "log" / "meta.json").read_text())
-    meta.pop("terms", None)
-    (tmp_path / "log" / "meta.json").write_text(json.dumps(meta))
     monkeypatch.undo()
 
     reader = LifeLog(tmp_path / "log", writable=False)                  # a reader rewrites nothing

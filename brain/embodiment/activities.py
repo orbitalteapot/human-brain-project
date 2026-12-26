@@ -414,8 +414,8 @@ class ReadingDiary:
         _write_json(folder / "books.json", {"order": self.order, "titles": self.titles, "files": files})
 
     def load(self, folder: Union[str, Path]) -> "ReadingDiary":
-        """Read back what ``save`` wrote under ``folder``; nothing there (a save from before
-        books were kept) leaves it as it is. Books whose file is gone are left out. Returns
+        """Read back what ``save`` wrote under ``folder``; nothing there (a new life, which has
+        read nothing yet) leaves it as it is. Books whose file is gone are left out. Returns
         itself."""
         from brain.film.memory import FilmMemory
 
@@ -632,8 +632,8 @@ class ActivityMind:
         _write_json(folder / "chooser.json", self.chooser.state())
 
     def load(self, folder: Union[str, Path]) -> "ActivityMind":
-        """Read back what ``save`` wrote under ``folder`` (a save from before books were kept
-        loads its films and chooser). Returns itself."""
+        """Read back what ``save`` wrote under ``folder``; a part that is not there (a new life)
+        starts empty. Returns itself."""
         folder = Path(folder)
         self.films.load(folder / "films")
         self.books.load(folder / "books")

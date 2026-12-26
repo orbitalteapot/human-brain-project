@@ -603,7 +603,7 @@ def _page(item: str, title: str, page: int, text: str, source: str = "book") -> 
 def test_the_pages_it_read_are_still_known_after_a_restart(tmp_path):
     """What it read is kept with what it watched: the books and the pages it read on its
     computer (known by their address, which is no file name) come back in a fresh mind,
-    each page as it was read; a save from before books were kept still loads."""
+    each page as it was read."""
     from brain.embodiment.activities import ActivityMind
 
     address = "http://127.0.0.1:8080/page?q=clouds and rain"
@@ -619,12 +619,6 @@ def test_the_pages_it_read_are_still_known_after_a_restart(tmp_path):
     pages = [(s.start, s.dialogue) for s in fresh.books.books["book-notes"].scenes]
     assert pages == [(1.0, "The lantern was lit at dusk."), (2.0, "Wren carried it to the river.")]
     assert fresh.books.books[address].scenes[0].dialogue == "Clouds are made of droplets."
-
-    import shutil
-
-    shutil.rmtree(tmp_path / "activities" / "books")                    # a save from before
-    older = ActivityMind().load(tmp_path / "activities")
-    assert older.books.books == {} and older.books.order == []
 
 
 def test_an_activity_token_says_nothing_of_company_in_a_slot_that_means_its_own():

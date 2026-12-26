@@ -605,7 +605,7 @@ def test_rows_practised_by_day_are_each_taken_in_once_after_a_redaction_mid_log(
 
     class Record:
         def __init__(self):
-            self.rows = []
+            self.rows, self.taken = [], {}
 
         def record(self, confidence, correct):
             self.rows.append((confidence, correct))

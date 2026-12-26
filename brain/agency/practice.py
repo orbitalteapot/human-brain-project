@@ -1403,26 +1403,14 @@ def ingest_live(path: Union[str, Path], correctness) -> int:
 
     The count is kept in the record itself (``CorrectnessLog.taken``), saved with it in the
     checkpoint: a night that keeps nothing saves neither, and the next night takes the same
-    rows in again. (A marker beside the log, ``<log>.ingested``, moved on at once while the
-    record waited for the morning's save, so those rows were lost whenever the morning did not
-    save.) A record without the count (from before it, or another kind of record) reads the
-    marker, which is then written as before; an old marker's ``offset`` is read as the lines
-    before that byte; a count past the end of the log (a log replaced) takes in nothing new."""
+    rows in again. A count past the end of the log (a log replaced) takes in nothing new."""
     path = Path(path)
-    marker = path.with_suffix(path.suffix + ".ingested")
     if not path.exists() or correctness is None:
         return 0
     data = path.read_bytes()
     lines = data[: data.rfind(b"\n") + 1].split(b"\n")[:-1]          # complete lines only
-    taken = getattr(correctness, "taken", None)
-    if isinstance(taken, dict) and path.name in taken:
-        done = int(taken[path.name])
-    else:
-        try:
-            kept = json.loads(marker.read_text())
-            done = int(kept["lines"]) if "lines" in kept else data[: int(kept["offset"])].count(b"\n")
-        except (OSError, ValueError, KeyError, TypeError):
-            done = 0
+    taken = correctness.taken
+    done = int(taken.get(path.name, 0))
     count = 0
     for line in lines[min(done, len(lines)):]:
         try:
@@ -1432,12 +1420,7 @@ def ingest_live(path: Union[str, Path], correctness) -> int:
         if isinstance(row, dict) and row.get("where") == "live" and not row.get("held_out"):
             correctness.record(float(row["confidence"]), float(row["correct"]))
             count += 1
-    if isinstance(taken, dict):
-        taken[path.name] = len(lines)
-    else:
-        temporary = marker.with_name(marker.name + ".tmp")
-        temporary.write_text(json.dumps({"lines": len(lines), "updated": time.time()}))
-        temporary.replace(marker)
+    taken[path.name] = len(lines)
     return count
 
 
