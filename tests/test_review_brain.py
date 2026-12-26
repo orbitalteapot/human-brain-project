@@ -627,3 +627,38 @@ def test_the_narrative_recurs_in_float32_inside_autocast(tiny):
     with torch.autocast("cpu", dtype=torch.bfloat16):
         inside = cortex.step(event, state)
     assert inside.dtype == torch.float32 and torch.equal(inside, expected)
+
+
+# ------------------------------------------------------------------ a gap in a film
+def test_a_gap_in_a_film_is_lived_as_black_and_silence(tmp_path):
+    """"A gap means silence/black, which is true of the source and should not be skipped
+    over" — but only the window that had just ended was emitted, and every window inside the
+    gap was skipped: a film with eight seconds missing in the middle came out as two windows
+    two seconds apart in "consecutive" experience, and its lived time was a third of it."""
+    import fractions
+
+    import av
+    import numpy as np
+
+    from brain.data.media import decode_media_windows
+
+    path = tmp_path / "gap.mp4"
+    container = av.open(str(path), mode="w")
+    stream = container.add_stream("libx264", rate=10)
+    stream.width, stream.height, stream.pix_fmt = 64, 64, "yuv420p"
+    stream.time_base = fractions.Fraction(1, 10)
+    for t in list(range(0, 20)) + list(range(100, 120)):     # 0-2 s, then 10-12 s
+        frame = av.VideoFrame.from_ndarray(np.full((64, 64, 3), 200, np.uint8), format="rgb24")
+        frame.pts, frame.time_base = t, stream.time_base
+        for packet in stream.encode(frame):
+            container.mux(packet)
+    for packet in stream.encode():
+        container.mux(packet)
+    container.close()
+
+    cfg = dataclasses.replace(Config(), image_size=32)
+    windows = list(decode_media_windows(path, cfg))
+    assert [w["start"] for w in windows] == [0.0, 2.0, 4.0, 6.0, 8.0, 10.0]
+    for gap in windows[1:5]:
+        assert float(np.abs(gap["video"]).max()) == 0.0 and not gap["audio_present"]
+    assert float(windows[0]["video"].max()) > 0.0 and float(windows[-1]["video"].max()) > 0.0
