@@ -138,8 +138,10 @@ brain:
 ```
 
 `"card": "cpu"` runs it on the CPU; a card's index (`"1"`) puts its layers there with its experts
-in RAM; `"threads"` is its share of the CPU. Edit the plan (or `./hbp fit --apply`), then `./hbp
-up`. On a DGX Spark it is not placed (the Spark holds only what is trained); a PC that holds the
+in RAM; `"threads"` is its share of the CPU. `./hbp place advisor owner:cpu` (or `owner:1`), the
+console's Machines section (drag its block), or `./hbp fit --apply` change it, through
+`brain/placement.py`, which refuses a machine other than the brain's (only the life reaches it,
+on their own network) and a Spark; then `./hbp up`. On a DGX Spark it is not placed (the Spark holds only what is trained); a PC that holds the
 brain in RAM, or one with ~22 GB of RAM to spare beside the life, runs it. On a training trip the
 advisor stays home, and the life on the rented machine has none (a consult there finds no
 advisor).
