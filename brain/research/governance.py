@@ -102,10 +102,14 @@ import shlex
 import subprocess
 import sys
 import time
+import unicodedata
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple, Union
 
+from world.join_tokens import fold_name
+
+from .names import NameFinder
 from .participants import Registry, forget_join_tokens, today_utc
 from .record import (DEFAULT_ROOT, FORGOTTEN, WHO, RecordLocked, ResearchRecord, day_files, erase, file_mode,
                      personal_keys, row_hash, rows, verify)
@@ -138,6 +142,9 @@ LIFE_ACCOUNT = "hbp-life"
 #: Where the life's forks are when nothing else says (``brain/research/fork.py``).
 EXPERIMENTS_ENV = "HBP_EXPERIMENTS"
 TEXT_SUFFIXES = (".json", ".jsonl", ".md", ".txt", ".csv", ".tsv", ".log", ".toml")
+#: A piece of a file at most this long is also read as text for every spelling of their
+#: name (``Redactor.found_in``); a longer one, for the spellings its bytes are looked for in.
+TEXT_SCAN_BYTES = 16 << 20
 #: Names that are also everyday words are matched only as written ("Will", not "will").
 COMMON_WORDS = frozenset("""
 will may rose bill mark grace faith hope joy june april august art sue pat dawn summer sky
@@ -255,7 +262,8 @@ class Redactor:
                  case_sensitive: Optional[bool] = None):
         self.names = sorted({str(n).strip() for n in names if n and str(n).strip()
                              and not str(n).strip().startswith(FORGOTTEN)}, key=len, reverse=True)
-        self.folded = {n.casefold() for n in self.names}
+        # Every spelling of a name is theirs (world.join_tokens.fold_name, names.NameFinder).
+        self.folded = {fold_name(n) for n in self.names}
         self.utterances = [str(u).strip() for u in utterances
                            if isinstance(u, str) and u.strip() and u.strip() != FORGOTTEN]
         self.phrases = distinctive(self.utterances)
@@ -280,16 +288,16 @@ class Redactor:
         def sensitive(name: str) -> bool:
             return case_sensitive if case_sensitive is not None else name.casefold() in COMMON_WORDS
 
-        parts = []
-        for name in self.names:
-            body = r"\s+".join(re.escape(w) for w in name.split())
-            parts.append(body if sensitive(name) else f"(?i:{body})")
-        self._names = re.compile(r"(?<!\w)(?:" + "|".join(parts) + r")(?!\w)") if parts else None
-        self._heads = sorted({n.split()[0].casefold() for n in self.names})
-        # Their names in bytes, for scanning files: as UTF-8 and as JSON escapes them.
+        self._finder = NameFinder(self.names, keep_case=sensitive)
+        # Their names in bytes, for scanning files: each spelling a file is likely to hold
+        # (as given, in either case, folded, composed and decomposed), as UTF-8 and as JSON
+        # escapes it; a file small enough is also read as text with the finder.
         byte_names = []
         for name in self.names:
-            for form in {name, json.dumps(name)[1:-1]}:
+            spellings = {name} if sensitive(name) else {name, name.lower(), name.upper(), name.casefold(),
+                                                        fold_name(name)}
+            spellings |= {unicodedata.normalize(form, s) for s in set(spellings) for form in ("NFC", "NFD")}
+            for form in {f for s in spellings for f in (s, json.dumps(s)[1:-1])}:
                 body = rb"\s+".join(re.escape(w.encode("utf-8")) for w in form.split())
                 byte_names.append(body if sensitive(name) else b"(?i:" + body + b")")
         self._byte_names = (re.compile(rb"(?<![A-Za-z0-9])(?:" + b"|".join(byte_names) + rb")(?![A-Za-z0-9])")
@@ -298,9 +306,9 @@ class Redactor:
 
     # -------------------------------------------------------------- text
     def is_name(self, value: Any) -> bool:
-        """Whether ``value`` is one of their names exactly (whitespace and case aside), not
-        merely holds one."""
-        return isinstance(value, str) and value.strip().casefold() in self.folded
+        """Whether ``value`` is one of their names in some spelling of it (case, folded
+        letters, accents and whitespace aside), not merely holds one."""
+        return isinstance(value, str) and fold_name(value) in self.folded
 
     def _covered(self, words: Sequence[str]) -> List[bool]:
         """Which of ``words`` lie inside a run of theirs."""
@@ -353,8 +361,8 @@ class Redactor:
             out = self._runs_out(out)
         if self._said and any(q in out for q in '"\u201c\u201d\u201e'):
             out = _QUOTE.sub(self._quote, out)
-        if self._names is not None and any(h in out.casefold() for h in self._heads):
-            out = self._names.sub(FORGOTTEN, out)
+        if self._finder:
+            out = self._finder.sub(out, lambda _name: FORGOTTEN)
         return out
 
     def deep(self, value: Any) -> Any:
@@ -380,6 +388,8 @@ class Redactor:
         words (in text, JSON, a pickle's strings)."""
         if self._byte_names is not None and self._byte_names.search(data):
             return "name"
+        if self._finder and len(data) <= TEXT_SCAN_BYTES and self._finder.holds(data.decode("utf-8", errors="ignore")):
+            return "name"                     # a spelling the byte forms do not hold
         if self._runs:
             text = data.decode("utf-8", errors="ignore")
             if "\\u" in text:
@@ -648,8 +658,9 @@ class _Person:
     redactor: Optional[Redactor] = None
 
     def is_name(self, value: Any) -> bool:
-        """Whether ``value`` is one of their names exactly (whitespace and case aside)."""
-        return isinstance(value, str) and value.strip().casefold() in {n.casefold() for n in self.names}
+        """Whether ``value`` is one of their names in some spelling of it (case, folded
+        letters, accents and whitespace aside: ``world.join_tokens.fold_name``)."""
+        return isinstance(value, str) and fold_name(value) in {fold_name(n) for n in self.names}
 
 
 def _strings(value: Any, what: str, limit: int = 1_000_000) -> List[str]:

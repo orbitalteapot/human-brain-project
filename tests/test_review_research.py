@@ -218,3 +218,45 @@ def test_a_session_whose_begin_row_could_not_be_written_is_not_left_open(tmp_pat
         row = record.event("heard", {"text": "after", "speaker": "Anna"}, who="Anna")
         assert row["session"] is None
     assert rec.verify(root).ok
+
+
+# ------------------------------------------------------------------ every spelling of a name
+def test_forgetting_finds_every_spelling_of_a_name(tmp_path):
+    """One normalisation (``world.join_tokens.fold_name``) for the registry's ``find``,
+    the digests of withdrawn names, forgetting and pseudonymising: a name is theirs in any
+    letter case, with its letters folded (``ß`` as ``ss``, ``İ`` and ``ı`` as ``i``), with
+    its accents composed, decomposed or left out."""
+    import time
+    import unicodedata
+
+    from brain.research import governance as gov
+    from brain.research import participants as parts
+
+    nfd = unicodedata.normalize("NFD", "José Weiß")
+    root = tmp_path / "research"
+    registry = parts.Registry.at(root)
+    registry.add("José Weiß", "researcher", consent_date="2027-01-04", text_version="2")
+    registry.save()
+    assert registry.find("JOSE WEISS")[0] == "José Weiß" and registry.find(nfd)[0] == "José Weiß"
+    names = ex.Pseudonymiser(registry.people)
+    assert names.text(f"hello {nfd}, and JOSÉ WEISS") == "hello R01, and R01"
+    clock = Clock(time.time() - 3600)
+    with rec.ResearchRecord(root, clock=clock, provenance_of={"commit": "test"}) as record:
+        for who, text in ((nfd, "a line with my lovely blue teapot"), ("JOSE WEISS", "another line of mine"),
+                          ("entity", "hello jose weiss, and José Weiss too")):
+            clock.t += 1
+            record.event("heard" if who != "entity" else "said",
+                         {"text": text, "speaker": who} if who != "entity" else {"text": text, "to": "", "kind": "reply"},
+                         who=who)
+    report = gov.forget_person("José Weiß", gov.Stores(record=root, checkpoint=None, household=None, journal=None),
+                               log=lambda line: None)
+    assert report.finished
+    text = "".join(path.read_text(encoding="utf-8") for path in sorted((root / "days").glob("*.jsonl")))
+    for spelling in ("teapot", "another line", "jose", "José", "JOSE", "Weiss", "weiss"):
+        assert spelling.casefold() not in unicodedata.normalize("NFC", text).casefold(), spelling
+    for spelling in ("josé weiß", "JOSE WEISS", nfd, "Jose  Weiss"):
+        with pytest.raises(rec.ParticipantRefused):
+            rec.check_participants(root, [{"name": spelling, "role": "guest"}])
+    redactor = gov.Redactor(["José Weiß"])
+    assert redactor.text("KİM said Jose\u0301 Weiss") == "KİM said [forgotten]"
+    assert redactor.found_in("hi JOSE WEISS".encode()) == "name"

@@ -72,8 +72,11 @@ python -m brain.research.participants show R01 --holdings   # what is kept about
 Withdrawing re-keys their entry `[forgotten] R02`: the name is kept nowhere in clear. On
 its own that made them a stranger: a session naming them was admitted with a note
 (`docs/soak.md`, J). So the registry also keeps `withdrawn_names` (`contract.md` §2): the
-SHA-256 of a random salt and their name (stripped, lower-cased), one per person who
-withdrew, sorted, with neither their pseudonym nor the date beside it. It is written by
+SHA-256 of a random salt and their name (stripped and lower-cased, and, where it differs,
+folded as every check of names folds it: `world.join_tokens.fold_name`, so any spelling of
+the name is found), for each person who withdrew, sorted, with neither their pseudonym nor
+the date beside it. The same folding is used by the registry's `find`, forgetting (the
+`Redactor`) and pseudonymising (`brain/research/names.py`). It is written by
 the record pass with the re-keying (and, for someone never registered, with their new
 pseudonym), and copied into the visitors file, so the world refuses a join under their
 name too (`visiting.md`, "Join tokens"). The scan after forgetting finds no name: a digest

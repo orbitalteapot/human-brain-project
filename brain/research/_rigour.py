@@ -513,12 +513,11 @@ def protocol_matches(wanted: str, session_protocol: Any) -> bool:
 
 # ------------------------------------------------------------------ names in text
 def names_in(text: str, names: Iterable[str]) -> List[str]:
-    """Which of ``names`` stand in ``text`` as words, in any letter case."""
-    found = []
-    for name in names:
-        name = str(name).strip()
-        if len(name) < 2 or name.startswith(FORGOTTEN):
-            continue
-        if re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", text, re.IGNORECASE):
-            found.append(name)
-    return found
+    """Which of ``names`` stand in ``text`` as words, in any spelling of them
+    (``names.NameFinder``: letter case, folded letters, accents)."""
+    from .names import NameFinder
+
+    wanted = [str(n).strip() for n in names]
+    wanted = [n for n in wanted if len(n) >= 2 and not n.startswith(FORGOTTEN)]
+    found = {name for _, _, name in NameFinder(wanted).spans(text)}
+    return [name for name in wanted if name in found]

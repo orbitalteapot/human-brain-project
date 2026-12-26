@@ -189,13 +189,18 @@ class Registry:
 
     # -------------------------------------------------------------- reading
     def find(self, who: str) -> Tuple[str, Dict[str, Any]]:
-        """``(key, entry)`` for a name (any case) or a pseudonym. KeyError if neither."""
+        """``(key, entry)`` for a name or a pseudonym, in any spelling of it
+        (``world.join_tokens.fold_name``: letter case, folded letters, accents). KeyError
+        if neither."""
+        from world.join_tokens import fold_name
+
         wanted = str(who).strip()
+        folded = fold_name(wanted)
         for key, entry in self.people.items():
-            if key.casefold() == wanted.casefold():
+            if fold_name(key) == folded:
                 return key, entry
         for key, entry in self.people.items():
-            if str(entry.get("pseudonym", "")).casefold() == wanted.casefold():
+            if fold_name(str(entry.get("pseudonym", ""))) == folded:
                 return key, entry
         raise KeyError(f"nobody called or pseudonymised {wanted!r} is in {self.path}")
 
@@ -295,12 +300,13 @@ class Registry:
         return withdrew(name, withdrawn_names(self.data.get(WITHDRAWN_NAMES)))
 
     def keep_withdrawn(self, name: str) -> None:
-        """Keep ``name`` among the names of people who withdrew: its salted digest only.
-        The salt is made with the first (random, 16 bytes) and kept, so a name can be
-        checked again later."""
+        """Keep ``name`` among the names of people who withdrew: its salted digests only
+        (``world.join_tokens.name_digests``: as the realistic world computes it, and of its
+        folded form, which every spelling of it shares). The salt is made with the first
+        (random, 16 bytes) and kept, so a name can be checked again later."""
         import secrets
 
-        from world.join_tokens import name_digest
+        from world.join_tokens import name_digests
 
         name = str(name or "").strip()
         if not name or name.startswith(FORGOTTEN):
@@ -309,20 +315,20 @@ class Registry:
         kept = dict(kept) if isinstance(kept, dict) else {}
         salt = str(kept.get("salt") or "") or secrets.token_hex(16)
         names = {str(n) for n in kept.get("names") or []}
-        names.add(name_digest(name, salt))
+        names.update(name_digests(name, salt))
         self.data[WITHDRAWN_NAMES] = {"salt": salt, "names": sorted(names)}
 
     def unkeep_withdrawn(self, name: str) -> bool:
-        """Take ``name``'s digest away (they registered again). Returns whether it was
+        """Take ``name``'s digests away (they registered again). Returns whether one was
         there."""
-        from world.join_tokens import name_digest
+        from world.join_tokens import name_digests
 
         kept = self.withdrawn_names()
-        mine = name_digest(name, str(kept.get("salt") or ""))
+        mine = [d for d in name_digests(name, str(kept.get("salt") or "")) if d]
         names = [str(n) for n in kept.get("names") or []]
-        if not mine or mine not in names:
+        if not any(d in names for d in mine):
             return False
-        names.remove(mine)
+        names = [n for n in names if n not in mine]
         if names:
             self.data[WITHDRAWN_NAMES] = {"salt": kept["salt"], "names": names}
         else:
@@ -634,10 +640,9 @@ def _print_list(registry: Registry) -> None:
         agreed += " (old)" if consent_outdated(entry) else ""
         print(f"{entry.get('pseudonym', '?'):<10} {entry.get('role', '?'):<11} {agreed:<22} "
               f"{entry.get('withdrawn') or '-':<11} {key}")
-    kept = len(registry.withdrawn_names().get("names") or [])
-    if kept:
-        print(f"{kept} name{'s' if kept != 1 else ''} of people who withdrew {'are' if kept != 1 else 'is'} "
-              f"kept as a salted digest, not as written: a session or a join that names them is refused.")
+    if registry.withdrawn_names().get("names"):
+        print("The names of people who withdrew are kept as salted digests, not as written (a name may have "
+              "two, one for each way it is compared): a session or a join that names them is refused.")
 
 
 #: Where the stores are in one account's checkout, unless told otherwise.

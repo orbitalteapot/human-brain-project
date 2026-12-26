@@ -50,6 +50,7 @@ import os
 import re
 import stat
 import time
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
@@ -97,6 +98,18 @@ def is_guest_name(name: str) -> bool:
     return bool(_GUEST.fullmatch(name or ""))
 
 
+def fold_name(name: Optional[str]) -> str:
+    """A name as every check of names compares it (the registry's ``find``, the digests of
+    withdrawn names, forgetting and pseudonymising): whatever its letter case, its
+    letters' folded forms (``ß`` as ``ss``, ``İ`` and ``ı`` as ``i``), its accents written
+    composed or decomposed, or written at all (``José``, ``Jose``), and its spaces. More
+    names compare equal so than strictly needed, never fewer: a spelling of a name that
+    withdrew is still theirs."""
+    text = unicodedata.normalize("NFKD", unicodedata.normalize("NFKD", str(name or "")).casefold())
+    text = "".join(c for c in text if not unicodedata.combining(c)).replace("\u0131", "i")
+    return " ".join(text.split())
+
+
 def name_digest(name: Optional[str], salt: str) -> str:
     """A name as the registry and the visitors file keep the names of people who withdrew:
     the SHA-256 of ``salt:name`` (the name stripped and lower-cased; "" for no name or no
@@ -120,11 +133,19 @@ def withdrawn_names(value: object) -> Tuple[str, frozenset]:
     return (salt, digests) if salt and digests else ("", frozenset())
 
 
+def name_digests(name: Optional[str], salt: str) -> List[str]:
+    """Every digest a withdrawn name is kept and looked for by: as ``net_join.gd`` computes
+    it (``name_digest``: stripped and lower-cased), and of its folded form (``fold_name``),
+    which every other spelling of it shares. One entry when the two are the same."""
+    found = [name_digest(name, salt), name_digest(fold_name(name), salt)]
+    return [d for i, d in enumerate(found) if d and d not in found[:i]]
+
+
 def withdrew(name: Optional[str], withdrawn: Tuple[str, frozenset]) -> bool:
-    """Whether ``name`` is one of the names ``withdrawn`` (``withdrawn_names``) keeps."""
+    """Whether ``name`` is one of the names ``withdrawn`` (``withdrawn_names``) keeps, in any
+    spelling (``name_digests``)."""
     salt, digests = withdrawn
-    mine = name_digest(name, salt)
-    return bool(mine) and any(hmac.compare_digest(mine, d) for d in digests)
+    return any(hmac.compare_digest(mine, d) for mine in name_digests(name, salt) for d in digests)
 
 
 # ------------------------------------------------------------------ the visitors file

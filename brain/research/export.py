@@ -29,7 +29,6 @@ import hashlib
 import importlib.util
 import io
 import json
-import re
 import sys
 import zipfile
 from dataclasses import replace
@@ -40,60 +39,44 @@ import numpy as np
 import pandas as pd
 
 from world.api import HEARD_SOURCES
+from world.join_tokens import fold_name
 
 from .analysis import TABLES, ResearchData, _a_person, _iso, load
+from .names import NameFinder
 from .record import DEFAULT_ROOT, FORGOTTEN, provenance
 
 # ------------------------------------------------------------------ pseudonyms
 
 
 class Pseudonymiser:
-    """Names to pseudonyms, in whole values and inside text. A name is found in any letter
-    case: as written, and as its letters fold (``Weiß`` as ``WEISS`` too)."""
+    """Names to pseudonyms, in whole values and inside text. A name is found in every
+    spelling of it (``names.NameFinder``: letter case, folded letters such as ``Weiß`` and
+    ``WEISS``, accents composed, decomposed or left out)."""
 
     def __init__(self, registry: Dict[str, Dict[str, Any]], seen: Iterable[str] = ()):
+        #: Each name, as ``world.join_tokens.fold_name`` folds it, to its pseudonym.
         self.mapping: Dict[str, str] = {}
-        #: Each name as written, by the pseudonym it becomes: what the pattern looks for,
-        #: beside its folded form (a name whose letters fold to others is not found as
-        #: written by its folded form alone).
-        self._written: Dict[str, str] = {}
         for name, entry in registry.items():
             pseudonym = str(entry.get("pseudonym") or "")
             if not pseudonym:
                 continue
             for alias in [name] + [str(a) for a in entry.get("aliases") or []]:
-                if alias.strip():
-                    self.mapping[alias.strip().casefold()] = pseudonym
-                    self._written.setdefault(alias.strip(), pseudonym)
+                if fold_name(alias):
+                    self.mapping.setdefault(fold_name(alias), pseudonym)
         self.unregistered: List[str] = []
         for name in seen:
-            if _a_person(name) and name.strip().casefold() not in self.mapping:
+            if _a_person(name) and fold_name(name) not in self.mapping:
                 pseudonym = f"U{len(self.unregistered) + 1:02d}"
-                self.mapping[name.strip().casefold()] = pseudonym
-                self._written.setdefault(name.strip(), pseudonym)
+                self.mapping[fold_name(name)] = pseudonym
                 self.unregistered.append(name)
-        names = sorted(set(self.mapping) | set(self._written), key=len, reverse=True)
-        self._pattern = re.compile(r"(?<!\w)(" + "|".join(re.escape(n) for n in names) + r")(?!\w)",
-                                   re.IGNORECASE) if names else None
-
-    def _pseudonym(self, found: str) -> str:
-        """The pseudonym of a name the pattern found, in whatever letters it was written: by
-        its folded form, else by the name it matches when case is ignored (``KİM`` is found
-        for ``Kim`` but does not fold to ``kim``)."""
-        known = self.mapping.get(found.casefold())
-        if known is not None:
-            return known
-        for name, pseudonym in list(self._written.items()) + list(self.mapping.items()):
-            if re.fullmatch(re.escape(name), found, re.IGNORECASE):
-                return pseudonym
-        return FORGOTTEN                    # never reached: the pattern is made of these names
+        self._finder = NameFinder(self.mapping)
 
     def text(self, value: Any) -> Any:
         """``value`` with every known name in it replaced by its pseudonym (anything that is
         not text as it is)."""
-        if not isinstance(value, str) or self._pattern is None or value == FORGOTTEN:
+        if not isinstance(value, str) or not self._finder or value == FORGOTTEN:
             return value
-        return self._pattern.sub(lambda m: self._pseudonym(m.group(1)), value)
+        return self._finder.sub(value, lambda name: self.mapping[fold_name(name)])
 
     def frame(self, frame: pd.DataFrame) -> pd.DataFrame:
         """A table with every text cell, and every column name, pseudonymised."""

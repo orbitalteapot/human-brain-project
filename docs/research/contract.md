@@ -58,8 +58,10 @@ A file still open when the life stops is sealed then, and gets its row before
   person's entry is re-keyed `"[forgotten] R01"`: their name is kept nowhere in clear,
   their pseudonym stays taken, and their rows in the record are erased (`governance.md`).
 - `withdrawn_names` (top level, once someone has withdrawn): `{"salt", "names"}`, the
-  SHA-256 of `salt:name` (the name stripped and lower-cased; `world.join_tokens.
-  name_digest`) of each person who withdrew, sorted, with neither their pseudonym nor a
+  SHA-256 of `salt:name` of each person who withdrew, twice where the two differ: the name
+  stripped and lower-cased (`world.join_tokens.name_digest`, as the realistic world computes
+  it), and its folded form (`fold_name`: letter case, folded letters such as `ß` as `ss`,
+  accents composed, decomposed or left out), which every spelling of it shares; sorted, with neither their pseudonym nor a
   date beside it. A session or a join that names them is refused by it (section 3). They
   come back only by consenting again (`participants add`): a new entry and a new
   pseudonym, never the old one, and their digest leaves the list.

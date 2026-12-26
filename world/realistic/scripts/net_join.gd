@@ -47,7 +47,8 @@ static func same(token: String, stored: String) -> bool:
 
 
 ## A name as the visitors file keeps the names of people who withdrew: SHA-256 of
-## "salt:name", the name stripped and lower-cased (world/join_tokens.py, name_digest).
+## "salt:name", the name stripped and lower-cased (world/join_tokens.py, name_digest). The
+## registry also keeps each name's folded digest (fold_name), which only the Spark's checks use.
 static func name_digest(name_: String, salt: String) -> String:
 	var folded := name_.strip_edges().to_lower()
 	if folded == "" or salt == "":
