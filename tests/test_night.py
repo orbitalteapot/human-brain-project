@@ -52,6 +52,87 @@ def test_the_window_crosses_midnight_and_parses():
         Window.parse("1am-5am")
 
 
+UTC = dt.timezone.utc
+#: The nights the clocks change in Oslo in 2027, each as (the morning's date, then instants in
+#: UTC): 22:00 the evening before, 01:00 when the window opens, 01:30 before the change, 03:30
+#: after it, 01:00 and 05:00 on the house's clock, and 04:00 and 23:30 the evening before (the
+#: 23:30-04:00 window). In March 02:00 CET becomes 03:00 CEST; in October 03:00 CEST becomes
+#: 02:00 CET.
+CHANGES = {
+    "march": (dt.date(2027, 3, 28), dict(
+        evening=dt.datetime(2027, 3, 27, 21, 0, tzinfo=UTC), opening=dt.datetime(2027, 3, 28, 0, 0, tzinfo=UTC),
+        before=dt.datetime(2027, 3, 28, 0, 30, tzinfo=UTC), after=dt.datetime(2027, 3, 28, 1, 30, tzinfo=UTC),
+        one=dt.datetime(2027, 3, 28, 0, 0, tzinfo=UTC), five=dt.datetime(2027, 3, 28, 3, 0, tzinfo=UTC),
+        four=dt.datetime(2027, 3, 28, 2, 0, tzinfo=UTC), late=dt.datetime(2027, 3, 27, 22, 30, tzinfo=UTC)),
+        180),
+    "october": (dt.date(2027, 10, 31), dict(
+        evening=dt.datetime(2027, 10, 30, 20, 0, tzinfo=UTC), opening=dt.datetime(2027, 10, 30, 23, 0, tzinfo=UTC),
+        before=dt.datetime(2027, 10, 30, 23, 30, tzinfo=UTC), after=dt.datetime(2027, 10, 31, 2, 30, tzinfo=UTC),
+        one=dt.datetime(2027, 10, 30, 23, 0, tzinfo=UTC), five=dt.datetime(2027, 10, 31, 4, 0, tzinfo=UTC),
+        four=dt.datetime(2027, 10, 31, 3, 0, tzinfo=UTC), late=dt.datetime(2027, 10, 30, 21, 30, tzinfo=UTC)),
+        300),
+}
+
+
+def _house_clock(source: str, monkeypatch):
+    """The house's clock as ``source`` gives it, as a reading of an instant: ``fallback``, a
+    machine without a zone database (``Locale.at``: the file's rule, an offset only);
+    ``offset``, a zone database here but a clock that carries the offset alone (as
+    ``datetime.now().astimezone()`` does on a machine set to Oslo); ``zone``, the zone
+    database's own zone."""
+    from world import locale
+
+    house = locale.load_locale()
+    if source == "fallback":
+        monkeypatch.setattr(locale, "ZoneInfo", None)
+        assert house.zone() is None
+        return house.at
+    zone = house.zone()
+    if zone is None:
+        pytest.skip("no zone database here")
+    if source == "offset":
+        return lambda instant: instant.astimezone(dt.timezone(instant.astimezone(zone).utcoffset()))
+    return lambda instant: instant.astimezone(zone)
+
+
+@pytest.mark.parametrize("change", sorted(CHANGES))
+@pytest.mark.parametrize("source", ["fallback", "offset", "zone"])
+def test_the_window_ends_on_the_mornings_own_clock_the_nights_the_clocks_change(change, source, monkeypatch):
+    """Found in review: the window's ends kept the offset of the time they were asked at. On
+    the house's clock without a zone database (an offset only), the night the clocks go
+    forward closed at 06:00 and the night they go back at 04:00; asked the evening before,
+    the next night opened an hour off too."""
+    from brain.agency.night import minutes_between
+
+    morning, at, hours = CHANGES[change]
+    read = _house_clock(source, monkeypatch)
+    window, late = Window(), Window.parse("23:30-04:00")
+    for name in ("evening", "opening", "before", "after"):
+        closes = window.closes(read(at[name]))
+        assert closes == at["five"], (name, closes)                 # the same instant ...
+        assert closes.strftime("%H:%M") == "05:00" and closes.date() == morning   # ... read as 05:00
+    assert window.opens(read(at["evening"])) == at["one"]
+    assert window.opens(read(at["evening"])).strftime("%H:%M") == "01:00"
+    assert minutes_between(read(at["opening"]), window.closes(read(at["opening"]))) == pytest.approx(hours)
+    assert late.opens(read(at["evening"])) == at["late"]
+    assert late.closes(read(at["evening"])) == at["four"] and late.closes(read(at["before"])) == at["four"]
+    assert late.closes(read(at["after"])).strftime("%H:%M") == "04:00"
+    # The whole night on that clock: its phases get its real length, less the margin, and
+    # it ends at 04:45 on the house's clock.
+    instant = [at["opening"]]
+    given = []
+
+    def phase(minutes):
+        given.append(minutes)
+        instant[0] += dt.timedelta(minutes=minutes)
+        return {"summary": "ok"}
+
+    report = run_night({name: phase for name in PHASES}, window, clock=lambda: read(instant[0]),
+                       log=lambda *_: None)
+    assert sum(given) == pytest.approx(hours - 15, abs=0.01)
+    assert instant[0] == at["five"] - dt.timedelta(minutes=15) and report.ended == "04:45"
+
+
 def test_the_phases_and_their_shares():
     assert tuple(name for name, _ in DEFAULT_PHASES) == PHASES
     assert dict(DEFAULT_PHASES) == pytest.approx(
