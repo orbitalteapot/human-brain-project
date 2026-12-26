@@ -106,6 +106,9 @@ class BodySpec:
     # ------------------------------------------------------------------ reading
     @staticmethod
     def from_dict(data: Dict[str, object], path: str = "") -> "BodySpec":
+        """A body read from a body file's parsed JSON (``path``: where it came from): its
+        known fields (any others are ignored), the reach angle given in degrees
+        (``reach_angle_deg``) turned to radians, and every skill's seconds as a number."""
         data = dict(data)
         known = {f for f in BodySpec.__dataclass_fields__}
         if "reach_angle_deg" in data:
@@ -125,6 +128,8 @@ class BodySpec:
 
     @cached_property
     def timed_skills(self) -> int:
+        """How many skills take time (more than 0 seconds); ``go_to`` and ``stop`` are not
+        counted."""
         return sum(1 for verb, seconds in self.skills.items() if seconds > 0 and verb not in ("go_to", "stop"))
 
     @cached_property
@@ -139,6 +144,7 @@ class BodySpec:
 
     @cached_property
     def slips(self) -> bool:
+        """Whether anything slips from its hands as it walks (``slip_per_metre``)."""
         return any(float(v) > 0.0 for v in self.slip_per_metre.values())
 
     def seconds(self, skill: str) -> float:
@@ -221,6 +227,7 @@ class BodySpec:
 
     @property
     def battery_wh(self) -> float:
+        """Its battery's capacity (watt hours); 0 for a body without one."""
         return float(self.battery.get("capacity_wh", 0.0)) if self.battery else 0.0
 
     def drain(self, activity: str, seconds: float) -> float:
@@ -370,6 +377,7 @@ def load_body(name: Union[str, BodySpec, None] = None) -> BodySpec:
 
 
 def available_bodies() -> List[str]:
+    """The names of the body files there are (``world/bodies/<name>.json``), sorted."""
     return sorted(p.stem for p in HERE.glob("*.json") if p.stem != "objects")
 
 
@@ -379,6 +387,8 @@ DENSITY = 300.0                     # kg per cubic metre of a thing's size, when
 
 
 def objects() -> Dict[str, Dict[str, object]]:
+    """The kinds of things ``objects.json`` lists, each with its mass and shape class (read
+    once, then kept)."""
     global _OBJECTS
     if _OBJECTS is None:
         _OBJECTS = json.loads((HERE / "objects.json").read_text(encoding="utf-8")).get("kinds", {})

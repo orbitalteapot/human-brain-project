@@ -239,29 +239,44 @@ def home_connection(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_addr
 
 
 class _HomeHTTPConnection(http.client.HTTPConnection):
+    """An HTTP connection made only to a home address, checked as it connects
+    (``home_connection``)."""
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._create_connection = home_connection
 
 
 class _HomeHTTPSConnection(http.client.HTTPSConnection):
+    """An HTTPS connection made only to a home address, checked as it connects
+    (``home_connection``)."""
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._create_connection = home_connection
 
 
 class _HomeHTTP(urllib.request.HTTPHandler):
+    """urllib's HTTP handler, connecting with ``_HomeHTTPConnection``."""
+
     def http_open(self, req):
+        """Open ``req`` over a connection to a home address only."""
         return self.do_open(_HomeHTTPConnection, req)
 
 
 class _HomeHTTPS(urllib.request.HTTPSHandler):
+    """urllib's HTTPS handler, connecting with ``_HomeHTTPSConnection`` (in its TLS context)."""
+
     def https_open(self, req):
+        """Open ``req`` over a TLS connection to a home address only."""
         return self.do_open(_HomeHTTPSConnection, req, context=self._context)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):     # noqa: D401
+    """A redirect handler that follows none: a redirect could lead out of the house."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        """Refuse the redirect (``IsolationError``)."""
         raise IsolationError(f"refused a redirect to {newurl!r}: nothing leaves the house")
 
 

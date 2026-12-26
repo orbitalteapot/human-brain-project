@@ -75,6 +75,9 @@ class Mood:
 
     @classmethod
     def of(cls, seed: int, set_point: Optional[float] = None) -> "Mood":
+        """A person's mood on its own random stream, from ``seed``: their resting mood is
+        ``set_point`` when given, else drawn between -0.05 and 0.4 (most people a little
+        content), and the mood starts there."""
         rng = random.Random(seed)
         point = rng.uniform(-0.05, 0.4) if set_point is None else float(set_point)
         return cls(set_point=point, valence=point, arousal=0.3, seed=seed, rng=rng)
@@ -97,18 +100,23 @@ class Mood:
 
     # The things the world knows happened to them.
     def answered(self) -> None:
+        """They spoke to the being and it answered: a small lift."""
         self.feel(0.05, 0.02)
 
     def ignored(self) -> None:
+        """They spoke to the being and it did not answer: a small fall."""
         self.feel(-0.05, 0.02)
 
     def helped(self, amount: float = 0.35) -> None:
+        """Someone did what they asked for: a lift of ``amount``."""
         self.feel(amount, 0.2)
 
     def let_down(self, amount: float = 0.12) -> None:
+        """A request of theirs that nobody took up: a fall of ``amount``."""
         self.feel(-amount, 0.1)
 
     def hurt(self, amount: float = 0.25) -> None:
+        """They were bumped into or hurt: a fall of ``amount``, and roused."""
         self.feel(-amount, 0.4)
 
     # ---------------------------------------------------------------- showing
@@ -148,5 +156,6 @@ class Mood:
         return None
 
     def state(self) -> dict:
+        """The mood as plain numbers, rounded: valence, arousal and the resting mood."""
         return {"valence": round(self.valence, 4), "arousal": round(self.arousal, 4),
                 "set_point": round(self.set_point, 4)}

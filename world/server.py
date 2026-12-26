@@ -181,6 +181,10 @@ class Hub:
         self.runner = None                                 # a scenario playing live
 
     async def observation(self, name: str, socket: WebSocket, applied: Optional[Action] = None) -> None:
+        """Send ``name``'s observation down its socket: the JSON message, then the view, the
+        depth and the film frames as binary messages, the depth and the frames only when it
+        asked for them at its join. ``applied``: the action the observation answers, recorded
+        by a scenario playing live."""
         obs = self.world.observe(name)
         if applied is not None and self.runner is not None:
             self.runner.record(self.world, name, obs, applied)
@@ -205,6 +209,12 @@ class Hub:
             await socket.send_bytes(frame)
 
     async def tick(self) -> None:
+        """One tick of the served world, under the lock: each being's waiting action and each
+        visitor's next words, walk and verb are set, the world steps, and then each being that
+        acted gets its observation, each hosted person due one its perception, and each
+        visitor the world's state and what it heard. A send that fails is passed over. In
+        lockstep, a tick another caller has just taken (no action is waiting) is not taken
+        again."""
         async with self.lock:
             if self.pace == "lockstep" and self.beings and all(b["action"] is None for b in self.beings.values()):
                 return                                  # a lockstep tick that another has just taken
@@ -235,7 +245,7 @@ class Hub:
                         await self.observation(name, being["socket"], being.get("applied") or Action())
                     except Exception:
                         pass
-            for name, host in list(self.hosts.items()):
+            for host in list(self.hosts.values()):
                 channel = host["channel"]
                 if channel.due():
                     try:
@@ -257,6 +267,11 @@ class Hub:
                         pass
 
     async def run(self) -> None:
+        """The clock, run as a task until the server stops: a tick every ``TICK_SECONDS /
+        speed`` seconds of real time, giving up on catching up once it falls more than a
+        second behind. In lockstep, while beings are joined, their acts drive the ticks, and
+        this only looks every 50 ms for a being that has kept the others waiting too long
+        (``maybe_lockstep``)."""
         loop = asyncio.get_running_loop()
         next_at = loop.time()
         while True:
@@ -686,6 +701,9 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
 
 
 def main() -> None:
+    """The command line: build the world from the options (its clock, house, people, library
+    and snapshots), make the admin and being tokens if there are none, and serve it with
+    uvicorn until stopped."""
     parser = argparse.ArgumentParser(description="Serve the being's world.")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8800)

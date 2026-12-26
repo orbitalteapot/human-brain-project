@@ -57,12 +57,18 @@ DEFAULT_PATH = HERE / "household.json"
 
 @dataclass
 class Endpoint:
+    """One person's model: the OpenAI-compatible API's base ``url``, the ``model`` asked for,
+    and ``key_env``, the environment variable that holds a key for a server that wants one.
+    False when it has no http(s) URL: that person talks with templates."""
+
     url: str = ""                       # the OpenAI-compatible base, ".../v1"
     model: str = "local"
     key_env: str = ""
 
     @property
     def base(self) -> str:
+        """The API's base (``.../v1``): the URL without a trailing slash, or a
+        ``/chat/completions`` or ``/completions`` given by mistake."""
         url = self.url.strip().rstrip("/")
         for tail in ("/chat/completions", "/completions"):
             if url.endswith(tail):
@@ -71,10 +77,12 @@ class Endpoint:
 
     @property
     def chat(self) -> str:
+        """The chat completions address under the base."""
         return self.base + "/chat/completions"
 
     @property
     def key(self) -> Optional[str]:
+        """The key from the environment variable ``key_env``, or None."""
         return os.environ.get(self.key_env) if self.key_env else None
 
     def __bool__(self) -> bool:
@@ -83,6 +91,11 @@ class Endpoint:
 
 @dataclass
 class MindsConfig:
+    """The people's minds as the household file sets them: each person's own endpoint
+    (``people``), the world's default for the rest, everyone on a role card (``household``),
+    and the ``"minds"`` settings (a request's timeout and length, and how long until an
+    endpoint that did not answer is tried again)."""
+
     path: Optional[Path] = None
     default: Endpoint = field(default_factory=Endpoint)     # the world's --llm / --mind
     people: Dict[str, Endpoint] = field(default_factory=dict)
@@ -179,6 +192,7 @@ class PeopleMinds(TemplateMind):
         self.minds: Dict[str, LLMMind] = {}
         self.reachable: Dict[str, bool] = {}
         self.checked: Dict[str, float] = {}
+        self.failures_seen: Dict[str, int] = {}       # each model's failures already acted on
         self._lock = threading.Lock()
         for name, endpoint in config.endpoints().items():
             if not endpoint:
@@ -217,21 +231,40 @@ class PeopleMinds(TemplateMind):
             return None
         return mind
 
+    def _failed(self, name: str, mind: LLMMind) -> bool:
+        """Whether a call to ``name``'s model failed since this was last asked. A model is
+        asked on a thread and fails there, after ``reply`` has returned, so this is asked each
+        tick (``poll``) and before each line: a failure sets the model aside (templates) until
+        a probe ``retry_seconds`` from now finds it answering."""
+        with self._lock:
+            if mind.failures <= self.failures_seen.get(name, 0):
+                return False
+            self.failures_seen[name] = mind.failures
+            self.reachable[name] = False
+            self.checked[name] = time.monotonic()
+        return True
+
     def reply(self, person, speaker, text: str) -> Optional[str]:
+        """``person``'s answer to ``text`` from ``speaker``: through their model while it
+        answers, else the template's."""
         mind = self._mind_of(person)
-        if mind is None:
+        if mind is None or self._failed(person.agent.name, mind):
             return TemplateMind.reply(self, person, speaker, text)
-        failures = mind.failures
-        answer = mind.reply(person, speaker, text)
-        if mind.failures > failures:                  # a failure: try it again later
-            self.reachable[person.agent.name] = False
-        return answer
+        return mind.reply(person, speaker, text)
 
     def poll(self, person) -> List[str]:
+        """The lines ``person``'s model has said since it was last asked (it answers on a
+        thread; a call that failed gives the template's line); none for a person without a
+        model."""
         mind = self.minds.get(person.agent.name)
-        return mind.poll(person) if mind is not None else []
+        if mind is None:
+            return []
+        lines = mind.poll(person)
+        self._failed(person.agent.name, mind)
+        return lines
 
     def describe(self) -> List[str]:
+        """One line a person: templates, or their model, where it is and whether it answers."""
         lines = []
         for name, endpoint in self.config.endpoints().items():
             if name not in self.minds:

@@ -102,6 +102,9 @@ RELAY_DEFAULTS: Dict[str, Any] = {
 
 
 def load_config(path: Optional[PathLike]) -> Dict[str, Any]:
+    """The relay's settings: ``RELAY_DEFAULTS`` with the TOML file at ``path`` over them
+    (None: the defaults alone); a single account or name given where a list belongs is made a
+    list. Raises ValueError for a file that is not there or a setting it does not know."""
     config = dict(RELAY_DEFAULTS)
     if path is None:
         return config
@@ -203,7 +206,7 @@ class CodeRelay:
         capped at ``REFUSAL_ROWS``)."""
         day = night or time.strftime("%Y-%m-%d", time.gmtime(self.clock()))
         count = self._refusal_rows.get(day, 0) + 1
-        self._refusal_rows = {day: count}
+        self._refusal_rows = {day: count}               # today's count only: a new day starts again
         if count <= REFUSAL_ROWS:
             self._row({"op": op, "night": night, "refused": True, "code": code, "reason": reason, "by": "relay",
                        **more})
@@ -251,6 +254,10 @@ class CodeRelay:
     @staticmethod
     def _exchange(conn: socket.socket, op: str, timeout: float, arguments: Dict[str, Any], where: str
                   ) -> Dict[str, Any]:
+        """Send one request over an open connection to the code writer and read its answer,
+        closing the connection either way. Returns the result; raises ``Unreachable`` when the
+        connection fails or closes, or when the writer answers with an error (code
+        ``remote``)."""
         from .web_gateway import GatewayError, receive_message, send_message
 
         try:
@@ -335,6 +342,9 @@ class CodeRelay:
                                        "message": f"no operation {op!r} (hello, status, choose, write, check)"}}
 
     def status(self) -> Dict[str, Any]:
+        """Tonight as ``./hbp status`` and the night see it: whether the window is open, the
+        code writer's own status (configured, reachable, its model, the budget and prices),
+        what tonight has used here and on the gateway PC, and the last exchange."""
         night = self.night()
         there = self.writer_status()
         budget = Budget.of(there.get("budget"))
@@ -347,6 +357,13 @@ class CodeRelay:
                 "there": {"night": there.get("night"), "tonight": there.get("tonight")}}
 
     def write(self, op: str, request: Dict[str, Any]) -> Dict[str, Any]:
+        """Answer the life's ``choose`` or ``write`` (see the module). It is refused by day,
+        for a request of the wrong shape or one that carries a private detail, when the code
+        writer is unavailable, past the night's budget, or with too little of the night left.
+        Otherwise the request, cleaned, goes to the code writer with a time bounded by the
+        night, its tokens are counted, and its answer is checked (``check_patch``). Each
+        exchange is a row in the research record, and an answer whose row the record's writer
+        did not take is withheld. Returns the files and tonight's use, or a refusal."""
         started = time.monotonic()
         night = self.night()
         if night is None:
@@ -448,6 +465,9 @@ class CodeWriterClient:
         self._status: Tuple[float, Dict[str, Any]] = (float("-inf"), {})
 
     def call(self, op: str, timeout: Optional[float] = None, **arguments) -> Dict[str, Any]:
+        """Ask the relay once: send ``op`` with ``arguments`` and wait up to ``timeout``
+        seconds (default: the client's) for the answer. Returns the result, or a refusal (code
+        ``relay``) when the relay does not answer or answers with an error."""
         from .web_gateway import GatewayError, receive_message, send_message
 
         conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -473,6 +493,8 @@ class CodeWriterClient:
         return result if isinstance(result, dict) else {}
 
     def status(self) -> Dict[str, Any]:
+        """The relay's ``status`` (``CodeRelay.status``), kept for ``present`` and
+        ``unavailable``."""
         out = self.call("status", timeout=60.0)
         self._status = (time.monotonic(), out)
         return out
@@ -503,10 +525,15 @@ class CodeWriterClient:
         return ""
 
     def choose(self, weakness: str, tests: str, catalogue: List[Dict[str, str]], seconds: float) -> Dict[str, Any]:
+        """Ask which files a change for ``weakness`` needs, from the ``catalogue`` of files it
+        may change, giving the code writer ``seconds`` to answer."""
         return self.call("choose", timeout=seconds + 180.0, weakness=weakness, tests=tests, catalogue=catalogue,
                          seconds=seconds)
 
     def write(self, weakness: str, tests: str, files: List[Dict[str, str]], seconds: float) -> Dict[str, Any]:
+        """Ask for the change to ``files`` (the chosen files, whole) that should mend
+        ``weakness``, giving the code writer ``seconds`` to answer: whole files back, or a
+        refusal."""
         return self.call("write", timeout=seconds + 180.0, weakness=weakness, tests=tests, files=files,
                          seconds=seconds)
 
@@ -645,6 +672,9 @@ def write_people(registry: PathLike, out: PathLike, mode: int = 0o640) -> int:
 
 # ------------------------------------------------------------------ its socket
 def _server(relay: CodeRelay, config: Dict[str, Any], log: Callable[[str], None]):
+    """The relay's socket server: the web gateway's ``GatewayServer`` (the account read from
+    the socket, the life's and the owner's only), each request answered by ``relay.answer``; a
+    connection may wait as long as the longest exchange, and five minutes more."""
     from .web_gateway import GatewayServer, account_ids
 
     class Relay(GatewayServer):
@@ -660,9 +690,13 @@ def _server(relay: CodeRelay, config: Dict[str, Any], log: Callable[[str], None]
 
 
 def _serve(args) -> int:
+    """``serve``: start the relay on its socket and serve until SIGTERM or SIGINT. Returns the
+    exit status, 1 when it could not start (its settings, its socket)."""
     import signal
 
-    say = lambda text: print(text, flush=True)                      # noqa: E731
+    def say(text: str) -> None:
+        print(text, flush=True)
+
     try:
         config = load_config(args.config)
         relay = CodeRelay(config, log=say)
@@ -704,6 +738,10 @@ def status_lines(status: Dict[str, Any]) -> List[str]:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The command line: ``people`` writes the registry's people for the relay to refuse,
+    ``serve`` runs it, ``status`` prints tonight's use, and ``probe`` prints whether the code
+    writer is configured and reachable (with ``--key``, whether it takes the key). Returns the
+    exit status."""
     parser = argparse.ArgumentParser(prog="python -m world.code_relay",
                                      description="The Spark's way to the writer of its code changes "
                                                  "(docs/self-change.md).")

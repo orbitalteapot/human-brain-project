@@ -53,6 +53,7 @@ WOOD_KINDS = ("table", "desk", "shelf", "bedside table", "bench", "storage", "dr
 
 
 def load_config(path: Optional[Path] = None) -> Dict[str, object]:
+    """The variation's ranges: ``world/realistic/variation.json``, or the file at ``path``."""
     return json.loads(Path(path or CONFIG).read_text())
 
 
@@ -63,6 +64,7 @@ def mul32(a: int, b: int) -> int:
 
 
 def fnv(text: str) -> int:
+    """The 32-bit FNV-1a hash of ``text``'s UTF-8 bytes."""
     h = 0x811C9DC5
     for byte in text.encode("utf-8"):
         h = mul32(h ^ byte, 0x01000193)
@@ -70,6 +72,8 @@ def fnv(text: str) -> int:
 
 
 def fmix(h: int) -> int:
+    """MurmurHash3's 32-bit finaliser: every bit of ``h`` stirred into every other, so keys
+    that differ in one letter give unrelated numbers."""
     h ^= h >> 16
     h = mul32(h, 0x85EBCA6B)
     h ^= h >> 13
@@ -79,6 +83,8 @@ def fmix(h: int) -> int:
 
 
 def r4(value: float) -> float:
+    """``value`` rounded to four decimals, halves up, as GDScript rounds it (Python's
+    ``round`` rounds halves to even), so both worlds write the same record."""
     return math.floor(value * 10000.0 + 0.5) / 10000.0
 
 
@@ -89,12 +95,15 @@ class Dice:
         self.prefix = f"{int(seed)}|{int(day)}|"
 
     def u(self, key: str) -> float:
+        """The number for ``key`` today, in [0, 1)."""
         return fmix(fnv(self.prefix + key)) / 4294967296.0
 
     def between(self, key: str, lo: float, hi: float) -> float:
+        """The number for ``key``, scaled to [``lo``, ``hi``)."""
         return lo + (hi - lo) * self.u(key)
 
     def pick(self, key: str, options: Sequence):
+        """One of ``options``, chosen by the number for ``key``."""
         return options[min(int(self.u(key) * len(options)), len(options) - 1)]
 
 
@@ -252,6 +261,10 @@ def _shade(dice: Dice, key: str, amount: float) -> List[float]:
 
 
 def _materials(house, config, dice: Dice, level: float) -> Dict[str, object]:
+    """The day's materials: each indoor room's floor, the inner and the outer walls, the
+    fabric and the wood, each swapped for one of the configured choices with a chance of
+    ``swap`` x ``level``; every floor and wall, and every piece of furniture, shaded by up to
+    ``tint`` x ``level``."""
     mat = config.get("materials", {})
     swap = float(mat.get("swap", 0.0)) * level
     tint = float(mat.get("tint", 0.0)) * level
@@ -282,6 +295,12 @@ def _materials(house, config, dice: Dice, level: float) -> Dict[str, object]:
 
 
 def _moves(house, config, dice: Dice, level: float):
+    """The day's furniture moves. Each piece that is not fixed, stands in an indoor room and
+    is not in a corner moves by up to ``jitter_m`` x ``level`` in x and y (a piece against a
+    wall only along it), with up to ``tries`` draws until one is allowed (``_refuses``: still
+    in its room, apart from the other furniture, clear of doorways, the scenarios' spots, the
+    paths and the things on the floor). Returns ``(moves, kept)``: id -> [dx, dy], and id ->
+    why it did not move. Nothing moves when the jitter is under 5 mm."""
     cfg = config.get("furniture", {})
     jitter = float(cfg.get("jitter_m", 0.0)) * level
     moves: Dict[str, List[float]] = {}
@@ -413,6 +432,10 @@ def _surface_box(f) -> List[float]:
 
 
 def _clutter(house, config, dice: Dice, level: float, moves) -> List[Dict[str, object]]:
+    """The day's clutter: a number drawn from ``count``, times ``level``, of small things on
+    the configured surfaces. Each is put at a free spot ``margin_m`` in from its surface's
+    edge (where the furniture now stands) and ``spacing_m`` from anything on it, with up to
+    ``tries`` draws; one that finds no spot is left out."""
     cfg = config.get("clutter", {})
     kinds = cfg.get("kinds", [])
     lo, hi = cfg.get("count", [0, 0])

@@ -71,6 +71,9 @@ class RemoteWorld(WorldClient):
         self._sockets: Dict[str, object] = {}
 
     def _receive(self, name: str) -> Observation:
+        """Wait on ``name``'s connection for its next observation, with the binary messages
+        that follow it (the view, the depth, any film frames); other messages are passed over.
+        A refused token raises ``TokenRefused``, any other error from the world RuntimeError."""
         socket = self._sockets[name]
         while True:
             message = json.loads(socket.recv(timeout=self.timeout), strict=False)
@@ -88,6 +91,10 @@ class RemoteWorld(WorldClient):
                 return obs
 
     def join(self, name: str, kind: str = "being", unnamed: bool = False) -> Observation:
+        """Open a connection for ``name`` and join it as ``kind`` (``unnamed``: the name is
+        only a handle), offering the life's tokens one at a time (see the module) until one is
+        taken; returns its first observation. A connection already open for ``name`` is left
+        first."""
         from websockets.sync.client import connect
 
         if name in self._sockets:
@@ -125,10 +132,13 @@ class RemoteWorld(WorldClient):
                 return
 
     def act(self, name: str, action: Action) -> Observation:
+        """Send ``name``'s action and wait for the observation after the world has applied it."""
         self._sockets[name].send(json.dumps({"type": "act", "action": action.to_dict()}))
         return self._receive(name)
 
     def leave(self, name: str) -> None:
+        """Take ``name``'s body out of the world and close its connection (nothing when it has
+        none)."""
         socket = self._sockets.pop(name, None)
         if socket is None:
             return

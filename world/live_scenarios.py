@@ -37,11 +37,13 @@ from typing import Any, Dict, List, Optional, Union
 from .api import TICK_SECONDS, Action, Observation
 from .scenarios import SCENARIOS, Scenario
 
-#: Scenarios that hide reflections unless told otherwise (as ``reveal_default`` says).
+#: The realistic world's extras, played like scenarios but with no script of their own
+#: (``_extra``): an ordinary day, late evening, and nobody home.
 EXTRAS = ("day", "empty", "night")
 
 
 def names() -> List[str]:
+    """Every scenario that can be played live, by name: the scenarios, then the extras."""
     return sorted(SCENARIOS) + list(EXTRAS)
 
 
@@ -209,6 +211,8 @@ class Runner:
                 self.settle_left -= 1
 
     def _next(self, world) -> None:
+        """Begin the next beat (its focus, its set-up); after the last, finish the scenario,
+        note the tick, and the result is final."""
         self.index += 1
         self.ticks, self.phase = 0, "run"
         if self.index >= len(self.beats):
@@ -228,10 +232,15 @@ class Runner:
             self.scenario.record(world, obs, action)
 
     def so_far(self) -> Dict[str, float]:
+        """The scenario's counts as they stand (its ``m``), as numbers; empty for a scenario
+        that keeps none."""
         counted = getattr(self.scenario, "m", None)
         return {k: float(v) for k, v in counted.items()} if isinstance(counted, dict) else {}
 
     def _plain(self, world) -> Dict[str, Any]:
+        """The result as plain data (see the module): name, conditions, probes, the people's
+        answers, the truth, the measures, the being's id, the beat now and the tick it
+        started; once it is done, the transcript and the tick it finished too."""
         result = self.scenario.result
         out: Dict[str, Any] = {
             "name": self.scenario.name,
@@ -285,12 +294,17 @@ class Staged:
             setattr(self.__dict__["world"], name, value)
 
     def play(self, name: str, options: Optional[Dict[str, Any]] = None) -> Union[Runner, Dict[str, Any]]:
+        """Stage scenario ``name`` (``start``) and, when it starts, play it in each ``act``
+        from now on. Returns the ``Runner``, or what ``start`` returned instead (an error, or
+        an extra, which is over as soon as it is staged)."""
         started = start(self.world, name, options)
         if isinstance(started, Runner):
             self.runner = started
         return started
 
     def act(self, name: str, action: Action) -> Observation:
+        """The being's action, in the order of the world server's tick: set it, step the
+        world, update the scenario playing, observe, and record what it saw and did."""
         world = self.world
         world.set_action(name, action)
         world.step()
@@ -304,4 +318,5 @@ class Staged:
 
 
 def ticks_for(seconds: float) -> int:
+    """How many ticks ``seconds`` of world time take, rounded up."""
     return max(int(math.ceil(float(seconds) / TICK_SECONDS)), 0)

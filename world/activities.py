@@ -156,6 +156,8 @@ class Player:
     played: List[str] = field(default_factory=list)
 
     def state(self, line: str = "") -> Dict[str, object]:
+        """The player as the snapshots and the owner's view carry it, with ``line``, the
+        subtitle on screen now."""
         return {"id": self.id, "kind": self.kind, "item": self.item, "title": self.title,
                 "position": round(self.position, 3), "duration": round(self.duration, 3),
                 "playing": self.playing, "volume": self.volume, "line": line, "started_by": self.started_by}
@@ -163,6 +165,9 @@ class Player:
 
 @dataclass
 class Reading:
+    """A book someone is reading: which, the page it is open at, and the seconds spent on that
+    page."""
+
     book: str
     page: int
     seconds: float = 0.0
@@ -170,6 +175,9 @@ class Reading:
 
 @dataclass
 class Flight:
+    """A ball in the air: who threw it to whom, from where to where, and the ticks the flight
+    takes and has left."""
+
     thing: str
     thrower: str
     receiver: str
@@ -181,6 +189,9 @@ class Flight:
 
 @dataclass
 class Cooking:
+    """Something cooking on a stove: who cooks it, the things put on, and the tick it is
+    ready."""
+
     stove: str
     cook: str
     ingredients: List[str]
@@ -189,6 +200,8 @@ class Cooking:
 
 @dataclass
 class HideAndFind:
+    """A game of hide-and-find: who hides what from whom, and how it went (see ``score``)."""
+
     hider: str
     seeker: str
     thing: str
@@ -206,6 +219,10 @@ class HideAndFind:
     near: Dict[str, int] = field(default_factory=dict)
 
     def score(self) -> Dict[str, object]:
+        """The game as scored: where it was hidden and where the seeker last saw it, whether
+        it saw it hidden, where it searched first and everywhere it searched, whether and how
+        fast it found it, and whether its first search was the false belief's (where it last
+        saw the thing, which is not where it was hidden)."""
         seconds = round((self.found_tick - self.hidden_tick) * TICK_SECONDS, 1) if self.found_tick else None
         return {"hider": self.hider, "seeker": self.seeker, "thing": self.thing, "phase": self.phase,
                 "hidden": self.hidden, "hidden_words": self.hidden_words, "last_seen": self.last_seen,
@@ -232,6 +249,9 @@ class Computer:
     shown: int = 0                        # pages shown since it was opened
 
     def state(self) -> Dict[str, object]:
+        """The computer as the snapshots carry it: open or not, for whom, the page, the screen
+        shown and how many there are, its text while it is open, and the pages shown since it
+        was opened."""
         text = self.screens[self.screen - 1] if 1 <= self.screen <= len(self.screens) else ""
         return {"on": self.on, "user": self.user, "title": self.title, "url": self.url,
                 "screen": self.screen if self.screens else 0, "screens": len(self.screens),
@@ -278,6 +298,8 @@ class Board:
     over: bool = False
 
     def state(self) -> Dict[str, object]:
+        """The game as the snapshots carry it: the token's stone, the goal, the players, whose
+        turn, the moves made, and the winner when it is over."""
         return {"token": self.token, "goal": BOARD_GOAL, "players": list(self.players), "turn": self.turn,
                 "moves": self.moves, "winner": self.winner, "over": self.over}
 
@@ -333,9 +355,11 @@ class Activities:
                                                color, "shelf", title=item.title, home="shelf")
 
     def films(self) -> List[object]:
+        """The owner's films (none without a library)."""
         return self.library.of_kind("film") if self.library is not None else []
 
     def tracks(self) -> List[object]:
+        """The owner's music tracks (none without a library)."""
         return self.library.of_kind("music") if self.library is not None else []
 
     def menu(self, kind: str) -> str:
@@ -347,12 +371,17 @@ class Activities:
         return f"{head}:\n" + "\n".join(f"{item.title} [{item.id}]" for item in items[:MENU_SIZE])
 
     def catalogue(self, kind: Optional[str] = None) -> List[Dict[str, object]]:
+        """The library's catalogue (of ``kind``, when given); empty without a library."""
         return self.library.catalogue(kind) if self.library is not None else []
 
     def set_frame_size(self, agent, size: int) -> None:
+        """The size of the film frames ``agent`` asked for (``Observation.media``'s
+        ``frame_size``; 0 for none)."""
         self.frame_sizes[agent.id] = max(int(size), 0)
 
     def frame_size_of(self, agent) -> int:
+        """The film frame size for ``agent``: what it asked for, else its view's size (or the
+        default) for a being, and 0 for anyone else (people and visitors take in no frames)."""
         if agent.id in self.frame_sizes:
             return self.frame_sizes[agent.id]
         if agent.kind != "being":
@@ -453,6 +482,7 @@ class Activities:
         return {"ok": True, "state": self.player_state(p)}
 
     def player_state(self, p: Player) -> Dict[str, object]:
+        """A player's state (``Player.state``), with the film's subtitle on screen now."""
         line = ""
         if p.kind == "screen" and p.item and self.library is not None:
             line = self.library.line_at(p.item, p.position)
@@ -505,10 +535,13 @@ class Activities:
                 del self.ready[agent_id]
 
     def _speak_film(self, x: float, y: float, text: str, volume: float) -> None:
+        """A line of the film's dialogue said from the screen at (x, y): heard by everyone
+        awake in earshot as ``Heard("film")`` when it is loud enough to understand, else as a
+        voice; a shout (a line ending in "!") twice as loud. It can wake a sleeper."""
         from .world import SOUND_LOUDNESS, WAKE_LOUDNESS, WORDS_LOUDNESS, _r
 
         world = self.world
-        loud = FILM_VOLUME * volume * (2.0 if text.endswith("!") else 1.0)
+        loud = FILM_VOLUME * volume * (2.0 if text.endswith("!") else 1.0)    # a shout, as World._say
         for listener in world.agents.values():
             if not listener.present:
                 continue
@@ -622,10 +655,14 @@ class Activities:
 
     # ------------------------------------------------------------- the world --
     def glows(self, furn) -> bool:
+        """Whether a television's screen is lit: a film is on, or it has films to offer (its
+        menu)."""
         p = self.screens.get(furn.id)
         return p is not None and (bool(p.item) or bool(self.films()))
 
     def furniture_state(self, furn) -> Dict[str, object]:
+        """A piece of furniture's activity state for ``Seen.state``: a television lit and
+        playing, a stove lit while it cooks."""
         if furn.id in self.screens:
             return {"lit": self.glows(furn), "playing": self.screens[furn.id].playing}
         if furn.stove:
@@ -633,6 +670,8 @@ class Activities:
         return {}
 
     def thing_state(self, thing) -> Dict[str, object]:
+        """A thing's activity state for ``Seen.state``: a computer lit while it is open, a
+        radio lit and playing, the board's token stone."""
         if thing.id in self.computers:
             return {"lit": self.computers[thing.id].on}
         if thing.id in self.radios:
@@ -643,6 +682,8 @@ class Activities:
         return {}
 
     def forget(self, agent) -> None:
+        """``agent`` left the world: what it was reading, watching and listening to, its frame
+        size and sightings forgotten, and a computer it sat at closed."""
         for table in (self.reading, self.watching, self.listening, self.ready, self.frame_sizes, self.sightings):
             table.pop(agent.id, None)
         for c in self.computers.values():
@@ -650,6 +691,9 @@ class Activities:
                 self._close(c, None)
 
     def snapshot(self) -> Dict[str, object]:
+        """Everything going on, for the snapshots and the owner's view: the players, who
+        reads, watches and cooks what, the board, the computers, the game of hide-and-find,
+        the last games and choices, and how much the library holds."""
         return {
             "screens": {i: self.player_state(p) for i, p in self.screens.items()},
             "radios": {i: self.player_state(p) for i, p in self.radios.items()},
@@ -676,6 +720,10 @@ class Activities:
         return target, ""
 
     def watch(self, agent, target: Optional[str]) -> None:
+        """``watch`` ``target``: a screen it can see (``tv``, ``tv:<film id>`` or a film's id;
+        with no target, a screen in view). A film named is put on; what is on is watched; what
+        is paused resumes; an idle television puts on the next film not yet played on it. It
+        then counts as watching that screen."""
         world = self.world
         screen_id, item = self._parse(target, self.screens)
         seen = world.perceive(agent)
@@ -711,6 +759,10 @@ class Activities:
         self.watching[agent.id] = p.id
 
     def listen(self, agent, target: Optional[str]) -> None:
+        """``listen`` to ``target``: a radio (``radio``, ``radio:<track id>``; with no target,
+        the nearest radio). It is turned on when off or a track is named, which needs it
+        within reach; a television with a film on is listened to as it is. It then counts as
+        listening to that radio."""
         world = self.world
         radio_id, item = self._parse(target, self.radios)
         if radio_id is None:
@@ -745,6 +797,8 @@ class Activities:
 
     # ---------------------------------------------------------------- books --
     def pages(self, book: str) -> List[str]:
+        """A book's pages: the built-in book's, cut into pages here, or a library book's; none
+        for a book it does not know. Cut once and kept."""
         if book not in self._pages:
             if book in BUILTIN_BOOKS:
                 from .library import paginate
@@ -756,6 +810,9 @@ class Activities:
         return self._pages[book]
 
     def read(self, agent, target: Optional[str]) -> None:
+        """``read`` ``target`` (default: the book it holds): a book within reach is taken
+        first, then opened at its bookmark (page 1 once finished); reading the same book again
+        turns the page."""
         world = self.world
         if target is None:
             target = agent.holding if agent.holding and world.things[agent.holding].kind == "book" else None
@@ -789,6 +846,8 @@ class Activities:
         self._log(agent, "read", obj.id, obj.title)
 
     def _turn(self, agent, reading: Reading) -> None:
+        """Turn ``reading``'s page, keeping the bookmark; after the last page the book is
+        finished, its bookmark back to page 1, and reading stops."""
         pages = self.pages(reading.book)
         thing = self.world.things.get(reading.book)
         title = thing.title if thing is not None else ""
@@ -820,6 +879,10 @@ class Activities:
         return abs(_wrap(math.atan2(y - agent.y, x - agent.x) - agent.heading - agent.gaze_yaw))
 
     def play(self, agent, target: Optional[str]) -> None:
+        """``play`` ``target``. The board (``board``, ``board:N``, ``board:new``) and
+        hide-and-find (``hide``, ``hide:<name>``) are games of their own. Holding the ball:
+        throw it to a body, or toss it up. The ball on the floor within reach: kick it. No
+        target, a body, or itself: hold out its hands to catch (``READY_TICKS``)."""
         world = self.world
         if target and (target == "board" or target.startswith("board:")):
             self._board_play(agent, target)
@@ -856,6 +919,8 @@ class Activities:
         world._event(agent, f"you cannot play with the {getattr(obj, 'kind', kind)}")
 
     def _throw(self, agent, ball, receiver) -> None:
+        """Throw the ball it holds to ``receiver``, within ``THROW_RANGE`` and with no wall
+        between: a flight at ``THROW_SPEED`` from its hand to where the receiver stands now."""
         world = self.world
         distance = math.hypot(receiver.x - agent.x, receiver.y - agent.y)
         if distance > THROW_RANGE or world.blockers.crossings((agent.x, agent.y), (receiver.x, receiver.y)):
@@ -871,6 +936,11 @@ class Activities:
         receiver.events.append(f"{world._what(receiver, agent.id)} threw you the ball")
 
     def _fly(self) -> None:
+        """Move every ball in the air on by a tick, along an arc. At the end a receiver
+        catches it when it is awake, standing or sitting, has a free hand and faces the
+        thrower (a being only with its hands held out; a person never); else it bounces on
+        past them to the floor. Catches in a row are counted, and the people who see it learn
+        where the ball went."""
         world = self.world
         for flight in list(self.flights):
             ball = world.things.get(flight.thing)
@@ -923,6 +993,8 @@ class Activities:
                     person.witness(thrower, ball.id)
 
     def _kick(self, agent, ball) -> None:
+        """Kick the ball where the body faces: it rolls up to 1.6 m, stopped by what it meets,
+        and the people who see it learn where it went."""
         world = self.world
         x0, y0 = ball.x, ball.y
         dx, dy = math.cos(agent.heading), math.sin(agent.heading)
@@ -960,6 +1032,10 @@ class Activities:
         return spots
 
     def _hide_start(self, agent, target: str) -> None:
+        """Start a game of hide-and-find with what it holds: the seeker named
+        (``hide:<name>``), else the nearest other being or visitor. What the seeker last saw
+        of the thing is where its belief starts. Refused while a game is on, with empty hands,
+        or with nobody to play with."""
         world = self.world
         if self.hide is not None and self.hide.phase in ("hiding", "seeking"):
             world._event(agent, "a game of hide-and-find is already on")
@@ -1001,6 +1077,11 @@ class Activities:
         return False
 
     def _hide_on(self) -> None:
+        """One tick of the game of hide-and-find. While it is hidden the seeker watches; once
+        it is put down it is hidden there (and whether the seeker saw that is noted); while it
+        is sought, each spot the seeker stays within reach of for ``SEARCH_TICKS`` counts as
+        searched, and it is found when the seeker holds it or sees it. Over after
+        ``HIDE_TICKS``, or when the seeker takes it before it is hidden."""
         game = self.hide
         if game is None or game.phase not in ("hiding", "seeking"):
             return
@@ -1058,6 +1139,11 @@ class Activities:
 
     # ------------------------------------------------------------ the board --
     def _board_play(self, agent, target: str) -> None:
+        """Play the board within reach (``target``: ``board`` one stone, ``board:N`` N stones,
+        ``board:new`` a new game). The first two to play are the players, and they take turns;
+        a turn is up to ``BOARD_STEPS`` stones, ended by naming them, by the third stone, by
+        reaching the lantern, or by a tick without a step (``_board_on``). A game over is set
+        up anew."""
         world = self.world
         thing = world.things.get("board")
         if self.board is None or thing is None:
@@ -1115,6 +1201,9 @@ class Activities:
             self._end_turn(agent)
 
     def _end_turn(self, agent) -> None:
+        """End ``agent``'s turn on the board: a stream sends the token back, the lantern
+        reached wins, ``BOARD_MOVES`` moves without a winner is a draw, and otherwise the
+        other player is told it is their turn."""
         world = self.world
         board = self.board
         if board.steps == 0:
@@ -1159,6 +1248,9 @@ class Activities:
 
     # -------------------------------------------------------------- cooking --
     def cook(self, agent, target: Optional[str]) -> None:
+        """``cook`` on the stove ``target`` (default: a stove within reach): what is on it
+        that can be eaten or cooked starts cooking, ready in ``COOK_SECONDS``. Refused when it
+        is already cooking or there is nothing on it."""
         world = self.world
         if target is None:
             stove = next((f for f in world.furniture.values()
@@ -1191,6 +1283,9 @@ class Activities:
         self._log(agent, "cook", ",".join(t.id for t in food), names)
 
     def _cook_on(self) -> None:
+        """One tick of every stove cooking: it sizzles, and when it is ready the ingredients
+        still on it become one meal there (more energy than they would give raw), the cook is
+        told if near, and the meal is logged."""
         from .world import Thing
 
         world = self.world
@@ -1268,6 +1363,7 @@ class Activities:
 
     # ------------------------------------------------------------ its computer --
     def is_computer(self, thing) -> bool:
+        """Whether ``thing`` is a computer."""
         return getattr(thing, "id", None) in self.computers
 
     def computer_open(self, agent, thing, opening: bool) -> None:

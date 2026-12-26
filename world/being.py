@@ -67,6 +67,7 @@ class Look:
         return {"skin": self.skin, "hair": self.hair, "eyes": self.eyes}
 
     def colors(self) -> Dict[str, RGB]:
+        """The colours of skin, hair and eyes, by part."""
         return {"skin": self.skin_color, "hair": self.hair_color, "eyes": self.eye_color}
 
     def to_dict(self) -> Dict[str, object]:
@@ -204,6 +205,9 @@ class Looks:
         return look
 
     def _pick(self, name: str) -> Look:
+        """A look for ``name`` from the palette (see ``named``): its hash read as mixed-radix
+        digits for the skin, the hair and the eyes, the hair moved on while that face (skin
+        and hair) is already someone's."""
         skins, hairs, eyes = (list(self.palette.get(part) or {}) for part in PARTS)
         if not (skins and hairs and eyes):
             raise ValueError("the being file's 'colors' gives no skin, hair or eyes to draw people in")

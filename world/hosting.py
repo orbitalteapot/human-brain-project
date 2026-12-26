@@ -54,6 +54,10 @@ def _visible(person) -> set:
 
 
 def _place(world, raw) -> Optional[str]:
+    """The place a goal names (``raw``, in any letter case, underscores or dashes for spaces):
+    a room's first waypoint, one of a few everyday words ("lounge", "garden"), a waypoint by
+    name (not the gate or away: leaving is the routine's), or a piece of furniture by id or
+    kind. None when it names none of these."""
     name = _norm(raw)
     place = world.place
     for zone, waypoints in place.zone_waypoints.items():
@@ -239,6 +243,9 @@ class HostChannel:
         self.person.host(True)
 
     def hello(self) -> Dict[str, object]:
+        """The ``hosted`` message: who the person is (their card), the goals they may choose,
+        the honesty rule, the host settings, the places, rooms and plans they may name, and
+        the tick's length."""
         world, person = self.world, self.person
         nature = world.household.get("nature", {})
         places = sorted({z.name for z in world.place.zones} | {f.id for f in world.furniture.values()}
@@ -253,13 +260,20 @@ class HostChannel:
                 "tick_seconds": TICK_SECONDS, "world": "reference"}
 
     def due(self) -> bool:
+        """Whether a perception is due: ``every`` ticks have passed since the last, or someone
+        is speaking to them."""
         return self.world.tick - self.last >= self.every or bool(self.person.addressed)
 
     def perception(self) -> Dict[str, object]:
+        """The person's perception now (``Person.perception``) as a message; the next is due
+        ``every`` ticks from now."""
         self.last = self.world.tick
         return {"type": "perception", **self.person.perception()}
 
     def handle(self, message: Dict[str, object]) -> Optional[Dict[str, object]]:
+        """Answer one message from the runner: a ``goal`` checked and run (its words said even
+        when the goal is refused, unless the goal is to talk, which says them itself), a line
+        to ``say`` through the honesty rule, or ``release``. Returns the reply."""
         kind = message.get("type")
         person = self.person
         if kind == "goal":
@@ -282,6 +296,7 @@ class HostChannel:
         return {"type": "error", "error": f"a host sends goal, say or release, not {kind!r}"}
 
     def release(self) -> None:
+        """Give the person back to their routine."""
         self.person.host(False)
 
 
@@ -299,12 +314,16 @@ class LocalLink:
         self.inbox: Dict[str, Queue] = {}
 
     def open(self, name: str, every: Optional[int] = None) -> Dict[str, object]:
+        """Host ``name`` (a ``HostChannel``) and return the ``hosted`` message. Raises
+        ValueError for someone who is not one of the people of the house."""
         channel = HostChannel(self.world, name, every)
         self.channels[name] = channel
         self.inbox[name] = Queue()
         return channel.hello()
 
     def poll(self, name: str) -> List[Dict[str, object]]:
+        """What the world sent ``name`` since the last poll: the replies to what was sent,
+        then a perception when one is due."""
         out = []
         queue = self.inbox.get(name)
         while queue is not None:
@@ -318,6 +337,8 @@ class LocalLink:
         return out
 
     def send(self, name: str, message: Dict[str, object]) -> None:
+        """Send ``message`` from ``name``'s runner to the world; its reply waits for ``poll``.
+        A ``release`` closes the channel."""
         channel = self.channels.get(name)
         if channel is None:
             return
@@ -328,6 +349,7 @@ class LocalLink:
             self.channels.pop(name, None)
 
     def close(self, name: Optional[str] = None) -> None:
+        """Release ``name`` (default: everyone hosted) back to their routines."""
         for each in ([name] if name else list(self.channels)):
             channel = self.channels.pop(each, None)
             if channel is not None:

@@ -97,6 +97,7 @@ def events(world) -> deque:
 
 
 def rooms(world) -> List[str]:
+    """The names of the house's rooms (its zones), in the place's order."""
     return [zone.name for zone in _base(world).place.zones]
 
 
@@ -128,6 +129,9 @@ def session_room(world) -> str:
 
 
 def _chosen(world, people) -> list:
+    """The people a mode is for: everyone for ``None``, ``""`` or ``"all"``; else the people
+    named (a list, or one string of comma-separated names), matched without regard to case,
+    each once. Raises ValueError naming any who are not of the household."""
     everyone = list(world.people.values())
     if people in (None, "", "all", ["all"]):
         return everyone

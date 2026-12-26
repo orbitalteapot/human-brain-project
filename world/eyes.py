@@ -45,11 +45,19 @@ GLASS = 0.01                     # how far the mirror's glass stands off its wal
 
 
 class Eyes:
+    """A body's view of one world. The house's fixed geometry is read once, when the eyes are
+    made; ``render`` draws what a body sees from it each time it is asked."""
+
     def __init__(self, world):
         self.world = world
         self._static_segments()
 
     def _static_segments(self) -> None:
+        """Read the fixed geometry the raycaster meets, once: every wall's solid bands (kind
+        0), each door (kind 1, left out while it stands open) and the wall above it (kind 0),
+        the mirror's glass standing ``GLASS`` off its wall (kind 2), and the four sides of
+        every furniture box (kind 3), with their colours, ids and normals; and the rooms'
+        rectangles, floors and daylight, for the floor and the light."""
         world = self.world
         rows, colors, tags, kinds = [], [], [], []
         for wall in world.place.walls:
@@ -355,6 +363,11 @@ class Eyes:
         return out
 
     def _sprites(self, image, depth, eye, yaw, flip, f, horizon, near, columns, skip) -> None:
+        """Draw the things, the fire, the rooms' lamps and every body present but ``skip`` as
+        billboards facing the eye, wherever they are nearer than ``depth``: a thing as a disc;
+        a body as its clothes, its head (its skin, or a robot's face plate), its hair or
+        shell, its eyes and the marks on its face when it faces the eye; a lying body as one
+        low block. The arguments are ``_pass``'s."""
         world = self.world
         looks = getattr(world, "looks", None)            # how everyone is drawn (world/being.py)
         size = image.shape[0]

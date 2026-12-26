@@ -116,6 +116,11 @@ def _smooth(edge0: float, edge1: float, x: float) -> float:
 
 @dataclass
 class Thing:
+    """A thing in the world: where it is (on furniture, on the floor, in a container, or in a
+    hand), its size and colour, and what it is (food, a container with or without a lid, a
+    lamp, a book with a title, a cup that may be full, an ingredient) and its mass when it is
+    not its kind's."""
+
     id: str
     kind: str
     x: float
@@ -141,6 +146,7 @@ class Thing:
 
     @staticmethod
     def from_spec(spec: ThingSpec, z: float) -> "Thing":
+        """The thing a place keeps (``ThingSpec``), standing at height ``z``."""
         return Thing(spec.id, spec.kind, spec.at[0], spec.at[1], z, spec.size, spec.color, spec.on,
                      None, spec.movable, spec.food, spec.container, spec.lid, spec.open, spec.label,
                      spec.light, spec.lit, spec.title, spec.home, ingredient=spec.ingredient)
@@ -148,6 +154,11 @@ class Thing:
 
 @dataclass
 class Agent:
+    """A body in the world: a being, a person of the house or a visitor. Where it is and how
+    it stands, what it holds, its marks and needs, its gesture and speech, what it heard, felt
+    and did since its last observation, whose names it knows, and (API 3) its body's figures,
+    its skill under way and its senses."""
+
     id: str
     name: str
     kind: str                                # being | person | visitor
@@ -208,12 +219,16 @@ class Agent:
 
     @property
     def base_z(self) -> float:
+        """The height its body rests at: 0 standing on the floor, the seat's or the bed's
+        height when sitting or lying on one."""
         return self._seat_z
 
     _seat_z: float = 0.0
 
     @property
     def eye_z(self) -> float:
+        """The height of its eyes for its posture: standing (0.1 m below the top of its head,
+        unless its body says otherwise), sitting, lying, or fallen."""
         if self.posture == "standing":
             return self.height - 0.1 if self.eye_height is None else self.eye_height
         if self.posture == "sitting":
@@ -242,6 +257,8 @@ class Agent:
 
 @dataclass
 class Speech:
+    """Words said this tick: who said them, where, how loud, and where they came from."""
+
     speaker: str
     text: str
     x: float
@@ -259,6 +276,8 @@ SOURCE_OF_KIND = {"visitor": "typed", "person": "household"}
 
 @dataclass
 class Noise:
+    """A sound made this tick: its kind, where, how loud, and who or what made it."""
+
     kind: str
     x: float
     y: float
@@ -410,6 +429,11 @@ class World(WorldClient):
 
     # ------------------------------------------------------------------ geometry --
     def _build_geometry(self) -> None:
+        """Build the geometry the world asks of every tick from its place: the opaque strips
+        and boxes that block sight (``occluders``: walls by their bands, doors, furniture),
+        and what blocks a body (``blockers``: walls, doors, furniture taller than 0.3 m), each
+        tagged with its id; the doors set open or shut as they stand. Plans for walking are
+        made anew (the house changed)."""
         skills = getattr(self, "skills", None)
         if skills is not None:
             skills.forget_plans()                    # the house changed (a new day's variation)
@@ -475,10 +499,12 @@ class World(WorldClient):
 
     @property
     def clock(self) -> float:
+        """The time of day, in hours (0 to 24)."""
         return (self.seconds % 86400.0) / 3600.0
 
     @property
     def day(self) -> int:
+        """The world's day, from 1."""
         return int(self.seconds // 86400.0) + 1
 
     @property
@@ -583,6 +609,11 @@ class World(WorldClient):
     def _spawn(self, name: str, kind: str, height: float = 1.7,
                color=(0.2, 0.45, 0.75), at: Optional[Tuple[float, float, float]] = None,
                unnamed: bool = False, look: Optional[Look] = None) -> Agent:
+        """Make a body called ``name`` of ``kind`` (at ``at``, else the place's spawn point
+        for its kind; moved to a free spot), with needs if it is a being, and settle who knows
+        whose name: a visitor and everyone know each other, the people of the house know one
+        another and the being (unless it has no name yet, ``unnamed``); a being learns
+        people's names only when they introduce themselves."""
         agent_id = f"p{self._next_id}"
         self._next_id += 1
         x, y, heading = at or self.place.spawn.get(kind, self.place.spawn["being"])
@@ -640,6 +671,7 @@ class World(WorldClient):
         return None
 
     def agent(self, name_or_id: str) -> Agent:
+        """The body with this id or name. Raises KeyError for no one."""
         if name_or_id in self.agents:
             return self.agents[name_or_id]
         if name_or_id in self.names:
@@ -735,12 +767,15 @@ class World(WorldClient):
         return self.observe(name)
 
     def act_many(self, actions: Dict[str, Action]) -> Dict[str, Observation]:
+        """Set several bodies' actions, step once, and observe each of them."""
         for name, action in actions.items():
             self.set_action(name, action)
         self.step()
         return {name: self.observe(name) for name in actions}
 
     def leave(self, name: str) -> None:
+        """Take ``name``'s body out of the world (nothing if it is not here): what it holds
+        falls to the floor, its activities end, and everyone forgets its name."""
         if name not in self.names:
             return
         agent = self.agents.pop(self.names.pop(name))
@@ -754,6 +789,8 @@ class World(WorldClient):
             other.known.discard(agent.id)
 
     def set_action(self, name: str, action: Action) -> None:
+        """The action ``name`` takes at the next tick. Raises ValueError for a verb the API
+        does not have."""
         agent = self.agent(name)
         if action.verb not in VERBS:
             raise ValueError(f"unknown verb {action.verb!r}; one of {VERBS}")
@@ -761,6 +798,7 @@ class World(WorldClient):
 
     # ------------------------------------------------------------------- ticks --
     def step(self, ticks: int = 1) -> None:
+        """Move the world on ``ticks`` ticks."""
         for _ in range(ticks):
             self._step()
 
@@ -769,6 +807,11 @@ class World(WorldClient):
         self.step(int(round(seconds / TICK_SECONDS)))
 
     def _step(self) -> None:
+        """One tick, in the order the module gives: the clock, the people's decisions, every
+        body's action in the order bodies joined, needs, the ambient sounds, the activities,
+        sound and speech delivered, the people's look round; then a body that does not observe
+        keeps only the newest of what it heard (``_keep_newest``), and the snapshots are
+        written."""
         self.tick += 1
         if self.clock_mode == "sim":
             self._seconds += TICK_SECONDS
@@ -791,13 +834,19 @@ class World(WorldClient):
         for agent in self.agents.values():
             if agent.controller is None:
                 _keep_newest(agent)                  # docs/soak.md, G
-        if getattr(self, "snapshots", None) is not None: self.snapshots.after_tick(self)  # noqa: E701 — world/snapshots.py
+        if getattr(self, "snapshots", None) is not None:          # world/snapshots.py
+            self.snapshots.after_tick(self)
 
     # ------------------------------------------------------------------ action --
     def _event(self, agent: Agent, text: str) -> None:
         agent.events.append(text)
 
     def _apply(self, agent: Agent, action: Action) -> None:
+        """Apply one body's action: a sleeper can only wake. Otherwise its verb (through its
+        body's skills when it has a body file), its words, the page on its computer, its gaze;
+        while a skill runs its own controllers move it and its walking and turning wait; else
+        it turns (not while seated on furniture or lying) and walks (standing only: told so,
+        at most every five seconds, when it tries otherwise)."""
         if agent.asleep:
             if action.verb == "wake":
                 self._wake(agent, "you woke up")
@@ -832,7 +881,7 @@ class World(WorldClient):
         if forward or strafe:
             if agent.posture == "standing":
                 self._move(agent, forward, strafe)
-            elif self.tick - agent.last_refusal > 25:
+            elif self.tick - agent.last_refusal > 25:         # said at most every 5 s, not every tick
                 agent.last_refusal = self.tick
                 self._event(agent, f"you cannot walk while {agent.posture}; stand up first"
                             if agent.posture != "fallen" else "you are on the ground; stand up first")
@@ -840,6 +889,11 @@ class World(WorldClient):
             agent.bumping = None
 
     def _move(self, agent: Agent, forward: float, strafe: float) -> None:
+        """Walk ``agent`` by ``forward`` and ``strafe`` (each -1 to 1) for one tick, slower
+        when it is exhausted, in pain or its legs are overheated. Blocked, it slides along
+        whatever is in the way (the longer of the two axis moves that is free); walking into
+        something at more than 0.2 m/s while barely moving is a bump (``_bump``), once per
+        thing until it walks free."""
         v_forward = forward * (agent.walk_speed if forward >= 0 else agent.back_speed)
         v_strafe = strafe * agent.strafe_speed
         scale = 1.0
@@ -888,6 +942,9 @@ class World(WorldClient):
         return f"the {kind}"
 
     def _bump(self, agent: Agent, tag: str, speed: float) -> None:
+        """``agent`` walked into ``tag`` at ``speed``: it feels it (its contact force, or a
+        small hurt), the noise is made, a body bumped into is told, and a being that hits it
+        fast enough may fall, dropping what it holds."""
         what = self._what(agent, tag)
         self._event(agent, f"you bumped into {what}")
         self._noises.append(Noise("bump", agent.x, agent.y, 0.3, agent.id))
@@ -951,6 +1008,8 @@ class World(WorldClient):
         return furn is not None and furn.opens and not furn.open
 
     def thing_position(self, thing: Thing) -> Tuple[float, float, float]:
+        """Where a thing is now: in a hand (the holder's hand), in a container (just above
+        where the container is), else where it lies."""
         if thing.held_by and thing.held_by in self.agents:
             holder = self.agents[thing.held_by]
             return holder.hand(1 if holder.left == thing.id and holder.holding != thing.id else 0)
@@ -965,8 +1024,8 @@ class World(WorldClient):
             distance = max(0.0, math.hypot(x - agent.x, y - agent.y) - obj.size / 2.0)
         elif kind == "furniture":
             distance = min(point_rect_distance(agent.x, agent.y, b[0], b[1], b[2], b[3]) for b in obj.boxes)
-            x0 = min(b[0] for b in obj.boxes); x1 = max(b[2] for b in obj.boxes)
-            y0 = min(b[1] for b in obj.boxes); y1 = max(b[3] for b in obj.boxes)
+            x0, x1 = min(b[0] for b in obj.boxes), max(b[2] for b in obj.boxes)
+            y0, y1 = min(b[1] for b in obj.boxes), max(b[3] for b in obj.boxes)
             x = min(max(agent.x, x0), x1)
             y = min(max(agent.y, y0), y1)
         elif kind in ("door", "window", "mirror"):
@@ -992,6 +1051,9 @@ class World(WorldClient):
         return distance <= agent.reach and angle <= agent.reach_angle
 
     def _nearest(self, agent: Agent, test) -> Optional[str]:
+        """The id of the nearest thing, piece of furniture or door within reach and no more
+        than 60° off where it faces that ``test(kind, obj)`` accepts (things first, which it
+        does not hold); None when there is none. What a verb without a target acts on."""
         best, best_d = None, None
         for thing in self.things.values():
             if thing.held_by == agent.id or not test("thing", thing):
@@ -1017,6 +1079,9 @@ class World(WorldClient):
 
     # ------------------------------------------------------------------- verbs --
     def _verb(self, agent: Agent, verb: str, target: Optional[str]) -> None:
+        """Do ``verb`` on ``target`` now (``_do_<verb>``; a verb with no handler does
+        nothing), log it with its first event, and let the people who see a thing put, picked
+        up, dropped or given know where it went."""
         handler = getattr(self, f"_do_{verb}", None)
         before = len(agent.events)
         moved = agent.holding if verb in ("put", "drop") else target if verb == "grab" else None
@@ -1161,9 +1226,15 @@ class World(WorldClient):
         return None
 
     def noise(self, kind: str, x: float, y: float, loudness: float, source: str = "") -> None:
+        """A sound in the world this tick (heard by whoever is in earshot when sound travels)."""
         self._noises.append(Noise(kind, x, y, loudness, source))
 
     def _do_grab(self, agent: Agent, target: Optional[str]) -> None:
+        """``grab`` ``target`` (default: the nearest thing within reach it can pick up):
+        refused when its body is busy or its hands are full, for what cannot be lifted
+        (furniture, a door, a body, a fixed thing, something too heavy), what is out of reach
+        or held by someone else; a grasp may slip. A thing too heavy for one hand is held in
+        both."""
         refusal = self._body_refusal(agent, "grab")
         if refusal is not None:
             self._event(agent, refusal)
@@ -1237,11 +1308,16 @@ class World(WorldClient):
         thing.on, thing.held_by = furn.id, None
 
     def put_in(self, thing: Thing, container: Thing) -> None:
+        """Put ``thing`` in ``container``, where the container is."""
         x, y, z = self.thing_position(container)
         thing.x, thing.y, thing.z = x, y, z + 0.03
         thing.on, thing.held_by = container.id, None
 
     def _do_put(self, agent: Agent, target: Optional[str]) -> None:
+        """``put`` what it holds on or in ``target`` (no target, or the floor: a drop): into a
+        person's hands (given), into an open container, onto furniture with a surface (a cup
+        under the tap fills), or into the open fridge. Refused for what is out of reach,
+        closed, held by someone else, or nothing to put things on."""
         refusal = self._body_refusal(agent, "put")
         if refusal is not None:
             self._event(agent, refusal)
@@ -1310,6 +1386,10 @@ class World(WorldClient):
         self._open_close(agent, target, False)
 
     def _open_close(self, agent: Agent, target: Optional[str], opening: bool) -> None:
+        """``open`` or ``close`` ``target`` (default: the nearest door, lid or fridge within
+        reach): a fridge's door, a door (not a locked one opened, nor one closed on someone in
+        its way), its computer, or a box's lid; each may stick, and each makes its noise.
+        Opening a lid during a game of hide-and-find is a search there."""
         word = "open" if opening else "close"
         if target is None:
             target = self._nearest(agent, lambda k, o: k == "door" or (k == "thing" and o.lid)
@@ -1382,6 +1462,8 @@ class World(WorldClient):
         return 0.5 * (obj.a[0] + obj.b[0]), 0.5 * (obj.a[1] + obj.b[1])
 
     def _do_eat(self, agent: Agent, target: Optional[str]) -> None:
+        """``eat`` ``target`` (default: what it holds, else the nearest food within reach):
+        the food is gone and its energy taken, unless it is full (energy 0.97 or more)."""
         refusal = self._body_refusal(agent, "eat")
         if refusal is not None:
             self._event(agent, refusal)
@@ -1415,6 +1497,8 @@ class World(WorldClient):
         self._noises.append(Noise("crunch", agent.x, agent.y, 0.2, ""))
 
     def _do_drink(self, agent: Agent, target: Optional[str]) -> None:
+        """``drink`` from ``target`` (default: a cup it holds, else the nearest tap or cup
+        within reach): water from the tap, or a full cup emptied; a little energy either way."""
         if target is None:
             if agent.holding and self.things[agent.holding].kind == "cup":
                 target = agent.holding
@@ -1459,6 +1543,9 @@ class World(WorldClient):
         self._rest_on(agent, target, "lying")
 
     def _rest_on(self, agent: Agent, target: Optional[str], posture: str) -> None:
+        """Sit or lie (``posture``) on ``target``, or on the floor when there is none. Sitting
+        needs a seat or a bed, lying a bed; a sofa seats more than one (its free places in
+        turn), and lying needs it to oneself."""
         verb = "sat down" if posture == "sitting" else "lay down"
         if agent.posture == posture and (target is None or target == agent.seat):
             self._event(agent, f"you are already {posture}")
@@ -1576,6 +1663,11 @@ class World(WorldClient):
         self._event(agent, "you waved")
 
     def _do_touch(self, agent: Agent, target: Optional[str]) -> None:
+        """``touch`` ``target``: its own face (or a part of it, ``self:<place>``) feels the
+        marks there; another body is touched (and woken, and its person told); an activity's
+        thing does what touching it does (the television, the radio, the stove); a room's lamp
+        at its switch, or a lamp thing, is switched; a lit fire burns; anything else is just
+        touched."""
         if target is None:
             self._event(agent, "you touched nothing")
             return
@@ -1638,7 +1730,7 @@ class World(WorldClient):
         text = " ".join(text.split())[:500]
         if not text:
             return
-        loudness = 2.0 if text.endswith("!") else 1.0
+        loudness = 2.0 if text.endswith("!") else 1.0           # a line ending in "!" is called out
         x, y = agent.x, agent.y
         z, loudness = sensing.speech_source(agent, loudness)    # API 3: from its head
         self._speech.append(Speech(agent.id, text, x, y, z, loudness,
@@ -1664,6 +1756,9 @@ class World(WorldClient):
         return wrap(math.atan2(y - listener.y, x - listener.x) - listener.heading - listener.gaze_yaw)
 
     def _ambient(self) -> None:
+        """The sounds of the world itself this tick: footsteps of each body walking, the
+        fire's crackle, and rain (louder outdoors) while it rains; a gesture whose time is up
+        ends."""
         for agent in self.agents.values():
             if agent.present and agent.speed > 0.3 and agent.posture == "standing":
                 self._noises.append(Noise("footsteps", agent.x, agent.y, 0.25 * agent.speed / WALK_SPEED,
@@ -1681,6 +1776,11 @@ class World(WorldClient):
                     agent.sounds[("rain", "")] = Sound("rain", 0.0, 0.0, 0.6 if outdoors else 0.15)
 
     def _deliver(self) -> None:
+        """Let this tick's sounds and speech travel to every body present: each heard at its
+        loudness there (walls attenuate it), a sleeper woken by a loud one and deaf to the
+        rest. Words loud enough to understand are heard as a line (a name introduced is
+        learned, and a person takes the line in), quieter ones as a voice; a body hears its
+        own words through its own ears. Then they are gone."""
         listeners = [a for a in self.agents.values() if a.present]
         for noise in self._noises:
             for listener in listeners:
@@ -1761,6 +1861,9 @@ class World(WorldClient):
         return self.outdoor_c()
 
     def _live(self, agent: Agent) -> None:
+        """One tick of a being's needs (``Needs.update``) and what follows from them: its
+        battery empty (API 3), it falls asleep when it is exhausted and faints when its health
+        fails; asleep, it wakes rested by day, or in pain."""
         needs = agent.needs
         in_bed = agent.seat is not None and self.furniture[agent.seat].kind == "bed"
         needs.update(TICK_SECONDS, asleep=agent.asleep, posture=agent.posture, in_bed=in_bed,
@@ -1784,6 +1887,7 @@ class World(WorldClient):
 
     # -------------------------------------------------------------- the world --
     def set_fire(self, lit: bool, hearth: str = "hearth") -> None:
+        """Light or put out the fire on ``hearth``; nothing in a home without one."""
         if hearth in self.furniture:                     # a home without a hearth has no fire
             self.furniture[hearth].lit = lit
 
@@ -1843,9 +1947,11 @@ class World(WorldClient):
         return mark
 
     def clear_marks(self, name: str) -> None:
+        """Take every mark off ``name``'s skin."""
         self.agent(name).marks.clear()
 
     def cover_mirror(self, covered: bool = True, mirror: str = "mirror") -> None:
+        """Cover or uncover ``mirror`` (covered, it reflects nothing)."""
         self.mirrors[mirror].covered = covered
 
     def move_thing(self, thing_id: str, to: str, at: Optional[Tuple[float, float]] = None) -> None:
@@ -1867,6 +1973,8 @@ class World(WorldClient):
             self._place_on_floor(thing, x, y)
 
     def place_agent(self, name: str, x: float, y: float, heading: Optional[float] = None) -> None:
+        """Stand ``name`` at the free spot nearest (x, y), facing ``heading`` when given,
+        ending what it was doing."""
         agent = self.agent(name)
         agent.seat, agent._seat_z, agent.posture = None, 0.0, "standing"
         agent.skill, agent.queued = None, None
@@ -1875,6 +1983,7 @@ class World(WorldClient):
             agent.heading = wrap(heading)
 
     def lay_in_bed(self, name: str, asleep: bool = True, bed: str = "bed") -> None:
+        """Lay ``name`` in ``bed``, asleep or not, ending what it was doing."""
         agent = self.agent(name)
         furn = self.furniture[bed]
         agent.skill, agent.queued = None, None
@@ -1887,6 +1996,8 @@ class World(WorldClient):
 
     # ------------------------------------------------------------------ senses --
     def light_at(self, x: float, y: float, z: float = 1.0) -> float:
+        """How lit (x, y) is now, by the sun, the lamps and the fire (``z`` is not used: the
+        light is the same at every height)."""
         return self._light_with(self._light_sources(), x, y)
 
     def _light_sources(self):
@@ -2008,6 +2119,9 @@ class World(WorldClient):
         return targets
 
     def _person_state(self, other: Agent, facing: float) -> Dict[str, object]:
+        """What can be seen of another body (``Seen.state``): its posture, which way it faces
+        and how fast it moves, what it holds, its gesture, whether it is speaking or asleep,
+        its look (the being's, or a copy of it) and, awake, a person's expression."""
         state: Dict[str, object] = {"posture": other.posture, "facing": _r(facing),
                                     "moving": _r(other.speed)}
         if other.holding:
@@ -2206,6 +2320,10 @@ class World(WorldClient):
         return sorted(seen.values(), key=lambda s: (s.distance, s.id))
 
     def observe(self, name: str) -> Observation:
+        """What ``name`` senses now (see the module): what it sees, its body (needs, touch,
+        hands, the skill under way, its battery and temperatures), everything it heard and
+        felt since its last observation, and its view (through its sensors when it has real
+        ones) and the activity it is taking in. What it heard and felt is then cleared."""
         agent = self.agent(name)
         fov = sensing.fov(agent)                     # API 3: its camera's field of view
         faces = bool(agent.view_size)                # where faces are in its view, if it has one

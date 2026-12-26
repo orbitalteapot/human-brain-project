@@ -66,6 +66,9 @@ class Locale:
     precipitation_mm: Tuple[float, ...] = OSLO_PRECIPITATION_MM
 
     def zone(self) -> Optional[dt.tzinfo]:
+        """The house's time zone from the zone database; None when this machine has none (or
+        does not know the zone), and then the file's own rule (``utc_offset_hours``,
+        ``summer_time``) is used."""
         if ZoneInfo is None:
             return None
         try:
@@ -104,6 +107,7 @@ class Locale:
         return wall.replace(tzinfo=zone).utcoffset().total_seconds() / 3600.0
 
     def today(self) -> dt.date:
+        """The date in the house now."""
         return self.now().date()
 
     def where(self) -> str:
@@ -134,12 +138,15 @@ _LOADED: Dict[str, Tuple[Tuple[str, int, int, int], "Locale"]] = {}
 
 
 def _read_locale(path: Path) -> Locale:
+    """The locale a file gives: its known fields (any others are ignored), the latitude and
+    longitude as numbers, and the climate's twelve months of each. Raises ValueError for a
+    file that is not JSON, a place off the earth, or a climate without twelve months."""
     data = json.loads(path.read_text())
     known = {f: data[f] for f in Locale.__dataclass_fields__ if f in data}
-    for name in ("latitude", "longitude"):
+    for name, limit in (("latitude", 90.0), ("longitude", 180.0)):
         if name in known:
             known[name] = float(known[name])
-            if not -90.0 <= known[name] <= 180.0:
+            if not -limit <= known[name] <= limit:
                 raise ValueError(f"{path}: {name} {known[name]} is not on the earth")
     if "utc_offset_hours" in known:
         known["utc_offset_hours"] = float(known["utc_offset_hours"])
@@ -203,16 +210,18 @@ class Observance:
 
 def easter(year: int) -> dt.date:
     """Easter Sunday in the Gregorian calendar (the anonymous computus)."""
+    # The letters are the published algorithm's (Meeus, "Astronomical Algorithms"); its l is
+    # written L here, which cannot be misread as 1.
     a, b, c = year % 19, year // 100, year % 100
     d, e = b // 4, b % 4
     f = (b + 8) // 25
     g = (b - f + 1) // 3
     h = (19 * a + b - d - g + 15) % 30
     i, k = c // 4, c % 4
-    l = (32 + 2 * e + 2 * i - h - k) % 7
-    m = (a + 11 * h + 22 * l) // 451
-    month = (h + l - 7 * m + 114) // 31
-    day = (h + l - 7 * m + 114) % 31 + 1
+    L = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * L) // 451
+    month = (h + L - 7 * m + 114) // 31
+    day = (h + L - 7 * m + 114) % 31 + 1
     return dt.date(year, month, day)
 
 

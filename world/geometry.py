@@ -48,6 +48,8 @@ def side(x: float, y: float, ax: float, ay: float, bx: float, by: float) -> floa
 
 
 def point_segment_distance(px: float, py: float, ax: float, ay: float, bx: float, by: float) -> float:
+    """The distance from (px, py) to the nearest point of the segment a-b (to a itself when
+    the segment has no length)."""
     dx, dy = bx - ax, by - ay
     length2 = dx * dx + dy * dy
     if length2 <= 0.0:
@@ -58,6 +60,7 @@ def point_segment_distance(px: float, py: float, ax: float, ay: float, bx: float
 
 
 def point_rect_distance(px: float, py: float, x0: float, y0: float, x1: float, y1: float) -> float:
+    """The distance from (px, py) to the rectangle (x0, y0)-(x1, y1); 0 inside it."""
     dx = max(x0 - px, 0.0, px - x1)
     dy = max(y0 - py, 0.0, py - y1)
     return math.hypot(dx, dy)
@@ -107,6 +110,7 @@ class Occluders:
         return self._shown[1]
 
     def set_active(self, tag: str, active: bool) -> None:
+        """Switch every segment tagged ``tag`` on or off (a door opened or closed)."""
         for index, name in enumerate(self.segment_tags):
             if name == tag:
                 self.active[index] = active

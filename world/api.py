@@ -84,6 +84,8 @@ SEEN_FIELDS = frozenset(Seen.__dataclass_fields__)
 
 @dataclass
 class Heard:
+    """One line of words heard: who said it (when the voice is known), what, and from where."""
+
     speaker: str                   # who, if the voice is known; "" if not
     text: str
     bearing: float = 0.0
@@ -102,6 +104,8 @@ class Heard:
 
 @dataclass
 class Sound:
+    """One sound heard that is not words, and from where."""
+
     kind: str                      # "footsteps", "door", "crash", "rain", "motors", ...
     bearing: float = 0.0
     distance: float = 0.0
@@ -198,6 +202,10 @@ class Media:
 
 @dataclass
 class Observation:
+    """Everything a body senses after a tick, with all it heard and felt since its last
+    observation (see the module): what it sees, hears and feels, its own body, and the bytes
+    of its view when it has eyes."""
+
     agent: str
     tick: int
     clock: float                   # world time of day in hours, 0..24
@@ -225,6 +233,9 @@ class Observation:
     limited: bool = False
 
     def to_dict(self) -> Dict[str, object]:
+        """The observation as JSON-ready data. The bytes (view, depth, film frames) are left
+        out: they travel beside it. Newer fields that are unset are left out too, so an older
+        client is sent exactly what it always was."""
         data = asdict(self)
         data.pop("view", None)
         data.pop("depth", None)
@@ -245,6 +256,9 @@ class Observation:
     @staticmethod
     def from_dict(data: Dict[str, object], view: Optional[bytes] = None,
                   depth: Optional[bytes] = None) -> "Observation":
+        """An observation from its JSON (``to_dict``) and the bytes that came beside it.
+        Fields this version does not know (a newer world's) are dropped; without depth bytes
+        the depth size is 0."""
         data = dict(data)
         data.pop("depth", None)
         data["seen"] = [s if isinstance(s, Seen) else
@@ -288,6 +302,7 @@ class Action:
     page: Optional[Dict[str, str]] = None
 
     def to_dict(self) -> Dict[str, object]:
+        """The action as JSON-ready data; ``page`` only when there is one."""
         data = asdict(self)
         if data.get("page") is None:
             data.pop("page", None)        # only a being at its computer ever sends one
@@ -295,6 +310,7 @@ class Action:
 
     @staticmethod
     def from_dict(data: Dict[str, object]) -> "Action":
+        """An action from its JSON (``to_dict``)."""
         data = dict(data)
         if "look" in data:
             data["look"] = tuple(data["look"])
@@ -309,6 +325,8 @@ class WorldClient:
     """
 
     def join(self, name: str, kind: str = "being") -> Observation:          # pragma: no cover
+        """Put a body called ``name`` into the world as ``kind`` ("being" or "visitor");
+        returns its first observation."""
         raise NotImplementedError
 
     def act(self, name: str, action: Action) -> Observation:                # pragma: no cover
@@ -316,4 +334,5 @@ class WorldClient:
         raise NotImplementedError
 
     def leave(self, name: str) -> None:                                      # pragma: no cover
+        """Take ``name``'s body out of the world."""
         raise NotImplementedError

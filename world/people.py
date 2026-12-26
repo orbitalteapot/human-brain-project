@@ -77,6 +77,10 @@ import numpy as np
 
 @dataclass
 class Belief:
+    """Where a person believes a thing is: on or in what (None: they know it is not where they
+    last saw it), in which room and at what point, since which tick, and how they came to
+    believe it."""
+
     where: Optional[str]                     # furniture id, "floor", container id, agent id; None: unknown
     zone: str
     x: float
@@ -88,6 +92,12 @@ class Belief:
 
 @dataclass
 class Character:
+    """A person as their role card describes them: name, height, colour and walking speed,
+    whether they hold the front door's key, their day (``schedule``: the hour and the plan of
+    each part), what they know is inside the containers, their small talk, whether they talk
+    at all, a line on who they are, the role card a model plays them from, their bed and their
+    own model endpoint."""
+
     name: str
     height: float
     color: Tuple[float, float, float]
@@ -123,6 +133,8 @@ def load_household(path: Optional[os.PathLike] = None) -> Dict[str, object]:
 
 
 def character_of(card: Dict[str, object]) -> Character:
+    """A ``Character`` from a role card of the household file (the defaults where the card
+    says nothing)."""
     return Character(
         str(card["name"]), float(card.get("height", 1.7)), tuple(card.get("color", (0.5, 0.5, 0.5))),
         speed=float(card.get("speed", 1.2)), key=bool(card.get("key", False)),
@@ -255,6 +267,7 @@ class Person:
                     self.beliefs[thing.id] = replace(self._truth(thing), source="assumed")
 
     def where_is(self, thing: str) -> Optional[Belief]:
+        """What they believe of where ``thing`` is, or None when they do not know."""
         belief = self.beliefs.get(thing)
         return belief if belief is not None and belief.where is not None else None
 
@@ -267,6 +280,9 @@ class Person:
         return belief if belief is not None and belief.where is not None else None
 
     def believed_inside(self, container: str) -> Optional[List[str]]:
+        """The kinds of things they believe are in ``container``: what they know is inside it
+        (its label, or what they put or saw there), else what their beliefs put there; empty
+        for nothing."""
         if container in self.inside:
             return list(self.inside[container])
         kinds = [self.world.things[t].kind if t in self.world.things else t
@@ -430,10 +446,15 @@ class Person:
 
     # ----------------------------------------------------------------- talk --
     def hear(self, speaker: Agent, text: str, level: float) -> None:
+        """A line someone else said reached them loud enough to understand (at ``level``): it
+        waits for their next decision."""
         if speaker.id != self.agent.id:
             self.inbox.append((speaker, text, level))
 
     def touched_by(self, other: Agent) -> None:
+        """``other`` touched them: they answer with a greeting when it is their turn
+        (``world/conversation.py``), closing the conversation if it is time; the look-alike
+        says nothing."""
         if not self.character.talks:
             return
         turn = self.conversations.turn(self.world.tick, other.id, kind="touch")
@@ -449,6 +470,8 @@ class Person:
         self._queue(line, soon=True, reply=other.kind == "being", to=other.id)
 
     def answer(self, question: str, asker: Optional[Agent] = None) -> str:
+        """Their answer to ``question`` from ``asker``, always (``World.ask``: the measures'
+        and the scenarios' questions, which are not paced)."""
         return self.world.mind.answer(self, asker, question)
 
     def _queue(self, text: str, soon: bool = False, reply: bool = False, to: str = "") -> None:
@@ -461,6 +484,10 @@ class Person:
         self.replies.append((self.world.tick + delay, text, to))
 
     def _addressed(self, speaker: Agent, text: str) -> bool:
+        """Whether ``text`` from ``speaker`` is said to them: it names them; it names another
+        person of the house (then it is not); a person speaking talks to someone else; someone
+        they have been talking with in the last 20 seconds is talking to them; else they are
+        spoken to when they are the person nearest the speaker, within 6 m."""
         world, me = self.world, self.agent
         words = set(_words(text))
         if me.name.lower() in words:
@@ -470,7 +497,7 @@ class Person:
                 return False
         if speaker.kind == "person":
             return False
-        if world.tick - self.conversing.get(speaker.id, -10_000) < 100:
+        if world.tick - self.conversing.get(speaker.id, -10_000) < 100:     # spoke with them in the last 20 s
             return True
         nearest, best = None, None
         for other in world.agents.values():
@@ -558,6 +585,10 @@ class Person:
                                           self.character.schedule, date)
 
     def _active(self) -> Optional[Tuple[Tuple[int, int], str]]:
+        """The part of their day under way now: its key (day, index) and its plan's name. Each
+        part begins at its hour moved by a small jitter of their own; before today's first
+        part, yesterday's last runs on (New Year's Eve's goes past midnight). None when they
+        have no day at all."""
         day, hour = self.world.day, self.world.clock
         schedule = self.schedule_of(day)
         active = None
@@ -627,6 +658,10 @@ class Person:
         return lit
 
     def _schedule(self) -> None:
+        """Start the part of their day that is due, once (never while a scenario has them): a
+        goal under way is cancelled for it, its lines are left out right after a household
+        mode, and an arrival comes first when they are out for a part spent at home. While the
+        household's mode keeps them away, only the routine's name moves on."""
         if self.scripted:
             return
         active = self._active()
@@ -663,17 +698,22 @@ class Person:
 
     @property
     def idle(self) -> bool:
+        """Whether their plan has nothing left in it."""
         return not self.plan
 
     # --------------------------------------------------------------- ticking --
     def decide(self) -> Action:
+        """Their action this tick: the part of the day due, their goal checked, the model's
+        replies taken in, the lines said to them answered when it is their turn, the
+        household's mode kept (out of the room, out of the house), the next step of their
+        plan, and a line that is due said (unless they hold back while a visitor speaks)."""
         world, me = self.world, self.agent
         self._schedule()
         self._check_goal()
         if hasattr(world.mind, "poll"):
             for text in world.mind.poll(self):
                 self._queue(text, soon=True, reply=True, to=self._thinking.popleft() if self._thinking else "")
-        for speaker, text, level in self.inbox:
+        for speaker, text, _level in self.inbox:       # only lines loud enough to understand reach it
             if self.character.talks and self._addressed(speaker, text) and self._may_answer(speaker):
                 self._take_turn(speaker, text)
         self.inbox = []
@@ -776,6 +816,10 @@ class Person:
                     self.conversations.said(str(entry.get("to", "")))
 
     def after_tick(self) -> None:
+        """After the world's tick: their mood moves on (a bump hurts it); what they sensed is
+        kept for their runner; a put they tried is checked (tried again, then dropped after
+        three tries) and believed where it went; they look round every fifth tick; leaving a
+        room is noticed (its lamp turned off a while after) and a dark room's lamp lit."""
         world, me = self.world, self.agent
         self.mood.step(TICK_SECONDS)                                       # friendship
         if any("bump" in str(e) for e in me.events):                      # friendship
@@ -909,6 +953,8 @@ class Person:
         return self.mode_state()
 
     def mode_state(self) -> Dict[str, object]:
+        """Their household mode as it is reported: the mode, its room, since when, whether
+        they are in the house and where, and whether a scenario has them."""
         world, me = self.world, self.agent
         return {"name": me.name, "mode": self.mode, "room": self.mode_room, "since": self.mode_since,
                 "present": me.present, "zone": world.place.zone_at(me.x, me.y) if me.present else "away",
@@ -921,6 +967,9 @@ class Person:
             me._seat_z = 0.0
 
     def _go_away(self, immediate: bool) -> None:
+        """Leave the house for the ``away`` mode: their goal and pending lines dropped. With
+        ``immediate`` they are gone at once, putting down what they hold; else they wake, turn
+        off their screen, stand, put things away and walk out of the gate."""
         world, me = self.world, self.agent
         if self.goal is not None:
             self._end_goal("cancelled", "asked to leave the house", restore=False)
@@ -1270,6 +1319,9 @@ class Person:
 
     # ----------------------------------------------------------------- steps --
     def _run(self) -> Action:
+        """Work through their plan: steps that take no time chain within the tick (eight at
+        most), and the first that needs one gives this tick's action. A goal whose steps are
+        all done ends, and the routine carries on."""
         for _ in range(8):                         # instantaneous steps chain within a tick
             if self.goal is not None and not self.plan:
                 self._end_goal("done", "")         # the goal is done: the routine carries on
@@ -1289,6 +1341,10 @@ class Person:
         return Action()
 
     def _exec(self, step: tuple) -> Tuple[bool, Optional[Action]]:
+        """One step of a plan, ``(kind, *arguments)``: whether it is done, and the action it
+        takes this tick, if any. The kinds: say, wait, verb, fidget, screen, drop, stand,
+        arrive, leave, goto, face, sit, fetch, put, open, close, give, rest, look, put_away,
+        fire, lock, unlock, shut, restock and tidy; an unknown step is skipped."""
         kind = step[0]
         world, me = self.world, self.agent
         if kind == "say":
@@ -1549,6 +1605,8 @@ class Person:
         return False, Action(turn=max(-1.0, min(1.0, delta / (TURN_RATE * TICK_SECONDS))))
 
     def _point(self, target) -> Tuple[float, float]:
+        """The point (x, y) a target stands for: a point itself, a waypoint, a piece of
+        furniture's place to stand (else its centre), a thing where it is, or a body."""
         world = self.world
         if isinstance(target, tuple):
             return target
@@ -1607,6 +1665,8 @@ class Person:
         return min(names, key=lambda n: math.hypot(place.waypoints[n][0] - x, place.waypoints[n][1] - y))
 
     def _clear(self, x0: float, y0: float, x1: float, y1: float) -> bool:
+        """Whether a body can walk straight from (x0, y0) to (x1, y1): no wall crosses the
+        line (a door may), and nothing solid but a door stands on it, checked every 20 cm."""
         world = self.world
         doors = world.doors
         for tag in world.blockers.crossings((x0, y0), (x1, y1)):
@@ -1621,6 +1681,11 @@ class Person:
         return True
 
     def _goto(self, target) -> Tuple[bool, Optional[Action]]:
+        """Walk to ``target`` (a point, a waypoint, furniture, a thing or a body: near enough
+        to reach it) along the route through the house's doorways: a closed door on the way is
+        opened (unlocked first by someone with the key; without it they say it is locked and
+        stop). A waypoint it has been stuck on for eight seconds is skipped, and after twenty
+        it steps there directly. Returns whether it has arrived, and this tick's action."""
         world, me = self.world, self.agent
         if me.posture != "standing":
             return False, Action(verb="stand")
@@ -1657,6 +1722,7 @@ class Person:
         moved = math.hypot(me.x - self.state["last"][0], me.y - self.state["last"][1])
         self.state["last"] = (me.x, me.y)
         self.state["stuck"] = 0 if moved > 0.02 else self.state["stuck"] + 1
+        # Stuck 40 ticks (8 s): skip this waypoint; 100 (20 s): step there directly (the module's promise).
         if self.state["stuck"] == 40 and len(route) > 1:
             route.pop(0)
         if self.state["stuck"] >= 100:
@@ -1779,6 +1845,11 @@ class Person:
         return self._face(centre)
 
     def _put(self, thing_id: str, target: Optional[str]) -> Tuple[bool, Optional[Action]]:
+        """Put ``thing_id`` on or in ``target`` (with ``target`` None: what they hold, on
+        ``thing_id``), fetching it first: walk there, open a shut box or the fridge, turn to
+        reach, put it, and close the lid or the door after. Dropped after two tries that
+        failed; anything but a thing or furniture to put it on is a drop. Returns whether it
+        is done, and this tick's action."""
         world, me = self.world, self.agent
         if target is None:
             thing_id, target = me.holding, thing_id
@@ -1847,6 +1918,8 @@ def _words(text: str) -> List[str]:
 
 
 def _shortest(place, start: str, goal: str) -> List[str]:
+    """The shortest way from waypoint ``start`` to ``goal`` along the house's edges
+    (Dijkstra), both ends included; ``[goal]`` alone when there is no way."""
     graph: Dict[str, List[Tuple[str, float]]] = {}
     for a, b in place.edges:
         (ax, ay), (bx, by) = place.waypoints[a], place.waypoints[b]
