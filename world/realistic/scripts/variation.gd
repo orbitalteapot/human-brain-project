@@ -51,8 +51,8 @@ static func r4(value: float) -> float:
 	return floor(value * 10000.0 + 0.5) / 10000.0
 
 
-## The dice are a prefix ("seed|day|"); every number is named by a key, so the order things
-## are asked in does not matter.
+## The day's dice for a seed and a world day. The dice are a prefix ("seed|day|"); every
+## number is named by a key, so the order things are asked in does not matter.
 static func dice_for(seed_value: int, day: int) -> String:
 	return "%d|%d|" % [seed_value, day]
 

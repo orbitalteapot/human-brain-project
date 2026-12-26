@@ -204,7 +204,8 @@ func _stage_people(world, shot: Dictionary) -> void:
 			a.controller.do([["wait", 600.0]])
 
 
-## One person says one of their lines at the shot's second t: [t, name, text].
+## Says the shot's lines ([t, name, text]: a person says one of their lines at the shot's
+## second t) whose second falls in [t0, t1): the frame just shown.
 func _say_lines(world, shot: Dictionary, t0: float, t1: float) -> void:
 	for line in shot.get("lines", []):
 		if float(line[0]) >= t0 and float(line[0]) < t1:

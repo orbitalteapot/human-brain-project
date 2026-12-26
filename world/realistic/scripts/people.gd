@@ -56,10 +56,13 @@ static var _nature: Dictionary = {}
 static var guard_log: Array = []           # [who, why, the line it replaced]
 
 
+## world/household.json, found from the Godot project's folder (world/realistic).
 static func default_path() -> String:
 	return ProjectSettings.globalize_path("res://").path_join("../household.json").simplify_path()
 
 
+## The household file (--household, else world/household.json), read once. A file that
+## cannot be read is said, and the house has no household.
 static func data() -> Dictionary:
 	if _data.is_empty():
 		var path: String = household_path if household_path != "" else default_path()
@@ -72,10 +75,12 @@ static func data() -> Dictionary:
 	return _data
 
 
+## The household's role cards, one per person.
 static func household() -> Array:
 	return data().get("household", [])
 
 
+## The household's plans (routines), by name.
 static func plans() -> Dictionary:
 	var out = {}
 	var all: Dictionary = data().get("plans", {})
@@ -85,6 +90,7 @@ static func plans() -> Dictionary:
 	return out
 
 
+## The goals a hosted person may choose, by name.
 static func goals() -> Dictionary:
 	var out = {}
 	var all: Dictionary = data().get("goals", {})
@@ -94,10 +100,13 @@ static func goals() -> Dictionary:
 	return out
 
 
+## How hosted people are run (how often they perceive, how long a model may take to answer,
+## ...).
 static func host_settings() -> Dictionary:
 	return data().get("host", {})
 
 
+## A person's role card by name, or {}.
 static func card(person_name: String) -> Dictionary:
 	for c in household():
 		if str(c.get("name", "")) == person_name:
@@ -108,6 +117,10 @@ static func card(person_name: String) -> Dictionary:
 # ------------------------------------------------------------- what they are --
 # The owner's decision (world/nature.py): a person never claims to be human and never
 # reveals that they are a model; asked what they are, they deflect to the owner.
+
+## The household file's "nature": the deflection, the rule a model is told, and the patterns
+## that recognise a question about what they are, a claim to be human and a revelation of a
+## model. The patterns are compiled once; one that does not compile is said and left out.
 static func nature() -> Dictionary:
 	if _nature.is_empty():
 		var spec: Dictionary = data().get("nature", {})
@@ -123,10 +136,12 @@ static func nature() -> Dictionary:
 	return _nature
 
 
+## A line with its whitespace collapsed to single spaces, as the patterns read it.
 static func _one_line(text: String) -> String:
 	return " ".join(text.replace("\n", " ").replace("\t", " ").split(" ", false))
 
 
+## Whether a line asks what they are (the household file's "questions").
 static func asks_nature(text: String) -> bool:
 	var line := _one_line(text)
 	for re in nature()["questions"]:
@@ -135,8 +150,10 @@ static func asks_nature(text: String) -> bool:
 	return false
 
 
+## A line a person is about to say, checked against the owner's decision: [the line to
+## speak, why it was replaced ("claim" | "revelation") or ""]. A line that claims to be
+## human or reveals a model is replaced by the deflection, and kept in ``guard_log``.
 static func guard(text: String, who: String = "") -> Array:
-	# [the line to speak, why it was replaced ("claim" | "revelation") or ""]
 	var line := _one_line(text)
 	var why := ""
 	for re in nature()["claims"]:
@@ -155,14 +172,17 @@ static func guard(text: String, who: String = "") -> Array:
 
 # ---------------------------------------------------------- household modes --
 # The admin message {"type": "household_mode", "mode", "people", "room", "immediate", "by"}
-# (no "mode": the status only). The events live on the world (its metadata), as the
-# reference world keeps them in world.household_events.
+# (no "mode": the status only).
+
+## The household's events (modes set, people moving between rooms), kept on the world (its
+## metadata), as the reference world keeps them in world.household_events.
 static func household_events(world) -> Array:
 	if not world.has_meta("household_events"):
 		world.set_meta("household_events", [])
 	return world.get_meta("household_events")
 
 
+## Keeps a household event (the last 500).
 static func note_household(world, entry: Dictionary) -> void:
 	var kept: Array = household_events(world)
 	kept.append(entry)
@@ -170,6 +190,8 @@ static func note_household(world, entry: Dictionary) -> void:
 		kept.remove_at(0)
 
 
+## The room a name means ("living_room", "the kitchen"'s first word, a waypoint or a piece
+## of furniture in it), or "".
 static func resolve_room(world, room: String) -> String:
 	var text := " ".join(room.replace("_", " ").replace("-", " ").to_lower().split(" ", false))
 	for z in world.layout.zones:
@@ -183,8 +205,8 @@ static func resolve_room(world, room: String) -> String:
 	return ""
 
 
+## The room the being is in (the first being present, by id): where a session is.
 static func session_room(world) -> String:
-	# The room the being is in (the first being present, by id): where a session is.
 	var ids = []
 	for a in world.agents.values():
 		if a.kind == "being" and a.present:
@@ -196,6 +218,8 @@ static func session_room(world) -> String:
 	return world.layout.zone_at(Vector2(b.x, b.y))
 
 
+## The household's modes now: each person's, the household's as one ("mixed" when they
+## differ), the last 50 events, and the modes there are.
 static func household_status(world) -> Dictionary:
 	var people = {}
 	var modes = {}
@@ -211,8 +235,12 @@ static func household_status(world) -> Dictionary:
 	return {"mode": overall, "people": people, "events": kept.slice(maxi(0, kept.size() - 50)), "modes": MODES}
 
 
+## {"ok": true, "event", "household"}, or {"error": why}.
+##
+## Sets a mode for the people named (or all): "elsewhere" keeps them out of the room named,
+## or the being's room; ``immediate`` moves them at once rather than letting them walk. The
+## event is kept and returned with the household's status.
 static func household_mode(world, m: Dictionary) -> Dictionary:
-	# {"ok": true, "event", "household"}, or {"error": why}.
 	var mode_ = m.get("mode", null)
 	if mode_ == null or str(mode_) == "":
 		return {"ok": true, "household": household_status(world)}
@@ -264,6 +292,10 @@ static func household_mode(world, m: Dictionary) -> Dictionary:
 	return {"ok": true, "event": event, "household": household_status(world)}
 
 
+## One person of the house: their body (``agent``), role card and random streams, their
+## beliefs (where things are, what is in the containers, what others believe), their plan
+## and routine, the conversations they are in and the lines they will say, a goal when a
+## person-runner hosts them, and their household mode.
 class Person:
 	var world
 	var agent
@@ -315,6 +347,10 @@ class Person:
 	var _resume_quietly = false        # a day resumed after a mode: without its lines
 	var _kept_out = false              # elsewhere moved them or skipped a step
 
+	## A person for a body and role card, seeded: their routines and their conversations
+	## each draw from a random stream of their own. They start believing where every thing
+	## in view of the house is (not what a shut box holds), and what their card says is in
+	## the containers.
 	func _init(w, a, ch: Dictionary, s: int) -> void:
 		world = w
 		agent = a
@@ -326,12 +362,18 @@ class Person:
 		_init_beliefs()
 
 	# --------------------------------------------------------------- beliefs --
+	## A belief made from where a thing truly is now: what holds it or what it is on, the
+	## room, the point, the tick; "saw".
 	func _truth(t) -> Dictionary:
 		var p: Vector3 = world.thing_position(t)
 		var where = t.held_by if t.held_by != null else t.on
 		return {"where": where, "zone": world.layout.zone_at(Vector2(p.x, p.y)), "x": p.x, "y": p.y, "z": p.z,
 			"tick": world.tick, "source": "saw"}
 
+	## Their first beliefs: every thing where it is, "assumed" (not one inside a shut box
+	## with a lid); a lidded container holds what their card says it does
+	## (``knows_inside``), else what its label says; and what their card says is inside,
+	## where it is.
 	func _init_beliefs() -> void:
 		for t in world.things.values():
 			if world.things.has(str(t.on)):
@@ -352,10 +394,13 @@ class Person:
 					b2["source"] = "assumed"
 					beliefs[t.id] = b2
 
+	## Where they believe a thing is (a belief), or null when they do not know.
 	func where_is(thing: String):
 		var b = beliefs.get(thing, null)
 		return b if b != null and b["where"] != null else null
 
+	## Where they believe another person believes a thing is (their own belief, for
+	## themselves), or null.
 	func thinks_where(other_name: String, thing: String):
 		var other = world.agent(other_name)
 		if other == null:
@@ -365,6 +410,8 @@ class Person:
 		var b = others.get(other.id, {}).get(thing, null)
 		return b if b != null and b["where"] != null else null
 
+	## What they believe is in a container: kinds, as they last saw inside it or were told,
+	## else what they believe is on it.
 	func believed_inside(container: String) -> Array:
 		if inside.has(container):
 			return inside[container].duplicate()
@@ -374,6 +421,8 @@ class Person:
 				kinds.append(world.things[tid].kind if world.things.has(tid) else tid)
 		return kinds
 
+	## Someone told them where a thing is: they believe it ("told"), and when it is a lidded
+	## container, that the thing is inside.
 	func tell(thing: String, where: String) -> void:
 		var x = 0.0
 		var y = 0.0
@@ -398,6 +447,10 @@ class Person:
 			if not list.has(kind):
 				list.append(kind)
 
+	## They look (once a second, staggered): every thing in view is believed where it is,
+	## and what is in an open box is known; a belief about a thing that should be in view
+	## and is not is lost (``_notice_missing``); what others in view can see is noted
+	## (``_model_others``); and they greet or answer whoever they see (``_react``).
 	func look(fov: float = C.PERSON_FIELD_OF_VIEW) -> void:
 		var me = agent
 		if not me.present or me.asleep:
@@ -434,8 +487,8 @@ class Person:
 		_model_others(seen_agents, seen_things)
 		_react(seen_agents)
 
+	## Whether this person can see another body now (wide field, line of sight, light).
 	func sees(other) -> bool:
-		# Whether this person can see another body now (wide field, line of sight, light).
 		var me = agent
 		if not me.present or me.asleep or not other.present:
 			return false
@@ -450,9 +503,9 @@ class Person:
 				return true
 		return false
 
+	## Someone moved a thing: if I saw them do it, I know where it went, and so do they (the
+	## reference world's witness: the thing itself may be out of my sight, behind a table).
 	func witness(actor, thing_id: String) -> void:
-		# Someone moved a thing: if I saw them do it, I know where it went, and so do they (the
-		# reference world's witness: the thing itself may be out of my sight, behind a table).
 		var t = world.things.get(thing_id, null)
 		if t == null or actor == agent or not sees(actor):
 			return
@@ -470,6 +523,10 @@ class Person:
 			if not kinds.has(t.kind):
 				kinds.append(t.kind)
 
+	## A belief about a thing that should be in view and is not is lost ("missing"): it is
+	## in their room, within 6 m, in their field of view and its vertical field, lit, and
+	## nothing stands between. A thing believed held, inside a shut box, or in a shut fridge
+	## cannot be checked.
 	func _notice_missing(seen_ids: Dictionary, fov: float) -> void:
 		var me = agent
 		var zone: String = world.layout.zone_at(Vector2(me.x, me.y))
@@ -505,6 +562,9 @@ class Person:
 				lost["source"] = "missing"
 				beliefs[tid] = lost
 
+	## For each person they see who is awake, what that person can see too (within 12 m, in
+	## their field of view, line of sight clear) or holds is believed of them: second-order
+	## beliefs.
 	func _model_others(seen_agents: Array, seen_things: Array) -> void:
 		for pair in seen_agents:
 			var other = pair[0]
@@ -524,10 +584,14 @@ class Person:
 					model[t.id] = _truth(t)
 
 	# ------------------------------------------------------------------- talk --
+	## Something said within their hearing: kept for their next decision (not what they said
+	## themselves).
 	func hear(speaker, text: String, level: float) -> void:
 		if speaker.id != agent.id:
 			inbox.append([speaker, text, level])
 
+	## Someone touched them: "Oh! Hello." when it is their turn to answer (conversation.gd),
+	## closing the conversation when it has run its length.
 	func touched_by(other) -> void:
 		if not talks or silent_twin:
 			return
@@ -543,9 +607,9 @@ class Person:
 			conversing[other.id] = world.tick
 		_queue(line, true, other.kind == "being", other.id)
 
+	## reply: it answers someone; in quiet nothing else is said, and away says nothing
+	## (a scenario's script outranks both). to: the body whose turn it answers.
 	func _queue(text: String, soon: bool = false, reply: bool = false, to: String = "") -> void:
-		# reply: it answers someone; in quiet nothing else is said, and away says nothing
-		# (a scenario's script outranks both). to: the body whose turn it answers.
 		if text == "" or silent_twin:
 			return
 		if not scripted and (mode == "away" or (mode == "quiet" and not reply)):
@@ -553,6 +617,10 @@ class Person:
 		var delay = 1 if soon else 2 + rng.randi_range(0, 3)
 		replies.append([world.tick + delay, text, to])
 
+	## Whether a line was said to them: it names them; or, naming no one else of the house,
+	## comes from someone who is not one of the household, and either they are talking with
+	## the speaker already (in the last 100 ticks) or they are the nearest person to the
+	## speaker, within 6 m.
 	func _addressed(speaker, text: String) -> bool:
 		var me = agent
 		var w = C.words(text)
@@ -576,6 +644,10 @@ class Person:
 				best = d
 		return nearest == me and best < 6.0
 
+	## Answers whom they see: the day's first greeting (with their name the first time, and
+	## the day's own greeting), a wave and a point answered in turn. Within 7 m, not the
+	## household and not asleep. In quiet only the being's wave is answered; elsewhere
+	## nothing is called into the session's room.
 	func _react(seen_agents: Array) -> void:
 		var me = agent
 		if silent_twin:
@@ -620,8 +692,8 @@ class Person:
 					elif other.gesture == "point" and other.gesture_target != null:
 						_gesture_turn(other, world.mind.name_of(self, other, str(other.gesture_target)))
 
+	## A wave or a point answered, when it is their turn (conversation.gd).
 	func _gesture_turn(other, line: String, reply: bool = false) -> void:
-		# A wave or a point answered, when it is their turn (conversation.gd).
 		var turn = conversations.turn(world.tick, other.id, "", false, "gesture")
 		if turn == null:
 			return
@@ -633,21 +705,25 @@ class Person:
 		_queue(line, false, reply, other.id)
 
 	# --------------------------------------------------------------- schedule --
+	## How far (±0.1 h, six minutes) a schedule's step moves on a day, the same every run
+	## for the same person and day.
 	func _jitter(d: int, index: int) -> float:
 		var r = RandomNumberGenerator.new()
 		r.seed = seed_value * 1009 + d * 31 + index
 		return r.randf_range(-0.1, 0.1)
 
+	## Their day on world day d: a day the year keeps may change it (Christmas Eve dinner
+	## together, household_days.gd), a public holiday may give them their card's "holiday";
+	## without a date, always their usual one. As world/people.py's schedule_of.
 	func schedule_of(d: int) -> Array:
-		# Their day on world day d: a day the year keeps may change it (Christmas Eve dinner
-		# together, household_days.gd), a public holiday may give them their card's "holiday";
-		# without a date, always their usual one. As world/people.py's schedule_of.
 		var usual: Array = character.get("schedule", [])
 		var date: String = Days.date_of(world, d)
 		if date == "":
 			return usual
 		return Days.schedule_on(str(agent.name), usual, date)
 
+	## The part of their schedule they are in now: [[day, index], plan name], the last one
+	## begun (each start jittered); before today's first, yesterday's last.
 	func _active():
 		var d: int = world.day()
 		var hour: float = world.clock()
@@ -664,6 +740,11 @@ class Person:
 			active = [[d - 1, last], str(before[last][1])]
 		return active
 
+	## Puts them where their day has them now, at once (the world's start, a scenario's
+	## end): present at the part's place (asleep in their own bed if the part rests), or
+	## away; the plan's remaining steps from there. The one with the key locks the door out
+	## while they are all away; the fire is as their day has left it (``_fire_by_now``), and
+	## the dark room they are in gets its lamp.
 	func settle() -> void:
 		var me = agent
 		var active = _active()
@@ -711,11 +792,11 @@ class Person:
 			_light_room(_zone_now(), true)
 		world._sync_body(me, true)
 
+	## Whether their routine has left the fire lit when the world starts in the middle of their
+	## day: the last fire step of yesterday's parts and of today's up to the one running now,
+	## or null if their days light none (world/people.py's _fire_by_now). A world started at
+	## eleven on New Year's Eve has the fire Marit lit that evening still burning.
 	func _fire_by_now(key: Array):
-		# Whether their routine has left the fire lit when the world starts in the middle of their
-		# day: the last fire step of yesterday's parts and of today's up to the one running now,
-		# or null if their days light none (world/people.py's _fire_by_now). A world started at
-		# eleven on New Year's Eve has the fire Marit lit that evening still burning.
 		var d0: int = int(key[0])
 		var index: int = int(key[1])
 		var lit = null
@@ -729,6 +810,10 @@ class Person:
 						lit = bool(step[1])
 		return lit
 
+	## Each tick: when their day has moved on to its next part, its steps become their plan
+	## (a hosted goal gives way to it). Away, the day waits for them; back after a mode, its
+	## lines are left out once; a part at home begun while they are out begins with their
+	## arrival.
 	func _schedule() -> void:
 		if scripted:
 			return
@@ -757,9 +842,9 @@ class Person:
 		doing = active[1]
 		routine = active[1]
 
+	## Script this person (scenarios): routines stop; these steps run in order. A model
+	## hosting them is set aside: goals end, and their words are the templates'.
 	func do(steps: Array) -> void:
-		# Script this person (scenarios): routines stop; these steps run in order. A model
-		# hosting them is set aside: goals end, and their words are the templates'.
 		if goal != null:
 			_end_goal("cancelled", "a scenario is running", false)
 		_answer_awaiting(true)
@@ -768,10 +853,16 @@ class Person:
 		state = {}
 		doing = "scripted"
 
+	## Whether they have nothing left to do (their plan is empty).
 	func idle() -> bool:
 		return plan.is_empty()
 
 	# ---------------------------------------------------------------- ticking --
+	## Their part of a world tick, before bodies move (people decide): the day's schedule, a
+	## hosted goal's deadline, lines their model has finished, what was said to them
+	## (answered when it is their turn), a household mode's keeping out or away, then their
+	## plan's next step; and the line due now said, unless they hold back for a visitor
+	## talking to the being. Returns the action for their body.
 	func decide() -> Dictionary:
 		var me = agent
 		_schedule()
@@ -807,9 +898,9 @@ class Person:
 				replies.remove_at(due)
 		return action
 
+	## A line said to them: answered if it is their turn (conversation.gd), by whatever speaks
+	## for them (_respond), or the conversation closed.
 	func _take_turn(speaker, text: String) -> void:
-		# A line said to them: answered if it is their turn (conversation.gd), by whatever speaks
-		# for them (_respond), or the conversation closed.
 		var named: bool = C.words(text).has(agent.name.to_lower())
 		var grace: float = Conversation.TURN_SECONDS
 		if hosted and not scripted:            # their model's grace, and a little more
@@ -825,10 +916,10 @@ class Person:
 			conversing[speaker.id] = world.tick
 		_respond(speaker, text)
 
+	## Their last turn: a question is still answered (from their beliefs), then they close the
+	## conversation and go back to what they were doing. The closing turn is the pacing's
+	## own: no model is asked for it.
 	func _close_conversation(speaker, text: String) -> void:
-		# Their last turn: a question is still answered (from their beliefs), then they close the
-		# conversation and go back to what they were doing. The closing turn is the pacing's
-		# own: no model is asked for it.
 		var answered: String = world.mind.grounded(self, speaker, text) if text != "" else ""
 		var line: String = conversations.closing()
 		conversing.erase(speaker.id)
@@ -836,6 +927,11 @@ class Person:
 		if hosted:
 			_note_addressed(speaker, text, "closed")
 
+	## After the world's tick: what their body sensed goes to their runner when hosted, a
+	## thing they put is believed where it went (or put again, three tries, then dropped),
+	## they look every fifth tick (staggered), and the lamps follow them: a room they left
+	## with nobody awake in it goes dark LAMP_OFF_TICKS later, and the dark room they are in
+	## gets its lamp.
 	func after_tick() -> void:
 		var me = agent
 		if hosted:                         # what they sensed, for their runner
@@ -888,6 +984,9 @@ class Person:
 	# As world/people.py: a dark room's lamp on as they come in or as the day goes, off behind
 	# them (C.LAMP_OFF_TICKS after) when they leave nobody awake in it, and every such lamp off
 	# as they go to sleep.
+	## Turns on the lamp of the room they are in when it is dark and the lamp is off, once
+	## they are in it (not in its doorway) and awake on their feet or sitting. ``quiet``
+	## (setting the house up): no click, and not logged as theirs.
 	func _light_room(room: String, quiet: bool = false) -> void:
 		var me = agent
 		if not me.present or me.asleep or me.posture == "lying":
@@ -900,11 +999,13 @@ class Person:
 				return                     # in its doorway, not in the room
 		world.set_light(str(light["id"]), true, null if quiet else me, quiet)
 
+	## The lamp of a room they left, off, when nobody awake is in it.
 	func _left_room(room: String) -> void:
 		var light = world.light_of(room)
 		if not light.is_empty() and bool(light["lit"]) and not world.awake_in(room, agent):
 			world.set_light(str(light["id"]), false, agent)
 
+	## Every lamp of a room with nobody awake in it, off (as they go to sleep).
 	func _lights_out() -> void:
 		for id in world.lights:
 			var light: Dictionary = world.lights[id]
@@ -912,10 +1013,12 @@ class Person:
 				world.set_light(str(id), false, agent)
 
 	# --------------------------------------------------------- household modes --
+	## normal: their day as usual (back if they were away); quiet: no conversation started,
+	## only the being answered; elsewhere: out of the room and kept out; away: out of the
+	## house. immediate: there at once instead of walking. A scenario's script outranks it.
+	##
+	## Returns their mode's state.
 	func set_mode(new_mode: String, room: String = "", immediate: bool = false) -> Dictionary:
-		# normal: their day as usual (back if they were away); quiet: no conversation started,
-		# only the being answered; elsewhere: out of the room and kept out; away: out of the
-		# house. immediate: there at once instead of walking. A scenario's script outranks it.
 		var me = agent
 		var old: String = mode
 		mode = new_mode
@@ -969,14 +1072,18 @@ class Person:
 				_kept_out = true
 		return mode_state()
 
+	## Their household mode as the status reports it: the mode, the room kept out of, since
+	## when, where they are, and whether a scenario scripts them.
 	func mode_state() -> Dictionary:
 		var me = agent
 		return {"name": me.name, "mode": mode, "room": mode_room if mode_room != "" else null, "since": mode_since,
 			"present": me.present, "zone": _zone_now(), "scripted": scripted}
 
+	## The room they are in, or "away".
 	func _zone_now() -> String:
 		return world.layout.zone_at(Vector2(agent.x, agent.y)) if agent.present else "away"
 
+	## Stands them up at once, awake, off any seat.
 	func _stand_now() -> void:
 		var me = agent
 		me.posture = "standing"
@@ -985,6 +1092,9 @@ class Person:
 		me.asleep = false
 		world._sync_body(me, true)
 
+	## Sends them out of the house (household mode "away"): a goal ends, nothing more is
+	## said. At once (``immediate``), they put down what they hold and are gone; otherwise
+	## they wake, stop their film, stand, put away what they hold and walk out.
 	func _go_away(immediate: bool) -> void:
 		var me = agent
 		if goal != null:
@@ -1022,8 +1132,8 @@ class Person:
 			return true
 		return mode == "normal" or mode == "elsewhere" or (mode == "quiet" and speaker.kind == "being")
 
+	## Etiquette (quiet, elsewhere): not a word while a visitor near the being speaks.
 	func _holding_back() -> bool:
-		# Etiquette (quiet, elsewhere): not a word while a visitor near the being speaks.
 		if (mode != "quiet" and mode != "elsewhere") or scripted:
 			return false
 		for v in world.agents.values():
@@ -1037,9 +1147,9 @@ class Person:
 					return true
 		return false
 
+	## Where to wait out of the session's room: their day's own place if it is not in it,
+	## else the first of REFUGES that is not.
 	func _refuge() -> String:
-		# Where to wait out of the session's room: their day's own place if it is not in it,
-		# else the first of REFUGES that is not.
 		var candidates = []
 		var planned: Dictionary = world.plans.get(routine, {})
 		if planned.has("where"):
@@ -1078,8 +1188,8 @@ class Person:
 			return [_point(t)]
 		return []
 
+	## Where a step would take them (or what it reaches for), as far as can be told.
 	func _destinations(step: Array) -> Array:
-		# Where a step would take them (or what it reaches for), as far as can be told.
 		var me = agent
 		var out = []
 		match str(step[0]):
@@ -1126,8 +1236,10 @@ class Person:
 				return true
 		return false
 
+	## elsewhere: skip what would take them into the room; if in it, go out first.
+	##
+	## Up to 32 steps are skipped.
 	func _keep_out() -> void:
-		# elsewhere: skip what would take them into the room; if in it, go out first.
 		var me = agent
 		for _i in 32:
 			if plan.is_empty() or not _leads_in(plan[0]):
@@ -1150,10 +1262,10 @@ class Person:
 		state = {}
 		_kept_out = true
 
+	## Their zone changed. Leaving the session's room (elsewhere) or on their way out of the
+	## house (away), beings and visitors in the room they leave notice it; coming back after
+	## a mode ends, those in the room they come into do.
 	func _moved(before: String, after: String) -> void:
-		# Their zone changed. Leaving the session's room (elsewhere) or on their way out of the
-		# house (away), beings and visitors in the room they leave notice it; coming back after
-		# a mode ends, those in the room they come into do.
 		var me = agent
 		var moving: bool = not scripted and ((mode == "elsewhere" and before == mode_room) or mode == "away")
 		var returning: bool = world.tick <= _returning_until and after != "away"
@@ -1173,6 +1285,9 @@ class Person:
 			"day": world.day(), "kind": "moved", "person": me.name, "from": before, "to": after, "mode": mode})
 
 	# ------------------------------------------------------------------ steps --
+	## Runs their plan for this tick: the first step that needs the tick gives the action
+	## for their body; steps that take no time (up to eight) run one after another. An
+	## emptied plan ends a hosted goal, and the routine carries on.
 	func _run() -> Dictionary:
 		for _i in 8:
 			if goal != null and plan.is_empty():
@@ -1195,6 +1310,10 @@ class Person:
 				return {}
 		return {}
 
+	## Runs one step of a plan: [whether the step is done, the action for this tick, or null
+	## when it took no time]. Steps: say, wait, verb, drop, stand, look, arrive, leave,
+	## rest, give, fidget, goto, face, sit, fetch, put, open, close, put_away, fire, lock,
+	## unlock, shut, restock, screen and tidy.
 	func _exec(step: Array) -> Array:
 		var kind: String = step[0]
 		var me = agent
@@ -1319,10 +1438,10 @@ class Person:
 		return [true, null]
 
 	# ---------------------------------------------------------------- hosting --
+	## Someone spoke to this person and it is their turn. Hosted (and no scenario running),
+	## their model gets reply_grace_seconds to answer, and the template answers if it has
+	## not; a question about what they are is always the owner's.
 	func _respond(speaker, text: String) -> void:
-		# Someone spoke to this person and it is their turn. Hosted (and no scenario running),
-		# their model gets reply_grace_seconds to answer, and the template answers if it has
-		# not; a question about what they are is always the owner's.
 		var People = load("res://scripts/people.gd")
 		var asks: bool = People.asks_nature(text)
 		if hosted and not scripted and not asks:
@@ -1362,6 +1481,8 @@ class Person:
 				else:
 					conversations.said(str(e.get("to", "")))
 
+	## Taken (``on``) or let go by a person-runner; let go, a goal ends, the template
+	## answers what their model had not, and the routine carries on.
 	func host(on: bool) -> void:
 		if on and not hosted:
 			sensed_events = []
@@ -1375,8 +1496,14 @@ class Person:
 			goal_events = []
 		hosted = on
 
+	## [accepted, what it became or why not]
+	##
+	## A goal their runner chose (``g``, with words to say when it talks): checked against
+	## what they can do now (in the house, awake, their household mode, a scenario),
+	## expanded into their own steps (``expand_goal``), and run, the routine set aside until
+	## it is done, cancelled or its time (goal_max_seconds) is up. "routine" ends it. Words
+	## of their own count toward the minute's bound and are guarded.
 	func host_goal(g, say, reply_to = null) -> Array:
-		# [accepted, what it became or why not]
 		var me = agent
 		var People = load("res://scripts/people.gd")
 		if scripted:
@@ -1431,8 +1558,13 @@ class Person:
 			names.append(str(st[0]))
 		return [true, " ".join(names)]
 
+	## [spoken, the line or why not, why it was guarded or ""]
+	##
+	## Words their runner chose: guarded, and said as their answer to what ``reply_to``
+	## names (if the template has not answered it already), or as words of their own within
+	## the minute's bound. Not while a scenario runs, nor away or asleep, nor unasked when
+	## the household is quiet.
 	func host_say(text: String, reply_to) -> Array:
-		# [spoken, the line or why not, why it was guarded or ""]
 		var me = agent
 		var People = load("res://scripts/people.gd")
 		if scripted:
@@ -1478,6 +1610,9 @@ class Person:
 		if goal != null and world.tick >= int(goal["deadline"]):
 			_end_goal("cancelled", "it took too long")
 
+	## Ends the goal under way, with how and why (kept for the runner): the routine they set
+	## aside comes back, and after a goal done, a hosted person waits a moment for their
+	## model to choose again.
 	func _end_goal(status: String, why: String, restore: bool = true) -> void:
 		var g = goal
 		goal = null
@@ -1494,9 +1629,11 @@ class Person:
 				var linger = float(load("res://scripts/people.gd").host_settings().get("decide_every_seconds", 10.0))
 				plan.push_front(["wait", linger])
 
+	## What this person senses, egocentric like a being's observation: what their eyes see
+	## now (their wide field) and everything heard, sounded and felt since the last one.
+	##
+	## Their body's state stands at full health (people have no needs here).
 	func observation() -> Dictionary:
-		# What this person senses, egocentric like a being's observation: what their eyes see
-		# now (their wide field) and everything heard, sounded and felt since the last one.
 		var me = agent
 		var seen: Array = world.perceive(me, C.PERSON_FIELD_OF_VIEW, C.PERSON_VERTICAL_VIEW, true) \
 			if me.present and not me.asleep else []
@@ -1523,6 +1660,9 @@ class Person:
 		sensed_sounds = {}
 		return obs
 
+	## Where a belief says a thing is, in words: "right here with me", "with Tobias", "on
+	## the table in the kitchen", "in the box in the living room", "on the floor in the
+	## hall".
 	func _belief_words(b: Dictionary) -> String:
 		var where = str(b["where"])
 		var zone = str(b["zone"])
@@ -1539,9 +1679,9 @@ class Person:
 			return "in the %s %s" % [world.things[where].kind, room]
 		return ("on the floor " + room) if zone != "garden" else "on the ground in the garden"
 
+	## One message for the runner: the observation, and their own state: routine, goal,
+	## what was said to them, and their beliefs (never the world's truth).
 	func perception() -> Dictionary:
-		# One message for the runner: the observation, and their own state: routine, goal,
-		# what was said to them, and their beliefs (never the world's truth).
 		var me = agent
 		var list = []
 		var ids = beliefs.keys()
@@ -1587,6 +1727,8 @@ class Person:
 			out[s["id"]] = true
 		return out
 
+	## The place a model's word names: a room (its first waypoint), "living", "outside" or
+	## "garden" (the porch), a waypoint, or furniture by id or kind; "" for none.
 	func _place_named(raw) -> String:
 		var name_ := _norm(raw)
 		for zone in world.layout.zone_waypoints:
@@ -1622,8 +1764,11 @@ class Person:
 				return a
 		return null
 
+	## [value, ""] or [null, why not] for one goal argument of a type.
+	##
+	## Types: seconds (clamped to 1..goal_max_seconds), place, thing, person, and the others
+	## a goal names (see below).
 	func resolve_arg(kind: String, raw) -> Array:
-		# [value, ""] or [null, why not] for one goal argument of a type.
 		var me = agent
 		match kind:
 			"seconds":
@@ -1701,8 +1846,12 @@ class Person:
 				return [null, "nothing called '%s' here" % str(raw)]
 		return [null, "unknown argument type %s" % kind]
 
+	## [steps, ""] or [[], why not]: a goal the model chose, as this person's own steps.
+	##
+	## Its arguments are resolved by type (``resolve_arg``, defaults from the goals' menu),
+	## "$arg" and "@card-field" in its steps filled in, and its spots mapped to this house;
+	## a goal that needs what the house lacks is refused.
 	func expand_goal(g: Dictionary) -> Array:
-		# [steps, ""] or [[], why not]: a goal the model chose, as this person's own steps.
 		var menu: Dictionary = load("res://scripts/people.gd").goals()
 		var do_ := str(g.get("do", ""))
 		if not menu.has(do_):
@@ -1741,9 +1890,12 @@ class Person:
 				return [[], "%s: there is no %s in this house" % [do_, lacking]]
 		return [adapted[0], ""]
 
+	## Lie down in their own bed and sleep; woken, they stay awake while someone talks to
+	## them, then sleep again. Never done: the routine's next part ends it.
+	##
+	## Woken, they stay up 150 ticks (30 s) after anyone last talked with them, then put out
+	## the lamps and sleep again. A failed lie-down is tried again 50 ticks later.
 	func _rest(furn: String) -> Array:
-		# Lie down in their own bed and sleep; woken, they stay awake while someone talks to
-		# them, then sleep again. Never done: the routine's next part ends it.
 		var me = agent
 		if me.asleep or not world.furniture.has(furn):
 			return [false, {}]
@@ -1771,8 +1923,10 @@ class Person:
 		state = {"retry": world.tick + 50}
 		return [false, {"verb": "lie", "target": furn}]
 
+	## Take what they hold to someone and hand it over.
+	##
+	## After six tries to get within reach, they give up.
 	func _give(thing_id: String, to: String) -> Array:
-		# Take what they hold to someone and hand it over.
 		var me = agent
 		if me.holding != thing_id:
 			return [true, null]
@@ -1794,9 +1948,12 @@ class Person:
 			return f
 		return [true, {"verb": "put", "target": other.id}]
 
+	## Moving on its own: small turns, a step now and then, a wave; never in step with
+	## anyone else (the look-alike's way of standing about).
+	##
+	## Every eight ticks a new small turn and step are drawn; it drifts no more than 0.6 rad
+	## from its heading or 0.5 m from where it began, and waves now and then (2% of ticks).
 	func _fidget(seconds: float) -> Array:
-		# Moving on its own: small turns, a step now and then, a wave; never in step with
-		# anyone else (the look-alike's way of standing about).
 		var me = agent
 		var left: int = state.get_or_add("left", int(seconds / C.TICK_SECONDS))
 		state["left"] = left - 1
@@ -1844,6 +2001,9 @@ class Person:
 			return r
 		return [true, {"verb": "sit", "target": furn}]
 
+	## A plan point for a target: a point as it is, a waypoint, furniture's approach (else
+	## its middle), 0.6 m before a door on their own side, a thing or a body where it is;
+	## where they stand for anything else.
 	func _point(target) -> Vector2:
 		if target is Vector2:
 			return target
@@ -1879,6 +2039,9 @@ class Person:
 			return [true, null]
 		return [false, {"turn": clampf(delta / (C.TURN_RATE * C.TICK_SECONDS), -1.0, 1.0)}]
 
+	## A spot to stand by a point: the nearest (to where they are) of twelve directions at
+	## 0.55, 0.75 or 0.95 m with room for their body and no wall to the point, else any free
+	## spot near it.
 	func stand_near(x: float, y: float) -> Vector2:
 		var me = agent
 		var best = Vector2(x, y)
@@ -1900,6 +2063,9 @@ class Person:
 				return best
 		return world.free_spot(x, y, me.id)
 
+	## The way to a point: straight there when it is in the same room and the way is clear,
+	## else through the house's waypoints (from the clear one nearest them to the one
+	## nearest the point), then to the point.
 	func route(tx: float, ty: float) -> Array:
 		var me = agent
 		var here: String = world.layout.zone_at(Vector2(me.x, me.y))
@@ -1914,6 +2080,8 @@ class Person:
 		points.append(Vector2(tx, ty))
 		return points
 
+	## The waypoint of a room nearest a point, among those they can walk straight to from it
+	## (any of the room's when none is clear; any of the house's when the room has none).
 	func _nearest_waypoint(x: float, y: float, zone: String) -> String:
 		var names: Array = world.layout.zone_waypoints.get(zone, [])
 		if names.is_empty():
@@ -1931,6 +2099,12 @@ class Person:
 				best = n
 		return best
 
+	## One tick of walking to a target (a waypoint, furniture's approach, a point before a
+	## door, a spot by a thing or a person): its route is worked out once (``route``), then
+	## followed waypoint by waypoint at their own pace. A closed door in the way is opened
+	## (unlocked first by the one with the key; anyone else says it is locked and gives up).
+	## Stuck for 40 ticks they skip a waypoint; for 100, they are moved to a free spot by
+	## the next one. [arrived, the action].
 	func _goto(target) -> Array:
 		var me = agent
 		if me.posture != "standing":
@@ -1997,6 +2171,11 @@ class Person:
 			forward = minf(pace, distance / (C.WALK_SPEED * C.TICK_SECONDS)) * cos(delta)
 		return [false, {"forward": forward, "turn": turn}]
 
+	## One tick of fetching a thing, from their beliefs only: they go where they believe it
+	## is, look, and take it (opening its box or the fridge first). Where it is not, they
+	## say so and search the rooms in order (``_search_order``), looking round in each; a
+	## belief found again sends them back to it. Someone else holding it is said; a thing
+	## not found anywhere is given up on.
 	func _fetch(thing_id: String) -> Array:
 		var me = agent
 		if me.holding == thing_id:
@@ -2070,10 +2249,10 @@ class Person:
 		_queue("I can't find the %s." % kind)
 		return [true, null]
 
+	## The rooms to look through, in order: the designed house's order where this house has
+	## those rooms (an imported home's aliases count, once each), then its other rooms; the
+	## garden only if a door leads there.
 	func _search_order() -> Array:
-		# The rooms to look through, in order: the designed house's order where this house has
-		# those rooms (an imported home's aliases count, once each), then its other rooms; the
-		# garden only if a door leads there.
 		var layout = world.layout
 		var seen := {}
 		var out := []
@@ -2093,6 +2272,10 @@ class Person:
 			out.append(zone)
 		return out
 
+	## One tick of putting a thing somewhere: fetched first when they do not hold it, then
+	## taken within reach of the target and put on or in it (a box's lid or the fridge
+	## opened first and closed after). Where it went is believed after the tick
+	## (``after_tick``). A target that is not there: dropped.
 	func _put(thing_id: String, target: String) -> Array:
 		var me = agent
 		if target == "":
@@ -2144,8 +2327,12 @@ class Person:
 		var centre: Vector2 = obj["center"] if kind == "furniture" else Vector2(world.thing_position(obj).x, world.thing_position(obj).y)
 		return _face(centre)
 
+	## Go up to a door, a box or the fridge and open or close it (the reference world's).
+	##
+	## They stand before a door on their own side, at a fridge's front, or by a box, face
+	## it, and open or close it; nothing when it is already so, or is not a thing that
+	## opens.
 	func _open_close(target: String, verb: String) -> Array:
-		# Go up to a door, a box or the fridge and open or close it (the reference world's).
 		var me = agent
 		var r = world.resolve(me, target)
 		var kind = r[0]
@@ -2185,6 +2372,8 @@ class Person:
 
 
 # ------------------------------------------------------------------ how people speak --
+## Where a belief says a thing is, as a person says it: "I have it", "Tobias has it", "on
+## the table", "in the fridge", "in the box", "on the floor in the hall".
 static func describe_where(world, person, b: Dictionary) -> String:
 	var where = str(b["where"])
 	if world.agents.has(where):
