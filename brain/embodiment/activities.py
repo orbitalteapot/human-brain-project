@@ -73,6 +73,10 @@ READ = ("book", "computer")
 CLOSE_TICKS = 25
 #: Side of the thumbnails kept of what it watched (for cutting scenes, not for seeing).
 THUMB = 16
+#: The choices of what to watch, listen to or read kept (``ActivityChooser.choices``), the
+#: newest: a choice can be made every tick (the motor cortex picks "read" by a shelf), and
+#: every one its life made was kept in memory for as long as the process lived.
+CHOICES_KEPT = 200
 _MENU_LINE = re.compile(r"^(.*) \[([^\]]+)\]$")
 
 _SUBSCRIBERS: List[Callable[[Dict[str, object]], None]] = []
@@ -559,12 +563,15 @@ class ActivityChooser:
         return action
 
     def _log(self, obs: Observation, verb: str, chosen: Tuple[str, str], why: str) -> None:
+        """Keep one choice: the tick, the verb, what was chosen (id and title) and why; the newest
+        ``CHOICES_KEPT``."""
         self.choices.append((obs.tick, verb, chosen[0], chosen[1], why))
+        del self.choices[:-CHOICES_KEPT]
 
     def state(self) -> Dict[str, object]:
-        """What to save: curiosity, the ticks without progress, the last 200 choices, the words
-        met."""
-        return {"curiosity": self.curiosity.state(), "flat": dict(self.flat), "choices": self.choices[-200:],
+        """What to save: curiosity, the ticks without progress, the last ``CHOICES_KEPT`` choices,
+        the words met."""
+        return {"curiosity": self.curiosity.state(), "flat": dict(self.flat), "choices": self.choices[-CHOICES_KEPT:],
                 "vocabulary": dict(self.vocabulary)}
 
     def load_state(self, state: Dict[str, object]) -> None:

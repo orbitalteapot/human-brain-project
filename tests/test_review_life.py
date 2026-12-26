@@ -5,6 +5,8 @@ and scripts/): each test fails without its fix.
   (``PeopleMemory``: the ids it has given are kept the moment one is given);
 * a life restarted in a container, where it gets the same process id as the life before it,
   sweeps that life's day frames (``brain/embodiment/life.py``: ``sweep_day_frames``);
+* the activity chooser keeps its newest choices, not every one its life made
+  (``ActivityChooser.choices``);
 * the toolbox keeps the newest results of its calls, not every one its life made
   (``ToolBox.history``), and a save of its tools cut short keeps the approvals it had
   (``ToolBox.save_authored``);
@@ -96,6 +98,23 @@ def test_a_restarted_life_with_the_same_process_id_sweeps_the_frames_of_the_one_
         assert sweep_day_frames(tmp_path) == [], "its own folder is never swept"
     finally:
         recorder.close()
+
+
+# ------------------------------------------------------------------ choosing activities
+def test_the_chooser_keeps_its_newest_choices_not_every_one_its_life_made():
+    """A choice of what to read can be made every tick (the motor cortex picks "read" by a
+    shelf while the world does not hand it the book); each was kept in memory for as long as
+    the process lived, though only the last 200 were ever saved."""
+    from brain.embodiment.activities import ActivityChooser
+    from world.api import Action, Body, Observation, Seen
+
+    chooser = ActivityChooser(seed=0)
+    shelf = [Seen(id="book1", kind="book", distance=1.0, bearing=0.0, state={"title": "Moomins"})]
+    for tick in range(1000):
+        obs = Observation(agent="Kit", tick=tick, clock=10.0, day=0, seen=shelf, body=Body())
+        assert chooser.fill(Action(verb="read"), obs).target == "book1"
+    assert len(chooser.choices) <= 200 and chooser.choices[-1][0] == 999
+    assert chooser.state()["choices"] == chooser.choices
 
 
 # ------------------------------------------------------------------ the toolbox
