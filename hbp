@@ -5838,12 +5838,45 @@ def trip_poll(args) -> int:
     return 0
 
 
+#: The rented machine's side of a trip, which ./hbp trip out and home run there over ssh: at home they
+#: would stop the life, empty a folder, write a pack's settings over the owner's, or delete its volumes.
+RENTED_STEPS = ("arrive", "leave", "clear")
+
+
+def rented_problem(action: str, pack: str = "pack") -> str:
+    """Why this machine is not a trip's rented machine, "" when it is: its settings are the ones ./hbp
+    trip out sent there (hbp.json's ``trip``, ``trip_settings``); for ``arrive`` before any are kept,
+    the pack's are. Never the owner's own machine, whose settings have no ``trip``."""
+    try:
+        mine = json.loads((hbp_home() / "hbp.json").read_text())
+    except FileNotFoundError:
+        mine = None
+    except (OSError, ValueError):
+        mine = {}
+    if mine is None and action == "arrive":
+        try:
+            mine = json.loads((trip_local(pack) / "settings" / "hbp.json").read_text())
+        except (OSError, ValueError):
+            mine = {}
+    if isinstance(mine, dict) and mine.get("trip"):
+        return ""
+    return (f"./hbp trip {action} is the rented machine's side of a trip (./hbp trip out and home run it there, "
+            f"over ssh, in the trip's own folder): not here, where it would "
+            + {"clear": "delete the life's own volumes", "leave": "stop the life and empty a folder",
+               "arrive": "write a pack's settings over yours"}[action]
+            + f". Nothing was done ({hbp_home() / 'hbp.json'} is not a trip's).")
+
+
 def cmd_trip(args) -> int:
     """./hbp trip out|home|status: the life on a rented machine for a while (docs/trips.md). arrive,
     leave, clear and poll are the rented machine's side, which ./hbp trip runs there over ssh: with
     --detach a step of its own (``trip_detach``), with --status-file keeping how it ended."""
     step = {"out": trip_out, "home": trip_home, "status": trip_status, "arrive": trip_arrive,
             "leave": trip_leave, "clear": trip_clear, "poll": trip_poll}[args.action]
+    if args.action in RENTED_STEPS:
+        problem = rented_problem(args.action, getattr(args, "pack", "") or "pack")
+        if problem:
+            raise SystemExit(problem)
     if args.detach:
         if not args.run:
             raise SystemExit("--detach needs --run ID (./hbp trip out and home give one)")

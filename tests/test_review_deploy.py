@@ -329,3 +329,51 @@ def test_check_judges_the_pcs_cards_by_what_the_plan_puts_on_each(tmp_path, monk
     assert any("the world" in detail and "features" not in detail for _, detail in plans.values()), plans
     assert not any("features" in detail or "asr" in detail for state, detail in rows.values()
                    if "runs" in detail), rows                     # nothing claims they run on its card
+
+
+# ------------------------------------------------------------------ never lose the life by a command meant for elsewhere
+@pytest.mark.parametrize("step", [["clear"], ["leave", "--out", "back"],
+                                  ["arrive", "--pack", "pack", "--host", "me@gpu"]])
+def test_the_rented_machines_steps_of_a_trip_never_run_at_home(tmp_path, monkeypatch, step):
+    """``./hbp trip clear`` (and leave, arrive) are the rented machine's side of a trip, which ./hbp trip
+    home runs there over ssh, but nothing kept them from running here: at home ``clear`` ran ``docker
+    compose down --volumes`` and removed the life's home, its record and the models, without a question
+    (the owner's first rule: never lose data unless we want to); ``leave`` stopped the life and emptied
+    the folder --out names; ``arrive`` wrote a pack's settings over the owner's. They run only where the
+    settings are a trip's (hbp.json's "trip", which ./hbp trip out sends: ``trip_settings``)."""
+    _owner_machine(monkeypatch)
+    _run(tmp_path, monkeypatch, "setup", "all", "--gpu", "--preset", "small-donor", "--owner-name", "Kari",
+         "--address", "owner", "--anchors", "", "--yes", "--no-build", "--owner-uid", "1000")
+    settings = (tmp_path / "hbp" / "hbp.json").read_text()
+    pack = tmp_path / "pack" / "settings"                        # a pack beside the settings, as there
+    pack.mkdir(parents=True)
+    (pack / "hbp.json").write_text(json.dumps(hbp.trip_settings(hbp.load(tmp_path / "hbp"))))
+    monkeypatch.setenv("HBP_HOME", str(tmp_path / "hbp"))
+    ran = []
+    real = hbp.Docker.__init__
+    monkeypatch.setattr(hbp.Docker, "__init__", lambda self, dry=False, verbose=False:
+                        real(self, dry=True, verbose=False) or ran.append(self))
+    with pytest.raises(SystemExit, match="rented machine"):
+        hbp.main(["trip", *step])
+    assert not [c for docker in ran for c in docker.ran if "down" in c or "rm" in c or "stop" in c]
+    assert (tmp_path / "hbp" / "hbp.json").read_text() == settings
+    # There (its settings are the trip's), the same step runs.
+    there = tmp_path / "there" / "settings"
+    there.mkdir(parents=True)
+    (there / "hbp.json").write_text(json.dumps(hbp.trip_settings(hbp.load(tmp_path / "hbp"))))
+    monkeypatch.setenv("HBP_HOME", str(there))
+    code, ran = _run_here(monkeypatch, "--dry-run", "trip", "clear")
+    assert code == 0 and any("--volumes" in c for c in ran)
+
+
+def _run_here(monkeypatch, *argv):
+    """./hbp with HBP_HOME as it is set, every docker command recorded and none run."""
+    ran = []
+    real = hbp.Docker.__init__
+
+    def recording(self, dry=False, verbose=False):
+        real(self, dry=True, verbose=False)
+        ran.append(self)
+
+    monkeypatch.setattr(hbp.Docker, "__init__", recording)
+    return hbp.main(list(argv)), [command for docker in ran for command in docker.ran]
