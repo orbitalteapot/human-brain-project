@@ -389,3 +389,44 @@ def test_every_consultation_was_chosen_by_the_self(tiny):
             assert entry["action"] == "consult", entry
         if entry["purpose"] == "tool":
             assert entry["action"] == "use_tool", entry
+
+
+def _choice(i: int):
+    from brain.agency.mind import Decision
+
+    return Decision("report", 1.0, 0.5, 0.5, reward=0.1, heard=f"line {i}")
+
+
+def test_keeping_none_holds_none(tmp_path):
+    """A count of 0 kept means none is held in memory. The trim used to be
+    ``del items[:-keep]``, which at 0 deletes nothing, so every one was held for as long as
+    the process lived. Every one is still counted, and what has a file is read back from it."""
+    from brain.agency.logs import Recent
+    from brain.agency.mind import Decisions
+
+    recent = Recent(0)
+    for i in range(300):
+        recent.append(i)
+    assert len(recent) == 300 and list(recent) == [] and recent._items == []
+
+    nothing = Decisions(keep=0)
+    for i in range(300):
+        nothing.append(_choice(i))
+    assert len(nothing) == 300 and nothing.in_memory == 0 and nothing.scores() == [] and list(nothing) == []
+
+    home = Decisions(keep=50, hot=0)
+    home.attach(tmp_path / "decisions.log")
+    for i in range(300):
+        home.append(_choice(i))
+    assert home.in_memory == 0 and len(home.scores()) == 50
+    assert [d.heard for d in home[-3:]] == ["line 297", "line 298", "line 299"]     # from the file
+
+    again = Decisions(keep=50, hot=0)                                   # a restart
+    again.attach(tmp_path / "decisions.log")
+    assert again.in_memory == 0 and len(again) == 300 and again[-1].heard == "line 299"
+
+    elsewhere = Decisions(keep=50, hot=0)                               # a Mind saved elsewhere
+    for i in range(10):
+        elsewhere.append(_choice(i))
+    elsewhere.save_to(tmp_path / "other.log")
+    assert elsewhere.in_memory == 0 and elsewhere[-1].heard == "line 9"

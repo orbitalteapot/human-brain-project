@@ -166,8 +166,8 @@ class MindState:
             self.transcript.append(Turn(speaker, text, timestamp, age_years))
 
     def recent_dialogue(self, limit: int = 12) -> List[Turn]:
-        """The last ``limit`` turns of the conversation."""
-        return self.transcript[-limit:]
+        """The last ``limit`` turns of the conversation (none for 0)."""
+        return self.transcript[max(len(self.transcript) - int(limit), 0):]   # not [-limit:]: 0 is all
 
     def to(self, device: Union[str, torch.device]) -> "MindState":
         """Move every tensor it holds to ``device``, in place; returns itself."""

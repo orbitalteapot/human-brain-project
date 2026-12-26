@@ -539,3 +539,26 @@ def test_learning_a_view_takes_only_what_it_uses():
     views = len(memory.banks[ruth.pid]["voice"])
     memory.perceive({"voice": signature(voices.utterance(high, rng))}, when=10.0)   # not sure: someone new
     assert len(memory.banks[ruth.pid]["voice"]) == views
+
+
+def test_asking_for_none_gives_none(tmp_path):
+    """A limit of 0 asks for no entries ("/diary 0"), not for every one (a ``[-0:]``
+    slice is the whole list)."""
+    from brain.memory import EpisodicStore, MindState
+
+    prefix = tmp_path / "brain.pt"
+    with open(f"{prefix}.diary.jsonl", "w", encoding="utf-8") as handle:
+        for day in ("2026-01-05", "2026-01-06"):
+            handle.write(json.dumps({"date": day, "text": f"The day of {day}."}) + "\n")
+    assert [e["date"] for e in read_diary(prefix, limit=1)] == ["2026-01-06"]
+    assert read_diary(prefix, limit=0) == []
+
+    store = EpisodicStore(dim=4, capacity=8)
+    for i in range(3):
+        store.write(torch.ones(4), text=f"moment {i}", timestamp=float(i))
+    assert [e.text for e in store.recent(1)] == ["moment 2"] and store.recent(0) == []
+
+    state = MindState()
+    for i in range(3):
+        state.remember_turn("Marit", f"line {i}", float(i))
+    assert [t.text for t in state.recent_dialogue(1)] == ["line 2"] and state.recent_dialogue(0) == []

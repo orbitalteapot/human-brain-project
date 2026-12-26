@@ -419,19 +419,16 @@ class Decisions:
 
     def append(self, decision: Decision) -> None:
         """Add a decision: held in memory (trimmed to the newest past a margin, so trimming is not
-        paid on every append), its (action, reward) kept for the scores, and, with a home,
-        appended to the decision log at once; the file is compacted once it holds twice ``keep``.
-        A row that cannot be written is said so and kept in memory."""
+        paid on every append; a bound of 0 holds none), its (action, reward) kept for the scores,
+        and, with a home, appended to the decision log at once; the file is compacted once it holds
+        twice ``keep``. A row that cannot be written is said so and kept in memory."""
         with self._lock:
             position = self.total
             self.total += 1
             self._items.append(decision)
             self._scores.append((decision.action, decision.reward))
-            bound = self._bound
-            if len(self._items) > bound + max(64, bound // 8):
-                del self._items[:-bound]
-            if len(self._scores) > self.keep + max(64, self.keep // 8):
-                del self._scores[:-self.keep]
+            logs.trim_to_newest(self._items, self._bound)
+            logs.trim_to_newest(self._scores, self.keep)
         if self.path is not None:
             try:
                 with self.path.open("a", encoding="utf-8") as handle:
@@ -508,7 +505,7 @@ class Decisions:
         found = self._load_rows(path)
         self.total = max(int(count), (found[-1].get("n", -1) + 1) if found else 0, len(found))
         tail = [r for r in found if isinstance(r.get("n"), int) and r["n"] >= self.total - self.keep]
-        self._items = [_decision(r) for r in tail[-self.hot:]]
+        self._items = [_decision(r) for r in tail[max(len(tail) - self.hot, 0):]]    # the newest hot
         self._scores = [(str(r.get("action", "")), float(r.get("reward", 0.0) or 0.0)) for r in tail]
         self._file_rows = len(found)
 
@@ -522,7 +519,7 @@ class Decisions:
         self._write(path, [{"n": first + i, **asdict(d)} for i, d in enumerate(self._between(first, self.total))])
         if self.path is None:
             self.path, self._file_rows = path, self.total - first
-            del self._items[:-self.hot]
+            del self._items[:max(len(self._items) - self.hot, 0)]    # all but the newest hot
 
     @staticmethod
     def _load_rows(path: Path) -> List[Dict[str, object]]:

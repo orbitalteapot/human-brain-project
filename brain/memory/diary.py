@@ -213,7 +213,7 @@ def diary_paths(prefix: Union[str, Path]) -> Tuple[Path, Path]:
 
 
 def read_diary(prefix: Union[str, Path], limit: int = 7) -> List[Dict[str, object]]:
-    """The latest entry per day, newest last."""
+    """The latest entry per day, newest last: the last ``limit`` days (none for 0)."""
     path, _ = diary_paths(prefix)
     if not path.exists():
         return []
@@ -222,7 +222,8 @@ def read_diary(prefix: Union[str, Path], limit: int = 7) -> List[Dict[str, objec
         if line.strip():
             entry = json.loads(line)
             latest[entry["date"]] = entry
-    return [latest[d] for d in sorted(latest)][-limit:]
+    days = sorted(latest)
+    return [latest[d] for d in days[max(len(days) - int(limit), 0):]]      # not [-limit:]: 0 is all
 
 
 def _prompt(claims_: Sequence[Dict[str, object]], date: str) -> str:

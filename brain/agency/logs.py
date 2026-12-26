@@ -152,11 +152,11 @@ class Recent:
 
     def append(self, item) -> None:
         """Append one item. The memory is trimmed to the newest ``keep`` only when it has grown
-        past them by a margin, so trimming is not paid on every append."""
+        past them by a margin, so trimming is not paid on every append; with ``keep`` 0 nothing
+        is held at all."""
         self.total += 1
         self._items.append(item)
-        if len(self._items) > self.keep + max(64, self.keep // 8):
-            del self._items[:-self.keep]
+        trim_to_newest(self._items, self.keep)
 
     def kept(self) -> list:
         """The ones held, oldest first."""
@@ -186,3 +186,13 @@ class Recent:
 
     def __repr__(self) -> str:
         return f"Recent({len(self.kept())} of {self.total} kept)"
+
+
+def trim_to_newest(items: list, keep: int) -> None:
+    """Cut ``items`` back, in place, to its newest ``keep`` once it holds more than a margin
+    over them (an eighth of ``keep``, at least 64), so the cut is not paid on every append;
+    ``keep`` 0 holds none, with no margin. Not ``del items[:-keep]``: at 0 that deletes
+    nothing. For ``Recent`` and the Mind's ``Decisions``."""
+    keep = max(int(keep), 0)
+    if len(items) > keep + (max(64, keep // 8) if keep else 0):
+        del items[:len(items) - keep]
