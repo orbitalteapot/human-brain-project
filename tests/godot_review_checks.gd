@@ -10,6 +10,10 @@
 #            where her hand is), how her neck is turned (and how her gaze says it should
 #            be), and how far she walked; once for a tick in _process, once in
 #            _physics_process
+#   flames   snow falling round the house in a lockstep world (particles, as the flames of an
+#            open hearth and the bonfire), ten ticks: where its flakes are just before each
+#            tick's frame is drawn, once ticked in _process a frame each, once ticked in
+#            _physics_process with three frames between ticks
 #   peers NOT_HOME OWN ADDRESS...   (headless will do) minds.gd home_peer for each address,
 #            with HBP_NOT_HOME and HBP_HOME_NETS as given ("-" for none), and home_address
 #   pinned PORT   (headless will do) where the library, the ASR host, a person's model and
@@ -66,6 +70,8 @@ func _main() -> void:
 			out = await _drawn()
 		"peers":
 			out = _peers(argv.slice(1))
+		"flames":
+			out = await _flames()
 		"pinned":
 			out = await _pinned(int(argv[1]))
 		"talklog":
@@ -76,10 +82,11 @@ func _main() -> void:
 	quit(0)
 
 
-## A lockstep world as main.gd makes one (placeholders, no eyes, no people), driven.
-func _world():
+## A lockstep world as main.gd makes one (placeholders, no eyes, no people), driven; at
+## ``quality`` ("low": no flames drawn).
+func _world(quality: String = "low"):
 	var opts := {"clock": "sim", "start": "12:00", "day": 1, "speed": 1.0, "seed": 0, "people": false,
-		"weather": false, "reveal_reflections": true, "quality": "low", "placeholders": true, "no_view": true,
+		"weather": false, "reveal_reflections": true, "quality": quality, "placeholders": true, "no_view": true,
 		"sun": "reference", "latitude": 59.9, "longitude": 10.7, "mind": "template", "mind_model": "local",
 		"mind_key_env": "", "lockstep": true, "smooth": false, "library": "", "household": "", "body": "",
 		"being": "", "sensors": "", "home": "", "vary": false, "vary_seed": 0, "vary_level": 0.5,
@@ -222,4 +229,37 @@ func _talklog() -> Dictionary:
 		cleaned[name_] = load("res://scripts/net_join.gd").clean_name(name_)
 	var out := {"shown": log.get_parsed_text(), "cleaned": cleaned}
 	visit.free()
+	return out
+
+
+## Falling snow as drawn after each of ten ticks, for two schedules of frames: a world each,
+## built alike (its particles seeded alike).
+func _flames() -> Dictionary:
+	var out := {}
+	for when in ["process", "physics"]:
+		var world = await _world("medium")
+		world.builder.set_season({"snowing": true})        # snow falling round the house
+		var driver := Driver.new()
+		driver.world = world
+		root.add_child(driver)
+		var flames: CPUParticles3D = world.builder._snowfall[0]
+		var drawn: Array = []
+		var at_draw := func():
+			if driver.ticked:
+				driver.ticked = false
+				var box := flames.capture_aabb()
+				drawn.append([snappedf(box.position.y, 0.0001), snappedf(box.size.y, 0.0001)])
+		RenderingServer.frame_pre_draw.connect(at_draw)
+		for _k in 10:
+			driver.when = when
+			while driver.when != "":
+				await process_frame
+			for _f in (3 if when == "physics" else 0):
+				await process_frame
+			await process_frame
+		RenderingServer.frame_pre_draw.disconnect(at_draw)
+		out[when] = drawn
+		driver.queue_free()
+		world.queue_free()
+		await process_frame
 	return out

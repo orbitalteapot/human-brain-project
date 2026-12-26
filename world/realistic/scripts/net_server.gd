@@ -319,10 +319,15 @@ func _physics_process(delta: float) -> void:
 func _process(_delta: float) -> void:
 	if pace == "lockstep":
 		# Lockstep ticks as soon as every connected being has acted, not at the next physics
-		# frame (60 a second): a fast brain is no longer held to 30-60 ticks a second. Nothing a
-		# being perceives depends on the frames between ticks: things are held still where the
-		# world puts them (_rest_at), a kicked ball rolls in its tick, the figures move by ticks,
-		# and the library's answers are waited for (_lockstep, activities.gd's waiting()).
+		# frame (60 a second): a fast brain is no longer held to 30-60 ticks a second. What a
+		# being sees does not depend on the frames between ticks: things are held still where
+		# the world puts them (_rest_at), a kicked ball rolls in its tick, the figures, what
+		# they hold, a fire's flicker and the particles (flames, snow) move by ticks
+		# (world.gd _step), and the library's answers are waited for (_lockstep, activities.gd's
+		# waiting()). Two things come in wall time, by design, and are never waited for: a
+		# person's model's reply (minds.gd: said at the first tick after it comes, however many
+		# ticks a fast brain made meanwhile) and a person-runner's (hosted people: lockstep
+		# counts beings only); so does a visitor's recognised speech (the ASR host).
 		_poll()
 		_lockstep()
 	if _status != null and Engine.get_process_frames() % 15 == 0:

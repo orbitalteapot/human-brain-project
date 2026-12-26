@@ -714,3 +714,22 @@ def test_a_runner_that_hosts_another_releases_the_first_in_the_reference_world_t
             assert runner.receive_json()["type"] == "hosted"
         assert reference.person("Nora").hosted and not reference.person("Marit").hosted
         runner.send_json({"type": "release"})
+
+
+@needs_godot
+@pytest.mark.skipif(shutil.which("xvfb-run") is None, reason="drawing needs xvfb-run")
+def test_falling_snow_and_flames_move_by_ticks_under_lockstep():
+    """Particles (an open hearth's flames, the bonfire, falling snow) moved with the frames,
+    so what a being saw of them depended on how many frames fell between ticks. Under
+    lockstep they now move a tick at a time: ticked a frame each in _process or with three
+    frames between ticks in _physics_process, the snow is drawn the same after each tick."""
+    done = subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 640x480x24", GODOT, "--path", str(PROJECT),
+                           "--rendering-driver", "opengl3", "--script", str(CHECKS), "--", "flames"],
+                          capture_output=True, text=True, timeout=300)
+    said = done.stdout + done.stderr
+    assert "SCRIPT ERROR" not in said, said[-4000:]
+    line = next((x for x in done.stdout.split("\n") if x.startswith("CHECKS ")), None)
+    assert line is not None, said[-4000:]
+    out = json.loads(line[len("CHECKS "):])
+    assert len(out["process"]) == 10 and len({tuple(x) for x in out["process"]}) > 1     # it moved
+    assert out["process"] == out["physics"]

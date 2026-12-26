@@ -21,6 +21,8 @@ var floors: Dictionary = {}       # room name -> its floor meshes (the day's flo
 var curtains: Dictionary = {}     # window id -> {a, b, left, right, inside: Vector2}
 var furniture_bodies: Dictionary = {}
 var scan: Node3D = null           # an imported home's scanned mesh, when it shows that
+var by_ticks := false             # lockstep: particles move by the world's ticks (advance_particles), not frames
+var _particles: Array = []        # every particle system drawn here (the fires' flames, the bonfire, snowfall)
 
 
 ## Builds the whole place under ``parent`` from a layout: an imported home's scanned mesh
@@ -446,6 +448,29 @@ func _door(piece: Dictionary) -> void:
 		post.rotation.y = yaw
 
 
+## Keeps a particle system drawn here (``advance_particles``) and returns it. By ticks
+## (lockstep), it does not move with the frames (speed_scale 0), its randomness is seeded,
+## and it is processed after the network server, which ticks in its own callbacks: what a
+## being sees of a fire or of snow falling is decided by the world's ticks, as everything
+## else it sees, never by how many frames fell between them.
+func _particles_of(p: CPUParticles3D) -> CPUParticles3D:
+	if by_ticks:
+		p.speed_scale = 0.0
+		p.use_fixed_seed = true
+		p.seed = _particles.size() + 1
+		p.process_priority = 1000
+	_particles.append(p)
+	return p
+
+
+## One tick of the particles' time (by_ticks): each moves on ``seconds`` when it is next
+## processed, in the frame the tick is drawn in.
+func advance_particles(seconds: float) -> void:
+	for p in _particles:
+		if is_instance_valid(p):
+			p.request_particles_process(seconds)
+
+
 ## Opens or shuts a door: swung over 0.6 s when ``animate``, else at once.
 func set_door(id: String, open: bool, animate: bool = true) -> void:
 	if not doors.has(id):
@@ -766,7 +791,7 @@ func _fire(furn: Dictionary) -> void:
 	ramp.set_color(1, Color(0.8, 0.15, 0.02, 0.0))
 	flames.color_ramp = ramp
 	flames.position = pos
-	root.add_child(flames)
+	root.add_child(_particles_of(flames))
 	fires[furn["id"]] = {"light": light, "flames": flames}
 	set_fire(str(furn["id"]), bool(furn.get("lit", false)))
 
@@ -1159,7 +1184,7 @@ func _season_scenery() -> void:
 		fall.position = C.p2g((float(box[0]) + float(box[2])) * 0.5, (float(box[1]) + float(box[3])) * 0.5, 7.0)
 		fall.emitting = false
 		fall.visible = false
-		root.add_child(fall)
+		root.add_child(_particles_of(fall))
 		_snowfall.append(fall)
 
 
@@ -1303,7 +1328,7 @@ func _fire_pit(at: Vector2) -> void:
 	flames.color_ramp = ramp
 	flames.position = Vector3(0, 0.55, 0)
 	flames.emitting = false
-	_bonfire.add_child(flames)
+	_bonfire.add_child(_particles_of(flames))
 	_bonfire.visible = false
 
 

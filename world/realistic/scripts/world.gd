@@ -134,6 +134,7 @@ func setup(options: Dictionary) -> void:
 	assets.setup(str(opts.get("assets_dir", ProjectSettings.globalize_path("res://assets"))),
 		not bool(opts.get("placeholders", false)), quality == "high" or quality == "ultra")
 	builder = Builder.new()
+	builder.by_ticks = lockstep                # particles by the world's ticks (builder.gd)
 	builder.build(self, layout, assets, can_render and quality != "low")
 	sky = SkyScript.new()
 	sky.name = "Sky"
@@ -792,9 +793,11 @@ func _step() -> void:
 		# This tick's views are drawn in the frame it happens in, whichever callback ticked it
 		# (the network server's _process, after this node's _physics_process): what bodies hold
 		# goes to their hands and the fire flickers at the tick's time now, not at the next
-		# physics frame (the figures pose themselves in advance()).
+		# physics frame (the figures pose themselves in advance()); flames and snow move a
+		# tick, and only by ticks (builder.gd advance_particles).
 		_hold_things()
 		builder.flicker(tick * C.TICK_SECONDS)
+		builder.advance_particles(C.TICK_SECONDS)
 	update_sky()
 	if tick % 25 == 0:
 		builder.set_season(season_view())        # snow in the garden, the tree, the flag (visual)

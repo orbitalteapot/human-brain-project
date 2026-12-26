@@ -3,8 +3,9 @@
 #     things are, what someone else thinks, what is inside a box, the time, who they are;
 #   llm: an OpenAI-compatible chat endpoint (llama.cpp server, Ollama, vLLM, LM Studio ...),
 #     e.g. a small model on a phone or a PC; the person's character and *only their own
-#     beliefs* go into the prompt. Answers arrive asynchronously; on error or timeout the
-#     template answer is used.
+#     beliefs* go into the prompt. Answers arrive asynchronously, in wall time (a
+#     lockstep world does not wait for them: the reply is said at the first tick after it
+#     comes); on error or timeout the template answer is used.
 # Which person talks through which model is configured in ONE place: each person's "mind"
 # in the household file, world/household.json (--household PATH for another), which the
 # reference world and the person-runner read too; its "minds" section says how they are
