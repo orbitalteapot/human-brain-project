@@ -161,6 +161,12 @@ func reshape(height_: float, shape_: Dictionary) -> void:
 	set_marks(keep)
 
 
+## Its name changed (the owner gave a being one, world.gd rename): the figure goes by it from
+## now on. Its colours stay as they are: a being is drawn in its own look, never by its name.
+func set_label(name_: String) -> void:
+	display_name = name_
+
+
 ## Turns its collisions on or off. Figures that only show what the world says do not collide:
 ## the replay's, the owner's own avatar, and in the visit client anyone not standing.
 func set_collision_enabled(on: bool) -> void:

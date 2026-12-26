@@ -5,6 +5,8 @@ a Godot 4.3+ binary, ``GODOT_BIN``) in the mode for its fix, and reads the one l
 
 * A person's own model is asked with the key their household card names (``key_env``), as the
   probe already was; a person whose card names none, with ``--mind-key-env``.
+* A being given a name goes by it in its figure too (``humanoid.gd`` set_label, which
+  ``world.gd`` rename calls).
 """
 
 from __future__ import annotations
@@ -98,3 +100,9 @@ def test_each_person_s_model_is_asked_with_their_own_key(tmp_path):
     assert out["replied"] == {"Marit": "replied", "Tobias": "replied"}, out
     assert set(model.keys.get("marit-model", [])) == {"Bearer key-marit"}, model.keys
     assert set(model.keys.get("tobias-model", [])) == {"Bearer key-global"}, model.keys
+
+
+# ------------------------------------------------------------------- a being named --
+def test_a_named_being_s_figure_goes_by_its_new_name():
+    out = godot_checks("rename")
+    assert out == {"before": "Nova", "refused": "", "name": "Ada", "figure": "Ada"}, out

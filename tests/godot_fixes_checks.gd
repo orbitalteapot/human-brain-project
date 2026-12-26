@@ -5,6 +5,7 @@
 #
 #   keys HOUSEHOLD BASE   people whose cards name models at BASE are spoken to; the stand-in
 #                         endpoint (the test's) records the key each request carried
+#   rename                a being without a name joins and is given one: its figure's name
 extends SceneTree
 
 const WorldScript = preload("res://scripts/world.gd")
@@ -43,6 +44,8 @@ func _main() -> void:
 	match argv[0]:
 		"keys":
 			out = await _keys(argv[1], argv[2])
+		"rename":
+			out = await _rename()
 		_:
 			out = {"error": "no mode %s" % argv[0]}
 	print("CHECKS " + JSON.stringify(out))
@@ -75,3 +78,15 @@ func _keys(household: String, base: String) -> Dictionary:
 				break
 		world.place_agent(who, 2.0, 2.0, 0.0)      # out of the way of the next
 	return {"reachable": world.mind.reachable, "replied": replied}
+
+
+## A being joins with no name yet ("Nova", a handle) and its owner names it "Ada": what the
+## world and its figure call it before and after.
+func _rename() -> Dictionary:
+	var world = await _world({"people": false})
+	world.join("Nova", "being", 0, true)
+	var body = world.agent("Nova").body
+	var before: String = body.display_name
+	var refused: String = world.rename("Nova", "Ada")
+	return {"before": before, "refused": refused, "name": world.agent("Ada").name if world.agent("Ada") != null else null,
+		"figure": body.display_name}

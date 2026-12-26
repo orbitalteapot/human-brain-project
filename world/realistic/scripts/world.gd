@@ -567,7 +567,7 @@ func rename(name_: String, new_name: String) -> String:
 	a.name = new_name
 	names[new_name] = a.id
 	unnamed.erase(a.id)
-	if a.body != null and a.body.has_method("set_label"):
+	if a.body != null:
 		a.body.set_label(new_name)
 	for other in agents.values():
 		if other.kind == "person" or other.kind == "visitor":
