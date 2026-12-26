@@ -227,3 +227,31 @@ def test_a_checkpoint_from_a_machine_with_another_optimizer_backend_loads(tmp_pa
     assert float(state["step"]) == 3.0
     parameter.grad = torch.randn_like(parameter)
     optimizer.step()                                  # it trains on, moments and all
+
+
+# ------------------------------------------------- what counts as worth remembering
+def test_what_was_worth_remembering_survives_a_restart(tiny, text_dir, tmp_path):
+    """A passage (or an utterance) is kept as an episode only when it surprised the being
+    more than its running bar, which "rises as the model gets better at each, so the store
+    does not fill with material it already understood". The bars were not saved: every
+    restart (each night's training) began at 0, and every passage it read was kept until
+    the bar had climbed back."""
+    from brain.data import TextCorpusDataset
+
+    trainer = LifespanTrainer(Brain(tiny), tiny, torch.device("cpu"), total_steps=10,
+                              curriculum=Curriculum(tiny))
+    loader = DataLoader(TextCorpusDataset(text_dir, tiny, sequence_length=2), batch_size=2)
+    batch = next(iter(loader))
+    trainer.step("text", batch)
+    trainer._reading_threshold, trainer._hearing_threshold = 4.5, 3.25
+    path = tmp_path / "brain.pt"
+    trainer.save(path)
+
+    revived = LifespanTrainer(Brain(tiny), tiny, torch.device("cpu"), total_steps=10,
+                              curriculum=Curriculum(tiny))
+    revived.load(path)
+    assert revived._reading_threshold == 4.5 and revived._hearing_threshold == 3.25
+    # So an ordinary passage is not kept just because the being restarted.
+    before = len(revived.episodic)
+    revived._remember_reading(batch["text"].reshape(2, -1), surprise=4.0)
+    assert len(revived.episodic) == before

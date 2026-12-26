@@ -2009,6 +2009,10 @@ class LifespanTrainer:
             ),
             "last_surprise": self._last_surprise,
             "learning_progress": self._learning_progress,
+            # The bars a passage and an utterance must clear to be kept as an episode:
+            # without them each restart keeps everything it reads until they climb back.
+            "remembering": {"reading": self._reading_threshold,
+                            "hearing": self._hearing_threshold},
             "narrative_horizon": self.narrative_horizon,             # continuity
             # Which senses, and for borrowed ones the frozen encoders' specs and
             # fingerprints: the hosts are checked against them on resume. The
@@ -2244,6 +2248,9 @@ class LifespanTrainer:
         self._last_self_state = None if carried is None else carried
         self._last_surprise = float(checkpoint.get("last_surprise", 0.0))
         self._learning_progress = float(checkpoint.get("learning_progress", 0.0))
+        remembering = checkpoint.get("remembering") or {}
+        self._reading_threshold = float(remembering.get("reading", 0.0))
+        self._hearing_threshold = float(remembering.get("hearing", 0.0))
         self.narrative_horizon = int(checkpoint.get("narrative_horizon", 0))   # continuity
         # >>> body change: carried through every later save
         self.body_record = checkpoint.get("body")
