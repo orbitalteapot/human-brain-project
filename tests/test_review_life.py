@@ -22,6 +22,7 @@ and scripts/): each test fails without its fix.
   (``ToolBox.history``), and a save of its tools cut short keeps the approvals it had
   (``ToolBox.save_authored``);
 * an enrolment is refused while the life lives on that memory (``scripts/enrol_owner.py``);
+* its computer counts the words it meets within a bound (``Computer.vocabulary``);
 * an unreadable record of how it improves itself is kept aside and said, with any change to
   its code that was waiting to be measured (``improve.load_improver``);
 * the sleep marks what it consolidated at the end of a whole passage, never inside one a turn
@@ -516,6 +517,25 @@ def test_enrolment_is_refused_while_the_life_is_living_on_that_memory(tmp_path):
         life.close()
     assert enrol_owner.main(["--name", "Alex", "--state", str(state), "--look", "0.2,0.3,0.9,1.8"]) == 0
     assert (state.parent / "memory" / "people" / "people.json").exists()
+
+
+# ------------------------------------------------------------------ its computer
+def test_its_computer_counts_the_words_it_meets_within_a_bound(tmp_path):
+    """Every distinct word met on its computer's screen and in what it heard was counted, kept
+    and saved for as long as it lived (each page read adds names, places, numbers in words)."""
+    from brain.agency.computer import Computer
+
+    computer = Computer()
+    computer._meet("zebra " * 50)                                  # met often: kept
+    for n in range(30_000):                                        # 30,000 different words
+        computer._meet("word" + "".join(chr(97 + n // 26 ** k % 26) for k in range(4)))
+    computer._meet("quokka")                                       # met just now: kept
+    assert len(computer.vocabulary) <= 20_000, "every word it ever met"
+    assert computer.vocabulary["zebra"] == 50 and computer.vocabulary["quokka"] == 1
+    assert all(w in computer.vocabulary for w in computer._recent)    # what it wonders about
+    again = Computer()
+    again.load_state(computer.state())
+    assert again.vocabulary == computer.vocabulary
 
 
 # ------------------------------------------------------------------ improving itself
