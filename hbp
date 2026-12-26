@@ -47,6 +47,7 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -3933,6 +3934,12 @@ TRIP_FOLDER = "trip"
 TRIP_REMOTE = "hbp-trip"
 LOCALE_SOURCE = REPO / "world" / "locale.py"
 NIGHT_DEFAULT = "01:00-05:00"
+#: The rented machine's long steps run detached there (``remote_step``): asked after every
+#: ``TRIP_POLL`` seconds, a lost connection waited out for ``TRIP_PATIENCE`` seconds; a command or
+#: a copy cut off by a dropped connection is tried again ``TRIP_RETRIES`` times.
+TRIP_POLL, TRIP_PATIENCE, TRIP_RETRIES = 30.0, 24 * 3600.0, 5
+#: How ./hbp waits between tries (tests wait for nothing).
+trip_sleep = time.sleep
 
 
 def house_now() -> dt.datetime:
@@ -4039,9 +4046,16 @@ def trip_route(cfg: dict, via: str = "") -> List[str]:
     return ["-J", jump]
 
 
+class TripUnreachable(SystemExit):
+    """The rented machine has not answered for ``TRIP_PATIENCE``: what runs there may still be running,
+    so nothing is cleared or started again because of it."""
+
+
 class Remote:
     """The rented machine, over ssh through ``jump`` (``trip_route``): commands there, and folders
-    sent and fetched with rsync. ``dry`` prints what it would run."""
+    sent and fetched with rsync. ``dry`` prints what it would run. A dropped connection (ssh's own
+    exit status, 255; any rsync failure, which --partial resumes) is tried again, ``TRIP_RETRIES``
+    times, waiting longer each time."""
 
     def __init__(self, target: str, jump: Sequence[str], dry: bool = False):
         self.target, self.jump, self.dry = target, list(jump), dry
@@ -4051,35 +4065,98 @@ class Remote:
         """ssh to the rented machine: through the jump, never asking (a key, BatchMode)."""
         return ["ssh", *self.jump, "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", self.target]
 
-    def _do(self, command: List[str], check: bool, capture: bool, what: str) -> subprocess.CompletedProcess:
-        """Runs ``command`` (recorded; printed instead when dry); a failure with ``check`` stops ./hbp
-        saying ``what`` did not happen."""
+    def _do(self, command: List[str], check: bool, capture: bool, what: str, retries: int = TRIP_RETRIES,
+            again: Callable[[int], bool] = lambda code: code == 255) -> subprocess.CompletedProcess:
+        """Runs ``command`` (recorded; printed instead when dry), again while ``again(exit status)``
+        and ``retries`` last; a failure with ``check`` stops ./hbp saying ``what`` did not happen."""
         self.ran.append(command)
         if self.dry:
             print("+ " + " ".join(shlex.quote(c) for c in command), file=sys.stderr)
             return subprocess.CompletedProcess(command, 0, "", "")
-        sys.stdout.flush()
-        done = subprocess.run(command, text=True, stdout=subprocess.PIPE if capture else None,
-                              stderr=subprocess.PIPE if capture else None)
+        for attempt in range(retries + 1):
+            sys.stdout.flush()
+            done = subprocess.run(command, text=True, stdout=subprocess.PIPE if capture else None,
+                                  stderr=subprocess.PIPE if capture else None)
+            if done.returncode == 0 or not again(done.returncode) or attempt == retries:
+                break
+            wait = min(30.0 * (attempt + 1), 300.0)
+            print(f"The connection to {self.target} dropped ({what or 'a command'}, exit {done.returncode}): "
+                  f"trying again in {wait:.0f} s ...")
+            trip_sleep(wait)
         if check and done.returncode != 0:
             raise SystemExit(f"{what} failed ({done.returncode})" + (f": {(done.stderr or '').strip()[-1500:]}"
                                                                     if capture else ""))
         return done
 
-    def run(self, script: str, check: bool = True, capture: bool = False, what: str = "") -> subprocess.CompletedProcess:
-        """A shell command on the rented machine."""
-        return self._do([*self.ssh(), script], check, capture, what or f"on {self.target}")
+    def run(self, script: str, check: bool = True, capture: bool = False, what: str = "",
+            retries: int = TRIP_RETRIES) -> subprocess.CompletedProcess:
+        """A shell command on the rented machine (sent again after a dropped connection: every
+        command ./hbp sends there may be)."""
+        return self._do([*self.ssh(), script], check, capture, what or f"on {self.target}", retries)
 
     def send(self, local: Path, remote: str) -> None:
         """The folder ``local`` into ``remote`` there (rsync: resumable, compressed on the way)."""
         self._do(["rsync", "-a", "--partial", "--compress", "-e", " ".join(shlex.quote(w) for w in self.ssh()[:-1]),
-                  f"{local}/", f"{self.target}:{remote}/"], True, False, f"sending to {self.target}")
+                  f"{local}/", f"{self.target}:{remote}/"], True, False, f"sending to {self.target}",
+                 again=lambda code: code not in (1, 2, 4))
+        print(f"Sent to {self.target}.")
 
     def fetch(self, remote: str, local: Path) -> None:
         """The folder ``remote`` there into ``local`` here."""
         local.mkdir(parents=True, exist_ok=True)
         self._do(["rsync", "-a", "--partial", "--compress", "-e", " ".join(shlex.quote(w) for w in self.ssh()[:-1]),
-                  f"{self.target}:{remote}/", f"{local}/"], True, False, f"fetching from {self.target}")
+                  f"{self.target}:{remote}/", f"{local}/"], True, False, f"fetching from {self.target}",
+                 again=lambda code: code not in (1, 2, 4))
+
+
+def remote_step(remote: Remote, path: str, step: str, words: Sequence[str], what: str) -> dict:
+    """Runs ./hbp trip ``step`` on the rented machine detached there (it goes on if this connection
+    drops: ``trip_detach``), then asks after it every ``TRIP_POLL`` seconds (``trip poll``) until it
+    ends. A dropped connection is waited out (``TRIP_PATIENCE``, then ``TripUnreachable``: nothing
+    there is stopped by it); a step that never got there is started again; one that failed, or
+    stopped without finishing, stops ./hbp saying so. Returns its status."""
+    run = os.urandom(6).hex()
+
+    def start() -> None:
+        done = remote.run(remote_hbp(path, [step, *words, "--detach", "--run", run]), check=False, capture=True,
+                          what=what)
+        if done.returncode not in (0, 255):
+            raise SystemExit(f"{what} did not start on {remote.target} ({done.returncode}): "
+                             f"{(done.stderr or done.stdout or '').strip()[-800:]}")
+
+    start()
+    if remote.dry:
+        return {}
+    lost, seen = None, ""
+    while True:
+        trip_sleep(TRIP_POLL)
+        polled = remote.run(remote_hbp(path, ["poll", "--step", step, "--run", run]), check=False, capture=True,
+                            retries=0)
+        state = plan_words(polled) if polled.returncode == 0 else {}
+        if not state.get("state"):
+            if lost is None:
+                lost = dt.datetime.now(dt.timezone.utc)
+                print(f"The connection to {remote.target} dropped; {what} goes on there. Waiting for it ...")
+            if (dt.datetime.now(dt.timezone.utc) - lost).total_seconds() > TRIP_PATIENCE:
+                raise TripUnreachable(f"{remote.target} has not answered for {TRIP_PATIENCE / 3600:.0f} hours while "
+                                      f"{what}: it may still be going on there.")
+            continue
+        if lost is not None:
+            print(f"Connected to {remote.target} again.")
+            lost = None
+        kind, line = state.get("state"), ((state.get("log") or [""])[-1] or "")
+        if kind == "done" and state.get("run") == run:
+            if int(state.get("code") or 0) == 0:
+                return state
+            raise SystemExit(f"{what} failed on {remote.target}: {state.get('error') or line or 'see its log there'}")
+        if kind == "none" or kind == "done":                  # never got there, or another run's: ours, now
+            start()
+        elif kind == "gone":
+            raise SystemExit(f"{what} stopped on {remote.target} without finishing (the machine restarted, or it was "
+                             f"killed): {line or 'see its log there'}")
+        elif line and line != seen:
+            print(f"  {remote.target}: {line}")
+            seen = line
 
 
 def remote_path(path: str) -> str:
@@ -4188,11 +4265,129 @@ def say_held(plan: dict, include: bool) -> List[str]:
     return lines
 
 
+def trip_steps() -> Path:
+    """On the rented machine, where each long step keeps its pid, status and log: steps/ in the trip's
+    folder (the parent of its settings, HBP_HOME)."""
+    path = hbp_home().parent / "steps"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _step_pid(path: Path) -> Tuple[int, str]:
+    """The pid and run a step's pid file holds ((0, "") for none)."""
+    try:
+        pid, _, run = path.read_text().strip().partition(" ")
+        return int(pid), run
+    except (OSError, ValueError):
+        return 0, ""
+
+
+def _alive(pid: int) -> bool:
+    """Whether process ``pid`` runs (a zombie, one that ended and was not yet reaped, does not)."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except (OSError, IndexError):
+        return True
+
+
+def _read_status(path: Path) -> dict:
+    """A step's status file ({} when there is none, or it cannot be read)."""
+    try:
+        found = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def trip_detach(args) -> int:
+    """On the rented machine: ./hbp trip STEP --detach --run RUN starts the step as a process of its
+    own, in a session of its own (a dropped ssh connection does not stop it), its output in
+    steps/STEP.log, its pid in steps/STEP.pid and, when it ends, its exit status in steps/STEP.json
+    (``trip_step_status``). Asked again for the same run it starts nothing: the run is going or
+    done (``trip poll`` says which)."""
+    steps = trip_steps()
+    pid_file, status_file = steps / f"{args.action}.pid", steps / f"{args.action}.json"
+    if _read_status(status_file).get("run") == args.run:
+        print(f"{args.action}: run {args.run} is done")
+        return 0
+    pid, run = _step_pid(pid_file)
+    if pid and _alive(pid):
+        print(f"{args.action}: running (run {run})")
+        return 0
+    status_file.unlink(missing_ok=True)
+    words = [w for w in getattr(args, "raw_argv", None) or [] if w != "--detach"]
+    with open(steps / f"{args.action}.log", "ab") as log:
+        child = subprocess.Popen([sys.executable, str(REPO / "hbp"), *words, "--status-file", str(status_file)],
+                                 stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                 start_new_session=True, cwd=str(REPO))
+    write_private(pid_file, f"{child.pid} {args.run}\n")
+    print(f"{args.action}: started (run {args.run}, pid {child.pid}; its log: {steps / (args.action + '.log')})")
+    return 0
+
+
+def trip_step_status(args, step: Callable) -> int:
+    """Runs ``step`` and keeps how it ended in ``--status-file`` (written whole, then renamed):
+    ``{"run", "code", "error", "ended"}``. Returns its exit status."""
+    code, error = 1, ""
+    try:
+        code = int(step(args) or 0)
+    except SystemExit as stop:
+        code = stop.code if isinstance(stop.code, int) else 0 if stop.code is None else 1
+        error = "" if isinstance(stop.code, int) or stop.code is None else str(stop.code)
+    except Exception as failure:  # noqa: BLE001 — whatever stopped it is what the owner is told
+        code, error = 1, f"{type(failure).__name__}: {failure}"
+    target = Path(args.status_file)
+    write_private(target.with_name(target.name + ".tmp"), json.dumps(
+        {"run": args.run, "code": code, "error": error[-2000:],
+         "ended": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}) + "\n")
+    os.replace(target.with_name(target.name + ".tmp"), target)
+    if error:
+        print(error, file=sys.stderr)
+    return code
+
+
+def trip_poll(args) -> int:
+    """On the rented machine: ./hbp trip poll --step STEP --run RUN prints, as one JSON line, how
+    the step is: ``done`` (with ``run``, ``code``, ``error``), ``running`` (``run``), ``gone`` (its
+    process ended without a status: the machine restarted, or it was killed) or ``none`` (never
+    started), and its log's last lines (``log``)."""
+    steps = trip_steps()
+    status = _read_status(steps / f"{args.step}.json")
+    pid, run = _step_pid(steps / f"{args.step}.pid")
+    alive = bool(pid) and _alive(pid)
+    try:
+        log = [line for line in (steps / f"{args.step}.log").read_text(errors="replace").splitlines() if line.strip()]
+    except OSError:
+        log = []
+    if status and (not alive or status.get("run") == run):
+        state = {"state": "done", **status}
+    elif alive:
+        state = {"state": "running", "run": run}
+    else:
+        state = {"state": "gone", "run": run} if pid else {"state": "none"}
+    print(json.dumps({**state, "log": [line[-300:] for line in log[-5:]]}))
+    return 0
+
+
 def cmd_trip(args) -> int:
     """./hbp trip out|home|status: the life on a rented machine for a while (docs/trips.md). arrive,
-    leave and clear are the rented machine's side, which ./hbp trip runs there over ssh."""
-    return {"out": trip_out, "home": trip_home, "status": trip_status, "arrive": trip_arrive,
-            "leave": trip_leave, "clear": trip_clear}[args.action](args)
+    leave, clear and poll are the rented machine's side, which ./hbp trip runs there over ssh: with
+    --detach a step of its own (``trip_detach``), with --status-file keeping how it ended."""
+    step = {"out": trip_out, "home": trip_home, "status": trip_status, "arrive": trip_arrive,
+            "leave": trip_leave, "clear": trip_clear, "poll": trip_poll}[args.action]
+    if args.detach:
+        if not args.run:
+            raise SystemExit("--detach needs --run ID (./hbp trip out and home give one)")
+        return trip_detach(args)
+    if args.status_file:
+        return trip_step_status(args, step)
+    return step(args)
 
 
 def trip_out(args) -> int:
@@ -4210,6 +4405,7 @@ def trip_out(args) -> int:
     trip = away(home)
     if trip:
         raise SystemExit(f"The life is already away, on a trip to {trip.get('host')}: ./hbp trip status")
+    before_trip = trip_state(home)
     now = house_now()
     if in_night(cfg, now):
         raise SystemExit(f"Not now: it is {now:%H:%M} on the house's clock, inside its night "
@@ -4286,6 +4482,10 @@ def trip_out(args) -> int:
                                           "--held", "/held", "--owner", f"{uid}:{gid}", "--about", json.dumps(about),
                                           *(["--include-all-biometrics"] if include else [])]), capture=True)
         packed = plan_words(done)
+        away_state = {"where": "away", "host": args.host, "path": path, "via": " ".join(remote.jump[1:]),
+                      "jump": remote.jump, "left": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+                      "left_house": about["left_house"], "until": about["until"], "head": packed.get("head"),
+                      "plan": plan, "include_all_biometrics": include, "history": before_trip.get("history") or []}
         if not remote.dry:
             bundle(REPO, out / "code.bundle")
         settings = out / "settings"
@@ -4301,10 +4501,20 @@ def trip_out(args) -> int:
         remote.run(f"cd {shlex.quote(path)} && (test -d code/.git || git init -q code) && git -C code fetch -q "
                    f"../pack/code.bundle refs/hbp/build && git -C code checkout -q -f FETCH_HEAD && mkdir -p settings "
                    f"&& cp pack/settings/* settings/", what=f"unpacking the code on {args.host}")
-        remote.run(remote_hbp(path, ["arrive", "--pack", "pack", "--host", args.host,
-                                     *(["--until", until.isoformat()] if until else [])]),
-                   what=f"starting the life on {args.host}")
+        # The state first: a ./hbp trip out stopped from here on (Ctrl-C, a lost connection) still
+        # knows the life is away, and ./hbp trip home brings back whatever is there.
+        if not remote.dry:
+            save_trip_state(home, {**away_state, "arrived": False})
+        remote_step(remote, path, "arrive", ["--pack", "pack", "--host", args.host,
+                                             *(["--until", until.isoformat()] if until else [])],
+                    f"starting the life on {args.host} (building, fetching, landing)")
+    except TripUnreachable as lost:
+        raise SystemExit(f"{lost} The life is away (./hbp trip status); nothing there is stopped by this. Once "
+                         f"{args.host} answers: ./hbp trip status --remote, and ./hbp trip home when you want it "
+                         f"back.") from None
     except (SystemExit, Exception) as error:
+        if not remote.dry:
+            save_trip_state(home, before_trip)
         # It did not leave: whatever reached the rented machine removed there (best effort: it may not
         # answer), the life as it was, here, and the record says so (lifting the pause).
         remote.run(remote_hbp(path, ["clear"]), check=False, capture=True)
@@ -4322,11 +4532,7 @@ def trip_out(args) -> int:
     if remote.dry:
         print("(a dry run: nothing left, and nothing here was changed)")
         return 0
-    save_trip_state(home, {"where": "away", "host": args.host, "path": path, "via": " ".join(remote.jump[1:]),
-                           "jump": remote.jump, "left": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-                           "left_house": about["left_house"], "until": about["until"],
-                           "head": packed.get("head"), "plan": plan, "include_all_biometrics": include,
-                           "history": trip_state(home).get("history") or []})
+    save_trip_state(home, {**away_state, "arrived": True})
     for name in out.glob("*.tar"):
         name.unlink()                   # sent: the volumes here hold the life as it left
     print(f"The life is on its way: on {args.host} it trains (its nights' phases in rounds by day, its real night "
@@ -4364,7 +4570,10 @@ def trip_home(args) -> int:
               (f"{cfg['project']}_{TRIP_STAGE['record']}", "/s/record", False)]
     # 1. There: the stretch stopped (a round cut short is not kept), its writer stopped, packed.
     print(f"Bringing it home from {host} through {' '.join(remote.jump[1:]) or 'this machine'} ...")
-    remote.run(remote_hbp(path, ["leave", "--out", "back"]), what=f"packing the life on {host}")
+    try:
+        remote_step(remote, path, "leave", ["--out", "back"], f"packing the life on {host}")
+    except TripUnreachable as lost:
+        raise SystemExit(f"{lost} Nothing here has changed: ./hbp trip home again once it answers.") from None
     remote.fetch(f"{path}/back", back)
     # 2. Here, beside home and not over it: what came back landed in volumes of its own, what was held
     #    back put back into it, and every check run there. Home is not touched until all pass.
@@ -5890,8 +6099,9 @@ the Spark, the world PC, the anchors' machine; not the gateway PC."""))
     rs.set_defaults(func=cmd_restore)
     tr = common(sub.add_parser("trip", help="the whole life on a rented machine for a while, then home "
                                             "(docs/trips.md): out, status, home"))
-    tr.add_argument("action", choices=["out", "home", "status", "arrive", "leave", "clear"],
-                    help="out, home, status (arrive, leave and clear are run on the rented machine by out and home)")
+    tr.add_argument("action", choices=["out", "home", "status", "arrive", "leave", "clear", "poll"],
+                    help="out, home, status (arrive, leave, clear and poll are run on the rented machine by out "
+                         "and home)")
     tr.add_argument("--host", default="", help="out: the rented machine, USER@HOST (your ssh key opens it)")
     tr.add_argument("--path", default=TRIP_REMOTE, help="out: the trip's folder there (default %(default)s, in its home)")
     when = tr.add_mutually_exclusive_group()
@@ -5909,6 +6119,10 @@ the Spark, the world PC, the anchors' machine; not the gateway PC."""))
     tr.add_argument("--remote", action="store_true", help="status: the training stretch's last lines there")
     tr.add_argument("--pack", default="", help=argparse.SUPPRESS)
     tr.add_argument("--out", default="", help=argparse.SUPPRESS)
+    tr.add_argument("--detach", action="store_true", help=argparse.SUPPRESS)
+    tr.add_argument("--run", default="", help=argparse.SUPPRESS)
+    tr.add_argument("--status-file", default="", help=argparse.SUPPRESS)
+    tr.add_argument("--step", default="", help=argparse.SUPPRESS)
     tr.set_defaults(func=cmd_trip)
     return top
 
@@ -5933,6 +6147,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 argv, client = argv[:at], argv[at + 1:]
             break
     args = parser().parse_args(argv)
+    args.raw_argv = list(argv)                   # ./hbp trip --detach starts itself again with them
     if args.func is cmd_visit:
         args.client = client
     for name in ("command", "rest"):

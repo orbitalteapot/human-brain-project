@@ -113,8 +113,8 @@ files to it), and room for the images (~20 GB while building), the models, the b
 the life (its checkpoint's generations, its memories and its record) twice over.
 
 `./hbp trip out` sends the pack, your code (a git bundle of your commit) and the settings to
-`~/hbp-trip` there (`--path` for another folder), and runs `./hbp trip arrive` there, staying
-connected while it builds and fetches (tens of minutes the first time), which:
+`~/hbp-trip` there (`--path` for another folder), and starts `./hbp trip arrive` there as a
+process of its own, which:
 
 1. builds the same image from the same commit (`./hbp` builds where it runs, as on a GPU PC);
 2. fetches the models of the Spark's preset and the books its nights read (`./hbp fetch`: that
@@ -123,6 +123,20 @@ connected while it builds and fetches (tens of minutes the first time), which:
 4. starts the record's **writer**: the same code, continuing the chain from the row the Spark left
    with (`record.open`, then `trip.arrived`, which names the GPUs);
 5. starts the **training stretch** in the life's container, as the life.
+
+**A dropped connection does not stop a trip.** The rented machine's long steps (`arrive`: the
+build, the fetch, the landing, the writer and the stretch's start; `leave` on the way home) run
+there detached, in a session of their own, each with its pid, its log and, when it ends, its exit
+status in `~/hbp-trip/steps/` (`arrive.pid`, `arrive.log`, `arrive.json`). `./hbp trip out` and
+`./hbp trip home` ask after them every 30 seconds (`./hbp trip poll` there) and print their
+progress; if the connection drops, they say so and keep waiting (up to a day), and a step that
+never reached the machine is started again. The stretch itself is a container of its own there.
+Copies (rsync, with `--partial`) and short commands cut off by a dropped connection are tried
+again, waiting longer each time. A real failure is handled as before: on the way out whatever
+reached the machine is cleared and the life lives at home again; on the way home nothing here
+changes and the copy there is kept. If you stop `./hbp trip out` while it waits (Ctrl-C), the
+life counts as away: `./hbp trip status --remote` says how it is going there, and `./hbp trip
+home` brings back whatever is there (checked, as always, before it replaces anything).
 
 ## The training stretch
 
