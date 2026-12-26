@@ -5882,19 +5882,20 @@ def say_held(plan: dict, include: bool) -> List[str]:
 
     def counts(views: dict) -> str:
         return (f"{views.get('voice_views', 0)} voice views, {views.get('face_views', 0)} face views, "
-                f"{views.get('voice_prints', 0)} voice prints")
+                f"{views.get('voice_prints', 0)} voice prints, {views.get('face_exemplars', 0)} face exemplars "
+                f"under their name, {views.get('visual_signatures', 0)} visual signatures of episodes naming them")
 
-    if not unconsented and not unregistered.get("records"):
+    if not unconsented and not unregistered.get("records") and not any((unregistered.get("views") or {}).values()):
         return ["Everyone it knows by voice or face is the owner, the household, or consented (the consent text "
                 "includes training trips): all of it goes."]
     lines = ["Not covered by a consent (the consent text includes training trips):"]
     for person in unconsented:
         lines.append(f"  {person.get('pseudonym')} ({person.get('role')}, registered without a consent record): "
                      f"{counts(person.get('views') or {})}")
-    if unregistered.get("records"):
+    if unregistered.get("records") or any((unregistered.get("views") or {}).values()):
         lines.append(f"  {unregistered['records']} people-memory record(s) of people it met who are not registered (a "
-                     f"stranger, a guest, someone met before their name was known; forks' copies included): "
-                     f"{counts(unregistered.get('views') or {})}")
+                     f"stranger, a guest, someone met before their name was known; forks' copies included), and "
+                     f"names it was told of no one registered: {counts(unregistered.get('views') or {})}")
     if include:
         lines.append("--include-all-biometrics: their voice prints and face views GO too, on your decision; the "
                      "record says so.")
@@ -6285,12 +6286,26 @@ def trip_home(args) -> int:
                              f"its copy on {host} is kept, stopped there; what came back is in {back}. Look into it, "
                              f"then ./hbp trip home again (it fetches anew), or --force to take it as it came back.")
     # 3. The copy here kept (until the life has started and the record says it is back), then the
-    #    checked copy swapped in.
-    shutil.rmtree(kept, ignore_errors=True)
-    kept.mkdir(mode=0o700)
-    docker.run(trip_container(cfg, image, [*volume_mounts(cfg, True), (str(kept), "/kept", False)],
-                              ["pack", "--coming-home", "--life", "/v/life", "--record", "/v/record", "--out", "/kept",
-                               "--owner", f"{uid}:{gid}"]))
+    #    checked copy swapped in. A copy this trip's return made already (an attempt stopped after it,
+    #    its swap perhaps half done) is the one kept, never packed again over; an earlier trip's, which
+    #    you were told is kept, is moved aside, never deleted (only an unfinished pack, never told of, goes).
+    ours = {"trip_left": trip.get("left"), "trip_host": host}
+    try:
+        made = json.loads((kept / "trip.json").read_text()) if (kept / "trip.json").exists() else None
+    except (OSError, ValueError):
+        made = {}
+    if made is None or {k: made.get(k) for k in ours} != ours:
+        if made is not None:
+            aside = stage / f"before-{''.join(c for c in str(made.get('packed') or '') if c.isdigit()) or 'earlier'}"
+            while aside.exists():
+                aside = aside.with_name(aside.name + "-1")
+            kept.rename(aside)
+            print(f"The copy an earlier return kept is still kept, moved to {aside} (rm -rf it once you are content).")
+        shutil.rmtree(kept, ignore_errors=True)
+        kept.mkdir(mode=0o700)
+        docker.run(trip_container(cfg, image, [*volume_mounts(cfg, True), (str(kept), "/kept", False)],
+                                  ["pack", "--coming-home", "--life", "/v/life", "--record", "/v/record", "--out",
+                                   "/kept", "--owner", f"{uid}:{gid}", "--about", json.dumps(ours)]))
     docker.run(trip_container(cfg, image, [*volume_mounts(cfg, False), *staged],
                               ["swap", "--from-life", "/s/life", "--from-record", "/s/record", "--life", "/v/life",
                                "--record", "/v/record"]))

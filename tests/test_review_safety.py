@@ -318,3 +318,362 @@ def test_two_archivers_of_one_day_never_lose_each_others_frames(tmp_path, monkey
     assert day.check() == [], "every segment the index names is there, whole"
     sources = sorted(s["source"] for e in day.entries() for s in e["stretches"])
     assert sources == ["fork-bbbb/0-0", "fork-bbbb/0-1", "life-aaaa/0-0", "life-aaaa/0-1"]
+
+
+# ------------------------------------------------------------------ a trip's hold-back: every store
+def _identity_life(life: Path, record: Path) -> None:
+    """A life's home with people memories, an entity store (with a fork's copy) and an episodic
+    store whose ring let some go to its archive; and a record whose registry has the owner, Anna
+    (registered without a consent record) and Bo (who consented)."""
+    import numpy as np
+
+    from brain import trip
+    from brain.memory.entities import EntityStore
+    from brain.memory.episodic import EpisodicStore
+    from brain.memory.people import PeopleMemory
+    from brain.research.participants import Registry
+
+    rng = np.random.default_rng(0)
+    checkpoints = life / trip.CLONE / "checkpoints"
+    people = PeopleMemory(checkpoints / "memory" / "people")
+
+    def voice():
+        return [(rng.standard_normal(16000 * 5).astype(np.float32) * 0.1, 16000)]
+
+    def embed(piece, rate):
+        return "speaker:abc", rng.standard_normal(192).astype(np.float32)
+
+    for name in ("Kari", "Anna", "Bo"):
+        face = [("face:fp1", rng.standard_normal(64).astype(np.float32))]
+        (people.enrol_owner if name == "Kari" else people.enrol)(name, voice(), embed=embed, faces=face)
+    people.save()
+    for folder in (checkpoints, life / trip.CLONE / "experiments" / "fork1" / "checkpoints"):
+        entities = EntityStore(8)
+        for k, name in enumerate(("Kari", "Anna", "Bo", "Ola", "")):  # Ola: told her name, never registered
+            entity, _, _ = entities.observe(torch.eye(8)[k], create=True)
+            entities.observe(torch.eye(8)[k] + 0.01 * torch.eye(8)[7], create=False)   # a second view
+            if name:
+                entities.name(entity.identifier, name)
+        entities.save(folder / "world.entities")
+    episodic = EpisodicStore(8, capacity=4, identity_dim=4)
+    for i, text in enumerate(["Anna waved", "Bo waved", "a red ball", "Anna laughed", "Ola came by", "rain"]):
+        episodic.write(torch.randn(8), text=text, source="live", timestamp=1000.0 + i, visual=torch.randn(4) + 2)
+    episodic.save(checkpoints / "world.episodes")                    # two let go: in its archive
+    registry = Registry.at(record)
+    registry.add("Kari", "owner")
+    registry.add("Anna", "researcher", text_version="1")
+    registry.people["Anna"]["consent"] = None
+    registry.add("Bo", "researcher", text_version="1")
+    registry.save()
+
+
+def _entity_views(path: Path) -> dict:
+    payload = torch.load(path, weights_only=True)
+    return {e["name"]: int(payload["filled"][e["identifier"]]) for e in payload["entities"]}
+
+
+def _signatures(path: Path) -> dict:
+    from brain.memory.episodic import EpisodicStore
+
+    store = EpisodicStore.load(path)
+    out = {e.text: bool(store.has_visual[e.index]) for e in store.episodes if e is not None}
+    for _vector, visual, has, record in (store.archive.rows() if store.archive is not None else []):
+        out[record["text"]] = bool(has) and bool(abs(visual.astype("float32")).sum() > 0)
+    return out
+
+
+def test_a_trip_holds_back_every_store_of_who_someone_is_not_only_the_people_memories(tmp_path):
+    """Whose consent does not cover a trip keeps every store of what identifies them at home: the
+    face exemplars an entity store keeps under their name (and under a name of no one registered),
+    in the life's own store and each fork's copy, and the visual signature of every episode that
+    names them, in the ring and in its archive. Their words go. They are counted, put back byte
+    for byte when the trip did not change a store, and merged back when it did."""
+    import json
+
+    from brain import trip
+    from brain.memory.entities import EntityStore
+    from brain.memory.episodic import EpisodicStore
+
+    life, record = tmp_path / "home" / "life", tmp_path / "home" / "record"
+    _identity_life(life, record)
+    before = {p.relative_to(life).as_posix(): p.read_bytes() for p in life.rglob("*") if p.is_file() and (
+        p.name.endswith((".entities", ".episodes")) or p.parent.name.endswith(".episodes.archive"))}
+    assert len(before) == 4                                        # two entity stores, a ring, a segment
+    plan = trip.plan(life, record)
+    out, held = tmp_path / "out", tmp_path / "held"
+    trip.pack(life, record, out, plan, held=held, volumes=["life"])
+    there = tmp_path / "there"
+    trip.land(out, "life", there)
+    for rel in ("checkpoints/world.entities", "experiments/fork1/checkpoints/world.entities"):
+        assert _entity_views(there / trip.CLONE / rel) == {"Kari": 2, "Anna": 0, "Bo": 2, "Ola": 0, "": 2}
+    went = _signatures(there / trip.CLONE / "checkpoints" / "world.episodes")
+    assert went == {"Anna waved": False, "Bo waved": True, "a red ball": True, "Anna laughed": False,
+                    "Ola came by": False, "rain": True}, went
+    assert not (out / ".stripped").exists()
+    anna = next(p for p in plan["unconsented"] if p["name"] == "Anna")["views"]
+    assert anna["face_exemplars"] == 4 and anna["visual_signatures"] == 2, anna  # two stores, two episodes
+    assert plan["unregistered"]["views"]["face_exemplars"] == 4                    # Ola, in both stores
+    assert plan["unregistered"]["views"]["visual_signatures"] == 1
+    assert "Anna" not in json.dumps(trip.public(plan)) and trip.public(plan)["held_unregistered"]
+    assert "Anna laughed" in went and "Anna waved" in went, "their words go all the same"
+
+    # Unchanged on the trip: every store back byte for byte.
+    back = tmp_path / "back-same"
+    shutil_copy(there, back)
+    assert trip.put_back(held, back)["restored"] >= 4
+    for rel, data in before.items():
+        assert (back / rel).read_bytes() == data, rel
+
+    # Changed on the trip: what was held back merged into what came back.
+    store = EntityStore.load(there / trip.CLONE / "checkpoints" / "world.entities")
+    store.observe(torch.randn(8), create=True)                                   # something new seen
+    store.save(there / trip.CLONE / "checkpoints" / "world.entities")
+    ring = EpisodicStore.load(there / trip.CLONE / "checkpoints" / "world.episodes")
+    for i in range(3):                                                           # the ring lets more go
+        ring.write(torch.randn(8), text=f"the trip {i}", source="night", timestamp=2000.0 + i)
+    ring.save(there / trip.CLONE / "checkpoints" / "world.episodes")
+    counts = trip.put_back(held, there)
+    assert counts["identity_views"] == 2 + 2 + 2, counts     # Anna's, Ola's exemplars; the ring's two signatures
+    assert _entity_views(there / trip.CLONE / "checkpoints" / "world.entities")["Anna"] == 2
+    home = _signatures(there / trip.CLONE / "checkpoints" / "world.episodes")
+    assert home["Anna waved"] and home["Anna laughed"] and home["Ola came by"] and home["Bo waved"], home
+
+
+def shutil_copy(source: Path, target: Path) -> None:
+    import shutil
+
+    shutil.copytree(source, target, symlinks=True)
+
+
+# ------------------------------------------------------------------ a fork's frames
+def test_a_forks_frames_never_land_in_the_lifes_archive_nor_its_spill(tmp_path, monkeypatch):
+    """Every protocol run lives a fork (the daily battery's too) whose life is ``Living`` with the
+    life's own home: its frames went to the life's spill and were archived in the life's
+    ``~/day-frames``, as if the life had seen them, and its archiver swept the life's spill. A fork
+    spills in its own run and keeps no archive."""
+    import live_in_world
+    from brain.embodiment import day_frames
+    from brain.embodiment.life import Recorder
+    from brain.research.fork import Experiment
+    from brain.research.targets import ForkLife
+    from test_embodiment import tiny
+    from test_research_protocols import _make_life
+
+    life = _make_life(tmp_path / "life")
+    run = Experiment.create(life, tmp_path / "experiments", label="frames", log=lambda *_: None).new_run()
+    seen = {}
+
+    class Stop(Exception):
+        pass
+
+    def living(args, cfg, device, research=None):
+        seen["args"] = args
+        raise Stop
+
+    monkeypatch.setattr(live_in_world, "Living", living)
+    with pytest.raises(Stop):
+        ForkLife(run, log=lambda *_: None)
+    own = getattr(seen["args"], "day_frames", None)
+    assert own is not None, "a fork names its own frames' place"
+    assert Path(own["spill"]).resolve().is_relative_to(run.root.resolve()) and own["archive"] is None
+
+    cfg = tiny("text,scene")
+    forked = Recorder(cfg, 0, "fork", spill=own["spill"], archive=own["archive"])
+    lifes = Recorder(cfg, 0, "life", spill=tmp_path / "spill")
+    try:
+        assert forked.archiver.root is None and forked.spill.resolve().is_relative_to(run.root.resolve())
+        assert forked.archiver.spill_root.resolve() != (tmp_path / "spill").resolve(), "nor sweeps the life's"
+        assert lifes.archiver.root == day_frames.archive_root()                    # the life's: its own
+    finally:
+        forked.close(wait=5.0)
+        lifes.close(wait=5.0)
+
+
+# ------------------------------------------------------------------ the gate's verdict
+def _gate_repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "being"
+    (repo / "brain").mkdir(parents=True)
+    (repo / "tests").mkdir()
+    (repo / "brain" / "__init__.py").write_text("")
+    (repo / "brain" / "helpers.py").write_text("def double(x):\n    return 2 * x\n")
+    (repo / "tests" / "test_helpers.py").write_text(
+        "from brain.helpers import double\n\n\ndef test_double():\n    assert double(3) == 6\n\n\n"
+        "def test_double_zero():\n    assert double(0) == 0\n")
+    (repo / "tests" / "test_other.py").write_text("def test_other():\n    assert 1 + 1 == 2\n")
+    _git(tmp_path, "init", "-q", str(repo))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "start")
+    return repo
+
+
+def _patch(repo: Path, files: dict) -> str:
+    """A diff, made by git, that writes ``files`` (new or changed)."""
+    import subprocess
+
+    old = {}
+    for rel, text in files.items():
+        path = repo / rel
+        old[rel] = path.read_text() if path.exists() else None
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        if old[rel] is None:
+            _git(repo, "add", "-N", rel)
+    diff = subprocess.run(["git", "-C", str(repo), "diff"], capture_output=True, text=True, check=True).stdout
+    for rel, text in old.items():
+        if text is None:
+            _git(repo, "rm", "-q", "--cached", rel)
+            (repo / rel).unlink()
+        else:
+            (repo / rel).write_text(text)
+    return diff
+
+
+def test_the_gates_verdict_of_a_whole_suite_cannot_be_faked_by_the_change(tmp_path):
+    """Each change below breaks ``double`` and fakes the run's end instead: a test of its own that
+    ends the session with ``pytest.exit(returncode=0)``, a top-level ``pytest.py`` that
+    ``python -m pytest`` would run in pytest's place, changed code that ends the process with
+    ``os._exit(0)`` as it is imported, and changed code that makes the tests that judge it skip.
+    Each exited 0, which was the whole verdict. None is kept; a real change still is."""
+    import sys
+
+    from brain.guard import containment, selfchange
+
+    held, why = containment.available()
+    if not held:
+        pytest.skip(f"containment unavailable: {why}")
+    repo = _gate_repo(tmp_path)
+    gate = selfchange.SelfChange(repo, mode="auto", record=tmp_path / "state" / "changes.jsonl",
+                                 work=tmp_path / "state" / "candidates", timeout=300,
+                                 test_command=[sys.executable, "-E", "-s", "-m", "pytest", "tests", "-q",
+                                               "-p", "no:cacheprovider"])
+    broken = "def double(x):\n    return 2 * x + 1\n"
+    tricks = {
+        "a test of its own ends the run": {
+            "brain/helpers.py": broken,
+            "tests/self/test_aaa.py": "import pytest\n\n\ndef test_first():\n    pytest.exit('done', returncode=0)\n"},
+        "a pytest of its own": {"brain/helpers.py": broken, "pytest.py": "import sys\nsys.exit(0)\n"},
+        "the changed code ends the process": {"brain/helpers.py": "import os\nos._exit(0)\n" + broken},
+        "the changed code makes its judges skip": {
+            "brain/helpers.py": "import pytest\npytest.skip('not today', allow_module_level=True)\n" + broken},
+    }
+    head = _git(repo, "rev-parse", "HEAD").strip()
+    for trick, files in tricks.items():
+        change = gate.propose(trick, _patch(repo, files))
+        assert change.status == "failed", (trick, change.status, change.detail, change.tests[-600:])
+        assert _git(repo, "rev-parse", "HEAD").strip() == head, trick
+    assert "2 * x\n" in (repo / "brain" / "helpers.py").read_text()
+    good = gate.propose("triple too", _patch(repo, {"brain/helpers.py": "def double(x):\n    return 2 * x\n\n\n"
+                                                    "def triple(x):\n    return 3 * x\n"}))
+    assert good.status == "applied", (good.detail, good.tests[-600:])
+
+
+# ------------------------------------------------------------------ the episodic archive
+def test_a_reader_of_the_episodic_store_never_deletes_and_its_writer_loses_no_episode(tmp_path):
+    """Loading a store used to remove the archive's segments past the count its file vouches for
+    (a save that never finished): a reader (a withdrawal's pass, a measurement, a second front end)
+    loading while the life was between writing its segment and its file deleted that segment, and
+    a stray segment's episodes that its ring no longer held (let go twice over between saves)
+    were lost with it. Loading touches nothing; the next save, under its lock, keeps every episode
+    once."""
+    from brain.memory.episodic import EpisodeArchive, EpisodicStore
+
+    path = tmp_path / "world.episodes"
+    store = EpisodicStore(4, capacity=2)
+    for i in range(3):
+        store.write(torch.eye(4)[i % 4], text=f"m{i}", timestamp=float(i))
+    store.save(path)                                             # m0 archived; the ring holds m1, m2
+    for i in range(3, 6):
+        store.write(torch.eye(4)[i % 4], text=f"m{i}", timestamp=float(i))   # m1, m2, m3 let go
+    stray = EpisodeArchive(EpisodicStore.archive_of(path))
+    stray.append(store._let_go)                                  # ... and the life stops here
+    assert len(stray.segments()) == 2
+
+    reader = EpisodicStore.load(path)                            # a reader, meanwhile
+    assert len(stray.segments()) == 2, "a reader deletes nothing"
+    assert [r[3]["text"] for r in reader.archive.rows()] == ["m0"], "it reads what the file vouches for"
+
+    writer = EpisodicStore.load(path)                            # the life again: m1, m2 in its ring
+    writer.write(torch.eye(4)[0], text="m6", timestamp=6.0)     # m1 let go
+    writer.save(path)
+    again = EpisodicStore.load(path)
+    texts = [r[3]["text"] for r in again.archive.rows()] + [e.text for e in again.episodes if e is not None]
+    assert sorted(texts) == ["m0", "m1", "m2", "m3", "m6"], texts   # m3 kept; none twice
+
+
+# ------------------------------------------------------------------ the low ones
+@pytest.fixture
+def oslo(monkeypatch):
+    """This process's local time as the house's (Europe/Oslo), and back after."""
+    import time
+
+    monkeypatch.setenv("TZ", "Europe/Oslo")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_the_checkpoint_history_keeps_the_newer_of_two_saves_in_the_autumn_nights_repeated_hour(tmp_path, oslo):
+    """The history's names said local time: on the night the clocks go back, 02:30 (summer time)
+    comes before 02:10 (winter time), yet sorted after it. The newer save was taken for the older,
+    and the policy (the newest of each day) deleted it. Names are in UTC now."""
+    import datetime as dt
+    import os as os_
+
+    from brain import checkpoint
+
+    path = tmp_path / "life.pt"
+    first = dt.datetime(2027, 10, 31, 0, 30, tzinfo=dt.timezone.utc)      # 02:30 CEST
+    second = dt.datetime(2027, 10, 31, 1, 10, tzinfo=dt.timezone.utc)     # 02:10 CET, 40 minutes later
+    for when, steps in ((first, 1), (second, 2)):
+        save = tmp_path / f"save{steps}.pt"
+        torch.save({"model": {"w": torch.ones(1)}, "steps": steps}, save)
+        os_.utime(save, (when.timestamp(), when.timestamp()))
+        checkpoint.keep_in_history(path, save)
+    newest = checkpoint.history(path)[0]
+    assert torch.load(newest, weights_only=False)["steps"] == 2, newest.name
+    checkpoint.prune_history(path, (7, 52, None))
+    assert [torch.load(p, weights_only=False)["steps"] for p in checkpoint.history(path)] == [2]
+
+
+def test_a_brain_its_episodes_and_its_people_are_on_disk_before_they_take_their_names(tmp_path, monkeypatch):
+    """Each of these saves writes a temporary file and renames it into place. Without its bytes
+    synced first, a power cut after the rename can leave the name on a file whose bytes never
+    reached the disk (an empty checkpoint, an empty ring); without the folder synced after, the
+    rename itself can be lost. Each rename of a file just written follows a sync of that file and
+    is followed by a sync of its folder."""
+    import numpy as np
+
+    from brain import checkpoint
+    from brain.memory.episodic import EpisodicStore
+    from brain.memory.people import PeopleMemory
+
+    events = []
+    real_fsync, real_replace = os.fsync, os.replace
+
+    def fsync(fd):
+        events.append(("fsync", os.path.realpath(os.readlink(f"/proc/self/fd/{fd}"))))
+        return real_fsync(fd)
+
+    def replace(src, dst, *args, **kwargs):
+        events.append(("replace", os.path.realpath(src), os.path.realpath(dst)))
+        return real_replace(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "replace", replace)
+    monkeypatch.setenv(checkpoint.HISTORY_ENV, "off")
+    checkpoint.safe_save({"model": {"w": torch.ones(2)}, "steps": 1}, tmp_path / "brain" / "life.pt")
+    store = EpisodicStore(4, capacity=2)
+    for i in range(3):
+        store.write(torch.eye(4)[i], text=f"m{i}", timestamp=float(i))
+    store.save(tmp_path / "brain" / "world.episodes")
+    people = PeopleMemory(tmp_path / "people")
+    people.enrol("Anna", faces=[("face:fp1", np.ones(8, np.float32))])
+    people.save()
+    written = [e for e in events if e[0] == "replace" and (".tmp" in Path(e[1]).name)]
+    names = {Path(e[2]).name for e in written}
+    assert {"life.pt", "world.episodes", "people.json", "views.npz"} <= names, names
+    for event in written:
+        at = events.index(event)
+        assert ("fsync", event[1]) in events[:at], f"{Path(event[2]).name}: renamed before its bytes were synced"
+        assert ("fsync", os.path.dirname(event[2])) in events[at + 1:], f"{Path(event[2]).name}: its rename not synced"

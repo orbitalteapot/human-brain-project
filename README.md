@@ -556,3 +556,14 @@ where that can be watched, and a suite that catches it when it doesn't.
 brain map by [`scripts/brain_map.py`](scripts/brain_map.py); the pictures of the house by
 `scripts/house_pictures.py` and `scripts/screenshots.py`; the reports' pictures from made-up
 data by `python -m brain.research.report`.</sub>
+
+## Licence
+
+The project's own code, documents and pictures are free software under the
+[GNU General Public License, version 3](LICENSE) (GPL-3.0-only): anyone may use, study,
+change and share it, and whoever shares a changed version shares its source under the same
+licence. The models it borrows are not part of it and keep their makers' licences, as their Hugging
+Face pages state them: Qwen3.5 (the donor, the advisor) and DINOv2 under Apache-2.0, Whisper
+under MIT; WavLM's page names no licence of its own and points to Microsoft's UniSpeech
+repository's. llama.cpp, which runs the advisor, is MIT. `./hbp fetch` takes each from its
+maker.

@@ -431,6 +431,10 @@ def collate(ticks: Sequence[Sequence[TickRecord]], bootstrap: torch.Tensor, cfg,
     return batch
 
 
+#: A Recorder's archive when it names none: the life's own (``day_frames.archive_root()``).
+LIFE_ARCHIVE = "the life's archive"
+
+
 class Recorder:
     """A day lived in real time, kept for the night, in stretches of ``length`` ticks
     (``sequence_length``) as training needs them. The value the critic gave the tick
@@ -454,10 +458,16 @@ class Recorder:
     the night has relived it, is archived in the background (``day_frames.Archiver``) and
     its raw file deleted only once the archive holds it, checked. A life that ended before
     its night (stopped, or crashed) leaves its folder; the next one archives it as it
-    starts (``sweep_day_frames``)."""
+    starts (``sweep_day_frames``).
+
+    ``archive``: where its frames are kept, the life's own (``LIFE_ARCHIVE``:
+    ``day_frames.archive_root()``) unless another is named; None keeps none (deleted once let
+    go, as before). A fork names its own spill and none (``research/targets.py``): what a fork saw
+    is never put in the life's archive of what it saw, nor its spill swept by a fork."""
 
     def __init__(self, cfg, pad_id: int, name: str, limit: Optional[int] = None, seed: int = 0,
-                 spill: Optional[Union[str, "os.PathLike"]] = None):
+                 spill: Optional[Union[str, "os.PathLike"]] = None,
+                 archive: Optional[Union[str, "os.PathLike"]] = LIFE_ARCHIVE):
         self.cfg, self.pad_id, self.name = cfg, pad_id, name
         from ..hardware import DAY_TICKS_KEPT       # what the life's memory plan counts
 
@@ -475,8 +485,9 @@ class Recorder:
             (self.spill / OWNER_FILE).write_text(f"{os.getpid()}\n{_started(os.getpid())}\n")
             # The folders of lives that ended are archived first (``sweep_day_frames``), then
             # this one's stretches as the night lets them go: in the background.
-            self.archiver = day_frames.Archiver(Path(spill), self.spill, day_frames.archive_root(),
-                                                running=_folder_running)
+            root = day_frames.archive_root() if isinstance(archive, str) and archive == LIFE_ARCHIVE else (
+                Path(archive) if archive else None)
+            self.archiver = day_frames.Archiver(Path(spill), self.spill, root, running=_folder_running)
         self._spilled: Dict[int, object] = {}       # stretch index -> its frames' file
         self.length = int(cfg.sequence_length)
         self.limit = max(int(DAY_TICKS_KEPT if limit is None else limit), self.length)
