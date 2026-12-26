@@ -160,3 +160,43 @@ def test_a_swap_home_that_would_not_fit_on_the_disk_is_not_begun(tmp_path, monke
     assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["life"] > 0
     assert (life / clone / "checkpoints" / "life.pt").read_bytes() == b"W" * 6000
     assert (history / "2027-01-01T04-50-00.pt").read_bytes() == b"w" * 4000, "its history stays home"
+
+
+# ------------------------------------------------------------------ the life's log, kept
+def _keep_log():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("keep_log_review", REPO / "deploy" / "container" / "keep_log.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_a_day_of_the_log_written_again_after_it_was_compressed_is_added_to_it_not_put_in_its_place(tmp_path):
+    """A day's plain file can come back after the day was compressed: the clock stepped back
+    over midnight (a time sync), or a keeper started with a clock that was ahead. Compressing it
+    again must keep what the day's compressed file held, and add these lines after it."""
+    import gzip
+    import time
+
+    keep_log = _keep_log()
+    folder = tmp_path / "life"
+    now = [time.mktime((2027, 1, 5, 23, 59, 58, 0, 0, -1))]
+    keeper = keep_log.Keeper(folder, out=open(os.devnull, "wb"), clock=lambda: now[0])
+    keeper.line(b"[night] Night 12 begins\n")
+    now[0] += 4                                                       # 00:00:02: a new day
+    keeper.line(b"[life] a new day\n")
+    now[0] -= 3                                                       # a time sync: 23:59:59 again
+    keeper.line(b"[life] a second early\n")
+    now[0] += 3
+    keeper.line(b"[life] the new day goes on\n")
+    keeper.close()
+    for _ in range(100):
+        if not (folder / "2027-01-05.log").exists():
+            break
+        time.sleep(0.05)
+    assert gzip.decompress((folder / "2027-01-05.log.gz").read_bytes()) == \
+        b"[night] Night 12 begins\n[life] a second early\n"
+    assert keep_log.compress(folder / "2027-01-06.log") and not (folder / "2027-01-06.log").exists()
+    assert gzip.decompress((folder / "2027-01-06.log.gz").read_bytes()) == \
+        b"[life] a new day\n[life] the new day goes on\n"

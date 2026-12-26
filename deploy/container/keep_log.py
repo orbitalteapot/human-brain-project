@@ -9,7 +9,11 @@ saves, what failed and when: docs/data.md), so its command runs under this keepe
 every line on to its own output (Docker's log, as before) and appends it to
 ``<to>/<name>/YYYY-MM-DD.log`` (the house's day: this container's local time). Once a day is
 over its file is compressed (``.log.gz``), checked (it decompresses to exactly the day's bytes)
-and only then is the plain file removed. Nothing deletes the compressed days.
+and only then is the plain file removed. Nothing deletes the compressed days, nor writes over
+one: a day's plain file that is there again once it was compressed (the clock set back over
+midnight by a time sync; a keeper started while its clock was ahead) is added to its compressed
+file, after what it held, and a keeper going back to a day waits for that day's compression to
+end before it writes there again.
 
 A signal to the keeper (SIGINT, as the life's container is stopped; SIGTERM; SIGHUP) goes on to
 the command, and the keeper ends with the command's exit status. When the day's file cannot be
@@ -25,6 +29,7 @@ import argparse
 import gzip
 import hashlib
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -44,13 +49,22 @@ def day_of(t: float) -> str:
 
 def compress(path: Path) -> bool:
     """``path`` (a day's plain log) to ``path.gz``: written beside it, read back and compared
-    byte for byte (by SHA-256), renamed, and only then the plain file removed. True when done;
-    False leaves the plain file as it was."""
+    byte for byte (by SHA-256), renamed, and only then the plain file removed. Where the day was
+    compressed before, the new file holds what that one held and then this one (gzip's members,
+    one after the other: read as one), never this one alone. True when done; False leaves the
+    plain file, and the compressed one, as they were."""
     target = path.with_name(path.name + ".gz")
     partial = path.with_name("." + path.name + ".gz.partial")
     try:
         plain = hashlib.sha256()
-        with open(path, "rb") as source, gzip.open(partial, "wb", compresslevel=6) as out:
+        mode = "wb"
+        if target.exists():                      # compressed before: kept whole, this after it
+            with gzip.open(target, "rb") as before:
+                for block in iter(lambda: before.read(1 << 20), b""):
+                    plain.update(block)
+            shutil.copyfile(target, partial)
+            mode = "ab"
+        with open(path, "rb") as source, gzip.open(partial, mode, compresslevel=6) as out:
             for block in iter(lambda: source.read(1 << 20), b""):
                 plain.update(block)
                 out.write(block)
@@ -66,7 +80,7 @@ def compress(path: Path) -> bool:
         os.replace(partial, target)
         path.unlink()
         return True
-    except OSError:
+    except (OSError, EOFError):                  # EOFError: a compressed day cut short, left as it is
         partial.unlink(missing_ok=True)
         return False
 
@@ -82,12 +96,15 @@ def compress_past_days(folder: Path, today: str) -> List[str]:
 
 class Keeper:
     """Appends lines to the file of the day they came on, opening the next day's file as the
-    house's day turns, and compressing the day before in the background."""
+    house's day turns, and compressing the day before in the background. Going back to a day
+    (a clock set back over midnight), it waits for that day's compression to end first: a line
+    written meanwhile would go into the plain file that compression is about to remove."""
 
     def __init__(self, folder: Path, out=None, clock=time.time):
         self.folder, self.clock = Path(folder), clock
         self.out = out if out is not None else sys.stdout.buffer
         self.day, self.handle = "", None
+        self._compressing: dict = {}             # day -> the thread compressing its file
         self.said = 0.0
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
@@ -114,7 +131,12 @@ class Keeper:
                 if self.handle is not None:
                     self.handle.close()
                     finished = self.folder / f"{self.day}.log"
-                    threading.Thread(target=compress, args=(finished,), daemon=True).start()
+                    worker = threading.Thread(target=compress, args=(finished,), daemon=True)
+                    self._compressing[self.day] = worker
+                    worker.start()
+                going = self._compressing.pop(day, None)
+                if going is not None:            # back to a day being compressed (the clock went back)
+                    going.join()
                 self.day, self.handle = day, open(self.folder / f"{day}.log", "ab")
             self.handle.write(data)
             self.handle.flush()
