@@ -720,3 +720,50 @@ def test_footage_added_after_the_index_is_found(tmp_path, video_file):
     from brain.data.corpus_index import cached_paths
 
     assert cached_paths(root) is not None and len(cached_paths(root)) == 3
+
+
+# ------------------------------------------------- sound that arrives after its window
+def test_sound_demuxed_after_its_window_closed_is_heard_in_its_own_window(monkeypatch):
+    """A container interleaves its streams loosely: an audio frame can come out of the
+    demuxer after video frames of the next window. Every frame went to whichever window
+    was open when it arrived, so the last half-second of a window's sound was heard at the
+    start of the next one (and the window lost it). Frames are placed by their own time."""
+    import fractions
+    from types import SimpleNamespace
+
+    import av
+    import numpy as np
+
+    from brain.data import media
+
+    cfg = dataclasses.replace(Config(), image_size=32, sample_rate=16_000)
+    base = fractions.Fraction(1, 10)
+
+    def picture(tenths):
+        frame = av.VideoFrame.from_ndarray(np.full((32, 32, 3), 99, np.uint8), format="rgb24")
+        frame.pts, frame.time_base = tenths, base
+        return frame
+
+    def sound(tenths, level):
+        frame = av.AudioFrame.from_ndarray(np.full((1, 8000), level, np.float32),
+                                           format="fltp", layout="mono")
+        frame.sample_rate, frame.pts, frame.time_base = 16_000, tenths, base
+        return frame
+
+    # Half-second sound frames, each its own level; window 0 is 0-2 s, window 1 2-4 s.
+    order = [picture(0), sound(0, 0.1), picture(5), sound(5, 0.2), picture(10), sound(10, 0.3),
+             picture(15), picture(20), picture(25),
+             sound(15, 0.4),                               # window 0's last, demuxed late
+             sound(20, 0.5), picture(30), sound(25, 0.6), picture(35), sound(30, 0.7),
+             sound(35, 0.8)]
+    video = SimpleNamespace(width=32, height=32, thread_type=None)
+    container = SimpleNamespace(
+        streams=SimpleNamespace(audio=[object()], video=[video]), duration=4 * av.time_base,
+        decode=lambda *streams: iter(order), close=lambda: None)
+    monkeypatch.setattr(av, "open", lambda *args, **kwargs: container)
+    windows = list(media.decode_media_windows(Path("film.mp4"), cfg))
+    assert [w["start"] for w in windows] == [0.0, 2.0]
+    first, second = windows[0]["audio"], windows[1]["audio"]
+    quarter = cfg.sample_rate // 2                                   # half a second
+    assert [float(first[i * quarter]) for i in range(4)] == pytest.approx([0.1, 0.2, 0.3, 0.4])
+    assert [float(second[i * quarter]) for i in range(4)] == pytest.approx([0.5, 0.6, 0.7, 0.8])
