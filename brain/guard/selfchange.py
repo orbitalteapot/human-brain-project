@@ -528,11 +528,20 @@ class SelfChange:
 
     def undo(self, change_id: str) -> Change:
         """Revert an applied change with a new commit (``git revert``); ``ValueError`` for a
-        change that was never applied, ``RuntimeError`` (with the revert aborted) when it
+        change that was never applied, or whose commit is not one this gate made for it (its
+        author, ``Self-Change-Id``: a record is a file, and one that names another commit, the
+        owner's say, never gets it reverted), ``RuntimeError`` (with the revert aborted) when it
         does not revert cleanly."""
         change = self.changes[change_id]
         if change.status != "applied" or not change.commit:
             raise ValueError(f"change {change_id} is {change.status}; only applied changes can be undone")
+        made = None
+        if re.fullmatch(r"[0-9a-f]{7,64}", str(change.commit)):
+            made = _git(self.repo, "show", "-s", "--format=%an <%ae>%n%B", str(change.commit), "--", check=False)
+        if made is None or made.returncode != 0 or not made.stdout.startswith(AUTHOR + "\n") \
+                or f"Self-Change-Id: {change.id}" not in made.stdout.splitlines():
+            raise ValueError(f"change {change_id}'s commit {str(change.commit)[:12]!r} is not one the gate made "
+                             f"for it: not reverted")
         name, email = AUTHOR[:-1].split(" <")
         env = {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email,
                "GIT_COMMITTER_NAME": name, "GIT_COMMITTER_EMAIL": email}
@@ -594,8 +603,8 @@ def extract_diff(text: str) -> str:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """``python -m brain.guard.selfchange list | show ID | approve ID | undo ID``: the
-    owner's review of the being's changes, straight on the gate's record (``--state``: the gate's
-    own folder) and the tree it guards, as the gate's own account (the one that may write the
+    owner's review of the being's changes, straight on the gate's record (``--state``, required:
+    the gate's own folder, never the life's workspace beside the tree) and the tree it guards, as the gate's own account (the one that may write the
     tree), for when the gate's process is not running; with it running, ``python -m
     brain.guard.gatekeeper`` (``./hbp changes``) asks it. Approving applies a waiting change as
     it is, its paths checked again."""
@@ -605,12 +614,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("action", choices=["list", "show", "approve", "undo"])
     parser.add_argument("change", nargs="?")
     parser.add_argument("--repo", default=".")
-    parser.add_argument("--state", default=None,
+    # Never the default beside the tree: that is the life's workspace, which the life writes.
+    parser.add_argument("--state", required=True,
                         help="the gate's own folder, its record in it (/var/lib/hbp-selfchange where it runs)")
     args = parser.parse_args(argv)
-    state = Path(args.state) if args.state else None
-    gate = SelfChange(args.repo, mode="propose", record=state / "changes.jsonl" if state else None,
-                      work=state / "candidates" if state else None)
+    state = Path(args.state)
+    gate = SelfChange(args.repo, mode="propose", record=state / "changes.jsonl", work=state / "candidates")
     if args.action == "list":
         print(gate.describe(limit=50))
     elif args.action == "show":

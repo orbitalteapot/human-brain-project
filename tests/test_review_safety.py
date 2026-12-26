@@ -200,3 +200,50 @@ def test_a_day_of_the_log_written_again_after_it_was_compressed_is_added_to_it_n
     assert keep_log.compress(folder / "2027-01-06.log") and not (folder / "2027-01-06.log").exists()
     assert gzip.decompress((folder / "2027-01-06.log.gz").read_bytes()) == \
         b"[life] a new day\n[life] the new day goes on\n"
+
+
+# ------------------------------------------------------------------ the self-change gate
+def _git(repo: Path, *args: str) -> str:
+    import subprocess
+
+    return subprocess.run(["git", "-C", str(repo), "-c", "user.name=Owner", "-c", "user.email=owner@x", *args],
+                          capture_output=True, text=True, check=True).stdout
+
+
+def test_an_undo_reverts_only_a_commit_the_gate_made_for_that_change(tmp_path):
+    """An undo is a revert of the change's commit as its record names it. A record that is not
+    what the gate wrote (the owner's command line run without the gate's own folder reads the
+    one in the life's workspace, which the life writes) could name any commit: the owner's own
+    change to a protected file, reverted as "the life's change". Only a commit the gate made
+    for that change, by its author and with its id, is reverted."""
+    import json
+
+    from brain.guard import selfchange
+
+    repo = tmp_path / "being"
+    (repo / "brain" / "eval").mkdir(parents=True)
+    (repo / "brain" / "eval" / "measure.py").write_text("THRESHOLD = 0.5\n")
+    (repo / "workspace" / "self").mkdir(parents=True)
+    (repo / ".gitignore").write_text("workspace/\n")
+    _git(tmp_path, "init", "-q", str(repo))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "start")
+    (repo / "brain" / "eval" / "measure.py").write_text("THRESHOLD = 0.9\n")
+    _git(repo, "commit", "-qam", "the owner raises the bar")
+    owners = _git(repo, "rev-parse", "HEAD").strip()
+    forged = {"id": "forged0001", "reason": "undo me", "diff": "", "files": ["brain/eval/measure.py"],
+              "status": "applied", "commit": owners, "by": "the life"}
+    (repo / "workspace" / "self" / "changes.jsonl").write_text(json.dumps(forged) + "\n")
+    with pytest.raises(SystemExit):                       # the command line needs the gate's own folder
+        selfchange.main(["undo", "forged0001", "--repo", str(repo)])
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "changes.jsonl").write_text(json.dumps(forged) + "\n")
+    gate = selfchange.SelfChange(repo, mode="propose", record=state / "changes.jsonl", work=state / "candidates")
+    with pytest.raises(ValueError, match="not one the gate made"):
+        gate.undo("forged0001")
+    assert (repo / "brain" / "eval" / "measure.py").read_text() == "THRESHOLD = 0.9\n"
+    assert _git(repo, "rev-parse", "HEAD").strip() == owners
+    (state / "changes.jsonl").write_text(json.dumps({**forged, "commit": "--abort"}) + "\n")
+    with pytest.raises(ValueError):
+        selfchange.SelfChange(repo, mode="propose", record=state / "changes.jsonl").undo("forged0001")
