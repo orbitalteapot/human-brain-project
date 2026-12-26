@@ -851,45 +851,105 @@ func flicker(time: float) -> void:
 			light.light_energy = 2.0 + 0.35 * sin(time * 13.0) + 0.25 * sin(time * 7.3 + 1.3) + 0.15 * sin(time * 23.0)
 
 
-## The roof when the description has one (the designed house's): two pitched slopes over its
-## 12 x 8 m footprint, a ridge cap and the gable ends, all hidden from reflection cameras.
+## The roof when the description has one: two pitched slopes over the house's footprint
+## (``_roof_frame``), a ridge cap and the gable ends, all hidden from reflection cameras.
 func _roof() -> void:
-	var roof: Dictionary = layout.data.get("scenery", {}).get("roof", {})
-	if roof.is_empty():
+	var f := _roof_frame()
+	if f.is_empty():
 		return
+	var mat = assets.material(str(f["material"]))
 	var H: float = layout.wall_height
-	var ridge = float(roof.get("ridge_height", 4.4))
-	var over = float(roof.get("overhang", 0.4))
-	var mat = assets.material(str(roof.get("material", "roof")))
-	# House footprint 0..12 x 0..8, ridge along x at y = 4.
-	var run = 4.0 + over
-	var rise = ridge - H
-	var angle = atan2(rise, 4.0)
-	var slope = run / cos(angle)
+	var ridge: float = f["ridge"]
+	var run: float = f["run"]
+	var angle: float = f["angle"]
+	var long: float = float(f["length"]) + 2.0 * float(f["over"])
 	for side in [-1.0, 1.0]:
-		var yc = 4.0 + side * run * 0.5
 		var zc = ridge - tan(angle) * run * 0.5 + 0.06
-		var mi = Props.box(Vector3(12.0 + 2.0 * over, 0.12, slope), mat, C.p2g(6.0, yc, zc), root)
-		mi.rotation.x = -side * angle
-		mi.layers = C.bit(C.V_MIRROR_WALL)
+		var mi = Props.box(Vector3(long, 0.12, f["slope"]), mat, Vector3.ZERO, root)
+		mi.name = "roof_slope_%d" % int(side > 0.0)
+		_on_slope(f, mi, side, zc)
 	# The ridge, capped (the two slopes leave a notch where they meet).
-	var cap = Props.box(Vector3(12.0 + 2.0 * over, 0.14, 0.32), mat, C.p2g(6.0, 4.0, ridge + 0.05), root)
-	cap.layers = C.bit(C.V_MIRROR_WALL)
+	var cap = Props.box(Vector3(long, 0.14, 0.32), mat, Vector3.ZERO, root)
+	cap.name = "roof_ridge"
+	_on_ridge(f, cap, ridge + 0.05)
 	# Gable ends.
-	for x in [0.0, 12.0]:
+	var b: Array = f["box"]
+	var ends: Array = [b[0], b[2]] if f["along_x"] else [b[1], b[3]]
+	for k in ends.size():
+		var e: float = ends[k]
 		var st = SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var p0 = C.p2g(x, 0.0, H)
-		var p1 = C.p2g(x, 8.0, H)
-		var p2 = C.p2g(x, 4.0, ridge)
+		var p0 = C.p2g(e, b[1], H) if f["along_x"] else C.p2g(b[0], e, H)
+		var p1 = C.p2g(e, b[3], H) if f["along_x"] else C.p2g(b[2], e, H)
+		var p2 = C.p2g(e, f["cy"], ridge) if f["along_x"] else C.p2g(f["cx"], e, ridge)
 		for v in [p0, p2, p1, p0, p1, p2]:
 			st.add_vertex(v)
 		st.generate_normals()
 		var gm = MeshInstance3D.new()
+		gm.name = "roof_gable_%d" % k
 		gm.mesh = st.commit()
 		gm.material_override = assets.material("wall_exterior")
 		gm.layers = C.bit(C.V_MIRROR_WALL)
 		root.add_child(gm)
+
+
+## The roof's frame, from the description's scenery.roof: its footprint [x0, y0, x1, y1] (the
+## roof's own "footprint" when it gives one, else the rectangle that holds the house's walls:
+## the designed house's 12 x 8 m from the origin, an imported home's own), its ridge along
+## the longer side through the middle, the ridge's height, the overhang, and what follows: how
+## far a slope runs from the ridge past the eaves, how steep it is and how long. {} without a
+## roof (or without walls to put one on).
+func _roof_frame() -> Dictionary:
+	var roof: Dictionary = layout.data.get("scenery", {}).get("roof", {})
+	if roof.is_empty():
+		return {}
+	var b := [INF, INF, -INF, -INF]
+	var given = roof.get("footprint", null)
+	if given is Array and given.size() == 4:
+		b = [float(given[0]), float(given[1]), float(given[2]), float(given[3])]
+	else:
+		for line in layout.data.get("lines", []):
+			if str(line.get("kind", "wall")) != "wall":
+				continue
+			for key in ["a", "b"]:
+				var p := C.v2(line[key])
+				b = [minf(b[0], p.x), minf(b[1], p.y), maxf(b[2], p.x), maxf(b[3], p.y)]
+	if b[0] >= b[2] or b[1] >= b[3]:
+		return {}
+	var along_x: bool = b[2] - b[0] >= b[3] - b[1]
+	var half: float = (b[3] - b[1]) * 0.5 if along_x else (b[2] - b[0]) * 0.5    # ridge to eaves
+	var over := float(roof.get("overhang", 0.4))
+	var ridge := float(roof.get("ridge_height", 4.4))
+	var run := half + over
+	var angle := atan2(ridge - layout.wall_height, half)
+	return {"box": b, "along_x": along_x, "cx": (b[0] + b[2]) * 0.5, "cy": (b[1] + b[3]) * 0.5,
+		"length": b[2] - b[0] if along_x else b[3] - b[1], "ridge": ridge, "over": over, "run": run,
+		"angle": angle, "slope": run / cos(angle), "material": str(roof.get("material", "roof"))}
+
+
+## Lays a box made along the ridge (its length on x, its slope on z) on one side's slope
+## (``side`` -1 or 1), its middle at height ``z``, tilted to the roof's pitch, hidden from
+## reflection cameras. A ridge along y is the same box turned a quarter round first.
+func _on_slope(f: Dictionary, mi: MeshInstance3D, side: float, z: float) -> void:
+	var run: float = f["run"]
+	if f["along_x"]:
+		mi.position = C.p2g(f["cx"], f["cy"] + side * run * 0.5, z)
+		mi.rotation.x = -side * f["angle"]
+	else:
+		# Turned a quarter (its length along plan y), the tilt's high edge faces east: side 1's
+		# slope is the one west of the ridge.
+		mi.position = C.p2g(f["cx"] - side * run * 0.5, f["cy"], z)
+		mi.rotation = Vector3(-side * f["angle"], PI / 2.0, 0.0)
+	mi.layers = C.bit(C.V_MIRROR_WALL)
+
+
+## Lays a box made along the ridge (its length on x) on the ridge, at height ``z``, hidden
+## from reflection cameras.
+func _on_ridge(f: Dictionary, mi: MeshInstance3D, z: float) -> void:
+	mi.position = C.p2g(f["cx"], f["cy"], z)
+	if not f["along_x"]:
+		mi.rotation.y = PI / 2.0
+	mi.layers = C.bit(C.V_MIRROR_WALL)
 
 
 ## The garden: the season's scenery (snow, snowfall), the flagpole, the shoe shelf, the fire
@@ -1051,24 +1111,21 @@ func _season_scenery() -> void:
 		piece.material_override = mat
 		piece.position = C.p2g((float(strip[0]) + float(strip[2])) * 0.5, (float(strip[1]) + float(strip[3])) * 0.5, 0.001)
 		_snow_ground.add_child(piece)
-	var roof: Dictionary = layout.data.get("scenery", {}).get("roof", {})
-	if not roof.is_empty():
-		var H: float = layout.wall_height
-		var ridge = float(roof.get("ridge_height", 4.4))
-		var over = float(roof.get("overhang", 0.4))
-		var run = 4.0 + over
-		var angle = atan2(ridge - H, 4.0)
-		var slope = run / cos(angle)
+	var f := _roof_frame()
+	if not f.is_empty():
+		var run: float = f["run"]
+		var angle: float = f["angle"]
+		var long: float = float(f["length"]) + 2.0 * float(f["over"])
 		for side in [-1.0, 1.0]:
-			var zc = ridge - tan(angle) * run * 0.5 + 0.06
-			var slab = Props.box(Vector3(12.0 + 2.0 * over, 0.08, slope - 0.1), assets.material("snow"),
-				C.p2g(6.0, 4.0 + side * run * 0.5, zc + 0.1 / cos(angle)), root)
-			slab.rotation.x = -side * angle
-			slab.layers = C.bit(C.V_MIRROR_WALL)
+			var zc = float(f["ridge"]) - tan(angle) * run * 0.5 + 0.06
+			var slab = Props.box(Vector3(long, 0.08, float(f["slope"]) - 0.1), assets.material("snow"), Vector3.ZERO, root)
+			slab.name = "roof_snow_%d" % int(side > 0.0)
+			_on_slope(f, slab, side, zc + 0.1 / cos(angle))
 			slab.visible = false
 			_snow_roof.append(slab)
-		var ridge_snow = Props.box(Vector3(12.0 + 2.0 * over, 0.2, 0.5), assets.material("snow"), C.p2g(6.0, 4.0, ridge + 0.12), root)
-		ridge_snow.layers = C.bit(C.V_MIRROR_WALL)
+		var ridge_snow = Props.box(Vector3(long, 0.2, 0.5), assets.material("snow"), Vector3.ZERO, root)
+		ridge_snow.name = "roof_snow_ridge"
+		_on_ridge(f, ridge_snow, float(f["ridge"]) + 0.12)
 		ridge_snow.visible = false
 		_snow_roof.append(ridge_snow)
 	if DisplayServer.get_name() == "headless":

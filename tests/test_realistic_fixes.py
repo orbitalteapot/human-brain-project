@@ -7,11 +7,15 @@ a Godot 4.3+ binary, ``GODOT_BIN``) in the mode for its fix, and reads the one l
   probe already was; a person whose card names none, with ``--mind-key-env``.
 * A being given a name goes by it in its figure too (``humanoid.gd`` set_label, which
   ``world.gd`` rename calls).
+* The roof (and the snow on it) is built over the house's own footprint, the rectangle of its
+  walls or the roof's own "footprint", its ridge along the longer side; the designed house's
+  is exactly where it always was.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import threading
@@ -106,3 +110,96 @@ def test_each_person_s_model_is_asked_with_their_own_key(tmp_path):
 def test_a_named_being_s_figure_goes_by_its_new_name():
     out = godot_checks("rename")
     assert out == {"before": "Nova", "refused": "", "name": "Ada", "figure": "Ada"}, out
+
+
+# ------------------------------------------------------------------------ the roof --
+DESIGNED = json.loads((ROOT / "world" / "realistic" / "data" / "house.json").read_text(encoding="utf-8"))
+
+
+def _pieces(out: dict, name: str) -> list:
+    return [p for p in out["pieces"] if p["name"] == name]
+
+
+def test_the_designed_house_roof_is_where_it_always_was():
+    out = godot_checks("roof")
+    roof = DESIGNED["scenery"]["roof"]
+    ridge, over, wall = float(roof["ridge_height"]), float(roof["overhang"]), float(out["wall_height"])
+    run = 4.0 + over                                   # the footprint 0..12 x 0..8, ridge along x at y = 4
+    angle = math.atan2(ridge - wall, 4.0)
+    slope = run / math.cos(angle)
+    zc = ridge - math.tan(angle) * run * 0.5 + 0.06
+    expected = {
+        "roof_slope": [((6.0, 4.0 - run / 2, zc), (angle, 0, 0), (12.0 + 2 * over, 0.12, slope)),
+                       ((6.0, 4.0 + run / 2, zc), (-angle, 0, 0), (12.0 + 2 * over, 0.12, slope))],
+        "roof_ridge": [((6.0, 4.0, ridge + 0.05), (0, 0, 0), (12.0 + 2 * over, 0.14, 0.32))],
+        "roof_snow": [((6.0, 4.0 - run / 2, zc + 0.1 / math.cos(angle)), (angle, 0, 0), (12.0 + 2 * over, 0.08, slope - 0.1)),
+                      ((6.0, 4.0 + run / 2, zc + 0.1 / math.cos(angle)), (-angle, 0, 0), (12.0 + 2 * over, 0.08, slope - 0.1))],
+        "roof_snow_ridge": [((6.0, 4.0, ridge + 0.12), (0, 0, 0), (12.0 + 2 * over, 0.2, 0.5))]}
+    for name, wanted in expected.items():
+        got = sorted(_pieces(out, name), key=lambda p: p["at"][1])
+        assert len(got) == len(wanted), (name, out["pieces"])
+        for piece, (at, rotation, size) in zip(got, wanted):
+            assert piece["at"] == pytest.approx(list(at), abs=1e-4), name
+            assert piece["rotation"] == pytest.approx(list(rotation), abs=1e-5), name
+            assert piece["size"] == pytest.approx(list(size), abs=1e-5), name
+    gables = sorted(_pieces(out, "roof_gable"), key=lambda p: p["box"][0])
+    assert [g["box"] for g in gables] == [pytest.approx([x, 0.0, wall, x, 8.0, ridge], abs=1e-4) for x in (0.0, 12.0)]
+    assert not any(p["visible"] for p in out["pieces"] if p["name"].startswith("roof_snow"))
+
+
+def _check_roof(out: dict, footprint: list, ridge: float, over: float) -> None:
+    """The roof's pieces lie over ``footprint`` [x0, y0, x1, y1]: the slopes reach from the
+    ridge (along the longer side, through the middle) past the eaves by the overhang and rise
+    toward the ridge, the cap is on the ridge, and the gables close its two ends."""
+    x0, y0, x1, y1 = footprint
+    along_x = x1 - x0 >= y1 - y0
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    for name in ("roof_slope", "roof_snow"):
+        slopes = _pieces(out, name)
+        assert len(slopes) == 2, (name, out["pieces"])
+        lo = [min(p["box"][k] for p in slopes) for k in range(3)]
+        hi = [max(p["box"][k + 3] for p in slopes) for k in range(3)]
+        assert lo[:2] == pytest.approx([x0 - over, y0 - over], abs=0.15), name
+        assert hi[:2] == pytest.approx([x1 + over, y1 + over], abs=0.15), name
+        for piece in slopes:                            # high at the ridge, low at the eaves
+            corners = sorted(piece["corners"], key=lambda c: c[2])
+            across = (lambda c: abs(c[1] - cy)) if along_x else (lambda c: abs(c[0] - cx))
+            assert max(across(c) for c in corners[-4:]) < max(across(c) for c in corners[:4]) - 0.5, name
+            assert corners[-1][2] == pytest.approx(ridge, abs=0.3), name
+    cap = _pieces(out, "roof_ridge")[0]
+    assert cap["at"][:2] == pytest.approx([cx, cy], abs=1e-4)
+    assert cap["rotation"][1] == pytest.approx(0.0 if along_x else math.pi / 2, abs=1e-5)
+    gables = sorted(_pieces(out, "roof_gable"), key=lambda p: p["box"][0] if along_x else p["box"][1])
+    ends = [(x0, y0, x0, y1), (x1, y0, x1, y1)] if along_x else [(x0, y0, x1, y0), (x0, y1, x1, y1)]
+    for gable, (gx0, gy0, gx1, gy1) in zip(gables, ends):
+        assert gable["box"] == pytest.approx([gx0, gy0, out["wall_height"], gx1, gy1, ridge], abs=1e-3)
+
+
+def _home_with_roof(tmp_path: Path, roof: dict) -> tuple:
+    """The synthetic two-room home (tests/home_scans.py), imported, with a roof declared."""
+    import home_scans
+    from world.realistic.import_home import import_scan
+
+    scan = home_scans.roomplan_json(tmp_path)
+    import_scan(scan, tmp_path / "home", "roofed", None, log=lambda *_: None)
+    path = tmp_path / "home" / "house.json"
+    house = json.loads(path.read_text())
+    house.setdefault("scenery", {})["roof"] = roof
+    path.write_text(json.dumps(house))
+    walls = [p for line in house["lines"] if line.get("kind", "wall") == "wall" for p in (line["a"], line["b"])]
+    footprint = [min(p[0] for p in walls), min(p[1] for p in walls), max(p[0] for p in walls), max(p[1] for p in walls)]
+    return tmp_path / "home", house, footprint
+
+
+def test_an_imported_home_s_roof_is_over_its_own_walls(tmp_path):
+    folder, house, footprint = _home_with_roof(tmp_path, {"ridge_height": 3.6, "overhang": 0.3})
+    assert footprint == pytest.approx([0.0, 0.0, 8.0, 4.0], abs=0.1)       # living room and bedroom
+    out = godot_checks("roof", str(folder))
+    _check_roof(out, footprint, 3.6, 0.3)
+
+
+def test_a_roof_s_own_footprint_turns_its_ridge_along_the_longer_side(tmp_path):
+    footprint = [0.5, -0.5, 3.5, 6.5]                    # deeper than wide: the ridge runs north
+    folder, _, _ = _home_with_roof(tmp_path, {"ridge_height": 3.9, "overhang": 0.25, "footprint": footprint})
+    out = godot_checks("roof", str(folder))
+    _check_roof(out, footprint, 3.9, 0.25)

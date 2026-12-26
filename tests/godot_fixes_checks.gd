@@ -6,6 +6,9 @@
 #   keys HOUSEHOLD BASE   people whose cards name models at BASE are spoken to; the stand-in
 #                         endpoint (the test's) records the key each request carried
 #   rename                a being without a name joins and is given one: its figure's name
+#   roof [HOME]           the roof's pieces (and the snow on it) as built: where each is, how it
+#                         is turned, its size and the plan box it fills; the designed house
+#                         without HOME, an imported home's folder with it
 extends SceneTree
 
 const WorldScript = preload("res://scripts/world.gd")
@@ -46,6 +49,8 @@ func _main() -> void:
 			out = await _keys(argv[1], argv[2])
 		"rename":
 			out = await _rename()
+		"roof":
+			out = await _roof(argv[1] if argv.size() > 1 else "")
 		_:
 			out = {"error": "no mode %s" % argv[0]}
 	print("CHECKS " + JSON.stringify(out))
@@ -90,3 +95,30 @@ func _rename() -> Dictionary:
 	var refused: String = world.rename("Nova", "Ada")
 	return {"before": before, "refused": refused, "name": world.agent("Ada").name if world.agent("Ada") != null else null,
 		"figure": body.display_name}
+
+
+## Every piece of the roof the builder made (named roof_*): its position and rotation, a
+## box's size, whether it is shown, and the plan box [x0, y0, z0, x1, y1, z1] it fills.
+func _roof(home: String) -> Dictionary:
+	var world = await _world({"people": false, "home": home})
+	var pieces := []
+	for n in world.builder.root.get_children():
+		var nm := str(n.name).rstrip("0123456789").rstrip("_")           # roof_slope_1: a roof_slope
+		if not (n is MeshInstance3D) or not nm.begins_with("roof"):
+			continue
+		var g: AABB = n.global_transform * n.mesh.get_aabb()
+		var lo := Vector3(g.position.x, -g.end.z, g.position.y)
+		var hi := Vector3(g.end.x, -g.position.z, g.end.y)
+		var p: Vector3 = n.position
+		var corners := []
+		if n.mesh is BoxMesh:                      # the box's eight corners, in plan
+			var half: Vector3 = n.mesh.size * 0.5
+			for c in 8:
+				var local := Vector3(half.x * (1 if c & 1 else -1), half.y * (1 if c & 2 else -1), half.z * (1 if c & 4 else -1))
+				var w: Vector3 = n.global_transform * local
+				corners.append([w.x, -w.z, w.y])
+		pieces.append({"name": nm, "at": [p.x, -p.z, p.y], "corners": corners,
+			"rotation": [n.rotation.x, n.rotation.y, n.rotation.z],
+			"size": [n.mesh.size.x, n.mesh.size.y, n.mesh.size.z] if n.mesh is BoxMesh else null,
+			"visible": n.visible, "box": [lo.x, lo.y, lo.z, hi.x, hi.y, hi.z]})
+	return {"pieces": pieces, "wall_height": world.layout.wall_height}
