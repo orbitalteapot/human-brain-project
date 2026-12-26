@@ -37,6 +37,10 @@ the Spark
 ├── hbp_record (/srv/hbp/research)     the record: append-only, hash-chained   nightly backup ✓
 ├── hbp_record-home                    the anchor key                          nightly backup ✓
 ├── hbp_web-state, hbp_web-config      the gateway's or relay's audit log      nightly backup ✓
+├── hbp_selfchange-state               the self-change gate's record            nightly backup ✓
+├── hbp_world-home, hbp_people-home    the house's state, visitors, the household's memories:
+│                                      nightly backup ✓ where the world runs on this machine
+│                                      (./hbp setup all); on a world PC of its own, ./hbp backup DIR there
 └── ~/.config/hbp                      settings, tokens, the backup's state    nightly backup ✓
         │
         │  05:20, after the night: rsync over ssh, through the door's relay only
@@ -82,7 +86,7 @@ Sizes per day are for one life on the Spark at 448 px, from the soak measurement
 | The nightly backup's own outcome | `~/.config/hbp/backup/status.json`, `history.jsonl` | a line a night | — | kept | nothing |
 | **Backups** | another machine of the house: `<PATH>/<night>/` | what changed (a night's brain, its new frames, its new rows) | by hand only (`./hbp backup DIR`) | **every night, checked**, the last 30 kept (below) | (a) the owner's 30 nights (so a withdrawal reaches every backup within a month) |
 | On a trip | the rented machine | — | the copy there cleared once the life is home and checked | the same: (a). The frames and the checkpoints' history stay home and are never overwritten by what comes back | (a) the owner, after a checked return |
-| The world PC's household memories, visitors | `hbp_world-home`, `hbp_people-home` | small | `./hbp backup DIR` there, by hand | the same: the nightly backup covers the Spark; run `./hbp backup DIR` on the world PC too | (a) a withdrawal |
+| The world's household memories, visitors | `hbp_world-home`, `hbp_people-home` | small | `./hbp backup DIR` there, by hand | where the world runs on the life's machine (`./hbp setup all`), the nightly backup holds them; on a world PC of its own, run `./hbp backup DIR` there | (a) a withdrawal |
 
 ## What it saw: the day's frames
 
@@ -218,8 +222,8 @@ keep that from costing anything (`brain/diskspace.py`):
 - **The sound it heard** is not kept as sound (only its words, and voices as views and
   prints). Keeping it is a decision for the owner and the participants: about 140 MB a day
   as Opus at 16 kbps for a 20-hour day.
-- **The world PC's household memories** are backed up by hand (`./hbp backup DIR` there);
-  the nightly backup covers the Spark.
+- **A world PC's household memories** are backed up by hand (`./hbp backup DIR` there);
+  the nightly backup covers the Spark, and the world too where it runs on the same machine.
 - **The night trainer's episodic ring** stops writing when full instead of archiving: what
   it would write is a trace of what it read and heard, which is kept; letting it write on
   would change what the night trains on.

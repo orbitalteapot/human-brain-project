@@ -12,7 +12,8 @@ its brain and the checkpoints' history, every memory, the day's frames; the reco
 record's home; the gateway's state and settings; the owner's settings folder) to a folder on
 another machine of the house the owner chose (the 32 GB PC, a NAS), over ssh, through the
 door's relay on a network of its own: it can reach that one machine's ssh port and nothing
-else, never the internet.
+else, never the internet. The keys and tokens that open the house's doors are never in it
+(``SECRETS``): after a restore they are made, or paired, again.
 
 **What a night's backup is.** A folder ``<PATH>/<night>/`` (the night as the life's ledger names
 it: ``2027-01-14`` is the night of the 14th, 01:00-05:00 on the 15th), one folder in it per
@@ -69,6 +70,21 @@ NIGHT = re.compile(r"^\d{4}-\d{2}-\d{2}(\.\d+)?$")
 FAKE_SUPER = "rsync --fake-super"
 #: The record's folder among the backup's (``./hbp``'s volume name).
 RECORD = "record"
+#: What a night's backup never holds (rsync's patterns, from the sources' top): the keys and tokens
+#: that open the house's doors. The backup machine is another machine, and a month of nights stays
+#: there: this backup's own ssh key, the console agent's key, the owner's tokens (the page's, the
+#: world's, the console's, the owner's) and pairing and API keys (the gateway's, the code writer's)
+#: in the settings; the enrolled devices' keys; the life's world-being token and its research and
+#: page tokens; the record's tokens and the visitors' join tokens; the anchor key (its public half
+#: stays); the web gateway's pre-shared key. After a restore they are made again (``./hbp up``
+#: makes the research and page tokens and the anchor key) or paired again (docs/operations.md).
+#: Everything else of the settings goes, the trip's folder with it (``trip/``: the copy of the life
+#: kept from before a trip's return, and the voices and faces held back at home).
+SECRETS = ("/settings/backup/key", "/settings/agent/key", "/settings/*token*", "/settings/*.key",
+           "/settings/devices.json", "/life-home/.config/", "/life-home/.brain/",
+           "/life-home/human-brain-project/research/.token", "/life-home/human-brain-project/research/.page-token",
+           "/record/.token", "/record/.page-token", "/record/join/", "/record-home/.ssh/hbp-anchor",
+           "/web-config/gateway.key")
 #: How the nightly job's lines begin in the logs.
 TAG = "[backup]"
 
@@ -190,7 +206,8 @@ def describe_status(status: Dict[str, object], now: Optional[float] = None,
     if good:
         when = dt.datetime.fromtimestamp(float(good["t"])).strftime("%Y-%m-%d %H:%M")
         line = (f"last good backup: {when}, {size_words(float(good.get('bytes', 0)))} (the night of {good.get('night')}, "
-                f"{size_words(float(good.get('sent', 0)))} new; {len(status.get('nights') or [])} nights kept "
+                f"{size_words(float(good.get('sent', 0)))} new; {len({str(n).split('.')[0] for n in status.get('nights') or []})} "
+                f"nights kept "
                 f"at {status.get('to', '?')})")
         age = (now - float(good["t"])) / 3600.0
     else:
@@ -281,7 +298,7 @@ class Job:
         """rsync the sources into ``partial`` on the backup machine (a file unchanged since the night
         ``previous`` is a hard link to it there); with ``files``, only those. Returns the files it
         sent (relative to the sources)."""
-        words = ["-aH", "--numeric-ids", "--itemize-changes", "--out-format=%i %n"]
+        words = ["-aH", "--numeric-ids", "--itemize-changes", "--out-format=%i %n", *_excluded()]
         if files is not None:
             words += [f"--files-from={files}"]
         else:
@@ -298,7 +315,13 @@ class Job:
     def compare(self, partial: str, files: Optional[Path]) -> List[str]:
         """The files (relative) whose bytes on the backup machine differ from the sources', or that
         are not there: read again whole on both sides (``rsync -c``); ``files``: only those."""
-        words = ["-aH", "--numeric-ids", "--dry-run", "--checksum", "--itemize-changes", "--out-format=%i %n"]
+        return self.differences(partial, files)[0]
+
+    def differences(self, partial: str, files: Optional[Path]) -> Tuple[List[str], List[str]]:
+        """``compare``'s files, and those whose bytes are the same and only an attribute differs
+        (a mode, an owner, a time: ``rsync -i``'s ``.f`` lines), each a list of their own."""
+        words = ["-aH", "--numeric-ids", "--dry-run", "--checksum", "--itemize-changes", "--out-format=%i %n",
+                 *_excluded()]
         if files is not None:
             words += [f"--files-from={files}"]
         done = subprocess.run(self.target.rsync(*words, f"{self.sources}/", self.target.remote(partial) + "/"),
@@ -306,13 +329,16 @@ class Job:
         if done.returncode not in (0, 24):
             raise BackupFailed(f"the check against {self.target.alias or self.target.host} failed "
                                f"({done.returncode}): {done.stderr.strip()[-600:]}")
-        return [f for f in _sent(done.stdout) if (self.sources / f).exists()]
+        found = [(f, attributes) for f, attributes in _itemized(done.stdout) if (self.sources / f).exists()]
+        return [f for f, attributes in found if not attributes], [f for f, attributes in found if attributes]
 
     def verify(self, partial: str, sent: Sequence[str], began: float) -> Dict[str, object]:
         """What tonight's backup holds is what the sources held (``compare``: the files sent and
         the whole record, or everything with ``full``); a file written during the copy is sent
-        again and, still moving, counted. Raises ``BackupFailed`` on a difference that is not the
-        life writing. Returns the counts."""
+        again and, still moving, counted; one whose bytes are the same and only an attribute
+        differs (a mode changed during the copy) has it set again and is counted as such, never
+        as a broken file. Raises ``BackupFailed`` on a difference in bytes that is not the life
+        writing. Returns the counts."""
         full = self.full if self.full is not None else dt.datetime.fromtimestamp(self.clock()).weekday() == 6
         listed: Optional[Path] = None
         with tempfile.TemporaryDirectory(prefix="hbp-backup-") as scratch:
@@ -323,24 +349,29 @@ class Job:
                     names |= {p.relative_to(self.sources).as_posix() for p in record.rglob("*") if p.is_file()}
                 listed = Path(scratch) / "files"
                 listed.write_text("".join(f"{n}\n" for n in sorted(names)), encoding="utf-8")
-            differ = self.compare(partial, listed)
+            differ, attributes = self.differences(partial, listed)
             moving = [f for f in differ if _written_since(self.sources / f, began)]
             broken = [f for f in differ if f not in moving]
             if broken:
                 raise BackupFailed(f"{len(broken)} files on the backup are not what was sent, though they did not "
                                    f"change here (first: {broken[0]})")
             still: List[str] = []
-            if moving:
+            left: List[str] = []
+            if moving or attributes:
+                # Written while they were copied: sent again. The same bytes with another mode, owner
+                # or time (changed while they were copied): those set again. Never a broken file.
                 again = Path(scratch) / "again"
-                again.write_text("".join(f"{n}\n" for n in moving), encoding="utf-8")
+                again.write_text("".join(f"{n}\n" for n in moving + attributes), encoding="utf-8")
                 self.copy(partial, None, files=again)
-                still = self.compare(partial, again)
+                still, left = self.differences(partial, again)
                 late = [f for f in still if not _written_since(self.sources / f, began)]
                 if late:
                     raise BackupFailed(f"{len(late)} files did not reach the backup whole (first: {late[0]})")
         return {"checked": "every file" if full else f"{len(sent)} sent tonight and the record",
                 "differed": len(differ), "sent again (written while copied)": len(moving),
-                "still being written": len(still), **({"moving": still[:20]} if still else {})}
+                "still being written": len(still), **({"moving": still[:20]} if still else {}),
+                "attributes set again (the same bytes)": len(attributes),
+                **({"attributes still differ": left[:20]} if left else {})}
 
     def verify_record(self, partial: str) -> Dict[str, object]:
         """The record's hash chain walked on the backup's copy: its day files that differ from the
@@ -381,9 +412,12 @@ class Job:
         return {"record": verdict.describe(), "record_days_fetched": len(differ)}
 
     def prune(self, kept: List[str], made: str) -> List[str]:
-        """Remove the whole nights past the newest ``keep`` (never the one just made), and nights
-        begun but never finished before it. Returns the names removed."""
-        old = [n for n in kept[:-self.keep] if n != made] if self.keep > 0 else []
+        """Remove the whole nights past the newest ``keep`` nights (counted as nights: a second
+        backup of a night, ``YYYY-MM-DD.1``, is not a night more, and goes with its night; never the
+        one just made), and nights begun but never finished before it. Returns the names removed."""
+        days = sorted({n.split(".")[0] for n in kept})
+        newest = set(days[-self.keep:]) if self.keep > 0 else set(days)
+        old = [n for n in kept if n.split(".")[0] not in newest and n != made]
         listing = self.target.run(f"ls -1A {shlex.quote(self.target.path)}").stdout.split()
         stale = [n for n in listing if n.startswith(PARTIAL) and n != PARTIAL + made]
         for name in old + stale:
@@ -513,15 +547,28 @@ class Job:
             self.note(f"backup: no good backup for {(float(outcome['t']) - float(good['t'])) / 3600.0:.0f} hours")
 
 
+def _excluded() -> List[str]:
+    """rsync's words that leave ``SECRETS`` out of a copy and its check."""
+    return [f"--exclude={pattern}" for pattern in SECRETS]
+
+
 def _sent(output: str) -> List[str]:
     """The files (not folders, links or deletions) of rsync's itemized lines (``%i %n``)."""
+    return [name for name, _ in _itemized(output)]
+
+
+def _itemized(output: str) -> List[Tuple[str, bool]]:
+    """The files (not folders, links or deletions) of rsync's itemized lines (``%i %n``), each
+    with whether only its attributes differ: no transfer and neither checksum nor size (``.f``,
+    with ``c`` and ``s`` unset: a mode, an owner, a group, a time, an ACL or extended attribute)."""
     out = []
     for line in output.splitlines():
         code, _, name = line.partition(" ")
         if len(code) >= 2 and code[1] == "f" and code[0] in "<>ch.":
             if code[0] == "." and set(code[2:]) <= {".", " "}:
                 continue                                    # unchanged
-            out.append(name.split(" => ")[0].strip())       # a hard link names what it links to
+            attributes = code[0] == "." and code[2:4] in ("..", "  ", ". ", " .")
+            out.append((name.split(" => ")[0].strip(), attributes))   # a hard link names what it links to
     return out
 
 

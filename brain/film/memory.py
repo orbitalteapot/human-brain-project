@@ -228,7 +228,7 @@ class FilmMemory:
     @classmethod
     def load(cls, path: Union[str, Path]) -> "FilmMemory":
         """The film memory ``save`` wrote at ``path``, with its scenes re-indexed for search."""
-        payload = torch.load(path, map_location="cpu", weights_only=False)
+        payload = torch.load(path, map_location="cpu", weights_only=True)
         memory = cls(payload["title"], payload["path"], payload["duration"])
         memory.synopsis = payload.get("synopsis", "")
         for record in payload["scenes"]:

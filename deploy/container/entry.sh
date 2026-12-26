@@ -10,6 +10,12 @@ role="${1:-help}"
 [ $# -gt 0 ] && shift
 
 say() { printf '%s\n' "$*" >&2; }
+# A host's join code (./hbp writes it to ~/.config/hbp/joins/NAME, mounted read-only here): read by the
+# host from the file, never put in its environment or on its command line, where ps shows it.
+JOIN=/run/hbp-join/join
+joined() {
+    [ -s "$JOIN" ] || { say "[$1] no join code at $JOIN: $2"; exit 1; }
+}
 # The folders of the caches its environment names (deploy/caches.env): torch, CUDA, Triton, ...
 . "$CODE/deploy/container/caches.sh"
 
@@ -165,7 +171,8 @@ features)
     caches
     # Its copy of the video corpus, if ./hbp setup gpu --media DIR gave one (read-only).
     if [ -n "$(ls -A /srv/hbp/media 2>/dev/null | grep -v '^.keep$')" ]; then set -- --media /srv/hbp/media "$@"; fi
-    exec python -m brain.regionparallel host --join "${HBP_FEATURES_JOIN:?the feature host's join code (./hbp setup gpu)}" \
+    joined features "the feature host's join code (./hbp setup gpu --join CODE)"
+    exec python -m brain.regionparallel host --join "file:$JOIN" \
         --device "${HBP_DEVICE:-cuda}" "$@"
     ;;
 core-shard)
@@ -176,14 +183,16 @@ core-shard)
     # through the GPU hosts' own folder.
     umask 077
     mkdir -p /srv/hbp/host/core/spool
-    exec python -m brain.regionparallel shard --join env:HBP_CORE_JOIN --spark "${HBP_CORE_SPARK:?the Spark's address on the core link}" \
+    joined core-shard "the core shard's join code (./hbp add --join CODE --roles core)"
+    exec python -m brain.regionparallel shard --join "file:$JOIN" --spark "${HBP_CORE_SPARK:?the Spark's address on the core link}" \
         --link "${HBP_CORE_ADDRESS:?this machine's address on the core link}" --core-link "${HBP_CORE_LINK:?the core link's network}" \
         --forever --status /srv/hbp/host/core/status.json --spool /srv/hbp/host/core/spool "$@"
     ;;
 teacher)
     caches
     # shellcheck disable=SC2086
-    exec python -m brain.distributed worker --join "${HBP_TEACHER_JOIN:?the teacher host's join code (./hbp setup gpu)}" \
+    joined teacher "the teacher host's join code (./hbp setup gpu --join CODE)"
+    exec python -m brain.distributed worker --join "file:$JOIN" \
         ${HBP_TEACHER_ARGS:---gpu --models Qwen/Qwen3.5-9B --cpu 0.5} "$@"
     ;;
 asr)

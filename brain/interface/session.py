@@ -15,7 +15,7 @@ from __future__ import annotations
 import time
 from collections import deque
 from pathlib import Path
-from typing import Deque, Dict, List, Optional
+from typing import Deque, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import torch
@@ -113,6 +113,9 @@ class InteractionSession:
         # (energy, rest, warmth, pain, health) for the self-loop. None: no world.
         self.world = None
         self.world_body: Optional[Dict[str, float]] = None
+        # What its last view held, as the world (or a robot's detector) says: its percepts and the
+        # view's lens (``world.api.Seen``, ``Observation.camera``), for what each slot is looking at.
+        self.percepts: Optional[Tuple[List[object], Dict[str, float]]] = None
         # <<< embodiment
 
         # Borrowed senses: whether sight and hearing could be used at the last moment,
@@ -426,21 +429,34 @@ class InteractionSession:
         return self.last_outputs["identity"][0].mean(dim=0)  # [slots, identity_dim]
 
     @torch.no_grad()
-    def recognize(self, top_k: int = 3) -> Dict[str, object]:
+    def recognize(self, top_k: int = 3, kinds: Optional[Sequence[str]] = None) -> Dict[str, object]:
         """Who and what is it looking at?
 
         Matched per *object*, on identity embeddings that the invariance objective has
         trained to survive pose and lighting — not on the whole-scene latent, which
-        would change the moment you walked into a different room.
+        would change the moment you walked into a different room. ``kinds``: what each slot
+        is (``person``, ``thing``, "" for not known); by default what the world says its last
+        view held (``percepts``, ``entities.slot_kinds``: a face's box, a thing's spot), else not
+        known. Kept with the entity: a training trip holds back a person's views, and what it
+        cannot tell from one, and lets a thing's go.
         """
         identities = self._identities()
         if identities is None:
             return {"seen": [], "known": [], "entities": len(self.entities)}
+        attention = (self.last_outputs or {}).get("patch_attention")
+        if kinds is None and self.percepts is not None and attention is not None:
+            from ..memory.entities import slot_kinds
+
+            last = attention[0, -1]                                   # the view the percepts are of
+            if last.shape[0] != identities.shape[0] and last.shape[-1] == identities.shape[0]:
+                last = last.transpose(0, 1)
+            kinds = slot_kinds(last, *self.percepts)
 
         seen = []
         for slot in range(identities.shape[0]):
+            kind = str(kinds[slot]) if kinds is not None and slot < len(kinds) and kinds[slot] else ""
             entity, score, is_new = self.entities.observe(
-                identities[slot], context="camera"
+                identities[slot], context="camera", kind=kind
             )
             if entity is None:
                 continue

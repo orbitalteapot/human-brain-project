@@ -406,7 +406,7 @@ class _Snapshot:
         scaler."""
         if self.file is not None:
             # Mapped, not read: each tensor is copied into its parameter from the file.
-            saved = torch.load(self.file, map_location="cpu", weights_only=False, mmap=True)
+            saved = torch.load(self.file, map_location="cpu", weights_only=True, mmap=True)
             trainer.model.load_state_dict(saved["model"])
             trainer.target.load_state_dict(saved["target"])
             del saved

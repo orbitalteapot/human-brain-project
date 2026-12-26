@@ -187,15 +187,19 @@ class SpeechReader:
         return SpeechCorpusDataset.collate(loaded)
 
 
-def rows_of(batch: Dict[str, object], start: int, end: int) -> Dict[str, object]:
-    """Rows ``start:end`` of a batch: every per-row tensor and list, sliced."""
-    rows = int(batch["text"].shape[0])
+def rows_of(batch: Dict[str, object], start: int, end: int, rows: Optional[int] = None) -> Dict[str, object]:
+    """Rows ``start:end`` of a batch: every per-row tensor and list, sliced, in nested dicts too
+    (the borrowed senses' features, by sense and by name). ``rows``: how many it has (by default
+    its ``text``'s)."""
+    rows = int(batch["text"].shape[0]) if rows is None else int(rows)
     out: Dict[str, object] = {}
     for key, value in batch.items():
         if torch.is_tensor(value) and value.dim() > 0 and value.shape[0] == rows:
             out[key] = value[start:end]
         elif isinstance(value, (list, tuple)) and len(value) == rows:
             out[key] = type(value)(value[start:end])
+        elif isinstance(value, dict):
+            out[key] = rows_of(value, start, end, rows)
         else:
             out[key] = value
     return out

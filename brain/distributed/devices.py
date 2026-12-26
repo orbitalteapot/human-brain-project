@@ -145,6 +145,23 @@ class JoinCode:
         return cls(device_id, secret, beacon_key, address)
 
 
+def read_join(value: str) -> str:
+    """A join code as a host's ``--join`` names it: ``-`` (read from standard input), ``file:PATH`` (read
+    from that file: how ./hbp gives its containers theirs, never in an environment or on a command line,
+    where ``ps`` and ``docker inspect`` show it), ``env:NAME`` (that environment variable), or the code
+    itself. Its text, stripped."""
+    import sys
+
+    value = str(value or "")
+    if value == "-":
+        return sys.stdin.readline().strip()
+    if value.startswith("file:"):
+        return Path(value[len("file:"):]).read_text(encoding="utf-8").strip()
+    if value.startswith("env:"):
+        return os.environ.get(value[len("env:"):], "").strip()
+    return value.strip()
+
+
 def parse_address(text: str, default_port: int = DEFAULT_PORT) -> Tuple[str, int]:
     """``host:port`` (or ``[v6]:port``, or a bare host) to ``(host, port)``."""
     text = str(text).strip()

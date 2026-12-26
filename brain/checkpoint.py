@@ -36,9 +36,8 @@ import datetime as dt
 import os
 import pickle
 import shutil
-import types
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import torch
 import torch.nn as nn
@@ -396,7 +395,10 @@ HISTORY_ENV = "HBP_CHECKPOINT_HISTORY"
 HISTORY_DEFAULT = "7,52,all"
 #: The history beside a checkpoint: ``<folder>/history/<checkpoint's name>/``.
 HISTORY_DIR = "history"
+#: An entry's name: when it was saved, in UTC (``Z``: in order across a change of clocks, where the
+#: local time of the autumn night's repeated hour is not); an entry named before has local time.
 _STAMP = "%Y-%m-%dT%H-%M-%S"
+_UTC = "Z"
 
 #: The newest save of each of the last ``days`` days, ``weeks`` ISO weeks and ``months`` months
 #: (None: every one) that have a save.
@@ -426,19 +428,31 @@ def history_folder(path: Union[str, Path]) -> Path:
     return path.parent / HISTORY_DIR / path.name
 
 
-def _when(entry: Path) -> Optional[dt.datetime]:
-    """The time a history entry's name says it was saved (None: not one of its names)."""
+def _utc(entry: Path) -> Optional[dt.datetime]:
+    """When a history entry's name says it was saved, in UTC (a name without ``Z``, written before
+    names were in UTC, is local time); None: not one of its names."""
+    stem = entry.name.split(".", 1)[0]
     try:
-        return dt.datetime.strptime(entry.name.split(".", 1)[0][:19], _STAMP)
+        when = dt.datetime.strptime(stem[:19], _STAMP)
     except ValueError:
         return None
+    if stem[19:] == _UTC:
+        return when.replace(tzinfo=dt.timezone.utc)
+    return when.astimezone(dt.timezone.utc)
+
+
+def _when(entry: Path) -> Optional[dt.datetime]:
+    """The local time a history entry was saved (naive; None: not one of its names): the night
+    and day it belongs to for the policy."""
+    when = _utc(entry)
+    return None if when is None else when.astimezone().replace(tzinfo=None)
 
 
 def _order(entry: Path) -> Tuple[dt.datetime, int]:
-    """A history entry's place in time: when it was saved, then its number among those saved in
-    the same second (``<when>.<n>.pt``)."""
+    """A history entry's place in time: when it was saved (UTC), then its number among those
+    saved in the same second (``<when>.<n>.pt``)."""
     middle = entry.name.split(".")[1:-1]
-    return _when(entry), int(middle[0]) if middle and middle[0].isdigit() else 0
+    return _utc(entry), int(middle[0]) if middle and middle[0].isdigit() else 0
 
 
 def history(path: Union[str, Path]) -> List[Path]:
@@ -458,7 +472,7 @@ def keep_in_history(path: Union[str, Path], source: Optional[Union[str, Path]] =
     source = Path(source) if source is not None else path
     folder = history_folder(path)
     folder.mkdir(parents=True, exist_ok=True)
-    stamp = dt.datetime.fromtimestamp(source.stat().st_mtime).strftime(_STAMP)
+    stamp = dt.datetime.fromtimestamp(source.stat().st_mtime, dt.timezone.utc).strftime(_STAMP) + _UTC
     same = [p for p in folder.glob(f"{stamp}*.pt") if _when(p) is not None]
     for found in same:
         if found.stat().st_ino == source.stat().st_ino:
@@ -576,8 +590,15 @@ def safe_save(
 
     temporary = path.with_suffix(path.suffix + ".tmp")
     torch.save(payload, temporary)
+    with open(temporary, "rb") as handle:            # its bytes on disk before it takes the name
+        os.fsync(handle.fileno())
     rotate(path, keep, history=policy)
     temporary.replace(path)
+    folder = os.open(path.parent, os.O_RDONLY)       # and the renames too
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
 
     result = {"saved": True, "path": str(path), "generations": len(generations(path))}
     if policy is not None:
@@ -594,7 +615,7 @@ def safe_save(
     return result
 
 
-# ------------------------------------------- optimizer state from a backend not installed
+# ------------------------------------------- a checkpoint read as data, and nothing else
 #: Packages whose tensor classes a checkpoint's optimizer state may hold and a machine may
 #: lack: torchao's 8-bit AdamW keeps each moment as a tensor subclass of its own
 #: (``OptimState8bit``: codes, block scales, the code map), and unpickling one needs the
@@ -604,66 +625,72 @@ def safe_save(
 OPTIONAL_STATE_PACKAGES: Tuple[str, ...] = ("torchao.",)
 
 
-class _Absent:
-    """A tensor class from an optional package this machine lacks, met while unpickling."""
+class AbsentState(torch.Tensor):
+    """A moment of an optimizer-state class this machine lacks (``OPTIONAL_STATE_PACKAGES``),
+    read back as data: an empty wrapper whose ``__dict__`` holds what the moment held (an 8-bit
+    moment's ``codes``, ``scale``, ``qmap``...); ``load_payload`` turns it into those parts."""
 
-    def __init__(self, module: str, name: str):
-        self.qualified = f"{module}.{name}"
-
-
-def _rebuild_wrapper_subclass(cls, *args, **kwargs):
-    """``torch._utils._rebuild_wrapper_subclass``, except for an absent class: nothing to build."""
-    if isinstance(cls, _Absent):
-        return cls
-    return torch._utils._rebuild_wrapper_subclass(cls, *args, **kwargs)
+    @classmethod
+    def __torch_dispatch__(cls, func, types, args=(), kwargs=None):
+        """It holds no data of its own to compute with."""
+        raise TypeError("an optimizer state of a package this machine lacks: read its parts")
 
 
-def _rebuild_from_type_v2(func, new_type, args, state):
-    """``torch._tensor._rebuild_from_type_v2``, except that a tensor of an absent class comes back
-    as its parts: a dict of what it held (an 8-bit moment's ``codes``, ``scale``, ``qmap``...),
-    with ``absent`` naming its class. ``optim.adam_moments`` reads a moment from them."""
-    if isinstance(new_type, _Absent):
-        parts = dict(state[0] if isinstance(state, tuple) else (state or {}))
-        return {"absent": new_type.qualified, **parts}
-    return torch._tensor._rebuild_from_type_v2(func, new_type, args, state)
+def _allowed(path: Union[str, Path]) -> List[Any]:
+    """The globals beyond plain data a checkpoint at ``path`` may name and still be read: an
+    optimizer state class of ``OPTIONAL_STATE_PACKAGES`` it names, as that class where it is a
+    tensor class installed here, as ``AbsentState`` where its package is not; nothing else."""
+    import importlib
 
+    from torch.serialization import get_unsafe_globals_in_checkpoint
 
-class _PartsUnpickler(pickle.Unpickler):
-    """Unpickles as usual, but a class from ``OPTIONAL_STATE_PACKAGES`` that does not import
-    here is read as its parts (``_rebuild_from_type_v2``) instead of failing the load."""
-
-    def find_class(self, module, name):
-        """The class or function ``module.name`` names, as pickle's; the two rebuild functions
-        above in place of torch's, and an ``_Absent`` for an optional package's class that does
-        not import here."""
-        if (module, name) == ("torch._utils", "_rebuild_wrapper_subclass"):
-            return _rebuild_wrapper_subclass
-        if (module, name) == ("torch._tensor", "_rebuild_from_type_v2"):
-            return _rebuild_from_type_v2
+    try:
+        named = get_unsafe_globals_in_checkpoint(str(path))
+    except Exception:  # noqa: BLE001 — not a checkpoint torch can list: the load says why
+        return []
+    out: List[Any] = []
+    for name in named:
+        if not name.startswith(OPTIONAL_STATE_PACKAGES):
+            continue
+        module, _, attribute = name.rpartition(".")
         try:
-            return super().find_class(module, name)
+            found = getattr(importlib.import_module(module), attribute)
         except (ImportError, AttributeError):
-            if module.startswith(OPTIONAL_STATE_PACKAGES):
-                return _Absent(module, name)
-            raise
+            out.append((AbsentState, name))
+            continue
+        if isinstance(found, type) and issubclass(found, torch.Tensor):
+            out.append((found, name))
+    return out
 
 
-_PARTS_PICKLE = types.SimpleNamespace(__name__="brain_checkpoint_parts", Unpickler=_PartsUnpickler,
-                                      load=lambda file, **kw: _PartsUnpickler(file, **kw).load())
+def _as_parts(value: Any) -> Any:
+    """``value`` with every ``AbsentState`` in it (in dicts, lists and tuples) turned into its
+    parts: a dict of what it held, ``absent`` naming that it is one. ``optim.adam_moments``
+    reads a moment from them."""
+    if isinstance(value, AbsentState):
+        return {"absent": "an optimizer state of a package this machine lacks", **value.__dict__}
+    if isinstance(value, dict):
+        changed = {k: _as_parts(v) for k, v in value.items() if isinstance(v, (AbsentState, dict, list, tuple))}
+        return {**value, **changed} if changed else value
+    if isinstance(value, (list, tuple)) and any(isinstance(v, (AbsentState, dict, list, tuple)) for v in value):
+        return type(value)(_as_parts(v) for v in value)
+    return value
 
 
 def load_payload(path: Union[str, Path], map_location="cpu", mmap: bool = False) -> dict:
-    """``torch.load`` of a checkpoint (``weights_only=False``), readable where the optimizer
-    backend that wrote its moments is not installed: those moments come back as their parts
-    (``OPTIONAL_STATE_PACKAGES``) and ``drop_mismatched_moments`` carries them into the
-    loading optimizer's own form."""
-    options = {"map_location": map_location, "weights_only": False, **({"mmap": True} if mmap else {})}
+    """``torch.load`` of a checkpoint as data only (``weights_only``: tensors, numbers, text,
+    lists, dicts and torch's own types; nothing in the file is run, whoever wrote it: the life,
+    a fork, a rented machine), readable where the optimizer backend that wrote its moments is
+    not installed: those moments come back as their parts (``OPTIONAL_STATE_PACKAGES``,
+    ``AbsentState``) and ``drop_mismatched_moments`` carries them into the loading optimizer's
+    own form. ``pickle.UnpicklingError`` for a file that names anything else, saying what."""
+    options = {"map_location": map_location, "weights_only": True, **({"mmap": True} if mmap else {})}
     try:
-        return torch.load(path, **options)
-    except (ImportError, AttributeError):
-        # A class that does not import here: read again, an optional package's as its parts
-        # (any other still fails, as it did).
-        return torch.load(path, pickle_module=_PARTS_PICKLE, **options)
+        with torch.serialization.safe_globals(_allowed(path)):
+            payload = torch.load(path, **options)
+    except pickle.UnpicklingError as error:
+        raise pickle.UnpicklingError(f"{path} holds more than data, and is not read: {str(error)[:600]}") from None
+    return _as_parts(payload)
 
 
 def out_of_memory(error: BaseException) -> bool:
