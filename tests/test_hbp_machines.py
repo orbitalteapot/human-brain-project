@@ -378,6 +378,17 @@ def test_a_machine_without_the_life_is_not_told_of_the_life_s_clone(monkeypatch)
     assert "and the life's clone" in hbp.images_behind(cfg, docker)
 
 
+def test_down_on_a_machine_without_the_life_does_not_speak_of_it(tmp_path, monkeypatch, capsys):
+    cfg = hbp.defaults()
+    cfg.update(roles=["gpu"], variant="cpu")
+    cfg["nets"] = hbp.choose_nets([])
+    hbp.save(cfg, tmp_path / "hbp")
+    monkeypatch.setenv("HBP_HOME", str(tmp_path / "hbp"))
+    assert hbp.main(["--dry-run", "down"]) == 0
+    out = capsys.readouterr().out
+    assert "Stopped." in out and "the life" not in out.split("Stopped.")[1]
+
+
 def test_status_shows_a_feature_host_that_serves_the_life_as_connected():
     """Found in the two-machine rehearsal: the GPU PC's feature host served the life's every
     sense on the feature port, and ./hbp status said "gpu-pc  not connected  nothing yet"."""

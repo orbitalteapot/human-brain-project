@@ -1969,7 +1969,8 @@ def say_after_up(cfg: dict, home: Path) -> None:
 def cmd_down(args) -> int:
     cfg, home, docker = prepared(args)
     docker.run([*compose(cfg, home, role_profiles(cfg) + ["tools"]), "down", "--remove-orphans"])
-    print("Stopped. The volumes (the life, its record, its tokens) are kept; nothing here deletes them.")
+    kept = "the life, its record, its tokens" if "spark" in roles_of(cfg) else "this machine's folders, its tokens"
+    print(f"Stopped. The volumes ({kept}) are kept; nothing here deletes them.")
     return 0
 
 
