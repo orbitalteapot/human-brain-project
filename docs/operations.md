@@ -264,6 +264,25 @@ body stays asleep until the night's work is done.
   the log has not moved for an hour, restart the life: `sudo systemctl restart
   hbp-life`. The brain's weights are saved only at the end of a night, so a restart
   mid-night loses that night's changes; the checkpoint saved the morning before stays.
+- **A restart inside the night window** (`./hbp update`, `./hbp backup`, `./hbp restore`, a
+  crash) **does not sleep that night again**: one night a night ([night.md](night.md), "One
+  night a night"). After a night that ended, the life goes back to bed and rests until the
+  window closes (`[night] bedtime: the night of ... ran 01:00-04:45 ... it rests in bed until
+  05:00`): no phase, no growth step, no second report. After one it stopped in the middle
+  (`[night] the night of ... was interrupted in consolidate ...`), it says so once, writes that
+  night's one `report` row (`interrupted`, nothing saved), and rests too; the next night takes
+  up what it did not keep (the journal, your growth step). Only a night stopped before any
+  phase began starts again. `./hbp logs life | grep "\[night\]"` shows which it was;
+  `<checkpoint>.night.json` beside the checkpoint is what it reads.
+- **`... was lost during relive: it stopped answering (...)`.** A core shard went away in
+  the middle of a night: the night is abandoned and nothing of it is saved; the error in full
+  is on the line before the report, once. `./hbp check` on both machines; the next night
+  decides again (the Spark alone if the brain fits it).
+- **`[night] consolidate: failed: ValueError: no ordinary text under ...`.** Its nights have
+  no books. `./hbp check` on the Spark says so (`its nights' books`, red) with the fix:
+  `./hbp fetch` once Project Gutenberg answers, or plain-text books of your own into its
+  `corpora/text` (`./hbp as-life sh -c 'mkdir -p corpora/text/own && cat >
+  corpora/text/own/BOOK.txt' < BOOK.txt`).
 - **`[night] failed: ...`.** The error is on that line. A failed night writes a `report`
   row saying so. Its changes were not saved. If it fails again the next night with the
   same error, it is a bug: undo the latest self-change if one touched that phase (next
@@ -341,7 +360,13 @@ HBP_RECORD_SOCKET=/run/hbp-record/record.sock .venv/bin/python -m brain.research
   ```
 
   Then on the GPU PC put the new code in `~/.config/hbp/host.env` or `teacher.env` and
-  restart that unit.
+  restart that unit. In containers, `./hbp pair NAME` on the Spark. A join code carries the
+  address the device reaches the life at: on one machine, the GPU role's hosts (`gpu-pc`)
+  get the life's own address beside them, and a phone or any other device this machine's
+  address on the home network (setup's, else the one its default route leaves from: `./hbp
+  pair phone` says which); where none is found it refuses and asks for `--address`. A core
+  shard: `./hbp add NAME --roles core ...` prints the one line to run on it, with the core
+  link's options.
 - **The world PC**: `systemctl --user status hbp-world` there. When the world is back,
   check the life's log; restart the life if it does not live again.
 - **A person's model** (a phone): the world talks for that person with templates and
@@ -765,6 +790,11 @@ live session's do; the measures' fork is deposited and freed as any fork's.
                   # commits shown, your commit merged into its clone (its self-changes kept), all started
 ```
 
+Between 01:00 and 05:00 an update (like a backup or a restore) restarts the life inside its
+night: it does not sleep that night again, but rests until the window closes, and a night it
+stopped in the middle is not slept again either (section 4; [night.md](night.md), "One night
+a night"). Update by day if tonight's night should run whole.
+
 If the merge conflicts with one of its own changes, nothing is merged and the life goes on
 living on its clone as it was (the rest runs your new images): undo that change with the gate (section 4, `./hbp as-life python -m
 brain.guard.selfchange undo ID --repo /srv/hbp/life/human-brain-project`), then `./hbp
@@ -827,7 +857,8 @@ archive, and your `~/.config/hbp` (settings and tokens), into `/mnt/backup/hbp-Y
 (0700, each archive yours and 0600; a second backup the same day goes beside it), and starts
 them again. `./hbp restore DIR` puts them back (it refuses a volume that is not empty without
 `--force`); then re-baseline the anchors (below, with `./hbp record --net python -m
-brain.research.anchor ...`) before the life starts. On a new machine (the disk was lost):
+brain.research.anchor ...`) before the life starts. Both stop the life: inside its night
+window, the night it was in is not slept again (section 4). On a new machine (the disk was lost):
 clone the repository, `./hbp restore DIR` (it brings your settings and tokens back first,
 when there are none), `./hbp build` (it says so), `./hbp restore DIR` again, then `./hbp up`.
 Everything below about forgetting and restoring holds the same.

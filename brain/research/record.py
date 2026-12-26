@@ -515,14 +515,7 @@ class HouseNight:
     def night_of(self, t: float) -> Optional[str]:
         """The night Unix time ``t`` falls in, named by the date on the house's wall clock
         when its window opened (``2027-01-06``), or None when ``t`` is in no night."""
-        wall = self.wall(t)
-        if not self.window.contains(wall):
-            return None
-        start, end = self.window._times()
-        day = wall.date()
-        if end <= start and wall.time() < end:           # a window across midnight, after it
-            day -= dt.timedelta(days=1)
-        return day.isoformat()
+        return self.window.opened_on(self.wall(t))
 
     def __str__(self) -> str:
         return f"{self.window} {self.zone}"
@@ -566,8 +559,11 @@ class ResearchRecord:
         #: The welfare pause in force (``pause_of``), or None; kept up to date row by row.
         self.paused: Optional[Dict[str, Any]] = pause_of(self.root)
         #: The newest night that has reported (``HouseNight.night_of``), or None: only a
-        #: night's first report may lift the pause.
-        self.reported_night: Optional[str] = newest_reported_night(self.root, self.night)
+        #: night's first report may lift the pause. ``lived_night``: the newest whose report
+        #: was a real night's, not an accelerated day's (``accelerated``): a life started
+        #: again inside its window reads it to know tonight's night already ran
+        #: (``brain/agency/night.py``, ``NightLedger``; docs/night.md, "One night a night").
+        self.reported_night, self.lived_night = newest_reported_nights(self.root, self.night)
         self.open_sessions: Dict[str, Dict[str, Any]] = {
             info["id"]: info for info in list_sessions(self.root) if not info.get("ended")}
         self.closed = False
@@ -687,6 +683,8 @@ class ResearchRecord:
         first = night is not None and night != self.reported_night
         if night is not None:
             self.reported_night = night
+            if not (row.get("data") or {}).get("accelerated"):
+                self.lived_night = night
         pause = self.paused
         if pause is None:
             return
@@ -966,7 +964,13 @@ def newest_reported_night(root: PathLike, night: HouseNight) -> Optional[str]:
     """The newest night (``night.night_of``) a ``report`` row arrived in, by the rows' own
     times (the writer's clock), among the two newest day files: a night lasts less than a
     day, so a report of the night now going on is in them. None when there is none."""
-    newest = None
+    return newest_reported_nights(root, night)[0]
+
+
+def newest_reported_nights(root: PathLike, night: HouseNight) -> Tuple[Optional[str], Optional[str]]:
+    """``newest_reported_night``, and the newest whose report was a real night's (not an
+    accelerated day's, ``"accelerated": true``), in one reading."""
+    newest = lived = None
     for path in day_files(root)[-2:]:
         with path.open("r", encoding="utf-8") as handle:
             for line in handle:
@@ -980,7 +984,9 @@ def newest_reported_night(root: PathLike, night: HouseNight) -> Optional[str]:
                     found = night.night_of(float(row.get("t") or 0.0))
                     if found is not None:
                         newest = found
-    return newest
+                        if not (row.get("data") or {}).get("accelerated"):
+                            lived = found
+    return newest, lived
 
 
 def check_participants(root: PathLike, participants: Sequence[Dict[str, str]]) -> List[str]:

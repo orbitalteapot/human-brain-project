@@ -267,3 +267,188 @@ def test_relive_says_how_much_of_the_day_it_could_relive():
     assert out["kept"] and out["cut_short"].startswith("relived ") and "of 8 stretches" in out["cut_short"]
     out = relive_phase(Trainer(), Day(), rows=1)(1.0)
     assert out["kept"] and "cut_short" not in out
+
+
+# ------------------------------------------------------------------ one night a night
+def _asleep_in_bed():
+    return SimpleNamespace(body=SimpleNamespace(asleep=True, posture="lying"), seen=[], events=[])
+
+
+def _a_life_night(now, ledger, grown, reports, built, record_says=None):
+    """A life's night as ``live_in_world.Living`` makes one: its phases (the owner's growth
+    step in tune), its morning, its ledger beside the checkpoint."""
+    from brain.embodiment.night import Night
+
+    def phases():
+        built.append(now[0])
+
+        def relive(minutes):
+            now[0] += dt.timedelta(minutes=minutes)
+            return {"summary": "relived the day", "kept": True}
+
+        def tune(minutes):
+            grown.append(now[0])
+            now[0] += dt.timedelta(minutes=minutes)
+            return {"summary": "as its owner asked, one layer deeper", "kept": True}
+
+        return {"relive": relive, "tune": tune}
+
+    return Night(Window(), phases, clock=lambda: now[0], log=lambda *_: None, after=reports.append,
+                 ledger=ledger, confirm=record_says, grace=0.0)
+
+
+def _sleep_through(night, now, until=None):
+    """Tick a night from bedtime to awake; the clock moved to ``until`` once its thread ended."""
+    lying = _asleep_in_bed()
+    night.tick(lying)
+    night.wait(10)
+    if until is not None:
+        now[0] = until
+    for _ in range(4):
+        action = night.tick(lying)
+        if night.state == "awake" or action is None:
+            break
+        if action.verb == "wake":
+            lying = SimpleNamespace(body=SimpleNamespace(asleep=False, posture="lying"), seen=[], events=[])
+
+
+def test_a_restart_after_its_night_rests_until_morning_and_sleeps_no_second_night(tmp_path):
+    """The two-machine rehearsal's finding: restarting the life inside its window (./hbp update,
+    backup, restore, a crash) put it to bed again, and it slept another night and took another
+    of the owner's growth steps. One night a night: tonight's is in the ledger beside the
+    checkpoint, and a start inside the same window rests in bed until the window closes, with no
+    phase, no growth and no second report; the next night sleeps as ever."""
+    from brain.agency.night import NightLedger
+
+    ledger_path = tmp_path / "life.pt.night.json"
+    now, grown, reports, built = [dt.datetime(2027, 1, 6, 1, 0)], [], [], []
+    first = _a_life_night(now, NightLedger(ledger_path), grown, reports, built)
+    _sleep_through(first, now)
+    assert first.state == "awake" and len(grown) == 1 and len(reports) == 1
+    kept = NightLedger(ledger_path).read()
+    assert kept["night"] == "2027-01-05" and kept["state"] == "ended" and kept["how"] == "finished"
+    assert kept["phases"] == ["relive", "tune"]
+
+    # ./hbp update at 03:10: a new process, the same checkpoint, the same night.
+    now[0] = dt.datetime(2027, 1, 6, 3, 10)
+    again = _a_life_night(now, NightLedger(ledger_path), grown, reports, built)
+    lying = _asleep_in_bed()
+    assert again.tick(lying).verb == "none" and again.state == "resting"
+    assert "the night of 2027-01-05 ran 01:00-" in again.resting
+    for minute in range(0, 100, 10):                        # it rests, in bed, until 05:00
+        now[0] = dt.datetime(2027, 1, 6, 3, 20) + dt.timedelta(minutes=minute)
+        assert again.tick(lying).verb == "none" and again.state == "resting"
+    up = SimpleNamespace(body=SimpleNamespace(asleep=False, posture="lying", position=(0.0, 0.0, 0.0),
+                                              heading=0.0, gaze=(0.0, 0.0)), seen=[], events=[])
+    assert again.tick(up).verb == "sleep" and again.state == "resting"     # woken: back to sleep
+    now[0] = dt.datetime(2027, 1, 6, 5, 0)
+    assert again.tick(lying).verb == "wake" and again.state == "waking"
+    standing = SimpleNamespace(body=SimpleNamespace(asleep=False, posture="lying"), seen=[], events=[])
+    assert again.tick(standing).verb == "stand" and again.state == "awake"
+    assert again.thread is None and not again.due()
+    assert len(built) == 1 and len(grown) == 1 and len(reports) == 1       # no second night
+    assert NightLedger(ledger_path).read() == kept
+
+    # The next night, after another restart by day: it sleeps, and takes the next step.
+    now[0] = dt.datetime(2027, 1, 7, 1, 0)
+    third = _a_life_night(now, NightLedger(ledger_path), grown, reports, built)
+    _sleep_through(third, now)
+    assert len(built) == 2 and len(grown) == 2 and len(reports) == 2
+    assert NightLedger(ledger_path).read()["night"] == "2027-01-06"
+
+
+def test_a_restart_in_the_middle_of_a_night_does_not_sleep_it_again(tmp_path):
+    """A night whose process stopped after a phase began (nothing of it saved: a night saves
+    in the morning) is not slept again in the same window: its diary, what improve wrote and
+    the owner's step it took would be a second set. It rests until morning; the next night
+    takes up what it did not keep. A night stopped before any phase began (its phases still
+    being made: the shards awaited, the trainer loaded) begins again, since nothing of it
+    happened."""
+    from brain.agency.night import NightLedger
+
+    ledger_path = tmp_path / "life.pt.night.json"
+    stopped = NightLedger(ledger_path)                     # the process ./hbp update stopped
+    stopped.began(dt.datetime(2027, 1, 6, 1, 2), Window())
+    stopped.phase("diary", dt.datetime(2027, 1, 6, 1, 3))
+    stopped.phase("relive", dt.datetime(2027, 1, 6, 1, 4))
+    entry = NightLedger(ledger_path).unfinished()
+    assert entry is not None and NightLedger.rule(entry) == "interrupted"
+    assert "interrupted in relive" in NightLedger.describe(entry)
+
+    now, grown, reports, built = [dt.datetime(2027, 1, 6, 2, 15)], [], [], []
+    restarted = _a_life_night(now, NightLedger(ledger_path), grown, reports, built)
+    lying = _asleep_in_bed()
+    restarted.tick(lying)
+    assert restarted.state == "resting" and "interrupted in relive" in restarted.resting
+    now[0] = dt.datetime(2027, 1, 6, 5, 0)
+    assert restarted.tick(lying).verb == "wake"
+    assert not built and not grown and not reports
+    # Settled once (the life says it, and writes that night's report, as it starts).
+    ledger = NightLedger(ledger_path)
+    ledger.settle(ledger.unfinished(), now=dt.datetime(2027, 1, 6, 2, 15))
+    assert ledger.unfinished() is None and NightLedger.rule(ledger.read()) == "interrupted"
+
+    # Stopped before any phase began: it begins again.
+    early = NightLedger(ledger_path)
+    early.began(dt.datetime(2027, 1, 7, 1, 1), Window())
+    now[0] = dt.datetime(2027, 1, 7, 1, 4)
+    assert NightLedger.rule(NightLedger(ledger_path).tonight(now[0])) == "again"
+    restarted = _a_life_night(now, NightLedger(ledger_path), grown, reports, built)
+    _sleep_through(restarted, now)
+    assert len(built) == 1 and len(grown) == 1 and len(reports) == 1
+    assert NightLedger(ledger_path).read()["how"] == "finished"
+
+
+def test_the_record_confirms_a_night_the_ledger_does_not_know(tmp_path):
+    """Where the ledger says nothing of tonight (lost, or written elsewhere) and the research
+    record has a real night's report from tonight, it rests too."""
+    from brain.agency.night import NightLedger
+
+    now, grown, reports, built = [dt.datetime(2027, 1, 6, 2, 0)], [], [], []
+    asked = []
+
+    def record_says(when):
+        asked.append(when)
+        return Window().opened_on(when) == "2027-01-06"
+
+    night = _a_life_night(now, NightLedger(tmp_path / "x.night.json"), grown, reports, built,
+                          record_says=record_says)
+    night.tick(_asleep_in_bed())
+    assert night.state == "resting" and "research record" in night.resting and asked
+    assert not built
+
+
+def test_a_shard_lost_mid_night_is_said_once_plainly_and_its_error_in_full_once():
+    """The rehearsal's finding: every phase skipped after a core shard was lost repeated
+    gloo's whole message. Now it is said once, plainly (``shard1 was lost during relive: it
+    stopped answering (Connection closed by peer ...)``), in the report and the record's
+    ``lost``; the later phases say only that the night was abandoned; and the error in full
+    is in the log once."""
+    from brain.regionparallel.pipeline import ShardLost, plain_cause
+
+    gloo = RuntimeError("[../third_party/gloo/gloo/transport/tcp/pair.cc:534] Connection closed by peer "
+                        "[192.168.100.12]:41532\nException raised from handleRemotePendingIO at "
+                        "../third_party/gloo/gloo/transport/tcp/pair.cc:534 (most recent call first):\n"
+                        "frame #0: c10::Error::Error(...) + 0x96 (0x7f in libc10.so)")
+    who = "core shard shard1 (rank 1)"
+    lost = ShardLost(f"{who} stopped answering: RuntimeError: {str(gloo).splitlines()[0][:200]}",
+                     shard="shard1", cause=plain_cause(gloo), detail=f"{who} stopped answering: RuntimeError: {gloo}")
+    clock = Clock(dt.datetime(2027, 1, 6, 1, 0))
+
+    def relive(minutes):
+        raise lost
+
+    phases = {name: _phase(clock, name) for name in PHASES}
+    phases["relive"] = relive
+    lines = []
+    order = (("relive", 0.25),) + tuple((name, share * 0.75) for name, share in DEFAULT_PHASES)
+    report = run_night(phases, Window(), order=order, clock=clock, log=lines.append)
+    plain = "shard1 was lost during relive: it stopped answering (Connection closed by peer [192.168.100.12]:41532)"
+    assert report.abandoned == "relive" and report.lost == plain and not report.changed
+    later = [p["summary"] for p in report.phases[1:]]
+    assert later == ["skipped: the night was abandoned in relive"] * len(PHASES)
+    told = report.describe()
+    assert told.count(plain) == 1 and "pair.cc" not in told and "nothing of tonight is saved" in told
+    log = "\n".join(lines)
+    assert log.count("frame #0") == 1 and log.count("Connection closed by peer") == 2   # plainly, and in full
+    assert all("Connection closed" not in line for line in lines if "skipped" in line)

@@ -2379,12 +2379,75 @@ def cmd_grow(args) -> int:
     return docker.run(growth_command(cfg, home, docker, words), check=False).returncode
 
 
+#: On one machine, the devices that are containers here beside the life (the GPU role's hosts,
+#: paired as gpu-pc): their join code carries the life's own address on its network. Every
+#: other device (a phone, a small PC, another machine) is elsewhere on the home network and
+#: reaches the life through the door, at this machine's address there.
+HERE_ON_ONE_MACHINE = ("gpu-pc",)
+#: Where a datagram socket is "connected" to find the address this machine leaves from by its
+#: default route (TEST-NET-1: no packet is sent, and nothing there answers).
+ROUTE_PROBE = "192.0.2.1"
+
+
+def home_address(cfg: dict, docker: Optional["Docker"] = None) -> Tuple[str, str]:
+    """This machine's address on the home network, as a phone there reaches it, and how it was
+    found; ("", why not) when none is. The Spark's address from setup when it is one (an
+    address, or a name that resolves to one), else the one its default route leaves from;
+    never loopback, link-local, or inside Docker's networks (the life's own, 172.x)."""
+    inside = [ipaddress.ip_network(c, strict=False) for c in (cfg.get("nets") or {}).values() if c]
+    if docker is not None:
+        inside += [ipaddress.ip_network(c, strict=False) for c in docker_subnets(docker)]
+
+    def usable(text: str) -> bool:
+        try:
+            address = ipaddress.ip_address(text)
+        except ValueError:
+            return False
+        return not (address.is_loopback or address.is_link_local or address.is_unspecified or address.is_multicast
+                    or any(address in net for net in inside if net.version == address.version))
+
+    given = cfg["spark"].get("address") or ""
+    for found in addresses_of_quietly(given):
+        if usable(found):
+            return found, (f"this machine's address on your home network ({given}, from ./hbp setup)"
+                           if found == given else f"{given}'s address here, from ./hbp setup")
+    found = source_address(ROUTE_PROBE, 9) or ""
+    if usable(found):
+        return found, "this machine's address on your home network (the one its default route leaves from)"
+    return "", (f"this machine's address on your home network was not found ({given or 'no address'} from ./hbp "
+                f"setup is " + ("a name that resolves only to loopback or Docker's networks here" if given else "unset")
+                + ", and it has no default route)")
+
+
+def device_address(cfg: dict, name: str, given: str, docker: Optional["Docker"] = None,
+                   here: Sequence[str] = HERE_ON_ONE_MACHINE) -> str:
+    """The Spark's address a device's join code carries: ``given`` (``--address``); with the
+    Spark on its own machine, its name or address from setup; on one machine, the life's
+    own address for the GPU role's hosts beside it (``here``), and for any other device this
+    machine's address on the home network (``home_address``) — the life's own (inside
+    Docker) is one a phone cannot reach. Refused, with the reason, when it is not found."""
+    if given:
+        return given
+    if not single(cfg):
+        return cfg["spark"].get("address") or socket.gethostname()
+    if name in here:
+        return net_hosts(cfg["nets"]["life"])[1]
+    found, how = home_address(cfg, docker)
+    if not found:
+        raise SystemExit(f"Not paired: on one machine the life's own address ({net_hosts(cfg['nets']['life'])[1]}) is "
+                         f"inside Docker, where {name} cannot reach it, and {how}. Give the address {name} reaches "
+                         f"this machine at on your home network: ./hbp pair {name} --address 192.168.1.20 "
+                         f"(`hostname -I` shows this machine's addresses).")
+    print(f"{name}'s join code carries {found}: {how}; {name} reaches the life there, through the door "
+          f"(--address gives another).")
+    return found
+
+
 def cmd_pair(args) -> int:
     cfg, home, docker = prepared(args)
     if args.name == "gateway":
         return pair_gateway(cfg, home, args)
-    address = args.address or (net_hosts(cfg["nets"]["life"])[1] if single(cfg) else
-                                (cfg["spark"].get("address") or socket.gethostname()))
+    address = device_address(cfg, args.name, args.address, docker)
     done = docker.run(as_life_command(cfg, home, docker, [
         "python", "-m", "brain.distributed", "pair", "--name", args.name, "--address", f"{address}:47475"],
         cwd="/opt/hbp/code"), check=False).returncode
@@ -2583,12 +2646,12 @@ def core_setup_words(args, gpu_roles: Sequence[str]) -> List[str]:
     return words
 
 
-def say_core_shard(cfg: dict, name: str, code: str, address: str) -> None:
+def say_core_shard(cfg: dict, name: str, code: str, address: str, roles: Sequence[str] = ("core",)) -> None:
     spark = cfg["spark"]
     print(f"\n{name} is a core shard: part of the workspace trains there at night, over the core link "
           f"{spark['core_link']} alone (this Spark's {spark['core_iface']}, the life at {spark['core_address']}).\n"
-          f"On {name}, with the cable up:\n\n"
-          f"  ./hbp add --join {code} --roles core --core-spark {spark['core_address']} \\\n"
+          f"On {name}, as its owner, in its copy of this repository, with the cable up:\n\n"
+          f"  ./hbp add --join {code} --roles {','.join(roles) or 'core'} --core-spark {spark['core_address']} \\\n"
           f"      --core-link {spark['core_link']} --core-address {address} --core-iface ITS_INTERFACE_ON_THE_CABLE\n\n"
           f"Then ./hbp up here (the life joins the core link) and there; ./hbp check on both says whether "
           f"the link is reachable, the shard admitted, and how fast it is (docs/region-parallel.md: on "
@@ -2619,8 +2682,8 @@ def cmd_add(args) -> int:
     for role in roles:
         if role not in MACHINE_ROLES:
             raise SystemExit(f"no such role: {role} (one of {', '.join(MACHINE_ROLES)})")
-    address = args.address or (net_hosts(cfg["nets"]["life"])[1] if single(cfg) else
-                                (cfg["spark"].get("address") or socket.gethostname()))
+    # Another machine: never the life's own address inside Docker, even on a one-machine Spark.
+    address = device_address(cfg, args.name, args.address, docker, here=())
     done = docker.run(as_life_command(cfg, home, docker, [
         "python", "-m", "brain.distributed", "pair", "--name", args.name, "--address", f"{address}:47475"],
         cwd="/opt/hbp/code", interactive=False), check=False, capture=True)
@@ -2637,13 +2700,16 @@ def cmd_add(args) -> int:
     save_machines(home, machines)
     if args.card:
         propose_preset(cfg, home, args.card, args.yes)
+    password = (f"The code is a password for {args.name} until `python -m brain.distributed revoke "
+                f"{args.name}` (as the life); it is shown once. ./hbp status lists it once it is running.")
+    if shard_address:
+        # One line to run there, with the core link's options (the line without them fails).
+        print(f"Enrolled {args.name}. {password}")
+        say_core_shard(cfg, args.name, code, shard_address, roles)
+        return 0
     print(f"Enrolled {args.name}. On it, as its owner, in its copy of this repository, run:\n\n"
           f"  ./hbp add --join {code}" + (f" --roles {','.join(roles)}" if roles else "") + "\n\n"
-          f"It reads what it has (GPU, memory, cores), suggests what it can run, and asks you. "
-          f"The code is a password for {args.name} until `python -m brain.distributed revoke "
-          f"{args.name}` (as the life); it is shown once. ./hbp status lists it once it is running.")
-    if shard_address:
-        say_core_shard(cfg, args.name, code, shard_address)
+          f"It reads what it has (GPU, memory, cores), suggests what it can run, and asks you. " + password)
     return 0
 
 
@@ -3485,8 +3551,40 @@ def cmd_fetch(args) -> int:
     pulls = [*(["door"] if "spark" in roles else []), *(["searxng"] if "gateway" in roles else [])]
     if pulls:
         code |= docker.run([*compose(cfg, home, role_profiles(cfg)), "pull", *pulls], check=False).returncode
+    if "spark" in roles:
+        # Whatever was fetched (or not): whether its nights have books to read, in words.
+        found = docker.run([*base, "--user", f"{LIFE_UID}:{LIFE_UID}", "fetch", "run", "python",
+                            "scripts/fetch_corpora.py", "--root", f"{LIFE_REPO}/corpora", "--books", "--json"],
+                           check=False, capture=True)
+        ok, words = books_words(found.stdout or "")
+        if ok is not None:
+            print(f"\nIts nights' books: {words}" if ok else f"\nWARNING: {words}")
     print("Fetched." if code == 0 else "Something was not fetched: its reason is above.")
     return code
+
+
+#: The fix for a Spark whose nights have no books, in ./hbp's words.
+BOOKS_FIX = ("Fix: ./hbp fetch again once Project Gutenberg answers (the books, ~15 GB; behind a proxy, "
+             "--ca-file FILE), or give it books of your own, plain UTF-8 text, a few MB or more: ./hbp as-life "
+             "sh -c 'mkdir -p corpora/text/own && cat > corpora/text/own/BOOK.txt' < BOOK.txt")
+
+
+def books_words(out: str) -> Tuple[Optional[bool], str]:
+    """Whether the life's nights have books to read, from ``fetch_corpora.py --books --json``
+    (run as the life, on its corpora): (True, how many), (False, what that means and the fix),
+    or (None, why it is not known)."""
+    try:
+        found = json.loads((out or "").strip().splitlines()[-1])
+        files, size = int(found.get("files") or 0), int(found.get("bytes") or 0)
+    except (ValueError, IndexError, TypeError, AttributeError):
+        return None, "not known: the life's corpora could not be read (./hbp as-life ls corpora/text)"
+    if files:
+        return True, (f"{files:,} files of ordinary text ({size / 1e9:.2f} GB) in its corpora/text: its nights "
+                      f"replay them and measure on them whether it forgot")
+    return False, ("its nights have no books: no ordinary text in its corpora/text (its journal aside). "
+                   "Without books its nights cannot consolidate: consolidation, practice and tuning replay what "
+                   "it already knew and measure on ordinary text whether it forgot, and stop when there is none, "
+                   "so what it is told by day never reaches its weights (and your growth steps wait). " + BOOKS_FIX)
 
 
 # ------------------------------------------------------------------ updating
@@ -3709,6 +3807,11 @@ def check_spark(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
             out = exec_in(cfg, home, docker, "life", ["sh", "-c", "touch /opt/hbp/code/x 2>&1 || echo refused"]).stdout
             report.add("life: the image's code", "refused" in out, "read-only to it (it changes only its own clone)")
             check_life_sandbox(cfg, home, docker, report)
+    # Its nights' books: without ordinary text they cannot consolidate (brain/agency/sleep.py).
+    found = docker.run(as_life_command(cfg, home, docker, [
+        "python", "/opt/hbp/code/scripts/fetch_corpora.py", "--root", f"{LIFE_REPO}/corpora", "--books", "--json"],
+        interactive=False), check=False, capture=True)
+    report.add("its nights' books", *books_words(found.stdout or ""))
     check_gate(cfg, home, docker, report)
     writer = inspect(docker, cfg, home, "writer")
     if writer:

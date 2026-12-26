@@ -50,14 +50,14 @@ def _args(tmp_path: Path, **changes) -> SimpleNamespace:
     return args
 
 
-def _living(tmp_path, monkeypatch, world=None, **changes):
+def _living(tmp_path, monkeypatch, world=None, cfg=None, **changes):
     import live_in_world
 
     made = world or (lambda: FakeWorld(seed=4, chatter=0.4))
     monkeypatch.setattr(live_in_world, "world_factory",
                         lambda spec, cfg, seed=0, realtime=False: (lambda i: made()))
     torch.manual_seed(0)                                     # the same brain every run
-    return live_in_world.Living(_args(tmp_path, **changes), tiny("text,scene"), torch.device("cpu"))
+    return live_in_world.Living(_args(tmp_path, **changes), cfg or tiny("text,scene"), torch.device("cpu"))
 
 
 def _kinds(root):
@@ -899,3 +899,137 @@ def test_talk_holding_the_record_has_the_welfare_rules_watching(tmp_path):
     (root / "welfare.toml").write_text("[rules.pain]\nthreshold = 2.0\n")      # not a chance
     with pytest.raises(SystemExit, match="welfare rules cannot be read"):
         talk.open_research(args)
+
+
+# ------------------------------------------------------------------ one night a night
+def _to_bed_near(living) -> None:
+    """Its body a step from its bed, so bedtime is a few ticks."""
+    import math
+
+    world = living.world
+    bed = world.things["bed-1"]
+    world.set_body(living.being.name, x=bed.x + 2.0, z=bed.z + 0.3, heading=math.pi)
+    living.being.observation = world.observe(living.being.name)
+
+
+def _night_rows(root, life=None):
+    if life is not None and life.research is not None:
+        life.research.flush()
+    return [row["data"] for row in rows(root, kinds=["night"])]
+
+
+def test_a_life_restarted_inside_its_window_sleeps_one_night_grows_once_and_reports_once(tmp_path, monkeypatch):
+    """docs/rehearsal.md, "Two machines and a core shard": restarting the life inside its night
+    window (./hbp update, backup, restore) put it to bed again — another night, and another of
+    the owner's growth steps. Now its night is in the ledger beside its checkpoint: started
+    again in the same window it rests in bed until the window closes — no phase, no growth
+    step, no second report, and the welfare pause raised after the night stays — and the next
+    night sleeps and grows as ever."""
+    import datetime as dt
+
+    from brain.agency.night import NightLedger
+    from brain.config import read_config_sidecar
+    from brain.growth import ops, owner
+    from brain.research.record import LIFTED
+    from synthetic import write_books
+
+    text = tmp_path / "corpora" / "text"
+    text.mkdir(parents=True)
+    write_books(text)
+    now = [dt.datetime(2027, 1, 6, 0, 50)]
+    living = _living(tmp_path, monkeypatch, night_minutes=0.05)
+    living.night.clock = lambda: now[0]
+    root, checkpoint = tmp_path / "research", living.args.checkpoint
+    living.run(ticks=4)
+    layers = ops.layer_count(living.model)
+    hidden = ops._swiglu(ops.workspace(living.model).layers[-1]).down_proj.in_features
+    capacity = int(living.cfg.episodic_capacity)
+    owner.OwnerPlan(asked_at=time.time(), start={"layers": layers, "hidden": hidden, "capacity": capacity},
+                    target={"layers": layers + 3, "hidden": hidden, "capacity": capacity}
+                    ).save(owner.plan_path(checkpoint))
+
+    def sleep_a_night(life):
+        _to_bed_near(life)
+        assert life.until(lambda l: l.night.state == "sleeping", 200) < 200
+        life.night.wait(300)
+        life.until(lambda l: l.night.state == "awake", 20)
+        assert life.night.state == "awake"
+
+    now[0] = dt.datetime(2027, 1, 6, 1, 0)
+    sleep_a_night(living)
+    assert len(owner.OwnerPlan.load(owner.plan_path(checkpoint)).done) == 1
+    assert read_config_sidecar(checkpoint).transformer_layers == layers + 1
+    reports = [n for n in _night_rows(root, living) if n["phase"] == "report"]
+    assert len(reports) == 1 and reports[0]["saved"] is True
+    ledger = NightLedger.beside(checkpoint).read()
+    assert ledger["night"] == "2027-01-05" and ledger["how"] == "finished" and "tune" in ledger["phases"]
+    # After its night, a welfare rule pauses research (a session ended for pain at 02:40).
+    sid = living.research.begin("a late visit")
+    living.research.write("welfare", {"rule": "pain", "action": "end_sessions", "sessions": [sid],
+                                      "channel": "pain", "value": 0.9, "message": "pain 0.9 for 35 s"})
+    living.research.end(sid, reason="welfare")
+    assert living.research.paused is not None
+    living.close()
+
+    # ./hbp update at 03:05: the same checkpoint and record, the same night.
+    now[0] = dt.datetime(2027, 1, 6, 3, 5)
+    again = _living(tmp_path, monkeypatch, cfg=read_config_sidecar(checkpoint), night_minutes=0.05)
+    again.night.clock = lambda: now[0]
+    made = []
+    phases = again.night.phases
+    again.night.phases = lambda: made.append(now[0]) or phases()
+    _to_bed_near(again)
+    again.until(lambda l: l.night.state == "resting", 200)
+    assert again.night.state == "resting" and "the night of 2027-01-05 ran 01:00-" in again.night.resting
+    again.run(ticks=5)
+    assert again.night.state == "resting" and again.being.observation.body.asleep
+    now[0] = dt.datetime(2027, 1, 6, 5, 0)
+    again.until(lambda l: l.night.state == "awake", 20)
+    assert again.night.state == "awake" and not made and getattr(again, "trainer", None) is None
+    assert len(owner.OwnerPlan.load(owner.plan_path(checkpoint)).done) == 1
+    assert read_config_sidecar(checkpoint).transformer_layers == layers + 1
+    assert len([n for n in _night_rows(root, again) if n["phase"] == "report"]) == 1
+    assert [n["phase"] for n in _night_rows(root)][-4:] == ["bedtime", "resting", "waking", "awake"]
+    assert again.research.paused is not None and not list(rows(root, kinds=[LIFTED]))
+    assert NightLedger.beside(checkpoint).read() == ledger
+
+    # The next night trains, and takes the owner's next step.
+    now[0] = dt.datetime(2027, 1, 7, 1, 0)
+    sleep_a_night(again)
+    assert len(made) == 1 and len(owner.OwnerPlan.load(owner.plan_path(checkpoint)).done) == 2
+    assert read_config_sidecar(checkpoint).transformer_layers == layers + 2
+    assert len([n for n in _night_rows(root, again) if n["phase"] == "report"]) == 2
+    again.close()
+    assert verify(root).ok
+
+
+def test_a_life_stopped_in_the_middle_of_its_night_reports_it_once_and_rests(tmp_path, monkeypatch):
+    """The life stopped mid-night (its process gone after relive began): the next start says
+    so once — in the log and as that night's one report, nothing saved — and, inside the same
+    window, rests until morning instead of sleeping the night again; a second restart says
+    nothing more."""
+    import datetime as dt
+
+    from brain.agency.night import NightLedger, Window
+
+    stopped = NightLedger.beside(tmp_path / "brain.pt")     # what the stopped process left
+    stopped.began(dt.datetime(2027, 1, 6, 1, 2), Window())
+    stopped.phase("diary", dt.datetime(2027, 1, 6, 1, 3))
+    stopped.phase("relive", dt.datetime(2027, 1, 6, 1, 4))
+    now = [dt.datetime(2027, 1, 6, 2, 30)]
+    living = _living(tmp_path, monkeypatch)
+    living.night.clock = lambda: now[0]
+    root = tmp_path / "research"
+    (report,) = [n for n in _night_rows(root, living) if n["phase"] == "report"]
+    assert report["interrupted"] is True and report["saved"] is False and report["abandoned"] == "relive"
+    assert "interrupted in relive" in report["summary"] and report["began_at"] == "2027-01-06T01:02:00"
+    made = []
+    living.night.phases = lambda: made.append(1) or {}
+    _to_bed_near(living)
+    living.until(lambda l: l.night.state == "resting", 200)
+    assert living.night.state == "resting" and not made
+    living.close()
+    again = _living(tmp_path, monkeypatch)                   # restarted again: said once only
+    again.close()
+    assert len([n for n in _night_rows(root) if n["phase"] == "report"]) == 1
+    assert NightLedger.beside(tmp_path / "brain.pt").read()["how"] == "interrupted"

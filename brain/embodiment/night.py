@@ -10,6 +10,15 @@ same training step accelerated life uses (``LifespanTrainer.step("world", ...)``
 moments with memory carried, every objective, and its actions scored by what followed.
 When the night is done (or the window closes) it wakes (``verb="wake"``) and gets up.
 
+**One night a night.** Given a ``NightLedger`` (``brain/agency/night.py``: the life keeps one
+beside its checkpoint), a night writes there as it begins, as each phase starts and when it
+ends; a life started again inside its window (``./hbp update``, ``backup``, ``restore``, a
+crash) reads it at bedtime. When tonight's night ended, or was interrupted after a phase
+began, it goes to bed and **rests** (``state="resting"``) until the window closes: no phase
+runs, nothing grows, no second report. Only a night stopped before any phase began starts
+again. ``confirm`` (the life's research record: a night's report already arrived tonight)
+makes it rest too where the ledger says nothing.
+
 **It wakes on time.** ``run_night`` leaves behind a phase still running near the window's
 end; should the night still not be over when the window closes (its phases being made, a
 morning that does not end), the body wakes all the same, a ``grace`` of real seconds
@@ -29,8 +38,8 @@ from typing import Callable, Dict, Optional, Sequence, Tuple
 
 from world.api import Action, Observation
 
-from ..agency.night import (DEFAULT_PHASES, GRACE_SECONDS, NightReport, Phase, Window, house_clock,
-                             later_by, minutes_between, run_night)
+from ..agency.night import (DEFAULT_PHASES, GRACE_SECONDS, NightLedger, NightReport, Phase, Window,
+                             house_clock, later_by, minutes_between, run_night)
 from . import caregiver
 
 #: The night with a world: the day relived first, then the phases every night has.
@@ -150,20 +159,28 @@ class Night:
     each with its share (``compressed``) — for accelerated days and tests.
 
     ``grace`` (real seconds): how long past the window's close (on the night's clock) a
-    night still running is waited for before the body wakes without it (``late``)."""
+    night still running is waited for before the body wakes without it (``late``).
+
+    ``ledger`` (a ``NightLedger``): one night a night across restarts (the module's
+    docstring); ``confirm(now)``: whether the record says tonight's night already reported."""
 
     def __init__(self, window: Window, phases: Callable[[], Dict[str, Phase]],
                  clock: Callable[[], dt.datetime] = house_clock,
                  order: Sequence[Tuple[str, float]] = EMBODIED_PHASES, margin: float = 15.0,
                  log: Callable[[str], None] = print,
                  after: Optional[Callable[[NightReport], None]] = None,
-                 compress_to: float = 0.0, grace: float = GRACE_SECONDS):
+                 compress_to: float = 0.0, grace: float = GRACE_SECONDS,
+                 ledger: Optional[NightLedger] = None,
+                 confirm: Optional[Callable[[dt.datetime], bool]] = None):
         self.window, self.phases, self.clock = window, phases, clock
         self.order, self.margin, self.log, self.after = order, margin, log, after
         self.compress_to = float(compress_to or 0.0)
         self.grace = float(grace)
+        self.ledger, self.confirm = ledger, confirm
         self.bedtime = Bedtime()
-        self.state = "awake"                  # awake | bedtime | sleeping | waking
+        self.state = "awake"                  # awake | bedtime | sleeping | resting | waking
+        #: Why it rests tonight instead of sleeping a night (tonight's ran), or None.
+        self.resting: Optional[str] = None
         self.thread: Optional[threading.Thread] = None
         self.report: Optional[NightReport] = None
         self.slept_on: Optional[dt.date] = None
@@ -178,21 +195,59 @@ class Night:
         now = self.clock()
         return self.window.contains(now) and self.slept_on != self.window.closes(now).date()
 
+    def already(self, now: dt.datetime) -> Optional[str]:
+        """Why tonight's night is not to run (it ran, or was interrupted), in words; None when
+        it is to run (no night yet tonight, or one stopped before any phase began)."""
+        entry = self.ledger.tonight(now) if self.ledger is not None else None
+        rule = NightLedger.rule(entry)
+        if rule in ("ended", "interrupted"):
+            return NightLedger.describe(entry)
+        if self.confirm is not None:
+            try:
+                if self.confirm(now):
+                    return "the research record already has tonight's night report"
+            except Exception as error:  # noqa: BLE001 — the ledger is what it goes by
+                self.log(f"[night] the research record could not be asked whether tonight's night "
+                         f"ran ({type(error).__name__}: {error}); the ledger says it did not")
+        if rule == "again":
+            self.log(f"[night] {NightLedger.describe(entry)} when the life stopped: nothing of it "
+                     f"happened, so it begins again")
+        return None
+
     def tick(self, obs: Observation) -> Optional[Action]:
         """None while awake (the brain decides); otherwise the action to send."""
         if self.state == "awake":
             self.bedtime.remember(obs)                # where its bed is, for the dark
             if not self.due():
                 return None
+            now = self.clock()
             self.state = "bedtime"
             self.bedtime.reset()
-            self.log("[night] bedtime: going to bed")
+            self.resting = self.already(now)
+            if self.resting is None:
+                self.log("[night] bedtime: going to bed")
+            else:
+                # One night a night: tonight's ran (or was interrupted) before this start.
+                self.slept_on = self.window.closes(now).date()
+                self.night_clock, self.closes_at = self.clock, self.window.closes(now)
+                self.log(f"[night] bedtime: {self.resting}. One night a night: it rests in bed until "
+                         f"{self.closes_at.strftime('%H:%M')}, and nothing trains or grows")
         if self.state == "bedtime":
             if obs.body.asleep:
+                if self.resting is not None:
+                    self.state = "resting"
+                    return Action()
                 self.state = "sleeping"
                 self._begin()
                 return Action()
             return self.bedtime.action(obs)
+        if self.state == "resting":
+            if self.clock() < self.closes_at:
+                # The body rests; woken (a fall, someone), it goes back to bed.
+                return Action() if obs.body.asleep else self.bedtime.action(obs)
+            self.resting = None
+            self.state = "waking"
+            return Action(verb="wake")
         if self.state == "sleeping":
             if self.thread is not None and self.thread.is_alive():
                 if not self.overdue():
@@ -202,6 +257,8 @@ class Night:
                 self.late = True
                 self.log("[night] the window closed with the night still running: it wakes now, "
                          "and what the night does after this is not taken")
+                if self.ledger is not None:
+                    self.ledger.ended(now=self.clock(), how="left behind", abandoned="the night", late=True)
             self.state = "waking"
             return Action(verb="wake")
         if self.state == "waking":
@@ -230,10 +287,15 @@ class Night:
         self.slept_on = self.window.closes(start).date()
         self.late, self._overdue_since, self.report = False, None, None
         self.night_clock, self.closes_at = self.clock, self.window.closes(start)
+        ledger = self.ledger
+        if ledger is not None:
+            ledger.began(start, self.window)           # before anything of it happens
 
         def night() -> None:
             try:
                 phases, clock = self.phases(), self.clock
+                if ledger is not None:
+                    phases = ledger.marking(phases, self.clock)
                 if self.compress_to > 0:
                     begun = self.clock()              # compressed from when its phases are ready
                     phases, clock = compressed(phases, self.window, begun, self.compress_to)
@@ -251,8 +313,12 @@ class Night:
                 self.log(report.describe())
                 if self.after is not None:
                     self.after(report)
+                if ledger is not None and not self.late:
+                    ledger.ended(report, now=self.clock())
             except Exception as error:  # noqa: BLE001 — a bad night does not cost the morning
                 self.log(f"[night] failed: {type(error).__name__}: {error}")
+                if ledger is not None and self.thread is threading.current_thread() and not self.late:
+                    ledger.ended(now=self.clock(), how="failed", failed=f"{type(error).__name__}: {error}")
 
         self.thread = threading.Thread(target=night, name="night", daemon=True)
         self.thread.start()

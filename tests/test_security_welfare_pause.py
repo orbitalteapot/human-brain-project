@@ -332,3 +332,46 @@ def test_a_life_that_writes_its_own_record_judges_by_its_own_window(tmp_path, mo
     monkeypatch.delenv(NIGHT_ENV)
     with ResearchRecord(tmp_path / "default", provenance_of={}) as record:
         assert str(record.night.window) == "01:00-05:00"
+
+
+def test_the_writer_says_which_real_night_reported_and_a_restart_remembers(tmp_path):
+    """One night a night (docs/night.md): a life started again inside its window asks the
+    record whether tonight's night already reported. The writer keeps the newest night a real
+    night's report arrived in, by its own clock (``lived_night``): an accelerated day's
+    compressed night does not count, a report by day does not, and a restart of the writer
+    reads it back; through the writer's socket the life reads it from every reply's view."""
+    root, clock = tmp_path / "research", Clock(oslo("2027-01-16", "01:20"))
+    with ResearchRecord(root, clock=clock, provenance_of={}) as record:
+        assert record.lived_night is None
+        _report(record, accelerated=True)                      # its infancy, lived inside the window
+        assert record.reported_night == "2027-01-16" and record.lived_night is None
+        clock.now = oslo("2027-01-16", "04:45")
+        _report(record, saved=True)                            # the night's own report
+        assert record.lived_night == "2027-01-16"
+        clock.now = oslo("2027-01-16", "14:00")
+        _report(record)                                        # by day: no night's
+        assert record.lived_night == "2027-01-16"
+    with ResearchRecord(root, clock=clock, provenance_of={}) as record:
+        assert record.lived_night == "2027-01-16"
+        assert Capture(record, log=lambda text: None).lived_night == "2027-01-16"
+
+    clock, accounts = Clock(oslo("2027-01-17", "02:00")), []
+    writer, life = _life_through_the_writer(tmp_path / "w", clock, accounts)
+    try:
+        capture = Capture(life, log=lambda text: None)
+        capture.note("awake")
+        assert capture.lived_night is None
+        capture.night("report", summary="slept", kept=True)
+        assert capture.lived_night == "2027-01-17"
+        life.close()
+    finally:
+        writer.stop()
+    writer, life = _life_through_the_writer(tmp_path / "w", clock, accounts)     # ./hbp update at 03:00
+    try:
+        capture = Capture(life, log=lambda text: None)
+        clock.now = oslo("2027-01-17", "03:00")
+        capture.note("restarted")
+        assert capture.lived_night == "2027-01-17"
+        life.close()
+    finally:
+        writer.stop()

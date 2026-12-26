@@ -48,6 +48,12 @@ saved, and its report says why (``NightReport.lost``).
 **Every night is remembered** — in its autobiography, with what each phase did, so the
 self knows it slept and what changed in it.
 
+**One night a night.** ``NightLedger`` keeps, beside the checkpoint, the night that last ran
+on it and how far it got; a life or ``night.py`` started again inside the window after
+tonight's night ended, or after one stopped in the middle of its phases, does not sleep it
+again (docs/night.md, "One night a night"). ``run_night`` itself knows nothing of it: an
+accelerated day's compressed night is not a night of the house.
+
 The window is the house's local time (``world/locale.json``: Europe/Oslo, summer time
 included), whatever zone the machine keeps: ``house_clock``. ``Window("01:00", "05:00")``
 by default and any other the owner sets. A window may cross midnight (``23:30``–``04:00``).
@@ -151,6 +157,19 @@ class Window:
             opening += dt.timedelta(days=1)
         return opening
 
+    def opened_on(self, now: dt.datetime) -> Optional[str]:
+        """The date on ``now``'s wall clock the window ``now`` is in opened (``2027-01-06``
+        for 02:00 on the 6th in 01:00-05:00, or in 23:30-04:00 for 23:45 on the 6th; the 5th
+        for 02:00 on the 6th in 23:30-04:00), as the research record names its nights
+        (``record.HouseNight.night_of``); None outside the window."""
+        if not self.contains(now):
+            return None
+        start, end = self._times()
+        day = now.date()
+        if end <= start and now.time() < end:            # a window across midnight, after it
+            day -= dt.timedelta(days=1)
+        return day.isoformat()
+
     def __str__(self) -> str:
         return f"{self.start}-{self.end}"
 
@@ -182,7 +201,10 @@ class NightReport:
             if phase.get("cut_short") and str(phase["cut_short"]) not in str(phase.get("summary", "")):
                 lines.append(f"  {'':11s} {'':5s}      cut short: {phase['cut_short']}")
         if self.lost:
-            lines.append(f"  abandoned in {self.abandoned}: {self.lost}; nothing of tonight is saved")
+            # Said once: where the phase's own line already says what was lost, not again.
+            said = any(self.lost in str(p.get("summary", "")) for p in self.phases)
+            lines.append(f"  the night was abandoned in {self.abandoned}; nothing of tonight is saved" if said
+                         else f"  abandoned in {self.abandoned}: {self.lost}; nothing of tonight is saved")
         elif self.abandoned:
             lines.append(f"  {self.abandoned} was still running when the night had to end: left "
                          f"behind, and nothing of tonight is saved")
@@ -236,6 +258,17 @@ def _watched(name: str, run: Phase, budget: float, clock: Callable[[], dt.dateti
     return outcome.get("result") or {}, False
 
 
+def lost_plainly(error: BaseException, phase: str) -> str:
+    """A part of the brain lost in ``phase``, once and plainly: ``shard1 was lost during
+    relive: it stopped answering (Connection closed by peer ...)`` (``pipeline.ShardLost.during``);
+    any other error that abandons a night, its first line."""
+    during = getattr(error, "during", None)
+    if callable(during):
+        return str(during(phase))
+    text = str(error).strip()
+    return (text.splitlines()[0] if text else type(error).__name__)[:200]
+
+
 def run_night(phases: Dict[str, Phase], window: Window, *,
               order: Sequence[Tuple[str, float]] = DEFAULT_PHASES,
               margin: float = MARGIN_MINUTES,
@@ -263,7 +296,7 @@ def run_night(phases: Dict[str, Phase], window: Window, *,
     for index, (name, share) in enumerate(order):
         if report.abandoned:
             report.phases.append({"phase": name, "minutes": 0.0, "summary": (
-                f"skipped: the night was abandoned in {report.abandoned} ({report.lost})" if report.lost
+                f"skipped: the night was abandoned in {report.abandoned}" if report.lost
                 else f"skipped: {report.abandoned} was still running when the night had to end")})
             continue
         now = clock()
@@ -280,6 +313,7 @@ def run_night(phases: Dict[str, Phase], window: Window, *,
             continue
         log(f"[night] {name}: {budget:.0f} min (until {later_by(now, budget).strftime('%H:%M')})")
         started = time.monotonic()
+        said = False                           # its line already logged (left behind, lost)
         try:
             result, left_behind = _watched(name, run, budget, clock, now, stop, grace, abandon)
         except Exception as error:  # noqa: BLE001 — a bad dream does not cost the morning
@@ -287,11 +321,16 @@ def run_night(phases: Dict[str, Phase], window: Window, *,
             if getattr(error, "abandons_night", False):
                 # A part of the brain on another machine was lost mid-phase: the brain is
                 # half-changed across machines, so the night ends here and nothing is saved.
-                report.abandoned, report.lost = name, str(error)
+                # Said once, plainly (the report, the record); the error in full, once, here.
+                plain = lost_plainly(error, name)
+                report.abandoned, report.lost = name, plain
                 report.changed = False
-                result = {"summary": f"abandoned: {error}", "kept": False, "cut_short": f"lost: {error}"}
-                log(f"[night] {name}: {error} — the night is abandoned; nothing of tonight will be saved")
+                result = {"summary": f"abandoned: {plain}", "kept": False, "cut_short": plain}
+                said = True
+                log(f"[night] {name}: {plain} — the night is abandoned; nothing of tonight will be saved. "
+                    f"The error, in full: {getattr(error, 'detail', '') or error}")
         if left_behind:
+            said = True
             report.abandoned = name
             report.changed = False             # what it left may still be changing: nothing is saved
             result = {"summary": (f"left behind: still running at {clock().strftime('%H:%M')}, when the "
@@ -306,7 +345,7 @@ def run_night(phases: Dict[str, Phase], window: Window, *,
             result["cut_short"] = str(result["cut_short"])
         report.changed = bool(report.changed or result.get("kept")) and not report.abandoned
         report.phases.append(result)
-        if not left_behind:
+        if not said:
             log(f"[night] {name}: {result['summary']}")
     report.ended = clock().strftime("%H:%M")
     return report
@@ -321,6 +360,178 @@ def remember_night(self_model, report: NightReport, age_years: float = 0.0) -> N
     if callable(remember):
         remember(kind="sleep", text=f"I slept {report.began}–{report.ended}. {text}"[:600],
                  state=None, age_years=age_years, salience=0.6 if report.changed else 0.3)
+
+
+# ------------------------------------------------------------------ one night a night
+#: Beside the checkpoint: which night last ran on it, and how far it got (``NightLedger``).
+LEDGER_SUFFIX = ".night.json"
+
+
+def night_of(when: dt.datetime) -> str:
+    """The night ``when`` belongs to, by the house's date twelve hours earlier, as the code
+    writer counts its budget (``world/code_writer.py``'s ``night_key``): 01:00-05:00 on the
+    6th, and 23:30 on the 5th, are the night of the 5th. A window that does not span noon is
+    one night."""
+    return (when - dt.timedelta(hours=12)).date().isoformat()
+
+
+class NightLedger:
+    """One night a night, kept beside the checkpoint (``<checkpoint>.night.json``): the
+    night that last ran on it (``night_of``), written as it begins, as each of its phases
+    starts and when it ends. A life (or ``night.py``) started again inside its window reads
+    it before it sleeps (``rule``):
+
+    * **no night yet tonight** (or another night's entry): tonight's night runs;
+    * **begun, no phase started** (stopped while its phases were being made — the core's
+      shards awaited, the trainer loaded): nothing of it happened, so it begins again;
+    * **ended** (finished, abandoned, left behind or failed): no second night. It rests until
+      the window closes: nothing trains, nothing grows, no second report;
+    * **interrupted** (begun, a phase started, never ended: the process stopped in the
+      middle, by ``./hbp update``, ``backup``, ``restore`` or a crash): no second night
+      either. Nothing of it was saved (a night saves only in the morning), its diary and what
+      improve wrote are already written, and the owner's growth step it may have taken was
+      not kept: running the phases again would be a second set of them. It rests until
+      morning, and the next night takes up what this one did not keep (the journal's
+      marker did not move, the owner's step waits a night).
+
+    An accelerated day's night (``brain/embodiment/growing.py``) is not a night of the house
+    and never reads or writes it. Writing is best effort: a ledger that cannot be written
+    is said in the log, and never costs the night."""
+
+    def __init__(self, path, log: Callable[[str], None] = print):
+        from pathlib import Path
+
+        self.path = Path(path)
+        self.log = log
+        #: The night this process began (``night_of``): only its entry is written after.
+        self.current: Optional[str] = None
+
+    @classmethod
+    def beside(cls, checkpoint, log: Callable[[str], None] = print) -> "NightLedger":
+        from pathlib import Path
+
+        checkpoint = Path(checkpoint)
+        return cls(checkpoint.with_name(checkpoint.name + LEDGER_SUFFIX), log=log)
+
+    # ---------------------------------------------------------------- reading
+    def read(self) -> Dict[str, object]:
+        import json
+
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def tonight(self, now: dt.datetime) -> Optional[Dict[str, object]]:
+        """The entry of the night ``now`` belongs to, or None when that night has not begun."""
+        data = self.read()
+        return data if data.get("night") == night_of(now) else None
+
+    def unfinished(self) -> Optional[Dict[str, object]]:
+        """The last night's entry when it began a phase and never ended (its process stopped
+        in the middle), whichever night it was; else None."""
+        data = self.read()
+        return data if data.get("state") == "began" and data.get("phases") else None
+
+    @staticmethod
+    def rule(entry: Optional[Dict[str, object]]) -> str:
+        """What a start inside the window does about tonight, given ``tonight``'s entry:
+        ``"night"`` (it sleeps its night), ``"again"`` (begun, no phase started: it begins
+        again), ``"ended"`` or ``"interrupted"`` (it rests until morning: no second night)."""
+        if not entry:
+            return "night"
+        if entry.get("state") == "ended":
+            return "interrupted" if entry.get("how") == "interrupted" else "ended"
+        return "interrupted" if entry.get("phases") else "again"
+
+    @staticmethod
+    def describe(entry: Dict[str, object]) -> str:
+        """The entry in words, for the log and the record."""
+        began = str(entry.get("began") or "")[11:16] or "?"
+        how = entry.get("how") or ("began" if entry.get("state") == "began" else "ended")
+        phases = [str(p) for p in entry.get("phases") or []]
+        if how == "interrupted" or (entry.get("state") == "began" and phases):
+            return (f"the night of {entry.get('night')} began at {began} and was interrupted in "
+                    f"{entry.get('phase') or phases[-1]} (the life stopped after {str(entry.get('at') or '')[11:16] or began}); "
+                    f"nothing of it was saved")
+        if entry.get("state") == "began":
+            return f"the night of {entry.get('night')} began at {began}, and no phase had started"
+        ended = str(entry.get("ended") or "")[11:16] or "?"
+        if how == "finished":
+            return f"the night of {entry.get('night')} ran {began}-{ended}" + (
+                ", and kept what it changed" if entry.get("changed") else "")
+        why = entry.get("lost") or entry.get("failed") or ""
+        return (f"the night of {entry.get('night')} ran {began}-{ended} and was {how}"
+                + (f" in {entry.get('abandoned')}" if entry.get("abandoned") else "")
+                + (f" ({why})" if why else ""))
+
+    # ---------------------------------------------------------------- writing
+    def _write(self, data: Dict[str, object]) -> None:
+        import json
+        import os
+
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self.path.with_name(self.path.name + ".tmp")
+            temporary.write_text(json.dumps(data, indent=1), encoding="utf-8")
+            os.replace(temporary, self.path)
+        except OSError as error:
+            self.log(f"[night] the night's ledger ({self.path}) was not written: {error}; a restart "
+                     f"inside the window may not know this night ran")
+
+    def _mine(self) -> Optional[Dict[str, object]]:
+        data = self.read()
+        return data if self.current is not None and data.get("night") == self.current else None
+
+    def began(self, now: dt.datetime, window: Window) -> None:
+        self.current = night_of(now)
+        stamp = now.isoformat(timespec="seconds")
+        self._write({"night": self.current, "window": str(window), "state": "began", "began": stamp,
+                     "at": stamp, "phases": []})
+
+    def phase(self, name: str, now: Optional[dt.datetime] = None) -> None:
+        data = self._mine()
+        if data is None or data.get("state") != "began":
+            return
+        data["phases"] = [*list(data.get("phases") or []), name]
+        data["phase"] = name
+        data["at"] = (now or house_clock()).isoformat(timespec="seconds")
+        self._write(data)
+
+    def marking(self, phases: Dict[str, Phase], clock: Callable[[], dt.datetime] = house_clock
+                ) -> Dict[str, Phase]:
+        """``phases``, each writing its name here as it starts."""
+        def marked(name: str, run: Phase) -> Phase:
+            def run_marked(minutes: float) -> Dict[str, object]:
+                self.phase(name, clock())
+                return run(minutes)
+            return run_marked
+
+        return {name: marked(name, run) for name, run in phases.items()}
+
+    def ended(self, report: Optional[NightReport] = None, now: Optional[dt.datetime] = None,
+              how: str = "", **more) -> None:
+        """This process's night ended: ``report`` (finished, or ``abandoned``/``lost``), or
+        ``how`` (``late``: the body woke with it still running; ``failed``)."""
+        data = self._mine()
+        if data is None:
+            return
+        if report is not None:
+            how = how or ("abandoned" if report.lost else "left behind" if report.abandoned else "finished")
+            data.update(changed=bool(report.changed), abandoned=report.abandoned or None,
+                        lost=report.lost or None, cut_short=report.cut_short or None)
+        data.update(state="ended", how=how or "finished",
+                    ended=(now or house_clock()).isoformat(timespec="seconds"), **more)
+        self._write(data)
+
+    def settle(self, entry: Dict[str, object], now: Optional[dt.datetime] = None) -> None:
+        """An interrupted night (``unfinished``), found by the next start: ended, ``how``
+        ``interrupted``, so that it is told once."""
+        data = dict(entry)
+        data.update(state="ended", how="interrupted",
+                    found=(now or house_clock()).isoformat(timespec="seconds"))
+        self._write(data)
 
 
 # ------------------------------------------------------------------ phases
@@ -390,7 +601,9 @@ def tune_phase(trainer, journal, corpus, tuner, episodic=None, self_model=None,
         if over:
             report["grew"] = False
             summary += "; over the budget, so undone: " + "; ".join(g.detail for g in over)
-        result = {"summary": summary, "kept": report.get("kept"), "plan": plan,
+        # The owner's growth stays whatever the round did (the guard may undo its weights,
+        # never the growth): the brain changed, so the night saves it.
+        result = {"summary": summary, "kept": bool(report.get("kept")) or bool(asked), "plan": plan,
                   "report": {"room_to_grow_gb": dict(tuner.last_budget).get("room_gb"),
                              "layers_left": dict(tuner.last_budget).get("layers_left")}}
         if asked:
