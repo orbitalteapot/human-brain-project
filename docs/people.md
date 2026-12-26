@@ -152,8 +152,7 @@ lifelog indexes a statement of where someone lives or what they are called by it
 `brain/memory/lifelog.py`), and recall answers a question of that form with those
 statements, the ones about whom it asks first (`QUESTION_FORMS` in
 `brain/memory/recollection.py`). Ingrid's "I live just down the road" is her home, not its.
-An unrelated question does not bring them up. A lifelog written before the forms were
-indexed gets them the first time it is opened for writing.
+An unrelated question does not bring them up.
 At night its day is relived with the words it heard (the `relive` phase,
 `brain/embodiment/night.py`), and practice checks what it was told: a question it asked the people it lives with and
 their answer is one of its `told` facts, put to it as they would ask it ("Where do you

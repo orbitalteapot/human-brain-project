@@ -394,7 +394,7 @@ class Continuity:
 
 
 def _carried(state) -> Dict[str, object]:
-    """The mind state's continuity record (made if an older state has none)."""
+    """The mind state's continuity record (made if the state has none)."""
     record = getattr(state, "continuity", None)
     if record is None:
         record = {}

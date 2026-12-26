@@ -30,9 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
 
-# The old single-file name. Still read, so a lock written by a previous version is
-# understood rather than ignored while its process is genuinely still training.
-LEGACY_LOCK = ".training.lock"
+#: A device's lock: ``.training.<device>.lock`` beside the checkpoints (``lock_path``).
 LOCK_PREFIX = ".training."
 LOCK_SUFFIX = ".lock"
 
@@ -84,19 +82,17 @@ class RunLock:
         return max(time.time() - self.started, 0.0) / 3600.0
 
 
-def lock_path(checkpoints: Path, device: str = "") -> Path:
+def lock_path(checkpoints: Path, device: str) -> Path:
     """Where the record for one device lives."""
-    if not device:
-        return Path(checkpoints) / LEGACY_LOCK
     return Path(checkpoints) / f"{LOCK_PREFIX}{_slug(device)}{LOCK_SUFFIX}"
 
 
 def acquire(
-    checkpoints: Path, stage: str = "", port: int = 0, checkpoint: str = "",
-    device: str = "",
+    checkpoints: Path, stage: str = "", port: int = 0, checkpoint: str = "", *,
+    device: str,
 ) -> Path:
     """Record that this process is training on ``device``. Overwrites a stale lock."""
-    device = normalize(device) if device else ""
+    device = normalize(device)
     path = lock_path(checkpoints, device)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
@@ -128,11 +124,7 @@ def _lock_files(checkpoints: Path) -> List[Path]:
     directory = Path(checkpoints)
     if not directory.is_dir():
         return []
-    found = sorted(directory.glob(f"{LOCK_PREFIX}*{LOCK_SUFFIX}"))
-    legacy = directory / LEGACY_LOCK
-    if legacy.exists() and legacy not in found:
-        found.append(legacy)
-    return found
+    return sorted(directory.glob(f"{LOCK_PREFIX}*{LOCK_SUFFIX}"))
 
 
 def _read(path: Path) -> Optional[RunLock]:
@@ -161,16 +153,12 @@ def active(checkpoints: Path, device: str = "") -> Optional[RunLock]:
 
 
 def held_devices(checkpoints: Path) -> Dict[str, RunLock]:
-    """Every device currently being trained on, keyed by normalized device string.
-
-    A lock written without a device — by an older version — is counted against
-    ``cuda:0``, which is what it would have meant.
-    """
+    """Every device currently being trained on, keyed by normalized device string."""
     holders: Dict[str, RunLock] = {}
     for path in _lock_files(Path(checkpoints)):
         lock = _read(path)
         if lock is not None:
-            holders[normalize(lock.device) if lock.device else "cuda:0"] = lock
+            holders[normalize(lock.device)] = lock
     return holders
 
 

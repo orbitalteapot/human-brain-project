@@ -14,6 +14,9 @@
 #            open hearth and the bonfire), ten ticks: where its flakes are just before each
 #            tick's frame is drawn, once ticked in _process a frame each, once ticked in
 #            _physics_process with three frames between ticks, once two ticks a frame
+#   visitpin PORT   (headless will do) the visit client's connection to its world when the
+#            world's name resolves to an internet address (refused, nothing opened) and to
+#            127.0.0.1 (the socket goes there: a stand-in listens on PORT)
 #   peers NOT_HOME OWN ADDRESS...   (headless will do) minds.gd home_peer for each address,
 #            with HBP_NOT_HOME and HBP_HOME_NETS as given ("-" for none), and home_address
 #   pinned PORT   (headless will do) where the library, the ASR host, a person's model and
@@ -71,6 +74,8 @@ func _main() -> void:
 			out = await _drawn()
 		"peers":
 			out = _peers(argv.slice(1))
+		"visitpin":
+			out = await _visitpin(int(argv[1]))
 		"flames":
 			out = await _flames()
 		"pinned":
@@ -264,4 +269,25 @@ func _flames() -> Dictionary:
 		driver.queue_free()
 		world.queue_free()
 		await process_frame
+	return out
+
+
+## The visit client's socket for a world named "worldpc" that resolves to an internet address
+## (refused) and to 127.0.0.1 (connected there), and its talk log.
+func _visitpin(port: int) -> Dictionary:
+	var visit = load("res://scripts/visit.gd").new()
+	var log := RichTextLabel.new()
+	root.add_child(log)
+	visit.chat_log = log
+	visit.url = "ws://worldpc:%d/ws" % port
+	visit._connect(func(_name: String) -> Array: return ["203.0.113.7"])
+	var away: int = visit.ws.get_ready_state()
+	visit._connect(func(_name: String) -> Array: return ["127.0.0.1"])
+	for _i in 30:
+		visit.ws.poll()
+		await process_frame
+	var out := {"away": away, "home": visit.ws.get_ready_state(), "log": log.get_parsed_text(),
+		"closed": WebSocketPeer.STATE_CLOSED}
+	visit.ws.close(-1)
+	visit.free()
 	return out

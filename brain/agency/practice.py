@@ -71,8 +71,10 @@ import contextlib
 import copy
 import json
 import math
+import os
 import random
 import re
+import shutil
 import tempfile
 import time
 from dataclasses import dataclass, field, fields
@@ -1301,16 +1303,29 @@ def pack(texts: Sequence[str], cfg, sequence_length: int = 1) -> str:
     return "".join(out)
 
 
+#: Bytes of the ordinary corpus copied (``corpus_without``) where neither a symbolic nor a
+#: hard link can be made: enough books to replay, measure and draw passages from, never the
+#: whole of a large corpus copied every night.
+COPY_BYTES = 256 * 1024 ** 2
+
+
 @contextlib.contextmanager
-def corpus_without(corpus: Union[str, Path], exclude: Sequence[Union[str, Path]]):
+def corpus_without(corpus: Union[str, Path], exclude: Sequence[Union[str, Path]],
+                   log: Optional[Callable[[str], None]] = None):
     """The ordinary corpus with ``exclude`` taken out, as a directory of links.
 
     The conversation journal lives inside the text corpus; the told family trains on
     its questions verbatim, so it must not also be replayed or held out as "ordinary
     reading" while practice is measured.
+
+    Each file is a symbolic link; where one cannot be made, a hard link; where neither can,
+    a copy, of the files in order up to ``COPY_BYTES`` (said in ``log``: the ordinary corpus
+    is then a part of it). The journal is never in it: before, a corpus where no link could
+    be made was used whole, journal and all, without a word.
     """
     from ..data.text import find_text
 
+    say = log or print
     corpus = Path(corpus)
     skip = {Path(p).resolve() for p in exclude if p}
     paths = [p for p in find_text(corpus) if p.resolve() not in skip]
@@ -1319,12 +1334,30 @@ def corpus_without(corpus: Union[str, Path], exclude: Sequence[Union[str, Path]]
         return
     with tempfile.TemporaryDirectory(prefix="practice-corpus-") as directory:
         root = Path(directory)
-        try:
-            for index, path in enumerate(paths):
-                (root / f"{index:06d}_{path.name}").symlink_to(path.resolve())
-        except OSError:
-            yield corpus                       # no links here: the journal stays in
-            return
+        how, copied, size = "link", 0, 0
+        for index, path in enumerate(paths):
+            target = root / f"{index:06d}_{path.name}"
+            if how == "link":
+                try:
+                    target.symlink_to(path.resolve())
+                    continue
+                except OSError:
+                    how = "hard link"
+            if how == "hard link":
+                try:
+                    os.link(path.resolve(), target)
+                    continue
+                except OSError:
+                    how = "copy"
+            bytes_ = path.stat().st_size
+            if size + bytes_ > COPY_BYTES and copied:
+                break
+            shutil.copyfile(path, target)
+            copied, size = copied + 1, size + bytes_
+        if how == "copy":
+            say(f"[practice] no link to the corpus can be made in {root.parent}: its ordinary "
+                f"reading is a copy of {copied} of its {len(paths)} files ({size / 1e6:.0f} MB), "
+                f"without the journal")
         yield root
 
 
@@ -1403,26 +1436,14 @@ def ingest_live(path: Union[str, Path], correctness) -> int:
 
     The count is kept in the record itself (``CorrectnessLog.taken``), saved with it in the
     checkpoint: a night that keeps nothing saves neither, and the next night takes the same
-    rows in again. (A marker beside the log, ``<log>.ingested``, moved on at once while the
-    record waited for the morning's save, so those rows were lost whenever the morning did not
-    save.) A record without the count (from before it, or another kind of record) reads the
-    marker, which is then written as before; an old marker's ``offset`` is read as the lines
-    before that byte; a count past the end of the log (a log replaced) takes in nothing new."""
+    rows in again. A count past the end of the log (a log replaced) takes in nothing new."""
     path = Path(path)
-    marker = path.with_suffix(path.suffix + ".ingested")
     if not path.exists() or correctness is None:
         return 0
     data = path.read_bytes()
     lines = data[: data.rfind(b"\n") + 1].split(b"\n")[:-1]          # complete lines only
-    taken = getattr(correctness, "taken", None)
-    if isinstance(taken, dict) and path.name in taken:
-        done = int(taken[path.name])
-    else:
-        try:
-            kept = json.loads(marker.read_text())
-            done = int(kept["lines"]) if "lines" in kept else data[: int(kept["offset"])].count(b"\n")
-        except (OSError, ValueError, KeyError, TypeError):
-            done = 0
+    taken = correctness.taken
+    done = int(taken.get(path.name, 0))
     count = 0
     for line in lines[min(done, len(lines)):]:
         try:
@@ -1432,12 +1453,7 @@ def ingest_live(path: Union[str, Path], correctness) -> int:
         if isinstance(row, dict) and row.get("where") == "live" and not row.get("held_out"):
             correctness.record(float(row["confidence"]), float(row["correct"]))
             count += 1
-    if isinstance(taken, dict):
-        taken[path.name] = len(lines)
-    else:
-        temporary = marker.with_name(marker.name + ".tmp")
-        temporary.write_text(json.dumps({"lines": len(lines), "updated": time.time()}))
-        temporary.replace(marker)
+    taken[path.name] = len(lines)
     return count
 
 
@@ -1476,7 +1492,7 @@ def practice_night(trainer, journal, corpus, episodic=None, self_model=None, *,
     self_model = self_model if self_model is not None else trainer.self_model
     report: Dict[str, object] = {"items": 0, "kept": False, "slept": False}
 
-    with corpus_without(corpus, [journal]) as ordinary:
+    with corpus_without(corpus, [journal], log=log) as ordinary:
         # What sleep will hold out to measure forgetting: reading practice must avoid it.
         try:
             paths = corpus_paths(ordinary, Path(tempfile.gettempdir()) / "no-journal.txt")

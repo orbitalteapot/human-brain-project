@@ -147,8 +147,25 @@ def device_memory(device) -> Dict[str, object]:
             "free": free, "unified": True, "gpu": False}
 
 
+def planned_memory(name: str, total: float, *, gpu: bool, unified: bool,
+                   neighbours: Optional[Dict[str, float]] = None) -> Dict[str, object]:
+    """A machine as the owner describes it rather than as this process finds it, in
+    ``device_memory``'s form: ``name``, ``total`` bytes, a GPU or not, its memory unified with
+    the CPU's or not, and ``neighbours``: what other processes take there beside the life
+    (bytes by what they are: the world, the senses' hosts on the same card). ``./hbp fit``
+    plans each machine set with these (``brain/growth/fit.py``); nothing about the machine
+    this runs on is read for it (``on_the_spark``, ``neighbours``)."""
+    return {"name": str(name), "total": float(total), "free": None, "gpu": bool(gpu),
+            "unified": bool(unified), "planned": True,
+            "neighbours": {str(k): float(v) for k, v in (neighbours or {}).items()}}
+
+
 def on_the_spark(memory: Dict[str, object], sign: Optional[Path] = None) -> bool:
-    """A unified GPU pool (the Spark's GB10), or this process among the Spark's containers."""
+    """A unified GPU pool (the Spark's GB10), or this process among the Spark's containers.
+    A planned machine (``planned_memory``) is judged by what it is said to be alone: the
+    process planning it may well run among the Spark's containers."""
+    if memory.get("planned"):
+        return bool(memory.get("gpu") and memory.get("unified"))
     sign = CONTAINER_SIGN if sign is None else sign
     return bool(memory.get("gpu") and memory.get("unified")) or sign.exists()
 
@@ -171,7 +188,13 @@ def neighbours(memory: Optional[Dict[str, object]] = None, environ=None,
                sign: Optional[Path] = None) -> Dict[str, float]:
     """On the Spark: everything that is not the life's tensors, by the life's plan.
     ``HBP_NEIGHBOURS_GB`` (anywhere): what the other processes and containers beside the
-    life take, instead of the plan's containers and gate."""
+    life take, instead of the plan's containers and gate. A planned machine
+    (``planned_memory``): the Spark's plan where it is a Spark, and the neighbours it was
+    described with; this process's environment says nothing about it."""
+    if (memory or {}).get("planned"):
+        out = spark_neighbours() if on_the_spark(memory) else {}
+        out.update({str(k): float(v) for k, v in (memory.get("neighbours") or {}).items()})
+        return out
     environ = os.environ if environ is None else environ
     out = spark_neighbours() if on_the_spark(memory or {}, sign) else {}
     given = environ.get("HBP_NEIGHBOURS_GB")
@@ -424,17 +447,29 @@ def _teacher_bytes(trainer) -> float:
 
 def _build(cfg, memory: Dict[str, object], *, trainable: int, optimizer: str, shape: Dict[str, int],
            windows: int, stores: int, life_copy: bool, extra: Dict[str, float],
-           cap_gb: Optional[float], notes: List[str]) -> Budget:
+           cap_gb: Optional[float], notes: List[str], mirrored: Optional[int] = None) -> Budget:
     """Assemble a ``Budget`` from a measured device and the brain's figures. What stays
     resident is itemised: a step's activations at ``windows`` (on the Spark, the self-change
     gate's limit instead when that is larger: the two never run at once), the episodic
-    stores, the life's copy of the weights when the night trains one, undo snapshots where
-    they stay in memory, and ``extra`` (a teacher). On the Spark the allocator's slack is
-    added to each."""
+    stores, the life's copy of the weights when the night trains one, and ``extra`` (a
+    teacher). On the Spark the allocator's slack is added to each.
+
+    On a card of its own (a discrete GPU) the episodic stores and the undo snapshots are in
+    the host's memory, not the card's, and cost the card nothing: the stores are made and
+    loaded on the CPU (``EpisodicStore``'s device), and a snapshot is copied off the card
+    (``brain/agency/sleep.py``, ``snapshot_folder``). They are said in the notes. Where the
+    memory is one pool (the Spark, a CPU) the stores are counted in it.
+
+    ``mirrored``: the parameters the slow (EMA) target copies, counted on the brain itself
+    (``brain.brain.TARGET_MODULES``): a brain whose language is a donor's mirrors under half
+    of itself, a grown one about 71% (``hardware.EMA_FRACTION``, the figure used when it is
+    not counted)."""
     from .. import hardware, machines
 
     weights = _activation_bytes(cfg)
     spark = on_the_spark(memory)
+    card = bool(memory.get("gpu")) and not memory.get("unified")
+    notes = list(notes)
     stepping = activations(cfg, windows)
     if spark and machines.GATE_GB * GB > stepping:
         # The gate runs while the trainer rests: the larger of the two at any moment.
@@ -444,15 +479,17 @@ def _build(cfg, memory: Dict[str, object], *, trainable: int, optimizer: str, sh
         resident = {f"activations at {windows} windows a step"
                     + (" (more than the self-change gate's limit, which runs while the "
                        "trainer rests)" if spark else ""): stepping}
-    if stores:
-        resident[f"{stores} episodic store{'s' if stores != 1 else ''} at "
-                 f"{cfg.episodic_capacity:,} episodes"] = episodic_bytes(cfg, stores)
+    stored = (f"{stores} episodic store{'s' if stores != 1 else ''} at "
+              f"{cfg.episodic_capacity:,} episodes")
+    if stores and not card:
+        resident[stored] = episodic_bytes(cfg, stores)
     if life_copy:
         resident["the life's own copy of the weights, while the night trains one"] = trainable * weights
-    if not (spark and memory.get("unified")) and memory.get("gpu"):
-        # Undo snapshots stay in memory where the GPU has its own (``unified_snapshots``).
-        resident[f"undo snapshots ({hardware.NESTED_SNAPSHOTS} nested), in memory"] = \
-            hardware.NESTED_SNAPSHOTS * trainable * weights
+    if card:
+        held = hardware.NESTED_SNAPSHOTS * trainable * weights
+        notes.append(("" if not stores else f"{stored} ({episodic_bytes(cfg, stores) / GB:.1f} GB) and ")
+                     + f"undo snapshots ({hardware.NESTED_SNAPSHOTS} nested, {held / GB:.1f} GB) are in "
+                       f"the host's memory, not the card's")
     resident.update({k: v for k, v in extra.items() if v})
     slack = machines.FRAGMENTATION if spark else 0.0
     if slack:
@@ -462,7 +499,8 @@ def _build(cfg, memory: Dict[str, object], *, trainable: int, optimizer: str, sh
     budget = Budget(
         device=str(memory["name"]), total=float(memory["total"]), headroom=headroom(memory),
         neighbours=neighbours(memory), resident=resident, optimizer=optimizer, slack=slack,
-        bytes_per_parameter=bytes_per_parameter(optimizer, cfg.param_dtype),
+        bytes_per_parameter=bytes_per_parameter(optimizer, cfg.param_dtype,
+                                                (min(mirrored / trainable, 1.0) if mirrored and trainable else None)),
         grown_bytes_per_parameter=grown_bytes_per_parameter(optimizer, cfg.param_dtype),
         copy_bytes_per_parameter=weights if life_copy else 0.0,
         trainable=int(trainable), per_layer=int(shape["per_layer"]),
@@ -507,25 +545,37 @@ def measure(trainer, *, batch: Optional[int] = None, stores: int = NIGHT_STORES,
         notes.append(f"tonight {frozen.plan.trains_words()}: the budget counts the whole brain")
     return _build(cfg, memory, trainable=trainable, optimizer=optimizer,
                   shape=workspace_shape(trainer.model), windows=windows, stores=stores,
-                  life_copy=life_copy, extra=extra, cap_gb=cap_gb, notes=notes)
+                  life_copy=life_copy, extra=extra, cap_gb=cap_gb, notes=notes, mirrored=_mirrored(trainer))
+
+
+def _mirrored(trainer) -> Optional[int]:
+    """The parameters the trainer's slow (EMA) target copies, or None when it has none to count."""
+    import torch.nn as nn
+
+    target = getattr(trainer, "target", None)
+    if not isinstance(target, nn.Module):
+        return None
+    return int(sum(p.numel() for p in target.parameters())) or None
 
 
 def measure_config(cfg, device="auto", *, batch: Optional[int] = None, stores: int = NIGHT_STORES,
                    life_copy: bool = False, cap_gb: Optional[float] = None,
                    optimizer: Optional[str] = None, teacher_gb: float = 0.0,
-                   shape: Optional[dict] = None) -> Budget:
+                   shape: Optional[dict] = None, memory: Optional[Dict[str, object]] = None) -> Budget:
     """The budget of a brain made from ``cfg`` (a checkpoint's config sidecar) on this
     machine, without loading it: parameters counted on the meta device. What ``./hbp
-    check`` and ``./hbp grow --plan`` read."""
+    check`` and ``./hbp grow --plan`` read. ``memory``: another machine's, as the owner
+    describes it (``planned_memory``: what ``./hbp fit`` asks), instead of this one's."""
     import torch
 
-    from ..brain import Brain
+    from ..brain import TARGET_MODULES, Brain
     from ..hardware import sized
     from ..memory import NarrativeCortex
 
-    if device == "auto":
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-    memory = device_memory(device)
+    if memory is None:
+        if device == "auto":
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+        memory = device_memory(device)
     optimizer = optimizer or predicted_optimizer(cfg)
     # Countable where its donor and tokenizer are not (the life's plan's ``sized``).
     with sized(cfg) as (counted, notes):
@@ -534,6 +584,9 @@ def measure_config(cfg, device="auto", *, batch: Optional[int] = None, stores: i
             narrative = NarrativeCortex(counted)
         unique = {id(p): p for p in list(brain.parameters()) + list(narrative.parameters())}
         trainable = sum(p.numel() for p in unique.values() if p.requires_grad)
+        # What the slow target copies (``hardware.meta_counts``' ``mirrored``).
+        mirrored = sum(p.numel() for name in TARGET_MODULES if getattr(brain, name, None) is not None
+                       for p in {id(q): q for q in getattr(brain, name).parameters()}.values())
         found = workspace_shape(brain)
         if shape is not None:
             shape.update(found)               # for the caller: the workspace it counted
@@ -541,7 +594,7 @@ def measure_config(cfg, device="auto", *, batch: Optional[int] = None, stores: i
         return _build(counted, memory, trainable=trainable, optimizer=optimizer, shape=found,
                       windows=windows, stores=stores, life_copy=life_copy,
                       extra={"a teacher loaded here": float(teacher_gb) * GB}, cap_gb=cap_gb,
-                      notes=list(notes))
+                      notes=list(notes), mirrored=mirrored)
 
 
 def report_line(budget: Optional[Budget]) -> str:

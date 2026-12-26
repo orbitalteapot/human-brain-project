@@ -410,7 +410,6 @@ def _tiny_mind(seed: int = 0):
 def _mind_from(checkpoint: Path, state: Optional[Path], device: str, preset: Optional[str]):
     """A Mind around the brain in ``checkpoint`` (on ``device``), its session started from
     ``state`` when given, and its request appraisal loaded from beside the checkpoint."""
-    import torch
 
     from ..agency.mind import Mind
     from ..brain import Brain
@@ -422,7 +421,8 @@ def _mind_from(checkpoint: Path, state: Optional[Path], device: str, preset: Opt
     cfg = load_config(checkpoint, [], preset)
     where = resolve_device(device)
     brain = Brain(cfg).to(device=where, dtype=cfg.torch_dtype)
-    payload = torch.load(checkpoint, map_location=where, weights_only=False)
+    from ..checkpoint import load_payload    # any optimizer backend's brain
+    payload = load_payload(checkpoint, map_location=where)
     load_compatible(brain, payload.get("model", payload))
     del payload
     brain.eval()

@@ -295,8 +295,7 @@ the relay through `web-names`, which writes them again whenever the registry cha
 
 **On one machine** (`./hbp setup all`) the gateway stays beside the life, on its socket, as
 before; **on the Spark itself**: `./hbp setup spark gateway` (then the Spark keeps its
-internet). A Spark set up before the gateway had a role of its own keeps it on the Spark
-until `./hbp setup spark --gateway ADDRESS` moves it. If the Spark's address changes (give it
+internet), until `./hbp setup spark --gateway ADDRESS` moves it. If the Spark's address changes (give it
 a fixed one), pair again, or on the gateway PC `./hbp setup gateway --spark-address
 ADDRESS` and `./hbp up`.
 

@@ -123,8 +123,10 @@ STATEMENT_FORMS: Dict[str, "re.Pattern[str]"] = {
 #: The kinds of row a statement form is read from: words people said, what an instrument
 #: told it, and its own words (a film's lines and its own notes are not statements to it).
 FORM_KINDS = ("heard", "told", "said")
-#: What the word index holds; a log indexed by an earlier version is indexed again once.
-TERMS_VERSION = 2                       # 2: statement forms
+#: The version of what the word index holds (``row_terms``). Raise it whenever ``row_terms``
+#: changes: a log indexed by an older version is indexed again, once, the first time it is
+#: opened for writing (``_reindex_terms``).
+TERMS_VERSION = 1
 
 
 def statement_forms(text: str) -> List[str]:
@@ -340,7 +342,7 @@ class LifeLog:
         self._open_index()
         if self._pending_redaction is not None:
             self._finish_redaction(self._pending_redaction)
-        if self.writable and int(self.meta.get("terms", 1)) < TERMS_VERSION:
+        if self.writable and int(self.meta["terms"]) < TERMS_VERSION:
             self._reindex_terms()
 
     # ------------------------------------------------------------ recovery
@@ -611,12 +613,12 @@ class LifeLog:
 
     def _reindex_terms(self) -> None:
         """Index every sealed block's words again, as ``row_terms`` reads rows now (a
-        log written before statement forms were indexed: ``TERMS_VERSION``). Only the
+        log indexed by an older ``TERMS_VERSION``). Only the
         word postings change; the rows, their vectors and the coarse lists do not. Once
         per log, when it is opened for writing."""
         if self.sealed:
             print(f"[lifelog] indexing {self.sealed} sealed block(s) of {self.root} again "
-                  f"(word index version {self.meta.get('terms', 1)} -> {TERMS_VERSION}).")
+                  f"(word index version {self.meta['terms']} -> {TERMS_VERSION}).")
         for b in range(self.sealed):
             self._save_terms(b, *self._block_terms(b * self.block))
         self._map_sealed()
@@ -970,7 +972,7 @@ class LifeLog:
         while self.sealed < self.count // self.block:
             self._seal(self.sealed)
         self._load_tail()
-        if int(self.meta.get("terms", 1)) != TERMS_VERSION:
+        if int(self.meta["terms"]) != TERMS_VERSION:
             self.meta["terms"] = TERMS_VERSION
             _atomic_text(self.root / "meta.json", json.dumps(self.meta, indent=1))
 

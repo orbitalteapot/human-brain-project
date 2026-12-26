@@ -384,6 +384,15 @@ what it gives. The core grows only inside a memory budget measured on the Spark 
 second Spark on the direct cable. Built and tested here on a CPU; nothing of it has run on
 real Sparks ([docs/hardware.md](docs/hardware.md#growing-the-main-brain)).
 
+**Fitting it to your machines.** `./hbp fit` says which brain the machines you have hold,
+where each part runs and how its nights train, and answers "what if" too: `--with spark` (a
+second Spark), `--without all --with gpu:16gb` (one PC alone), `--with cloud:h100-80gb` (a trip
+to a rented GPU), `--without NAME`. It says plainly which sizes understand language (only those
+that begin from a donor model's layers) and that one GPU PC alone holds none of them; a living
+brain that no longer fits keeps living and trains less, never made smaller; `--apply` sets the
+size for a new brain
+([docs/hardware.md](docs/hardware.md#fit-it-to-your-machines)).
+
 ## Start here
 
 The life runs as containers, set up machine by machine as [docs/setup.md](docs/setup.md)
@@ -485,15 +494,15 @@ several machines, and the commands at its terminal are in
   memories and the record, to a machine you rent, through the gateway PC (the Spark never gets a
   way out), encrypted on its way and not at rest there, as you decided; `./hbp trip home` brings
   it back, checks it came back whole and deletes the copy there. Research pauses while it is
-  away, and the record says why. Anyone whose consent does not cover trips (consent text
-  version 3), registered or not, keeps their voice and face at home unless you decide otherwise;
-  their words go ([docs/trips.md](docs/trips.md)).
+  away, and the record says why. The consent text covers trips; anyone who never consented (a
+  stranger, a guest who is not registered) keeps their voice and face at home unless you decide
+  otherwise; their words go ([docs/trips.md](docs/trips.md)).
 - **A record it cannot rewrite.** Rows go to one writer process with no network; each is
   chained by hash to the one before, and the chain is anchored daily on another machine
   ([docs/research/capture.md](docs/research/capture.md)).
 - **Consent, and forgetting.** Visitors read the consent text first and tick what may be
   kept. Whoever withdraws is forgotten: their words and name become `[forgotten]`, and the
-  chain stays intact. One thing is kept, and the consent text (version 2) says so: a salted
+  chain stays intact. One thing is kept, and the consent text says so: a salted
   fingerprint of their name, only so that they are turned away by name if they come back
   without consenting again ([docs/research/consent.md](docs/research/consent.md),
   [governance](docs/research/governance.md)).

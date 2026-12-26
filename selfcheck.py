@@ -71,7 +71,8 @@ def load_state(checkpoint: Path) -> dict:
     """The checkpoint's saved state, read on the CPU; it stops, saying so, when there is none."""
     if not checkpoint.exists():
         raise SystemExit(f"No checkpoint at {checkpoint}")
-    return torch.load(checkpoint, map_location="cpu", weights_only=False)
+    from brain.checkpoint import load_payload    # any optimizer backend's brain
+    return load_payload(checkpoint, map_location="cpu")
 
 
 def log_path(checkpoint: Path, given: Optional[Path], suffix: str) -> Path:

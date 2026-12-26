@@ -171,6 +171,15 @@ def write_data(root: Path, film_seconds: int = 70) -> Dict[str, Path]:
 
 
 # ------------------------------------------------------------------ training
+def _write_state(path: Path, state: dict) -> None:
+    """The run's resume state at ``path``, written whole beside it and renamed over it: a crash
+    mid-write leaves the state before, never half of one (which a restart could not read, and
+    the run could not resume)."""
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(state, indent=1))
+    os.replace(temporary, path)
+
+
 def _trainer(cfg: Config, steps: int, seed: int) -> LifespanTrainer:
     torch.manual_seed(seed)
     trainer = LifespanTrainer(Brain(cfg), cfg, torch.device("cpu"), total_steps=steps,
@@ -235,7 +244,7 @@ def train(cfg: Config, data: Dict[str, Path], steps: int, seed: int, out: Path,
         state["seconds"] += time.time() - save.mark
         save.mark = time.time()
         state["steps"] = trainer.steps
-        state_path.write_text(json.dumps(state, indent=1))
+        _write_state(state_path, state)
 
     save.mark = started
     stop = until if until is not None else steps
@@ -259,7 +268,7 @@ def train(cfg: Config, data: Dict[str, Path], steps: int, seed: int, out: Path,
             save()
     save()
     state["capped"] = capped
-    state_path.write_text(json.dumps(state, indent=1))
+    _write_state(state_path, state)
     trainer.model.self_system.losses = scored
     return trainer
 

@@ -213,8 +213,7 @@ Other considerations:
 - **Bidirectional attention over the percepts** is possible for the 4 attention layers,
   but not for the 12 DeltaNet layers beside them, and the donor's attention was trained
   causal. So the order is the lever.
-- **Checkpoints.** An inherited brain saved before the order existed keeps the order it
-  learned in (`legacy`), and is told so when it loads. `--set workspace_order=percepts-first`
+- **Checkpoints.** A brain keeps the order it was saved with. `--set workspace_order=...`
   moves it, and its workspace then relearns.
 - **A grown workspace** is bidirectional, so every token sees every other in any order.
   `auto` keeps the order it always had (`legacy`). There the order moves only the rotary

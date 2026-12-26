@@ -501,7 +501,8 @@ def run(args) -> int:
 
     source = Path(args.checkpoint)
     memory_before = checks.fingerprint(args.memory)
-    payload = torch.load(source, map_location="cpu", weights_only=False)
+    from ..checkpoint import load_payload    # any optimizer backend's brain
+    payload = load_payload(source, map_location="cpu")
     cfg = _config(payload)
     old = body_of(payload) if args.old is None else bodies.load(args.old)
     new = bodies.load(args.new)

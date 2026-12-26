@@ -18,6 +18,8 @@ other agents move, and the next ``Observation`` says what that led to — includ
 
 from __future__ import annotations
 
+import math
+import numbers
 from dataclasses import asdict, dataclass, field
 from typing import Dict, List, Optional, Tuple
 
@@ -30,6 +32,18 @@ TICK_SECONDS = 0.2                 # a being decides five times a second of worl
 #: largest eye any tool asks for is 512 px (``scripts/screenshots.py --eye-size``); twice that
 #: is room enough, and a world refuses more (a 30,000 px view alone would be 2.7 GB a frame).
 MAX_VIEW = 1024
+
+
+def checked_size(value: object, what: str = "view") -> int:
+    """A view's or a film frame's size as a world takes it: a whole number of pixels from 0
+    to ``MAX_VIEW``. ValueError for anything else (more, less, a fraction, NaN, a word, a
+    yes/no), whoever asks: a being over the socket or code beside the world."""
+    if isinstance(value, bool) or not isinstance(value, numbers.Real) or not math.isfinite(value) \
+            or value != int(value):
+        raise ValueError(f"{what} is a whole number of pixels, not {value!r}")
+    if not 0 <= value <= MAX_VIEW:
+        raise ValueError(f"{what} is at most {MAX_VIEW} pixels a side (asked {int(value)})")
+    return int(value)
 
 # What a being can do with its hands and body, besides moving and speaking.
 VERBS: Tuple[str, ...] = (

@@ -1372,7 +1372,7 @@ def night_context(trainer, journal, corpus, episodic=None, self_model=None, *, c
     toolbox.restore(Path(workspace) / "tools")
     ganglia_dtype = next(model.basal_ganglia.parameters()).dtype
     was_training = model.training
-    with P.corpus_without(corpus, [journal]) as ordinary:
+    with P.corpus_without(corpus, [journal], log=log) as ordinary:
         texts = held_out_texts(ordinary, cfg, config.eval_windows, seed)
         loaded = MindState.load_or_new(state) if state is not None else MindState()
         rng = random.Random(seed)

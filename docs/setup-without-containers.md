@@ -384,8 +384,7 @@ group, the folders and their owners, the life's clone of `/srv/hbp/code`, copies
 life one copy of the research token and the record another (the same token), does the same
 for the owner's page token (the life's copy in its `research/.page-token`, yours in
 `~/.config/hbp/page-token`), copies your `~/.config/hbp/world-being-token` for the life's
-own use (never the admin token: a copy an earlier run gave it is taken back, and an old
-`/etc/hbp/life.env`'s `--admin-token-file` becomes `--being-token-file`), makes the anchor
+own use (never the admin token; it says so if `/etc/hbp/life.env` gives the life one), makes the anchor
 key and prints the line for the other machine, and installs the system units
 (`deploy/systemd/system/`). `--devices FILE` gives the life its own device registry (the
 GPU PC's hosts, aux phones; or pair them again as `hbp-life`, as below). Log out and in
@@ -548,7 +547,7 @@ In this order:
    for the owner's page token: paste the contents of `research/.page-token` on the Spark
    (`~/.config/hbp/page-token` once the life has its own account).
    Researchers: on the Spark, `python -m brain.research.participants add NAME --role
-   researcher --consent-version 3` for each. Give them their join token file
+   researcher --consent-version 1` for each. Give them their join token file
    (`research/join/R0n.token`) and a copy of `research/.token`. Copy `research/visitors.json`
    to the world PC's `world/visitors.json` (`docs/research/visiting.md`).
 10. When the log says it lives in real time (`living in real time (2 accelerated day(s)

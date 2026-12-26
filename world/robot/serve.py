@@ -59,7 +59,7 @@ import tomllib
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from ..api import MAX_VIEW, Action
+from ..api import Action, checked_size
 from .bridge import RobotWorld
 
 SOCKET = "/run/hbp-robot/robot.sock"
@@ -293,11 +293,9 @@ class RobotServer:
 
     def _fit(self, join: Dict[str, Any]) -> None:
         """The being's view and depth, as it asks for them; ValueError for a view that is not a
-        whole number of pixels up to ``MAX_VIEW``."""
+        whole number of pixels up to ``MAX_VIEW`` (``api.checked_size``)."""
         bridge = self.bridge
-        size = join.get("view") or 0
-        if isinstance(size, bool) or not isinstance(size, int) or not 0 <= size <= MAX_VIEW:
-            raise ValueError(f"view is a whole number of pixels up to {MAX_VIEW}, not {size!r}")
+        size = checked_size(join.get("view") or 0, "view")
         if size != bridge.view_size:
             bridge.view_size = size
             driver = bridge.driver

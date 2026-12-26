@@ -527,7 +527,7 @@ class EpisodicStore:
                     identity_dim=payload.get("identity_dim"))
         vectors = payload["vectors"]
         # Only the rows the file holds are taken (it holds what was written, or the whole
-        # ring once it was full; a file from before growing on demand loads the same).
+        # ring once it was full).
         store.reserve(max(int(vectors.shape[0]), int(payload["pointer"])))
         store.vectors[: vectors.shape[0]] = vectors.to(store.vectors.dtype).to(store.device)
         if "visual" in payload:

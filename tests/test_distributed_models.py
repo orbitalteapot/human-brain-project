@@ -617,3 +617,66 @@ def test_an_idle_teacher_device_transcodes_and_gives_way(reserving, world):
     assert "preempt" in events
     stats = cluster.coordinator.stats[worker.device.id]
     assert stats["failed"] == 0 and stats["vanished"] == 0
+
+
+def test_a_failed_load_leaves_nothing_behind_and_a_retry_loads():
+    """A load that fails leaves no model cached and no loading gate behind for its key
+    (one gate per failed model, kept for the worker's life), and the next ask loads."""
+    attempts = []
+
+    def loader(name, quantize, device):
+        attempts.append(name)
+        if len(attempts) == 1:
+            raise tasks.TaskError("the download is not here yet")
+        return models.Hosted(name, quantize, device, core=None, tokenizer=None,
+                             fingerprint="f" * 64, vocab_size=1)
+
+    cache = models.ModelHost(capacity=2, loader=loader)
+    with pytest.raises(tasks.TaskError):
+        cache.get("teacher", "none", "cpu")
+    assert ("teacher", "none", "cpu") not in cache and cache._loading == {}
+    assert cache.get("teacher", "none", "cpu").name == "teacher"
+    assert cache.loads == 1 and cache._loading == {}
+
+
+def test_a_load_that_fails_with_others_waiting_is_retried_once():
+    """A load fails while a second task waits on it, and a third asks just then: the second
+    retries the load and the third waits for it — one load, not two side by side (the gate
+    of a failed load was dropped at once, so the third made its own and loaded too)."""
+    first_fails, second_waits = threading.Event(), threading.Event()
+    calls = []
+
+    def loader(name, quantize, device):
+        calls.append(threading.current_thread().name)
+        if len(calls) == 1:
+            first_fails.wait(5)
+            raise tasks.TaskError("the first load failed")
+        second_waits.wait(5)
+        return models.Hosted(name, quantize, device, core=None, tokenizer=None,
+                             fingerprint="f" * 64, vocab_size=1)
+
+    cache = models.ModelHost(capacity=2, loader=loader)
+    got, failed = [], []
+
+    def ask():
+        try:
+            got.append(cache.get("teacher", "none", "cpu"))
+        except tasks.TaskError:
+            failed.append(True)
+
+    first = threading.Thread(target=ask, name="first")
+    second = threading.Thread(target=ask, name="second")
+    first.start()
+    assert wait_for(lambda: len(calls) == 1)
+    second.start()
+    time.sleep(0.2)                                  # the second waits on the first's load
+    first_fails.set()
+    assert wait_for(lambda: len(calls) == 2)         # the second loads now
+    third = threading.Thread(target=ask, name="third")
+    third.start()
+    time.sleep(0.3)                                  # the third asks meanwhile
+    second_waits.set()
+    for thread in (first, second, third):
+        thread.join(5)
+    assert failed == [True] and len(got) == 2 and got[0] is got[1]
+    assert calls == ["first", "second"] and cache.loads == 1 and cache._loading == {}

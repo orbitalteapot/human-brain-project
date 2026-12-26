@@ -47,7 +47,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from .home_network import OVERLAY, home_address, home_network, opener   # noqa: F401 — one implementation
+from .home_network import home_network, opener
 from .minds import LLMMind, TemplateMind
 
 HERE = Path(__file__).resolve().parent

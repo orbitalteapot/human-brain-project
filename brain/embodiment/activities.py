@@ -77,6 +77,12 @@ THUMB = 16
 #: newest: a choice can be made every tick (the motor cortex picks "read" by a shelf), and
 #: every one its life made was kept in memory for as long as the process lived.
 CHOICES_KEPT = 200
+#: The words the chooser keeps a count of (``ActivityChooser.vocabulary``: how much of what it
+#: hears and reads is new): every distinct word of every film, book and page was kept, and
+#: saved, for as long as it lived. Past this many, the least met are let go (never one of
+#: the moment's) down to three quarters of it; a word let go and met again is new again, as
+#: rare words are.
+VOCABULARY_KEPT = 20_000
 _MENU_LINE = re.compile(r"^(.*) \[([^\]]+)\]$")
 
 _SUBSCRIBERS: List[Callable[[Dict[str, object]], None]] = []
@@ -414,8 +420,8 @@ class ReadingDiary:
         _write_json(folder / "books.json", {"order": self.order, "titles": self.titles, "files": files})
 
     def load(self, folder: Union[str, Path]) -> "ReadingDiary":
-        """Read back what ``save`` wrote under ``folder``; nothing there (a save from before
-        books were kept) leaves it as it is. Books whose file is gone are left out. Returns
+        """Read back what ``save`` wrote under ``folder``; nothing there (a new life, which has
+        read nothing yet) leaves it as it is. Books whose file is gone are left out. Returns
         itself."""
         from brain.film.memory import FilmMemory
 
@@ -490,8 +496,19 @@ class ActivityChooser:
             new = sum(1 for w in words if w not in self.vocabulary)
             for w in words:
                 self.vocabulary[w] = self.vocabulary.get(w, 0) + 1
+            self._bound(words)
             parts.append(new / len(words))
         return sum(parts) / len(parts) if parts else 0.0
+
+    def _bound(self, keep: Sequence[str] = ()) -> None:
+        """At most ``VOCABULARY_KEPT`` words counted: past it, the least met but ``keep`` (the
+        moment's words) are let go, down to three quarters of it."""
+        if len(self.vocabulary) <= VOCABULARY_KEPT:
+            return
+        kept = set(keep)
+        spare = sorted((w for w in self.vocabulary if w not in kept), key=lambda w: self.vocabulary[w])
+        for word in spare[:len(self.vocabulary) - VOCABULARY_KEPT * 3 // 4]:
+            del self.vocabulary[word]
 
     def reward(self, obs: Observation, surprise: Optional[float] = None) -> float:
         """This observation's reward from activities: learning progress on each item it is
@@ -580,6 +597,7 @@ class ActivityChooser:
         self.flat = dict(state.get("flat", {}))
         self.choices = [tuple(c) for c in state.get("choices", [])]
         self.vocabulary = dict(state.get("vocabulary", {}))
+        self._bound()
 
 
 # ---------------------------------------------------------------- one being --
@@ -632,8 +650,8 @@ class ActivityMind:
         _write_json(folder / "chooser.json", self.chooser.state())
 
     def load(self, folder: Union[str, Path]) -> "ActivityMind":
-        """Read back what ``save`` wrote under ``folder`` (a save from before books were kept
-        loads its films and chooser). Returns itself."""
+        """Read back what ``save`` wrote under ``folder``; a part that is not there (a new life)
+        starts empty. Returns itself."""
         folder = Path(folder)
         self.films.load(folder / "films")
         self.books.load(folder / "books")

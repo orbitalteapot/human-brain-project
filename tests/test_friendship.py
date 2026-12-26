@@ -560,3 +560,34 @@ def test_a_long_absence_fades_a_bond_even_when_they_are_there_at_its_return():
     friendship.lived(moment(1, people=[("Marit", 1.0)]), moment(2, people=[("Marit", 1.0)]),
                      Action(), valence=0.0)
     assert friendship.bonds.get("Marit").warmth == pytest.approx(0.4, rel=0.01)
+
+
+def test_what_others_feel_counts_by_care_summed_like_the_empathic_reward():
+    """``felt_for_others`` is what the people it cares about seem to feel, each counted by
+    how much it cares (as the empathic reward counts each person's change): a stranger's
+    distress barely registers, two close friends' adds up, and it stays within -1 .. 1.
+    It used to divide by the total care whenever that passed 1, so two distressed close
+    friends counted as one, and its change was no longer the empathic reward's."""
+    care = BOND_FEATURES.index("care")
+
+    def world(cares, who):
+        bonds = torch.zeros(1, len(cares), len(BOND_FEATURES))
+        bonds[0, :, care] = torch.tensor(cares)
+        return {"bonds": bonds, "who": torch.tensor([who])}
+
+    def felt(cares, valences):
+        return empathy.felt_for_others({"other_valence": torch.tensor([valences])},
+                                       world(cares, list(range(1, len(cares) + 1))))
+
+    assert felt([0.8, 0.8], [-0.5, -0.5]) == pytest.approx(-0.8)          # two friends add up
+    assert felt([0.1], [-1.0]) == pytest.approx(-0.1)                      # a stranger: barely
+    assert felt([0.9, 0.9, 0.9], [-1.0, -1.0, -1.0]) == pytest.approx(-1.0)   # bounded
+    assert felt([0.0], [1.0]) == 0.0
+    # Its change over a moment is the empathic reward's (without EMPATHY), person by person.
+    cares, before, after = [0.6, 0.3], [-0.4, 0.2], [0.1, 0.0]
+    change = felt(cares, after) - felt(cares, before)
+    states = [{"other_valence": torch.tensor([before])}, {"other_valence": torch.tensor([after])}]
+    stacked = {"who": torch.tensor([[[1, 2], [1, 2]]]),
+               "bonds": world(cares, [1, 2])["bonds"].unsqueeze(1).expand(1, 2, 2, len(BOND_FEATURES))}
+    reward = empathy.empathic_reward(states, stacked)
+    assert float(reward[0, 0]) == pytest.approx(empathy.EMPATHY * change)

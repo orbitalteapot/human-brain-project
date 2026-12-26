@@ -169,12 +169,17 @@ class ResearchClient:
         """A note (``POST /api/research/notes``); the row."""
         return self._call("POST", "/api/research/notes", {"text": text, "who": who})
 
-    def row(self, kind: str, data: Dict[str, Any], who: str = "", tick: Optional[int] = None) -> Dict[str, Any]:
+    def row(self, kind: str, data: Dict[str, Any], who: str = "", tick: Optional[int] = None,
+            request: Optional[str] = None) -> Dict[str, Any]:
         """A protocol's row (``brain/research/rows.py``: ``scenario``, ``measure``,
         ``protocol.step``, ``perturbation``, ``experiment``) through ``POST
         /api/research/rows``. A life that does not take it answers with an error, which is
-        raised: a protocol's rows are never written as something else."""
-        return self._call("POST", "/api/research/rows", {"kind": kind, "data": data, "who": who, "tick": tick})
+        raised: a protocol's rows are never written as something else. ``request``: an id
+        (32 hexadecimal digits) the record writes once, however often it is sent."""
+        body = {"kind": kind, "data": data, "who": who, "tick": tick}
+        if request:
+            body["request"] = request
+        return self._call("POST", "/api/research/rows", body)
 
     def save(self, timeout: Optional[float] = None) -> Dict[str, Any]:
         """Ask the running life to save itself now (its mind state, its people and life
