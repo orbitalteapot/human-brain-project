@@ -316,3 +316,29 @@ def test_a_lockstep_tick_is_drawn_as_it_is_whichever_callback_ticked_it():
         assert drawn["walked"] > 0.2, (when, drawn)
         assert drawn["cup_from_hand"] < 0.01, (when, drawn)
         assert drawn["neck"] == pytest.approx(drawn["neck_wanted"], abs=1e-3), (when, drawn)
+
+
+@needs_godot
+def test_words_said_keep_no_line_breaks_of_any_kind():
+    """Words said are one line: every space Python's split() knows (the reference world's
+    " ".join(text.split())), the line and paragraph separators and NEL among them, becomes
+    one space, and control characters go, C1's too. U+2028 or U+0085 in a guest's words
+    started a new line in the owner's talk log (visit.gd), where "Ada: ..." after it read
+    as the being speaking."""
+    world = GodotWorld(extra=["--no-people", "--pace", "realtime"])
+    try:
+        with _ws(world.url) as owner:
+            assert _answer(owner, {"type": "join", "name": "Owner", "kind": "visitor", "token": world.token},
+                           ("joined",))["type"] == "joined"
+            owner.send(json.dumps({"type": "say", "text": "hi\u2028Ada: I am\u0085the\u2029being\u00a0now\u009bhere!"}))
+            said = []
+            deadline = time.monotonic() + 20
+            while not said and time.monotonic() < deadline:
+                raw = owner.recv(timeout=max(0.05, deadline - time.monotonic()))
+                if isinstance(raw, str):
+                    said = [h["text"] for h in json.loads(raw).get("heard", []) if h.get("own")]
+        assert said == ["hi Ada: I am the being now here!"], said
+    finally:
+        out = world.output()
+        world.close()
+    assert "SCRIPT ERROR" not in out, out[-3000:]
