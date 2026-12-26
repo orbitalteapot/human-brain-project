@@ -65,6 +65,58 @@ class RMSNorm(nn.Module):
         return (x * self.weight.float()).to(dtype)
 
 
+class GrownLayerNorm(nn.LayerNorm):
+    """A LayerNorm over a residual stream grown wider (``brain/growth/width.py``): its mean and
+    variance are those of the ``born`` channels it was made over, so with the new channels at
+    zero it computes exactly what it did; the new channels are normalised by those statistics.
+    A LayerNorm's gain cannot do this: over a zero-padded vector its mean is ``D/D'`` of the old
+    one, which moves every centred value by an amount that depends on the input. The same
+    parameters as ``nn.LayerNorm`` (a checkpoint loads either way)."""
+
+    def __init__(self, dim: int, born: int, eps: float = 1e-5):
+        super().__init__(dim, eps=eps)
+        self.born = int(born)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """``x`` normalised by its first ``born`` channels' mean and variance, then scaled and shifted."""
+        kept = x[..., : self.born].float()
+        mean = kept.mean(-1, keepdim=True)
+        variance = kept.var(-1, unbiased=False, keepdim=True)
+        out = (x.float() - mean) * torch.rsqrt(variance + self.eps)
+        return (out * self.weight.float() + self.bias.float()).to(x.dtype)
+
+
+def born_norms(module: nn.Module, cfg, prefix: str = "") -> int:
+    """A brain whose width grew (``brain/growth/width.py``) made again with the norms it grew with,
+    from ``cfg.width_norms`` (JSON: ``layer``, the LayerNorms by path and the width each was born
+    over; ``rms``, the RMSNorms by path and the factor their epsilon was scaled by, the root of
+    which their gains carry): a LayerNorm keeps its statistics on its born channels
+    (``GrownLayerNorm``), an RMSNorm its scaled epsilon, so it computes what the grown one did.
+    ``prefix``: ``module``'s path in the record (``narrative.`` for the trainer's narrative).
+    Returns how many norms it changed; nothing for a brain that never grew wider."""
+    import json
+
+    text = getattr(cfg, "width_norms", "") or ""
+    if not text:
+        return 0
+    record = json.loads(text)
+    layers, rms = record.get("layer", {}), record.get("rms", {})
+    changed = 0
+    for path, child in module.named_modules():
+        key = prefix + path
+        if key in layers and isinstance(child, nn.LayerNorm):
+            if not isinstance(child, GrownLayerNorm):
+                child.__class__ = GrownLayerNorm
+            child.born = int(layers[key])
+            changed += 1
+        elif key in rms and isinstance(child, (RMSNorm, ZeroCenteredRMSNorm)) \
+                and not getattr(child, "_born_eps", False):
+            child.eps = child.eps * float(rms[key])
+            child._born_eps = True
+            changed += 1
+    return changed
+
+
 def rotate_half(x: torch.Tensor) -> torch.Tensor:
     """The two halves of the last axis swapped, the second negated: the rotation rotary positions use."""
     first, second = x.chunk(2, dim=-1)

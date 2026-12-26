@@ -18,7 +18,7 @@ from typing import Dict
 import torch
 import torch.nn as nn
 
-from ..config import Config
+from ..config import Config, born_width
 from ..data.tokenizer import tokenizer_for
 from ._encoder import build_encoder, sinusoidal_position
 
@@ -65,8 +65,8 @@ class LanguageCortex(nn.Module):
         encoded = self.embedding(safe_tokens)
         if not self.transformer.rotary:
             encoded = encoded + sinusoidal_position(
-            encoded.shape[1], encoded.shape[-1], encoded.device, encoded.dtype
-        )
+            encoded.shape[1], encoded.shape[-1], encoded.device, encoded.dtype,
+            born=born_width(self.cfg))
         encoded = self.norm(self.transformer(encoded, src_key_padding_mask=safe_mask))
         encoded = encoded.masked_fill(empty[:, None, None], 0.0)
 

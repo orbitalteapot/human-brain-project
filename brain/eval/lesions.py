@@ -53,6 +53,11 @@ brain did above chance: 1 is back to chance. ``analyse`` reads it (``docs/lesion
 * a part with **no deficit** on any probe is reported as such: dead, redundant, or doing
   something no probe sees;
 * a probe the intact brain does at chance cannot show a deficit, and says so.
+
+Beside the probes, ``choices``: for each lesion, the share of the probes' moments whose winning
+choice it changes (the basal ganglia's action, the motor cortex's target, verb and whether it
+speaks, each next word Broca would write) and how far the choices lean without changing (total
+variation): a part can move how far a choice leans and never which one wins.
 """
 
 from __future__ import annotations
@@ -133,10 +138,12 @@ def region_table() -> "OrderedDict[str, Dict[str, str]]":
 
 def describes(entry: Dict[str, str], key: str, phrases: Sequence[str]) -> bool:
     """Whether the table's entry for ``key`` (its key, title, area and what it does) names
-    any of ``phrases`` — each matched from the start of a word, case aside."""
+    any of ``phrases`` — each matched from the start of a word, case aside, and not as another
+    part's possession: a part whose entry reads "the cerebellum's prediction" or "the basal
+    ganglia's loop" names that part's work, not its own."""
     text = " ".join([key.replace("_", " "), entry.get("title", ""), entry.get("area", ""),
                      entry.get("does", "")]).lower()
-    return any(re.search(r"\b" + re.escape(p.lower()), text) for p in phrases)
+    return any(re.search(r"\b" + re.escape(p.lower()) + r"\w*(?!\w)(?!['\u2019]s\b)", text) for p in phrases)
 
 
 #: Which modality each frozen encoder of the table serves.
@@ -427,6 +434,18 @@ def _put_back(original, snapshot):
 
 
 # ------------------------------------------------------------------ the harness
+def _static_methods(module: nn.Module) -> List[str]:
+    """The public static methods a region's own classes define."""
+    names = []
+    for cls in type(module).__mro__:
+        if cls in (nn.Module, object):
+            break
+        for name, value in vars(cls).items():
+            if isinstance(value, staticmethod) and not name.startswith("_") and name not in names:
+                names.append(name)
+    return names
+
+
 class Harness:
     """Lesions of one brain (and its narrative cortex): ``recording`` (intact, keeping each
     region's typical outputs), ``lesioned(key)`` (that part silenced), ``preserved``."""
@@ -474,9 +493,28 @@ class Harness:
         undo: List[Callable[[], None]] = []
         bm = _brain_map()
         methods = [m for m in bm._public_methods(module) if only is None or m in only]
-        if methods:
+        statics = [m for m in _static_methods(module) if only is None or m in only]
+        if methods or statics:
             original = module.__class__
             namespace = {}
+            for name in statics:
+                # A static method the rest of the brain calls on the region (the parietal
+                # cortex's comparator) is a way into it too.
+                def make_static(name=name):
+                    function = getattr(original, name)
+
+                    def wrapped(*args, **kwargs):
+                        outer = key not in harness._active
+                        harness._active.append(key)
+                        try:
+                            result = function(*args, **kwargs)
+                        finally:
+                            harness._active.pop()
+                        return act(key, name, result) if outer else result
+                    wrapped.__name__ = name
+                    wrapped.__doc__ = function.__doc__
+                    return staticmethod(wrapped)
+                namespace[name] = make_static()
             for name in methods:
                 def make(name=name):
                     def wrapped(this, *args, **kwargs):
@@ -729,12 +767,15 @@ def run_matrix(harness: Harness, bench, probes: Optional[Sequence] = None,
     began = time.perf_counter()
     intact: Dict[str, Dict[str, Any]] = {}
     bench.forget()                     # every intact output computed again, so it is recorded
+    deciding = getattr(bench, "body", False)
     with harness.recording():
         bench.condition = "intact"
         for probe, _ in runnable:
             intact[probe.name] = bench.score(probe)
+        decided = _decided(bench) if deciding else None
     log(f"intact: {len(runnable)} probes in {time.perf_counter() - began:.1f}s")
     cells: Dict[str, Dict[str, Any]] = {}
+    changed: Dict[str, Dict[str, Dict[str, float]]] = OrderedDict()
     for key in keys:
         started = time.perf_counter()
         row = {}
@@ -744,13 +785,30 @@ def run_matrix(harness: Harness, bench, probes: Optional[Sequence] = None,
                 if intact[probe.name].get("missing"):
                     continue
                 row[probe.name] = bench.score(probe)
+            if decided is not None:
+                from .lesion_probes import choices
+
+                changed[key] = choices(decided, _decided(bench))
         bench.condition = "intact"
         cells[key] = row
         log(f"{key}: {time.perf_counter() - started:.1f}s")
     out = _assemble(harness, intact, cells, runnable, waiting, keys, draws, permutations, seed)
+    if changed:
+        out["choices"] = changed
     out["seconds"] = round(time.perf_counter() - began, 1)
     out["unrecorded"] = dict(harness.unrecorded)
     return out
+
+
+def _decided(bench) -> Dict[str, Any]:
+    """The bench's decisions under the brain as it is now (``lesion_probes.decisions``), the brain
+    left as it was."""
+    from .lesion_probes import decisions
+
+    with preserved(bench.brain, bench.narrative), torch.random.fork_rng(devices=[]), torch.no_grad():
+        torch.manual_seed(bench.seed)
+        bench.brain.eval()
+        return decisions(bench)
 
 
 def _assemble(harness, intact, cells, runnable, waiting, keys, draws, permutations, seed) -> Dict[str, Any]:

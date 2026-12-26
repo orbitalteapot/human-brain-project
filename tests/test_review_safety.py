@@ -361,9 +361,9 @@ def _identity_life(life: Path, record: Path) -> None:
     episodic.save(checkpoints / "world.episodes")                    # two let go: in its archive
     registry = Registry.at(record)
     registry.add("Kari", "owner")
-    registry.add("Anna", "researcher", text_version="1")
+    registry.add("Anna", "researcher", text_version="2")
     registry.people["Anna"]["consent"] = None
-    registry.add("Bo", "researcher", text_version="1")
+    registry.add("Bo", "researcher", text_version="2")
     registry.save()
 
 

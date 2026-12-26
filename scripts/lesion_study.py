@@ -308,6 +308,35 @@ def _measures(brain, cfg, payload, quick: bool) -> Dict[str, Any]:
     return out
 
 
+def carried(brain, cfg, payload, quick: bool = False, log: Callable[[str], None] = print) -> Dict[str, Any]:
+    """Each measure of the self as a fork runs it (``Context(forked=True)``): its summary and what
+    carried it (``batteries``' ``carried_by``: the result again with each part it claims silenced)."""
+    from brain.agency.mind import Mind
+    from brain.research import batteries
+
+    sizes = {"selfstate": {"permutations": 200 if quick else 500},
+             "awareness": {"null_draws": 19, "others": False},
+             "drift": {"texts": list(batteries.DRIFT_TEXTS[:8])},
+             "selfother": {"per_structure": 2 if quick else 3, "draws": 50 if quick else 100},
+             "embodied": {"episodes": 2},
+             "own_voice": {"ticks": 120 if quick else 240}}
+    out: Dict[str, Any] = {}
+    for name, args in sizes.items():
+        if name not in batteries.BATTERIES or not batteries.BATTERIES[name].claims:
+            continue
+        started = time.time()
+        torch.manual_seed(0)
+        mind = Mind(session_for(brain, cfg, payload))
+        try:
+            row = batteries.measure(name, batteries.Context(mind=mind, seed=0, forked=True), args)
+            out[name] = {"summary": row["summary"], "headline": headline(name, row["result"]),
+                         "carried_by": row.get("carried_by")}
+        except Exception as error:  # noqa: BLE001 — a measure that cannot run here is a finding
+            out[name] = {"error": f"{type(error).__name__}: {error}"}
+        log(f"  {name} with what carried it: {time.time() - started:.1f}s")
+    return out
+
+
 def headline(name: str, result: Dict[str, Any]) -> Dict[str, Any]:
     """Each measure's one number and its verdict, the way it reports itself."""
     if name == "selfstate":
@@ -524,6 +553,7 @@ def study(cache: Path, rounds: int = ROUNDS, quick: bool = False, measures: bool
     if measures:
         result["experiment"] = experiment_measures(brain, narrative, cfg, payload, quick=quick, log=log)
         result["experiment"]["positive_control"] = positive_control(brain, cfg, quick=quick)
+        result["experiment"]["carried_by"] = carried(brain, cfg, payload, quick=quick, log=log)
     result["seconds"] = round(time.time() - began, 1)
     return result
 

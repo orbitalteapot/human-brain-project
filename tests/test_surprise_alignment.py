@@ -87,5 +87,11 @@ def test_think_scores_the_prediction_it_is_given():
         first = brain.think(speak=False, **senses)
         assert float(first["surprise"].abs().sum()) == 0.0
         second = brain.think(speak=False, previous_prediction=first["predicted_next"], **senses)
-    expected = brain.cerebellum.surprise(first["predicted_next"], second["workspace"])
+        # The moment grades the prediction it is given against what the world model is trained
+        # to predict (``perceived_target``: perception alone, here through this brain's own
+        # modules since no slow copy is passed), not against the online workspace.
+        target = perceived_target(brain, CFG, **senses)
+    expected = brain.cerebellum.surprise(first["predicted_next"], target)
     assert torch.allclose(second["surprise"], expected)
+    online = brain.cerebellum.surprise(first["predicted_next"], second["workspace"])
+    assert not torch.allclose(second["surprise"], online)

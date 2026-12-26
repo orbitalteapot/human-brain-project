@@ -107,9 +107,9 @@ def _life(life: Path) -> None:
 def _record(record: Path) -> None:
     registry = Registry.at(record)
     registry.add("Kari", "owner")
-    registry.add("Anna", "researcher", text_version="1")
+    registry.add("Anna", "researcher", text_version="2")
     registry.people["Anna"]["consent"] = None          # an entry without a consent record (made by hand)
-    registry.add("Bo", "researcher", text_version="1")
+    registry.add("Bo", "researcher", text_version="2")
     registry.save()
     (record / ".token").write_text("r" * 43)
     (record / "join").mkdir()
@@ -136,7 +136,7 @@ def test_who_may_go_on_a_trip_is_whoever_consented(tmp_path, capsys):
     """The consent text includes training trips: a researcher or guest with a consent record
     goes whole, even once that consent is out of date (what was kept, was kept under it); one
     without a consent record does not. The owner and the household need no consent."""
-    assert trip_consent({"role": "researcher", "consent": {"text_version": "1"}})
+    assert trip_consent({"role": "researcher", "consent": {"text_version": "2"}})
     assert trip_consent({"role": "guest", "consent": {"text_version": "0"}})     # a text since replaced
     assert not trip_consent({"role": "guest", "consent": None})
     assert trip_consent({"role": "owner"}) and trip_consent({"role": "household"})
@@ -145,7 +145,9 @@ def test_who_may_go_on_a_trip_is_whoever_consented(tmp_path, capsys):
     assert participants_main(["--root", str(tmp_path), "list"]) == 0
     assert "(no trips)" not in capsys.readouterr().out
     text = (REPO / "docs" / "research" / "consent.md").read_text()
-    assert "Version 1," in text and "Training trips" in text and "Changes from version" not in text
+    from brain.research.participants import CONSENT_VERSION
+
+    assert f"Version {CONSENT_VERSION}," in text and "Training trips" in text and "Changes from version" not in text
     assert "not encrypted while it is stored there" in text
 
 

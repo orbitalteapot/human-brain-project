@@ -436,7 +436,8 @@ class Bench:
         prediction, store, state = None, None, None
         record: Dict[str, List[Any]] = {k: [] for k in (
             "workspace", "target", "predicted", "memory", "felt", "prediction_in", "store_in", "state_in",
-            "arousal", "target_logits", "valid", "other_valence", "mood", "mood_mask",
+            "arousal", "target_logits", "verb_logits", "speak_logit", "action_logits", "valid",
+            "other_valence", "mood", "mood_mask",
             "agency", "agency_other", "moved")}
         episodes, narrative = [], []
         for tick in range(self.ticks):
@@ -457,6 +458,9 @@ class Bench:
             record["arousal"].append(out["arousal"].float().reshape(-1))
             motor = brain.motor_cortex(out)
             record["target_logits"].append(motor["target_logits"].float())
+            record["verb_logits"].append(motor["verb_logits"].float())
+            record["speak_logit"].append(motor["speak_logit"].float().reshape(-1))
+            record["action_logits"].append(out["action_logits"].float())
             record["valid"].append(torch.cat([torch.ones(count, 2, dtype=torch.bool),
                                               inputs["world"]["mask"].bool().cpu()], dim=1))
             if "other_valence" in out:
@@ -504,6 +508,50 @@ class Bench:
                                  language_gate=inputs["language_gate"], regions=self.target,
                                  world=inputs["world"])
         return None if found is None else found.float()
+
+
+def decisions(bench: "Bench") -> Dict[str, Any]:
+    """What the brain as it is now decides, as the probes' moments made it decide: per lived
+    moment, the basal ganglia's action, the motor cortex's target (among those it could aim at),
+    its verb and whether it speaks; per passage read, each next word Broca would write. The
+    winners, and the distributions they won (``choices``)."""
+    record, passages = bench.replay(), _passages(bench)
+    targets = [logits.masked_fill(~valid.to(logits.device), -1e4)
+               for logits, valid in zip(record["target_logits"], record["valid"])]
+    return {
+        "action": torch.cat(record["action_logits"]).softmax(-1),
+        "target": torch.cat(targets).softmax(-1),
+        "verb": torch.cat(record["verb_logits"]).softmax(-1),
+        "speak": torch.sigmoid(torch.cat(record["speak_logit"])).unsqueeze(-1),
+        "words": passages["words"],
+        "choice": passages["policy"].softmax(-1),
+    }
+
+
+def choices(intact: Dict[str, Any], lesioned: Dict[str, Any]) -> Dict[str, Dict[str, float]]:
+    """Which choices a lesion changes, of each kind: the share of moments whose winner differs
+    (``flips``: a different action, target, verb, speaking or not, word), and how far the
+    distribution leans without its winner changing (``lean``: total variation, for the
+    distributions)."""
+    out: Dict[str, Dict[str, float]] = {}
+    for kind, a in intact.items():
+        b = lesioned.get(kind)
+        if b is None or a.shape != b.shape or not a.numel():
+            continue
+        if kind == "words":
+            real = a.ge(0)
+            flips = float((a.ne(b) & real).sum()) / max(int(real.sum()), 1)
+            out[kind] = {"flips": flips, "n": int(real.sum())}
+            continue
+        if kind == "speak":
+            winners_a, winners_b = a[:, 0] > 0.5, b[:, 0] > 0.5
+            lean = (a - b).abs().mean()
+        else:
+            winners_a, winners_b = a.argmax(-1), b.argmax(-1)
+            lean = 0.5 * (a - b).abs().sum(-1).mean()
+        out[kind] = {"flips": float(winners_a.ne(winners_b).float().mean()), "lean": float(lean),
+                     "n": int(a.shape[0])}
+    return out
 
 
 def _padded(changes, masks, count: int) -> Tuple[torch.Tensor, torch.Tensor]:
@@ -641,16 +689,18 @@ def _passages(bench: Bench) -> Dict[str, Any]:
             inputs = bench.inputs([scene] * n, texts=list(PASSAGES))
             outs.append(bench.think(inputs, text_target=target))
         valid = target.ne(pad)
-        accuracy, confidence = [], []
+        accuracy, confidence, words = [], [], []
         for out in outs:
             logits = out["language_logits"][:, :length].float()
+            words.append(logits.argmax(-1).masked_fill(~valid, -1))
             right = (logits.argmax(-1).eq(target) & valid).sum(1).float() / valid.sum(1).clamp_min(1)
             accuracy.append(right)
             confidence.append(out.get("confidence", torch.full((n,), 0.5)).float().reshape(-1))
         majority = torch.mode(target, dim=0).values
         best = ((target.eq(majority.unsqueeze(0)) & valid).sum(1).float() / valid.sum(1).clamp_min(1))
         return {"workspaces": [o["workspace"] for o in outs], "accuracy": torch.cat(accuracy),
-                "confidence": torch.cat(confidence), "constant": float(best.mean()), "n": n}
+                "confidence": torch.cat(confidence), "constant": float(best.mean()), "n": n,
+                "words": torch.cat(words), "policy": torch.cat([o["action_logits"].float() for o in outs])}
     return bench.cached("passages", run)
 
 

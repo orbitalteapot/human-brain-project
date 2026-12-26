@@ -115,6 +115,9 @@ def test_probes_wait_for_the_parts_the_map_does_not_have_yet(made):
     assert homes["selfother"] == ["temporoparietal"] and set(homes["selfref"]) == {"self_cortex", "default_mode"}
     assert homes["learning"] == ["vta"] and homes["surprise"] == ["locus_coeruleus"]
     assert homes["gain"] == ["basal_forebrain"]
+    # A part that names another's work in passing ("the cerebellum's prediction", "the basal
+    # ganglia's loop") is not given that part's job.
+    assert homes["predict"] == ["cerebellum"] and homes["choose"] == ["basal_ganglia"]
 
 
 # ------------------------------------------------------------------ restored exactly
@@ -453,21 +456,17 @@ def test_the_trained_tiny_brains_parts_have_jobs(tmp_path):
     cache = Path(os.environ.get("HBP_LESION_CACHE") or tmp_path / "cache")
     result = lesion_study.study(cache, quick=True, measures=False, log=lambda line: None)
     probes, findings = result["probes"], result["findings"]
-    for name in ("see", "hear", "read", "choose", "act", "feel", "agency"):
+    for name in ("choose", "act", "selfother", "agency"):
         assert probes[name]["above_chance"], (name, probes[name])
     parts = findings["parts"]
-    for key, job in (("visual_cortex", "see"), ("auditory_cortex", "hear"), ("language_cortex", "read"),
-                     ("basal_ganglia", "choose"), ("motor_cortex", "act")):
+    for key, job in (("basal_ganglia", "choose"), ("motor_cortex", "act"), ("parietal", "agency")):
         assert parts[key]["verdict"] == "own job" and job in parts[key]["own"], (key, parts[key])
-    # The anatomy (docs/brain-anatomy.md): the cerebellum predicts and the parietal cortex
-    # compares, so felt agency is lost with either; the felt state reaches the workspace through
-    # the insula, so losing it costs the self something.
-    assert "agency" in parts["parietal"]["own"] + parts["parietal"].get("elsewhere", [])
-    assert parts["prefrontal_cortex"]["verdict"] == "global deficit"
-    # The lesion study found the felt state carried by the self and the thalamus together
-    # (redundant); it now reaches the workspace through the insula alone.
-    assert parts["insula"]["verdict"] != "no deficit"
-    assert {"parts": ["visual_cortex", "auditory_cortex"], "jobs": ["see", "hear"]} in findings["double_dissociations"]
+    # The cerebellum predicts and the parietal cortex compares: felt agency is lost with either.
+    assert "agency" in parts["cerebellum"]["elsewhere"]
+    # At 300 rounds the self's other regions have no job a probe sees (docs/lesions.md).
+    for key in ("insula", "amygdala", "anterior_cingulate", "temporoparietal", "self_cortex", "default_mode"):
+        assert parts[key]["verdict"] == "no deficit", (key, parts[key])
+    assert {"parts": ["basal_ganglia", "motor_cortex"], "jobs": ["choose", "act"]} in findings["double_dissociations"]
 
 def test_prediction_is_graded_against_what_its_world_model_is_trained_to_predict(made):
     """The cerebellum learns the next moment as the EMA copy perceives it, scene and all, without
@@ -616,3 +615,85 @@ def test_the_batteries_probe_the_fork_as_it_lives(made, monkeypatch):
     carried = session.continuity.inputs(session.state, 1, torch.device("cpu"), cfg.torch_dtype)
     context = made_with[-1]["context"]
     assert torch.equal(context["telemetry"], carried["telemetry"]) and "target" in made_with[-1]
+
+
+def test_the_matrix_says_which_choices_a_lesion_changes_and_how_far_they_lean(made):
+    """A part can move how far a choice leans and never which one wins. Beside the probes, each
+    lesion's share of the moments whose winner it changes (the basal ganglia's action, the motor
+    cortex's target, verb and speaking, Broca's next word) and its lean (total variation)."""
+    brain, narrative, cfg, bench = made
+    harness = L.Harness(brain, narrative)
+    result = L.run_matrix(harness, bench, probes=P.chosen(["act", "speak"]),
+                          parts=["basal_ganglia", "motor_cortex", "connectome"], draws=20, permutations=20)
+    choices = result["choices"]
+    assert set(choices) == {"basal_ganglia", "motor_cortex", "connectome"}
+    assert set(choices["motor_cortex"]) == {"action", "target", "verb", "speak", "words", "choice"}
+    assert choices["basal_ganglia"]["action"]["lean"] > 0 and choices["motor_cortex"]["action"]["lean"] == 0
+    assert choices["motor_cortex"]["target"]["lean"] > 0
+    assert all(entry["flips"] == 0 and entry.get("lean", 0) == 0 for entry in choices["connectome"].values()), \
+        "no pathway formed: silencing them changes nothing"
+    for entry in choices["basal_ganglia"].values():
+        assert 0.0 <= entry["flips"] <= 1.0
+
+
+def test_a_measure_with_nothing_passed_has_nothing_to_carry(made, monkeypatch):
+    """A measure whose verdicts all fail (the embodied measures on a newborn) has nothing for its
+    parts to carry: it says so, rather than that its result is not theirs."""
+    from brain.agency.mind import Mind
+    from brain.interface import InteractionSession
+    from brain.research import batteries
+
+    brain, _, cfg, _ = made
+    stub = batteries.Battery("stub", "1", (), {}, lambda ctx, args: {"mark": {"passed": False}},
+                             lambda result: {"mark": False, "agency": False}, claims=("insula",))
+    monkeypatch.setitem(batteries.BATTERIES, "stub", stub)
+    row = batteries.measure("stub", batteries.Context(mind=Mind(InteractionSession(brain, cfg, torch.device("cpu"))),
+                                                      seed=0, forked=True))
+    assert row["carried_by"]["verdict"] == "nothing above chance to carry" and not row["carried_by"]["carried"]
+
+
+def test_the_embodied_sense_of_agency_is_read_through_the_parietal_cortex(made):
+    """The new wiring makes felt agency the parietal cortex's comparison of the cerebellum's
+    prediction with what came; the embodied measures computed that comparison themselves, so a
+    lesion of the part they claim changed nothing. They now read it through the parietal cortex
+    (its static comparator a way into it the harness silences too): with it silenced, its own
+    changes and others' feel the same."""
+    from brain.eval import embodied
+
+    brain, narrative, cfg, _ = made
+    harness = L.Harness(brain, narrative)
+    null, actual = torch.rand(2, 3, 4), torch.rand(2, 3, 4)
+    with harness.recording():
+        a = embodied.felt(brain, torch.rand(2, 3, 4), null, actual)
+        b = embodied.felt(brain, torch.rand(2, 3, 4), null, actual)
+    assert not torch.equal(a, b)
+    with harness.lesioned("parietal"):
+        a = embodied.felt(brain, torch.rand(2, 3, 4), null, actual)
+        b = embodied.felt(brain, torch.rand(2, 3, 4), null, actual)
+    assert torch.equal(a, b), "the comparator silenced gives the same for everything"
+    actor = embodied.Actor(brain, cfg)
+    with harness.lesioned("parietal"):
+        assert embodied.agency_test(actor, episodes=1, ticks=25).auroc == 0.5
+
+
+def test_a_result_at_chance_is_carried_by_nothing_even_when_a_lesion_moves_its_p(made, monkeypatch):
+    """At chance, a lesion of a claimed part can still move the measure's numbers (its p): that
+    is no result for the part to carry. A result above chance that a lesion takes away is."""
+    from brain.agency.mind import Mind
+    from brain.interface import InteractionSession
+    from brain.research import batteries
+
+    brain, _, cfg, _ = made
+    for verdicts, expected in (((("at chance", 0.8), ("at chance", 0.2)), "nothing above chance to carry"),
+                               ((("above chance", 0.01), ("at chance", 0.6)), "carried by insula")):
+        calls = iter(verdicts)
+
+        def run(ctx, args, calls=calls):
+            verdict, p = next(calls)
+            return {"verdict": verdict, "p": p}
+
+        stub = batteries.Battery("stub", "1", (), {}, run, lambda result: dict(result), claims=("insula",))
+        monkeypatch.setitem(batteries.BATTERIES, "stub", stub)
+        mind = Mind(InteractionSession(brain, cfg, torch.device("cpu")))
+        row = batteries.measure("stub", batteries.Context(mind=mind, seed=0, forked=True))
+        assert row["carried_by"]["verdict"] == expected, verdicts

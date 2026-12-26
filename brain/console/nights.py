@@ -89,6 +89,7 @@ def last_night(rows: Sequence[Dict[str, object]]) -> Dict[str, object]:
             "began": report.get("began"), "ended": report.get("ended"), "kept": report.get("kept"),
             "saved": report.get("saved"), "abandoned": report.get("abandoned"), "lost": report.get("lost"),
             "trained": report.get("trained"), "plan": report.get("plan"), "phases": phases,
+            "teacher": report.get("teacher"),
             "growth": growth, "changes": changes, "rotation": rotation(report.get("plan"))}
 
 

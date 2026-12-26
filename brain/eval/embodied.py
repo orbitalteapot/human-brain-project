@@ -51,10 +51,22 @@ from world.api import Action
 
 from ..embodiment.fake_world import FakeWorld
 from ..embodiment.forward import control as control_of, realized
+
 from ..embodiment.life import (Actor, Being, efference, random_action, sent_and_felt, target_kind)
 from ..embodiment.senses import CHANGE, Moment, Perceiver, body_change, change
 
 HELD_OUT_SEED = 10_000           # every room here is one no life was ever lived in
+
+
+def felt(model, predicted: torch.Tensor, counterfactual: torch.Tensor, actual: torch.Tensor) -> torch.Tensor:
+    """Felt agency over each thing (how much knowing its action improved the prediction of what
+    happened): the parietal cortex's comparison of the cerebellum's predictions with what came,
+    where the brain has one (``regions/parietal.py``), so these measures read the part that makes
+    the sense of agency; the bare comparison (``forward.realized``) in a brain without."""
+    parietal = getattr(model, "parietal", None)
+    if parietal is not None:
+        return parietal.compare(predicted, counterfactual, actual)
+    return realized(predicted, counterfactual, actual)
 
 
 # ------------------------------------------------------------------ statistics
@@ -124,6 +136,12 @@ def babble(being: Being, moment: Moment, rng: random.Random) -> Tuple[Action, in
     return Action(forward=rng.choice([0.0, 0.0, 0.4]), turn=rng.uniform(-1.0, 1.0),
                   look=(rng.uniform(-0.15, 0.15), 0.0),
                   verb=rng.choice(["none", "none", "wave"])), 0
+
+
+def felt_by(model, prediction: Dict[str, torch.Tensor], every) -> torch.Tensor:
+    """``felt`` over each traced tick's things: ``[ticks, N]``."""
+    changes = torch.stack([t.change for t in every]).to(prediction["things"].device)
+    return felt(model, prediction["things"], prediction["things_null"], changes)
 
 
 # ------------------------------------------------------------------ through the eyes
@@ -401,8 +419,7 @@ def agency_test(actor: Actor, episodes: int = 4, ticks: int = 60, seed: int = HE
     instant = {}
     for name, shuffle in (("real", None), ("shuffled", random.Random(seed + 1))):
         prediction = predict(actor.model, every, shuffle)
-        felt = realized(prediction["things"], prediction["things_null"],
-                        torch.stack([t.change for t in every]).to(prediction["things"].device))
+        felt = felt_by(actor.model, prediction, every)
         claimed = control_of(prediction["things"], prediction["things_null"])
         own, others, own_c, others_c = [], [], [], []
         for i, tick in enumerate(every):
@@ -472,8 +489,7 @@ def contingency_test(actor: Actor, episodes: int = 4, ticks: int = 40,
         seen[condition] = sum(1 for t in every if f"mirror:{'self-test'}" in t.ids)
         for name, shuffle in (("real", None), ("shuffled", random.Random(seed + 2))):
             prediction = predict(actor.model, every, shuffle)
-            felt = realized(prediction["things"], prediction["things_null"],
-                            torch.stack([t.change for t in every]).to(prediction["things"].device))
+            felt = felt_by(actor.model, prediction, every)
             for who, ident in (("self", "mirror:self-test"), ("person", "mirror:Ada")):
                 values = [float(felt[i, t.ids.index(ident)]) for i, t in enumerate(every)
                           if ident in t.ids and _changed(t, t.ids.index(ident))]

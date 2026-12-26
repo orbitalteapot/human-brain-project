@@ -98,11 +98,13 @@ def canonical(name: str) -> str:
 
 
 # ----------------------------------------------------------------------- vision
-def vision_tokens(visual: Dict[str, torch.Tensor]) -> Dict[str, torch.Tensor]:
-    """The token set vision hands the core, from ``VisualCortex.forward``'s output."""
+def vision_tokens(visual: Dict[str, torch.Tensor], born: int = 0) -> Dict[str, torch.Tensor]:
+    """The token set vision hands the core, from ``VisualCortex.forward``'s output. ``born``: the
+    width the brain was born at, which its slots' instability is a mean over (a brain grown wider
+    reads it as it did: brain/growth/width.py)."""
     slots = visual["slots"]
     with torch.no_grad():
-        instability = slots.detach().float().var(dim=1).mean(dim=-1)
+        instability = slots.detach().float().var(dim=1).sum(dim=-1) / float(born or slots.shape[-1])
         identity = visual["identity"][:, -1].detach().mean(dim=1)
     return {
         "latent": visual["latent"],

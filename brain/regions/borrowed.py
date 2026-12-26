@@ -58,7 +58,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from ..audio import AudioFrontEnd
-from ..config import Config
+from ..config import Config, born_width
 from ..data.tokenizer import ByteTokenizer
 from . import frozen
 from ._encoder import build_encoder
@@ -70,6 +70,16 @@ VISION, HEARING = frozen.VISION, frozen.HEARING
 def _cast(features: Dict[str, torch.Tensor], like: torch.Tensor) -> Dict[str, torch.Tensor]:
     return {k: v.to(device=like.device, dtype=like.dtype) for k, v in features.items()}
 
+
+
+def grid_position(side: int, cfg) -> torch.Tensor:
+    """The scene grid's 2-D positions at the width the brain was born at, the channels it grew
+    since at zero (brain/growth/width.py): a brain grown wider sees its positions as it did."""
+    born = born_width(cfg)
+    position = sincos_2d_position(side, side, born)
+    if born < cfg.model_dim:
+        position = torch.nn.functional.pad(position, (0, cfg.model_dim - born))
+    return position
 
 class BorrowedVisualCortex(nn.Module):
     """Objects, their identity and the window's scene, from frozen patch features."""
@@ -92,9 +102,9 @@ class BorrowedVisualCortex(nn.Module):
         self.integrates = integrates(cfg)
         if self.integrates:
             self.cls_in = nn.Sequential(nn.LayerNorm(width), nn.Linear(width, dim))
-        position = sincos_2d_position(side, side, dim)
+        position = grid_position(side, cfg)
         self.register_buffer("grid_position", position.unsqueeze(0), persistent=False)
-        self.grouping = SlotAttention(dim=dim, num_slots=cfg.num_object_slots,
+        self.grouping = SlotAttention(dim=dim, born=born_width(cfg), num_slots=cfg.num_object_slots,
                                       iterations=cfg.slot_iterations, hidden_dim=2 * dim)
         # Each slot rebuilds every patch's frozen feature, plus a logit for owning it.
         self.feature_decoder = nn.Sequential(
@@ -120,7 +130,7 @@ class BorrowedVisualCortex(nn.Module):
         weight = self.patch_in[1].weight
         self.coarse_side = int(coarse)
         self.detail = nn.Parameter(torch.zeros(dim, device=weight.device, dtype=weight.dtype))
-        coarse_position = sincos_2d_position(coarse, coarse, dim).to(weight.device)
+        coarse_position = grid_position(coarse, self.cfg).to(weight.device)
         self.register_buffer("coarse_position", coarse_position.unsqueeze(0), persistent=False)
         return self.detail
 
@@ -129,7 +139,7 @@ class BorrowedVisualCortex(nn.Module):
         and taking a growth back change, the gate apart."""
         device = self.patch_in[1].weight.device
         self.side, self.patch_count = int(side), int(side) ** 2
-        position = sincos_2d_position(self.side, self.side, self.cfg.model_dim).to(device)
+        position = grid_position(self.side, self.cfg).to(device)
         self.register_buffer("grid_position", position.unsqueeze(0), persistent=False)
         if not coarse:
             self.coarse_side = 0

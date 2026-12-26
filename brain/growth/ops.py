@@ -926,6 +926,21 @@ def recut(trainer, log: Callable[[str], None] = print) -> Optional[List[int]]:
 
 
 # ------------------------------------------------------------------ the living brain
+def follow_width(model: nn.Module, cfg, stores: Sequence = ()) -> List[str]:
+    """The living brain at ``cfg``'s residual width when the night's grew wider (``width.py``):
+    widened as the night's was (its weights are loaded over it next), its stores padded."""
+    have = int(getattr(getattr(model, "cfg", None), "model_dim", 0) or 0)
+    if cfg is None or not have or int(cfg.model_dim) <= have:
+        return []
+    from . import width
+
+    width.widen_brain(model, model.cfg, int(cfg.model_dim), check=False)
+    for store in stores:
+        if store is not None:
+            width.pad_store(store, int(cfg.model_dim))
+    return [f"width {cfg.model_dim}"]
+
+
 def follow_sight(model: nn.Module, cfg) -> List[str]:
     """The living brain's visual cortex at ``cfg``'s scene grid (a night's ``sharpen``, or
     its undoing): its grid and gate as the night's, so the grown weights load into it."""
@@ -974,7 +989,8 @@ def follow(model: nn.Module, grown: nn.Module, cfg=None, stores: Sequence = ()) 
     grown weights load into it: layers appended as copies of its last, feed-forwards
     widened, stores' capacity raised to ``cfg``'s, its scene grid ``cfg``'s. Returns what
     changed."""
-    changed = follow_sight(model, cfg)
+    changed = follow_width(model, cfg, stores)
+    changed += follow_sight(model, cfg)
     mine, theirs = workspace(model), workspace(grown)
     if len(mine.layers) < len(theirs.layers):
         for _ in range(len(theirs.layers) - len(mine.layers)):

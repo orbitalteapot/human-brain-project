@@ -41,7 +41,7 @@ minute, not five times a second.
 from __future__ import annotations
 
 import time
-from typing import Callable, Dict, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -58,6 +58,82 @@ EVERY = 2.0
 #: The box is grown by this share of its side on each side (hair, chin, the face's edge).
 MARGIN = 0.15
 RETRY_AFTER = 300.0                  # seconds before an encoder that failed is asked again
+
+
+#: Beside ``people.json``: where each face view it keeps was seen — when, and where in its
+#: eye's frame — so that, when its eyes' encoder is upgraded, the view can be made again from
+#: the archived frame (``brain/growth/senses.py``). One line a look; only the looks whose views
+#: it keeps stay (``Sightings.compact``, at each save of the people memory).
+SIGHTINGS = "faces.jsonl"
+
+
+def digest(vector) -> str:
+    """A view's identity: the hash of its float32 bytes (the very view a bank keeps)."""
+    import hashlib
+
+    return hashlib.sha1(np.asarray(vector, dtype=np.float32).reshape(-1).tobytes()).hexdigest()[:20]
+
+
+class Sightings:
+    """Where its kept face views were seen (``SIGHTINGS`` in the people memory's folder): a line
+    a look — ``t`` (its clock), ``box`` (0..1 of its eye's frame), ``size`` (the frame's side),
+    ``cue`` (the encoder's space) and ``view`` (``digest`` of the view). A view cropped from a
+    sharper camera frame than its eye's (``full``) is noted as such: the archive does not hold it."""
+
+    def __init__(self, folder):
+        from pathlib import Path
+
+        self.path = Path(folder) / SIGHTINGS
+
+    def add(self, t: float, box: Sequence[float], size: int, cue: str, vector, full: bool = False) -> None:
+        """One look's line (a failure to write is said by the caller's log, never raised)."""
+        import json
+
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        line = {"t": round(float(t), 3), "box": [round(float(v), 5) for v in box], "size": int(size or 0),
+                "cue": str(cue), "view": digest(vector)}
+        if full:
+            line["full"] = True
+        with open(self.path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(line) + "\n")
+
+    def rows(self) -> List[Dict[str, object]]:
+        """Every line, oldest first (one that does not read is skipped)."""
+        import json
+
+        if not self.path.exists():
+            return []
+        out = []
+        for line in self.path.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                continue
+        return out
+
+    def of(self, vector) -> Optional[Dict[str, object]]:
+        """Where the view ``vector`` was seen (its newest line), or None."""
+        wanted = digest(vector)
+        found = None
+        for row in self.rows():
+            if row.get("view") == wanted:
+                found = row
+        return found
+
+    def compact(self, kept: Sequence[str]) -> int:
+        """Only the lines of views it still keeps (``kept``: their digests); returns how many went."""
+        import json
+        import os
+
+        if not self.path.exists():
+            return 0
+        rows = self.rows()
+        keep = set(kept)
+        left = [r for r in rows if r.get("view") in keep]
+        temporary = self.path.with_suffix(".tmp")
+        temporary.write_text("".join(json.dumps(r) + "\n" for r in left), encoding="utf-8")
+        os.replace(temporary, self.path)
+        return len(rows) - len(left)
 
 
 def cue_for(fingerprint) -> str:
