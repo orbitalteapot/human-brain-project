@@ -167,8 +167,11 @@ class DockerLanding:
         role = str(data.get("role"))
         need = {"brain": "spark", "world": "world"}.get(role)
         if need is None or need not in self.H.roles_of(cfg):
-            return {"ok": False, "why": f"this machine is not set up for the {role} (./hbp setup {need} here first, "
-                                        f"without ./hbp up)"}
+            # Set up without provisioning: ./hbp setup (without --no-build) and ./hbp up fill the part's
+            # volumes with their own tokens and clone, and a move lands only in empty ones.
+            return {"ok": False, "why": f"this machine is not set up for the {role} (./hbp setup {need} --no-build "
+                                        f"here first, then ./hbp build: not ./hbp up, nor setup without --no-build, "
+                                        f"which fill the volumes the move must find empty)"}
         held = [v for v in data.get("volumes") or [] if not self._empty(cfg, self._volume(cfg, str(v)))]
         if held:
             return {"ok": False, "why": f"it holds a {role} already ({', '.join(held)}): never overwritten"}

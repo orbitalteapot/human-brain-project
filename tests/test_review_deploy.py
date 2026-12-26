@@ -211,3 +211,33 @@ def test_fit_apply_never_moves_the_life_without_its_data(tmp_path, monkeypatch, 
     assert hbp.main(["--dry-run", "fit", "--apply", "--yes"]) == 0
     assert P.load(tmp_path / "hbp", strict=True) == before
     assert "./hbp move brain" in capsys.readouterr().out
+
+
+def test_a_moves_destination_is_told_to_set_up_without_filling_the_volumes_it_must_find_empty(tmp_path, monkeypatch):
+    """A move lands only in empty volumes there (``DockerLanding.check``: "never overwritten"), and told an
+    owner whose machine was not set up for the part to run "./hbp setup ROLE here first, without ./hbp up".
+    But ./hbp setup provisions (its tokens, the life's clone of the code, the world's tokens into the
+    volumes), so following the advice filled the very volumes the move then refused: no move of the life
+    or the world to a new machine could land. The advice is setup with --no-build and ./hbp build, neither
+    of which provisions."""
+    from brain.console import volumes
+
+    _, ran = _run(tmp_path, monkeypatch, "setup", "world", "--yes", "--owner-uid", "1000", "--cpu")
+    assert any("provision-world" in c for c in ran)             # ./hbp setup fills the world's volumes
+    _, ran = _run(tmp_path, monkeypatch, "setup", "world", "--yes", "--owner-uid", "1000", "--cpu", "--no-build")
+    _, built = _run(tmp_path, monkeypatch, "build")
+    assert not any("provision" in " ".join(c) for c in ran + built)   # these leave them empty
+
+    class H:
+        """./hbp on a machine set up for nothing the move needs."""
+
+        @staticmethod
+        def load(home):
+            return {"project": "hbp", "roles": ["gpu"]}
+
+        @staticmethod
+        def roles_of(cfg):
+            return list(cfg["roles"])
+
+    said = volumes.DockerLanding(H, tmp_path).check({"role": "world", "volumes": ["world-home"]})
+    assert not said["ok"] and "--no-build" in said["why"] and "./hbp build" in said["why"], said
