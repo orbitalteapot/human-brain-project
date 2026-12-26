@@ -1086,30 +1086,58 @@ def test_the_visit_runs_godot_here_without_docker(tmp_path, monkeypatch, capsys)
     assert godot.exists()
 
 
-def test_the_visit_fetches_godot_once_if_it_is_not_here(tmp_path, monkeypatch, capsys):
-    monkeypatch.delenv("GODOT_BIN", raising=False)
-    fetched = tmp_path / "bin" / "Godot_v4.4.1-stable_linux.x86_64"
+def _fake_get_godot(tmp_path) -> Path:
+    """A stand-in get_godot.py: ``--print`` (with ``--version V``: that version's) says which
+    of tmp_path/bin's Godot_v<version> files is there, as the real one does (the newest
+    without a version); ``--version V`` alone fetches V's. Each call is logged."""
     script = tmp_path / "get_godot.py"
     script.write_text("import sys, pathlib\n"
                       "print('Run the world:  godot --path world/realistic -- --server')\n"
-                      f"exe = pathlib.Path({str(fetched)!r})\n"
+                      f"bin = pathlib.Path({str(tmp_path / 'bin')!r})\n"
                       f"log = pathlib.Path({str(tmp_path / 'calls')!r})\n"
                       "log.open('a').write(' '.join(sys.argv[1:]) + '\\n')\n"
-                      "if sys.argv[1:] == ['--print']:\n"
-                      "    print(exe if exe.exists() else 'not installed (run without --print)')\n"
-                      "    sys.exit(0 if exe.exists() else 1)\n"
-                      "exe.parent.mkdir(parents=True, exist_ok=True); exe.write_text('')\n")
-    monkeypatch.setattr(hbp, "GET_GODOT", script)
+                      "argv = sys.argv[1:]\n"
+                      "version = argv[argv.index('--version') + 1] if '--version' in argv else None\n"
+                      "def exe(v): return bin / f'Godot_v{v}-stable_linux.x86_64'\n"
+                      "if '--print' in argv:\n"
+                      "    have = sorted(bin.glob('Godot_v*'), key=lambda p: [int(x) for x in p.name[7:].split('-')[0].split('.')])"
+                      " if bin.exists() else []\n"
+                      "    found = (exe(version) if exe(version).exists() else None) if version else (have[-1] if have else None)\n"
+                      "    print(found or 'not installed (run without --print)')\n"
+                      "    sys.exit(0 if found else 1)\n"
+                      "bin.mkdir(parents=True, exist_ok=True); exe(version).write_text('')\n")
+    return script
+
+
+def test_the_visit_fetches_godot_once_if_it_is_not_here(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("GODOT_BIN", raising=False)
+    fetched = tmp_path / "bin" / f"Godot_v{hbp.godot_version()}-stable_linux.x86_64"
+    monkeypatch.setattr(hbp, "GET_GODOT", _fake_get_godot(tmp_path))
     assert hbp.find_godot(fetch=False) == ""
     assert hbp.find_godot() == str(fetched)
     out = capsys.readouterr().out
     assert "Fetching Godot" in out and "Run the world" not in out        # the world's command is not the visit's
     assert hbp.find_godot() == str(fetched)
     calls = (tmp_path / "calls").read_text().splitlines()
-    assert calls == ["--print", "--print", f"--version {hbp.godot_version()}", "--print", "--print"]
+    pinned = f"--version {hbp.godot_version()}"
+    assert calls == [f"--print {pinned}", f"--print {pinned}", pinned, f"--print {pinned}", f"--print {pinned}"]
     assert hbp.godot_version() == "4.4.1"                         # the world's image's (Dockerfile.world)
     with pytest.raises(SystemExit, match="No Godot at"):
         hbp.find_godot(str(tmp_path / "nowhere"))
+
+
+def test_the_visit_fetches_the_godot_the_world_runs_when_an_older_one_is_here(tmp_path, monkeypatch):
+    """The world's image moved on to another Godot (Dockerfile.world's GODOT_VERSION): the
+    visit fetches that one, and does not go on with the older one fetched before (any
+    Godot there was taken, so a new pin was never fetched)."""
+    monkeypatch.delenv("GODOT_BIN", raising=False)
+    older = tmp_path / "bin" / "Godot_v4.3-stable_linux.x86_64"
+    older.parent.mkdir(parents=True)
+    older.write_text("")
+    monkeypatch.setattr(hbp, "GET_GODOT", _fake_get_godot(tmp_path))
+    pinned = tmp_path / "bin" / f"Godot_v{hbp.godot_version()}-stable_linux.x86_64"
+    assert hbp.find_godot(fetch=False) == ""
+    assert hbp.find_godot() == str(pinned) and pinned.exists()
 
 
 DOCKER = shutil.which("docker")

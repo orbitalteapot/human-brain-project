@@ -134,6 +134,7 @@ func setup(options: Dictionary) -> void:
 	assets.setup(str(opts.get("assets_dir", ProjectSettings.globalize_path("res://assets"))),
 		not bool(opts.get("placeholders", false)), quality == "high" or quality == "ultra")
 	builder = Builder.new()
+	builder.by_ticks = lockstep                # particles by the world's ticks (builder.gd)
 	builder.build(self, layout, assets, can_render and quality != "low")
 	sky = SkyScript.new()
 	sky.name = "Sky"
@@ -792,9 +793,11 @@ func _step() -> void:
 		# This tick's views are drawn in the frame it happens in, whichever callback ticked it
 		# (the network server's _process, after this node's _physics_process): what bodies hold
 		# goes to their hands and the fire flickers at the tick's time now, not at the next
-		# physics frame (the figures pose themselves in advance()).
+		# physics frame (the figures pose themselves in advance()); flames and snow move a
+		# tick, and only by ticks (builder.gd advance_particles).
 		_hold_things()
 		builder.flicker(tick * C.TICK_SECONDS)
+		builder.advance_particles(C.TICK_SECONDS)
 	update_sky()
 	if tick % 25 == 0:
 		builder.set_season(season_view())        # snow in the garden, the tree, the flag (visual)
@@ -1972,7 +1975,7 @@ const SOURCE_OF_KIND := {"visitor": "typed", "person": "household"}
 func _say(a, text: String, source: String = "", confidence = null) -> void:
 	var printable = ""
 	for ch in text:
-		printable += " " if blank(ch.unicode_at(0)) else ch
+		printable += " " if C.blank(ch.unicode_at(0)) else ch
 	var cleaned = " ".join(printable.split(" ", false)).strip_edges().left(500)
 	if cleaned == "":
 		return
@@ -1989,15 +1992,6 @@ func _say(a, text: String, source: String = "", confidence = null) -> void:
 	transcript.append([tick, a.name, cleaned])
 	if transcript.size() > 200:
 		transcript.pop_front()
-
-
-## A character words do not keep: a control character (C0, DEL, C1) or a space or line
-## break Python's str.split() splits at (the reference world's speech), NEL, the no-break
-## and wide spaces, U+2028 and U+2029 among them. Each became a line break in a talk log
-## (visit.gd's), or a word apart from the reference world's.
-static func blank(code: int) -> bool:
-	return code < 32 or (code >= 127 and code <= 0x9F) or (code >= 0x2000 and code <= 0x200A) \
-		or code in [0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000]
 
 
 ## Someone speaks because the world says so (the admin's say_as: a protocol, a scenario).

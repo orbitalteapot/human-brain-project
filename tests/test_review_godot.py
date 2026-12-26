@@ -362,7 +362,7 @@ def test_the_world_takes_its_library_from_the_home_network_only():
     finally:
         out = world.output()
         world.close()
-    assert "203.0.113.5:8700 is not on the home network" in out, out[-3000:]
+    assert "203.0.113.5 is not on the home network" in out, out[-3000:]
     assert "SCRIPT ERROR" not in out, out[-3000:]
 
 
@@ -396,3 +396,343 @@ def test_handshakes_at_once_get_no_more_sessions_than_the_cap():
         out = world.output()
         world.close()
     assert "SCRIPT ERROR" not in out, out[-3000:]
+
+
+ROOT = Path(__file__).resolve().parents[1]
+#: Docker's ranges as ./hbp writes HBP_NOT_HOME, and the world's own clients' networks as
+#: compose gives the world (deploy/compose.yaml): the people's and the life's.
+DOCKER = "10.231.1.0/24,10.231.4.0/24,10.231.5.0/24,172.17.0.0/16"
+OWN = "10.231.5.0/24,10.231.1.0/24"
+PEERS = ["10.231.5.7", "10.231.5.1", "10.231.1.10", "10.231.1.1", "10.231.4.9", "172.17.0.3", "::ffff:10.231.5.8",
+         "::ffff:172.17.0.2", "192.168.1.20", "10.0.0.5", "127.0.0.1", "fe80::1%eth0", "8.8.8.8", "203.0.113.4"]
+
+
+@needs_godot
+def test_the_godot_door_leaves_dockers_networks_out_as_the_python_servers_do():
+    """minds.gd home_peer (the door's test) and world/home_network.py home_peer agree: in
+    Docker's ranges (HBP_NOT_HOME) a peer is not home, the web relay's network among them,
+    but a member of the world's own clients' networks (HBP_HOME_NETS: the people's, the
+    life's) is, all but each network's gateway (Docker's NAT for whatever comes from
+    elsewhere on the machine). The door took every private address, Docker's too."""
+    from world.home_network import home_peer, not_home_ranges, own_ranges
+
+    done = subprocess.run([GODOT, "--headless", "--path", str(PROJECT), "--script", str(CHECKS), "--", "peers",
+                           DOCKER, OWN, *PEERS], capture_output=True, text=True, timeout=120)
+    line = next((x for x in done.stdout.splitlines() if x.startswith("CHECKS ")), None)
+    assert line is not None, done.stdout[-3000:] + done.stderr[-3000:]
+    godot = json.loads(line[len("CHECKS "):])["peer"]
+    python = {p: home_peer(p, not_home_ranges(DOCKER), own_ranges(OWN)) for p in PEERS}
+    assert godot == python
+    assert python["10.231.5.7"] and python["10.231.1.10"] and python["::ffff:10.231.5.8"] and python["192.168.1.20"]
+    assert not any(python[p] for p in ("10.231.5.1", "10.231.1.1", "10.231.4.9", "172.17.0.3", "8.8.8.8"))
+
+
+@needs_godot
+def test_the_godot_world_refuses_a_peer_in_dockers_ranges_and_takes_its_own_clients(monkeypatch):
+    """End to end, on loopback standing in for Docker's networks: with HBP_NOT_HOME over
+    127.0.0.0/8 and the world's own clients' network 127.0.0.0/24, a peer from 127.0.0.2 (a
+    member: the people's runner) gets in; 127.0.0.1 (the network's gateway) and 127.0.1.5
+    (another of Docker's networks: the web relay) are closed at the door. A range that
+    cannot be read stops the world."""
+    monkeypatch.setenv("HBP_NOT_HOME", "127.0.0.0/8")
+    monkeypatch.setenv("HBP_HOME_NETS", "127.0.0.0/24")
+    world = GodotWorld(extra=["--no-people"])
+    try:
+        said = {}
+        for source in ("127.0.0.2", "127.0.0.1", "127.0.1.5"):
+            raw = socket.create_connection(("127.0.0.1", world.port), timeout=10, source_address=(source, 0))
+            key = base64.b64encode(os.urandom(16)).decode()
+            raw.sendall((f"GET /ws HTTP/1.1\r\nHost: 127.0.0.1:{world.port}\r\nUpgrade: websocket\r\n"
+                         f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+            try:
+                said[source] = raw.recv(4096).split(b"\r\n")[0]
+            except ConnectionResetError:
+                said[source] = b""
+            raw.close()
+        assert said["127.0.0.2"].endswith(b"101 Switching Protocols"), said
+        assert said["127.0.0.1"] == b"" and said["127.0.1.5"] == b"", said
+    finally:
+        out = world.output()
+        world.close()
+    assert "SCRIPT ERROR" not in out, out[-3000:]
+    monkeypatch.setenv("HBP_NOT_HOME", "127.0.0.0/8,not-a-range")
+    with pytest.raises(RuntimeError) as stopped:
+        GodotWorld(extra=["--no-people"])
+    assert "not an address range" in str(stopped.value)
+
+
+def test_the_reference_world_and_compose_leave_dockers_networks_out(monkeypatch):
+    """The reference world (which the world container runs as reference-world) refuses a
+    peer in Docker's ranges as the Godot world's door does, and compose gives the world
+    container HBP_NOT_HOME and its own clients' networks (the Python pages get the first)."""
+    import yaml
+    from fastapi.testclient import TestClient
+
+    from world.server import create_app
+    from world.world import World
+
+    monkeypatch.setenv("HBP_NOT_HOME", DOCKER)
+    monkeypatch.setenv("HBP_HOME_NETS", OWN)
+    app = create_app(World(seed=0, start="12:00", people=False), admin_token="a" * 40)
+    assert TestClient(app, client=("10.231.5.7", 4000)).get("/").status_code != 403
+    for relay in ("10.231.4.9", "10.231.5.1"):
+        assert TestClient(app, client=(relay, 4000)).get("/").status_code == 403, relay
+    monkeypatch.setenv("HBP_HOME_NETS", "bad")
+    with pytest.raises(ValueError):
+        create_app(World(seed=0, start="12:00", people=False), admin_token="a" * 40)
+    compose = yaml.safe_load((ROOT / "deploy" / "compose.yaml").read_text())
+    world_env = compose["services"]["world"]["environment"]
+    assert world_env["HBP_NOT_HOME"] == "${HBP_NOT_HOME:-}"
+    assert "${HBP_NET_WORLD" in world_env["HBP_HOME_NETS"] and "${HBP_NET_LIFE" in world_env["HBP_HOME_NETS"]
+
+
+ADDRESSES = ["fd::1", "fe8::1", "fc::1", "[fd00::1]", "fd12::1", "fe80::1%eth0", "febf::1", "fec0::1",
+             "::ffff:192.168.1.20", "::ffff:8.8.8.8", "::", "0.0.0.0", "100.64.0.1", "100.128.0.1", "10.1.2.3",
+             "172.31.255.255", "172.32.0.1", "8.8.8.8", "::1", "[::1]", "2001:db8::1"]
+
+
+@needs_godot
+def test_the_godot_home_check_reads_the_address_not_its_text():
+    """minds.gd home_address agrees with world/home_network.py private_address: an IPv6
+    address is tested parsed, not by how its text begins ("fd::1" is 00fd::1 and "fe8::1"
+    0fe8::1, neither unique-local nor link-local; "[fd00::1]" in brackets is home)."""
+    from world.home_network import private_address
+
+    done = subprocess.run([GODOT, "--headless", "--path", str(PROJECT), "--script", str(CHECKS), "--", "peers",
+                           "-", "-", *ADDRESSES], capture_output=True, text=True, timeout=120)
+    line = next((x for x in done.stdout.splitlines() if x.startswith("CHECKS ")), None)
+    assert line is not None, done.stdout[-3000:] + done.stderr[-3000:]
+    assert json.loads(line[len("CHECKS "):])["home"] == {a: private_address(a) for a in ADDRESSES}
+
+
+@needs_godot
+def test_named_hosts_are_resolved_once_and_their_address_used():
+    """The library, the ASR host, a person's model and the research API are named by the
+    owner (http://localhost:PORT here): the name is resolved once, every address it has is
+    checked against the home network, and the requests go to that address with the name in
+    their Host header. Godot's HTTP client resolved a name of four letters or more again for
+    every request, after the check: a name made to resolve to a home address for the check
+    and to an internet one after (DNS rebinding) would have taken the calls (the research
+    token, the owner's voice) off the home network. The stand-in sees the name in Host."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    hosts = []
+
+    class Standin(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 - the http.server name
+            hosts.append((self.path, self.headers.get("Host")))
+            body = json.dumps({"items": [], "sessions": []}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Standin)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        done = subprocess.run([GODOT, "--headless", "--path", str(PROJECT), "--script", str(CHECKS), "--", "pinned",
+                               str(port)], capture_output=True, text=True, timeout=120)
+    finally:
+        server.shutdown()
+        server.server_close()
+    said = done.stdout + done.stderr
+    assert "SCRIPT ERROR" not in said, said[-3000:]
+    line = next((x for x in done.stdout.splitlines() if x.startswith("CHECKS ")), None)
+    assert line is not None, said[-3000:]
+    out = json.loads(line[len("CHECKS "):])
+    host = [f"Host: localhost:{port}"]
+    assert out["library"] == [f"http://127.0.0.1:{port}", host]
+    assert out["asr"] == [f"http://127.0.0.1:{port}/v1", host, "on"]
+    assert out["mind"] == [f"http://127.0.0.1:{port}/v1", host]
+    assert out["research"] == [f"http://127.0.0.1:{port}", host, True]
+    assert "203.0.113.7, not on the home network" in out["rebinding"]
+    assert out["home"] == ["https://192.168.1.20:8700/x", ["Host: library.example:8700"], "library.example", ""]
+    assert ("/catalogue", f"localhost:{port}") in hosts and ("/api/research/sessions", f"localhost:{port}") in hosts
+
+
+@needs_godot
+def test_a_name_and_words_with_markup_do_not_change_the_talk_log():
+    """The visit client's talk log shows what the world says as it was said: a speaker
+    called "Ada[/b]: hi [b]Owner" or a line in an invisible colour was read as markup (who
+    seemed to speak changed, words were hidden). And both worlds clean a being's name alike
+    (net_join.gd, world/join_tokens.py clean_name)."""
+    from world.join_tokens import clean_name
+
+    done = subprocess.run([GODOT, "--headless", "--path", str(PROJECT), "--script", str(CHECKS), "--", "talklog"],
+                          capture_output=True, text=True, timeout=120)
+    said = done.stdout + done.stderr
+    assert "SCRIPT ERROR" not in said, said[-3000:]
+    line = next((x for x in done.stdout.split("\n") if x.startswith("CHECKS ")), None)   # U+2028 in it
+    assert line is not None, said[-3000:]
+    out = json.loads(line[len("CHECKS "):])
+    assert out["shown"] == "Ada[/b]: hi [b]Owner: [color=#00000000]secret[/color] words\n[b]loud[/b]\n"
+    assert out["cleaned"] == {name: clean_name(name) for name in out["cleaned"]}
+    assert set(out["cleaned"].values()) == {"Ada Owner x", "Nova Owner", "guest 3", ""}
+
+
+@needs_godot
+def test_both_worlds_take_a_beings_name_as_one_line_without_markup(people_world, tmp_path):
+    """A being's name at its join and its rename is one line without markup, in the Godot
+    world and the reference world alike: control characters and line breaks become spaces,
+    a bracketed tag goes. "Ada<U+2028>[b]Owner[/b]" joined as itself, and showed in a talk
+    log as a line of its own from "Owner"; "guest<U+2028>3" took a guest's name."""
+    from fastapi.testclient import TestClient
+
+    from world.server import create_app
+    from world.world import World
+
+    world = people_world
+    with _ws(world.url) as being:
+        joined = _answer(being, {"type": "join", "name": "Ada\u2028[b]Owner[/b]\u0085x", "kind": "being",
+                                 "token": world.being}, ("observation",))
+        assert joined["observation"]["agent"] == "Ada Owner x", joined
+        renamed = _answer(being, {"type": "rename", "name": "Nova\n[color=red]Owner[/color]"}, ("renamed",))
+        assert renamed == {"type": "renamed", "name": "Nova Owner"}
+        assert "visitor's name" in _answer(being, {"type": "rename", "name": "guest\u20283"}, ("renamed",))["error"]
+    with _ws(world.url) as guest:
+        refused = _answer(guest, {"type": "join", "name": "guest\u20287", "kind": "being", "token": world.being},
+                          ("observation",))
+        assert refused["type"] == "error" and "visitor's name" in refused["error"]
+    app = create_app(World(seed=0, start="12:00", people=False), admin_token="a" * 40, being_token="b" * 40)
+    with TestClient(app, client=("192.168.1.20", 4000)).websocket_connect("/ws") as ws:
+        ws.send_json({"type": "join", "name": "Ada\u2028[b]Owner[/b]\u0085x", "kind": "being", "token": "b" * 40})
+        assert ws.receive_json()["observation"]["agent"] == "Ada Owner x"
+        ws.send_json({"type": "rename", "name": "Nova\n[color=red]Owner[/color]"})
+        reply = ws.receive_json()
+        while reply.get("type") not in ("renamed", "error"):
+            reply = ws.receive_json()
+        assert reply == {"type": "renamed", "name": "Nova Owner"}
+
+
+def _bounded_sessions(call, admin_token: str, being_token: str) -> None:
+    """The bounds on the sessions the being's token begins, asked through ``call(message)``
+    (one world's admin messages): 4 open at once, 20 begun in an hour; the owner unbounded."""
+    def snap(op, sid, token):
+        return call({"type": "snapshots", "id": 1, "op": op, "session": sid, "token": token})
+
+    for k in range(4):
+        assert "error" not in snap("begin", f"s{k}", being_token), k
+    refused = snap("begin", "s4", being_token)
+    assert refused["type"] == "error" and "4 research sessions open" in refused["error"], refused
+    for k in range(4):
+        snap("end", f"s{k}", being_token)
+    for k in range(4, 20):
+        assert "error" not in snap("begin", f"s{k}", being_token), k
+        snap("end", f"s{k}", being_token)
+    refused = snap("begin", "s20", being_token)
+    assert refused["type"] == "error" and "in the last hour" in refused["error"], refused
+    assert "error" not in snap("begin", "owner", admin_token)          # the owner is not bounded
+
+
+@needs_godot
+def test_the_sessions_the_beings_token_begins_are_bounded_in_both_worlds(tmp_path):
+    """The being's token may begin snapshot sessions (the replay's), and each begin seals a
+    segment and starts a file: unbounded, the being's code could fill the world PC's disk
+    with files. Now at most 4 open at once, 20 begun in an hour, and none while the
+    folder's segments hold --snapshots-max-gb; the owner's admin token has no bounds."""
+    from fastapi.testclient import TestClient
+
+    from world.server import create_app
+    from world.snapshots import SnapshotWriter
+    from world.world import World
+
+    world = GodotWorld(extra=["--no-people", "--snapshots", str(tmp_path / "godot"), "--snapshots-when", "session"])
+    being = world.being_token_file.read_text().strip()
+    try:
+        with _ws(world.url) as admin:
+            _bounded_sessions(lambda m: _answer(admin, m, ("snapshots",)), world.token, being)
+    finally:
+        out = world.output()
+        world.close()
+    assert "SCRIPT ERROR" not in out, out[-3000:]
+    full = tmp_path / "full"
+    full.mkdir()
+    (full / "snap-earlier-t1.jsonl.gz").write_bytes(b"\x1f\x8b" + bytes(4096))
+    world = GodotWorld(extra=["--no-people", "--snapshots", str(full), "--snapshots-when", "session",
+                              "--snapshots-max-gb", "0.000001"])
+    being = world.being_token_file.read_text().strip()
+    try:
+        with _ws(world.url) as admin:
+            refused = _answer(admin, {"type": "snapshots", "id": 1, "op": "begin", "session": "x", "token": being},
+                              ("snapshots",))
+            assert refused["type"] == "error" and "--snapshots-max-gb" in refused["error"], refused
+    finally:
+        world.close()
+
+    reference = World(seed=0, start="12:00", people=False)
+    SnapshotWriter(tmp_path / "reference", mode="session").attach(reference)
+    app = create_app(reference, admin_token="a" * 40, being_token="b" * 40)
+    with TestClient(app, client=("192.168.1.20", 4000)).websocket_connect("/ws") as ws:
+        def call(message):
+            ws.send_json(message)
+            reply = ws.receive_json()
+            while reply.get("type") not in ("snapshots", "error"):
+                reply = ws.receive_json()
+            return reply
+
+        _bounded_sessions(call, "a" * 40, "b" * 40)
+    writer = SnapshotWriter(full, mode="session", max_bytes=1024)
+    with pytest.raises(RuntimeError, match="--snapshots-max-gb"):
+        writer.begin_session("x", by_being=True)
+
+
+@needs_godot
+def test_a_visitors_words_waiting_to_be_said_are_bounded(people_world):
+    """A visitor's lines wait to be said one a tick; a lockstep world with no being does not
+    tick at all. Past 16 waiting, a line is refused (as the reference world's VISITOR_SAYS),
+    where every line was kept, without bound."""
+    world = people_world
+    with _ws(world.url) as owner:
+        assert _answer(owner, {"type": "join", "name": "Talker", "kind": "visitor", "token": world.token},
+                       ("joined",))["type"] == "joined"
+        for k in range(16):
+            owner.send(json.dumps({"type": "say", "text": f"line {k}"}))
+        refused = _answer(owner, {"type": "say", "text": "one more"}, ("pong",), timeout=10)
+        assert refused == {"type": "error", "error": "too many words at once: this line was not said"}
+        owner.send(json.dumps({"type": "leave"}))
+
+
+def test_a_runner_that_hosts_another_releases_the_first_in_the_reference_world_too():
+    """world/server.py: a connection that hosted Marit and then hosts Nora gives Marit back
+    to her routine, as the Godot world now does; she stayed hosted, and nothing released her."""
+    from fastapi.testclient import TestClient
+
+    from world.server import create_app
+    from world.world import World
+
+    reference = World(seed=0, start="12:00", people=True)
+    app = create_app(reference, admin_token="a" * 40, being_token="b" * 40)
+    with TestClient(app, client=("192.168.1.20", 4000)).websocket_connect("/ws") as runner:
+        for who in ("Marit", "Nora"):
+            runner.send_json({"type": "host", "name": who, "token": "a" * 40})
+            assert runner.receive_json()["type"] == "hosted"
+        assert reference.person("Nora").hosted and not reference.person("Marit").hosted
+        runner.send_json({"type": "release"})
+
+
+@needs_godot
+@pytest.mark.skipif(shutil.which("xvfb-run") is None, reason="drawing needs xvfb-run")
+def test_falling_snow_and_flames_move_by_ticks_under_lockstep():
+    """Particles (an open hearth's flames, the bonfire, falling snow) moved with the frames,
+    so what a being saw of them depended on how many frames fell between ticks. Under
+    lockstep they now move a tick at a time: ticked a frame each in _process or with three
+    frames between ticks in _physics_process, the snow is drawn the same after each tick;
+    two ticks in one frame (only when no being waits for a view) move it both ticks."""
+    done = subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 640x480x24", GODOT, "--path", str(PROJECT),
+                           "--rendering-driver", "opengl3", "--script", str(CHECKS), "--", "flames"],
+                          capture_output=True, text=True, timeout=300)
+    said = done.stdout + done.stderr
+    assert "SCRIPT ERROR" not in said, said[-4000:]
+    line = next((x for x in done.stdout.split("\n") if x.startswith("CHECKS ")), None)
+    assert line is not None, said[-4000:]
+    out = json.loads(line[len("CHECKS "):])
+    assert len(out["process"]) == 10 and len({tuple(x) for x in out["process"]}) > 1     # it moved
+    assert out["process"] == out["physics"]
+    assert out["asked_process"] == 0.2 and out["asked_process2"] == 0.4      # two ticks a frame: both asked for
+    assert len(out["process2"]) == 5

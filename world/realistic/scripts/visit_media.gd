@@ -122,7 +122,7 @@ func on_tick(m: Dictionary) -> void:
 ## Shows the owner why an activity control they sent was refused.
 func on_message(m: Dictionary) -> void:
 	if str(m.get("type", "")) == "control" and not bool(m.get("ok", true)):
-		visit._log("[color=orange]%s[/color]" % m.get("error", ""))
+		visit._log("[color=orange]%s[/color]" % visit.plain(m.get("error", "")))
 
 
 ## Where the world is in what it plays, carried on from its last tick.

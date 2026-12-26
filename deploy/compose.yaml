@@ -443,6 +443,11 @@ services:
       HBP_RENDER: ${HBP_RENDER:-cpu}
       WORLD_ARGS: ${HBP_WORLD_ARGS:-}
       NVIDIA_DRIVER_CAPABILITIES: all
+      # Docker's own networks are not home (a container elsewhere here, the web relay among
+      # them, comes from one), but for the world's own clients: the people's network and, on
+      # one machine, the life's, gateways excepted (world/home_network.py home_peer).
+      HBP_NOT_HOME: ${HBP_NOT_HOME:-}
+      HBP_HOME_NETS: ${HBP_NET_WORLD:-10.231.5.0/24},${HBP_NET_LIFE:-10.231.1.0/24}
     volumes:
       - world-home:/srv/hbp/world
       - world-assets:/srv/hbp/world-assets:ro

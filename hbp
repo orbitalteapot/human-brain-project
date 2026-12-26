@@ -3858,7 +3858,9 @@ def godot_version() -> str:
 
 def find_godot(given: str = "", fetch: bool = True) -> str:
     """The Godot binary for the visit client: given (--godot, $GODOT_BIN), else the one
-    world/realistic/get_godot.py fetched, fetched now if there is none ("" with fetch=False)."""
+    world/realistic/get_godot.py fetched of the version the world's image runs
+    (``godot_version``), fetched now if that one is not there ("" with fetch=False). An older
+    one fetched before the version was moved on is not taken for it."""
     for path in (given, os.environ.get("GODOT_BIN", "")):
         if path:
             if Path(path).expanduser().is_file():
@@ -3868,7 +3870,8 @@ def find_godot(given: str = "", fetch: bool = True) -> str:
             raise SystemExit(f"No Godot at {path}")
 
     def installed() -> str:
-        done = subprocess.run([sys.executable, str(GET_GODOT), "--print"], capture_output=True, text=True)
+        done = subprocess.run([sys.executable, str(GET_GODOT), "--print", "--version", godot_version()],
+                              capture_output=True, text=True)
         found = (done.stdout or "").strip().splitlines()
         return found[-1] if done.returncode == 0 and found and Path(found[-1]).is_file() else ""
 

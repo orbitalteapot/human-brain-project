@@ -118,6 +118,55 @@ static func for_http(url: String, resolve := Callable()) -> Dictionary:
 	return out
 
 
+## Where a request for ``url`` goes when it must stay on the home network (the library, the
+## ASR host, a person's model, the research API): as ``for_http`` gives it, but a name of any
+## length is resolved once, here, every address it resolves to must be a home address
+## (minds.gd home_address), and the request goes to the first of them with the name in its
+## Host header (an https certificate still checked against the name). Godot's HTTP client
+## would otherwise resolve the name again for every request, after the check: a name made to
+## resolve to a home address for the check and to an internet one after (DNS rebinding)
+## would have taken the calls, and a research token with them, off the home network. As
+## world/web_gateway.py connects to the address it checked. ``resolve``: name -> [address]
+## (tests); else the system's resolver. "error" says why it may not be used.
+static func for_home(url: String, resolve := Callable()) -> Dictionary:
+	var Minds = load("res://scripts/minds.gd")
+	var parts := split(url, "http", 0)
+	var out := {"url": url, "headers": PackedStringArray(), "tls_name": "", "address": "", "error": parts["error"]}
+	if parts["error"] != "":
+		return out
+	var host := str(parts["host"])
+	var address := host
+	if host.is_valid_ip_address():
+		if not Minds.home_address(host):
+			out["error"] = "%s is not on the home network" % host
+			return out
+		if host.length() >= HOST_MIN_LEN:
+			return out
+	else:
+		var found: Array = Array(resolve.call(host)) if resolve.is_valid() else Array(IP.resolve_hostname_addresses(host))
+		if found.is_empty():
+			out["error"] = "cannot resolve %s" % host
+			return out
+		for each in found:
+			if not Minds.home_address(str(each)):
+				out["error"] = "%s resolves to %s, not on the home network" % [host, each]
+				return out
+		address = str(found[0])
+		out["address"] = address
+	if address.length() < HOST_MIN_LEN:             # "::1": the same address, written out in full
+		address = _full_ipv6(address)
+	var named := "[%s]" % host if host.contains(":") else host
+	var default_port := 443 if parts["scheme"] == "https" else 80
+	var direct := parts.duplicate()
+	direct["host"] = address
+	out["url"] = join(direct)
+	out["headers"] = PackedStringArray(["Host: %s" % (named if int(parts["port"]) == default_port
+		else "%s:%d" % [named, int(parts["port"])])])
+	if parts["scheme"] == "https" and not host.is_valid_ip_address():
+		out["tls_name"] = host
+	return out
+
+
 ## An https request to a short name's address still checks the certificate against the
 ## name (``for_http``'s ``tls_name``).
 static func prepare(request: HTTPRequest, target: Dictionary) -> void:

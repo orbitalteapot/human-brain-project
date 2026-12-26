@@ -254,7 +254,7 @@ func _house_changed(info: Dictionary, key: String) -> void:
 	_house_key = key
 	var said = ("the home '%s'" % base.get("name", "") if str(base.get("name", "designed")) != "designed" else "the designed house") \
 		+ (" (varied: day %s)" % parts[2] if parts.size() >= 4 else "")
-	_log("[i]the world is %s[/i]" % said)
+	_log("[i]the world is %s[/i]" % plain(said))
 	print("visit: the world is ", said, "; drawn with ", layout.furniture.size(), " pieces of furniture")
 
 
@@ -409,7 +409,7 @@ func _handle(m: Dictionary) -> void:
 			var house_info: Dictionary = m.get("map", {}).get("house", {})
 			if not house_info.is_empty() and str(house_info.get("key", "designed")) != _house_key:
 				_house_changed(house_info, str(house_info["key"]))
-			_log("[i]you are in the world as %s[/i]" % my_name)
+			_log("[i]you are in the world as %s[/i]" % plain(my_name))
 			media_view.joined(m)
 			if args.has("say") and not _said_test:
 				_said_test = true
@@ -425,9 +425,9 @@ func _handle(m: Dictionary) -> void:
 			for h in m.get("heard", []):
 				_on_heard(h)
 			for e in m.get("events", []):
-				_log("[color=#9ab]%s[/color]" % e)
+				_log("[color=#9ab]%s[/color]" % plain(e))
 		"error":
-			_log("[color=red]%s[/color]" % m.get("error", "error"))
+			_log("[color=red]%s[/color]" % plain(m.get("error", "error")))
 		"control":
 			media_view.on_message(m)
 
@@ -440,9 +440,9 @@ func _on_heard(h: Dictionary) -> void:
 		who = "someone"
 	var text := str(h.get("text", ""))
 	if bool(h.get("own", false)):
-		_log("[b]you[/b]%s: %s" % [_voice_note(h), text])
+		_log("[b]you[/b]%s: %s" % [_voice_note(h), plain(text)])
 		return
-	_log("[b]%s[/b]%s: %s" % [who, _voice_note(h), text])
+	_log("[b]%s[/b]%s: %s" % [plain(who), _voice_note(h), plain(text)])
 	if args.has("tts") and DisplayServer.tts_is_speaking() == false:
 		var voices := DisplayServer.tts_get_voices_for_language(OS.get_locale_language())
 		if voices.is_empty():
@@ -875,10 +875,22 @@ var _markup: RegEx = null
 func _log(text: String) -> void:
 	if chat_log != null:
 		chat_log.append_text(text + "\n")
-	# The terminal gets the words without the talk log's markup ([b], [i], [color=...]).
+	# The terminal gets the words without the talk log's markup ([b], [i], [color=...]), and
+	# the brackets ``plain`` wrote as [lb] and [rb] as they were said.
 	if _markup == null:
 		_markup = RegEx.create_from_string("\\[/?(b|i|u|color)(=[^\\]]*)?\\]")
-	print(_markup.sub(text, "", true))
+	print(_markup.sub(text, "", true).replace("[lb]", "[").replace("[rb]", "]"))
+
+
+## What the world says (a name, words heard, an event, an error), as the talk log shows it
+## and never reads as its markup: every bracket written as RichTextLabel's [lb] and [rb]. A
+## name or a line holding "[/b]: hi [b]Owner" or "[color=#0000]" changed who seemed to
+## speak, or hid what was said.
+static func plain(text) -> String:
+	var out := ""
+	for ch in str(text):
+		out += "[lb]" if ch == "[" else ("[rb]" if ch == "]" else ch)
+	return out
 
 
 # ------------------------------------------------------------- the owner's voice --

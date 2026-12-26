@@ -2,8 +2,9 @@
 #
 # Godot's WebSocketPeer does not show a server the headers of the handshake, so the door
 # reads the HTTP upgrade request itself and lets a connection in only if
-#   * the peer is on the home network (minds.gd home_address: the ranges of
-#     world/home_network.py's HOME_RANGES), checked on the socket's own address;
+#   * the peer is on the home network (minds.gd home_peer: the ranges of
+#     world/home_network.py's HOME_RANGES, Docker's own networks in HBP_NOT_HOME left out but
+#     the world's own clients' in HBP_HOME_NETS), checked on the socket's own address;
 #   * it asks for a WebSocket (Upgrade: websocket), in at most 8 KB, within 5 seconds;
 #   * a browser's request (one with an Origin; the visit client and the Python clients send
 #     none) comes from the server's own origin (Origin = http://<Host>) and names the server
@@ -104,11 +105,28 @@ var waiting: Array = []              # reading their handshake
 var opening: Array = []              # let in, their loopback being made
 var _strays: Dictionary = {}         # loopback port -> [StreamPeerTCP, msec]: not taken yet
 var refused: Dictionary = {}         # why -> how many (for the owner's status)
+var not_home: Array = []             # HBP_NOT_HOME's ranges (minds.gd parse_range): Docker's own networks
+var own_nets: Array = []             # HBP_HOME_NETS': the networks of the world's own clients
 
 
-## Opens the private loopback listener on 127.0.0.1, on a port the system chooses.
+## Reads which private ranges are not home (HBP_NOT_HOME, and HBP_HOME_NETS' exceptions:
+## minds.gd home_peer, as world/home_network.py's) and opens the private loopback listener
+## on 127.0.0.1, on a port the system chooses. False, with the error said, when either
+## variable holds what is not an address range (never a silently wider home) or the
+## listener cannot open.
 func start() -> bool:
-	return inner.listen(0, "127.0.0.1") == OK
+	var ranges = Minds.ranges_of(OS.get_environment("HBP_NOT_HOME"))
+	var own = Minds.ranges_of(OS.get_environment("HBP_HOME_NETS"))
+	if ranges == null or own == null:
+		push_error("HBP_NOT_HOME (%s) or HBP_HOME_NETS (%s) holds what is not an address range: the world does not start" % [
+			OS.get_environment("HBP_NOT_HOME"), OS.get_environment("HBP_HOME_NETS")])
+		return false
+	not_home = ranges
+	own_nets = own
+	if inner.listen(0, "127.0.0.1") != OK:
+		push_error("cannot open the door's loopback")
+		return false
+	return true
 
 
 func _refuse(tcp: StreamPeerTCP, why: String, code: int = 403) -> void:
@@ -128,7 +146,7 @@ func _refuse(tcp: StreamPeerTCP, why: String, code: int = 403) -> void:
 ## once its request has been read (poll).
 func knock(tcp: StreamPeerTCP, room: bool) -> void:
 	var peer := tcp.get_connected_host()
-	if not Minds.home_address(peer):
+	if not Minds.home_peer(peer, not_home, own_nets):
 		refused["off the home network"] = int(refused.get("off the home network", 0)) + 1
 		tcp.disconnect_from_host()           # nothing is said to a stranger
 		return

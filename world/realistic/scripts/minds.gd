@@ -3,8 +3,9 @@
 #     things are, what someone else thinks, what is inside a box, the time, who they are;
 #   llm: an OpenAI-compatible chat endpoint (llama.cpp server, Ollama, vLLM, LM Studio ...),
 #     e.g. a small model on a phone or a PC; the person's character and *only their own
-#     beliefs* go into the prompt. Answers arrive asynchronously; on error or timeout the
-#     template answer is used.
+#     beliefs* go into the prompt. Answers arrive asynchronously, in wall time (a
+#     lockstep world does not wait for them: the reply is said at the first tick after it
+#     comes); on error or timeout the template answer is used.
 # Which person talks through which model is configured in ONE place: each person's "mind"
 # in the household file, world/household.json (--household PATH for another), which the
 # reference world and the person-runner read too; its "minds" section says how they are
@@ -27,6 +28,7 @@ extends Node
 
 const C = preload("res://scripts/consts.gd")
 const Days = preload("res://scripts/household_days.gd")
+const Address = preload("res://scripts/address.gd")
 
 # Words that follow "I'm", "call me" or "my name is" without being a name: "I'm not sure",
 # "I'm fine", "I'm back", "call me later". The soak heard "Nice to meet you, Not." 1,490 times
@@ -64,6 +66,7 @@ var checked: Dictionary = {}           # endpoint base -> seconds when last prob
 var refused: Dictionary = {}           # endpoint bases outside the home network (said once)
 var _ready_replies: Dictionary = {}   # person agent id -> [text]
 var _pending: Dictionary = {}         # person agent id -> count
+var _pins: Dictionary = {}            # endpoint base -> where its requests go (address.gd for_home), resolved once
 
 
 ## The world's mind node from the command line's options: "llm" when --mind is an http URL
@@ -108,45 +111,157 @@ static func base_of(endpoint_url: String) -> String:
 	return b
 
 
+# The home ranges, and only these: world/home_network.py's HOME_RANGES.
+const HOME_RANGES := ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16",
+	"100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10"]
+static var _home_ranges: Array = []
+
+
 ## A private, loopback, link-local or private-overlay (100.64.0.0/10) address — the same
-## ranges as world/home_network.py.
+## ranges as world/home_network.py, tested on the parsed address (``address_bytes``: in
+## brackets, with a zone, IPv4-mapped), not on how it is written: "fd::1" is 00fd::1, not a
+## unique-local address, and "[fd00::1]" is one.
 static func home_address(address: String) -> bool:
-	var low = address.strip_edges().to_lower()
-	if low.contains(":"):
-		if low == "::1":
+	if _home_ranges.is_empty():
+		for text in HOME_RANGES:
+			_home_ranges.append(parse_range(text))
+	var bytes := address_bytes(address)
+	if bytes.is_empty():
+		return false
+	for r in _home_ranges:
+		if in_range(bytes, r):
 			return true
-		if low.begins_with("::ffff:"):
-			return home_address(low.substr(7))
-		for prefix in ["fe8", "fe9", "fea", "feb", "fc", "fd"]:
-			if low.begins_with(prefix):
-				return true
-		return false
-	var q = low.split(".")
-	if q.size() != 4:
-		return false
-	var a = int(q[0])
-	var b = int(q[1])
-	return a == 10 or a == 127 or (a == 172 and b >= 16 and b <= 31) or (a == 192 and b == 168) \
-		or (a == 169 and b == 254) or (a == 100 and b >= 64 and b <= 127)
+	return false
 
 
-## Isolated: the being's world never reaches the internet. An endpoint must be a home
-## address, or a name that resolves only to home addresses.
-static func home_network(base: String) -> bool:
-	var host = base.get_slice("://", 1).get_slice("/", 0)
-	if host.begins_with("["):
-		host = host.get_slice("]", 0).trim_prefix("[")
-	elif host.count(":") == 1:
-		host = host.get_slice(":", 0)
-	if host == "":
+## An IP address as its bytes, as world/home_network.py's ipaddress reads it: 4 for IPv4, 16
+## for IPv6, an IPv4-mapped IPv6 address (::ffff:a.b.c.d) as its IPv4 address's 4; brackets
+## and a zone ("%eth0") dropped. Empty for anything that is not an address.
+static func address_bytes(text: String) -> PackedByteArray:
+	var t := text.strip_edges().trim_prefix("[").trim_suffix("]").get_slice("%", 0).to_lower()
+	var out := PackedByteArray()
+	if not t.is_valid_ip_address():
+		return out
+	if not t.contains(":"):
+		for part in t.split("."):
+			out.append(int(part))
+		return out
+	var groups: Array = []
+	var halves := t.split("::")
+	if halves.size() > 2:
+		return PackedByteArray()
+	var sides: Array = []
+	for half in halves:
+		var words: Array = []
+		for word in half.split(":", false):
+			if word.contains("."):                 # an IPv4 address at the end: two groups
+				var four := address_bytes(word)
+				if four.size() != 4:
+					return PackedByteArray()
+				words.append("%x" % (four[0] * 256 + four[1]))
+				words.append("%x" % (four[2] * 256 + four[3]))
+			else:
+				words.append(word)
+		sides.append(words)
+	groups.append_array(sides[0])
+	if sides.size() == 2:
+		for i in range(8 - sides[0].size() - sides[1].size()):
+			groups.append("0")
+		groups.append_array(sides[1])
+	if groups.size() != 8:
+		return PackedByteArray()
+	for g in groups:
+		var v: int = str(g).hex_to_int()
+		out.append((v >> 8) & 0xFF)
+		out.append(v & 0xFF)
+	var mapped := true
+	for i in 10:
+		mapped = mapped and out[i] == 0
+	if mapped and out[10] == 0xFF and out[11] == 0xFF:
+		return out.slice(12)
+	return out
+
+
+## An address range ("10.231.5.0/24", "fd00::/8"; a bare address is the one address) as
+## [its bytes, its prefix length]; [] when it is not one. Host bits may be set (Python's
+## ip_network(strict=False)).
+static func parse_range(text: String) -> Array:
+	var t := text.strip_edges()
+	var bytes := address_bytes(t.get_slice("/", 0))
+	if bytes.is_empty() or t.count("/") > 1:
+		return []
+	var bits := bytes.size() * 8
+	if t.contains("/"):
+		var length := t.get_slice("/", 1)
+		if not length.is_valid_int() or int(length) < 0 or int(length) > bits:
+			return []
+		bits = int(length)
+	return [bytes, bits]
+
+
+## Whether an address's bytes lie in a range (``parse_range``); an IPv4 address is never in
+## an IPv6 range, nor the other way round.
+static func in_range(address: PackedByteArray, range_: Array) -> bool:
+	var net: PackedByteArray = range_[0]
+	var bits: int = range_[1]
+	if address.size() != net.size():
 		return false
-	if host.is_valid_ip_address():
-		return home_address(host)
-	var found = IP.resolve_hostname_addresses(host)
-	if found.is_empty():
+	for i in address.size():
+		var take := clampi(bits - i * 8, 0, 8)
+		if take == 0:
+			break
+		var mask := (0xFF << (8 - take)) & 0xFF
+		if (address[i] & mask) != (net[i] & mask):
+			return false
+	return true
+
+
+## The ranges in an environment variable's value (comma- or space-separated, as
+## world/home_network.py's not_home_ranges reads HBP_NOT_HOME); null when one cannot be read:
+## an error, never a silently wider home.
+static func ranges_of(value: String) -> Variant:
+	var out: Array = []
+	for word in value.replace(",", " ").split(" ", false):
+		var r := parse_range(word)
+		if r.is_empty():
+			return null
+		out.append(r)
+	return out
+
+
+## A range's first address after its network address: a Docker network's gateway, the
+## address Docker's NAT and proxy give whatever comes from elsewhere on the machine.
+static func first_host(range_: Array) -> PackedByteArray:
+	var net: PackedByteArray = (range_[0] as PackedByteArray).duplicate()
+	var bits: int = range_[1]
+	for i in net.size():
+		var keep := clampi(bits - i * 8, 0, 8)
+		net[i] = net[i] & ((0xFF << (8 - keep)) & 0xFF)
+	var i := net.size() - 1
+	while i >= 0:                              # + 1, carried
+		net[i] = (net[i] + 1) & 0xFF
+		if net[i] != 0:
+			break
+		i -= 1
+	return net
+
+
+## Whether a server's client at ``address`` is on the home network (world/home_network.py
+## home_peer): a home address outside Docker's own networks (``not_home``: HBP_NOT_HOME's
+## ranges), unless it is a member of one of the networks whose members are this server's
+## own clients (``own``: HBP_HOME_NETS; the world's are the people's network and, on one
+## machine, the life's), which is any address of it but its gateway (``first_host``). Behind
+## Docker's NAT, a container elsewhere on the machine (the web relay, which reaches the
+## internet) comes from such a private address: a gateway, or its own network's.
+static func home_peer(address: String, not_home: Array = [], own: Array = []) -> bool:
+	if not home_address(address):
 		return false
-	for address in found:
-		if not home_address(address):
+	var bytes := address_bytes(address)
+	for r in own:
+		if in_range(bytes, r) and bytes != first_host(r):
+			return true
+	for r in not_home:
+		if in_range(bytes, r):
 			return false
 	return true
 
@@ -165,8 +280,12 @@ func load_settings() -> void:
 ## The person's own "mind" on their card in the household file; else --mind. {} means
 ## templates.
 ##
-## {"base", "model", "key_env"} otherwise. An endpoint off the home network is refused (said
-## once) and the person talks with templates.
+## {"base", "url", "target", "model", "key_env"} otherwise: ``target`` is where its requests
+## go (address.gd for_home: its name resolved once and every address checked, the requests
+## to that address with the name in their Host header, never to whatever the name resolves
+## to later), ``url`` its base there. An endpoint off the home network (or whose name does
+## not resolve, tried again next time) is refused (said once) and the person talks with
+## templates.
 func endpoint_for(person) -> Dictionary:
 	var name_: String = person.agent.name
 	var spec: Dictionary = {}
@@ -178,13 +297,18 @@ func endpoint_for(person) -> Dictionary:
 	if not base_of(str(spec.get("url", ""))).begins_with("http"):
 		return {}
 	var b = base_of(str(spec["url"]))
-	if not home_network(b):
-		if not refused.has(b):
-			refused[b] = true
-			print("  %s talks with templates: %s is not on the home network (the world never reaches the internet)" % [
-				name_, b])
-		return {}
-	return {"base": b, "model": str(spec.get("model", model)), "key_env": str(spec.get("key_env", key_env))}
+	var target: Dictionary = _pins.get(b, {})
+	if target.is_empty():
+		target = Address.for_home(b)
+		if str(target["error"]) != "":
+			if not refused.has(b):
+				refused[b] = true
+				print("  %s talks with templates: %s is not on the home network (the world never reaches the internet; %s)" % [
+					name_, b, target["error"]])
+			return {}
+		_pins[b] = target
+	return {"base": b, "url": str(target["url"]).trim_suffix("/"), "target": target,
+		"model": str(spec.get("model", model)), "key_env": str(spec.get("key_env", key_env))}
 
 
 ## Probe every configured endpoint once the world has its people (and its household file).
@@ -215,10 +339,11 @@ func probe(endpoint: Dictionary, who: String = "") -> void:
 	var http = HTTPRequest.new()
 	http.timeout = minf(timeout, 5.0)
 	add_child(http)
-	var headers = []
+	var headers = Array(endpoint["target"].get("headers", PackedStringArray()))
 	var kv: String = endpoint.get("key_env", "")
 	if kv != "" and OS.has_environment(kv):
 		headers.append("Authorization: Bearer " + OS.get_environment(kv))
+	Address.prepare(http, endpoint["target"])
 	http.request_completed.connect(func(result: int, code: int, _h, _data: PackedByteArray):
 		var ok = result == HTTPRequest.RESULT_SUCCESS and code >= 200 and code < 300
 		var was = reachable.get(b, null)
@@ -230,7 +355,7 @@ func probe(endpoint: Dictionary, who: String = "") -> void:
 				print("  %s talks with templates: %s does not answer (tried again in %d s)" % [
 					who if who != "" else "a person", b, int(retry_seconds)])
 		http.queue_free())
-	if http.request(b + "/models", headers, HTTPClient.METHOD_GET) != OK:
+	if http.request(str(endpoint["url"]) + "/models", PackedStringArray(headers), HTTPClient.METHOD_GET) != OK:
 		reachable[b] = false
 		http.queue_free()
 
@@ -256,7 +381,7 @@ func reply(person, speaker, text: String) -> String:
 	if not e.is_empty():
 		var b: String = e["base"]
 		if bool(reachable.get(b, false)):
-			_ask_llm(person, speaker, text, b, e["model"], str(e["key_env"]))
+			_ask_llm(person, speaker, text, e)
 			return ""
 		if Time.get_ticks_msec() / 1000.0 - float(checked.get(b, -1e9)) >= retry_seconds:
 			probe(e, person.agent.name)              # not answering: templates, and try again later
@@ -470,9 +595,13 @@ func _facts(person) -> String:
 ## answer comes in a later frame and is queued for ``poll``, guarded (a line claiming to be
 ## human, or revealing a model, is replaced) and cut to 300 characters. On failure or an
 ## empty answer the template's reply is queued instead, and the endpoint is marked
-## unreachable until it is probed again. ``key_var`` names the environment variable holding
-## the endpoint's key: the person's card's own ``key_env``, else --mind-key-env.
-func _ask_llm(person, speaker, text: String, endpoint: String, model_name: String, key_var: String) -> void:
+## unreachable until it is probed again. ``endpoint`` is ``endpoint_for``'s: the request goes
+## to its pinned address (on the home network, checked when it was resolved); its
+## ``key_env`` names the environment variable holding the endpoint's key (the person's
+## card's own, else --mind-key-env).
+func _ask_llm(person, speaker, text: String, endpoint: Dictionary) -> void:
+	var base: String = endpoint["base"]
+	var key_var := str(endpoint["key_env"])
 	var world = person.world
 	var me = person.agent
 	var who: String = speaker.name if me.known.has(speaker.id) else "someone you don't know yet"
@@ -485,20 +614,17 @@ func _ask_llm(person, speaker, text: String, endpoint: String, model_name: Strin
 	for line in person.history.slice(maxi(0, person.history.size() - 8)):
 		messages.append({"role": "assistant" if line[0] == me.name else "user", "content": "%s: %s" % [line[0], line[1]] if line[0] != me.name else str(line[1])})
 	messages.append({"role": "user", "content": "%s: %s" % [who, text]})
-	var body = JSON.stringify({"model": model_name, "messages": messages, "max_tokens": max_tokens, "temperature": 0.7})
+	var body = JSON.stringify({"model": endpoint["model"], "messages": messages, "max_tokens": max_tokens, "temperature": 0.7})
 	var headers = ["Content-Type: application/json"]
+	headers.append_array(Array(endpoint["target"].get("headers", PackedStringArray())))
 	if key_var != "" and OS.has_environment(key_var):       # the endpoint's own key, as the probe sends
 		headers.append("Authorization: Bearer " + OS.get_environment(key_var))
 	var http = HTTPRequest.new()
 	http.timeout = timeout
 	add_child(http)
+	Address.prepare(http, endpoint["target"])
 	var fallback = answer(person, speaker, text)
 	var id: String = me.id
-	if not home_network(endpoint):
-		push_warning("refused %s's model endpoint %s: not on the home network" % [me.name, endpoint])
-		_ready_replies.get_or_add(id, []).append(fallback)
-		http.queue_free()
-		return
 	_pending[id] = int(_pending.get(id, 0)) + 1
 	http.request_completed.connect(func(result: int, code: int, _h, data: PackedByteArray):
 		var said = ""
@@ -510,12 +636,12 @@ func _ask_llm(person, speaker, text: String, endpoint: String, model_name: Strin
 					said = said.substr(me.name.length() + 1).strip_edges()
 		if said == "":
 			said = fallback
-			reachable[endpoint] = false            # it failed: templates until it answers again
+			reachable[base] = false                # it failed: templates until it answers again
 		said = People.guard(said, me.name)[0]
 		_ready_replies.get_or_add(id, []).append(said.left(300))
 		_pending[id] = int(_pending.get(id, 1)) - 1
 		http.queue_free())
-	var err = http.request(endpoint + "/chat/completions", headers, HTTPClient.METHOD_POST, body)
+	var err = http.request(str(endpoint["url"]) + "/chat/completions", PackedStringArray(headers), HTTPClient.METHOD_POST, body)
 	if err != OK:
 		_ready_replies.get_or_add(id, []).append(fallback)
 		http.queue_free()

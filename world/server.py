@@ -136,9 +136,9 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from .api import MAX_VIEW, TICK_SECONDS, VERBS, Action
-from .home_network import private_address, same_origin, trusted_host
+from .home_network import home_peer, not_home_ranges, own_ranges, same_origin, trusted_host
 from .join_tokens import (MAX_FAILURES, MAX_SESSIONS, TRUSTED_BUDGET, VISITOR_BUDGET, Budget, JoinRules,
-                          VISITORS_FILE, refusal as join_refusal, refused_for_token, token_refusal)
+                          VISITORS_FILE, clean_name, refusal as join_refusal, refused_for_token, token_refusal)
 from .world import World
 
 #: The longest text frame a socket may send (every message here is small JSON).
@@ -161,10 +161,11 @@ def _size(message: Dict[str, Any], key: str) -> int:
 
 
 def refusal(client: Optional[str], headers) -> Optional[str]:
-    """Why a request or a socket is refused, or None: a client off the home network, a
-    ``Host`` that is an internet name (DNS rebinding), or a browser page from another
-    origin. Starlette's in-process test client calls itself ``testclient``."""
-    if client != "testclient" and not private_address(client):
+    """Why a request or a socket is refused, or None: a client off the home network (in
+    containers Docker's own networks are not home, but for the world's own clients':
+    ``home_peer``), a ``Host`` that is an internet name (DNS rebinding), or a browser page
+    from another origin. Starlette's in-process test client calls itself ``testclient``."""
+    if client != "testclient" and not home_peer(client):
         return "the world is for the home network only"
     host = headers.get("host")
     if not trusted_host(host):
@@ -368,6 +369,8 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
     nobody but the owner); ``allow_guests``: unknown visitors join as "guest N";
     ``lockstep_patience``: how long lockstep waits for a being that does not act while the
     others have (0: forever)."""
+    not_home_ranges()
+    own_ranges()                       # a range that cannot be read stops the world: never a wider home
     world = world or World(clock="real")
     hub = Hub(world, pace, speed, lockstep_patience)
 
@@ -504,8 +507,10 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                     if writer is None:
                         raise RuntimeError("this world runs without --snapshots")
                     op = str(message.get("op") or "status")
-                    if op == "begin":
-                        reply.update(writer.begin_session(str(message.get("session") or "")) or {})
+                    if op == "begin":                # the being's token is bounded (world/snapshots.py)
+                        reply.update(writer.begin_session(str(message.get("session") or ""),
+                                                          by_being=not rules.is_admin(str(message.get("token") or "")))
+                                     or {})
                     elif op == "end":
                         reply["sealed"] = writer.end_session(str(message.get("session") or ""))
                     else:
@@ -666,6 +671,12 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                                     await old["socket"].close()
                                 except Exception:
                                     pass
+                            # A connection hosts one person: the one it hosted goes back to their routine
+                            # (no one else would ever release them).
+                            before = hub.hosts.get(name) if kind == "host" and name not in (None, who) else None
+                            if before is not None and before["socket"] is ws:
+                                hub.hosts.pop(name, None)
+                                before["channel"].release()
                             hub.hosts[who] = {"socket": ws, "channel": channel}
                             name, kind = who, "host"
                             await ws.send_text(json.dumps(channel.hello()))
@@ -739,7 +750,7 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                         await ws.send_text(json.dumps({"type": "catalogue", "items": items}))
                     elif kind_of == "rename" and name in hub.beings:
                         # The being was given a name: it is that from now on (and joins as it).
-                        new = str(message.get("name", "")).strip()[:40]
+                        new = clean_name(message.get("name", ""))      # one line, no markup
                         if rules.taken(new) and not admitted_as_owner:
                             await ws.send_text(json.dumps({"type": "error",
                                                            "error": f"{new} is a visitor's name: the being cannot take it"}))
@@ -836,6 +847,9 @@ def main() -> None:
     parser.add_argument("--snapshots-rate", type=float, default=5.0, help="snapshot frames per second of world time")
     parser.add_argument("--snapshots-when", choices=("always", "session"), default="always",
                         help="always, or only between the admin messages snapshots begin/end (a life's sessions)")
+    parser.add_argument("--snapshots-max-gb", type=float, default=20.0,
+                        help="the being's token begins no snapshot session while the folder holds this many GB "
+                             "(world/snapshots.py; it also begins at most 20 an hour, 4 open at once)")
     parser.add_argument("--being-token-file", default=str(Path(__file__).with_name(".being-token")),
                         help="the being's token: what the life joins with (made, readable only by you, "
                              "if there is none; give the life a copy: --being-token-file)")
@@ -870,8 +884,8 @@ def main() -> None:
     snapshots = None
     if args.snapshots:
         from .snapshots import SnapshotWriter
-        snapshots = SnapshotWriter(args.snapshots, rate=args.snapshots_rate,
-                                   mode=args.snapshots_when).attach(world)
+        snapshots = SnapshotWriter(args.snapshots, rate=args.snapshots_rate, mode=args.snapshots_when,
+                                   max_bytes=int(max(args.snapshots_max_gb, 0.0) * 1024 ** 3)).attach(world)
         print(f"Snapshots: {args.snapshots}, {args.snapshots_rate:g} frames a second of world time")
     import uvicorn
 

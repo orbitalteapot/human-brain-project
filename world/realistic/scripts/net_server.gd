@@ -36,7 +36,8 @@
 #             connection unasked). Every admin call but "hello" needs the admin token: --admin-token,
 #             or one made at start and written, readable only by the owner, to --admin-token-file
 #             (default world/realistic/.admin-token). A being never needs it: the life's own
-#             "snapshots" (op begin, end, status) also take its being token (net_join.gd BEING_MAY).
+#             "snapshots" (op begin, end, status) also take its being token (net_join.gd BEING_MAY),
+#             within bounds on the sessions it begins (snapshots.gd: a refusal is an "error").
 #
 # API 2 (activities): a being that joins with "media": <size> is given the film frames of a
 # screen it watches at that size: one binary frame per media entry with a frame_size, after the
@@ -84,16 +85,21 @@ extends Node
 const C = preload("res://scripts/consts.gd")
 const Scenarios = preload("res://scripts/scenarios.gd")
 const People = preload("res://scripts/people.gd")
-const Minds = preload("res://scripts/minds.gd")
 const House = preload("res://scripts/house.gd")
 const NetGate = preload("res://scripts/net_gate.gd")
 const NetJoin = preload("res://scripts/net_join.gd")
+const Address = preload("res://scripts/address.gd")
 const MAX_FAILURES := 5
 const MAX_SESSIONS := 32
 # A connection the world closed is dropped this long after, answered or not: Godot's
 # WebSocketPeer waits for the peer to answer a close for ever, and a peer that never does
 # would keep its place among the sessions (and be read) as long as it liked.
 const CLOSE_GRACE_MSEC := 5000
+# A visitor's lines waiting to be said (one a tick, typed or recognised); a typed line past
+# them is refused, a recognised one dropped: a visitor who types faster than the world ticks,
+# or a world that does not tick (lockstep with no being), cannot grow the server without
+# bound (world/server.py's VISITOR_SAYS).
+const VISITOR_SAYS := 16
 
 var world
 var server = TCPServer.new()
@@ -105,6 +111,7 @@ var admin_token = ""
 var admin_token_file = ""
 var asr_url = ""
 var asr_state = "off"             # off | on | refused (told to admin "hello")
+var asr_target: Dictionary = {}   # where its requests go: address.gd for_home's
 var _acc = 0.0
 var _capture_queue: Array = []
 var _status: Label
@@ -212,16 +219,8 @@ func start(the_world, options: Dictionary) -> bool:
 		"" if join.problem == "" else ", " + join.problem,
 		"may join as 'guest N'" if join.allow_guests else "are not let in (--allow-guests)"])
 	if not gate.start():
-		push_error("cannot open the door's loopback")
-		return false
-	asr_url = str(options.get("asr", "")).trim_suffix("/")
-	if asr_url != "" and not (asr_url.begins_with("http") and Minds.home_network(asr_url)):
-		print("No ASR: %s is not on the home network (the world never reaches the internet); visitors' voices are heard as sound only" % asr_url)
-		asr_url = ""
-		asr_state = "refused"
-	elif asr_url != "":
-		asr_state = "on"
-		print("Visitors' speech becomes words through %s/audio/transcriptions" % asr_url)
+		return false                         # why is said (net_gate.gd)
+	use_asr(str(options.get("asr", "")))
 	var bind = str(options.get("bind", "*"))
 	var err = server.listen(port, bind)
 	if err != OK:
@@ -238,6 +237,30 @@ func start(the_world, options: Dictionary) -> bool:
 		_status.add_theme_font_size_override("font_size", 14)
 		layer.add_child(_status)
 	return true
+
+
+## The ASR host the owner's voice goes to (--asr), if it may be used: an http address on the
+## home network, its name resolved once here and every address it has checked (address.gd
+## for_home); the requests go to that address with the name in their Host header, never to
+## whatever the name resolves to later. Otherwise visitors' voices are heard as sound only
+## (``asr_state`` "refused"; "off" with none given).
+func use_asr(url: String) -> void:
+	asr_url = url.strip_edges().trim_suffix("/")
+	asr_target = {}
+	asr_state = "off"
+	if asr_url == "":
+		return
+	var target: Dictionary = Address.for_home(asr_url) if asr_url.begins_with("http") \
+		else {"error": "not an http address"}
+	if str(target["error"]) != "":
+		print("No ASR: %s is not on the home network (the world never reaches the internet; %s); visitors' voices are heard as sound only" % [
+			asr_url, target["error"]])
+		asr_url = ""
+		asr_state = "refused"
+		return
+	asr_target = target
+	asr_state = "on"
+	print("Visitors' speech becomes words through %s/audio/transcriptions" % asr_url)
 
 
 ## The admin token when none was given: the one in the owner's token file if there is
@@ -296,10 +319,15 @@ func _physics_process(delta: float) -> void:
 func _process(_delta: float) -> void:
 	if pace == "lockstep":
 		# Lockstep ticks as soon as every connected being has acted, not at the next physics
-		# frame (60 a second): a fast brain is no longer held to 30-60 ticks a second. Nothing a
-		# being perceives depends on the frames between ticks: things are held still where the
-		# world puts them (_rest_at), a kicked ball rolls in its tick, the figures move by ticks,
-		# and the library's answers are waited for (_lockstep, activities.gd's waiting()).
+		# frame (60 a second): a fast brain is no longer held to 30-60 ticks a second. What a
+		# being sees does not depend on the frames between ticks: things are held still where
+		# the world puts them (_rest_at), a kicked ball rolls in its tick, the figures, what
+		# they hold, a fire's flicker and the particles (flames, snow) move by ticks
+		# (world.gd _step), and the library's answers are waited for (_lockstep, activities.gd's
+		# waiting()). Two things come in wall time, by design, and are never waited for: a
+		# person's model's reply (minds.gd: said at the first tick after it comes, however many
+		# ticks a fast brain made meanwhile) and a person-runner's (hosted people: lockstep
+		# counts beings only); so does a visitor's recognised speech (the ASR host).
 		_poll()
 		_lockstep()
 	if _status != null and Engine.get_process_frames() % 15 == 0:
@@ -748,7 +776,7 @@ func _handle(s, m: Dictionary) -> void:
 			if s.kind != "being" or s.name == "":
 				_send_text(s, {"type": "error", "error": "join first"})
 				return
-			var new_name = str(m.get("name", "")).strip_edges().left(40)
+			var new_name := NetJoin.clean_name(str(m.get("name", "")))      # one line, no markup
 			if join.taken(new_name) and not s.admin:
 				_send_text(s, {"type": "error", "error": "%s is a visitor's name: the being cannot take it" % new_name})
 				return
@@ -766,7 +794,9 @@ func _handle(s, m: Dictionary) -> void:
 				_host_message(s, t, m)
 				return
 			var text = str(m.get("text", "")).strip_edges().left(300)
-			if s.kind == "visitor" and text != "":
+			if s.kind == "visitor" and text != "" and s.say.size() >= VISITOR_SAYS:
+				_send_text(s, {"type": "error", "error": "too many words at once: this line was not said"})
+			elif s.kind == "visitor" and text != "":
 				s.say.append({"text": text, "source": "typed"})
 		"verb":
 			var vb = str(m.get("verb", "none"))
@@ -1074,7 +1104,15 @@ func _admin(s, t: String, m: Dictionary) -> void:
 		"control":
 			reply.merge(world.activities.control(str(m.get("op", "")), str(m.get("player", "tv")), m.get("item", null),
 				m.get("seconds", null), m.get("volume", null), null), true)
-		"snapshots": reply.merge(world.get_node("Snapshots").admin(m) if world.has_node("Snapshots") else {"error": "this world runs without --snapshots"}, true)
+		"snapshots":
+			if not world.has_node("Snapshots"):
+				reply["error"] = "this world runs without --snapshots"
+			else:
+				# The being's token is bounded in what it begins (snapshots.gd); a refusal is an error.
+				var r: Dictionary = world.get_node("Snapshots").admin(m, not join.is_admin(str(m.get("token", ""))))
+				reply.merge(r, true)
+				if r.has("error"):
+					reply["type"] = "error"
 		"catalogue":
 			var items = []
 			for item in world.activities.library.items:
@@ -1150,6 +1188,7 @@ func _transcribe_next(speaker: String) -> void:
 	var http = HTTPRequest.new()
 	http.timeout = 30.0
 	add_child(http)
+	Address.prepare(http, asr_target)
 	http.request_completed.connect(func(result: int, code: int, _h, data: PackedByteArray):
 		if result == HTTPRequest.RESULT_SUCCESS and code >= 200 and code < 300:
 			var parsed = JSON.parse_string(data.get_string_from_utf8())
@@ -1161,13 +1200,17 @@ func _transcribe_next(speaker: String) -> void:
 					line["confidence"] = snappedf(clampf(float(sure), 0.0, 1.0), 0.001)
 			if line["text"] != "":
 				for s in sessions:
-					if s.name == speaker:
+					if s.name == speaker and s.say.size() < VISITOR_SAYS:
 						s.say.append(line)
+					elif s.name == speaker:
+						print("ASR: %s has %d lines waiting to be said: one recognised was dropped" % [speaker, s.say.size()])
 		else:
 			print("ASR: %s did not answer (result %d, HTTP %d): %s was heard as sound only" % [asr_url, result, code, speaker])
 		http.queue_free()
 		_transcribe_next(speaker))
-	var err := http.request_raw(asr_url + "/audio/transcriptions", ["Content-Type: multipart/form-data; boundary=" + boundary],
+	var headers := PackedStringArray(["Content-Type: multipart/form-data; boundary=" + boundary])
+	headers.append_array(asr_target.get("headers", PackedStringArray()))
+	var err := http.request_raw(str(asr_target.get("url", asr_url)).trim_suffix("/") + "/audio/transcriptions", headers,
 		HTTPClient.METHOD_POST, body)
 	if err != OK:
 		print("ASR: cannot ask %s (error %d): %s was heard as sound only" % [asr_url, err, speaker])
