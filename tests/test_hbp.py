@@ -227,6 +227,20 @@ def test_compose_env_names_images_ids_and_the_anchors():
     assert hbp.compose_files(cfg) == [hbp.COMPOSE, hbp.DEPLOY / "compose.selfchange.yaml"]   # the gate's sandbox: default
 
 
+def test_the_doors_upstreams_keep_their_port_for_an_ipv6_address():
+    # nginx reads an upstream's last colon as its port: an IPv6 address goes in brackets,
+    # and one given without a port gets the default (the world's 8800, the anchors' 2222).
+    for given, world in (("fd00::5", "[fd00::5]:8800"), ("[fd00::5]", "[fd00::5]:8800"),
+                         ("[fd00::5]:9000", "[fd00::5]:9000"), ("ws://[fd00::5]:8800/ws", "[fd00::5]:8800"),
+                         ("worldpc", "worldpc:8800"), ("192.168.1.20:9000", "192.168.1.20:9000")):
+        assert hbp.world_target(_cfg("spark", spark={"world": given})) == world, given
+    for given, anchors in (("hbp-anchor@fd00::7", "[fd00::7]:2222"), ("[fd00::7]", "[fd00::7]:2222"),
+                           ("hbp-anchor@[fd00::7]:2200", "[fd00::7]:2200"), ("nas.lan", "nas.lan:2222")):
+        assert hbp.anchors_target(_cfg("spark", spark={"anchors": given})) == anchors, given
+    conf = hbp.door_conf(_cfg("spark", spark={"world": "fd00::5", "anchors": "fd00::7"}))
+    assert "proxy_pass [fd00::5]:8800;" in conf and "proxy_pass [fd00::7]:2222;" in conf
+
+
 def test_profiles_follow_the_roles_and_what_setup_was_given():
     cfg = _cfg("world", "gpu", world={"people": True, "library": "/srv/films"},
                gpu={"features_join": "CODE1"})

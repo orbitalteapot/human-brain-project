@@ -415,13 +415,24 @@ def env_file(values: Dict[str, object]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def host_port(text: str, port: int) -> str:
+    """``text`` (a name or an address, an IPv6 one bracketed or not, with or without a port)
+    as nginx's ``host:port``: ``port`` when it names none, and an IPv6 address in brackets, so
+    its own colons are never read as the port's."""
+    if text.startswith("["):
+        host, _, rest = text[1:].partition("]")
+        return f"[{host}]:{(rest[1:] if rest.startswith(':') else '') or port}"
+    if text.count(":") > 1:                                   # an IPv6 address without brackets
+        return f"[{text}]:{port}"
+    return text if ":" in text else f"{text}:{port}"
+
+
 def world_target(cfg: dict) -> str:
     """The world PC's host:port, for the door's relay (empty: none, or one machine)."""
     text = (cfg["spark"].get("world") or "").strip()
     if not text or single(cfg):
         return ""
-    text = text.split("://", 1)[-1].split("/", 1)[0]
-    return text if ":" in text.strip("[]").rsplit("]", 1)[-1] else f"{text}:8800"
+    return host_port(text.split("://", 1)[-1].split("/", 1)[0], WORLD_PORT)
 
 
 def anchors_target(cfg: dict) -> str:
@@ -430,21 +441,14 @@ def anchors_target(cfg: dict) -> str:
     text = (cfg["spark"].get("anchors") or "").strip()
     if not text:
         return ""
-    text = text.split("@", 1)[-1]
-    return text if ":" in text else f"{text}:{cfg['anchors'].get('port') or 2222}"
+    return host_port(text.split("@", 1)[-1], cfg["anchors"].get("port") or 2222)
 
 
 def gateway_target(cfg: dict) -> str:
     """The gateway PC's host:port, for the door's relay (empty: none, or the gateway is here)."""
     if gateway_mode(cfg) != "relay":
         return ""
-    text = cfg["spark"]["gateway"].strip().split("://", 1)[-1].split("/", 1)[0]
-    if text.startswith("["):
-        host, _, rest = text[1:].partition("]")
-        return f"[{host}]:{rest[1:] if rest.startswith(':') else GATEWAY_PORT}"
-    if text.count(":") > 1:                                   # an IPv6 address without brackets
-        return f"[{text}]:{GATEWAY_PORT}"
-    return text if ":" in text else f"{text}:{GATEWAY_PORT}"
+    return host_port(cfg["spark"]["gateway"].strip().split("://", 1)[-1].split("/", 1)[0], GATEWAY_PORT)
 
 
 def code_writer_target(cfg: dict) -> str:
