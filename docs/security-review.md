@@ -1074,6 +1074,96 @@ NVIDIA's spec). docs/rehearsal.md's checklist has the Spark's checks.
 
 ---
 
+## The owner's console and its manager (added after the review)
+
+The console (`brain/console/`, [setup.md](setup.md#the-owners-console)) is one page in the
+browser for everything the owner does: talking to the life, its mind, its machines, its size,
+its nights, its data. It can do things no other page here can: move a part of the life to
+another machine, set the size a new brain is born with, ask for growth, send the whole life on a
+training trip and bring it home, back it up, approve or undo the being's changes to its own code,
+pair a new machine. So it is held to more than the pages.
+
+**What runs where.** The page runs nothing: its three files hold no data, and everything it
+shows or asks goes to the **manager** (`manager.py`), one small process on the main machine
+under **the owner's own account** (a systemd user unit, `hbp-console.service`, that `./hbp up`
+starts; `NoNewPrivileges`, `UMask=0077`). Not the life's account and not a container: it acts
+through the owner's `./hbp`, from the owner's checkout (which the life cannot write; it has its
+own clone in its volume), with the owner's Docker. A container would have needed the Docker
+socket (root on the machine, so no boundary gained), the owner's settings folder and the
+repository at the host's own paths (compose's bind mounts are host paths): the same power, less
+plainly. It listens on the **loopback address only** (it refuses any other), so its one way in
+from the network is the **door** (nginx on the host's network), which serves it on port 8070 to
+the home network alone (Docker's own networks denied first, as for the pages: the life's
+container cannot reach it) and hands it each client's own address in `X-Forwarded-For`.
+
+**Who it answers** (`manager.refusal`, `tests/test_console.py`):
+
+* a peer that is the door (loopback), and a client the door says is on the home network and
+  outside Docker's networks (`HBP_NOT_HOME`; the header is set by the door, never passed on from
+  the client);
+* a `Host` that is a home-network name (`trusted_host`: no DNS rebinding), and, when a browser
+  sends `Origin`, this page's own origin (`same_origin`; `null` refused);
+* everything but the page's own files: `Authorization: Bearer <console token>`, compared in
+  constant time. The **console token** (`~/.config/hbp/console-token`, 32 random hexadecimal
+  digits, 0600, refused if others may read it) is the owner's alone and is **never given to any
+  container** (no compose file names it). It is deliberately not the page token: the life holds
+  a copy of the page token (its own page checks it), and the life's code may change itself
+  through the gate, so a token the life knows must not open what can send it away or approve its
+  own changes;
+* a `POST` only as `application/json`, at most 64 kB (a cross-site page cannot send it without a
+  preflight, and the token is a header no other page can set); no other method.
+
+**What it does.** Only the fixed list in `actions.py`: `place`, `place_auto`, `fit_apply`, `grow`,
+`trip_out`, `trip_home`, `backup_now`, `changes_approve`, `changes_undo`, `add_machine`. Each
+argument is checked against its own rule (a part from a fixed set, a machine's name by pattern,
+a card's index in range, a number in range, `USER@HOST` by pattern, a change's id by pattern) and
+only then made into `./hbp` words, which are run as a list, never through a shell. Nothing else
+can be asked: no command, no path, no option the rules did not make (the trip's
+`--include-all-biometrics` and `--force`, `trip home --now`, `restore`, `down`, `as-life`, `owner`
+cannot be reached from the page at all: they stay at the terminal). Every action takes **two
+steps**: a proposal (checked, shown with its exact command and, for a move, its preview) and a
+confirmation of that proposal's id, once, within five minutes; the ones that cost something
+(a stateful part's move, a trip out or home, approving or undoing a change of its code) need a
+word typed exactly (the machine's name, "send it away", the change's id). One action runs at a
+time. Every step is appended to the console's own log (`~/.config/hbp/console/actions.jsonl`,
+0600, never rewritten), and the decision ("asked", before it runs) and its outcome ("done") are
+written to the research record as the owner's `owner.console` rows, through the owner's tools
+container, as `./hbp resume` and `./hbp trip` write theirs (the writer reads who asks from the
+socket). While the life is away on a trip its record is with it, and nothing is written here.
+
+**What it shows.** Read-only `./hbp` (`status --json`, `fit --json`, `grow --plan`, `changes
+list`), the record read-only in the owner's container (`brain/console/nights.py`, `recorder
+status`), the owner's settings folder. The page inserts everything a machine or the life wrote
+as text (`textContent`), never as markup; its content security policy lets it load only its own
+files (`default-src 'none'`, `script-src 'self'`, `style-src 'self'`, `connect-src 'self'`), be
+framed by nothing (`frame-ancestors 'none'`), and frame only the life's page on the same host.
+
+**Talk and Mind.** The page frames the life's own two pages (sandboxed: scripts, same origin
+and forms, no top navigation). Their origin is the life's (port 8080), not the console's
+(8070), so what the life's page runs can never read the console token or call the manager. The
+life's two pages may be framed by the console's origin on the same host alone
+(`frame-ancestors 'self' http://HOST:8070`, `brain/interface/server.py` `frame_policy`); every
+other route of the life's page keeps `X-Frame-Options: DENY`. The console hands them the page
+token by `postMessage`, addressed to the life's origin only, after the framed page asked
+(`hbp-page-ready`); the life's page takes it only from its parent frame on the same host. The
+page token was the life's to know already: nothing new reaches it.
+
+**What remains.**
+
+* *The console token is the house's key within the list above.* Whoever holds it, on the home
+  network, can move parts, ask for growth, send the life away to a machine they reach by ssh
+  (with the owner's key on the main machine: `trip out` runs as the owner), or undo a change. It
+  is kept like the owner's other secrets (0600, in the owner's settings, in the backup's
+  settings.tar), typed once per browser tab and kept in that tab's `sessionStorage` (never in a
+  URL, a cookie or a file). The typed confirmations stop a stray click, not someone with the
+  token. Accepted: the owner's own key.
+* *The owner's account runs Docker* (in the `docker` group: root on the machine). The manager
+  adds no power the owner's terminal did not have; it narrows it to the list.
+* *A local account on the main machine* can reach the manager's loopback port directly and send
+  any `X-Forwarded-For`; it still needs the console token.
+* *The life's page, framed,* could draw something misleading inside its own frame (it is the
+  being's page, as it was before); it cannot reach the console's frame, storage or manager.
+
 ## For the research API merge (`service.py`, `client.py`, `brain/interface/server.py`)
 
 Check, once merged. The status of each item, as checked after the merge, is in brackets.
@@ -1151,6 +1241,8 @@ to `net_server.gd` are confined to these:
 ---
 
 ## Tests
+
+The owner's console (found after the review): `tests/test_console.py` — only the allow-list's actions are taken and every argument is checked (a part, a name, an index, a number, `USER@HOST`, an id; no option a value could become); an action runs only after its proposal is confirmed, once, within five minutes, with the typed word where one is asked; the manager answers the door (loopback) alone, binds loopback alone, refuses a client off the home network or in Docker's networks, an internet name in `Host`, another origin, no token or the wrong one, a body that is not JSON or too large, any other method; each action is logged (0600) and its decision and outcome written to the record as the owner's `owner.console` rows, and not while the life is away; the console token is 0600, refused when others may read it, and in no compose file; the door serves the console to the home network and the manager on loopback; the page's files load nothing from elsewhere and insert no markup. `tests/test_security_pages.py`: the life's two pages may be framed by the console on the same host alone, every other route still `DENY`.
 
 The welfare pause (H1, found after the review): `tests/test_security_welfare_pause.py` — a
 night report at 14:00 leaves the pause in place, kept as a plain row with a note saying so;

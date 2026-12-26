@@ -193,6 +193,7 @@ where the pages are:
 - `http://spark:8080/mind`: the life's page; it asks for the page token once per tab
   (`~/.config/hbp/page-token`). The research API is on the same port with its own token.
 - `http://spark:8090`: the research page, with the research token.
+- `http://spark:8070`: the owner's console, with the console token (below, "The owner's console").
 
 Both answer the home network only, under a home-network name (an address, a single-label
 name, `.local`, or a name in `--home-names`), through the door, which hands the page each
@@ -315,6 +316,46 @@ passed the whole test suite, contained in the gate container ...` (a throwaway r
 author `Self-change` in its clone's history. Where the gate asks instead, the log and `./hbp
 check` say why. To leave the profiles (and the gate container) out: `./hbp setup spark
 --no-self-change-sandbox`; then every change waits for you.
+
+## The owner's console
+
+One page in your browser for everything you do with the life: `http://spark:8070/` (your main
+machine's name), from the home network. It asks once per tab for **your console token**,
+`~/.config/hbp/console-token` on the main machine (yours alone; `./hbp console token` makes it, and
+`./hbp up` does too). It is not the page token: no container is ever given it.
+
+| Section | What it shows | What it does (each asks you first, then is written to the record) |
+|---|---|---|
+| **Talk** | the life's own conversation page (camera, microphone, what it says) | |
+| **Mind** | the live mind page (its regions, the self, its choices, its tools) | approve or reject its tools, as on `/mind` |
+| **Machines** | every machine as a card: its GPUs (name, memory, compute capability), RAM, CPU, load, health, last report (an absent one greyed, with when it last reported); every part (the life and its brain, the teacher, the senses, the world, the speech recogniser, the household's models, the web gateway, core shards) as a block on the card that runs it | drag a block to another card or machine (or tap it, or press Enter on it, and choose): a preview says what it needs of the memory there, what is free, the brain's seconds a moment against its 2 s budget (resident on a large card, then offload, then the CPU, in that order of preference) and what restarts, before you confirm (`./hbp place`); pair a new machine (`./hbp add`: its join code, and what to run on it once) |
+| **Scale** | `./hbp fit`'s sizes as a chart: each brain's day and night need against what the machine has, whether it fits, its seconds a moment, how its nights train; the recommended and the largest marked | what-ifs (twice the RAM, another card in a machine, another PC, a Spark, a rented GPU, a machine taken away: `./hbp fit --with/--without`); set the size a new brain is born with (`./hbp fit --apply`); grow the living brain (`./hbp grow`, after its `--plan`) |
+| **Nights** | last night's phases (what each did, kept or undone, cut short), what of the brain trained on a partial night, its changes to its own code; the rotation of layers over the next nights | approve or undo a change of its code (`./hbp changes`) |
+| **Data** | the last good backup and the nights you can go back to, the disk and the days it lasts, where the life is (home, or away on a trip) | back up now, send it on a training trip, bring it home |
+| **Research** | the record as its writer says it; what the console did (its log) | links to the research page and blind coding (the research token) |
+
+**How it runs.** The page runs nothing. A small manager (`brain/console/manager.py`) on the main
+machine answers it, as you (a systemd user unit, `hbp-console.service`, that `./hbp up` starts;
+`journalctl --user -u hbp-console` is its log), on the loopback address only: the door serves it
+on port 8070 to the home network. It runs nothing but a fixed list of `./hbp` commands, each
+argument checked; every action is a proposal you confirm (typing a word for those that cost
+something), logged in `~/.config/hbp/console/actions.jsonl` and written to the record as yours
+([security-review.md](security-review.md#the-owners-console-and-its-manager-added-after-the-review)).
+To keep it running when you are logged out: `loginctl enable-linger $USER` (`./hbp up` says so
+when it is needed). Without a systemd user manager, `./hbp console serve` runs it in a terminal.
+
+**Where each part runs: the placement plan.** `~/.config/hbp/placement.json` says, for each part,
+the machine and the card (by nvidia-smi's index, or the CPU) it runs on, and for the life how the
+brain is held (`resident`, `offload` or `cpu`); `brain/console/placement.py` documents the format.
+`./hbp place` shows it, `./hbp place --auto` takes what `./hbp fit` places, `./hbp place senses
+xeon:1` moves one part (`./hbp place people xeon:cpu`: on no card); each is checked against the
+cards (a teacher never on a card older than Turing, a gateway never on a card) and applied here
+with `./hbp up`, each GPU container pinned to its card. The life and the world keep what they
+lived: they move to another machine with their data, never by a stop and a start.
+
+**To see it without the machines:** `python -m brain.console.demo --set owner` (stand-in machines:
+a 12-core Xeon with 128 GB, a GTX 1080 and a GTX 1070, and a laptop with an RTX 2060; `--set spark`:
+the Spark set), then `http://127.0.0.1:18070/` with the token it prints. It runs nothing.
 
 ## The world PC
 
