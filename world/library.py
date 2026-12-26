@@ -510,8 +510,8 @@ class Library:
                     continue
                 path = Path(folder) / name
                 kind = _kind_of(path)
-                if kind is None:
-                    continue
+                if kind is None or path.is_symlink():
+                    continue                                   # a link may lead anywhere: not followed
                 rel = path.relative_to(self.root).as_posix()
                 item = Item(_item_id(kind, rel), kind, title_of(path), path, added=path.stat().st_mtime)
                 try:
@@ -570,10 +570,23 @@ class Library:
 
     # ---------------------------------------------------------------- catalogue --
     def get(self, item_id: str) -> Item:
-        """The item ``item_id``; KeyError for one the library does not hold."""
+        """The item ``item_id``; KeyError for one the library does not hold, and for one whose
+        file has become a link, or lies outside the folder, since it was scanned (nothing is
+        read through a link: ``scan``)."""
         if item_id not in self.items:
             raise KeyError(f"nothing in the library is called {item_id!r}")
-        return self.items[item_id]
+        item = self.items[item_id]
+        if not self._inside(item.path):
+            raise KeyError(f"{item_id} is no longer a file of the library's own")
+        return item
+
+    def _inside(self, path: Path) -> bool:
+        """Whether ``path`` is a file of the library's own: not a link, and inside its folder
+        when every link on the way is resolved."""
+        try:
+            return not path.is_symlink() and path.resolve().is_relative_to(self.root.resolve())
+        except OSError:
+            return False
 
     def catalogue(self, kind: Optional[str] = None) -> List[Dict[str, object]]:
         """Every item (of ``kind``, when given) as the catalogue lists it (``Item.to_dict``)."""

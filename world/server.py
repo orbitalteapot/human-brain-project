@@ -119,6 +119,8 @@ import asyncio
 import json
 import math
 import secrets
+import sys
+import traceback
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -134,6 +136,9 @@ from .world import World
 
 #: The longest text frame a socket may send (every message here is small JSON).
 MAX_MESSAGE = 256 * 1024
+#: A visitor's lines waiting to be said (one a tick); a line past them is refused, so a
+#: client that types faster than the world ticks cannot grow the server without bound.
+VISITOR_SAYS = 16
 
 
 def refusal(client: Optional[str], headers) -> Optional[str]:
@@ -234,10 +239,17 @@ class Hub:
                 visitor["verb"] = None
                 world.set_action(name, Action(forward=visitor["forward"], strafe=visitor["strafe"],
                                               turn=visitor["turn"], say=say, verb=verb, target=target))
-            world.step()
+            try:
+                world.step()
+                if self.runner is not None:
+                    self.runner.update(world)
+            except Exception:                           # noqa: BLE001 — said, and the world goes on
+                # A defect in one tick must not stop the clock for everyone (the realtime task
+                # would die with it, and lockstep would take the acting being's connection):
+                # it is printed in full, and those waiting still get their observations.
+                print(f"world: tick {world.tick} failed; the world goes on:\n{traceback.format_exc()}",
+                      file=sys.stderr, flush=True)
             self.ticks += 1
-            if self.runner is not None:
-                self.runner.update(world)
             for name, being in list(self.beings.items()):
                 if being["waiting"]:
                     being["waiting"] = False
@@ -271,30 +283,41 @@ class Hub:
         speed`` seconds of real time, giving up on catching up once it falls more than a
         second behind. In lockstep, while beings are joined, their acts drive the ticks, and
         this only looks every 50 ms for a being that has kept the others waiting too long
-        (``maybe_lockstep``)."""
+        (``maybe_lockstep``). A tick that fails is printed in full and the clock goes on."""
         loop = asyncio.get_running_loop()
         next_at = loop.time()
         while True:
-            if self.pace == "lockstep" and self.beings:
+            lockstep = self.pace == "lockstep" and bool(self.beings)
+            if lockstep:
                 await asyncio.sleep(0.05)              # lockstep ticks are driven by the beings
-                await self.maybe_lockstep(waited=True)  # ... and by the patience with a silent one
+            else:
+                next_at += TICK_SECONDS / self.speed
+            try:
+                if lockstep:
+                    await self.maybe_lockstep(waited=True)  # ... and by the patience with a silent one
+                else:
+                    await self.tick()
+            except Exception:                           # noqa: BLE001 — said; the clock goes on
+                print(f"world: a tick failed; the world goes on:\n{traceback.format_exc()}",
+                      file=sys.stderr, flush=True)
+            if lockstep:
                 continue
-            next_at += TICK_SECONDS / self.speed
-            await self.tick()
             await asyncio.sleep(max(0.0, next_at - loop.time()))
             if loop.time() - next_at > 1.0:            # fell far behind: do not try to catch up
                 next_at = loop.time()
 
     async def maybe_lockstep(self, waited: bool = False) -> None:
-        """Tick when every being lockstep waits for has acted (an act just came); with
-        ``waited`` (the run loop), when one has not acted for ``lockstep_patience`` seconds
-        while the others waited: it is left out until it acts again."""
+        """Tick when every being lockstep waits for has acted (an act just came, or, seen by
+        the run loop, the one it still waited for has left); with ``waited`` (the run loop),
+        when one has not acted for ``lockstep_patience`` seconds while the others waited: it
+        is left out until it acts again. A tick another caller has just taken is not taken
+        again (``tick``)."""
         if self.pace != "lockstep":
             return
         counted = [(name, b) for name, b in self.beings.items() if not b.get("left_out")]
         silent = [(name, b) for name, b in counted if b["action"] is None]
-        if len(silent) == len(counted) or (waited and not silent):
-            return                                      # nobody acted, or the act that came last ticks
+        if len(silent) == len(counted):
+            return                                      # nobody has acted for the coming tick
         if silent:
             now = asyncio.get_running_loop().time()
             if self.first_act is None:
@@ -638,12 +661,17 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                         visitor[axis] = 0.0 if math.isnan(value) else max(-1.0, min(1.0, value))
                 elif kind_of == "say" and name in hub.visitors:
                     text = str(message.get("text", "")).strip()[:300]
-                    if text:
-                        hub.visitors[name]["say"].append(text)
+                    waiting = hub.visitors[name]["say"]
+                    if text and len(waiting) >= VISITOR_SAYS:     # said one a tick: not a backlog
+                        await ws.send_text(json.dumps({"type": "error", "error": "too many words at once: "
+                                                       "this line was not said"}))
+                    elif text:
+                        waiting.append(text)
                 elif kind_of == "verb" and name in hub.visitors:
                     verb = message.get("verb", "none")
-                    if verb in VERBS:
-                        hub.visitors[name]["verb"] = (verb, message.get("target"))
+                    target = message.get("target")
+                    if verb in VERBS:                  # a target is an id (text), never other JSON
+                        hub.visitors[name]["verb"] = (verb, target[:80] if isinstance(target, str) else None)
                 elif kind_of in ("screen", "radio") and name in hub.visitors:
                     # The owner's remote for the television and the radio (API 2).
                     reply: Dict[str, Any] = {"type": "control", "ok": False, "error": "no activities here"}
@@ -692,8 +720,13 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                     async with hub.lock:
                         host["channel"].release()      # back to the routine and the templates
             elif name is not None:
-                hub.beings.pop(name, None)            # the body stays; only the connection goes
-                if hub.visitors.pop(name, None) is not None:
+                # Only this connection's own entry: the same name may have joined again on a
+                # newer connection before this one was seen to end (a dropped link the
+                # keepalive gave up on late), and that one stays.
+                if hub.beings.get(name, {}).get("socket") is ws:
+                    hub.beings.pop(name, None)        # the body stays; only the connection goes
+                if hub.visitors.get(name, {}).get("socket") is ws:
+                    hub.visitors.pop(name, None)
                     async with hub.lock:
                         world.leave(name)              # a visitor's avatar leaves with them
 

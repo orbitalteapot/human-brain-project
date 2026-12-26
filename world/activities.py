@@ -436,10 +436,19 @@ class Activities:
     def control(self, op: str, player: str = "tv", item: Optional[str] = None, seconds: Optional[float] = None,
                 volume: Optional[float] = None, who=None) -> Dict[str, object]:
         """The remote: ``play`` [item], ``pause``, ``resume``, ``toggle``, ``seek`` (to
-        ``seconds``), ``skip`` (by ``seconds``), ``stop``, ``next``, ``volume``."""
+        ``seconds``), ``skip`` (by ``seconds``), ``stop``, ``next``, ``volume``. A moment or a
+        volume that is not a finite number is refused (any visitor holds the remote, and a NaN
+        kept here would reach every page and snapshot)."""
         p = self.screens.get(player) or self.radios.get(player)
         if p is None:
             return {"ok": False, "error": f"there is no {player} here"}
+        for name, value in (("seconds", seconds), ("volume", volume)):
+            try:
+                finite = value is None or math.isfinite(float(value))
+            except (TypeError, ValueError):
+                finite = False
+            if not finite:
+                return {"ok": False, "error": f"{name} must be a number"}
         if op == "play":
             if item:
                 try:

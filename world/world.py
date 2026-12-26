@@ -109,6 +109,14 @@ def _r(value: float) -> float:
     return round(float(value), 4)
 
 
+def _number(value) -> float:
+    """A part of an action as a number: NaN (a brain that diverged) is no motion at all,
+    since clamping keeps it (``max`` and ``min`` pass NaN through) and the body would be
+    nowhere for good; an infinity is clamped like any number past the limit."""
+    value = float(value)
+    return 0.0 if math.isnan(value) else value
+
+
 def _smooth(edge0: float, edge1: float, x: float) -> float:
     t = min(max((x - edge0) / (edge1 - edge0), 0.0), 1.0)
     return t * t * (3.0 - 2.0 * t)
@@ -846,7 +854,8 @@ class World(WorldClient):
         body's skills when it has a body file), its words, the page on its computer, its gaze;
         while a skill runs its own controllers move it and its walking and turning wait; else
         it turns (not while seated on furniture or lying) and walks (standing only: told so,
-        at most every five seconds, when it tries otherwise)."""
+        at most every five seconds, when it tries otherwise). Each motion is clamped to -1..1,
+        and a NaN in one is no motion (``_number``)."""
         if agent.asleep:
             if action.verb == "wake":
                 self._wake(agent, "you woke up")
@@ -862,8 +871,8 @@ class World(WorldClient):
         if action.page is not None and self.activities is not None:
             self.activities.show(agent, action.page)       # its computer's screen (docs/computer.md)
         look = action.look or (0.0, 0.0)
-        agent.gaze_yaw = min(max(agent.gaze_yaw + float(look[0]), -agent.gaze_yaw_limit), agent.gaze_yaw_limit)
-        agent.gaze_pitch = min(max(agent.gaze_pitch + float(look[1]), -agent.gaze_pitch_limit),
+        agent.gaze_yaw = min(max(agent.gaze_yaw + _number(look[0]), -agent.gaze_yaw_limit), agent.gaze_yaw_limit)
+        agent.gaze_pitch = min(max(agent.gaze_pitch + _number(look[1]), -agent.gaze_pitch_limit),
                                agent.gaze_pitch_limit)
         if agent.skill is not None:
             # Its own controllers move it while a skill runs: walking and turning wait.
@@ -871,9 +880,9 @@ class World(WorldClient):
             self.skills.advance(agent)
             agent.bumping = None
             return
-        turn = min(max(float(action.turn), -1.0), 1.0)
-        forward = min(max(float(action.forward), -1.0), 1.0)
-        strafe = min(max(float(action.strafe), -1.0), 1.0)
+        turn = min(max(_number(action.turn), -1.0), 1.0)
+        forward = min(max(_number(action.forward), -1.0), 1.0)
+        strafe = min(max(_number(action.strafe), -1.0), 1.0)
         if agent.posture in ("standing", "sitting") and turn:
             if agent.posture == "standing" or agent.seat is None:
                 agent.heading = wrap(agent.heading + turn * agent.turn_rate * TICK_SECONDS)

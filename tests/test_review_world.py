@@ -1,0 +1,411 @@
+"""Defects a review of ``world/`` found, each pinned by the test that showed it.
+
+The reference world's server (``world/server.py``) is driven in process through Starlette's
+test client, which runs its lifespan (and so the world's clock) on a thread of its own.
+"""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from world import World
+
+pytest.importorskip("websockets")
+pytest.importorskip("httpx")
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from world.server import create_app  # noqa: E402
+
+ADMIN = "review-world-admin-" + "0" * 24
+BEING = "review-world-being-" + "1" * 24
+
+
+def _app(world: World, pace: str = "realtime", speed: float = 8.0, **options):
+    return create_app(world, pace, speed, admin_token=ADMIN, being_token=BEING, **options)
+
+
+def _wait(condition, seconds: float = 5.0) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.02)
+    return condition()
+
+
+# ------------------------------------------------------------------ the server's clock
+def test_a_visitors_odd_target_does_not_stop_the_worlds_clock():
+    """A visitor (a guest, when guests are let in) sent a verb whose target was not an id:
+    the next tick raised inside the world, the clock's task died with it, and the world
+    stood still for everyone, silently."""
+    world = World(seed=0, start="12:00", people=False)
+    app = _app(world, allow_guests=True)
+    with TestClient(app) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "join", "name": "x", "kind": "visitor"})
+        assert ws.receive_json()["type"] == "joined"
+        ws.send_json({"type": "verb", "verb": "point", "target": 7})
+        ws.send_json({"type": "verb", "verb": "touch", "target": {"id": "cup"}})
+        before = world.tick
+        assert _wait(lambda: world.tick > before + 5), "the world's clock stopped"
+        assert not app.state.hub.task.done()
+
+
+def test_a_tick_that_fails_is_said_and_the_clock_goes_on(capsys):
+    """Whatever goes wrong inside one tick, the realtime clock keeps ticking (and says what
+    failed), rather than its task dying without a word."""
+    world = World(seed=0, start="12:00", people=False)
+    step, failed = world.step, []
+
+    def flaky(ticks: int = 1) -> None:
+        if not failed:
+            failed.append(True)
+            raise RuntimeError("a defect in one tick")
+        step(ticks)
+
+    world.step = flaky
+    app = _app(world)
+    with TestClient(app):
+        assert _wait(lambda: failed and world.tick > 5), "the world's clock stopped"
+        assert not app.state.hub.task.done()
+    assert "a defect in one tick" in capsys.readouterr().err
+
+
+def test_a_visitors_tick_that_fails_is_said_and_the_clock_goes_on(capsys):
+    """The same for what is sent after the step: the world's state for the visitors."""
+    world = World(seed=0, start="12:00", people=False)
+    snapshot, failed = world.snapshot, []
+
+    def flaky():
+        if not failed:
+            failed.append(True)
+            raise RuntimeError("a defect in the visitors' state")
+        return snapshot()
+
+    world.snapshot = flaky
+    app = _app(world, allow_guests=True)
+    with TestClient(app) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "join", "name": "x", "kind": "visitor"})
+        assert ws.receive_json()["type"] == "joined"
+        assert _wait(lambda: failed and world.tick > 5), "the world's clock stopped"
+        assert not app.state.hub.task.done()
+    assert "a defect in the visitors' state" in capsys.readouterr().err
+
+
+# ------------------------------------------------------------------ reconnects
+def test_a_being_that_joined_again_is_not_dropped_when_its_old_connection_ends():
+    """A being's connection that went quiet (a Wi-Fi drop, a restarted life) is seen to end
+    only when the server's keepalive gives up on it, after the life has joined again on a new
+    one. The old connection's end took the new one out of the hub: its acts were then passed
+    over without an answer, and the life waited for an observation that never came."""
+    world = World(seed=0, start="12:00", people=False)
+    app = _app(world)
+    with TestClient(app) as client, client.websocket_connect("/ws") as new:
+        old = client.websocket_connect("/ws").__enter__()
+        old.send_json({"type": "join", "name": "Ada", "kind": "being", "token": BEING})
+        assert old.receive_json()["type"] == "observation"
+        new.send_json({"type": "join", "name": "Ada", "kind": "being", "token": BEING})
+        assert new.receive_json()["type"] == "observation"
+        old.__exit__(None, None, None)                 # the old connection's end is seen now
+        assert _wait(lambda: app.state.connections == 1)
+        assert "Ada" in app.state.hub.beings, "the new connection was dropped with the old"
+        tick = world.tick
+        new.send_json({"type": "act", "action": {"forward": 1.0}})
+        message = new.receive_json()
+        assert message["type"] == "observation" and message["observation"]["tick"] > tick
+
+
+def test_a_visitor_on_two_pages_keeps_the_one_still_open():
+    """The owner opened the page twice under one name: closing the older page took the newer
+    one's avatar out of the world and left that page joined to nothing."""
+    world = World(seed=0, start="12:00", people=False)
+    app = _app(world)
+    with TestClient(app) as client, client.websocket_connect("/ws") as new:
+        old = client.websocket_connect("/ws").__enter__()
+        for ws in (old, new):
+            ws.send_json({"type": "join", "name": "Owner", "kind": "visitor", "token": ADMIN})
+            assert ws.receive_json()["type"] == "joined"
+        old.__exit__(None, None, None)
+        assert _wait(lambda: app.state.connections == 1)
+        assert "Owner" in world.names and "Owner" in app.state.hub.visitors
+
+
+# ------------------------------------------------------------------ lockstep
+def test_lockstep_goes_on_when_the_being_it_waited_for_leaves():
+    """In lockstep, Ada acted and the world waited for Bo; Bo's connection then ended. Every
+    being still joined had acted, but nothing ticked: the act that came last ticks, and none
+    was coming. Ada waited for its observation for ever."""
+    world = World(seed=0, start="12:00", people=False)
+    app = _app(world, pace="lockstep")
+    with TestClient(app) as client, client.websocket_connect("/ws") as ada:
+        bo = client.websocket_connect("/ws").__enter__()
+        for ws, name in ((ada, "Ada"), (bo, "Bo")):
+            ws.send_json({"type": "join", "name": name, "kind": "being", "token": BEING})
+            assert ws.receive_json()["type"] == "observation"
+        tick = world.tick
+        ada.send_json({"type": "act", "action": {"forward": 1.0}})
+        time.sleep(0.2)
+        assert world.tick == tick                      # waiting for Bo, as lockstep does
+        bo.__exit__(None, None, None)                  # Bo's connection ends without acting
+        assert _wait(lambda: world.tick > tick, 3.0), "lockstep waits for a being that has gone"
+        assert ada.receive_json()["type"] == "observation"
+
+
+# ------------------------------------------------------------------ the world's physics
+def test_an_action_that_is_not_a_number_moves_nothing():
+    """A brain that diverged sends NaN: the clamp to -1..1 let it through (``max`` and
+    ``min`` keep NaN), the body's position and gaze became NaN for good, and every snapshot
+    after carried NaN, which the owner's page cannot even parse."""
+    import json
+    import math
+
+    from world import Action
+
+    world = World(seed=0, start="12:00", people=False)
+    start = world.join("Ada").body
+    nan, inf = float("nan"), float("inf")
+    obs = world.act("Ada", Action(forward=nan, strafe=nan, turn=nan, look=(nan, inf)))
+    assert all(math.isfinite(v) for v in (*obs.body.position, obs.body.heading, *obs.body.gaze))
+    assert obs.body.position == start.position and obs.body.heading == start.heading
+    assert "NaN" not in json.dumps(world.snapshot())
+    obs = world.act("Ada", Action(forward=inf))        # infinity is the most it may: a full step
+    assert all(math.isfinite(v) for v in obs.body.position) and obs.body.position != start.position
+
+
+# ------------------------------------------------------------------ a client's resources
+def test_a_visitors_words_waiting_to_be_said_are_bounded():
+    """A visitor's lines wait to be said one a tick, but up to 250 came a second (its message
+    budget) against five ticks: a guest typing by script grew the server's memory without
+    bound and its avatar spoke stale lines for hours."""
+    world = World(seed=0, start="12:00", people=False)
+    app = _app(world, speed=0.001, allow_guests=True)          # no tick while it types
+    with TestClient(app) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "join", "name": "x", "kind": "visitor"})
+        joined = ws.receive_json()
+        for i in range(200):
+            ws.send_json({"type": "say", "text": f"line {i} " + "y" * 280})
+        ws.send_json({"type": "catalogue"})                    # answered after every line before it
+        while ws.receive_json()["type"] != "catalogue":
+            pass
+        waiting = app.state.hub.visitors[joined["name"]]["say"]
+        assert 0 < len(waiting) <= 16
+
+
+# ------------------------------------------------------------------ the robot's safety layer
+class _Body:
+    """A robot driver that only remembers what it was told to start."""
+
+    def __init__(self):
+        self.started = []
+
+    def limit(self, *_):
+        pass
+
+    def heartbeat(self, *_):
+        pass
+
+    def estop(self) -> bool:
+        return False
+
+    def start(self, skill) -> None:
+        self.started.append(skill)
+
+    def stop(self, *_):
+        pass
+
+    def cancel(self, *_):
+        pass
+
+
+def _numbers(skill):
+    pose = skill.pose
+    return [*skill.velocity, skill.angle, skill.force, skill.speed, skill.ttl, *(skill.head or ()),
+            *((pose.x, pose.y, pose.heading) if pose is not None else ())]
+
+
+@pytest.mark.parametrize("asked", [
+    dict(name="walk", velocity=(float("nan"), 0.0, 0.0)),
+    dict(name="walk", velocity=(0.0, 0.0, float("nan"))),
+    dict(name="look_at", head=(float("nan"), 0.3)),
+    dict(name="walk_to", speed=float("nan")),
+    dict(name="grasp", force=float("nan")),
+    dict(name="turn", angle=float("inf")),
+])
+def test_the_safety_layer_never_passes_a_command_that_is_not_a_number(asked):
+    """Every limit is a ``min``/``max`` clamp, which keeps NaN: a walk's NaN velocity, a NaN
+    grip force or speed went to the robot's driver past the speed and grip limits, and a NaN
+    in the brain's ``look`` reached the head through the bridge (the bridge's dead band catches
+    a NaN walk, nothing caught a NaN head). What a real controller does with NaN is not the
+    owner's limit."""
+    import math
+
+    from world.robot import SafetyConfig, SafetyLayer, Skill
+
+    body = _Body()
+    safety = SafetyLayer(body, SafetyConfig.load(), log=lambda *_: None)
+    told = safety.submit(Skill(**asked))
+    assert all(math.isfinite(v) for skill in body.started for v in _numbers(skill))
+    assert told and "not a number" in told
+
+
+def test_a_nan_in_the_brains_look_does_not_reach_the_robots_head():
+    import math
+
+    from world.api import Action
+    from world.robot import Perception, RobotWorld, SafetyConfig, SafetyLayer, StandInDetector
+    from world.robot.sim_driver import SimDriver
+
+    quiet = lambda *_args, **_kwargs: None                     # noqa: E731
+    driver = SimDriver(world=World(seed=1, people=False, start="10:00", sensors="ideal"),
+                       at=(8.5, 6.9, math.pi / 2), body="optimus_like")
+    config = SafetyConfig.load()
+    config.heartbeat = 5.0
+    bridge = RobotWorld(driver, SafetyLayer(driver, config, log=quiet), Perception(StandInDetector()), log=quiet)
+    bridge.join("kit")
+    started, start = [], driver.start
+    driver.start = lambda skill: (started.append(skill), start(skill))[1]
+    try:
+        bridge.act("kit", Action(look=(float("nan"), 0.5)))
+    finally:
+        bridge.leave("kit")
+    assert all(math.isfinite(v) for skill in started for v in _numbers(skill))
+
+
+# ------------------------------------------------------------------ what leaves the house
+def test_a_norwegian_phone_number_does_not_leave_the_house():
+    """The house is in Norway (``world/locale.json``), where every phone number has eight
+    digits and none begins with 0: the rule (nine digits, or seven after ``+``, ``(`` or
+    ``0``) let every one of them out in a search or an address, in each way they are
+    written. Dates of eight digits, and other numbers, still stay."""
+    from world.web_privacy import Sanitiser
+
+    sanitiser = Sanitiser()
+    for number in ("912 34 567", "22 33 44 55", "41234567", "4123 4567", "912.34.567"):
+        cleaned = sanitiser.clean(f"who has the number {number} in Oslo")
+        assert cleaned.text == "who has the number a phone number in Oslo", number
+        assert cleaned.removed == {"phones": 1}
+    url = sanitiser.clean_url("https://example.org/search?q=91234567")
+    assert "91234567" not in url.text and url.removed == {"phones": 1}
+    for kept in ("the 2024-12-24 weather", "on 24.12.2024", "on 24/12/2024", "the 20241224 edition",
+                 "10 000 000 people", "in 1999"):
+        assert not sanitiser.clean(kept).changed, kept
+
+
+# ------------------------------------------------------------------ the library
+def test_the_library_does_not_follow_a_link_out_of_its_folder(tmp_path):
+    """``Library.scan`` says links are not followed, and a linked folder is not, but a linked
+    file was: a link in the library folder (a NAS others can write to, say) to a file
+    elsewhere on the world PC was listed as a book and served whole to the home network
+    (``/library/file/<id>``)."""
+    from world.library import Library, router
+
+    root = tmp_path / "library"
+    root.mkdir()
+    (root / "a book.txt").write_text("Once upon a time.\n")
+    secret = tmp_path / "secret.txt"
+    secret.write_text("the owner's private notes\n")
+    (root / "notes.txt").symlink_to(secret)
+    library = Library(root)
+    assert [item.title for item in library.items.values()] == ["a book"]
+
+    from fastapi import FastAPI
+
+    app = FastAPI()
+    app.include_router(router(library))
+    client = TestClient(app)
+    for item_id in library.items:
+        assert b"private" not in client.get(f"/file/{item_id}").content
+    book = next(iter(library.items.values()))
+    book.path.unlink()
+    book.path.symlink_to(secret)                       # a file made a link after the scan
+    answer = client.get(f"/file/{book.id}")
+    assert answer.status_code == 404 and b"private" not in answer.content
+
+
+# ------------------------------------------------------------------ the protocol
+def test_an_action_with_a_field_from_a_newer_api_is_taken():
+    """The API grows by addition (``world/api.py``: "each additive"), and an observation with
+    fields a client does not know is read without them; but an action with a field this world
+    did not know raised inside the server, which closed the being's connection on its first
+    act. (The robot's bridge already drops such fields, ``world/robot/serve.py``.)"""
+    from world.api import Action
+
+    assert Action.from_dict({"forward": 1.0, "grip": 0.5}).forward == 1.0
+    world = World(seed=0, start="12:00", people=False)
+    app = _app(world, pace="lockstep")
+    with TestClient(app) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "join", "name": "Ada", "kind": "being", "token": BEING})
+        tick = ws.receive_json()["observation"]["tick"]
+        ws.send_json({"type": "act", "action": {"forward": 1.0, "grip": 0.5}})
+        message = ws.receive_json()
+        assert message["type"] == "observation" and message["observation"]["tick"] > tick
+
+
+# ------------------------------------------------------------------ a being's body file
+def test_a_body_asked_for_at_a_join_is_read_only_from_a_body_file(tmp_path):
+    """A being names the body it joins in, and a name may be a path, read by the world as it
+    is: a path to a pipe (or ``/dev/zero``) was read until it ended (for ever, or until
+    memory ran out), inside the server's lock, so one join from the being's token stopped the
+    world; and a file of JSON that is not an object raised a TypeError the server does not
+    answer. A body file is now a regular JSON file of sane size, or a ValueError."""
+    import os
+    import threading
+
+    from world.bodies import load_body
+
+    fifo = tmp_path / "pipe.json"
+    os.mkfifo(fifo)
+    outcome = []
+
+    def load() -> None:
+        try:
+            load_body(str(fifo))
+        except ValueError as error:
+            outcome.append(error)
+
+    reader = threading.Thread(target=load, daemon=True)
+    reader.start()
+    reader.join(2.0)
+    blocked = reader.is_alive()
+    if blocked:                                        # still reading the pipe: let it go
+        with open(fifo, "w"):
+            pass
+        reader.join(2.0)
+    assert not blocked and outcome, "the body was read from a pipe"
+    listed = tmp_path / "list.json"
+    listed.write_text("[1, 2]")
+    with pytest.raises(ValueError):
+        load_body(str(listed))
+    huge = tmp_path / "huge.json"
+    huge.write_text("{" + " " * (2 << 20) + "}")
+    with pytest.raises(ValueError):
+        load_body(str(huge))
+    assert load_body("optimus_like").name == "optimus_like"
+
+
+# ------------------------------------------------------------------ the remote
+def test_the_remote_takes_no_moment_or_volume_that_is_not_a_number(tmp_path):
+    """Any visitor holds the remote (``{"type": "screen", "op": "seek", "seconds": NaN}``):
+    the film's place and the volume became NaN, every visitor's tick then carried NaN, which
+    a browser cannot parse (every owner's page stopped), and the snapshots, which refuse NaN,
+    failed every tick after."""
+    import json
+
+    from synthetic_library import write_library
+
+    from world.library import Library
+
+    world = World(seed=0, start="12:00", people=False, library=Library(write_library(tmp_path / "lib")))
+    app = _app(world, speed=0.001, allow_guests=True)
+    with TestClient(app) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "join", "name": "x", "kind": "visitor"})
+        assert ws.receive_json()["type"] == "joined"
+        ws.send_json({"type": "screen", "op": "play"})
+        assert ws.receive_json()["ok"]
+        for asked in ({"op": "seek", "seconds": float("nan")}, {"op": "skip", "seconds": float("inf")},
+                      {"op": "volume", "volume": float("nan")}):
+            ws.send_json({"type": "screen", **asked})
+            assert not ws.receive_json()["ok"], asked
+        json.dumps(world.snapshot(), allow_nan=False)

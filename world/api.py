@@ -310,8 +310,10 @@ class Action:
 
     @staticmethod
     def from_dict(data: Dict[str, object]) -> "Action":
-        """An action from its JSON (``to_dict``)."""
-        data = dict(data)
+        """An action from its JSON (``to_dict``). Fields this version does not know (a newer
+        being's: the API grows by addition) are dropped, as ``Observation.from_dict`` drops a
+        newer world's."""
+        data = {k: v for k, v in dict(data).items() if k in Action.__dataclass_fields__}
         if "look" in data:
             data["look"] = tuple(data["look"])
         return Action(**data)
