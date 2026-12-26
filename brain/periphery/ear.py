@@ -27,7 +27,8 @@ class EarBackend(Protocol):
     name: str
 
     def listen(self, waveform: np.ndarray, sample_rate: int) -> Dict[str, object]:
-        """Return ``{"text": str, "confidence": float in 0..1, or None when not known}``."""
+        """Return ``{"text": str, "confidence": float in 0..1 or None when not known,
+        "backend": the ear's ``name``}``."""
         ...
 
 

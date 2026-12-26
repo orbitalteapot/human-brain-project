@@ -308,7 +308,7 @@ class HostFeatures:
         if not wait:
             try:
                 return self.pool.raw(modality, tensor, wait=False, timeout=30.0)
-            except (TimeoutError, Exception):      # a host that left mid-request
+            except Exception:      # a host that left mid-request, or timed out
                 return None
         try:
             out = self.pool.raw(modality, tensor, timeout=self.pause_after)
