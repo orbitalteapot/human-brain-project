@@ -310,7 +310,8 @@ def test_every_machine_is_wired_as_its_capabilities_need(machine, tmp_path, monk
         life = services["life"]
         assert life["command"] == ["life"] and life["user"] == f"{hbp.LIFE_UID}:{hbp.LIFE_UID}"
         lenv = life["environment"]
-        for name in ("HBP_RECORD_SOCKET", "HBP_WEB_SOCKET", "HBP_GATE_SOCKET", "HBP_GATE_STAGE"):
+        for name in ("HBP_RECORD_SOCKET", "HBP_WEB_SOCKET", "HBP_GATE_SOCKET", "HBP_GATE_STAGE",
+                     "HBP_SELFCHANGE_SOCKET"):
             if lenv.get(name):
                 monkeypatch.setenv(name, lenv[name])
             else:
@@ -390,19 +391,34 @@ def test_every_machine_is_wired_as_its_capabilities_need(machine, tmp_path, monk
             assert f"web-gateway:{relay_gw}" in services["web-relay"]["extra_hosts"]
             assert f"listen {relay_gw}:{port};" in deployed["door"]
 
-        # The self-change gate's sandbox, and the gate container where it does not hold there.
+        # Its code changes: asked of the self-change gate's own process, at the socket that process
+        # serves (its account's, which alone may write the life's code, in the life's home it mounts).
+        keeper = services["selfchange"]
+        asked = Path(lenv["HBP_SELFCHANGE_SOCKET"])
+        assert mounts[str(asked.parent)] == {"source": "selfchange-sock", "read_only": True}
+        assert keeper["volumes"][str(asked.parent)] == {"source": "selfchange-sock", "read_only": False}
+        block = entry_block("selfchange")
+        assert _flag(block, "--socket") == str(asked) and _flag(block, "--repo") == str(provision.LIFE_REPO)
+        assert keeper["volumes"]["/srv/hbp/life"] == {"source": "life-home", "read_only": False}
+        assert keeper["user"] == f"{provision.SELFCHANGE}:{provision.SELFCHANGE}"
+        assert keeper["environment"]["HBP_SELFCHANGE_LIFE_UID"] == str(hbp.LIFE_UID)
+        assert keeper["environment"]["HBP_SELF_CHANGE"] == hbp.self_change_mode(cfg)
+        assert "HBP_GATE_SOCKET" not in lenv and "/run/hbp-gate" not in mounts        # the life asks the gate alone
+        # The self-change gate's sandbox, and the gate container its process stages a change's run for.
         if hbp.sandbox_on(cfg):
             gate = services["gate"]
-            sock, stage = Path(lenv["HBP_GATE_SOCKET"]), lenv["HBP_GATE_STAGE"]
-            assert mounts[str(sock.parent)] == {"source": "gate-sock", "read_only": True}
+            kenv = keeper["environment"]
+            sock, stage = Path(kenv["HBP_GATE_SOCKET"]), kenv["HBP_GATE_STAGE"]
+            assert keeper["volumes"][str(sock.parent)] == {"source": "gate-sock", "read_only": True}
             assert gate["volumes"][str(sock.parent)] == {"source": "gate-sock", "read_only": False}
-            assert mounts[stage] == {"source": "gate-stage", "read_only": False}
+            assert keeper["volumes"][stage] == {"source": "gate-stage", "read_only": False}
             assert gate["volumes"][stage] == {"source": "gate-stage", "read_only": True}
             block = entry_block("gate")
             assert _flag(block, "--socket") == str(sock) and _flag(block, "--stage") == stage
+            assert gate["environment"]["HBP_GATE_CLIENT_UID"] == str(provision.SELFCHANGE)
             assert any("seccomp=" in o for o in life["security_opt"]) and "apparmor=hbp-life" in life["security_opt"]
         else:
-            assert "gate" not in services and "HBP_GATE_SOCKET" not in lenv
+            assert "gate" not in services and "HBP_GATE_SOCKET" not in keeper.get("environment", {})
 
         # The daily anchor leaves through the door's relay to the anchors' machine's port.
         relay = int(env["HBP_ANCHOR_RELAY"])

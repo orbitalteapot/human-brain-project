@@ -112,10 +112,11 @@ RUN --mount=type=secret,id=ca,required=false set -eu; \
 # owner's own tools run as the owner's own uid (./hbp passes it), in hbp-research. hbp-gate:
 # the gate container (the self-change gate's contained runs; brain/guard/sidecar.py).
 # hbp-code-relay and hbp-code-writer: the writer of its code changes and the Spark's way to it
-# (world/code_relay.py, world/code_writer.py).
+# (world/code_relay.py, world/code_writer.py). hbp-selfchange: the self-change gate's own
+# process (brain/guard/gatekeeper.py), the one account that may write the life's code.
 RUN set -eu; \
     groupadd --system --gid 10100 hbp-research; \
-    for spec in hbp-life:10001 hbp-web:10003 hbp-gate:10005 hbp-code-relay:10006 hbp-code-writer:10007 hbp-world:10010 hbp-host:10011 hbp-people:10012 hbp-library:10013; do \
+    for spec in hbp-life:10001 hbp-web:10003 hbp-gate:10005 hbp-code-relay:10006 hbp-code-writer:10007 hbp-selfchange:10008 hbp-world:10010 hbp-host:10011 hbp-people:10012 hbp-library:10013; do \
         name="${spec%%:*}"; id="${spec##*:}"; \
         groupadd --system --gid "$id" "$name"; \
         useradd --system --uid "$id" --gid "$id" --home-dir "/srv/hbp/${name#hbp-}" --no-create-home \
@@ -131,11 +132,14 @@ RUN set -eu; \
     # Where the volumes are mounted, with the owner and mode provision.py gives them: Docker
     # copies a mount point's owner and mode from the image into a volume that is still empty
     # (a socket's folder is, until its server starts), over what provision.py set.
-    for spec in /srv/hbp/life:10001:10001:0750 /srv/hbp/research:10002:10100:2750 \
+    # The life's home is root's (0751): the life cannot rename or replace its clone of the code in it
+    # (hbp-selfchange's), and the gate's process may pass through it to that clone, and no further.
+    for spec in /srv/hbp/life:0:10001:0751 /srv/hbp/research:10002:10100:2750 \
                 /srv/hbp/record:10002:10100:0750 /run/hbp-record:10002:10100:0755 /run/hbp-web:10003:10003:0755 \
                 /var/lib/hbp-web:10003:10003:0750 /etc/hbp-web:0:10003:0750 /etc/hbp-searxng:0:977:0750 \
                 /run/hbp-web-names:10002:10003:0750 /run/hbp-searxng:977:977:0750 /srv/hbp/models:0:0:0755 \
-                /srv/hbp/host:10011:10011:0700 /srv/hbp/gate-stage:10001:10005:2750 /run/hbp-gate:10005:10005:0755 \
+                /srv/hbp/host:10011:10011:0700 /srv/hbp/gate-stage:10008:10005:2750 /run/hbp-gate:10005:10005:0755 \
+                /var/lib/hbp-selfchange:10008:10008:0700 /run/hbp-selfchange:10008:10008:0755 \
                 /srv/hbp/gate/work:10005:10005:0700 /run/hbp-code:10006:10006:0755 \
                 /var/lib/hbp-code-relay:10006:10006:0750 /etc/hbp-code-relay:0:10006:0750 \
                 /var/lib/hbp-code-writer:10007:10007:0750 /etc/hbp-code-writer:0:10007:0750 \
@@ -145,8 +149,8 @@ RUN set -eu; \
     done
 
 # The code: the owner's commit, with its history, read-only to every role (root's). The
-# life runs its own clone of it (a volume, made from this at its first start); everything
-# else runs this. git reads it for the life's clone and pulls only if it trusts it.
+# life runs its own clone of it (in its home's volume, made from this by provisioning as the
+# self-change gate's account, which alone may write it); everything else runs this. git reads it for the life's clone and pulls only if it trusts it.
 # (A stage of its own, so that a new commit rebuilds only what follows.)
 FROM deps
 ARG HBP_SOURCE=unknown
@@ -161,6 +165,10 @@ RUN set -eu; \
     printf '%s\n' "$HBP_SOURCE" > /opt/hbp/source; \
     git config --system --add safe.directory /opt/hbp/code; \
     git config --system --add safe.directory /opt/hbp/code/.git; \
+    # The life reads its clone of the code, which is the self-change gate's account's (hbp-selfchange)
+    # and not the life's to write: git reads it for the life (its history, what it may change) only
+    # if it trusts it.
+    git config --system --add safe.directory /srv/hbp/life/human-brain-project; \
     chmod -R go-w /opt/hbp/code; \
     python -m compileall -q /opt/hbp/code/brain /opt/hbp/code/world >/dev/null || true
 

@@ -11,8 +11,14 @@ so a link the life planted in its folder is never followed by root (as accounts.
 
 Accounts (deploy/container/Dockerfile): hbp-life 10001, hbp-record 10002 (group
 hbp-research 10100), hbp-web 10003, hbp-page 10004, hbp-gate 10005, hbp-code-relay 10006,
-hbp-code-writer 10007, hbp-world 10010, hbp-host 10011, hbp-people 10012, hbp-library 10013;
-SearXNG's own 977. The owner: HBP_OWNER_UID.
+hbp-code-writer 10007, hbp-selfchange 10008, hbp-world 10010, hbp-host 10011, hbp-people 10012,
+hbp-library 10013; SearXNG's own 977. The owner: HBP_OWNER_UID.
+
+**The life's code is not the life's to write** (docs/self-change.md, "The gate's own process").
+Its home (/srv/hbp/life) is root's (0751): the life cannot rename or replace what is in it. Its
+clone of the code there is made as hbp-selfchange, the self-change gate's account, which alone
+may write it (umask 022: the life reads it). The folders in the clone the life writes (``DATA``)
+and .config, .brain and .cache in its home are the life's own.
 """
 
 from __future__ import annotations
@@ -25,7 +31,7 @@ from pathlib import Path
 from typing import List, Optional, Sequence
 
 LIFE, RECORD, WEB, PAGE, GATE, WORLD, HOST, PEOPLE = 10001, 10002, 10003, 10004, 10005, 10010, 10011, 10012
-CODE_RELAY, CODE_WRITER = 10006, 10007
+CODE_RELAY, CODE_WRITER, SELFCHANGE = 10006, 10007, 10008
 RESEARCH, SEARXNG = 10100, 977
 CONFIG = Path("/hbp-config")
 CODE = Path("/opt/hbp/code")
@@ -33,6 +39,10 @@ OWNER = int(os.environ.get("HBP_OWNER_UID") or 0)
 
 LIFE_HOME = Path("/srv/hbp/life")
 LIFE_REPO = LIFE_HOME / "human-brain-project"
+#: The folders in its clone the life writes (brain/guard/gatekeeper.py DATA_FOLDERS: data, never
+#: code, all protected from self-change), all its alone to read; and its own in its home.
+DATA = ("checkpoints", "workspace", "corpora", "research", "experiments")
+HOME_OWN = (".config", ".brain", ".cache")
 RECORD_ROOT = Path("/srv/hbp/research")
 RECORD_HOME = Path("/srv/hbp/record")
 
@@ -48,11 +58,11 @@ def new_token() -> str:
 
 
 def as_user(uid: int, gid: int, argv: Sequence[str], data: Optional[str] = None,
-            groups: Sequence[int] = ()) -> subprocess.CompletedProcess:
-    """``argv`` as that account (no capabilities, umask 077), never as root."""
+            groups: Sequence[int] = (), umask: str = "077") -> subprocess.CompletedProcess:
+    """``argv`` as that account (no capabilities, umask 077 unless given), never as root."""
     group_args = ["--groups", ",".join(str(g) for g in groups)] if groups else ["--clear-groups"]
     command = ["setpriv", f"--reuid={uid}", f"--regid={gid}", *group_args, "--inh-caps=-all", "--",
-               "sh", "-c", 'umask 077; exec "$@"', "sh", *argv]
+               "sh", "-c", f'umask {umask}; exec "$@"', "sh", *argv]
     done = subprocess.run(command, input=data, text=True, capture_output=True,
                           env={"PATH": os.environ["PATH"], "HOME": "/tmp", "LANG": "C.UTF-8"})
     if done.returncode != 0:
@@ -75,7 +85,10 @@ def read_as(uid: int, gid: int, path: Path) -> str:
 
 
 def root_dir(path: Path, uid: int, gid: int, mode: int) -> None:
-    """A volume's own folder (the mount point: never a link) with its owner and mode."""
+    """A volume's own folder (the mount point), or a folder in a folder root or the gate's account
+    owns, with its owner and mode; never through a link (one there is refused)."""
+    if path.is_symlink():
+        raise SystemExit(f"[provision] {path} is a link, not a folder: not followed")
     path.mkdir(parents=True, exist_ok=True)
     os.lchown(path, uid, gid)
     os.chmod(path, mode)
@@ -122,14 +135,38 @@ def write_owner(name: str, text: str, mode: int = 0o600) -> None:
 
 
 # ------------------------------------------------------------------ the Spark
+def life_home() -> None:
+    """The life's home and its code: the home root's (0751: the life reads it and cannot rename or
+    replace its clone; the gate's account may pass through), its own folders there; its clone of
+    this image's code, made as the self-change gate's account (umask 022: the life reads it, and
+    only the gate writes it); the folders in the clone the life writes (``DATA``), its own. The
+    gate's own state and its socket's folders."""
+    root_dir(LIFE_HOME, 0, LIFE, 0o751)
+    for own in HOME_OWN:
+        root_dir(LIFE_HOME / own, LIFE, LIFE, 0o700)
+    as_user(LIFE, LIFE, ["mkdir", "-p", str(LIFE_HOME / ".config/hbp")])
+    as_user(LIFE, LIFE, ["chmod", "0700", str(LIFE_HOME / ".config/hbp")])
+    if not (LIFE_REPO / ".git").is_dir():
+        root_dir(LIFE_REPO, SELFCHANGE, SELFCHANGE, 0o755)
+        say(f"the life's own clone of the code, the self-change gate's to write: {LIFE_REPO}")
+        as_user(SELFCHANGE, SELFCHANGE, ["git", "clone", "--quiet", "--no-local", str(CODE), str(LIFE_REPO)],
+                umask="022")
+    for part in DATA:
+        root_dir(LIFE_REPO / part, LIFE, LIFE, 0o700)
+    if os.path.ismount("/var/lib/hbp-selfchange"):
+        root_dir(Path("/var/lib/hbp-selfchange"), SELFCHANGE, SELFCHANGE, 0o700)
+    if os.path.ismount("/run/hbp-selfchange"):
+        root_dir(Path("/run/hbp-selfchange"), SELFCHANGE, SELFCHANGE, 0o755)
+
+
 def spark() -> None:
-    """The Spark's volumes. The life's home and its own clone of the code (made as the life); an
+    """The Spark's volumes. The life's home and its clone of the code (``life_home``: the clone the
+    self-change gate's to write, its folders the life's); an
     earlier checkout's data, copied only into empty places; the record's owners and modes; the research
     and page tokens (each kept, else made) with the owner's and the life's copies; the world-being
     token given to the life (an admin token there taken back); the record's anchor key and its ssh
     settings for the door's relay; its computer's gateway (or relay) settings and the code relay's."""
-    # The volumes' own folders.
-    root_dir(LIFE_HOME, LIFE, LIFE, 0o750)
+    # The volumes' own folders (the life's home: life_home, below).
     root_dir(RECORD_ROOT, RECORD, RESEARCH, 0o2750)
     root_dir(RECORD_HOME, RECORD, RESEARCH, 0o750)
     root_dir(Path("/run/hbp-record"), RECORD, RESEARCH, 0o755)
@@ -139,30 +176,24 @@ def spark() -> None:
     root_dir(Path("/run/hbp-web-names"), RECORD, WEB, 0o750)
     root_dir(Path("/srv/hbp/models"), 0, 0, 0o755)
     # The gate container's (with the gate's sandbox: compose.selfchange.yaml mounts them here):
-    # the stage is the life's to write and the gate's group's to read (setgid: what the life
-    # puts there is the gate's group's); the socket's folder is the gate container's.
+    # the stage is the self-change gate's process's to write and the gate container's group's to
+    # read (setgid: what is put there is the gate's group's); the socket's folder is the gate
+    # container's.
     if os.path.ismount("/srv/hbp/gate-stage"):
-        root_dir(Path("/srv/hbp/gate-stage"), LIFE, GATE, 0o750)
+        root_dir(Path("/srv/hbp/gate-stage"), SELFCHANGE, GATE, 0o750)
         # setgid by its owner, with the gate's group: root here has no CAP_FSETID, and the kernel
         # drops the bit from a chmod by anyone outside the folder's group.
-        as_user(LIFE, LIFE, ["chmod", "2750", "/srv/hbp/gate-stage"], groups=[GATE])
+        as_user(SELFCHANGE, SELFCHANGE, ["chmod", "2750", "/srv/hbp/gate-stage"], groups=[GATE])
     if os.path.ismount("/run/hbp-gate"):
         root_dir(Path("/run/hbp-gate"), GATE, GATE, 0o755)
     if os.path.ismount("/run/hbp-robot"):       # the robot role's socket: the owner's to serve
         owner = int(os.environ.get("HBP_OWNER_UID") or 0)
         root_dir(Path("/run/hbp-robot"), owner, owner, 0o755)
 
-    # The life's own clone of the code: its self-changes commit there; the owner's changes
-    # come in as merges (./hbp update). Made as the life, from this image's code.
-    if not (LIFE_REPO / ".git").is_dir():
-        say(f"the life's own clone of the code: {LIFE_REPO}")
-        as_user(LIFE, LIFE, ["git", "clone", "--quiet", "--no-local", str(CODE), str(LIFE_REPO)])
-    for part in ("checkpoints", "workspace", "corpora", "research", "experiments"):
-        as_user(LIFE, LIFE, ["mkdir", "-p", str(LIFE_REPO / part)])
-    as_user(LIFE, LIFE, ["chmod", "0700", *(str(LIFE_REPO / p) for p in ("research", "checkpoints", "workspace"))])
-    as_user(LIFE, LIFE, ["mkdir", "-p", str(LIFE_HOME / ".config/hbp"), str(LIFE_HOME / ".brain")])
-    as_user(LIFE, LIFE, ["chmod", "0700", str(LIFE_HOME / ".config"), str(LIFE_HOME / ".config/hbp"),
-                         str(LIFE_HOME / ".brain")])
+    # The life's home and its own clone of the code: the self-change gate's process commits its
+    # self-changes there, and the owner's changes come in as merges (./hbp update); the life
+    # cannot write it.
+    life_home()
 
     # An earlier checkout's data, when a folder is mounted at /hbp-from (by hand: no ./hbp
     # command mounts one): copied only into empty places.

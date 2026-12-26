@@ -192,10 +192,11 @@ def test_what_docker_masks_is_refused_by_the_profile_instead():
 def test_the_lifes_service_uses_both_profiles_and_keeps_everything_else():
     yaml = pytest.importorskip("yaml")
     data = yaml.safe_load((REPO / "deploy" / "compose.selfchange.yaml").read_text())
-    assert list(data["services"]) == ["life", "gate", "provision-spark"]
+    assert list(data["services"]) == ["life", "selfchange", "gate", "provision-spark"]
     life = data["services"]["life"]
-    # Of the life, only its profiles change, and it is given the gate container's stage and socket.
-    assert list(life) == ["security_opt", "environment", "volumes"]
+    # Of the life, only its profiles change (its helpers' sandbox); the gate container's stage and
+    # socket are the self-change gate's own process's, never the life's.
+    assert list(life) == ["security_opt"]
     options = life["security_opt"]
     assert options == ["seccomp=./container/seccomp-life.json", "apparmor=hbp-life", "systempaths=unconfined"]
     assert not any("unconfined" in o for o in options if o.startswith(("seccomp", "apparmor")))
@@ -206,8 +207,10 @@ def test_the_lifes_service_uses_both_profiles_and_keeps_everything_else():
         == ["no-new-privileges:true"]
     # compose reads the profile relative to the first file's folder (deploy/).
     assert (REPO / "deploy" / options[0].split("=", 1)[1]).resolve() == (CONTAINER / "seccomp-life.json")
-    assert life["environment"] == {"HBP_GATE_SOCKET": "/run/hbp-gate/gate.sock", "HBP_GATE_STAGE": "/srv/hbp/gate-stage"}
-    assert life["volumes"] == ["gate-stage:/srv/hbp/gate-stage", "gate-sock:/run/hbp-gate:ro"]   # its socket: read-only
+    keeper = data["services"]["selfchange"]
+    assert keeper["environment"] == {"HBP_GATE_SOCKET": "/run/hbp-gate/gate.sock", "HBP_GATE_STAGE": "/srv/hbp/gate-stage"}
+    assert keeper["volumes"] == ["gate-stage:/srv/hbp/gate-stage", "gate-sock:/run/hbp-gate:ro"]   # its socket: read-only
+    assert "security_opt" not in keeper           # it may write the life's code: no exception of its own
     # The gate container runs under exactly the life's profiles, and nothing else of it is changed here.
     assert data["services"]["gate"] == {"security_opt": options}
     assert data["services"]["provision-spark"] == {"volumes": ["gate-stage:/srv/hbp/gate-stage",

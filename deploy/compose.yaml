@@ -22,8 +22,9 @@
 #   the record's jobs, to the anchors' machine; for the web relay, to the gateway PC's one port);
 # * the record is written by the writer alone (network: none); the life reaches it only by
 #   its socket (record-sock), and the writer reads the peer's uid from that socket;
-# * each container mounts its own tokens only; the life's code is its own clone (a volume),
-#   everything else runs this image's code, which no role can change;
+# * each container mounts its own tokens only; the life's code is its own clone (in its home's
+#   volume), which only the self-change gate's account may write (service selfchange: the one way a
+#   change reaches it); everything else runs this image's code, which no role can change;
 # * its computer's gateway and SearXNG are the only containers that reach the internet, behind
 #   a firewall in their own network namespace (web-net) that refuses the house; on the gateway
 #   PC that namespace answers the Spark's address alone, on one port, over TLS with a
@@ -87,8 +88,17 @@ services:
     env_file: ["${HBP_CONFIG:?run ./hbp setup first}/life.env"]
     environment:
       <<: *life-env
+      # Its code changes go to the self-change gate's own process (brain/guard/gatekeeper.py),
+      # which alone may write its code; this process only asks it, and reads back the verdict.
+      HBP_SELFCHANGE_SOCKET: /run/hbp-selfchange/selfchange.sock
+      # No Python of its own beside the image's: a .pth or usercustomize.py in a user site would run
+      # at every start, a change kept without the gate.
+      PYTHONNOUSERSITE: "1"
     volumes:
+      # Its home: its clone of the code is the self-change gate's account's (read-only to it); the
+      # folders in it it writes (checkpoints, workspace, corpora, research, experiments) are its own.
       - life-home:/srv/hbp/life
+      - selfchange-sock:/run/hbp-selfchange:ro
       - record-sock:/run/hbp-record:ro
       - web-sock:/run/hbp-web:ro
       # The code relay's socket: its night asks the writer of its code changes there (--code-writer).
@@ -144,15 +154,49 @@ services:
       timeout: 10s
       start_period: 60s
 
+  selfchange:
+    # The self-change gate's own process (brain/guard/gatekeeper.py, docs/self-change.md): the
+    # one place a change to the life's code is judged, kept or undone. Its own account, the only
+    # one that may write the life's clone of the code (in the life's home, which it passes through
+    # and cannot read: the life's folders are the life's alone); no network, no GPU, no record and
+    # no token. It runs this image's code, read from brain/guard/ alone, never the life's. It
+    # answers the life's account and the owner's on its socket (SO_PEERCRED): the life sends a diff
+    # and its reason and reads back the verdict; only the owner approves. Its record and each
+    # candidate's copy are in its own volume. A change's tests run contained in the gate container
+    # (with the gate's sandbox: compose.selfchange.yaml); without it every change waits for you.
+    <<: *service
+    profiles: [spark]
+    user: "10008:10008"
+    command: ["selfchange"]
+    network_mode: none
+    environment:
+      TZ: Europe/Oslo
+      HOME: /var/lib/hbp-selfchange
+      HBP_SELFCHANGE_LIFE_UID: "10001"
+      HBP_OWNER_UID: ${HBP_OWNER_UID:?the owner's uid}
+      # The owner's mode (auto, propose, off): the life can only ask for a stricter one.
+      HBP_SELF_CHANGE: ${HBP_SELF_CHANGE:-auto}
+      HBP_SELFCHANGE_MAX_SECONDS: ${HBP_GATE_MAX_SECONDS:-7200}
+    volumes:
+      - life-home:/srv/hbp/life
+      - selfchange-state:/var/lib/hbp-selfchange
+      - selfchange-sock:/run/hbp-selfchange
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python", "/opt/hbp/code/deploy/container/health.py", "socket", "/run/hbp-selfchange/selfchange.sock"]
+      interval: 60s
+      timeout: 10s
+      start_period: 60s
+
   gate:
-    # The gate container: the self-change gate's contained runs, where the life's own sandbox
-    # does not hold (NVIDIA's runtime hook mounts over part of the life's /proc):
-    # brain/guard/sidecar.py. ./hbp starts it with the gate's sandbox (compose.selfchange.yaml
-    # gives it the life's own seccomp and AppArmor profiles). Its own account, no network, no
-    # GPU, no record and no token; of the life's, only what the life stages for it (read-only)
-    # and its socket, which answers the life's account alone (SO_PEERCRED). Each job runs on a
-    # private copy in its own space here, contained, with a time limit and its output capped;
-    # memory, CPUs and processes are limited.
+    # The gate container: the self-change gate's contained runs (brain/guard/sidecar.py). No GPU,
+    # so nothing covers its /proc (NVIDIA's runtime hook mounts over part of the life's) and its
+    # sandbox holds. ./hbp starts it with the gate's sandbox (compose.selfchange.yaml gives it the
+    # life's own seccomp and AppArmor profiles). Its own account, no network, no GPU, no record and
+    # no token; only what the self-change gate's process stages for it (read-only) and its socket,
+    # which answers that process's account alone (SO_PEERCRED). Each job runs on a private copy in
+    # its own space here, contained, with a time limit and its output capped; memory, CPUs and
+    # processes are limited.
     <<: *service
     profiles: [gate]
     user: "10005:10005"
@@ -161,7 +205,7 @@ services:
     environment:
       TZ: Europe/Oslo
       HOME: /srv/hbp/gate/work
-      HBP_GATE_LIFE_UID: "10001"
+      HBP_GATE_CLIENT_UID: "10008"
       HBP_GATE_MAX_SECONDS: ${HBP_GATE_MAX_SECONDS:-7200}
     tmpfs:
       - /tmp:size=1g
@@ -672,6 +716,8 @@ services:
       HBP_ANCHOR_RELAY_PORT: ${HBP_ANCHOR_RELAY:-47422}
     volumes:
       - life-home:/srv/hbp/life
+      - selfchange-state:/var/lib/hbp-selfchange
+      - selfchange-sock:/run/hbp-selfchange
       - record:/srv/hbp/research
       - record-home:/srv/hbp/record
       - record-sock:/run/hbp-record
@@ -752,6 +798,8 @@ networks:
 
 volumes:
   life-home:
+  selfchange-state:
+  selfchange-sock:
   gate-stage:
   gate-sock:
   record:
