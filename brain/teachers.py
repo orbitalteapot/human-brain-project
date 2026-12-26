@@ -97,6 +97,89 @@ RECOMMENDED: Dict[str, Optional[TeacherChoice]] = {
 DEFAULT_PRESET = "16gb"
 
 
+# ------------------------------------------------------------------ the family, read on the hub
+@dataclass(frozen=True)
+class Member:
+    """One of the family's chat models as its repository publishes it: the text model's
+    parameters (``parameters``), those in its layers (``body``: what 4-bit quantizes), those in
+    its embeddings and output layer (``edges``: left in bf16 by bitsandbytes), and whether it is
+    a mixture of experts (``experts``: bitsandbytes leaves fused experts unquantized, so it does
+    not shrink in 4-bit and is no teacher for a card)."""
+
+    name: str
+    parameters: float
+    body: float
+    edges: float
+    experts: bool = False
+
+
+#: The Qwen3.5 chat models Qwen publishes on huggingface.co, smallest first: read there on
+#: 2026-12-26 (the hub's model list, and each repository's config.json, from which the text
+#: model's parameters are counted here; 2B and 4B from their -Base twins' configs, the same
+#: shapes). Every one of them has the same tokenizer.json (one file, by its hash on the hub),
+#: so any of them teaches a brain of the family's chat vocabulary — the brain's
+#: (``TeacherChoice.tokenizer``). The -Base models share the BPE and the ids but not four added
+#: tokens (``<think>``, ``</think>``, ``<tool_response>``, ``</tool_response>``), so the strong
+#: vocabulary check (``teacher.LanguageTeacher.agrees_with``) refuses them as teachers of a
+#: chat-vocabulary brain; there is no 27B -Base at all.
+FAMILY = (
+    Member("Qwen/Qwen3.5-0.8B", 0.75e9, 0.50e9, 0.25e9),
+    Member("Qwen/Qwen3.5-2B", 1.88e9, 1.37e9, 0.51e9),
+    Member("Qwen/Qwen3.5-4B", 4.21e9, 3.57e9, 0.64e9),
+    Member("Qwen/Qwen3.5-9B", 8.95e9, 6.92e9, 2.03e9),
+    Member("Qwen/Qwen3.5-27B", 26.90e9, 24.35e9, 2.54e9),
+    Member("Qwen/Qwen3.5-35B-A3B", 34.66e9, 33.64e9, 1.02e9, experts=True),
+    Member("Qwen/Qwen3.5-122B-A10B", 122.11e9, 120.59e9, 1.52e9, experts=True),
+)
+#: Bytes a quantized layer parameter occupies: NF4 with its double-quantized scales (4.127
+#: bits), int8 with its scales; bf16 otherwise.
+QUANTIZED_BYTES = {"4bit": 0.516, "8bit": 1.03, "none": 2.0}
+#: One teacher request's working memory: a 4,096-token row's logits over 248,320 tokens in
+#: bf16 (2.03 GB; rows run one at a time) and its hidden states (``machines.TEACHER_WORKING_GB``).
+WORKING_GB = 3.0
+
+
+def member(name: str) -> Optional[Member]:
+    """The family member ``name`` names (``remote:<device>:`` stripped), or None."""
+    wanted = model_id(name)
+    return next((m for m in FAMILY if m.name == wanted), None)
+
+
+def resident_gb(chosen: Member, quantize: str = "4bit") -> float:
+    """What ``chosen`` holds where it runs at ``quantize``, one request's working memory
+    included (an estimate from its published shape; ``LanguageTeacher`` measures the real one)."""
+    per = QUANTIZED_BYTES.get(quantize, 2.0)
+    if chosen.experts and quantize != "none":
+        per = 2.0                                        # its experts stay in bf16
+    edges = 2.0 if quantize != "none" else per
+    return (chosen.body * per + chosen.edges * edges) / 1e9 + WORKING_GB
+
+
+def largest_teacher(memory_gb: float, beside_gb: float = 0.0, quantize: str = "4bit",
+                    headroom: float = 0.10) -> Optional[Member]:
+    """The largest dense member that fits ``memory_gb`` of a machine with ``beside_gb`` taken by
+    what else runs there, ``headroom`` of it kept free: the teacher grows with the hardware it is
+    given (a bigger card, a rented GPU), its vocabulary always the brain's. None when not even
+    the smallest fits."""
+    room = memory_gb * (1.0 - headroom) - beside_gb
+    fitting = [m for m in FAMILY if not m.experts and resident_gb(m, quantize) <= room]
+    return fitting[-1] if fitting else None
+
+
+def for_hardware(memory_gb: float, beside_gb: float = 0.0, quantize: str = "4bit",
+                 remote: bool = True) -> Optional[TeacherChoice]:
+    """The teacher a machine of ``memory_gb`` serves beside ``beside_gb`` of other work
+    (``largest_teacher``), as a choice: ``remote:auto:`` for a teacher host, its own name for a
+    teacher beside the brain (a rented GPU on a trip). None when none fits."""
+    chosen = largest_teacher(memory_gb, beside_gb, quantize)
+    if chosen is None:
+        return None
+    name = f"remote:auto:{chosen.name}" if remote else chosen.name
+    return TeacherChoice(name, quantize, 0.0 if remote else round(resident_gb(chosen, quantize), 1),
+                         f"the largest of the family that fits {memory_gb:g} GB beside {beside_gb:g} GB "
+                         f"(~{resident_gb(chosen, quantize):.1f} GB in {quantize})")
+
+
 def choose_teacher(preset: Optional[str], flag: Optional[str] = "auto") -> Optional[TeacherChoice]:
     """``auto`` → the table; ``none`` → no teacher; anything else → that model.
 

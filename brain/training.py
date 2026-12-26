@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import functools
 import math
+import os
 import time
 from contextlib import nullcontext
 from dataclasses import asdict
@@ -141,6 +142,10 @@ def _without(present: torch.Tensor, rows: Optional[torch.Tensor]) -> torch.Tenso
 
 # Reading speed used to convert bytes of prose into lived seconds.
 WORDS_PER_MINUTE = 250.0
+#: A teacher on this machine for this stretch, never saved in the config (``brain/trip.py``:
+#: a trip's teacher on the rented GPU), and the most memory it may take, in GB.
+TEACHER_HERE = "HBP_TEACHER_HERE"
+TEACHER_HERE_GB = "HBP_TEACHER_HERE_GB"
 BYTES_PER_WORD = 5.0
 
 
@@ -354,10 +359,15 @@ class LifespanTrainer:
         # Brain: it takes no gradient, is not in the checkpoint, and nothing in the
         # forward pass needs it to exist — so a run can start with a teacher and
         # finish without one.
+        # A teacher on this machine for this stretch (a trip's, ``brain/trip.py``): its name in
+        # ``HBP_TEACHER_HERE``, never written into the config, so the brain comes home with the
+        # teacher it has at home; ``HBP_TEACHER_HERE_GB`` holds it to its share of the machine.
+        here = os.environ.get(TEACHER_HERE, "").strip()
         self.teacher = LanguageTeacher.load(
-            TeacherSpec(name=cfg.teacher, quantize=cfg.teacher_quantize,
+            TeacherSpec(name=here or cfg.teacher, quantize="4bit" if here else cfg.teacher_quantize,
                         temperature=cfg.distillation_temperature,
-                        max_resident_gb=cfg.teacher_max_gb)
+                        max_resident_gb=float(os.environ.get(TEACHER_HERE_GB) or 0.0) if here
+                        else cfg.teacher_max_gb)
         )
         if self.teacher.ready:
             # Identity, not size: two tokenizers of the same size can assign every id to
