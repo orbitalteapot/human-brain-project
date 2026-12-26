@@ -169,9 +169,13 @@ def test_the_agency_reaches_remote_models_only_through_one_owner_named_adapter()
     ``tests/test_region_placement.py``)."""
     brain_root = ROOT / "brain"
     owners_training = brain_root / "regionparallel"
+    # The owner's console: its machines' agents use the layer's encrypted transport, as the
+    # owner's account; nothing of the being's loads it (checked below), and its self-change
+    # cannot change it (brain/guard/selfchange.py PROTECTED).
+    owners_console = brain_root / "console"
     importers = set()
     for path in sorted(brain_root.rglob("*.py")):
-        if PACKAGE in path.parents or owners_training in path.parents:
+        if PACKAGE in path.parents or owners_training in path.parents or owners_console in path.parents:
             continue
         package = ".".join(path.relative_to(ROOT).with_suffix("").parts[:-1])
         if any(m == "brain.distributed" or m.startswith("brain.distributed.")
@@ -195,7 +199,7 @@ def test_the_agency_reaches_remote_models_only_through_one_owner_named_adapter()
         import brain.agency.sleep
         print(json.dumps(sorted(m for m in sys.modules
                                 if m.startswith(("brain.distributed", "brain.remote",
-                                                 "brain.regionparallel")))))
+                                                 "brain.regionparallel", "brain.console")))))
     """)
     done = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True,
                           timeout=120, cwd=ROOT)

@@ -170,6 +170,10 @@ PROTECTED: Tuple[str, ...] = (
     # Its training trips (docs/trips.md): what of it leaves the house, whose voice and face stay
     # home by their consent, the checks that it came back whole, and its stretch's clock.
     "brain/trip.py",
+    # How it is managed (docs/setup.md, "The owner's console"): the console's manager and the
+    # machines' agents run as the owner, and the placement plan says where every part of it runs.
+    "brain/console/",
+    "brain/placement.py",
     "system_check.py",
     "deploy/",                    # what starts its life and when its night runs
     "hbp",                        # the owner's one command for the containers (deploy/compose.yaml)
