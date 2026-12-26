@@ -62,6 +62,12 @@ var _mats = {}
 var _time = 0.0
 
 
+## Makes the body for an agent: its colours, a collision capsule on the bodies' layer that
+## collides with the house, other bodies, glass and things, and the mannequin; then, unless
+## it is a robot, the owner's own figure for it (by ``figure``, else its name) driven by the
+## mannequin's joints, with the mannequin hidden. ``slot`` is its view slot (its own head
+## hidden from its own eyes); ``shape_`` its body file's figures (API 3); ``look_`` a
+## being's look.
 func setup(id: String, name_: String, kind_: String, height_: float, shirt_: Color, slot_: int,
 		assets = null, figure: String = "", shape_: Dictionary = {}, look_: Dictionary = {}) -> void:
 	agent_id = id
@@ -98,11 +104,11 @@ func _robot() -> bool:
 	return str(shape.get("look", "human")) == "robot"
 
 
+## Skin, hair, eyes and clothes. A being's skin, hair and eyes are its look (the owner's
+## choice); a person of the house's are their own (world/household.json), anyone else's
+## their name's (scripts/being.gd drawn: the same as the reference world's). A robot body
+## keeps its robot look, whatever the being's look is.
 func _colors() -> void:
-	# Skin, hair, eyes and clothes. A being's skin, hair and eyes are its look (the owner's
-	# choice); a person of the house's are their own (world/household.json), anyone else's
-	# their name's (scripts/being.gd drawn: the same as the reference world's). A robot body
-	# keeps its robot look, whatever the being's look is.
 	shirt = _clothes
 	trousers = [Color(0.2, 0.22, 0.3), Color(0.35, 0.3, 0.25), Color(0.18, 0.18, 0.2)][(_tint / 16) % 3]
 	var face: Dictionary = look if not look.is_empty() else Being.drawn(display_name)
@@ -129,9 +135,9 @@ func _build_collision() -> void:
 	add_child(cs)
 
 
+## A being moved into another body: the figure and the collision shape are made again, in
+## the robot's look or, back in a human body, in its own.
 func reshape(height_: float, shape_: Dictionary) -> void:
-	# A being moved into another body: the figure and the collision shape are made again, in
-	# the robot's look or, back in a human body, in its own.
 	height = height_
 	shape = shape_
 	_colors()
@@ -155,11 +161,15 @@ func reshape(height_: float, shape_: Dictionary) -> void:
 	set_marks(keep)
 
 
+## Turns its collisions on or off. Figures that only show what the world says do not collide:
+## the replay's, the owner's own avatar, and in the visit client anyone not standing.
 func set_collision_enabled(on: bool) -> void:
 	collision_layer = C.L_BODIES if on else 0
 	collision_mask = (C.L_WORLD | C.L_BODIES | C.L_GLASS | C.L_THINGS) if on else 0
 
 
+## A material of a colour and roughness, made once per body; skin scatters light under its
+## surface where Forward+ can draw it.
 func _mat(color: Color, rough: float = 0.75) -> StandardMaterial3D:
 	var key = color.to_html() + str(rough)
 	if not _mats.has(key):
@@ -182,6 +192,8 @@ func _pivot(name_: String, parent: Node3D, pos: Vector3) -> Node3D:
 	return n
 
 
+## A capsule mesh (along x when ``along_x``) under a joint, at ``offset``, squashed by
+## ``squash``.
 func _capsule(parent: Node3D, radius: float, length: float, color: Color, offset: Vector3,
 		along_x: bool = false, squash: Vector3 = Vector3.ONE) -> MeshInstance3D:
 	var cap = CapsuleMesh.new()
@@ -200,6 +212,7 @@ func _capsule(parent: Node3D, radius: float, length: float, color: Color, offset
 	return mi
 
 
+## A sphere mesh under a joint, at ``offset``, squashed by ``squash``.
 func _ball(parent: Node3D, radius: float, color: Color, offset: Vector3, squash: Vector3 = Vector3.ONE,
 		rough: float = 0.75) -> MeshInstance3D:
 	var s = SphereMesh.new()
@@ -224,6 +237,11 @@ func _body_meshes() -> Array:
 	return out
 
 
+## Builds the articulated figure: a pivot for each joint (hips, spine, chest, neck, head,
+## and each shoulder, elbow, wrist, hip, knee and ankle) with capsules and balls hung on
+## them, in a human's proportions of its height, or with its body file's shoulder height,
+## eye height and arm length. The head's meshes are kept apart so its own eyes can be made
+## not to see them (``_set_head_layers``).
 func _build_mannequin() -> void:
 	var h = height
 	visual = Node3D.new()
@@ -300,6 +318,9 @@ func _set_head_layers() -> void:
 
 
 # ------------------------------------------------------------------------- placing --
+## Sets where the body should be (plan point and heading, its base at ``base_z``). It jumps
+## there when ``snap``, when it does not move smoothly (the server), or when it is more than
+## 2 m away; otherwise ``_process`` moves it there.
 func place(plan_x: float, plan_y: float, base_z: float, heading: float, snap: bool = false) -> void:
 	_target_pos = C.p2g(plan_x, plan_y, base_z)
 	_target_yaw = C.heading_to_yaw(heading)
@@ -308,8 +329,10 @@ func place(plan_x: float, plan_y: float, base_z: float, heading: float, snap: bo
 		rotation.y = _target_yaw
 
 
+## Where the eyes are and where they look, from the logical body (not the animation).
+##
+## The eyes are 9 cm in front of the body's centre line, turned by its gaze on its heading.
 func eye_transform(gaze_yaw: float, gaze_pitch: float, eye_z_above_base: float) -> Transform3D:
-	# Where the eyes are and where they look, from the logical body (not the animation).
 	var origin = global_position + Vector3(0, eye_z_above_base, 0)
 	var basis = Basis.from_euler(Vector3(gaze_pitch, rotation.y + gaze_yaw, 0.0))
 	var forward = -basis.z
@@ -317,14 +340,19 @@ func eye_transform(gaze_yaw: float, gaze_pitch: float, eye_z_above_base: float) 
 	return Transform3D(basis, origin + flat * 0.09)
 
 
+## Where its right hand is now (the mannequin's wrist, a little on to the palm), or a point
+## at 60% of its height without a mannequin.
 func hand_position() -> Vector3:
 	if j.has("wrist_r"):
 		return (j["wrist_r"] as Node3D).global_transform * Vector3(0, -0.06 * height, -0.01)
 	return global_position + Vector3(0, height * 0.6, 0)
 
 
+## list of {text, place, visible}: a red spot on the skin where each mark is.
+##
+## A sham mark (not visible) is not drawn. Nothing is redrawn when the marks are the same as
+## before.
 func set_marks(list: Array) -> void:
-	# list of {text, place, visible}: a red spot on the skin where each mark is.
 	var key = JSON.stringify(list)
 	if key == JSON.stringify(marks):
 		return
@@ -354,6 +382,9 @@ func set_marks(list: Array) -> void:
 
 
 # ----------------------------------------------------------------------- animation --
+## Each frame: moves the figure toward where it should be (eased in the visit client; under
+## lockstep, ``by_ticks``, it shows the tick's pose and position whatever the frame rate),
+## poses it, and drives the owner's figure from the mannequin.
 func _process(delta: float) -> void:
 	if by_ticks:
 		delta = 0.0                    # time moves in advance(); a frame only shows the pose
@@ -367,13 +398,18 @@ func _process(delta: float) -> void:
 		_rig.drive(j)
 
 
+## One tick of the figure's own time (by_ticks): its breath, its stride.
 func advance(seconds: float) -> void:
-	# One tick of the figure's own time (by_ticks): its breath, its stride.
 	_time += seconds
 	if posture == "standing" and speed > 0.05:
 		_phase += seconds * speed / (0.75 * height) * PI
 
 
+## Poses the mannequin for its posture: standing (breathing, and walking with a stride that
+## swings arms and legs at its speed), sitting, lying or fallen; turns its head and neck
+## toward its gaze; closes its eyes asleep; and moves its right arm by two-bone IK to
+## whatever its hand is doing (``_right_hand_target``), its left to a wave. Poses blend
+## toward their targets frame by frame (at once under ``by_ticks``).
 func _animate(delta: float) -> void:
 	var h = height
 	var hips: Node3D = j["hips"]
@@ -442,6 +478,9 @@ func _animate(delta: float) -> void:
 		_solve_arm("l", s + up * 0.28 * h + side * (0.1 + 0.06 * sin(_time * 9.0)) * h + fwd * 0.05 * h, 1.0)
 
 
+## Where its right hand should go, in Godot space: to its own face where it touches it, to
+## what it reaches for, a third of its height out toward what it points at, or to where it
+## holds something; null when the hand has nothing to do.
 func _right_hand_target():
 	var h = height
 	if touch_place != "":
@@ -462,6 +501,9 @@ func _right_hand_target():
 	return null
 
 
+## Two-bone IK for one arm: the shoulder and elbow turned so the hand reaches ``target`` (or
+## as far toward it as the arm goes), the elbow bending down, outward and a little back, as
+## a human's does; ``weight`` blends the solved pose with the current one.
 func _solve_arm(side: String, target: Vector3, weight: float) -> void:
 	var shoulder: Node3D = j["shoulder_" + side]
 	var elbow: Node3D = j["elbow_" + side]
@@ -485,6 +527,8 @@ func _solve_arm(side: String, target: Vector3, weight: float) -> void:
 	_aim(elbow, wrist_pos - elbow.global_position, weight)
 
 
+## Turns a joint so the limb hanging from it (along its -Y) points along ``direction``,
+## keeping its twist as near as it can, blended by ``weight``.
 func _aim(node: Node3D, direction: Vector3, weight: float) -> void:
 	if direction.length() < 0.0001:
 		return
@@ -501,9 +545,9 @@ func _aim(node: Node3D, direction: Vector3, weight: float) -> void:
 
 
 # ------------------------------------------------------------------ realistic figure --
+## Drives the owner's skinned figure from the mannequin's joints: each mapped bone is turned so
+## that it points from its joint to its child joint the way the mannequin's limb does.
 class HumanRig:
-	# Drives the owner's skinned figure from the mannequin's joints: each mapped bone is turned so
-	# that it points from its joint to its child joint the way the mannequin's limb does.
 	var skel: Skeleton3D
 	var pairs: Array = []      # [bone, child_bone, pivot_name, child_pivot_name]
 	var model: Node3D
@@ -535,6 +579,10 @@ class HumanRig:
 			n = n.replace(junk, "")
 		return n
 
+	## Puts the owner's skinned figure on the mannequin: finds its skeleton, maps its bones
+	## to the mannequin's joints by the usual rig names (ALIASES, compared without case or
+	## punctuation), and fits it to the body's height. False when it has no skeleton or
+	## fewer than eight limbs could be mapped: the mannequin is shown instead.
 	func attach(the_model: Node3D, parent: Node3D, height: float, joints: Dictionary) -> bool:
 		model = the_model
 		var found = the_model.find_children("*", "Skeleton3D", true, false)
@@ -565,6 +613,8 @@ class HumanRig:
 		Assets.fit(the_model, Vector3(height * 0.3, height, height * 0.3), true)
 		return true
 
+	## Each frame, turns each mapped bone of the figure so its limb points the way the
+	## mannequin's does (the figure's rest pose first, then each limb from the spine out).
 	func drive(joints: Dictionary) -> void:
 		if skel == null or not skel.is_inside_tree():
 			return

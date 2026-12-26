@@ -78,10 +78,15 @@ var server := ""               # the visit shot: the world it joins, and the own
 var token_path := ""
 
 
+## Godot's start for a SceneTree script: films the shots (``_main``).
 func _initialize() -> void:
 	_main()
 
 
+## The world's options for a shot, as main.gd would give them: a simulated clock on the
+## shot's date and hour, no files of the owner's, the template minds; ``real`` smooths the
+## bodies' motion between ticks (a shot at the film's own pace), and ``drawn`` false makes a
+## world that is only served (the visit shot's client draws it).
 func _options(shot: Dictionary, real: bool, drawn := true) -> Dictionary:
 	return {"clock": "sim", "start": shot["start"], "day": 1, "date": shot["date"], "speed": 1.0,
 		"seed": int(shot.get("seed", 0)), "people": bool(shot.get("people", false)), "weather": bool(shot.get("weather", false)),
@@ -91,20 +96,23 @@ func _options(shot: Dictionary, real: bool, drawn := true) -> Dictionary:
 		"vary_level": 0.5, "vary_every": "day"}
 
 
+## "HH:MM" as hours.
 static func _hours(text: String) -> float:
 	var p := text.split(":")
 	return int(p[0]) + int(p[1]) / 60.0
 
 
+## Hermite smoothstep on 0..1: a camera starts and stops gently.
 static func _ease(u: float) -> float:
 	return u * u * (3.0 - 2.0 * u)
 
 
+## A three-number array as a Vector3.
 static func _v(a: Array) -> Vector3:
 	return Vector3(float(a[0]), float(a[1]), float(a[2]))
 
 
-# Where the camera is and what it looks at, u of the way through the shot.
+## Where the camera is and what it looks at, u of the way through the shot.
 static func _camera_at(keys: Array, u: float) -> Array:
 	var e := _ease(clampf(u, 0.0, 1.0))
 	for i in keys.size() - 1:
@@ -116,6 +124,8 @@ static func _camera_at(keys: Array, u: float) -> Array:
 	return [_v(keys[0][1]), _v(keys[0][2])]
 
 
+## Reads the options after OUTDIR, prints the renderer, and films each shot asked for (all
+## by default), then quits.
 func _main() -> void:
 	await process_frame
 	var argv := OS.get_cmdline_user_args()
@@ -152,18 +162,24 @@ func _main() -> void:
 	quit(0)
 
 
+## How many frames a shot (or segment) has: its seconds at the film's fps, scaled by
+## length=, never fewer than 2.
 func _frames(shot: Dictionary) -> int:
 	return maxi(2, int(round(float(shot["seconds"]) * fps * length)))
 
 
+## The shot's own folder under OUTDIR, made if need be.
 func _folder(shot: Dictionary) -> String:
 	var dir: String = out.path_join(str(shot["name"]))
 	DirAccess.make_dir_recursive_absolute(dir)
 	return dir
 
 
+## A world for a shot, built as the life's world is, with this script as its clock (paused:
+## it moves only when stepped). Its fire and lamps are lit as the shot says, five ticks are
+## stepped so they take, and the season is drawn. ``drawn`` false: a world only served (the
+## visit shot), which the client draws itself.
 func _make_world(shot: Dictionary, real: bool, drawn := true):
-	# drawn: false for a world only served (the visit shot), which the client draws itself.
 	var world = WorldScript.new()
 	root.add_child(world)
 	world.setup(_options(shot, real, drawn))
@@ -177,8 +193,8 @@ func _make_world(shot: Dictionary, real: bool, drawn := true):
 	return world
 
 
+## The household where the shot has them, scripted to stand there (people.gd: do()).
 func _stage_people(world, shot: Dictionary) -> void:
-	# The household where the shot has them, scripted to stand there (people.gd: do()).
 	var place: Dictionary = shot.get("place", {})
 	for name in place:
 		var p: Array = place[name]
@@ -188,13 +204,16 @@ func _stage_people(world, shot: Dictionary) -> void:
 			a.controller.do([["wait", 600.0]])
 
 
-# One person says one of their lines at the shot's second t: [t, name, text].
+## One person says one of their lines at the shot's second t: [t, name, text].
 func _say_lines(world, shot: Dictionary, t0: float, t1: float) -> void:
 	for line in shot.get("lines", []):
 		if float(line[0]) >= t0 and float(line[0]) < t1:
 			world.say(str(line[1]), str(line[2]))
 
 
+## The being joins, with eyes of 512 pixels when they are filmed, at the shot's place (and
+## with a red spot on its forehead for the mirror shot). View slot 0 is kept for the film's
+## camera, so the being's own mirror view is not taken from it.
 func _join_being(world, shot: Dictionary, eyes: bool):
 	world._slots_used[0] = true               # slot 0 is the film camera's (its own mirror view)
 	world.join(BEING, "being", 512 if eyes else 0, true)
@@ -205,7 +224,7 @@ func _join_being(world, shot: Dictionary, eyes: bool):
 	return world.agent(BEING)
 
 
-# The being's action at the shot's second t: its turns and its steps ([from, to, how fast]).
+## The being's action at the shot's second t: its turns and its steps ([from, to, how fast]).
 static func _being_action(shot: Dictionary, t: float) -> Dictionary:
 	var act := {}
 	for turn in shot.get("turns", []):
@@ -217,6 +236,12 @@ static func _being_action(shot: Dictionary, t: float) -> Dictionary:
 	return act
 
 
+## Films one camera shot: a world made for it (with the being joined when the shot is the
+## being's), a camera eased along the shot's keys, and for each frame the world stepped (at
+## the film's pace, or for a time-lapse as many ticks as bring the clock to the segment's
+## end on its last frame), then the camera's picture and the being's eyes saved. A shot with
+## "mirror_cam" draws the hall mirror for this camera. The renderer is given 24 frames to
+## settle first, and is put back as it was after.
 func _camera_shot(shot: Dictionary) -> void:
 	var real: bool = str(shot.get("pace", "real")) == "real"
 	var world = _make_world(shot, real)
@@ -315,6 +340,8 @@ func _camera_shot(shot: Dictionary) -> void:
 	await process_frame
 
 
+## Writes a segment's shot.json: its frames, the clock and the lamps lit at each frame, the
+## season, and the renderer it was drawn with.
 func _write_meta(dir: String, shot: Dictionary, n: int, clocks: Array, lamps: Array, world, name := "") -> void:
 	var f := FileAccess.open(dir.path_join("shot.json"), FileAccess.WRITE)
 	f.store_string(JSON.stringify({"name": name if name != "" else str(shot["name"]), "frames": n, "fps": fps, "date": shot["date"],
@@ -324,11 +351,11 @@ func _write_meta(dir: String, shot: Dictionary, n: int, clocks: Array, lamps: Ar
 	f.close()
 
 
-# The owner's visit client (scripts/visit.gd), joined to a world served by another Godot
-# (headless: scripts/make_video.py starts it, stages the evening and steps it in lockstep, a
-# tick for every 0.2 s of film, as the frames are written). The client builds its own copy of
-# the house and shows what it is sent, the people's words in its log, exactly as it would
-# from another PC. server=HOST:PORT, token=PATH (the owner's join token).
+## The owner's visit client (scripts/visit.gd), joined to a world served by another Godot
+## (headless: scripts/make_video.py starts it, stages the evening and steps it in lockstep, a
+## tick for every 0.2 s of film, as the frames are written). The client builds its own copy of
+## the house and shows what it is sent, the people's words in its log, exactly as it would
+## from another PC. server=HOST:PORT, token=PATH (the owner's join token).
 func _visit_shot(shot: Dictionary) -> void:
 	if server == "" or token_path == "":
 		push_error("the visit shot needs server=HOST:PORT and token=PATH (scripts/make_video.py gives them)")
@@ -349,6 +376,8 @@ func _visit_shot(shot: Dictionary) -> void:
 	# Until the client has joined (the world is stepped a few ticks then, so that it is sent
 	# everyone) and has drawn everyone, and the renderer has settled.
 	var waited := 0
+	# At most 900 frames for the join and 1800 in all for everyone to be drawn: a client
+	# that never gets there films what it has.
 	while not v.joined and waited < 900:
 		await process_frame
 		waited += 1
@@ -401,6 +430,9 @@ func _visit_shot(shot: Dictionary) -> void:
 	await process_frame
 
 
+## Writes a file named ``what`` in the shot's folder, holding the time:
+## scripts/make_video.py waits for "joined" and "rolling" to know when to stage and step the
+## world it serves.
 static func _mark(folder: String, what: String) -> void:
 	var f := FileAccess.open(folder.path_join(what), FileAccess.WRITE)
 	f.store_string("%d\n" % Time.get_unix_time_from_system())

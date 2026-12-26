@@ -18,6 +18,8 @@ const BUILT_FACING := {"sofa": -PI / 2.0, "counter": -PI / 2.0, "sink": -PI / 2.
 const OPEN_DOOR := -deg_to_rad(100.0)
 
 
+## A MeshInstance3D of ``m`` with ``mat``, placed at ``pos`` (turned by ``rot``) under
+## ``parent``: the one way every shape here is added.
 static func mesh(m: Mesh, mat: Material, pos: Vector3, parent: Node3D, rot: Vector3 = Vector3.ZERO) -> MeshInstance3D:
 	var mi = MeshInstance3D.new()
 	mi.mesh = m
@@ -28,12 +30,15 @@ static func mesh(m: Mesh, mat: Material, pos: Vector3, parent: Node3D, rot: Vect
 	return mi
 
 
+## A box of ``size`` (Godot axes, metres) centred at ``pos`` under ``parent``.
 static func box(size: Vector3, mat: Material, pos: Vector3, parent: Node3D) -> MeshInstance3D:
 	var b = BoxMesh.new()
 	b.size = size
 	return mesh(b, mat, pos, parent)
 
 
+## An upright cylinder (a cone when ``top_radius`` differs, turned by ``rot``) centred at
+## ``pos`` under ``parent``; ``caps`` false leaves its top open (a cup).
 static func cyl(radius: float, height: float, mat: Material, pos: Vector3, parent: Node3D,
 		top_radius: float = -1.0, rot: Vector3 = Vector3.ZERO, caps: bool = true) -> MeshInstance3D:
 	var c = CylinderMesh.new()
@@ -45,6 +50,8 @@ static func cyl(radius: float, height: float, mat: Material, pos: Vector3, paren
 	return mesh(c, mat, pos, parent, rot)
 
 
+## A sphere centred at ``pos`` under ``parent``, squashed by ``squash`` (an apple a little
+## flat).
 static func sphere(radius: float, mat: Material, pos: Vector3, parent: Node3D, squash: Vector3 = Vector3.ONE) -> MeshInstance3D:
 	var s = SphereMesh.new()
 	s.radius = radius
@@ -57,8 +64,12 @@ static func sphere(radius: float, mat: Material, pos: Vector3, parent: Node3D, s
 
 
 # ------------------------------------------------------------------------ furniture --
+## The visual of a piece of furniture, positioned in Godot space.
+##
+## The owner's model for the piece, fitted to its box and turned to face its way, when one
+## is registered; else the house's own, drawn by kind facing its BUILT_FACING and turned to
+## the piece's facing (a quarter turn swaps its width and depth).
 static func furniture(furn: Dictionary, assets) -> Node3D:
-	# The visual of a piece of furniture, positioned in Godot space.
 	var root = Node3D.new()
 	root.name = "furn_" + str(furn["id"])
 	var ext: Array = furn["extent"]
@@ -257,6 +268,9 @@ static func furniture(furn: Dictionary, assets) -> Node3D:
 	return outer
 
 
+## A bed: a frame, the mattress, a headboard and pillow at the end where a body lying on it
+## has its head (the bed's lying spot's heading), and a blanket over the other 62% of its
+## length.
 static func _bed(root: Node3D, furn: Dictionary, w: float, d: float, top: float, assets) -> void:
 	var wood = assets.material("wood_dark")
 	var linen = assets.material("linen")
@@ -279,9 +293,12 @@ static func _bed(root: Node3D, furn: Dictionary, w: float, d: float, top: float,
 	box(blanket, assets.material("fabric", Color(0.36, 0.45, 0.62)), -head_g * (length * 0.5 - blanket_len * 0.5) + Vector3(0, top + 0.02, 0), root)
 
 
+## Drawn facing plan -y; ``turn`` is how far the parent turns it (its boxes are brought
+## into that frame).
+##
+## Its cushions are the furniture's own boxes (seat and back, from the description), with
+## arms, four feet and two seat cushions on top.
 static func _sofa(root: Node3D, furn: Dictionary, assets, turn: float = 0.0, w: float = -1.0, d: float = -1.0) -> void:
-	# Drawn facing plan -y; ``turn`` is how far the parent turns it (its boxes are brought
-	# into that frame).
 	var fabric = assets.material("fabric", C.color_of(furn.get("color", [0.62, 0.25, 0.22])))
 	var centre: Vector2 = furn["center"]
 	var quarter = absf(absf(turn) - PI / 2.0) < PI / 4.0 and turn != 0.0
@@ -310,6 +327,8 @@ static func _sofa(root: Node3D, furn: Dictionary, assets, turn: float = 0.0, w: 
 		box(Vector3(w * 0.46, 0.1, 0.7), fabric, Vector3(x, 0.5, 0.02), root)
 
 
+## An open hearth of stone: the base, a chimney breast against the wall behind with a dark
+## firebox, a mantel shelf, and three logs.
 static func _hearth(root: Node3D, w: float, d: float, top: float, assets) -> void:
 	var stone = assets.material("stone")
 	box(Vector3(w, top, d), stone, Vector3(0, top * 0.5, 0), root)
@@ -324,11 +343,11 @@ static func _hearth(root: Node3D, w: float, d: float, top: float, assets) -> voi
 			Vector3(PI / 2.0, 0.3 * (i - 1), 0))
 
 
+## A Norwegian wood-burning stove (vedovn) in the hearth's place: a black cast-iron stove
+## with a glass door, on a slate floor plate, its flue going into a white-plastered chimney,
+## birch logs beside it. Its footprint is the hearth's (the logic's box: w deep, d wide, the
+## front towards +x); "glow" is the fire behind the glass, shown while it is lit.
 static func _vedovn(root: Node3D, w: float, d: float, top: float, assets) -> void:
-	# A Norwegian wood-burning stove (vedovn) in the hearth's place: a black cast-iron stove
-	# with a glass door, on a slate floor plate, its flue going into a white-plastered chimney,
-	# birch logs beside it. Its footprint is the hearth's (the logic's box: w deep, d wide, the
-	# front towards +x); "glow" is the fire behind the glass, shown while it is lit.
 	var iron = assets.plain(Color(0.08, 0.08, 0.085), 0.55, 0.35)
 	var back := -w * 0.5 + 0.075                       # the wall's inside face (walls are 0.15 thick)
 	box(Vector3(w, 0.015, d), assets.plain(Color(0.2, 0.21, 0.22), 0.45), Vector3(0, 0.0075, 0), root)
@@ -377,6 +396,8 @@ static func _vedovn(root: Node3D, w: float, d: float, top: float, assets) -> voi
 		box(Vector3(0.05, 0.012, 0.03), mark, Vector3(cx - 0.05 + 0.04 * (i % 2), y + 0.042, z), root)
 
 
+## A bookshelf: two sides, four shelves, and rows of book spines in four colours, with a gap
+## on the top row where the book that is a thing stands.
 static func _shelf(root: Node3D, w: float, d: float, top: float, assets) -> void:
 	var wood = assets.material("wood")
 	var thin = 0.03
@@ -406,8 +427,8 @@ static func _shelf(root: Node3D, w: float, d: float, top: float, assets) -> void
 
 
 # ---------------------------------------------------------------------------- things --
+## The desk's chair, where its seat is (sitting at the desk: the computer is in front).
 static func _desk_chair(root: Node3D, furn: Dictionary, assets) -> void:
-	# The desk's chair, where its seat is (sitting at the desk: the computer is in front).
 	var seat: Array = furn["seat"]
 	var centre: Vector2 = furn["center"]
 	var at = Vector3(float(seat[0]) - centre.x, 0.0, -(float(seat[1]) - centre.y))
@@ -425,10 +446,10 @@ static func _desk_chair(root: Node3D, furn: Dictionary, assets) -> void:
 	box(Vector3(0.42, 0.4, 0.03), wood, Vector3(0, height + 0.22, 0.2), chair)
 
 
+## What the computer's screen reads: the page's title, then as much of the screenful on
+## it as fits the glass (about 24 lines of 70 characters; the being reads it all, from
+## its observation).
 static func computer_screen_text(title: String, text: String) -> String:
-	# What the computer's screen reads: the page's title, then as much of the screenful on
-	# it as fits the glass (about 24 lines of 70 characters; the being reads it all, from
-	# its observation).
 	var lines: Array = []
 	if title != "":
 		lines = [title, ""]
@@ -444,9 +465,12 @@ static func computer_screen_text(title: String, text: String) -> String:
 	return "\n".join(out).strip_edges()
 
 
+## A thing's visual, origin at its bottom centre. Lamps get a light ("light" child),
+## boxes a lid ("lid" pivot), cups water ("water").
+##
+## The owner's model for the thing, when one is registered, is fitted to its size; the
+## extras (light, lid, water) are added all the same.
 static func thing(t, assets) -> Node3D:
-	# A thing's visual, origin at its bottom centre. Lamps get a light ("light" child),
-	# boxes a lid ("lid" pivot), cups water ("water").
 	var root = Node3D.new()
 	root.name = "visual"
 	var model: Node3D = assets.model(str(t.model))
@@ -664,8 +688,11 @@ static func thing(t, assets) -> Node3D:
 	return root
 
 
+## [Shape3D, offset of its centre above the thing's origin]
+##
+## The collision shape of a thing by kind (its physics body in the world: what it rests on,
+## rolls and is grabbed by); a cube of its size for any other kind.
 static func thing_shape(t) -> Array:
-	# [Shape3D, offset of its centre above the thing's origin]
 	match str(t.kind):
 		"cup":
 			var c = CylinderShape3D.new()
@@ -712,9 +739,9 @@ static func thing_shape(t) -> Array:
 	return [b4, s3 * 0.5]
 
 
+## A cabinet open at the front with two shelves, and a door on its left hinge (the "door"
+## node, which builder.set_opened swings): what is put in it is seen only while it is open.
 static func _fridge(root: Node3D, furn: Dictionary, w: float, d: float, top: float, assets) -> void:
-	# A cabinet open at the front with two shelves, and a door on its left hinge (the "door"
-	# node, which builder.set_opened swings): what is put in it is seen only while it is open.
 	var white = assets.plain(C.color_of(furn.get("color", [0.9, 0.9, 0.88])), 0.3, 0.1)
 	var inner = assets.plain(Color(0.93, 0.95, 0.96), 0.4, 0.0)
 	var t = 0.03

@@ -28,10 +28,14 @@ const SHOTS := [
 ]
 
 
+## Godot's start for a SceneTree script: takes the pictures (``_main``).
 func _initialize() -> void:
 	_main()
 
 
+## The world's options for one shot, as main.gd would give them: a simulated clock on the
+## shot's date and hour, lockstep (the world moves only when stepped), no people and no
+## files of the owner's, so every run draws the same house.
 func _options(shot: Dictionary, quality: String) -> Dictionary:
 	return {"clock": "sim", "start": shot["start"], "day": 1, "date": shot["date"], "speed": 1.0,
 		"seed": int(shot.get("seed", 0)), "people": false, "weather": bool(shot.get("weather", false)),
@@ -41,6 +45,10 @@ func _options(shot: Dictionary, quality: String) -> Dictionary:
 		"vary_level": 0.5, "vary_every": "day"}
 
 
+## Takes each shot asked for (all by default): a world on the shot's date and hour with its
+## fire and lamps, 30 ticks stepped so the sun, snow and lamps settle, a camera where the
+## shot says, and 40 frames rendered (for the fire's flicker and the renderer's light to
+## settle) before the picture is saved as OUTDIR/<name>.png. Quits when done.
 func _main() -> void:
 	await process_frame
 	var argv := OS.get_cmdline_user_args()
@@ -73,6 +81,8 @@ func _main() -> void:
 		var look: Array = shot["look"]
 		cam.look_at_from_position(C.p2g(at[0], at[1], at[2]), C.p2g(look[0], look[1], look[2]))
 		cam.current = true
+		# Forty frames let the global illumination and auto-exposure settle before the
+		# picture is taken.
 		for i in 40:
 			world.builder.flicker(Time.get_ticks_msec() / 1000.0)
 			await process_frame

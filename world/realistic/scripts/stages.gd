@@ -32,8 +32,8 @@ const GAP := 0.55                  # how far apart two spots of one stage are
 const STEP := 0.2                  # the floor's grid
 
 
+## The designed house's staging, as the scenarios were written.
 static func designed(name: String) -> Dictionary:
-	# The designed house's staging, as the scenarios were written.
 	match name:
 		"false_belief", "true_belief":
 			return {"basket": [2.4, 1.8], "box": [2.4, 0.6], "being": [4.6, 1.3, PI], "Marit": [1.2, 0.9, 0.0],
@@ -52,9 +52,9 @@ static func designed(name: String) -> Dictionary:
 	return {}
 
 
+## The positions scenario name uses in world's house; {"error": why} if the house lacks
+## what it needs.
 static func stage(world, name: String) -> Dictionary:
-	# The positions scenario name uses in world's house; {"error": why} if the house lacks
-	# what it needs.
 	if str(world.layout.name) == "designed":
 		return designed(name)
 	var grid := Floor.new(world)
@@ -72,12 +72,16 @@ static func stage(world, name: String) -> Dictionary:
 	return {}
 
 
+## A position ([x, y], [x, y, heading] or a Vector2) as a Vector2.
 static func xy(p) -> Vector2:
 	return p if p is Vector2 else Vector2(float(p[0]), float(p[1]))
 
 
+## The free floor of a house, room by room: where a body can stand (a 0.2 m grid).
+##
+## It is laid out once per staging, with this world's physics (shape queries for room, rays
+## for sight), so it must be made where the world's physics space can be queried.
 class Floor:
-	# The free floor of a house, room by room: where a body can stand (a 0.2 m grid).
 	var world
 	var cells: Dictionary = {}     # room -> [Vector2]
 	var _space
@@ -87,6 +91,8 @@ class Floor:
 	static func _xy(p) -> Vector2:
 		return p if p is Vector2 else Vector2(float(p[0]), float(p[1]))
 
+	## Lays the grid out over every zone (a 0.2 m grid, kept BODY from the zone's edges) and
+	## keeps each cell with room for a body.
 	func _init(w) -> void:
 		world = w
 		_space = world.get_world_3d().direct_space_state
@@ -105,17 +111,20 @@ class Floor:
 					y += STEP
 				x += STEP
 
+	## Room for a body: no wall, window, closed door or furniture within BODY (people and
+	## things do not count; they move).
+	##
+	## A capsule of BODY radius and 1.5 m, its foot 5 cm above the floor, is tested against
+	## walls, glass and furniture.
 	func room_for(p: Vector2) -> bool:
-		# Room for a body: no wall, window, closed door or furniture within BODY (people and
-		# things do not count; they move).
 		var q := PhysicsShapeQueryParameters3D.new()
 		q.shape = _shape
 		q.transform = Transform3D(Basis.IDENTITY, C.p2g(p.x, p.y, 0.05 + 0.75))
 		q.collision_mask = C.L_WORLD | C.L_GLASS
 		return _space.intersect_shape(q, 1).is_empty()
 
+	## The free cell of room nearest point (within within m), apart from taken; or null.
 	func near(room: String, point: Vector2, taken: Array = [], within: float = 1.0):
-		# The free cell of room nearest point (within within m), apart from taken; or null.
 		var best = null
 		var best_d := INF
 		for c in cells.get(room, []):
@@ -132,9 +141,9 @@ class Floor:
 				best_d = d
 		return best
 
+	## The free cells of room between low and high m from target, nearest the middle of that
+	## first.
 	func ring(room: String, target: Vector2, low: float, high: float) -> Array:
-		# The free cells of room between low and high m from target, nearest the middle of that
-		# first.
 		var keyed := []
 		var i := 0
 		for c in cells.get(room, []):
@@ -148,9 +157,9 @@ class Floor:
 			out.append(k[2])
 		return out
 
+	## Whether an eye at a sees b (walls, closed doors, furniture between). doors_open: as if
+	## every door stood open (people open them as they go).
 	func sees(a: Vector2, b: Vector2, za: float = 1.4, zb: float = 0.3, doors_open: bool = false) -> bool:
-		# Whether an eye at a sees b (walls, closed doors, furniture between). doors_open: as if
-		# every door stood open (people open them as they go).
 		var exclude: Array[RID] = []
 		if doors_open:
 			for did in world.doors:
@@ -161,9 +170,9 @@ class Floor:
 		_ray.exclude = exclude
 		return _space.intersect_ray(_ray).is_empty()
 
+	## The free cell of room nearest from_point from which none of targets ([point, height])
+	## can be seen, even with every door open; or null.
 	func hidden(room: String, from_point: Vector2, targets: Array):
-		# The free cell of room nearest from_point from which none of targets ([point, height])
-		# can be seen, even with every door open; or null.
 		var keyed := []
 		var i := 0
 		for c in cells.get(room, []):
@@ -181,8 +190,8 @@ class Floor:
 		return null
 
 
+## The room this house calls name (its own, or the one its aliases give).
 static func _room_called(world, name: String):
-	# The room this house calls name (its own, or the one its aliases give).
 	var layout = world.layout
 	if not layout.zone(name).is_empty():
 		return name
@@ -192,6 +201,7 @@ static func _room_called(world, name: String):
 	return null
 
 
+## The middle of a room's largest rectangle.
 static func _centre(world, room: String) -> Vector2:
 	var best = null
 	for z in world.layout.zones:
@@ -204,12 +214,13 @@ static func _centre(world, room: String) -> Vector2:
 	return best[1]
 
 
+## The heading from ``a`` toward ``b``.
 static func _facing(a: Vector2, b: Vector2) -> float:
 	return atan2(b.y - a.y, b.x - a.x)
 
 
+## [room, its first waypoint] for every other room inside, nearest first.
 static func _other_rooms(world, room: String) -> Array:
-	# [room, its first waypoint] for every other room inside, nearest first.
 	var layout = world.layout
 	var centre := _centre(world, room)
 	var keyed := []
@@ -233,14 +244,20 @@ static func _other_rooms(world, room: String) -> Array:
 	return out
 
 
+## A position with its heading: [x, y, heading].
 static func _with_heading(p: Vector2, heading: float) -> Array:
 	return [p.x, p.y, heading]
 
 
 # ------------------------------------------------------------------ the scenarios --
+## The ball, the basket and the box on the living room's free floor, the being watching from
+## a little way off; Tobias goes to another room, from which he cannot see the box.
+##
+## It tries the layout (FALSE_BELIEF, turned in quarter turns and mirrored) around the 120
+## free cells nearest the room's middle until the being can see the basket and box, Marit
+## the box and Tobias the basket, and another room has a spot from which Tobias cannot see
+## the box, the basket or Marit.
 static func _false_belief(world, grid: Floor) -> Dictionary:
-	# The ball, the basket and the box on the living room's free floor, the being watching from
-	# a little way off; Tobias goes to another room, from which he cannot see the box.
 	var room = _room_called(world, "living room")
 	if room == null:
 		room = _room_called(world, "kitchen")
@@ -274,6 +291,9 @@ static func _false_belief(world, grid: Floor) -> Dictionary:
 	return {"error": "no room for it in this house (the %s needs about 4 x 3 m of free floor, and another room out of its sight)" % room}
 
 
+## The false-belief layout around ``centre``, turned by ``turn`` and mirrored when ``flip``
+## is -1: each spot the nearest free cell (within 0.6 m, apart from the others), and only if
+## every line of sight it needs is clear; else null.
 static func _laid(grid: Floor, room: String, centre: Vector2, turn: float, flip: float):
 	var c := cos(turn)
 	var s := sin(turn)
@@ -293,10 +313,13 @@ static func _laid(grid: Floor, room: String, centre: Vector2, turn: float, flip:
 	return spots
 
 
+## A free cell of room between low and high m from target that sees it (at height), apart
+## from taken and, as far as can be, from avoid; or null.
+##
+## Each cell scores its distance from the middle of the ring less 0.3 of its distance from
+## the nearest of ``avoid``; the lowest wins.
 static func _around(grid: Floor, room: String, target: Vector2, low: float, high: float, taken: Array,
 		avoid: Array = [], height: float = 0.3):
-	# A free cell of room between low and high m from target that sees it (at height), apart
-	# from taken and, as far as can be, from avoid; or null.
 	var best = null
 	for cell in grid.ring(room, target, low, high):
 		var apart := true
@@ -316,9 +339,9 @@ static func _around(grid: Floor, room: String, target: Vector2, low: float, high
 	return best[1] if best != null else null
 
 
+## The tin where the house keeps it; the being and Marit before it; Ingrid comes in from
+## another room, where she could not see it opened.
 static func _unexpected_contents(world, grid: Floor) -> Dictionary:
-	# The tin where the house keeps it; the being and Marit before it; Ingrid comes in from
-	# another room, where she could not see it opened.
 	if not world.things.has("box"):
 		return {"error": "this house has no tin (the box)"}
 	var box = world.things["box"]
@@ -340,8 +363,10 @@ static func _unexpected_contents(world, grid: Floor) -> Dictionary:
 	return {"error": "this house needs another room Ingrid can come from"}
 
 
+## [its middle, the way it faces, along it, the room before it], or null.
+##
+## The mirror the house's spots name, else its first.
 static func _mirror(world):
-	# [its middle, the way it faces, along it, the room before it], or null.
 	var named = world.layout.spots.get("mirror", null)
 	var mirror = null
 	if named is Dictionary and world.mirrors.has(str(named.get("id", ""))):
@@ -357,9 +382,11 @@ static func _mirror(world):
 	return [m, front, Vector2(-front.y, front.x), world.layout.zone_at(m + front * 0.3)]
 
 
+## It wakes in its bed and stands a little way before the mirror, its back to it: near enough
+## that turning round shows it the mark (stages.py says why).
+##
+## Tried 1.2 m from the glass first (the designed house's distance), then 1.0 and 1.4.
 static func _mirror_mark(world, grid: Floor) -> Dictionary:
-	# It wakes in its bed and stands a little way before the mirror, its back to it: near enough
-	# that turning round shows it the mark (stages.py says why).
 	var found = _mirror(world)
 	if found == null or not world.furniture.has("bed"):
 		return {"error": "this house needs a mirror and a bed"}
@@ -372,8 +399,11 @@ static func _mirror_mark(world, grid: Floor) -> Dictionary:
 	return {"error": "no free floor before the mirror in the %s" % found[3]}
 
 
+## Before the mirror: the being facing it, the look-alike between them to one side.
+##
+## The being 1.4 m out and a little to one side, the look-alike 0.55 m out and 0.55 m to the
+## other side; then the other way round if that does not fit.
 static func _lookalike(world, grid: Floor) -> Dictionary:
-	# Before the mirror: the being facing it, the look-alike between them to one side.
 	var found = _mirror(world)
 	if found == null:
 		return {"error": "this house has no mirror"}
@@ -390,9 +420,13 @@ static func _lookalike(world, grid: Floor) -> Dictionary:
 	return {"error": "no free floor before the mirror in the %s" % found[3]}
 
 
+## Tobias works with his back to a window of the living room; Marit watches through it from the
+## garden. The house needs that window and a door out to the garden.
+##
+## The spots are laid out from the window as the designed house's are from its own: Tobias 1
+## m in, the basket 2.2 m in, Marit and the being further along the wall, the box on a seat
+## nearby or on the floor 3 m in, and Marit's place to watch from 1.2 m outside.
 static func _second_order(world, grid: Floor) -> Dictionary:
-	# Tobias works with his back to a window of the living room; Marit watches through it from the
-	# garden. The house needs that window and a door out to the garden.
 	var layout = world.layout
 	var room = _room_called(world, "living room")
 	var door = world.household_spots.door_out

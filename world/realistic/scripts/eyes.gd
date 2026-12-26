@@ -40,6 +40,9 @@ var world = null
 var frame_count = 0
 
 
+## The visual layers a viewer in view slot ``slot_`` sees: everything but its own head (so
+## it does not see the inside of its own face), the other viewers' mirror surfaces (each
+## viewer sees only its own reflection in a mirror) and the depth sensor's quad.
 static func eye_mask(slot_: int) -> int:
 	var mask = 0xFFFFF & ~C.bit(V_DEPTH)
 	mask &= ~C.bit(C.V_HEAD_BASE + slot_)
@@ -49,6 +52,8 @@ static func eye_mask(slot_: int) -> int:
 	return mask
 
 
+## The visual layers a mirror's reflection camera sees: everything but the wall behind the
+## mirror, the mirror surfaces themselves and the depth quad.
 static func reflection_mask() -> int:
 	var mask = 0xFFFFF & ~C.bit(C.V_MIRROR_WALL) & ~C.bit(V_DEPTH)
 	for k in C.MAX_VIEW_SLOTS:
@@ -56,6 +61,9 @@ static func reflection_mask() -> int:
 	return mask
 
 
+## Makes the eyes for view slot ``slot_``: a square SubViewport of ``size_`` pixels rendered
+## only when asked (``request``), a camera with the being's field of view, and a reflection
+## view of every mirror under it.
 func setup(slot_: int, size_: int, builder, reflection_env: Environment) -> void:
 	slot = slot_
 	size = size_
@@ -81,12 +89,17 @@ func setup(slot_: int, size_: int, builder, reflection_env: Environment) -> void
 		mirror_views.append(mv)
 
 
+## Puts the eye camera (and the depth camera) where the eyes are and looking where they
+## look.
 func aim(xform: Transform3D) -> void:
 	cam.global_transform = xform
 	if depth_cam != null:
 		depth_cam.global_transform = xform
 
 
+## Asks for one frame: the mirror views follow the camera and everything this view needs is
+## drawn once in the next frame (the camera model's pass and the depth sensor's too). The
+## network server reads it (``capture``) once that frame has been drawn.
 func request() -> void:
 	for mv in mirror_views:
 		mv.sync()
@@ -99,6 +112,9 @@ func request() -> void:
 		depth_post.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
+## The frame drawn after ``request``, as size x size RGB8 bytes (through the camera model
+## when there is one, whose auto-exposure and white balance then adapt to it); empty when
+## nothing has been drawn.
 func capture() -> PackedByteArray:
 	var tex = (post if post != null else viewport).get_texture()
 	if tex == null:
@@ -115,8 +131,12 @@ func capture() -> PackedByteArray:
 
 
 # ----------------------------------------------------------------- API 3: sensors --
+## Build (or take down) the camera model and the depth sensor for these sensors.
+##
+## An ideal camera renders the view as it is; a real one renders a wider pinhole view
+## (``lens``) that the camera shader turns into the sensor's picture. Depth is built when
+## the sensors have it.
 func configure(senses_, world_) -> void:
-	# Build (or take down) the camera model and the depth sensor for these sensors.
 	senses = senses_
 	world = world_
 	var s: Dictionary = senses.spec if senses != null else Sensors.spec(null)
@@ -139,6 +159,10 @@ func configure(senses_, world_) -> void:
 		_drop_depth()
 
 
+## Builds the camera model: a 2D viewport whose screen-filling quad runs
+## shaders/camera.gdshader on the eye's render (moved under it, so the render is drawn
+## first), and sets the lens, vignetting and noise from the camera's spec. The eye camera
+## gets exposure of its own, so the engine's does not change the picture.
 func _build_post(cam_spec: Dictionary) -> void:
 	if post == null:
 		post = SubViewport.new()
@@ -166,6 +190,7 @@ func _build_post(cam_spec: Dictionary) -> void:
 	_exposure_uniforms(Vector2.ZERO)
 
 
+## Takes the camera model down: the eye's render is the view again.
 func _drop_post() -> void:
 	if post == null:
 		return
@@ -176,6 +201,11 @@ func _drop_post() -> void:
 	cam.attributes = null
 
 
+## Builds the depth sensor: a second camera at the same pose that sees a screen quad running
+## shaders/depth.gdshader (the sensor's reading, with its range, noise and holes, and the
+## house's window panes as glass), and a 2D viewport that packs the reading through the lens
+## as uint16 millimetres (shaders/depth_pack.gdshader). Made once; its settings follow the
+## spec each time.
 func _build_depth(s: Dictionary, render_size: int) -> void:
 	var d: Dictionary = s.get("depth", {})
 	if depth_post == null:
@@ -258,6 +288,7 @@ func _build_depth(s: Dictionary, render_size: int) -> void:
 	depth_mat.set_shader_parameter("glass_count", mini(world.layout.windows.size(), 32) if world != null else 0)
 
 
+## Takes the depth sensor down.
 func _drop_depth() -> void:
 	if depth_post == null:
 		return
@@ -270,8 +301,8 @@ func _drop_depth() -> void:
 	depth_env = null
 
 
+## What changes from frame to frame: the noise, which mirrors are uncovered, the light.
 func _depth_uniforms() -> void:
-	# What changes from frame to frame: the noise, which mirrors are uncovered, the light.
 	frame_count += 1
 	depth_mat.set_shader_parameter("seed", float(frame_count % 9973) + float(slot) * 0.37)
 	var found = []
@@ -294,8 +325,8 @@ func _depth_uniforms() -> void:
 	depth_mat.set_shader_parameter("mirror_count", count)
 
 
+## size x size little-endian uint16 millimetres (0 = no reading), row-major, top first.
 func capture_depth() -> PackedByteArray:
-	# size x size little-endian uint16 millimetres (0 = no reading), row-major, top first.
 	if depth_post == null:
 		return PackedByteArray()
 	if not _calibrated:
@@ -320,9 +351,9 @@ func capture_depth() -> PackedByteArray:
 var _calibrated = false
 
 
+## Once: does this renderer turn the depth quad's output into sRGB on the way out? A
+## reading's B code is 0.7; converted once more it reads 0.854. Pre-compensate if so.
 func _calibrate() -> void:
-	# Once: does this renderer turn the depth quad's output into sRGB on the way out? A
-	# reading's B code is 0.7; converted once more it reads 0.854. Pre-compensate if so.
 	var img = depth_vp.get_texture().get_image() if depth_vp != null else null
 	if img == null or img.is_empty():
 		return
@@ -335,8 +366,8 @@ func _calibrate() -> void:
 				return
 
 
+## Before a frame: the head's turn since the last one smears it (motion blur).
 func sense(tick: int, yaw: float, pitch: float) -> void:
-	# Before a frame: the head's turn since the last one smears it (motion blur).
 	if post == null or senses == null:
 		return
 	var rates = Vector2.ZERO
@@ -348,6 +379,8 @@ func sense(tick: int, yaw: float, pitch: float) -> void:
 	_exposure_uniforms(rates)
 
 
+## The exposure as [time (seconds), gain]: as long an exposure as the camera allows, and
+## gain for the rest.
 func _exposure_split() -> Array:
 	var c: Dictionary = senses.spec.get("camera", {})
 	var want = senses.exposure * float(c.get("exposure_ref_s", 0.01))
@@ -355,6 +388,9 @@ func _exposure_split() -> Array:
 	return [t, maxf(want / t, 1.0)]
 
 
+## Hands the camera shader this frame's exposure, gain, white balance (with its drift),
+## motion blur (the head's turn rates over the exposure time, in pixels) and a fresh noise
+## seed.
 func _exposure_uniforms(rates: Vector2) -> void:
 	if post_mat == null or senses == null:
 		return
@@ -372,8 +408,12 @@ func _exposure_uniforms(rates: Vector2) -> void:
 	post_mat.set_shader_parameter("seed", float(frame_count % 9973) + float(slot) * 0.53)
 
 
+## Auto-exposure and white balance follow what this frame looked like, with their lag.
+##
+## Exposure moves toward the camera's target brightness and white balance toward grey, each
+## with its time constant per tick; white balance also drifts a little at random when the
+## camera's spec says so.
 func _adapt(img: Image) -> void:
-	# Auto-exposure and white balance follow what this frame looked like, with their lag.
 	var c: Dictionary = senses.spec.get("camera", {})
 	var small = img.duplicate()
 	small.resize(8, 8, Image.INTERPOLATE_BILINEAR)
@@ -406,9 +446,12 @@ func _adapt(img: Image) -> void:
 				clampf(senses.drift.z + senses.rng.randfn(0.0, drift * sqrt(dt)), -0.15, 0.15))
 
 
+## One viewer's reflection in one mirror. Its camera is the viewer's camera mirrored in the
+## glass; its picture is drawn on a quad on the mirror that only this viewer's slot sees. On
+## demand (a being's eyes) it renders only when the eyes ask; otherwise (the owner's camera)
+## every frame the mirror is in view.
 class MirrorView:
 	extends Node
-	# One viewer's reflection in one mirror.
 	var viewer: Camera3D
 	var mirror: Dictionary
 	var viewport: SubViewport
@@ -417,6 +460,10 @@ class MirrorView:
 	var on_demand = false
 	var follow_window = false
 
+	## Makes the reflection: a SubViewport of ``size_`` with its own camera (seeing what
+	## reflections see, in ``env``), and the mirror's surface quad on this viewer's mirror
+	## layer, hidden while the mirror is covered. ``follow_window`` sizes the reflection to
+	## the viewer's window (the owner's).
 	func setup(the_mirror: Dictionary, viewer_cam: Camera3D, slot_: int, size_: Vector2i, env: Environment,
 			on_demand_: bool, follow_window_: bool = false) -> void:
 		mirror = the_mirror
@@ -441,6 +488,7 @@ class MirrorView:
 		mat.shader = load("res://shaders/mirror.gdshader")
 		mat.set_shader_parameter("reflection", viewport.get_texture())
 		surface.material_override = mat
+		# V_MIRROR_BASE + slot_: the mirror surface only this viewer's eyes see.
 		surface.layers = 1 << (12 + slot_ - 1)
 		surface.position = Vector3(0, 0, 0.001)
 		surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -448,12 +496,16 @@ class MirrorView:
 		surface.visible = not (mirror["cover"] as Node3D).visible
 		mirror["surfaces"][slot_] = surface
 
+	## The outer script's ``reflection_mask``, written out with its layer numbers (the
+	## mirror wall is layer 2, the depth quad 20, the mirror surfaces 12 to 19).
 	static func Eyes_reflection_mask() -> int:
 		var mask = 0xFFFFF & ~(1 << 1) & ~(1 << 19)       # not the mirror wall, not a depth quad
 		for k in 8:
 			mask &= ~(1 << (12 + k - 1))
 		return mask
 
+	## Whether the viewer could see the mirror now: in front of its glass, within 40 m, and
+	## not behind the viewer.
 	func visible_to_viewer() -> bool:
 		var n: Vector3 = mirror["normal"]
 		var p: Vector3 = (mirror["node"] as Node3D).global_position
@@ -463,6 +515,10 @@ class MirrorView:
 		var to = p - eye
 		return to.length() < 40.0 and (-viewer.global_transform.basis.z).dot(to.normalized()) > -0.2
 
+	## Moves the reflection camera to the viewer's camera mirrored in the glass, with the
+	## viewer's lens; on demand, asks for one render when the viewer can see the mirror. A
+	## reflection turns the camera's basis left-handed, so its x axis is flipped back, and
+	## the mirror shader flips the picture to match.
 	func sync() -> void:
 		if follow_window:
 			var vs = viewer.get_viewport().get_visible_rect().size
@@ -485,6 +541,8 @@ class MirrorView:
 			viewport.render_target_update_mode = SubViewport.UPDATE_ONCE if visible_to_viewer() and surface.visible \
 				else SubViewport.UPDATE_DISABLED
 
+	## The owner's mirrors: follow the camera every frame, and render while the mirror is in
+	## view.
 	func _process(_delta: float) -> void:
 		if not on_demand:
 			sync()
