@@ -33,6 +33,9 @@ const LOCAL_SUFFIXES := [".local", ".lan", ".home", ".home.arpa", ".internal", "
 	".localhost", ".intranet", ".ts.net"]
 
 
+## One connection at the door: its socket (``outside``), the handshake being read, and once
+## it is let in, the loopback pair to Godot's WebSocketPeer and the bytes waiting to cross
+## in each direction.
 class Door:
 	var outside: StreamPeerTCP
 	var peer := ""                   # the peer's address, as the socket says
@@ -47,6 +50,11 @@ class Door:
 	var upgrade := false             # it asked for a WebSocket
 	var full := false                # no room when it came: refused once its request is read
 
+	## Carries the peer's bytes to the WebSocketPeer's end of the loopback, holding at most
+	## IN_CAP at a time (a peer that sends faster than the world reads waits in its own
+	## socket). When the peer has gone and everything it sent is across, the loopback is
+	## closed too. Called before the WebSocketPeer polls, so a frame read now is seen in the
+	## same poll.
 	func pump_in() -> void:
 		outside.poll()
 		var open := outside.get_status() == StreamPeerTCP.STATUS_CONNECTED
@@ -63,6 +71,9 @@ class Door:
 		if not open and to_inside.is_empty():
 			link.disconnect_from_host()      # the peer went: the WebSocketPeer sees it close
 
+	## Carries the WebSocketPeer's bytes to the peer, holding at most OUT_CAP; when the
+	## WebSocketPeer has closed and everything is out, the peer's socket is closed too.
+	## Called after the WebSocketPeer polls, so what it sent this frame leaves this frame.
 	func pump_out() -> void:
 		link.poll()
 		var open := link.get_status() == StreamPeerTCP.STATUS_CONNECTED
@@ -79,6 +90,7 @@ class Door:
 		if not open and to_outside.is_empty():
 			outside.disconnect_from_host()   # the WebSocketPeer closed: so does the peer's socket
 
+	## Closes the door's three sockets: the peer's and both ends of the loopback.
 	func shut() -> void:
 		if link != null:
 			link.disconnect_from_host()
@@ -94,6 +106,7 @@ var _strays: Dictionary = {}         # loopback port -> [StreamPeerTCP, msec]: n
 var refused: Dictionary = {}         # why -> how many (for the owner's status)
 
 
+## Opens the private loopback listener on 127.0.0.1, on a port the system chooses.
 func start() -> bool:
 	return inner.listen(0, "127.0.0.1") == OK
 
@@ -110,10 +123,10 @@ func _refuse(tcp: StreamPeerTCP, why: String, code: int = 403) -> void:
 	tcp.disconnect_from_host()
 
 
+## A new connection: off the home network, and it is closed at once; too many handshakes
+## being read already, and it is refused at once; no room in the world, and it is refused
+## once its request has been read (poll).
 func knock(tcp: StreamPeerTCP, room: bool) -> void:
-	# A new connection: off the home network, and it is closed at once; too many handshakes
-	# being read already, and it is refused at once; no room in the world, and it is refused
-	# once its request has been read (poll).
 	var peer := tcp.get_connected_host()
 	if not Minds.home_address(peer):
 		refused["off the home network"] = int(refused.get("off the home network", 0)) + 1
@@ -130,9 +143,13 @@ func knock(tcp: StreamPeerTCP, room: bool) -> void:
 	waiting.append(d)
 
 
+## Read handshakes, make loopbacks; returns the doors that are ready (door.inside is the
+## stream to give WebSocketPeer.accept_stream).
+##
+## Called every frame by the network server. A loopback connection is matched to its door by
+## port (the door's end's local port is the port the listener sees it come from); one no
+## door claims within 2 seconds is not the door's own and is closed.
 func poll() -> Array:
-	# Read handshakes, make loopbacks; returns the doors that are ready (door.inside is the
-	# stream to give WebSocketPeer.accept_stream).
 	var now := Time.get_ticks_msec()
 	var still: Array = []
 	for d in waiting:
@@ -202,8 +219,11 @@ static func _head_end(head: PackedByteArray) -> int:
 	return -1
 
 
+## Why a handshake is refused, or "".
+##
+## It must be a GET asking to upgrade to a WebSocket, and a browser's must pass
+## ``origin_refusal``; the Host and Origin are kept on the door.
 func check(request: String, d) -> String:
-	# Why a handshake is refused, or "".
 	var lines := request.split("\r\n")
 	if lines.is_empty() or not lines[0].begins_with("GET "):
 		return "a WebSocket handshake is a GET"
@@ -220,9 +240,9 @@ func check(request: String, d) -> String:
 	return origin_refusal(d.origin, d.host)
 
 
+## A browser's handshake (it has an Origin) must come from the server's own origin and
+## name the server by a home-network name. No Origin: not a browser.
 static func origin_refusal(origin: String, host: String) -> String:
-	# A browser's handshake (it has an Origin) must come from the server's own origin and
-	# name the server by a home-network name. No Origin: not a browser.
 	if origin == "":
 		return ""
 	var o := origin.strip_edges().to_lower()
@@ -236,6 +256,8 @@ static func origin_refusal(origin: String, host: String) -> String:
 	return ""
 
 
+## The host a Host header (or an Origin) names, without scheme, port, path, the brackets of
+## an IPv6 address, or a final dot; lower-cased.
 static func host_name(header: String) -> String:
 	var text := header.strip_edges().to_lower()
 	if text.contains("://"):
@@ -248,9 +270,13 @@ static func host_name(header: String) -> String:
 	return text.trim_suffix(".")
 
 
+## world/home_network.py trusted_host, as far as Godot can tell (it cannot ask the system
+## for this machine's own name: list it in HBP_HOME_NAMES if it has a dot).
+##
+## A Host header names a home-network host when it is empty (not a browser), an address on
+## the home network, a single-label name, a name with a local suffix, a name listed in
+## HBP_HOME_NAMES, or localhost.
 static func trusted_host(header: String) -> bool:
-	# world/home_network.py trusted_host, as far as Godot can tell (it cannot ask the system
-	# for this machine's own name: list it in HBP_HOME_NAMES if it has a dot).
 	if header.strip_edges() == "":
 		return true
 	var host := host_name(header)

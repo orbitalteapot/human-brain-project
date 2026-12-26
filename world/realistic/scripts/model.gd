@@ -2,6 +2,9 @@
 extends RefCounted
 
 
+## A mark put on a body, as in the mirror test: what it is ("red spot") and where
+## ("forehead"). Only a mirror or another's eyes show it to its wearer; a sham mark is felt
+## but cannot be seen.
 class Mark:
 	var text = "red spot"
 	var place = "forehead"
@@ -12,21 +15,31 @@ class Mark:
 		place = p
 		visible = v
 
+	## How the mark is said: "red spot on the forehead".
 	func describe() -> String:
 		return "%s on the %s" % [text, place]
 
+	## Whether the mark is on the front of the body, where someone facing it can see it.
 	func front() -> bool:
 		return place in ["forehead", "cheek", "nose", "chin", "chest"]
 
 
+## A being's interoception: energy, rest, health, warmth and pain, each a level from 0 to 1,
+## changing per hour of world time at the reference world's rates.
 class Needs:
-	# Interoception in natural units per hour of world time (same rates as the reference world).
 	var energy = 0.8
 	var rest = 0.9
 	var health = 1.0
 	var warmth = 0.5
 	var pain = 0.0
 
+	## Moves the needs on by ``seconds`` of world time (the world calls it once a tick for
+	## every being). Energy falls, faster while walking (``speed`` against a 1.4 m/s walk) and
+	## slower asleep. Rest drains over 16 waking hours and comes back asleep, fastest lying
+	## in bed (a full night in 7 hours). Warmth eases toward the warmth of the surroundings
+	## with a quarter-hour time constant (a bed adds some, walking a little); pain fades
+	## with a 90-second one. Health falls while energy is gone, the body is too cold or too
+	## hot, or pain is high, and recovers slowly, faster asleep, when all is well.
 	func update(seconds: float, asleep: bool, posture: String, in_bed: bool, speed: float,
 			surroundings: float) -> void:
 		var hours = seconds / 3600.0
@@ -60,10 +73,14 @@ class Needs:
 		pain = clampf(pain, 0.0, 1.0)
 		health = clampf(health, 0.0, 1.0)
 
+	## Adds pain (a fall, a bump, a hand burned on the stove or the fire), never past 1.
 	func hurt(amount: float) -> void:
 		pain = clampf(pain + amount, 0.0, 1.0)
 
 
+## A body in the world, whoever drives it: the being, a person of the household
+## (``controller`` is their people.gd Person) or a visitor. Plain state that the world's tick
+## reads and writes; the engine nodes (``body``, ``eyes``) are only referenced.
 class Agent:
 	var id = ""
 	var name = ""
@@ -130,9 +147,13 @@ class Agent:
 	var fall_chance = 0.25
 	var senses = null              # API 3: sensors.gd Senses (its sensors and their state)
 
+	## The height its body rests at: the seat or bed it is on, 0 on the floor.
 	func base_z() -> float:
 		return seat_z
 
+	## The height of its eyes above the floor, by posture. Standing: its body's eye height,
+	## or 0.1 m below the top of its head. Sitting: 42% of its height above the seat. Lying:
+	## 0.15 m above what it lies on. Fallen: 0.2 m.
 	func eye_z() -> float:
 		if posture == "standing":
 			return height - 0.1 if eye_height < 0.0 else eye_height
@@ -142,14 +163,20 @@ class Agent:
 			return seat_z + 0.15
 		return 0.2
 
+	## The points of its body that another's line of sight is checked against: its eyes, and
+	## its torso (a little above halfway from its base to its eyes; just above the floor or
+	## bed when lying or fallen).
 	func points() -> Array:
 		var eye = eye_z()
 		if posture == "lying" or posture == "fallen":
 			return [Vector3(x, y, eye), Vector3(x, y, seat_z + 0.12)]
 		return [Vector3(x, y, eye), Vector3(x, y, seat_z + 0.55 * (eye - seat_z))]
 
+	## Where a hand holds things: the main hand (0) in front, the second (1) to its left.
+	##
+	## The main hand is 0.45 m in front of its body and 0.35 m below its eyes (never lower
+	## than 0.1 m); the second is 0.25 m to the left of that.
 	func hand(side: int = 0) -> Vector3:
-		# Where a hand holds things: the main hand (0) in front, the second (1) to its left.
 		var hx = x + 0.45 * cos(heading)
 		var hy = y + 0.45 * sin(heading)
 		if side != 0:
@@ -157,10 +184,14 @@ class Agent:
 			hy += 0.25 * cos(heading)
 		return Vector3(hx, hy, maxf(eye_z() - 0.35, 0.1))
 
+	## Where it stands on the floor plan (x, y, in metres).
 	func pos2() -> Vector2:
 		return Vector2(x, y)
 
 
+## A thing in the house that can be seen, held, carried or used: a cup, a book, a lamp, a
+## box with a lid. Plain state: its RigidBody3D (in the world) or Node3D (in the visit
+## client) is only referenced.
 class Thing:
 	var id = ""
 	var kind = ""
@@ -187,6 +218,8 @@ class Thing:
 	var y = 0.0
 	var z = 0.0
 
+	## A thing made from its description in the place's data (or a replay's or visit's copy
+	## of it), with the defaults for whatever the description leaves out.
 	static func from_spec(spec: Dictionary):
 		var t = new()
 		t.id = spec["id"]

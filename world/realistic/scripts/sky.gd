@@ -29,6 +29,12 @@ var lighting: Dictionary = {}
 var night_sky: Texture2D           # the stars (or the owner's own night sky), drawn once the day has gone
 
 
+## Makes the sky: the sun and moon lights, a physical sky with the night sky (the assets'
+## own, or ``_stars``), and the environment for the quality asked: "low" has no glow or
+## screen-space effects, and with Forward+ "high" and "ultra" add SDFGI, SSIL and automatic
+## exposure ("ultra" also screen-space reflections and volumetric fog). ``sun_model``
+## "solar" draws the real sun where the house is; anything else the reference day, until the
+## world says otherwise.
 func setup(assets, quality: String, sun_model: String, lat: float, lon: float) -> void:
 	model = "solar" if sun_model == "solar" else "reference"   # "auto": the world says (world.gd)
 	latitude = lat
@@ -65,6 +71,8 @@ func setup(assets, quality: String, sun_model: String, lat: float, lon: float) -
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	# AgX (4) from Godot 4.4, which keeps bright skies and snow from turning flat white;
+	# ACES (3) before it.
 	env.tonemap_mode = 4 if Engine.get_version_info().get("minor", 0) >= 4 else 3
 	env.tonemap_exposure = 1.0
 	env.glow_enabled = quality != "low"
@@ -100,6 +108,8 @@ func setup(assets, quality: String, sun_model: String, lat: float, lon: float) -
 	add_child(world_env)
 
 
+## A night sky drawn when the assets have none: 1800 stars of random brightness, seeded so
+## every run draws the same sky, in the upper part of the panorama.
 func _stars() -> Texture2D:
 	var img = Image.create(1024, 512, false, Image.FORMAT_RGB8)
 	img.fill(Color(0.004, 0.006, 0.012))
@@ -113,9 +123,11 @@ func _stars() -> Texture2D:
 	return ImageTexture.create_from_image(img)
 
 
+## A copy for mirror cameras: same sky and light, no tone mapping (the viewer's camera
+## tone-maps the mirror once, as it does everything else).
+##
+## Kept in ``mirrors_env``, so ``update`` changes it with the main one.
 func reflection_environment() -> Environment:
-	# A copy for mirror cameras: same sky and light, no tone mapping (the viewer's camera
-	# tone-maps the mirror once, as it does everything else).
 	var e: Environment = env.duplicate()
 	e.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	e.glow_enabled = false
@@ -125,12 +137,14 @@ func reflection_environment() -> Environment:
 	return e
 
 
+## The reference world's daylight level at an hour (0 night, 1 day): it comes up from 05:30
+## to 07:00 and goes down from 19:30 to 21:00.
 static func reference_level(hours: float) -> float:
 	return C.smooth(5.5, 7.0, hours) * (1.0 - C.smooth(19.5, 21.0, hours))
 
 
+## The locale with this sky's latitude and longitude (--latitude/--longitude, else the file's).
 func here() -> Dictionary:
-	# The locale with this sky's latitude and longitude (--latitude/--longitude, else the file's).
 	var h: Dictionary = Seasons.locale().duplicate()
 	h["latitude"] = latitude
 	h["longitude"] = longitude
@@ -143,8 +157,12 @@ func _sun_date(day_of_year: int) -> String:
 	return Seasons.date_of(Seasons.day_number("%04d-01-01" % Seasons.NOMINAL_YEAR) + day_of_year - 1)
 
 
+## (elevation, plan azimuth heading) of the sun, radians.
+##
+## The reference day's sun rises in the east at 06:15, stands 52 degrees up in the south at
+## 13:15 and sets in the west at 20:15, and goes no more than 20 degrees below the horizon
+## at night.
 func sun_angles(hours: float, day_of_year: int) -> Vector2:
-	# (elevation, plan azimuth heading) of the sun, radians.
 	if model == "solar":
 		var a: Array = Seasons.sun_angles(here(), _sun_date(day_of_year), hours)
 		return Vector2(a[0], a[1])
@@ -155,6 +173,8 @@ func sun_angles(hours: float, day_of_year: int) -> Vector2:
 	return Vector2(-deg_to_rad(20.0) * sin(PI * g), -PI - PI * g)
 
 
+## The logic's daylight level (0 night, 1 full day) at an hour of a day of the year, by the
+## sun model; rain takes away 40%.
 func light_level(hours: float, day_of_year: int) -> float:
 	if model == "solar":
 		return Seasons.sun_level(here(), _sun_date(day_of_year), hours) * (0.6 if raining else 1.0)
@@ -164,6 +184,12 @@ func light_level(hours: float, day_of_year: int) -> float:
 var builder = null
 
 
+## Moves the sky on to an hour of a day of the year (the world calls it each tick).
+## ``level`` is what the logic calls the sun; what is drawn may differ when the house is
+## varied (``lighting``: an earlier or later day, a turned or higher sun, cloud, the sun's
+## colour temperature). It aims the sun and moon, colours the sunlight, puts the stars out
+## by day, lets snow light the world from below, and passes the daylight to the builder for
+## the rooms' fill light.
 func update(hours: float, day_of_year: int, is_raining: bool) -> void:
 	raining = is_raining
 	level = light_level(hours, day_of_year)
@@ -192,6 +218,8 @@ func update(hours: float, day_of_year: int, is_raining: bool) -> void:
 	sun.light_energy = (1.6 if not raining else 0.7) * seen * up
 	sun.visible = seen * up > 0.001
 	sun.shadow_enabled = not raining                  # rain and snow come from an overcast sky
+	# The moon stands opposite the sun, and never lower than about 14 degrees, so a night is
+	# never lit from below the ground.
 	var moon_dir = Vector3(-dir.x, maxf(-dir.y, 0.25), -dir.z).normalized()
 	_aim(moon, moon_dir)
 	moon.light_energy = 0.06 * (1.0 - seen)

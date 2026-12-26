@@ -77,6 +77,9 @@ const LOOKS := {
 const PATTERNS := {"wall_panel": ["panel", 2.0], "floor_pine": ["floorboards", 2.4], "wall_cladding": ["cladding", 2.0]}
 
 
+## Reads the owner's manifest (assets/manifest.json) unless --placeholders turned their
+## files off, and notes what it found for the log. ``quality_high`` lets materials use the
+## owner's height maps.
 func setup(assets_dir: String, use_assets: bool, quality_high: bool) -> void:
 	dir = assets_dir
 	enabled = use_assets
@@ -95,18 +98,22 @@ func setup(assets_dir: String, use_assets: bool, quality_high: bool) -> void:
 		log_lines.append("assets: the house's own look (no files of your own registered: own_assets.py)")
 
 
+## The loaded prototypes live outside the tree; free them when the world closes.
 func free_all() -> void:
-	# The loaded prototypes live outside the tree; free them when the world closes.
 	for proto in _models.values():
 		if proto != null and is_instance_valid(proto):
 			proto.free()
 	_models.clear()
 
 
+## Whether the owner registered any files of their own.
 func has_any() -> bool:
 	return not manifest.is_empty()
 
 
+## An image file (relative to the assets folder, or absolute) as a mipmapped texture, loaded
+## once and kept; null when there is no such file. ``srgb`` false (normal, roughness, AO and
+## height maps) keeps the data linear.
 func texture(path: String, srgb: bool = true) -> Texture2D:
 	if _textures.has(path):
 		return _textures[path]
@@ -124,11 +131,13 @@ func texture(path: String, srgb: bool = true) -> Texture2D:
 	return tex
 
 
+## A PBR material for a role ("floor_wood", "wall_plaster", ...), mapped triplanar in world
+## space so no geometry needs UVs. ``tint`` overrides the role's own colour; ``shade``
+## (and the day's shade for the role) multiplies the colour; the day's variation may draw
+## the role with another material (``remap``).
+##
+## Materials are made once for each role, tint, scale and shade, and shared.
 func material(asked: String, tint = null, world_scale: float = 1.0, shade = null) -> Material:
-	# A PBR material for a role ("floor_wood", "wall_plaster", ...), mapped triplanar in world
-	# space so no geometry needs UVs. ``tint`` overrides the role's own colour; ``shade``
-	# (and the day's shade for the role) multiplies the colour; the day's variation may draw
-	# the role with another material (``remap``).
 	var role: String = remap.get(asked, house_look.get(asked, asked))
 	var mult = Color(1, 1, 1)
 	if role_shades.has(asked):
@@ -198,10 +207,12 @@ func material(asked: String, tint = null, world_scale: float = 1.0, shade = null
 	return mat
 
 
+## A surface's own grain, made here once (no files): "panel" (painted tongue-and-groove
+## boards, 12.5 cm), "floorboards" (pine boards, 15 cm, with joints, grain and knots),
+## "cladding" (wide boards with battens over the joints, as Norwegian houses are clad).
+##
+## The patterns are grey: the role's colour multiplies them.
 func pattern_texture(kind: String) -> Texture2D:
-	# A surface's own grain, made here once (no files): "panel" (painted tongue-and-groove
-	# boards, 12.5 cm), "floorboards" (pine boards, 15 cm, with joints, grain and knots),
-	# "cladding" (wide boards with battens over the joints, as Norwegian houses are clad).
 	var key := "pattern|" + kind
 	if _textures.has(key):
 		return _textures[key]
@@ -264,11 +275,12 @@ func pattern_texture(kind: String) -> Texture2D:
 	return tex
 
 
+## A glTF/GLB from anywhere (an imported home's meshes), loaded at run time.
 func load_file_scene(path: String) -> Node3D:
-	# A glTF/GLB from anywhere (an imported home's meshes), loaded at run time.
 	return _load_scene(path)
 
 
+## A plain material of one colour, made once and shared.
 func plain(color: Color, roughness: float = 0.7, metallic: float = 0.0) -> StandardMaterial3D:
 	var key = "plain|%s|%s|%s" % [str(color), roughness, metallic]
 	if _materials.has(key):
@@ -281,6 +293,8 @@ func plain(color: Color, roughness: float = 0.7, metallic: float = 0.0) -> Stand
 	return mat
 
 
+## A glTF, GLB or (where this Godot has FBXDocument) FBX file loaded at run time as a
+## Node3D; null, with a line in the log, when it cannot be loaded.
 func _load_scene(path: String) -> Node3D:
 	var full = path if path.is_absolute_path() else dir.path_join(path)
 	if not FileAccess.file_exists(full):
@@ -307,8 +321,10 @@ func _load_scene(path: String) -> Node3D:
 	return node
 
 
+## A fresh copy of the owner's model for a role, or null (props.gd draws the piece).
+##
+## Each file is loaded once; every use gets its own copy.
 func model(role: String) -> Node3D:
-	# A fresh copy of the owner's model for a role, or null (props.gd draws the piece).
 	if not enabled or role == "":
 		return null
 	if not _models.has(role):
@@ -320,8 +336,10 @@ func model(role: String) -> Node3D:
 	return proto.duplicate()
 
 
+## The owner's own figure for a person or a being, if they registered one for it.
+##
+## The owner's "default" figure stands in for anyone without one of their own.
 func human(who: String) -> Node3D:
-	# The owner's own figure for a person or a being, if they registered one for it.
 	if not enabled:
 		return null
 	var humans: Dictionary = manifest.get("humans", {})
@@ -335,6 +353,8 @@ func human(who: String) -> Node3D:
 	return proto.duplicate() if proto != null else null
 
 
+## The owner's own sky for a role (the "night" sky, say), as a texture; null when they
+## registered none.
 func sky_texture(role: String) -> Texture2D:
 	var entry: Dictionary = manifest.get("hdri", {}).get(role, {})
 	if not enabled or entry.is_empty():
@@ -347,8 +367,8 @@ func sky_texture(role: String) -> Texture2D:
 	return null
 
 
+## The bounds of every mesh under ``node``, in ``node``'s own space.
 static func aabb_of(node: Node3D) -> AABB:
-	# The bounds of every mesh under ``node``, in ``node``'s own space.
 	var result = AABB()
 	var first = true
 	var stack: Array = [node]
@@ -375,9 +395,11 @@ static func _relative(root: Node3D, n: Node3D) -> Transform3D:
 	return t
 
 
+## Scale and move ``node`` so its meshes fill a box of ``size`` (Godot axes) standing on
+## y = 0 and centred on the origin of its parent.
+##
+## ``keep_aspect`` (the default) scales it evenly, to the largest size that fits.
 static func fit(node: Node3D, size: Vector3, keep_aspect: bool = true) -> void:
-	# Scale and move ``node`` so its meshes fill a box of ``size`` (Godot axes) standing on
-	# y = 0 and centred on the origin of its parent.
 	var box = aabb_of(node)
 	if box.size.x <= 0.0001 or box.size.y <= 0.0001:
 		return

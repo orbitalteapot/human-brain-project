@@ -31,6 +31,10 @@ var _pending: Dictionary = {}     # what is being fetched now (one request each)
 var _target: Dictionary = {}      # address.gd's for_http: the Host header a short name needs
 
 
+## Points the library at the service (a bare host gets http://; a short name such as "pc"
+## goes by its address, address.gd) and asks for the catalogue. ``loaded`` is emitted when
+## the answer comes, or the request fails: ``loaded_ok`` is set either way, with no items
+## after a failure. With no address there is no library and nothing is asked.
 func setup(base_url: String) -> void:
 	url = base_url.strip_edges().trim_suffix("/")
 	if url != "" and not url.contains("://"):
@@ -52,11 +56,12 @@ func setup(base_url: String) -> void:
 		loaded.emit())
 
 
+## The catalogue, a film's dialogue or a book's pages still on their way.
 func busy() -> bool:
-	# The catalogue, a film's dialogue or a book's pages still on their way.
 	return url != "" and (not loaded_ok or not _pending.is_empty())
 
 
+## The catalogue's items of one kind ("film", "book", "music"), in its order.
 func of_kind(kind: String) -> Array:
 	var out = []
 	for item in items:
@@ -65,6 +70,9 @@ func of_kind(kind: String) -> Array:
 	return out
 
 
+## GETs ``path`` from the service on an HTTPRequest of its own (threaded, 60 s timeout) and
+## calls ``done`` with the parsed JSON, or with null when the request failed or was not
+## answered with success. ``done`` runs on the main thread, a frame or more later.
 func get_json(path: String, done: Callable) -> void:
 	var http = HTTPRequest.new()
 	http.timeout = 60.0
@@ -84,8 +92,10 @@ func get_json(path: String, done: Callable) -> void:
 		done.call(null)
 
 
+## GETs ``path`` as ``get_json`` does (30 s timeout) and calls ``done(bytes:
+## PackedByteArray, headers: Dictionary)``, the headers by lower-cased name; the bytes are
+## empty on failure. Frames and sound come this way.
 func get_bytes(path: String, done: Callable) -> void:
-	# done(bytes: PackedByteArray, headers: Dictionary) — empty bytes on failure.
 	var http = HTTPRequest.new()
 	http.timeout = 30.0
 	http.use_threads = true           # answered in a frame, not the four or five of a polled request
@@ -108,6 +118,9 @@ func get_bytes(path: String, done: Callable) -> void:
 
 
 # ----------------------------------------------------------------------- films --
+## Asks for a film's dialogue once (nothing when it is here or on its way). When it comes,
+## its lines and their start times are kept and ``dialogue_loaded`` is emitted; a failed
+## request keeps no lines, so the film plays without dialogue.
 func want_dialogue(id: String) -> void:
 	if dialogue.has(id) or _pending.has("d:" + id) or url == "":
 		return
@@ -123,6 +136,8 @@ func want_dialogue(id: String) -> void:
 		dialogue_loaded.emit(id))
 
 
+## The line of dialogue being spoken ``t`` seconds into a film, or "" between lines and
+## before the dialogue has come.
 func line_at(id: String, t: float) -> String:
 	if not dialogue.has(id):
 		return ""
@@ -133,19 +148,24 @@ func line_at(id: String, t: float) -> String:
 	return ""
 
 
+## The lines of dialogue that begin in (after, upto] seconds: those a viewer hears begin in
+## one tick of a film.
 func lines_between(id: String, after: float, upto: float) -> Array:
-	# Lines that begin in (after, upto].
 	if not dialogue.has(id):
 		return []
 	var s: PackedFloat64Array = starts[id]
 	return (dialogue[id] as Array).slice(s.bsearch(after, false), s.bsearch(upto, false))
 
 
+## Asks for a film's frame at ``t`` seconds, ``size`` pixels wide (``fit`` "crop": a square
+## of ``size``), as raw RGB8; ``done`` as ``get_bytes`` calls it.
 func frame(id: String, t: float, size: int, fit: String, done: Callable) -> void:
 	get_bytes("/film/%s/frame?t=%.3f&size=%d&fit=%s" % [id.uri_encode(), t, size, fit], done)
 
 
 # ----------------------------------------------------------------------- books --
+## Asks for a book's pages once (nothing when they are here or on their way); a failed
+## request keeps none.
 func want_pages(id: String) -> void:
 	if pages.has(id) or _pending.has("p:" + id) or url == "":
 		return

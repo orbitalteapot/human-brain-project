@@ -14,9 +14,10 @@ extends RefCounted
 const HOST_MIN_LEN := 4
 
 
+## An address taken apart: {"scheme", "host", "port", "path", "error"} ("error" says what is
+## wrong with it, "" when nothing is). ``scheme`` and ``port`` are what it has when it does
+## not say (port 0: the scheme's own, 80 or 443).
 static func split(address: String, scheme: String, port: int) -> Dictionary:
-	# {"scheme", "host", "port", "path", "error"} of an address; ``scheme`` and ``port`` are
-	# what it has when it does not say (port 0: the scheme's own, 80 or 443).
 	var text := address.strip_edges()
 	var out := {"scheme": scheme, "host": "", "port": port, "path": "", "error": ""}
 	var at := text.find("://")
@@ -56,6 +57,8 @@ static func split(address: String, scheme: String, port: int) -> Dictionary:
 	return out
 
 
+## An address put back together from ``split``'s parts, always with its port (an IPv6 host
+## in brackets).
 static func join(parts: Dictionary) -> String:
 	var host := str(parts["host"])
 	if host.contains(":"):
@@ -63,9 +66,9 @@ static func join(parts: Dictionary) -> String:
 	return "%s://%s:%d%s" % [parts["scheme"], host, int(parts["port"]), parts["path"]]
 
 
+## The world's WebSocket for --visit: ws:// unless it says wss:// (http and https mean
+## the same), ``port`` unless it names one, and the path /ws. "" when it is no address.
 static func websocket_url(address: String, port: int) -> String:
-	# The world's WebSocket for --visit: ws:// unless it says wss:// (http and https mean
-	# the same), ``port`` unless it names one, and the path /ws. "" when it is no address.
 	var parts := split(address, "ws", port)
 	if parts["error"] != "":
 		return ""
@@ -75,18 +78,18 @@ static func websocket_url(address: String, port: int) -> String:
 	return join(parts)
 
 
+## The host of an address as it is written in one ([...] for IPv6).
 static func host_of(url: String) -> String:
-	# The host of an address as it is written in one ([...] for IPv6).
 	var host := str(split(url, "http", 0)["host"])
 	return "[%s]" % host if host.contains(":") else host
 
 
+## Where Godot's HTTP client can send a request for ``url``: {"url", "headers" (to add),
+## "tls_name" (the name an https certificate is checked against, "" for none), "address"
+## (the address a short name resolved to, "" when it was not), "error"}. A host of four
+## characters or more goes as it is. ``resolve``: name -> address (tests); else the
+## system's resolver.
 static func for_http(url: String, resolve := Callable()) -> Dictionary:
-	# Where Godot's HTTP client can send a request for ``url``: {"url", "headers" (to add),
-	# "tls_name" (the name an https certificate is checked against, "" for none), "address"
-	# (the address a short name resolved to, "" when it was not), "error"}. A host of four
-	# characters or more goes as it is. ``resolve``: name -> address (tests); else the
-	# system's resolver.
 	var parts := split(url, "http", 0)
 	var out := {"url": url, "headers": PackedStringArray(), "tls_name": "", "address": "", "error": parts["error"]}
 	if parts["error"] != "":
@@ -115,9 +118,9 @@ static func for_http(url: String, resolve := Callable()) -> Dictionary:
 	return out
 
 
+## An https request to a short name's address still checks the certificate against the
+## name (``for_http``'s ``tls_name``).
 static func prepare(request: HTTPRequest, target: Dictionary) -> void:
-	# An https request to a short name's address still checks the certificate against the
-	# name (``for_http``'s ``tls_name``).
 	if str(target.get("tls_name", "")) != "":
 		request.set_tls_options(TLSOptions.client(null, str(target["tls_name"])))
 

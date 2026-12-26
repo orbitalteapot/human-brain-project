@@ -36,6 +36,9 @@ var _film := {}
 var _music := {}
 
 
+## Makes the owner's side of the activities: the library (connected now when --library names
+## it, else when the world says where it is, ``joined``), the labels for the film menu, the
+## subtitles and a book's page, and a sound player each for the film and the radio.
 func setup(the_visit, options: Dictionary) -> void:
 	visit = the_visit
 	name = "Activities"
@@ -71,6 +74,8 @@ func _label(layer: CanvasLayer, at: Vector2, font: int) -> Label:
 	return l
 
 
+## A 3D sound player fed by an AudioStreamGenerator (mono PCM at RATE, two seconds
+## buffered), and what ``_sound`` keeps of what it plays.
 func _player(kind: String) -> Dictionary:
 	var gen := AudioStreamGenerator.new()
 	gen.mix_rate = RATE
@@ -83,9 +88,9 @@ func _player(kind: String) -> Dictionary:
 	return {"node": p, "kind": kind, "item": "", "t": 0.0, "busy": false, "playback": null}
 
 
+## The world says where its library is; on another PC, a loopback address there means
+## the world PC itself.
 func joined(m: Dictionary) -> void:
-	# The world says where its library is; on another PC, a loopback address there means
-	# the world PC itself.
 	if library.url != "" or str(m.get("library", "")) == "":
 		return
 	var url := str(m["library"])
@@ -95,6 +100,9 @@ func joined(m: Dictionary) -> void:
 	library.setup(url)
 
 
+## Takes what a world tick says the television and the radio are playing, and when (so
+## ``_now`` can carry their position on between ticks), and shows the page of a book the
+## owner is reading.
 func on_tick(m: Dictionary) -> void:
 	var acts = m.get("state", {}).get("activities", null)
 	if typeof(acts) == TYPE_DICTIONARY:
@@ -111,6 +119,7 @@ func on_tick(m: Dictionary) -> void:
 			reading["text"]]
 
 
+## Shows the owner why an activity control they sent was refused.
 func on_message(m: Dictionary) -> void:
 	if str(m.get("type", "")) == "control" and not bool(m.get("ok", true)):
 		visit._log("[color=orange]%s[/color]" % m.get("error", ""))
@@ -126,6 +135,10 @@ func _now(p: Dictionary) -> float:
 	return minf(t, float(p.get("duration", t))) if float(p.get("duration", 0.0)) > 0.0 else t
 
 
+## Each frame: asks the library for the television's next picture (at most PICTURE_FPS a
+## second, one request at a time, at the position ``_now`` says), shows the subtitle while
+## the owner is in the living room, puts the film's sound at the television and the music at
+## the radio, and keeps both fed (``_sound``).
 func _process(_delta: float) -> void:
 	if visit == null or visit.builder == null:
 		return
@@ -163,6 +176,11 @@ func _process(_delta: float) -> void:
 	_sound(_music, "music", music_item, _now(radio), bool(radio.get("playing", false)))
 
 
+## Keeps one player's sound in step with the world. It stops with nothing playing; it starts
+## again from the world's position when it is out of step by more than 0.7 s (a seek, a
+## pause, another film); and it asks the library for the next second of sound whenever less
+## than a second is buffered, one request at a time. A piece that comes back after the
+## player has moved on is dropped.
 func _sound(p: Dictionary, kind: String, item: String, t: float, playing: bool) -> void:
 	var node: AudioStreamPlayer3D = p["node"]
 	if item == "" or not playing or library.url == "":
@@ -205,6 +223,8 @@ func _sound(p: Dictionary, kind: String, item: String, t: float, playing: bool) 
 
 
 # ------------------------------------------------------------------- doing --
+## What a key does in the activities (see the top of this file): a request sent to the
+## world, or the film menu. True when the key was the activities'.
 func key(code: int) -> bool:
 	match code:
 		KEY_T:
@@ -245,8 +265,8 @@ func key(code: int) -> bool:
 	return false
 
 
+## The activity's verb for what is aimed at, or null for the usual one.
 func use(target: String, holding: String):
-	# The activity's verb for what is aimed at, or null for the usual one.
 	if target == "tv":
 		return ["watch", "tv"]
 	if target == "stove" and holding == "":

@@ -41,8 +41,10 @@ var entrance := "gate"            # where people come in and go out
 var dropped: Dictionary = {}      # plan -> the names of what its steps needed and this house lacks
 
 
+## The designed house (data/house.json): what each name is.
+##
+## Read once, and kept for every house.
 static func designed():
-	# The designed house (data/house.json): what each name is.
 	if _designed == null:
 		_designed = Layout.new()
 		_designed.load_file("res://data/house.json")
@@ -54,6 +56,8 @@ static func _outdoors(layout, p: Vector2) -> bool:
 	return zone.is_empty() or not bool(zone.get("indoor", true))
 
 
+## Works out, once for this house, the door to the outside and where people come in and go
+## out.
 func _init(w) -> void:
 	world = w
 	door_out = _door_out()
@@ -61,9 +65,9 @@ func _init(w) -> void:
 
 
 # ------------------------------------------------------------------- the house --
+## The door to the outside: the one the house's spots name, else a door with an outdoor
+## room on one side (the designed house's front door: hall and garden).
 func _door_out():
-	# The door to the outside: the one the house's spots name, else a door with an outdoor
-	# room on one side (the designed house's front door: hall and garden).
 	var layout = world.layout
 	var named = layout.spots.get("front_door", null)
 	if named is Dictionary and world.doors.has(str(named.get("id", ""))):
@@ -88,9 +92,9 @@ func _door_out():
 	return null
 
 
+## Where people come in and go out: the gate when a door leads outside, else the waypoint
+## inside nearest the gate.
 func _entrance() -> String:
-	# Where people come in and go out: the gate when a door leads outside, else the waypoint
-	# inside nearest the gate.
 	var layout = world.layout
 	if door_out != null:
 		return "gate"
@@ -114,15 +118,18 @@ func _entrance() -> String:
 	return best[1] if best != null else "gate"
 
 
+## Whether people can walk out into the garden (a door leads there).
 func outside() -> bool:
-	# Whether people can walk out into the garden (a door leads there).
 	return door_out != null
 
 
 # --------------------------------------------------------------------- one spot --
+## [what stands in for name here, or null; whether it is the same spot or the same kind of
+## spot, rather than a stand-in elsewhere].
+##
+## A point rather than a name stands for itself. Each name is worked out once (``_find``)
+## and kept.
 func spot(name) -> Array:
-	# [what stands in for name here, or null; whether it is the same spot or the same kind of
-	# spot, rather than a stand-in elsewhere].
 	if not (name is String or name is StringName):
 		return [name, true]                            # a point
 	var key := str(name)
@@ -131,6 +138,11 @@ func spot(name) -> Array:
 	return cache[key]
 
 
+## What stands in for a name here, by the rules at the top of this file, in this order: the
+## world's own name for it (a body, a door, furniture, a thing, a waypoint); the world's
+## comings and goings (the gate, away) where a door leads out; the designed house's door to
+## the outside, its furniture by what it does, its rooms' waypoints by room, and its things
+## by kind. [null, false] when nothing here is like it.
 func _find(name: String) -> Array:
 	var layout = world.layout
 	if name == "floor" or name == "self" or world.agents.has(name) or world.names.has(name):
@@ -188,8 +200,13 @@ func _waypoints_of(room: String) -> Array:
 	return out
 
 
+## Furniture here that does what furn does in the designed house.
+##
+## In this order: a fireplace for a fireplace, a stove, a screen, something to drink from,
+## the same kind; then for something to sit on, another seat (not the being's bed), in the
+## living room and without a bed first; then for a surface, another surface (not a stove or
+## a bed), as a stand-in.
 func _like(furn: Dictionary) -> Array:
-	# Furniture here that does what furn does in the designed house.
 	var pieces: Array = world.furniture.values()
 	var tests := [
 		func(f): return bool(furn.get("fire", false)) and bool(f.get("fire", false)),
@@ -232,9 +249,9 @@ func _nearest_room() -> String:
 	return entrance
 
 
+## A person's own place to sleep here (their card's bed): somewhere to lie that is not the
+## being's bed.
 func bed(name):
-	# A person's own place to sleep here (their card's bed): somewhere to lie that is not the
-	# being's bed.
 	if name == null or str(name) == "":
 		return null
 	var found = spot(str(name))[0]
@@ -247,9 +264,14 @@ func bed(name):
 
 
 # ------------------------------------------------------------------------ steps --
+## [steps for this house: names mapped, and what cannot be done here left out; the names
+## it lacked].
+##
+## A "say" step about a spot this house lacks is left out; a "fire" step goes to this
+## house's fireplace; a "rest" step to the person's own bed here; any other step's spot
+## arguments (SPOT_ARGS) are mapped, and the step is left out when one has nothing here.
+## Arguments starting with "$" or "@" are filled in at run time and pass as they are.
 func adapt_steps(steps: Array) -> Array:
-	# [steps for this house: names mapped, and what cannot be done here left out; the names
-	# it lacked].
 	var out := []
 	var missing := []
 	for raw in steps:
@@ -294,9 +316,11 @@ func adapt_steps(steps: Array) -> Array:
 	return [out, missing]
 
 
+## The world's plans for this house; where the house is the designed one (every spot under
+## its own name), the plans exactly as written.
+##
+## What each plan's steps lacked here is kept in ``dropped`` for ``report``.
 func adapt_plans(plans: Dictionary) -> Dictionary:
-	# The world's plans for this house; where the house is the designed one (every spot under
-	# its own name), the plans exactly as written.
 	var out := {}
 	for name in plans:
 		var plan: Dictionary = plans[name].duplicate(true)
@@ -310,10 +334,10 @@ func adapt_plans(plans: Dictionary) -> Dictionary:
 	return out
 
 
+## What the routines' spots became in this house: spots (a name -> what stands in for it;
+## "... (instead)" when it is elsewhere, null when there is nothing like it) and the steps
+## each plan leaves out (left_out). The reference world's HouseholdSpots.report says the same.
 func report() -> Dictionary:
-	# What the routines' spots became in this house: spots (a name -> what stands in for it;
-	# "... (instead)" when it is elsewhere, null when there is nothing like it) and the steps
-	# each plan leaves out (left_out). The reference world's HouseholdSpots.report says the same.
 	var People = load("res://scripts/people.gd")
 	var names := {}
 	var plans: Dictionary = People.plans()

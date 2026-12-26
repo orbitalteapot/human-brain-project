@@ -23,27 +23,29 @@ static var _look: Dictionary = {}
 static var _palette: Dictionary = {}
 
 
+## world/being.json, found from the Godot project's folder (world/realistic).
 static func default_path() -> String:
 	return ProjectSettings.globalize_path("res://").path_join("../being.json").simplify_path()
 
 
+## The being file this process reads ("" for world/being.json), read again on next use.
 static func use(path_: String) -> void:
-	# The being file this process reads ("" for world/being.json), read again on next use.
 	path = path_
 	_look = {}
 	_palette = {}
 
 
+## The being's look (a copy), read from the being file the first time it is asked for.
 static func look() -> Dictionary:
 	if _look.is_empty():
 		_look = read(path if path != "" else default_path())
 	return _look.duplicate(true)
 
 
+## The look in file; the default if there is no file. A file that cannot be read, or a
+## word it gives no colour, is said (push_error) and the default is used: a world cannot
+## stop for it, but the owner chose this look and should hear that it was not taken.
 static func read(file: String) -> Dictionary:
-	# The look in file; the default if there is no file. A file that cannot be read, or a
-	# word it gives no colour, is said (push_error) and the default is used: a world cannot
-	# stop for it, but the owner chose this look and should hear that it was not taken.
 	if not FileAccess.file_exists(file):
 		return DEFAULT.duplicate(true)
 	var data = JSON.parse_string(FileAccess.get_file_as_string(file))
@@ -65,15 +67,18 @@ static func read(file: String) -> Dictionary:
 	return out
 
 
+## The colour the being file gives each word, part by part ("colors"), in the file's order:
+## the one palette everyone is drawn from (world/being.py load_palette). Without a file,
+## only the default look's own three words.
 static func palette() -> Dictionary:
-	# The colour the being file gives each word, part by part ("colors"), in the file's order:
-	# the one palette everyone is drawn from (world/being.py load_palette). Without a file,
-	# only the default look's own three words.
 	if _palette.is_empty():
 		_palette = read_palette(path if path != "" else default_path())
 	return _palette
 
 
+## The being file's palette ("colors"), part by part, with the "about" notes and anything
+## that is not an [r, g, b] left out; without a file, the default look's own three words.
+## ``palette`` keeps it once read.
 static func read_palette(file: String) -> Dictionary:
 	var out := {}
 	if not FileAccess.file_exists(file):
@@ -94,9 +99,9 @@ static func read_palette(file: String) -> Dictionary:
 	return out
 
 
+## The look chosen in words ({"skin", "hair", "eyes"}), with the colours the palette gives
+## them, as a being's look is kept; {} if a word is not in the palette.
 static func in_words(chosen) -> Dictionary:
-	# The look chosen in words ({"skin", "hair", "eyes"}), with the colours the palette gives
-	# them, as a being's look is kept; {} if a word is not in the palette.
 	if not (chosen is Dictionary):
 		return {}
 	var known := palette()
@@ -117,8 +122,8 @@ static func _household() -> Array:
 	return People.household() if FileAccess.file_exists(file) else []
 
 
+## A person of the house's own look (their card's "look"), or {} for anyone without one.
 static func own(name_: String) -> Dictionary:
-	# A person of the house's own look (their card's "look"), or {} for anyone without one.
 	for card in _household():
 		var chosen = card.get("look", null)
 		if str(card.get("name", "")) == name_ and chosen is Dictionary and not chosen.is_empty():
@@ -129,9 +134,9 @@ static func own(name_: String) -> Dictionary:
 	return {}
 
 
+## String.hash (djb2, 32 bits) with its bits mixed (MurmurHash3's finaliser): world/being.py
+## mixed_hash. A GDScript int is a signed 64-bit one, so the products are kept to 32 bits.
 static func mixed_hash(text: String) -> int:
-	# String.hash (djb2, 32 bits) with its bits mixed (MurmurHash3's finaliser): world/being.py
-	# mixed_hash. A GDScript int is a signed 64-bit one, so the products are kept to 32 bits.
 	var h: int = text.hash()
 	h ^= h >> 16
 	h = _times(h, 0x85ebca6b)
@@ -145,11 +150,11 @@ static func _times(a: int, b: int) -> int:
 	return (a * (b & 0xffff) + (((a * (b >> 16)) & 0xffff) << 16)) & 0xffffffff
 
 
+## Someone without a look of their own (a visitor), by their name (world/being.py
+## Looks.named): the skin by mixed_hash's remainder by the number of skins, the hair by what
+## is left, then the eyes; where that skin and hair are the being's or one of the house's,
+## the next hair, until they are no one's.
 static func named(name_: String) -> Dictionary:
-	# Someone without a look of their own (a visitor), by their name (world/being.py
-	# Looks.named): the skin by mixed_hash's remainder by the number of skins, the hair by what
-	# is left, then the eyes; where that skin and hair are the being's or one of the house's,
-	# the next hair, until they are no one's.
 	var known := palette()
 	var skins: Array = known["skin"].keys()
 	var hairs: Array = known["hair"].keys()
@@ -176,17 +181,19 @@ static func named(name_: String) -> Dictionary:
 	return in_words({"skin": skins[skin], "hair": hairs[hair], "eyes": eyes[eye]})
 
 
+## How someone is drawn who shows no look: their own, else their name's.
 static func drawn(name_: String) -> Dictionary:
-	# How someone is drawn who shows no look: their own, else their name's.
 	var own_ := own(name_)
 	return own_ if not own_.is_empty() else named(name_)
 
 
+## What someone who sees it can say of it (a seen person's state "look").
 static func words(look_: Dictionary) -> Dictionary:
-	# What someone who sees it can say of it (a seen person's state "look").
 	return {"skin": str(look_.get("skin", "")), "hair": str(look_.get("hair", "")), "eyes": str(look_.get("eyes", ""))}
 
 
+## The colour a look gives a part ("skin", "hair", "eyes"), or ``otherwise`` when it gives
+## none.
 static func color(look_: Dictionary, part: String, otherwise: Color) -> Color:
 	var rgb = look_.get("colors", {}).get(part, null)
 	if rgb is Array and rgb.size() == 3:
@@ -194,9 +201,9 @@ static func color(look_: Dictionary, part: String, otherwise: Color) -> Color:
 	return otherwise
 
 
+## The look a body shows: its look (a being's, or a look-alike's copy), unless it lives in a
+## robot body, which keeps its robot look; {} for anyone without one.
 static func shown(a) -> Dictionary:
-	# The look a body shows: its look (a being's, or a look-alike's copy), unless it lives in a
-	# robot body, which keeps its robot look; {} for anyone without one.
 	if a.look.is_empty() or str(a.spec.get("look", "human")) == "robot":
 		return {}
 	return a.look
