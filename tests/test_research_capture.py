@@ -688,8 +688,12 @@ def test_a_session_open_too_long_or_over_a_night_the_life_missed_is_ended(tmp_pa
 
     from brain.research.record import ResearchRecord
 
+    from world.locale import load_locale
+
     now = time.time()
-    local = dt.datetime.fromtimestamp(now)
+    # A window that has passed by the house's clock, which is the clock the life reads (Oslo),
+    # whatever this machine's own zone is.
+    local = load_locale().at(dt.datetime.fromtimestamp(now, dt.timezone.utc))
     window = f"{(local - dt.timedelta(hours=2)):%H:%M}-{(local - dt.timedelta(hours=1)):%H:%M}"   # passed
     root = tmp_path / "research"
     began = {}
