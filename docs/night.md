@@ -339,7 +339,9 @@ night: partial — …`). The core's status file says what each night decided fr
 that could not train the whole brain on.
 
 **Not for the accelerated infancy.** `run_life.py` lives its accelerated days with one
-trainer from start to end; a brain whose training does not fit waits there, as before.
+trainer from start to end; a brain whose training does not fit waits there, as before, and a
+life's `grow` phase (its accelerated days lived at night, `--grow-when night`) waits on a
+partial night and says so.
 
 `tests/test_night_partial.py` holds it on a tiny brain of four workspace layers: with a budget
 that fits all the night is bit for bit the night it was before plans; with one that fits two,

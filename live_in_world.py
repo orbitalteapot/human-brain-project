@@ -978,10 +978,16 @@ class Living:
         if schedule is not None and schedule.growing and schedule.grow_when == "night" and trainer is not None:
             from brain.embodiment.growing import grow_phase, reference_worlds
 
-            phases["grow"] = grow_phase(
-                trainer, schedule, lambda: reference_worlds(cfg, getattr(args, "beings", 4), args.seed,
-                                                            **body_option(args)),
-                schedule.fading(getattr(args, "guidance", 0.8)))
+            if self.plan.whole:
+                phases["grow"] = grow_phase(
+                    trainer, schedule, lambda: reference_worlds(cfg, getattr(args, "beings", 4), args.seed,
+                                                                **body_option(args)),
+                    schedule.fading(getattr(args, "guidance", 0.8)))
+            else:
+                # Its accelerated days train the whole brain, as run_life.py lives them: on a
+                # night that trains only some workspace layers they wait, and say so.
+                phases.update(waiting(f"tonight {self.plan.trains_words()}, and the accelerated days "
+                                      f"train the whole brain", ["grow"]))
         # <<< life
         if self.research is not None:                                   # research
             phases = {name: self._recorded_phase(name, run) for name, run in phases.items()}
