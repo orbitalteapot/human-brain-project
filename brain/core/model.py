@@ -79,10 +79,12 @@ class CoreConfig:
 
     @property
     def head_dim(self) -> int:
+        """Width of one attention head."""
         return self.dim // self.n_heads
 
     @property
     def torch_dtype(self) -> torch.dtype:
+        """``dtype`` as a ``torch.dtype``."""
         return {"float32": torch.float32, "bfloat16": torch.bfloat16,
                 "float16": torch.float16}[self.dtype]
 
@@ -121,6 +123,9 @@ class RotaryEmbedding(nn.Module):
     def forward(
         self, length: int, offset: int, device: torch.device, dtype: torch.dtype
     ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """The cos and sin tables ``[length, head_dim / 2]`` for positions ``offset`` to
+        ``offset + length``, rebuilt (and kept) when longer than the cached ones or
+        wanted on another device or dtype."""
         need = offset + length
         if self._cos is None or need > self._cached_length or self._cos.device != device \
                 or self._cos.dtype != dtype:
@@ -165,6 +170,12 @@ class Attention(nn.Module):
         cache: Optional[LayerCache] = None,
         padding_mask: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, LayerCache]:
+        """Attend over ``x`` ``[B, T, dim]`` (and the cached keys and values before it);
+        returns the output and this layer's updated cache. ``padding_mask``
+        ``[B, past + T]`` marks real tokens. Without one, ``is_causal`` masks causally,
+        which is right with no cache or with one new token after a cache (how
+        ``generate`` uses it): PyTorch aligns that mask to the top left, so several new
+        tokens after a cache need a padding mask to see the past."""
         batch, length, _ = x.shape
         offset = cache[0].shape[2] if cache is not None else 0
 
@@ -216,6 +227,8 @@ class Attention(nn.Module):
 
 
 class SwiGLU(nn.Module):
+    """The gated feed-forward: ``down(silu(gate(x)) * up(x))``."""
+
     def __init__(self, cfg: CoreConfig):
         super().__init__()
         self.gate_proj = nn.Linear(cfg.dim, cfg.ffn_hidden, bias=False)
@@ -223,10 +236,14 @@ class SwiGLU(nn.Module):
         self.down_proj = nn.Linear(cfg.ffn_hidden, cfg.dim, bias=False)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """The feed-forward of ``x`` ``[..., dim]``."""
         return self.down_proj(F.silu(self.gate_proj(x)) * self.up_proj(x))
 
 
 class Block(nn.Module):
+    """One pre-norm transformer layer: attention, then the feed-forward, each added to
+    the residual stream."""
+
     def __init__(self, cfg: CoreConfig):
         super().__init__()
         self.attention_norm = RMSNorm(cfg.dim, cfg.norm_eps)
@@ -241,6 +258,7 @@ class Block(nn.Module):
         cache: Optional[LayerCache] = None,
         padding_mask: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, LayerCache]:
+        """The layer's output for ``x`` and its updated key/value cache."""
         attended, present = self.attention(
             self.attention_norm(x), rotary, cache=cache, padding_mask=padding_mask
         )
@@ -282,9 +300,11 @@ class LanguageCore(nn.Module):
 
     @property
     def hidden_size(self) -> int:
+        """The core's model width (the name ``transformers`` models use)."""
         return self.cfg.dim
 
     def num_parameters(self) -> int:
+        """Parameters in the core, a tied embedding counted once."""
         seen, total = set(), 0
         for p in self.parameters():
             if id(p) not in seen:      # tied embeddings must not be counted twice
@@ -381,6 +401,10 @@ class LanguageCore(nn.Module):
 def _sample(
     logits: torch.Tensor, temperature: float, top_p: float, greedy: bool
 ) -> torch.Tensor:
+    """The next token for each row of ``logits`` ``[B, vocab]``: the most likely when
+    ``greedy`` (or at temperature 0), else sampled at ``temperature`` from the
+    smallest set of tokens whose probability reaches ``top_p`` when it is below 1
+    (nucleus sampling)."""
     logits = logits.float()
     if greedy or temperature <= 0:
         return logits.argmax(dim=-1)

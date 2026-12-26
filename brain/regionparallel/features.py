@@ -63,6 +63,8 @@ HERE = "this machine"
 
 @dataclass(frozen=True)
 class WindowId:
+    """One window of a media file, as a host finds it in its own corpus copy."""
+
     path: str          # relative to the media root
     bytes: int         # the file's size: a different file under the same name is refused
     index: int         # window index within the file
@@ -77,6 +79,10 @@ def window_ids(batch: dict, root, length: Optional[int] = None) -> List[List[Win
 
 @dataclass
 class Shard:
+    """A run of consecutive windows of one file for one encoder (or, with ``payload``, raw
+    input the coordinator sent): where its features go in its ticket, which hosts it was
+    sent to and when, which refused it, and its result or error."""
+
     id: str
     encoder: str
     path: str
@@ -113,10 +119,15 @@ class Ticket:
 
     @property
     def failed(self) -> Optional[str]:
+        """The first error among the ticket's shards, or None."""
         return next((s.error for s in self.shards if s.error), None)
 
 
 class _Worker:
+    """The pool's view of one feature host: the encoders it serves (with their
+    fingerprints), its shards in flight and its share of them (``slots``), what it has
+    delivered, and whether it is gone."""
+
     def __init__(self, session, prior: float):
         self.session = session
         self.name = session.name
@@ -132,10 +143,13 @@ class _Worker:
 
     @property
     def rate(self) -> float:
-        """Windows per second it delivered, once it has; its measured TFLOPS before."""
+        """Windows per second it delivered, once it has returned two shards; None before
+        (``weight`` then falls back to the TFLOPS it measured)."""
         return self.windows / self.seconds if self.shards >= 2 and self.seconds > 0 else None
 
     def weight(self, rates_known: bool) -> float:
+        """Its weight in the share of slots: the rate it delivered once every host's is
+        known, else the TFLOPS it measured at start."""
         return (self.rate or 0.0) if rates_known else self.prior
 
 
@@ -171,6 +185,18 @@ def can_hold(capabilities: dict, spec: dict) -> Tuple[bool, str]:
 
 
 class FeaturePool:
+    """The coordinator's side of the feature hosts (the module docstring). ``server`` is
+    the region port the hosts connect to; ``specs`` the encoders to serve, by name;
+    ``slots_per_host`` the average shards in flight per host; ``straggler`` how many times
+    the typical shard time a shard may take before an idle host is also sent it;
+    ``max_attempts`` the refusals after which a shard fails; ``local_device`` lets this
+    machine encode a shard no host serves after ``fallback_after`` seconds;
+    ``reference_digests`` the fingerprints the hosts' encoders must match (else the first
+    host's is the reference); ``devices`` limits which hosts are used; ``raw_only`` is a
+    life's pool, which never sends corpus windows. One scheduler thread (``_loop``) sends
+    shards; the hosts' session reader threads deliver results (``_heard``). ``_lock``
+    guards the shards and workers."""
+
     def __init__(self, server, specs: Dict[str, dict], media_root, cfg, *,
                  slots_per_host: int = 2, straggler: float = 4.0, max_attempts: int = 4,
                  local_device: Optional[str] = None, fallback_after: float = 30.0,
@@ -212,11 +238,14 @@ class FeaturePool:
 
     # ---------------------------------------------------------------- running
     def start(self) -> "FeaturePool":
+        """Start the scheduler thread; returns itself."""
         self._thread = threading.Thread(target=self._loop, name="feature-pool", daemon=True)
         self._thread.start()
         return self
 
     def stop(self) -> None:
+        """Stop the scheduler and give the hosts back (their sessions stay
+        open, unclaimed)."""
         self._stop.set()
         self._wake.set()
         if self._thread is not None:
@@ -243,6 +272,8 @@ class FeaturePool:
         return self.submit_ids(window_ids(batch, self.media_root, length))
 
     def submit_ids(self, ids: Sequence[Sequence[WindowId]]) -> Ticket:
+        """Queue every run of consecutive windows in ``ids`` (rows of window ids) as a
+        shard for every windowed encoder; returns the ticket at once."""
         rows = len(ids)
         length = max((len(r) for r in ids), default=0)
         ticket = Ticket(key=next(self._tickets), rows=rows, length=length)
@@ -393,6 +424,8 @@ class FeaturePool:
             yield batch, features, self.report(ticket)
 
     def report(self, ticket: Ticket) -> dict:
+        """The ticket's costs for the trainer's metrics: the seconds the trainer waited for
+        it, bytes each way, its latency, and how many shards each host did."""
         return {"feature_wait": round(ticket.waited, 4),
                 "feature_bytes_in": ticket.bytes_in,
                 "feature_bytes_out": ticket.bytes_out,
@@ -401,6 +434,9 @@ class FeaturePool:
                 "feature_hosts": dict(ticket.hosts)}
 
     def metrics(self) -> dict:
+        """The pool now: each serving host's encoders, shards done, delivered rate,
+        measured TFLOPS, slots and shards in flight; shards pending, re-sharded, duplicated
+        and encoded here; and the hosts refused, with why."""
         with self._lock:
             live = [w for w in self.workers.values() if not w.gone and w.ready]
             return {
@@ -430,6 +466,9 @@ class FeaturePool:
 
     # --------------------------------------------------------------- scheduler
     def _loop(self) -> None:
+        """The scheduler thread: every ``tick`` (or when woken) take on hosts that
+        connected and send pending shards; an error is said once and the loop goes on.
+        Writes the status file every ``STATUS_EVERY`` seconds."""
         while not self._stop.is_set():
             self._wake.wait(self.tick)
             self._wake.clear()
@@ -464,6 +503,11 @@ class FeaturePool:
         return path
 
     def _discover(self) -> None:
+        """Take on every connected region host not yet serving this pool: unclaimed or
+        already the pool's, among ``devices`` when given, and able to hold at least one
+        encoder (the others are recorded in ``refused`` with why). Each is told what to
+        serve, and its ``serving``, ``features`` and ``shard_error`` frames are routed
+        to ``_heard``."""
         with self.server._cond:
             sessions = list(self.server.sessions.values())
         for session in sessions:
@@ -498,6 +542,11 @@ class FeaturePool:
                 self._lost(worker, "could not be told what to serve")
 
     def _heard(self, worker: _Worker, header: Optional[dict], body: bytes) -> None:
+        """A frame from a host, on its session's reader thread (``header`` None: the
+        session is lost). ``serving``: accept each encoder whose geometry is as asked and
+        whose fingerprint matches the reference (the first host's fingerprint becomes it).
+        ``features``: deliver the shard. ``shard_error``: avoid that host for the shard and
+        queue it again, or fail it after ``max_attempts``."""
         if header is None:
             self._lost(worker, body or "connection lost")
             return
@@ -553,6 +602,8 @@ class FeaturePool:
         self._wake.set()
 
     def _delivered(self, worker: _Worker, header: dict, body: bytes) -> None:
+        """A shard's features arrived: count the host's windows and time (for its rate),
+        and finish the shard. A duplicate that arrives second is dropped."""
         now = time.monotonic()
         with self._lock:
             shard_id = str(header.get("key"))
@@ -588,6 +639,8 @@ class FeaturePool:
             shard.ticket.done.set()
 
     def _lost(self, worker: _Worker, reason: str) -> None:
+        """A host left: its shards that no other host has are queued again, first
+        in line."""
         with self._lock:
             if worker.gone:
                 return
@@ -612,6 +665,10 @@ class FeaturePool:
             worker.slots = max(1, round(budget * worker.weight(known) / total))
 
     def _dispatch(self) -> None:
+        """Send each pending shard to the free host (one with fewer shards in flight than
+        its slots) that would finish it soonest, by its queue and weight; a shard no host
+        can take waits, or is encoded here after ``fallback_after`` when this machine may.
+        Then duplicate stragglers."""
         now = time.monotonic()
         with self._lock:
             live = [w for w in self.workers.values() if w.ready and not w.gone
@@ -638,6 +695,8 @@ class FeaturePool:
             self._stragglers(live, now)
 
     def _send(self, worker: _Worker, shard: Shard) -> bool:
+        """Send one shard to a host: its raw input, or which windows to read from its own
+        copy. False when the send fails (the host is found lost later)."""
         try:
             if shard.payload is not None:
                 meta, data = shard.payload
@@ -655,6 +714,9 @@ class FeaturePool:
         return True
 
     def _stragglers(self, live: List[_Worker], now: float) -> None:
+        """Send a shard that has run longer than ``straggler`` times the typical shard
+        (plus a second) to an idle host that serves its encoder as well; the first
+        answer wins."""
         times = [w.seconds / w.shards for w in live if w.shards]
         if not times:
             return

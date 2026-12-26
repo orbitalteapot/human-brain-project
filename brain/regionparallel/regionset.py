@@ -51,10 +51,13 @@ class Elsewhere(nn.Module):
         self.where = where
 
     def forward(self, *_, **__):
+        """Refuse to run: the sense's tokens come from where it trains."""
         raise RuntimeError(f"{self.region} is trained on {self.where}; this process "
                            f"receives its tokens and does not run it")
 
     def extra_repr(self) -> str:
+        """Which sense it stands for, and where it trains (shown when the model
+        is printed)."""
         return f"{self.region} on {self.where}"
 
 
@@ -68,6 +71,14 @@ def initial_state(region: str, module: nn.Module) -> dict:
 
 
 class RegionSet:
+    """The senses the core trains with, each behind a handle in this process or on a
+    region host, driven through each step as the module docstring describes. ``server``
+    is the region port the hosts connect to; ``media_root`` and ``speech_root`` are the
+    coordinator's corpus roots, from which the window ids sent to hosts are made;
+    ``connect_timeout`` and ``answer_timeout`` bound how long a host may take to come
+    and to answer; ``sources`` replace how the in-process harness reads a sense's input;
+    ``recompute`` says which senses recompute their activations on their host."""
+
     def __init__(
         self,
         cfg,
@@ -118,9 +129,11 @@ class RegionSet:
 
     # --------------------------------------------------------------- set-up
     def names(self) -> Tuple[str, ...]:
+        """The senses it is driving now, in canonical order (vision before hearing)."""
         return tuple(r for r in self.order if r in self.handles)
 
     def where(self, region: str) -> str:
+        """Where ``region`` trains, in words."""
         where = self.placement[region]
         return "an in-process harness" if where == LOCAL_HARNESS else where
 
@@ -133,6 +146,13 @@ class RegionSet:
             self.handles[region] = self._connect(region, states[region])
 
     def _connect(self, region: str, state: dict, session=None):
+        """A handle for ``region`` started from ``state``: a ``LocalRegion`` for the
+        in-process harness, else a ``RemoteRegion`` on the session of the device it
+        is placed on (waiting up to ``connect_timeout`` for it). A host that still
+        holds the sense at the core's step is told to keep it, and nothing is sent;
+        any other is assigned the state, aligned to the core's step. ``RegionError``
+        when no server runs, the device does not come, or it lacks the corpus the
+        sense reads."""
         where = self.placement[region]
         if where == LOCAL_HARNESS:
             runner = RegionRunner(region, self.cfg, self.device, self.total_steps,
@@ -192,6 +212,9 @@ class RegionSet:
             raise lost
 
     def begin(self, batch: dict, length: int) -> None:
+        """Start a media step: raise a loss noticed after the last step, cut the batch
+        into micro-batches, and tell every sense which windows it holds (window ids,
+        when any sense reads its own frames on a host)."""
         self.check()
         self._reset_step()
         self._busy = True
@@ -260,6 +283,9 @@ class RegionSet:
         return out
 
     def _hook(self, region: str, window: int, micro: int, key: str):
+        """The hook on one token leaf: once every gradient-carrying leaf of the
+        micro-batch has its gradient, they are sent to the sense together. It runs on
+        the autograd engine's thread during the core's backward, hence the lock."""
         def arrived(leaf: torch.Tensor) -> None:
             grad = leaf.grad
             leaf.grad = None
@@ -275,6 +301,8 @@ class RegionSet:
         return arrived
 
     def objectives(self, window: int, region: str) -> Dict[str, torch.Tensor]:
+        """The local objectives' values ``region`` sent with ``window``'s last
+        micro-batch; ``RegionError`` when it sent none."""
         values = self._objectives.get((region, window))
         if values is None:
             raise RegionError(f"{region} sent no objectives for window {window}")
@@ -336,12 +364,16 @@ class RegionSet:
         return handle.speech(batch, samples)
 
     def abort(self) -> None:
+        """Drop the step everywhere: every sense abandons its half-done step, and so
+        does this side."""
         for handle in self.handles.values():
             handle.abort()
         self._reset_step()
 
     # ----------------------------------------------------------------- reports
     def metrics(self) -> Dict[str, float]:
+        """Per sense, this step's split costs for the trainer's metrics: seconds the
+        core waited for it and its host waited or worked, and bytes each way."""
         out: Dict[str, float] = {}
         for region in self.names():
             ledger = self.handles[region].ledger
@@ -426,5 +458,7 @@ class RegionSet:
         return None
 
     def close(self) -> None:
+        """Close every handle (a remote one's sender thread; the sessions stay
+        the server's)."""
         for handle in self.handles.values():
             handle.close()

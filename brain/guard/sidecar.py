@@ -94,12 +94,16 @@ class Unanswered(SidecarError):
 
 # ------------------------------------------------------------------ framing
 def send(conn: socket.socket, value: Any, timeout: float = IO_SECONDS) -> None:
+    """Send ``value`` as one message: a 4-byte big-endian length, then compact JSON (NaN and
+    infinity are refused rather than sent as something the other side cannot parse)."""
     body = json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
     conn.settimeout(timeout)
     conn.sendall(_HEADER.pack(len(body)) + body)
 
 
 def _exactly(conn: socket.socket, size: int, deadline: float) -> bytes:
+    """Exactly ``size`` bytes from ``conn``, before the monotonic ``deadline``:
+    ``socket.timeout`` past it, ``ConnectionError`` when the peer closes first."""
     chunks, got = [], 0
     while got < size:
         left = deadline - time.monotonic()
@@ -152,6 +156,10 @@ def copy_tree(source: Union[str, Path], target: Union[str, Path], max_bytes: int
 
 def _copy_folder(folder: int, target: Path, counts: List[int], max_bytes: int, max_files: int,
                  dir_mode: int, file_mode: int, flags: int, depth: int) -> None:
+    """Copy the entries of the open folder ``folder`` into ``target`` (``copy_tree``'s
+    recursion): every name is opened relative to its folder's descriptor without following
+    links, a link is copied as a link, a file that stopped being regular since it was looked at
+    is skipped, and ``counts`` (entries, bytes) is checked against the limits as it grows."""
     if depth >= MAX_DEPTH:
         raise ValueError(f"more than {MAX_DEPTH} folders deep")
     with os.scandir(folder) as entries:
@@ -239,6 +247,9 @@ class Sidecar:
         return cls(path, stage) if path and stage else None
 
     def ask(self, request: Dict[str, Any], seconds: float) -> Dict[str, Any]:
+        """Send one request and return the answer; a fresh connection each time. ``Unanswered``
+        when the gate container cannot be reached or does not answer within ``seconds``,
+        ``Refused`` when it answers no."""
         conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             conn.settimeout(min(seconds, self.answer_seconds))
@@ -329,6 +340,8 @@ class Server:
 
     # ------------------------------------------------------------ serving
     def bind(self) -> "Server":
+        """Bind the Unix socket (replacing a stale socket file, never anything else) and listen;
+        returns itself."""
         path = self.socket_path
         if path.is_symlink() or path.exists():
             if not stat.S_ISSOCK(os.lstat(path).st_mode):
@@ -344,6 +357,9 @@ class Server:
         return self
 
     def serve_forever(self) -> None:
+        """Accept connections until ``stop``: a peer whose uid is not allowed, or that arrives
+        when every connection slot is taken, is answered with a refusal and closed before any of
+        its request is read; anyone else gets a thread of its own (``_client``)."""
         if self._server is None:
             self.bind()
         server = self._server
@@ -402,6 +418,8 @@ class Server:
             conn.close()
 
     def _client(self, conn: socket.socket) -> None:
+        """One connection's thread: read the request, answer it (an invalid request is answered
+        with its error), and free the connection slot."""
         try:
             try:
                 request = receive(conn, REQUEST_LIMIT)
@@ -421,6 +439,8 @@ class Server:
 
     # ------------------------------------------------------------ answering
     def answer(self, request: Any) -> Dict[str, Any]:
+        """The answer to one request: ``probe`` or ``run`` (the module docstring's protocol);
+        ``ValueError`` for anything else."""
         if not isinstance(request, dict):
             raise ValueError("a request is a JSON object")
         op = request.get("op")
@@ -463,6 +483,11 @@ class Server:
         return folder, argv, passed, dropped, timeout, tmp_size
 
     def run(self, request: Dict[str, Any]) -> Dict[str, Any]:
+        """Run a staged job: only where its own containment holds, one job at a time. The staged
+        folder is copied into a private space (without following links), the command runs there
+        with ``containment.run`` with the stage, the work space and the socket's folder hidden,
+        and the copy is removed. Returns the exit status, the end of each output, and the
+        environment variables that were dropped."""
         held, why = self.probe()
         if not held:
             return {"ok": False, "error": f"its own containment does not hold here ({why}): it runs nothing"}
@@ -493,6 +518,10 @@ class Server:
 
 # ------------------------------------------------------------------ command line
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """``python -m brain.guard.sidecar serve | probe``: run the gate container's server (it
+    prints whether its containment holds, and serves either way: a server that does not hold
+    answers probes and runs nothing), or, from the life, probe it (exit status 1 when it does
+    not hold or answer)."""
     import argparse
 
     parser = argparse.ArgumentParser(prog="python -m brain.guard.sidecar", description=__doc__.split("\n\n")[0])

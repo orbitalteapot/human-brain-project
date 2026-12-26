@@ -102,7 +102,8 @@ CHUNK = 64 * 2**20
 
 
 class PipelineError(RuntimeError):
-    pass
+    """The pipeline cannot do what it was asked: a cut that does not fit, a stage asked
+    before its layers were loaded, a layer that does not join its neighbours."""
 
 
 class ShardLost(PipelineError):
@@ -159,6 +160,8 @@ def plan_bounds(layers: int, shares: Sequence[float], head_minimum: int = 0) -> 
 
 
 def chunk_sizes(rows: int, parts: int) -> List[int]:
+    """Rows per micro-batch when ``rows`` are cut into ``parts`` (no more parts than rows),
+    as ``torch.chunk`` cuts them."""
     return [len(c) for c in torch.arange(rows).chunk(max(min(parts, rows), 1))]
 
 
@@ -174,6 +177,8 @@ def _apply(layer: nn.Module, x: torch.Tensor, keep, causal: bool, recompute: boo
 
 def run_layers(layers: Sequence[nn.Module], x: torch.Tensor, keep, causal: bool,
                recompute: bool) -> torch.Tensor:
+    """``x`` through ``layers`` in order (``keep``: the real tokens; ``recompute``:
+    activation checkpointing per layer)."""
     for layer in layers:
         x = _apply(layer, x, keep, causal, recompute)
     return x
@@ -290,6 +295,8 @@ class Link:
         return rank if self.group is None else self.dist.get_global_rank(self.group, rank)
 
     def who(self, rank: int) -> str:
+        """The process at ``rank`` in words for an error: a shard's name on the Spark's
+        side, the Spark on a shard's."""
         if self.rank != 0:
             return "the Spark" if rank == 0 else f"rank {rank}"
         name = self.names.get(rank)
@@ -297,6 +304,8 @@ class Link:
 
     @contextlib.contextmanager
     def _wire(self, rank: Optional[int]):
+        """Turn any failure of a send or receive with ``rank`` into ``ShardLost`` naming it
+        (what was pending is dropped: the other side is gone)."""
         try:
             yield
         except ShardLost:
@@ -310,7 +319,12 @@ class Link:
                             shard=name or who, cause=plain_cause(error),
                             detail=f"{who} stopped answering: {type(error).__name__}: {error}") from error
 
+    # Tags name the streams (1 command headers, 2 activations and gradients, 3 blobs, 4
+    # floats); gloo matches by them, NCCL ignores them. Nothing relies on them: both sides
+    # make the same sends and receives in the same order.
     def send(self, tensor: torch.Tensor, dst: int, tag: int = 2) -> None:
+        """Start sending ``tensor`` to ``dst`` (non-blocking); ``flush`` waits for it. The
+        tensor is kept until then, as ``isend`` needs it alive."""
         tensor = tensor.detach().contiguous().to(self.device)
         self.sent += tensor.numel() * tensor.element_size()
         with self._wire(dst):
@@ -318,24 +332,30 @@ class Link:
                                  tensor, dst))
 
     def flush(self) -> None:
+        """Wait until every pending send has gone."""
         pending, self.pending = self.pending, []
         for work, _, dst in pending:
             with self._wire(dst):
                 work.wait()
 
     def recv(self, shape, dtype, src: int, tag: int = 2) -> torch.Tensor:
+        """Receive a tensor of ``shape`` and ``dtype`` from ``src``, blocking until
+        it arrives."""
         tensor = torch.empty(tuple(shape), dtype=dtype, device=self.device)
         with self._wire(src):
             self.dist.recv(tensor, self._peer(src), group=self.group, tag=tag)
         return tensor
 
     def send_header(self, values: Sequence[int], dst: int) -> None:
+        """Send a command header (at most ``HEADER`` integers, zero-padded) and wait until
+        it has gone."""
         header = torch.zeros(HEADER, dtype=torch.int64)
         header[:len(values)] = torch.tensor([int(v) for v in values], dtype=torch.int64)
         self.send(header, dst, tag=1)
         self.flush()
 
     def recv_header(self, src: int = 0) -> List[int]:
+        """The next command header from ``src`` (the Spark, for a shard)."""
         return [int(v) for v in self.recv((HEADER,), torch.int64, src, tag=1).cpu()]
 
     def send_blob(self, obj, dst: int, spool: Optional[Path] = None) -> None:
@@ -396,10 +416,12 @@ class Link:
             os.unlink(name)
 
     def send_floats(self, values: Sequence[float], dst: int) -> None:
+        """Send up to eight floats (zero-padded to eight) and wait until they have gone."""
         self.send(torch.tensor(list(values) + [0.0] * (8 - len(values)), dtype=torch.float64), dst, tag=4)
         self.flush()
 
     def recv_floats(self, src: int) -> List[float]:
+        """The eight floats ``send_floats`` sent."""
         return [float(v) for v in self.recv((8,), torch.float64, src, tag=4).cpu()]
 
 
@@ -418,14 +440,23 @@ def _autocast_state(device: torch.device) -> Tuple[bool, torch.dtype]:
 
 # ------------------------------------------------------------------ the Spark's side
 class _Pipelined(torch.autograd.Function):
+    """The autograd node of the pipelined workspace on the Spark: its forward runs
+    every stage, its backward sends the output's gradient back through them. ``anchor``
+    is an input only so that autograd runs the backward even when nothing else here
+    needs a gradient."""
+
     @staticmethod
     def forward(ctx, pipe, call, plan, x, keep, anchor):
+        """Run the workspace through every stage (``CorePipeline._forward``), keeping this
+        machine's micro-batches for the backward."""
         ctx.pipe, ctx.call = pipe, call
         with torch.enable_grad():
             return pipe._forward(call, plan, x, keep, grad=True)
 
     @staticmethod
     def backward(ctx, grad):
+        """The gradient of the workspace's input, from the gradient of its output, through
+        every stage (``CorePipeline._backward``)."""
         return None, None, None, ctx.pipe._backward(ctx.call, grad), None, None
 
 
@@ -459,6 +490,7 @@ class CorePipeline:
 
     @property
     def stages(self) -> int:
+        """How many processes the pipeline has: the Spark and its shards."""
         return self.link.world
 
     @property
@@ -470,9 +502,11 @@ class CorePipeline:
 
     @property
     def layers(self) -> int:
+        """Workspace layers across every stage (0 when not installed)."""
         return int(self.bounds[-1]) if self.bounds else 0
 
     def describe(self) -> str:
+        """Which layers are on which machine, in words."""
         if not self.bounds:
             return "the workspace on this machine alone"
         names = self.link.names
@@ -687,6 +721,8 @@ class CorePipeline:
         return grown
 
     def gather(self, spool: Optional[Path] = None) -> Dict[int, dict]:
+        """Every shard's state (``Stage.state``: layers, slow copy, moments, the names of
+        its optimizer's groups), by rank. ``spool``: each comes through a file there."""
         out = {}
         for rank in range(1, self.stages):
             self.link.send_header([GATHER, 1 if spool is not None else 0], rank)
@@ -786,6 +822,9 @@ class CorePipeline:
         return self.link.recv_blob(rank)
 
     def _give_local(self, trainer) -> dict:
+        """Take this machine's last workspace layer out (its weights, slow copy and moments,
+        as a blob) and out of the trainer's optimizer, to move it to stage 1.
+        ``PipelineError`` when it is the only layer here."""
         from ..optim import detach_parameters
 
         stack, target = self._stacks[ONLINE], self._stacks.get(TARGET)
@@ -805,6 +844,9 @@ class CorePipeline:
         return blob
 
     def _take_local(self, trainer, blob: dict) -> None:
+        """Append the layer in ``blob`` to this machine's workspace (it must be the
+        next index), with its slow copy, and give its parameters and moments to the
+        trainer's optimizer."""
         from ..optim import adopt_moments, attach_parameters
 
         stack, target = self._stacks[ONLINE], self._stacks.get(TARGET)
@@ -857,6 +899,8 @@ class CorePipeline:
         return ident
 
     def settle_growth(self, ident: int) -> None:
+        """Make a growth that was being tried permanent on every stage that has it, adding
+        up the tensors whose moments had to restart."""
         growth = self.growths.get(ident)
         if growth is None or not growth["trial"]:
             return
@@ -866,9 +910,12 @@ class CorePipeline:
         growth["trial"] = False
 
     def restarted(self, ident: int) -> int:
+        """Tensors whose moments restarted when growth ``ident`` settled."""
         return int((self.growths.get(ident) or {}).get("restarted", 0))
 
     def undo_growth(self, ident: int) -> None:
+        """Take growth ``ident`` back on every stage that has it (a deepening's layer is
+        removed from the layer count too)."""
         growth = self.growths.pop(ident, None)
         if growth is None:
             return
@@ -879,6 +926,8 @@ class CorePipeline:
             self._set_layers(self.layers - 1)
 
     def lesion_growth(self, ident: int, on: bool) -> None:
+        """Silence growth ``ident`` on its stages (``on``) or let it compute again; nothing
+        is waited for."""
         growth = self.growths.get(ident)
         if growth is None:
             return
@@ -886,6 +935,7 @@ class CorePipeline:
             self.link.send_header([LESION, ident, int(bool(on))], rank)
 
     def trying(self) -> bool:
+        """Whether any growth is still being tried."""
         return any(g["trial"] for g in self.growths.values())
 
     def trial_norm(self) -> float:
@@ -901,6 +951,8 @@ class CorePipeline:
         """A step of only what the shards are trying (``moments_step``): its gradients
         scaled by the clip's coefficient over everything trained, the rest's dropped;
         the schedule and the slow copy do not move."""
+        # One float message is eight values: the coefficient, the count and at most six
+        # rates.
         rates = list(learning_rates)[:6]
         for rank in range(1, self.stages):
             self.link.send_header([TRIAL_STEP], rank)
@@ -940,10 +992,16 @@ class CorePipeline:
         return point
 
     def restore(self, point) -> None:
+        """Put every shard's layers and slow copy back as they were at undo
+        point ``point``."""
         self._each([RESTORE, int(point.token)])
 
     # -------------------------------------------------------------- running
     def _forward_for(self, stack: nn.Module, which: int):
+        """The ``forward`` that replaces the workspace stack's (``which``: the online stack
+        or the slow copy's): the same signature, with the layers on the shards run through
+        the pipeline. With a gradient needed (the online stack, training) it goes through
+        the autograd node; otherwise it runs without one."""
         hybrid = hasattr(stack, "causal")
 
         def forward(src, mask=None, src_key_padding_mask=None, is_causal=False):
@@ -967,6 +1025,10 @@ class CorePipeline:
         return forward
 
     def _forward(self, call: int, plan: dict, x: torch.Tensor, keep, grad: bool) -> torch.Tensor:
+        """One pass of the workspace: tell every shard the call's shape and flags (and the
+        real tokens), run this machine's layers on each micro-batch and send it on, and
+        receive the last stage's outputs. Returns the workspace's output; with ``grad``,
+        this machine's inputs and outputs per micro-batch are kept for ``_backward``."""
         link, stages = self.link, self.stages
         rows, length, width = x.shape
         sizes = chunk_sizes(rows, self.micro_batches)
@@ -984,6 +1046,8 @@ class CorePipeline:
         layers = list(plan["stack"].layers)
         kept: List[Tuple[torch.Tensor, torch.Tensor]] = []
         keeps = keep.split(sizes) if keep is not None else [None] * len(sizes)
+        # Each micro-batch goes on to stage 1 as soon as this machine's layers are through
+        # it, so stage 1 works on it while this machine runs the next.
         for piece, keep_m in zip(x.split(sizes), keeps):
             leaf = piece.detach().requires_grad_(grad)
             with torch.set_grad_enabled(grad):
@@ -1001,6 +1065,9 @@ class CorePipeline:
         return torch.cat([o.to(x.device) for o in outs], 0).to(dtype)
 
     def _backward(self, call: int, grad: torch.Tensor) -> torch.Tensor:
+        """The backward of call ``call``: send the output's gradient to the last stage,
+        receive the gradient at stage 1's input per micro-batch, and run it back through
+        this machine's layers. Returns the gradient of the workspace's input."""
         link, stages = self.link, self.stages
         kept = self.calls.pop(call)
         self.dirty = True
@@ -1025,6 +1092,7 @@ class CorePipeline:
 
     # -------------------------------------------------------------- the step
     def squared_norm(self) -> float:
+        """The shards' squared gradient norm, summed: their part of the global clip."""
         total = 0.0
         for rank in range(1, self.stages):
             self.link.send_header([NORM], rank)
@@ -1034,6 +1102,8 @@ class CorePipeline:
     def step(self, coefficient: float, learning_rates: Sequence[float], momentum: float) -> None:
         """Every shard steps: its gradients scaled by the global clip's coefficient, the
         schedule's learning rates, and its part of the slow copy pulled by ``momentum``."""
+        # One float message is eight values: the coefficient, the momentum, the count and at
+        # most five rates.
         rates = list(learning_rates)[:5]
         for rank in range(1, self.stages):
             self.link.send_header([STEP], rank)
@@ -1048,6 +1118,8 @@ class CorePipeline:
         self.dirty = False
 
     def clear(self) -> None:
+        """Drop the calls kept for a backward, here and on every shard, and the
+        shards' gradients."""
         self.calls.clear()
         self._each([CLEAR])
         self.dirty = False
@@ -1075,6 +1147,7 @@ class CorePipeline:
         return out
 
     def stop(self) -> None:
+        """Tell every shard to stop serving (their process groups end with it)."""
         for rank in range(1, self.stages):
             self.link.send_header([STOP], rank)
 
@@ -1131,18 +1204,23 @@ class Stage:
 
     # -------------------------------------------------------------- the optimizer
     def params(self) -> List[nn.Parameter]:
+        """Every parameter in the stage's optimizer."""
         return [p for group in self.optimizer.param_groups for p in group["params"]]
 
     def names(self) -> Dict[int, str]:
+        """Each of its parameters' name in the single-machine brain, by ``id``."""
         return _param_names(self.indices, self.layers)
 
     def attach(self, params) -> None:
+        """Add parameters to the optimizer: weights to the first group (with decay), biases
+        and norms to the second."""
         params = [p for p in params if p.requires_grad]
         groups = self.optimizer.param_groups
         groups[0]["params"].extend(p for p in params if p.ndim > 1)
         groups[1 if len(groups) > 1 else 0]["params"].extend(p for p in params if p.ndim <= 1)
 
     def detach(self, params) -> None:
+        """Take parameters out of the optimizer, with their moments."""
         gone = {id(p) for p in params}
         for group in self.optimizer.param_groups:
             group["params"] = [p for p in group["params"] if id(p) not in gone]
@@ -1164,6 +1242,8 @@ class Stage:
         return dropped
 
     def reload(self, blob: dict) -> None:
+        """Load weights, slow copy and moments from a checkpoint's part (``load_stages``).
+        With no slow copy given, the copy starts as the weights; moments are replaced."""
         if blob.get("model"):
             _load(WORKSPACE, self.indices, self.layers, blob["model"])
         if blob.get("target"):
@@ -1174,6 +1254,8 @@ class Stage:
         self.restarted = self.adopt(blob.get("moments") or {})
 
     def state(self) -> dict:
+        """Its layers, slow copy and moments by name, and its optimizer groups' names: what
+        ``gather`` returns."""
         names = self.names()
         return {"indices": self.indices,
                 "model": {k: v.detach().cpu() for k, v in _names(WORKSPACE, self.indices, self.layers).items()},
@@ -1185,16 +1267,22 @@ class Stage:
 
     # -------------------------------------------------------------- running
     def forward(self, link: Link, header: List[int]) -> None:
+        """Run this stage's layers (or their slow copy) on each micro-batch as it arrives
+        from the previous stage, and send each on (the last stage sends back to the
+        Spark). Layers being lesioned are skipped. With a gradient, inputs and outputs are
+        kept for ``backward``."""
         _, call, parts, rows, length, width, dtype_code, flags, which, amp_code = header[:10]
         dtype = DTYPES[dtype_code]
         grad = bool(flags & GRAD) and which == ONLINE
         layers = self.layers if which == ONLINE else self.target
         layers.train(bool(flags & TRAINING))
-        running = [l for l in layers if id(l) not in self.silenced] if which == ONLINE else list(layers)
+        running = ([layer for layer in layers if id(layer) not in self.silenced]
+                   if which == ONLINE else list(layers))
         sizes = chunk_sizes(rows, parts)
         keeps = ([link.recv((s, length), torch.uint8, 0).bool() for s in sizes] if flags & KEEP
                  else [None] * len(sizes))
         prev = link.rank - 1
+        # The last stage hands its output back to the Spark (rank 0).
         after = (link.rank + 1) % link.world
         kept = []
         for size, keep in zip(sizes, keeps):
@@ -1212,6 +1300,9 @@ class Stage:
             self.calls[call] = kept
 
     def backward(self, link: Link, header: List[int]) -> None:
+        """The backward of a call: per micro-batch, receive the gradient of this stage's
+        output from the next stage (the Spark, for the last), run it back through the
+        layers, and send the gradient of the input to the previous stage."""
         call = header[1]
         kept = self.calls.pop(call)
         prev = link.rank - 1
@@ -1224,11 +1315,15 @@ class Stage:
         link.flush()
 
     def squared_norm(self, params=None) -> float:
+        """The squared gradient norm of ``params`` (default: all of its own)."""
         return float(sum(float(p.grad.detach().float().pow(2).sum()) for p in (params or self.params())
                          if p.grad is not None))
 
     @torch.no_grad()
     def step(self, coefficient: float, momentum: float, rates: Sequence[float]) -> None:
+        """Scale the gradients by the global clip's ``coefficient``, set the schedule's
+        learning rates, step the optimizer, and pull the slow copy toward the weights by
+        ``1 - momentum`` (buffers are copied)."""
         for param in self.params():
             if param.grad is not None and coefficient < 1.0:
                 param.grad.mul_(coefficient)
@@ -1245,6 +1340,7 @@ class Stage:
 
     # -------------------------------------------------------------- what a growth tries
     def trial_params(self) -> List[nn.Parameter]:
+        """The parameters of growths still being tried."""
         out = []
         for growth in self.growths.values():
             if growth["trial"]:
@@ -1253,6 +1349,8 @@ class Stage:
 
     @torch.no_grad()
     def trial_step(self, coefficient: float, rates: Sequence[float]) -> None:
+        """Step only the parameters of growths being tried (every other gradient is
+        dropped); the slow copy does not move."""
         trying = {id(p) for p in self.trial_params()}
         for param in self.params():
             if id(param) not in trying:
@@ -1266,6 +1364,10 @@ class Stage:
         self.calls.clear()
 
     def grow(self, ident: int, kind: int, units: int = 0, seed: int = 0, noise: float = 1e-2) -> int:
+        """Grow this stage as one machine would: ``DEEPEN`` appends an identity copy of its
+        last layer (the last stage only), ``WIDEN`` widens every layer's feed-forward by
+        ``units`` with the draws a single machine makes, skipping those of the layers before
+        this stage. The growth is tried until ``settle``. Returns the parameters added."""
         from ..growth import ops
 
         if kind == DEEPEN:
@@ -1290,6 +1392,8 @@ class Stage:
         return sum(p.numel() for p in widening.params)
 
     def settle(self, ident: int) -> int:
+        """Make growth ``ident`` permanent (a widening is folded into the feed-forwards);
+        returns how many tensors' moments restarted."""
         growth = self.growths.get(ident)
         if growth is None:
             return 0
@@ -1302,6 +1406,8 @@ class Stage:
         return 0
 
     def undo(self, ident: int) -> None:
+        """Take growth ``ident`` back: a deepening's layer removed (it must still be the
+        last), a widening's units narrowed away."""
         growth = self.growths.pop(ident, None)
         if growth is None:
             return
@@ -1330,12 +1436,16 @@ class Stage:
             growth["lesioned"] = None
 
     def lesion(self, ident: int, on: bool) -> None:
+        """Silence growth ``ident`` (``on``) or let it compute again."""
         growth = self.growths.get(ident)
         if growth is not None:
             self._lesion(growth, on)
 
     # -------------------------------------------------------------- moving layers
     def give(self, count: int, side: int) -> dict:
+        """Take ``count`` layers off one end (``side``: ``FIRST`` or ``LAST``) with their
+        slow copy and moments, to move to a neighbour; a stage keeps at least one layer, and
+        nothing moves while a growth is tried."""
         if count >= len(self.layers):
             raise PipelineError("a stage keeps at least one layer")
         if any(g["trial"] for g in self.growths.values()):
@@ -1357,10 +1467,12 @@ class Stage:
             del self.target[i]
             del self.indices[i]
         self.growths = {k: g for k, g in self.growths.items()
-                        if not (g["kind"] == DEEPEN and any(g["block"] is l for l in online))}
+                        if not (g["kind"] == DEEPEN and any(g["block"] is layer for layer in online))}
         return blob
 
     def take(self, blob: dict, side: int) -> None:
+        """Add the layers in ``blob`` at one end (``side``), with their slow copy and
+        moments; their indices must join this stage's."""
         from ..config import Config
 
         fields = set(Config.__dataclass_fields__)
@@ -1393,6 +1505,8 @@ class Stage:
 
     # -------------------------------------------------------------- undo points
     def hold(self, token: int) -> None:
+        """Keep an undo point under ``token``: its layers and slow copy, in a file where the
+        machine's memory is the GPU's (``snapshot_folder``), else in CPU memory."""
         folder = snapshot_folder(self.device)
         state = {"model": _names(WORKSPACE, self.indices, self.layers),
                  "target": _names(TARGET_WORKSPACE, self.indices, self.target)}
@@ -1407,6 +1521,7 @@ class Stage:
                                      for part, values in state.items()}
 
     def restore(self, token: int) -> None:
+        """Put the layers and slow copy back as undo point ``token`` held them."""
         held = self.snapshots[token]
         state = torch.load(held, map_location="cpu", weights_only=True, mmap=True) if isinstance(held, Path) \
             else held
@@ -1416,11 +1531,15 @@ class Stage:
                 _load(prefix, self.indices, layers, values)
 
     def forget(self, token: int) -> None:
+        """Drop undo point ``token`` (and its file)."""
         held = self.snapshots.pop(token, None)
         if isinstance(held, Path):
             held.unlink(missing_ok=True)
 
     def measure(self) -> List[float]:
+        """Its device's memory (total, free or -1 when unknown), its parameters,
+        whether it is a GPU and unified, and its layer count: the six floats
+        ``MEASURE`` answers with."""
         from ..growth.budget import device_memory
 
         memory = device_memory(self.device)
@@ -1430,6 +1549,7 @@ class Stage:
                 float(bool(memory.get("gpu"))), float(bool(memory.get("unified"))), float(len(self.layers))]
 
     def gradients(self) -> Dict[str, torch.Tensor]:
+        """Its gradients by name, on the CPU."""
         names = self.names()
         return {names[id(p)]: p.grad.detach().cpu() for p in self.params() if p.grad is not None}
 
@@ -1523,10 +1643,13 @@ def serve(group=None, device: Optional[torch.device] = None, log=print,
 
 
 def squared_norm(params) -> float:
+    """The squared gradient norm of ``params``, each in float32."""
     return float(sum(float(p.grad.detach().float().pow(2).sum()) for p in params if p.grad is not None))
 
 
 def clip_coefficient(max_norm: float, total: float) -> float:
+    """The global clip's scale for a gradient of norm ``total``: at most 1, and 0 for a
+    non-finite norm (the step then changes nothing through its gradients)."""
     return min(max_norm / (total + 1e-6), 1.0) if math.isfinite(total) else 0.0
 
 

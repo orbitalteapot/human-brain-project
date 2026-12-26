@@ -128,6 +128,8 @@ class CoreSpec:
 
 
 def resolve_device(request: str = "auto") -> torch.device:
+    """``request`` as a device; ``"auto"`` is the GPU when there is one, else
+    the CPU."""
     if request != "auto":
         return torch.device(request)
     return torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -144,10 +146,12 @@ class Core(nn.Module):
 
     @property
     def device(self) -> torch.device:
+        """The device its parameters are on (the first parameter's)."""
         return next(self.parameters()).device
 
     @property
     def dtype(self) -> torch.dtype:
+        """The dtype its parameters are stored in (the first parameter's)."""
         return next(self.parameters()).dtype
 
     @property
@@ -163,16 +167,22 @@ class Core(nn.Module):
         )
 
     def embed(self, input_ids: torch.Tensor) -> torch.Tensor:
+        """Token embeddings ``[B, T, hidden]`` for ``input_ids``: what the vision
+        projector's tokens are interleaved with."""
         raise NotImplementedError
 
     def forward(self, **kwargs) -> torch.Tensor:
+        """Logits ``[B, T, vocab]`` for ``input_ids`` or ``inputs_embeds`` (with an
+        optional ``padding_mask``)."""
         raise NotImplementedError
 
     def generate_ids(self, **kwargs) -> torch.Tensor:
+        """Sample a continuation; returns only the new token ids ``[B, new]``."""
         raise NotImplementedError
 
     # --------------------------------------------------------------- convenience
     def generate_text(self, max_new_tokens: int = 128, **kwargs) -> List[str]:
+        """Sample a continuation (as ``generate_ids``) and decode each row to text."""
         ids = self.generate_ids(max_new_tokens=max_new_tokens, **kwargs)
         return [self.tokenizer.decode(row.tolist()) for row in ids]
 
@@ -198,6 +208,8 @@ class Core(nn.Module):
             self.train(was_training)
 
     def last_hidden(self, input_ids: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+        """Final hidden states ``[B, T, hidden]`` for right-padded ``input_ids``;
+        ``mask`` marks the real tokens."""
         raise NotImplementedError
 
 
@@ -212,6 +224,7 @@ class ScratchCore(Core):
         self.cfg = cfg
 
     def embed(self, input_ids: torch.Tensor) -> torch.Tensor:
+        """Token embeddings from its own embedding table."""
         return self.model.embed_tokens(input_ids)
 
     def forward(
@@ -220,12 +233,16 @@ class ScratchCore(Core):
         inputs_embeds: Optional[torch.Tensor] = None,
         padding_mask: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
+        """Logits from its own transformer (no cache)."""
         logits, _ = self.model(
             input_ids=input_ids, inputs_embeds=inputs_embeds, padding_mask=padding_mask
         )
         return logits
 
     def last_hidden(self, input_ids: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+        """Final hidden states. ``mask`` is not needed: padding is on the right and
+        attention is causal, so no real token sees a pad, and ``encode_text`` pools only
+        real tokens."""
         return self.model.hidden_states(input_ids=input_ids)
 
     def generate_ids(
@@ -237,6 +254,8 @@ class ScratchCore(Core):
         top_p: float = 0.9,
         greedy: bool = False,
     ) -> torch.Tensor:
+        """Sample with its own ``generate``, stopping a row at the tokenizer's end
+        of sequence."""
         return self.model.generate(
             input_ids=input_ids,
             inputs_embeds=inputs_embeds,
@@ -275,6 +294,8 @@ class OpenCore(Core):
         self.downgrades = list(downgrades)
 
     def describe(self) -> str:
+        """As ``Core.describe``, and also what was asked for when the format fell back,
+        and whether ``accelerate`` spilled layers to the CPU or disk."""
         text = super().describe()
         if self.quantization != self.requested_quantization:
             text += f" — asked for {self.requested_quantization}"
@@ -456,6 +477,7 @@ class OpenCore(Core):
         return model
 
     def embed(self, input_ids: torch.Tensor) -> torch.Tensor:
+        """Token embeddings from the model's input embedding table."""
         return self.model.get_input_embeddings()(input_ids)
 
     def forward(
@@ -464,6 +486,8 @@ class OpenCore(Core):
         inputs_embeds: Optional[torch.Tensor] = None,
         padding_mask: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
+        """Logits from the model; ``padding_mask`` is passed as its
+        ``attention_mask``."""
         out = self.model(
             input_ids=input_ids,
             inputs_embeds=inputs_embeds,
@@ -472,6 +496,7 @@ class OpenCore(Core):
         return out.logits
 
     def last_hidden(self, input_ids: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+        """The model's last hidden layer, with ``mask`` as its attention mask."""
         out = self.model(
             input_ids=input_ids, attention_mask=mask.long(), output_hidden_states=True
         )
@@ -486,6 +511,9 @@ class OpenCore(Core):
         top_p: float = 0.9,
         greedy: bool = False,
     ) -> torch.Tensor:
+        """Sample with ``transformers``' ``generate`` and return only the new tokens.
+        Greedy decoding passes no temperature or top-p (``transformers`` warns about
+        unused ones)."""
         kwargs = dict(
             max_new_tokens=max_new_tokens,
             do_sample=not greedy,

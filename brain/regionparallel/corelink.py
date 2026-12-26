@@ -34,6 +34,7 @@ import hmac
 import ipaddress
 import secrets
 import socket
+import ssl
 import struct
 import threading
 from dataclasses import dataclass, field
@@ -46,6 +47,12 @@ PROTOCOL = 1
 
 class LinkRefused(RuntimeError):
     """Not the core's link, not an enrolled shard, or a token that does not prove."""
+
+
+#: Why a shard's knock failed when the Spark's door refused its TLS-PSK handshake: the door
+#: holds keys only for the enrolled, unrevoked devices named for this run.
+REFUSED_AT_THE_DOOR = ("the Spark's door did not accept this device: it is not a core shard named "
+                       "for tonight's run, it was revoked, or its join code is stale")
 
 
 # ------------------------------------------------------------------ the link
@@ -114,6 +121,9 @@ def pin_backends(address: str, environ=None) -> Optional[str]:
 
 # ------------------------------------------------------------------ the token
 def proof(token: bytes, rank: int) -> bytes:
+    """What rank ``rank`` shows to prove it holds the session's ``token``: an HMAC-SHA256
+    of its rank (and this protocol's version) under it. Bound to the rank, so one
+    process's proof cannot be replayed as another's."""
     return hmac.new(token, f"core-link {PROTOCOL} rank {int(rank)}".encode(), hashlib.sha256).digest()
 
 
@@ -157,6 +167,10 @@ def init(rank: int, world: int, store: str, token: bytes, link: str, networks: S
 # ------------------------------------------------------------------ admission
 @dataclass
 class Admitted:
+    """A shard the Spark's door let in: its enrolled name and id, its address on the core
+    link, what it reported of its device as it knocked, and the TLS-PSK connection it came
+    on (kept open: its rank and token are sent on it)."""
+
     name: str
     device_id: str
     link: str
@@ -202,12 +216,15 @@ class CoreDoor:
         return self.registry.key_for(identity)
 
     def open(self) -> "CoreDoor":
+        """Listen on the core port (TLS-PSK comes per connection, in ``admit``);
+        returns itself."""
         self._server = socket.create_server((self.host, self.port))
         self._server.settimeout(1.0)
         self.port = self._server.getsockname()[1]
         return self
 
     def missing(self) -> List[str]:
+        """The names of the shards named for this run that have not been admitted."""
         return [n for i, n in self.wanted.items() if i not in self.admitted]
 
     def admit(self, timeout: float = 600.0, partial: bool = False) -> List[Admitted]:
@@ -313,6 +330,8 @@ class CoreDoor:
         return out
 
     def let_go(self, shard: Admitted) -> None:
+        """Close a shard's connection and forget it: it goes back to waiting at
+        the door."""
         try:
             shard.connection.close()
         except Exception:  # noqa: BLE001
@@ -320,6 +339,7 @@ class CoreDoor:
         self.admitted.pop(shard.device_id, None)
 
     def close(self) -> None:
+        """Close every admitted shard's connection and the core port."""
         for shard in self.admitted.values():
             try:
                 shard.connection.close()
@@ -336,7 +356,9 @@ def knock(code: str, spark: str, link: str, *, port: int = CORE_PORT, memory: fl
     is on the link; returns ``{"rank", "world", "store", "token", "backend"}`` — or
     ``{"probe": {...}}`` when the Spark only checked the link (``CoreDoor.probe``), after
     answering it. ``timeout`` None: wait for the Spark's door as long as it takes (the
-    door opens for a night, or for ``./hbp check``), and for its answer."""
+    door opens for a night, or for ``./hbp check``), and for its answer. ``LinkRefused``
+    when the door's TLS-PSK handshake turns this device away (not a shard named for this
+    run, revoked, or a stale join code)."""
     import time
 
     from ..distributed.devices import JoinCode
@@ -348,6 +370,11 @@ def knock(code: str, spark: str, link: str, *, port: int = CORE_PORT, memory: fl
         try:
             connection = connect((spark, port), join.device_id, join.secret, timeout=30)
             break
+        except ssl.SSLError as error:
+            # The door answered and refused the handshake: it holds no key for this device
+            # tonight (or another key). Waiting here would not change that, and the TLS
+            # alert alone (SSLV3_ALERT_HANDSHAKE_FAILURE) tells the owner nothing.
+            raise LinkRefused(REFUSED_AT_THE_DOOR) from error
         except (ConnectionRefusedError, socket.timeout, TimeoutError):
             if deadline is not None and time.monotonic() > deadline:
                 raise
@@ -403,6 +430,10 @@ class ShardStatus:
                      "gpu": bool(memory.get("gpu")), "unified": bool(memory.get("unified"))}
 
     def update(self, **fields) -> None:
+        """Merge ``fields`` into the status and rewrite the file atomically (a
+        temporary file renamed over it), stamped with the time; a probe's result is
+        also kept as the last probe. A file that cannot be written is let be: the
+        status is a convenience."""
         import json
         import os
         import time
@@ -420,6 +451,7 @@ class ShardStatus:
 
 
 def run_in_thread(target, *args, **kwargs) -> threading.Thread:
+    """Start ``target(*args, **kwargs)`` on a daemon thread; returns the thread."""
     thread = threading.Thread(target=target, args=args, kwargs=kwargs, daemon=True)
     thread.start()
     return thread

@@ -117,14 +117,18 @@ class Growth:
     settle: Callable[[], None] = field(default=lambda: None, repr=False)
 
     def take_back(self) -> None:
+        """Undo the growth, once: a second call does nothing."""
         if not self.undone:
             self.undo()
             self.undone = True
 
     def without(self):
+        """A context manager under which the brain computes without what grew (a lesion, to
+        measure what the growth does); a growth that cannot be lesioned changes nothing."""
         return self.lesion() if self.lesion is not None else contextlib.nullcontext()
 
     def row(self) -> Dict[str, object]:
+        """The growth as a JSON-ready row for the night's report and the owner's plan."""
         return {"kind": self.kind, "detail": self.detail, "parameters": self.parameters,
                 "before": dict(self.before), "after": dict(self.after),
                 "moments_restarted": self.restarted, "at": self.at}
@@ -132,6 +136,7 @@ class Growth:
 
 # ------------------------------------------------------------------ helpers
 def workspace(model) -> nn.Module:
+    """The brain's workspace stack; ``Refused`` when it has none with layers to grow."""
     stack = getattr(getattr(model, "prefrontal_cortex", None), "workspace", None)
     if stack is None or not hasattr(stack, "layers") or not len(stack.layers):
         raise Refused("its workspace is not a stack of layers it can grow")
@@ -169,6 +174,8 @@ def _swiglu(layer):
 
 
 def default_hidden(dim: int) -> int:
+    """A SwiGLU feed-forward's default width for model width ``dim``: 8/3 of it, rounded up
+    to a multiple of 256."""
     return 256 * ((int(8 * dim / 3) + 255) // 256)
 
 
@@ -319,6 +326,8 @@ def _deepen_across(trainer, pipe, budget: Optional[Budget]) -> Growth:
 
 # ------------------------------------------------------------------ wider
 def widen_step(hidden: int) -> int:
+    """Units one widening adds to a feed-forward of ``hidden`` units: ``WIDEN_SHARE`` of
+    it, in multiples of 64 and at least 64."""
     return max(64, int(round(hidden * WIDEN_SHARE / 64.0)) * 64)
 
 
@@ -478,6 +487,11 @@ class Widening:
         self.restarted = 0
 
     def settle(self) -> None:
+        """Make the tried units permanent: fold each trial feed-forward into the one it
+        sits beside (and the slow copies likewise), carrying the trial units' Adam moments
+        into the widened tensors, then take the trial parameters out of the optimizer. A
+        tensor whose moments could not be carried (an 8-bit state) restarts, counted in
+        ``restarted``. Folding twice does nothing."""
         if self.folded:
             return
         optimizer = self.optimizer()
@@ -503,6 +517,9 @@ class Widening:
         self.folded = True
 
     def undo(self) -> None:
+        """Take the units back out. Before ``settle``, the trial feed-forwards are removed
+        and their parameters leave the optimizer; after, each feed-forward (and slow copy)
+        is narrowed back to its old width and its moments with it."""
         if not self.folded:
             for module in [*self.ffns, *[r for r in self.replicas if r is not None]]:
                 if module._modules.get("extra") is not None:
@@ -521,6 +538,8 @@ class Widening:
 
     @contextlib.contextmanager
     def lesion(self):
+        """While inside, every feed-forward computes without its trial units (they are put
+        back on the way out). Only before ``settle``: folded units cannot be lesioned."""
         held = [(ffn, ffn._modules.pop("extra", None)) for ffn in self.ffns]
         try:
             yield
@@ -617,6 +636,8 @@ def widen(trainer, units: Optional[int] = None, budget: Optional[Budget] = None,
 
 # ------------------------------------------------------------------ memory
 def memory_step(capacity: int) -> int:
+    """The capacity one memory growth raises ``capacity`` to (``MEMORY_FACTOR``
+    times it)."""
     return int(capacity * MEMORY_FACTOR)
 
 
@@ -648,6 +669,8 @@ def grow_memory(trainer, stores: Sequence = (), capacity: Optional[int] = None,
 
 
 def memory_full(trainer, stores: Sequence = ()) -> bool:
+    """Whether any episodic store (the trainer's, and ``stores``) is at least
+    ``MEMORY_FULL`` of its capacity: the sign that remembering more would be used."""
     held = [s for s in dict.fromkeys([getattr(trainer, "episodic", None), *stores]) if s is not None]
     return any(len(s) >= MEMORY_FULL * s.capacity for s in held)
 

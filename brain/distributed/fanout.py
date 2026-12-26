@@ -45,6 +45,11 @@ LOCAL = "local"
 
 @dataclass
 class Outcome:
+    """What became of one item: the value ``local`` returned or the device's
+    ``TaskResult``, who did it, the error if it failed, how long it took, and the
+    ``(device, error)`` pairs of earlier attempts on devices when it was done here
+    after them."""
+
     item: Any
     value: Any = None                  # what ``local`` returned, or the ``TaskResult``
     device: str = LOCAL                # LOCAL, or the name of the device that did it
@@ -54,11 +59,15 @@ class Outcome:
 
     @property
     def remote(self) -> bool:
+        """Whether a device did it (rather than this machine)."""
         return self.device != LOCAL
 
 
 @dataclass
 class _Sent:
+    """An item handed to the coordinator: its future, its bytes in flight, and when it
+    was sent."""
+
     item: Any
     future: Any
     size: int
@@ -66,6 +75,16 @@ class _Sent:
 
 
 class Fanout:
+    """Runs ``items`` through local threads and the owner's devices at once (the module
+    docstring has the rules). ``local(item)`` does one here, on ``local_workers`` threads;
+    ``remote(item)`` describes its task, or returns None to keep it here. ``probe`` is the
+    ``(params, needs)`` the coordinator is asked about when counting the slots devices
+    offer. ``size(item)`` and ``max_inflight_bytes`` bound the bytes waiting at devices
+    (one item is always let through); ``lookahead`` bounds the items read ahead of the
+    threads. ``fallback=True`` does an item here after the devices failed it. When nothing
+    can move (no local threads and no device slot), ``on_wait`` is told so at most every
+    ``wait_every`` seconds. Without a coordinator everything runs here."""
+
     def __init__(
         self,
         coordinator,
@@ -159,6 +178,9 @@ class Fanout:
 
     # ----------------------------------------------------------------- feeding
     def _feed(self, items: Iterator) -> None:
+        """The feeder thread: read ``items`` into ``_ready``, at most ``lookahead`` ahead
+        of the threads that take them. An error reading them is kept for ``run`` to raise,
+        and the end (either way) is marked with ``_fed_all``."""
         try:
             for item in items:
                 with self._cond:
@@ -205,6 +227,9 @@ class Fanout:
         return None
 
     def _work(self) -> None:
+        """A local thread: do items here until ``_take_here`` says there are none left,
+        emitting each one's outcome (an exception ``local`` raised becomes the
+        outcome's error)."""
         while True:
             taken = self._take_here()
             if taken is None:
@@ -221,6 +246,10 @@ class Fanout:
 
     # ------------------------------------------------------------------ remote
     def _dispatch(self) -> None:
+        """The dispatcher thread: hand ready items to the coordinator while devices offer
+        free slots for the kind (and the bytes in flight stay under
+        ``max_inflight_bytes``), asking again every ``poll`` seconds. Items it does not
+        send stay in ``_ready`` for the local threads."""
         said = float("-inf")
         while not self._stop.is_set():
             try:
@@ -260,6 +289,9 @@ class Fanout:
                     self._cond.wait(self.poll)
 
     def _send(self, item, cost: int) -> None:
+        """Submit one item as a task and track its future. An item ``remote`` cannot
+        describe fails with that error; one that must be done here, or that the
+        coordinator refuses, goes to the local threads (or fails when there are none)."""
         try:
             task = self.remote(item)
         except Exception as error:
@@ -283,6 +315,10 @@ class Fanout:
         future.add_done_callback(lambda done, task_id=task_id: self._landed(task_id, done))
 
     def _landed(self, task_id: str, future) -> None:
+        """The done-callback of a sent task's future (run by the coordinator after it
+        releases its lock). Emits the result, or the error; with ``fallback``, a failed
+        item goes back to the local threads instead. A cancelled future (withdrawn, or the
+        run stopped) emits nothing: whoever cancelled it has already taken the item."""
         if future.cancelled():
             return                                   # withdrawn, or the run was stopped
         error = future.exception()

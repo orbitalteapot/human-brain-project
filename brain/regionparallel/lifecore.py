@@ -88,11 +88,15 @@ class CoreSettings:
     spool: Optional[Path] = None
 
     def spool_folder(self) -> Path:
+        """The folder the shards' stages pass through on their way into a checkpoint:
+        ``spool``, else ``$HBP_CORE_SPOOL``, else ``~/.cache/hbp/core-spool``."""
         return Path(self.spool or os.environ.get("HBP_CORE_SPOOL")
                     or (Path.home() / ".cache" / "hbp" / "core-spool"))
 
 
 def add_arguments(parser) -> None:
+    """Add the ``--core-*`` options (the shards, the core link, this machine's address on
+    it, how long a night waits for them) to ``parser``."""
     group = parser.add_argument_group("the core across machines (brain/regionparallel/lifecore.py)")
     group.add_argument("--core-shard", action="append", default=[], metavar="NAME",
                        help="an enrolled device (./hbp add NAME --roles core) that holds part of the "
@@ -136,10 +140,13 @@ class NightCore:
 
     @property
     def across(self) -> bool:
+        """Whether tonight trains across the Spark and its shards."""
         return self.decision == "pipeline" and self.pipe is not None
 
     @property
     def waits(self) -> bool:
+        """Whether tonight trains nothing (the brain fits neither the machines that came nor
+        the Spark alone)."""
         return self.decision == "wait"
 
     # -------------------------------------------------------------- the trainer
@@ -174,6 +181,9 @@ class NightCore:
         return out
 
     def write_status(self, path: Optional[Path] = None, **extra) -> None:
+        """Write what tonight decided (``record``, with the time and ``extra``) into the
+        core's status file, keeping what else it holds; atomically, and silently skipped
+        when it cannot be written."""
         path = Path(path or self.settings.status or status_path())
         try:
             data = json.loads(path.read_text()) if path.exists() else {}
@@ -218,6 +228,8 @@ class NightCore:
         return grew
 
     def close(self) -> None:
+        """Close the pipeline, if there is one (the shards go back to waiting at the door),
+        and note in the status file when the night ended."""
         if self.pipe is not None:
             try:
                 self.pipe.close()
@@ -350,11 +362,14 @@ TOO_SLOW = 0.10
 
 
 def link_cost(speed_gbps: float) -> Dict[str, float]:
+    """What the link costs a step at ``speed_gbps``: the seconds to move a stage boundary's
+    activations and gradients across it once each way, and that as a share of a step."""
     seconds = 2.0 * BOUNDARY_BYTES * 8.0 / max(float(speed_gbps), 1e-6) / 1e9
     return {"seconds": seconds, "share": seconds / STEP_SECONDS}
 
 
 def link_verdict(speed_gbps: float) -> str:
+    """The link's cost in words for ``./hbp check``, and whether it is too slow to pay."""
     cost = link_cost(speed_gbps)
     words = (f"a step at the Spark preset would spend ~{cost['seconds']:.2f} s on it per stage boundary "
              f"({cost['share']:.0%} of a ~{STEP_SECONDS:.0f} s step)")

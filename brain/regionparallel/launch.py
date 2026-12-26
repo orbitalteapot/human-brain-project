@@ -28,6 +28,8 @@ from .server import DEFAULT_REGION_PORT
 
 
 def add_split_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    """Add the ``--split`` options (training senses on region hosts) to ``parser``;
+    returns it."""
     group = parser.add_argument_group("region-parallel training (docs/region-parallel.md)")
     group.add_argument("--split", action="store_true",
                        help="train senses on the owner's enrolled devices (region hosts)")
@@ -132,6 +134,8 @@ def preflight_plan(cfg, *, batch: int, overrides=None, wait: float = 0.0,
 
 # ------------------------------------------------------------- borrowed senses
 def add_feature_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    """Add the borrowed senses' options (frozen encoders on feature hosts) to ``parser``;
+    returns it."""
     group = parser.add_argument_group(
         "borrowed senses: frozen encoders on feature hosts (docs/region-parallel.md)")
     group.add_argument("--feature-hosts", nargs="*", default=None, metavar="DEVICE",

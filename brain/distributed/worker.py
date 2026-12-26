@@ -48,6 +48,16 @@ _TASK_ID = re.compile(r"^[A-Za-z0-9_.:-]{1,80}$")
 
 
 class Worker:
+    """One device's worker (the module docstring has the whole story). ``join`` is its
+    join code; ``limits`` what its owner allows; ``workdir`` where task folders are
+    made; ``coordinator`` an address that skips discovery. ``heartbeat`` is the seconds
+    between heartbeats; ``power`` reads the battery (``capabilities.battery`` unless a
+    test gives another), at most every ``power_interval`` seconds; ``backoff`` is the
+    shortest and longest wait before reconnecting. ``kinds``, ``models`` and ``aux``
+    replace the task registry, the model cache and the aux brains (tests use them).
+    Raises ``PSKUnavailable`` when this Python cannot do TLS-PSK, and ``ValueError`` for
+    an aux brain that is not on this device."""
+
     def __init__(
         self,
         join: Union[JoinCode, str],
@@ -118,6 +128,8 @@ class Worker:
 
     # ----------------------------------------------------------- availability
     def power(self) -> dict:
+        """The battery state, read again at most every ``power_interval`` seconds
+        (Termux's command can take seconds). A reader that fails gives "unknown"."""
         stamp, value = self._power_cache
         now = time.monotonic()
         if now - stamp >= self.power_interval:
@@ -142,11 +154,15 @@ class Worker:
 
     # ----------------------------------------------------------------- running
     def start(self) -> "Worker":
+        """Run ``run`` on a daemon thread; returns itself."""
         self._thread = threading.Thread(target=self.run, name="worker", daemon=True)
         self._thread.start()
         return self
 
     def stop(self, timeout: float = 5.0) -> None:
+        """Stop for good: close the connection, cancel the running tasks, and wait up to
+        ``timeout`` seconds for the run thread (unless called from it). Unlike
+        ``crash``, the tasks are told to stop."""
         self._stop.set()
         connection = self.connection
         if connection is not None:
@@ -169,6 +185,12 @@ class Worker:
             connection.close()
 
     def run(self) -> None:
+        """Find the coordinator, connect, and serve tasks until stopped; reconnect after
+        a lost connection, with exponential backoff and jitter (the count of failures
+        resets after a session that lasted more than 30 s). Returns when ``stop`` is
+        called or the coordinator says this device is revoked. A task still running when
+        the connection is lost is cancelled: the coordinator has already given it to
+        another device."""
         failures = 0
         while not self._stop.is_set():
             address = self._find()
@@ -209,6 +231,10 @@ class Worker:
         self._stop.wait(delay * random.uniform(0.5, 1.5))
 
     def _find(self) -> Optional[Tuple[str, int]]:
+        """The coordinator's address: ``--coordinator`` when given, else a verified
+        beacon heard within ``discover_timeout`` seconds, else the address in the join
+        code. None (after a pause) when the join code's address does not parse either,
+        so ``run`` tries again."""
         if self.coordinator is not None:
             return self.coordinator
         try:
@@ -228,6 +254,11 @@ class Worker:
 
     # ----------------------------------------------------------------- session
     def _session(self, connection: Connection) -> None:
+        """One connection's life: say ``hello`` (capabilities, limits, the kinds this
+        device can run, and whether it is available), start the heartbeat thread, then
+        handle frames until the connection closes or the coordinator says ``bye``. The
+        coordinator heartbeats too: silence for five heartbeat intervals (at least 5 s)
+        raises ``TimeoutError``, which ends the session."""
         self.connection = connection
         self.capabilities = probe(self.workdir, gpu=self.gpu_probe, power=self.power)
         if len(self.aux):
@@ -246,6 +277,8 @@ class Worker:
                                 name="worker-heartbeat", daemon=True)
         beat.start()
         while not self._stop.is_set() and not connection.closed:
+            # The coordinator sends its own heartbeat every few seconds, so this long a
+            # silence means it or the link is gone.
             header, body = connection.recv(timeout=max(self.heartbeat * 5, 5.0))
             kind = header.get("type")
             if kind == "task":
@@ -263,6 +296,9 @@ class Worker:
             # heartbeats need no answer: receiving them is the point
 
     def _heartbeats(self, connection: Connection) -> None:
+        """The heartbeat thread: every ``heartbeat`` seconds, tell the coordinator which
+        tasks are running, whether this device is available (and why not), its battery,
+        and what each aux brain last said. Ends when the connection does."""
         while not self._stop.is_set() and not connection.closed:
             reason = self.unavailable()
             if reason != self.last_reason:
@@ -285,6 +321,10 @@ class Worker:
             self._stop.wait(self.heartbeat)
 
     def _accept_task(self, connection: Connection, header: dict, body: bytes) -> None:
+        """Take a task or decline it with the reason: unavailable now, busy
+        (``max_tasks`` running), a duplicate id, or needs that its owner's limits do not
+        allow. The checks and the slot are taken under one lock, so two tasks cannot
+        both take the last slot. An accepted task runs on its own thread."""
         task_id = str(header.get("id", ""))
         if not _TASK_ID.match(task_id):
             connection.send("result", "", ok=False, error="bad task id", permanent=True)
@@ -318,6 +358,12 @@ class Worker:
 
     def _run_task(self, connection: Connection, task_id: str, kind, params, body: bytes,
                   cancel: threading.Event) -> None:
+        """A task's thread: run the handler in a fresh work folder (deleted
+        afterwards whatever happened) and send the ``result``. A cancelled task, a
+        ``TaskError`` (permanent or not) and any other exception each become a failed
+        result; a result too large for one frame is a failure, not a dropped
+        connection. If the connection is gone, nothing is sent: the coordinator has
+        already re-leased the task."""
         task_registry.CANCEL.set(cancel)
         task_registry.CORES.set(int(self.capabilities.get("cpu_cores") or 1))
         task_registry.MODELS.set(self.models)

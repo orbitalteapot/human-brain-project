@@ -45,6 +45,9 @@ def _mac(key: bytes, fields: dict) -> str:
 
 def make_beacon(key: bytes, port: int, host: str = "", *, now: Optional[float] = None,
                 nonce: Optional[str] = None) -> bytes:
+    """One beacon datagram announcing the coordinator's TCP ``port`` (and ``host``,
+    empty for "the address this came from"), stamped with the time and a fresh nonce and
+    signed under ``key``. ``now`` and ``nonce`` are for tests."""
     fields = {
         "v": 1,
         "host": host,
@@ -69,6 +72,11 @@ class BeaconVerifier:
 
     def check(self, packet: bytes, sender: str, *, now: Optional[float] = None
               ) -> Optional[Tuple[str, int]]:
+        """The coordinator's ``(host, port)`` if ``packet`` is a beacon to believe,
+        else None with the reason counted in ``rejected``. ``sender`` is the address
+        the datagram came from, used when the beacon names no host. The MAC is checked
+        before the age and the nonce, so an unauthenticated packet cannot fill the
+        nonce memory."""
         now = time.time() if now is None else now
         if len(packet) > MAX_PACKET:
             self.rejected["malformed"] += 1
@@ -127,6 +135,9 @@ class BeaconListener:
         self.port = self.sock.getsockname()[1]
 
     def wait(self, timeout: float) -> Optional[Tuple[str, int]]:
+        """Listen until a beacon verifies or ``timeout`` seconds pass; the coordinator's
+        ``(host, port)``, or None. Packets that fail ``check`` are dropped silently, and
+        a socket error ends the wait early with None."""
         deadline = time.monotonic() + timeout
         while True:
             remaining = deadline - time.monotonic()
@@ -144,6 +155,7 @@ class BeaconListener:
                 return found
 
     def close(self) -> None:
+        """Close the socket; closing twice is harmless."""
         try:
             self.sock.close()
         except OSError:
@@ -178,6 +190,8 @@ class BeaconBroadcaster:
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
 
     def send_once(self) -> None:
+        """Send one fresh beacon to every target. A target with no route right now is
+        skipped until the next round."""
         packet = make_beacon(self.key, self.tcp_port, self.host)
         for target in self.targets:
             try:
@@ -187,6 +201,8 @@ class BeaconBroadcaster:
                 pass  # no route on this interface right now; try again next time
 
     def start(self) -> "BeaconBroadcaster":
+        """Start the daemon thread that sends a beacon every ``interval`` seconds;
+        returns itself."""
         def loop():
             while not self._stop.is_set():
                 self.send_once()
@@ -197,6 +213,7 @@ class BeaconBroadcaster:
         return self
 
     def stop(self) -> None:
+        """Stop sending (waiting up to 2 s for the thread) and close the socket."""
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=2)

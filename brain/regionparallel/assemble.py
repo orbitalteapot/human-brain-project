@@ -54,6 +54,11 @@ def region_layout(region: str, cfg) -> GroupNames:
 
 
 def _entries(names: GroupNames, state_dict: dict) -> Tuple[Dict[str, dict], List[dict]]:
+    """Each named parameter's optimizer entry in ``state_dict`` (by the names in
+    ``names``, group by group), and the state's own groups. Raises ``ValueError`` when
+    the state and its names disagree on how many groups there are or how many parameters
+    a group holds: moving entries by position between mismatched layouts would hand one
+    parameter another's moments."""
     groups = state_dict.get("param_groups") or []
     if len(groups) != len(names):
         raise ValueError(f"optimizer state has {len(groups)} groups, its names {len(names)}")
@@ -118,6 +123,9 @@ def model_parts(model_state: Dict[str, torch.Tensor], regions: Sequence[str]
 
 def target_parts(target_state: Dict[str, torch.Tensor], regions: Sequence[str]
                  ) -> Tuple[Dict[str, torch.Tensor], Dict[str, Dict[str, torch.Tensor]]]:
+    """The EMA copy's state into the core's part and each sense's. Unlike
+    ``model_parts``, a sense's keys keep their ``modules_.<region>.`` prefix: that is
+    how the target is saved on either side."""
     core: Dict[str, torch.Tensor] = {}
     split: Dict[str, Dict[str, torch.Tensor]] = {r: {} for r in regions}
     for key, value in target_state.items():

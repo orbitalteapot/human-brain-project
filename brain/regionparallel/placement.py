@@ -57,6 +57,10 @@ def _count_text(count: int) -> str:
 
 @dataclass(frozen=True)
 class RegionCost:
+    """What one part of the brain (a sense, or the core) costs to train: its parameters,
+    training-state bytes, activation bytes at the run's batch, forward FLOPs per window
+    and sample, and its share of a media step's forward compute."""
+
     region: str
     parameters: int
     state_bytes: float
@@ -68,6 +72,8 @@ class RegionCost:
 
     @property
     def needs(self) -> float:
+        """Bytes it needs on the part that trains it: its training state and
+        its activations."""
         return self.state_bytes + self.activation_bytes
 
     @property
@@ -79,6 +85,10 @@ class RegionCost:
 
 @dataclass(frozen=True)
 class Placement:
+    """Where one sense trains (a part's name, or ``LOCAL``), why, whether the
+    owner forced it with ``--place``, and whether it recomputes its activations
+    there to fit."""
+
     region: str
     part: str                         # a part's name, or LOCAL
     reason: str
@@ -88,6 +98,10 @@ class Placement:
 
 @dataclass
 class Plan:
+    """The whole placement: where each sense goes, what each part of the brain costs,
+    the batch and windows it was planned for, this machine's memory, and notes for
+    the owner."""
+
     placements: Dict[str, Placement]
     costs: Dict[str, RegionCost]
     batch: int
@@ -96,9 +110,12 @@ class Plan:
     notes: List[str] = field(default_factory=list)
 
     def remote(self) -> Dict[str, str]:
+        """The senses placed on other parts, by part name."""
         return {r: p.part for r, p in self.placements.items() if p.part != LOCAL}
 
     def recompute(self) -> Dict[str, bool]:
+        """For each sense placed on another part, whether it recomputes its
+        activations there."""
         return {r: p.recompute for r, p in self.placements.items() if p.part != LOCAL}
 
     def fallback_rows(self, region: str) -> int:
@@ -114,6 +131,7 @@ class Plan:
         return max(1, min(self.batch, rows))
 
     def describe(self) -> List[str]:
+        """The plan in lines for the owner: the core, then each sense, where and why."""
         lines = ["Placement (from what each part measured; the core stays here):"]
         core = self.costs.get("core")
         if core is not None:
@@ -133,6 +151,9 @@ class Plan:
 
 # ------------------------------------------------------------------ the costs
 def _count(cfg) -> Dict[str, int]:
+    """Parameters of each of the brain's top-level parts (and the narrative cortex),
+    counted on the meta device. A parameter shared between parts (the tied embedding) is
+    counted once, taken off ``language_production``."""
     import torch
 
     from ..brain import Brain
@@ -203,6 +224,10 @@ def _flops_at(cfg, width: int) -> Dict[str, float]:
 
 @functools.lru_cache(maxsize=8)
 def _flops(cfg_json: str) -> Dict[str, float]:
+    """Forward FLOPs per window per sample of each sense and of the core at the
+    run's width, from two measurements (``_flops_at`` at widths 128 and 256)
+    fitted as ``a d^2 + b d``. Cached by the config's JSON, since a measurement
+    builds two brains."""
     from ..config import Config
 
     cfg = Config(**json.loads(cfg_json))

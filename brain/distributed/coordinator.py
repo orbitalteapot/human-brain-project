@@ -104,6 +104,9 @@ def _waited_on(needs: dict) -> bool:
 
 
 class RemoteTaskError(Exception):
+    """A task that failed for good: on a permanent error, or after ``max_attempts``
+    failures and vanishings. ``errors`` holds every ``(device, error)`` on the way."""
+
     def __init__(self, task_id: str, kind: str, errors: Sequence[Tuple[str, str]]):
         self.task_id = task_id
         self.kind = kind
@@ -114,6 +117,11 @@ class RemoteTaskError(Exception):
 
 @dataclass
 class TaskResult:
+    """A task's good result: its meta and body (with the body's sha256), the device that
+    made it, how long it ran there, the leases it took, and for a cross-checked task
+    whether a second device agreed (``verified``), which one, and the disagreement if
+    they did not."""
+
     id: str
     kind: str
     meta: dict
@@ -129,6 +137,11 @@ class TaskResult:
 
 @dataclass
 class _Job:
+    """A submitted task and everything the scheduler knows about it: its leases (device
+    id to start time), the failures so far, the devices to avoid or that declined it and
+    when, whether it was duplicated as a straggler, and for a cross-check the first
+    result while the second device runs."""
+
     id: str
     kind: str
     params: dict
@@ -152,6 +165,8 @@ class _Job:
 
     @property
     def wanted(self) -> int:
+        """How many leases the job wants now: two while a straggler is duplicated, one
+        to run it or to check its first result, none once done."""
         if self.done:
             return 0
         if self.first is not None:
@@ -160,6 +175,11 @@ class _Job:
 
 
 class _Session:
+    """One connected worker as the coordinator sees it: its device and connection,
+    what its ``hello`` and heartbeats said (capabilities, limits, kinds,
+    availability, battery), the tasks it runs, and when it was last heard from and
+    last leased a task."""
+
     def __init__(self, device: Device, connection: Connection, hello: dict):
         self.device = device
         self.connection = connection
@@ -192,6 +212,21 @@ def _percentile(values: Sequence[float], q: float) -> float:
 
 
 class Coordinator:
+    """The coordinator (the module docstring has the rules). It listens on
+    ``host:port`` and, unless ``beacon=False``, broadcasts the beacon.
+    ``lease_timeout`` is the silence after which a worker is dropped and its tasks
+    queued again; ``hello_timeout`` bounds the handshake and the ``hello``;
+    ``max_handshakes`` bounds those in progress at once. ``heartbeat`` is how often it
+    heartbeats each worker, and ``tick`` how often the scheduler runs when nothing
+    wakes it. ``max_attempts``, ``verify_fraction``, ``straggler_factor``,
+    ``min_samples`` and ``model_reserve`` are the numbers the module docstring names;
+    ``seed`` fixes which tasks are cross-checked (tests).
+
+    Threads: one accepts connections, one schedules, and one per worker reads its
+    frames. Every shared table is guarded by ``_lock``; futures are resolved, and frames
+    sent, after it is released.
+    """
+
     def __init__(
         self,
         registry: Registry,
@@ -266,11 +301,15 @@ class Coordinator:
     # --------------------------------------------------------------- lifecycle
     @property
     def address(self) -> Tuple[str, int]:
+        """The ``(host, port)`` it listens on: the bound port once started (port 0 picks
+        a free one)."""
         if self._server is None:
             return (self.host, self.port)
         return self._server.getsockname()[:2]
 
     def start(self) -> "Coordinator":
+        """Bind the port and start the accept and scheduler threads (and the beacon);
+        returns itself. ``OSError`` when the port is taken."""
         self._server = socket.create_server((self.host, self.port), reuse_port=False)
         self._server.settimeout(0.5)
         self.port = self._server.getsockname()[1]
@@ -287,6 +326,8 @@ class Coordinator:
         return self
 
     def stop(self) -> None:
+        """Stop for good: the beacon, the listening socket, and every connection; every
+        unfinished task's future fails with ``RuntimeError``."""
         self._stop.set()
         self._wake.set()
         if self._beacon is not None:
@@ -344,6 +385,8 @@ class Coordinator:
         return job.future
 
     def cancel(self, task_id: str) -> bool:
+        """Cancel a task wherever it runs: the workers running it are told to stop and
+        its future is cancelled. False when it is unknown or already finished."""
         with self._lock:
             job = self.jobs.get(task_id)
             if job is None or job.done:
@@ -373,12 +416,17 @@ class Coordinator:
         return True
 
     def revoke(self, name_or_id: str) -> Device:
+        """Revoke a device in the registry and drop its connection now (``bye`` with the
+        reason first, so the worker stops instead of reconnecting)."""
         device = self.registry.revoke(name_or_id)
         self._drop_revoked()
         return device
 
     # ---------------------------------------------------------------- accepting
     def _accept_loop(self) -> None:
+        """The accept thread: hand each new connection to its own thread for
+        the handshake, and close it at once when ``max_handshakes`` are already
+        in progress."""
         while not self._stop.is_set():
             try:
                 raw, _ = self._server.accept()
@@ -396,6 +444,12 @@ class Coordinator:
                              name="coordinator-session").start()
 
     def _handle(self, raw: socket.socket) -> None:
+        """A connection's thread: complete the TLS-PSK handshake and the ``hello``
+        within ``hello_timeout``, as an enrolled, unrevoked device that names itself the
+        same in both and speaks this protocol version; anything else is closed without a
+        word (a failed handshake is counted in ``refused``). A new connection from a
+        device replaces its old one. Then this thread reads the worker's frames until
+        the connection ends."""
         try:
             try:
                 connection, identity = accept(raw, self.registry.key_for,
@@ -445,6 +499,9 @@ class Coordinator:
         })
 
     def _read(self, session: _Session) -> None:
+        """Read a worker's heartbeats and results until the connection ends, then drop
+        the session (its tasks go back in the queue). A worker silent for
+        ``lease_timeout`` seconds is dropped here, as in ``_expire``."""
         connection = session.connection
         reason = "connection closed"
         try:
@@ -482,6 +539,13 @@ class Coordinator:
     # ------------------------------------------------------------------ results
     def _on_result(self, session: _Session, header: dict, body: bytes,
                    timing: dict) -> None:
+        """Handle one ``result`` frame. A good result finishes the task, or for a
+        cross-checked task is kept while a second device runs it, or is compared with
+        the first; a duplicate still running elsewhere is cancelled. A decline marks the
+        device unavailable until its next heartbeat. A failure is recorded against the
+        device and fails the task when it is permanent or ``max_attempts`` is reached; a
+        failed check returns the first result as it is. A result for a task no longer
+        leased to this device (cancelled, or won elsewhere) is ignored."""
         device_id = session.device.id
         task_id = str(header.get("id", ""))
         cancels: List[Tuple[str, List[str]]] = []
@@ -596,6 +660,8 @@ class Coordinator:
             (job.future, None, RemoteTaskError(job.id, job.kind, job.failures)))
 
     def _flush(self) -> None:
+        """Resolve the futures ``_finish`` and ``_fail`` queued, outside the lock (see
+        ``_finish``). A future the caller cancelled meanwhile is left as it is."""
         with self._lock:
             deferred, self._deferred = self._deferred, []
         for future, result, error in deferred:
@@ -626,6 +692,10 @@ class Coordinator:
 
     # ------------------------------------------------------------------ dropping
     def _drop(self, session: _Session, reason: str) -> None:
+        """Close a session and forget it, and put its tasks back in the queue: each is
+        avoided on this device for a while, counted as a vanishing, and failed for
+        good after ``max_attempts``. A cross-check whose checker vanished returns the
+        first result."""
         session.connection.close()
         with self._lock:
             self._event("drop", session.device.name, "", reason[:200])
@@ -663,6 +733,12 @@ class Coordinator:
 
     # ---------------------------------------------------------------- scheduling
     def _schedule_loop(self) -> None:
+        """The scheduler thread: every ``tick`` (or as soon as something wakes it) drop
+        revoked and silent workers, take back cancelled tasks, mark stragglers, lease
+        what can be leased, then send the cancels and tasks it decided on, outside the
+        lock. It heartbeats every worker every ``heartbeat`` seconds and writes
+        ``status.json`` every 2 s. An exception in one pass is recorded in ``errors``
+        and the loop goes on."""
         last_beat = last_status = 0.0
         while not self._stop.is_set():
             self._wake.wait(self.tick)
@@ -853,6 +929,12 @@ class Coordinator:
         self._cancels.append((victim.id, [device_id]))
 
     def _eligible(self, session: _Session, job: _Job, now: float, strict: bool) -> bool:
+        """Whether this device may be leased this job now: connected and available,
+        with a free slot, the kind and the job's needs within its limits, not pinned
+        elsewhere, not already running it, not the device whose result is being
+        checked, and not having declined it in the last heartbeat. ``strict`` also
+        excludes devices where it failed or vanished recently, so another device is
+        tried first."""
         device_id = session.device.id
         if session.closing or not session.available:
             return False
@@ -890,6 +972,12 @@ class Coordinator:
         return False
 
     def _assign(self, now: float) -> List[Tuple[_Session, _Job]]:
+        """One scheduling pass: lease each task that wants a lease to the eligible
+        device with the fewest running tasks (then the one leased longest ago). Model
+        tasks are placed first, and bulk tasks are kept off devices reserved for
+        them; a model task no device can take makes room by preempting bulk work.
+        Returns the ``(session, job)`` pairs whose frames the caller sends once the
+        lock is released."""
         out = []
         with self._lock:
             sessions = list(self.sessions.values())
@@ -952,6 +1040,9 @@ class Coordinator:
 
     # -------------------------------------------------------------------- status
     def status(self) -> List[dict]:
+        """A row per enrolled device: connection, availability, capabilities, limits,
+        current tasks, counts, throughput, link speed, last error and why it is kept for
+        model tasks (the module docstring's **Status**)."""
         rows = []
         now = time.monotonic()
         with self._lock:
@@ -993,6 +1084,9 @@ class Coordinator:
         return rows
 
     def write_status(self) -> Optional[Path]:
+        """Write ``status.json`` atomically (a temporary file renamed over it) for
+        ``python -m brain.distributed status`` in another process; its path, or None
+        when it could not be written."""
         with self._lock:
             data = {"time": time.time(), "address": "%s:%s" % self.address,
                     "queued": sum(1 for j in self.jobs.values() if not j.leases),

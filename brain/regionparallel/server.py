@@ -29,6 +29,13 @@ DEFAULT_REGION_PORT = 47476
 
 
 class RegionServer:
+    """The coordinator's region port (the module docstring): accepts region hosts,
+    keeps one session per device, and drops a revoked one. ``silence`` is how long a
+    host may say nothing before its session counts as lost; ``hello_timeout`` bounds
+    the handshake and the ``region_hello``. One thread accepts and one per new
+    connection does the handshake; ``_cond`` guards ``sessions`` and wakes those
+    waiting for a host."""
+
     def __init__(self, registry, *, host: str = "0.0.0.0", port: int = DEFAULT_REGION_PORT,
                  silence: float = 30.0, hello_timeout: float = 10.0,
                  max_body: int = DEFAULT_MAX_BODY, log: Callable[[str], None] = print):
@@ -49,9 +56,12 @@ class RegionServer:
 
     @property
     def address(self):
+        """The ``(host, port)`` it listens on: the bound port once started."""
         return self._server.getsockname()[:2] if self._server else (self.host, self.port)
 
     def start(self) -> "RegionServer":
+        """Bind the port and start accepting; returns itself. ``OSError`` when the port
+        is taken."""
         self._server = socket.create_server((self.host, self.port), reuse_port=False)
         self._server.settimeout(0.5)
         self.port = self._server.getsockname()[1]
@@ -61,6 +71,8 @@ class RegionServer:
         return self
 
     def stop(self) -> None:
+        """Stop accepting and close every session (each host is told the coordinator
+        is stopping)."""
         self._stop.set()
         if self._server is not None:
             try:
@@ -83,6 +95,8 @@ class RegionServer:
 
     # ----------------------------------------------------------------- accepting
     def _accept_loop(self) -> None:
+        """The accept thread: hand each connection to a handshake thread, and between
+        accepts (every half second at least) drop sessions whose device was revoked."""
         while not self._stop.is_set():
             self._drop_revoked()
             try:
@@ -98,6 +112,10 @@ class RegionServer:
                              name="region-handshake").start()
 
     def _handle(self, raw: socket.socket) -> None:
+        """A connection's handshake thread: TLS-PSK as an enrolled, unrevoked device,
+        then a ``region_hello`` from that same device in this protocol's version, within
+        ``hello_timeout``; anything else is closed (and counted in ``refused``). A new
+        session replaces the device's old one, whose connection is closed."""
         try:
             connection, identity = accept(raw, self.registry.key_for,
                                           timeout=self.hello_timeout, max_body=self.max_body)

@@ -92,16 +92,22 @@ class TaskError(Exception):
 
 
 class Invalid(TaskError):
+    """A task whose parameters or body are wrong: permanent, since every device would
+    refuse it the same way."""
+
     def __init__(self, message: str):
         super().__init__(message, permanent=True)
 
 
 class Cancelled(TaskError):
-    pass
+    """The coordinator cancelled the task while it ran (``CANCEL`` was set)."""
 
 
 @dataclass(frozen=True)
 class TaskKind:
+    """A registered kind: its handler, whether the same input gives byte-identical output
+    anywhere (so results can be cross-checked), and what a device needs to run it."""
+
     name: str
     handler: Handler
     deterministic: bool = False
@@ -154,6 +160,8 @@ def register(kind: str, *, deterministic: bool = False,
 
 
 def get(kind: str, registry: Optional[Dict[str, TaskKind]] = None) -> TaskKind:
+    """The registered kind called ``kind`` (from ``registry``, else ``KINDS``);
+    ``Invalid`` naming the kinds this worker runs when there is none."""
     table = KINDS if registry is None else registry
     if not isinstance(kind, str) or kind not in table:
         raise Invalid(f"unknown task kind {kind!r}; this worker runs "
@@ -163,6 +171,10 @@ def get(kind: str, registry: Optional[Dict[str, TaskKind]] = None) -> TaskKind:
 
 def run(kind: str, params: Any, body: bytes, workdir: Path, limits: Limits,
         registry: Optional[Dict[str, TaskKind]] = None) -> Tuple[dict, bytes]:
+    """Run one task here: look up its kind, hand its handler the parameters, body, work
+    folder and limits, and check that it returned ``(dict, bytes)``. A handler that
+    returns anything else raises ``TaskError`` rather than sending something the
+    coordinator cannot read."""
     task = get(kind, registry)
     if not isinstance(params, dict):
         raise Invalid("params must be a JSON object")
@@ -186,6 +198,8 @@ class Params:
         return self.params.get(name)
 
     def integer(self, name: str, low: int, high: int, default: Optional[int] = None) -> int:
+        """The integer ``name``, from ``low`` to ``high``; required unless a ``default``
+        is given. ``bool`` is refused, though Python counts it as an int."""
         value = self._take(name)
         if value is None:
             if default is None:
@@ -197,6 +211,8 @@ class Params:
 
     def number(self, name: str, low: float, high: float,
                default: Optional[float] = None) -> float:
+        """The number ``name``, from ``low`` to ``high`` (NaN refused); required unless a
+        ``default`` is given."""
         value = self._take(name)
         if value is None:
             if default is None:
@@ -209,6 +225,8 @@ class Params:
 
     def integers(self, name: str, low: int, high: int, max_items: int
                  ) -> Optional[List[int]]:
+        """The list ``name`` of at most ``max_items`` integers, each from ``low`` to
+        ``high``, or None when it is not given."""
         value = self._take(name)
         if value is None:
             return None
@@ -220,6 +238,8 @@ class Params:
         return list(value)
 
     def texts(self, name: str, max_items: int, max_length: int) -> List[str]:
+        """The list ``name`` of at most ``max_items`` non-empty strings of at most
+        ``max_length`` characters, without NUL bytes; empty when not given."""
         value = self._take(name)
         if value is None:
             return []
@@ -231,6 +251,7 @@ class Params:
         return list(value)
 
     def flag(self, name: str, default: bool = False) -> bool:
+        """The boolean ``name``, or ``default``."""
         value = self._take(name)
         if value is None:
             return default
@@ -239,6 +260,7 @@ class Params:
         return value
 
     def choice(self, name: str, options: Sequence, default=None):
+        """``name``, which must be one of ``options``, or ``default``."""
         value = self._take(name)
         if value is None:
             return default
@@ -248,6 +270,9 @@ class Params:
 
     def text(self, name: str, max_length: int = 4096, pattern: Optional[str] = None,
              default: Optional[str] = None) -> Optional[str]:
+        """The string ``name``: non-empty, at most ``max_length`` characters, no NUL
+        byte, and matching all of ``pattern`` when one is given; ``default`` when
+        not given."""
         value = self._take(name)
         if value is None:
             return default
@@ -261,6 +286,8 @@ class Params:
         return value
 
     def done(self) -> None:
+        """Refuse the parameters if any were sent that the handler never read: a misspelt
+        or newer parameter is an error, not something silently ignored."""
         extra = sorted(set(self.params) - self.used)
         if extra:
             raise Invalid(f"unknown parameter(s): {', '.join(map(str, extra))}")
@@ -398,6 +425,12 @@ def transcode_command(ffmpeg: str, source: Path, destination: Path, *, height: i
 @register("transcode", needs={"ffmpeg": True})
 def transcode(params: dict, body: bytes, workdir: Path, limits: Limits
               ) -> Tuple[dict, bytes]:
+    """The ``transcode`` kind: one media file, shipped as the body or named by a path
+    inside the shared folder, made into an MP4 by ffmpeg with ``transcode_command``'s
+    recipe, under the owner's disk limit and CPU share. Returns the file as the body and
+    what was done as meta. A request wrong on every device (both a path and a body, or
+    neither) is ``Invalid``; a device without ffmpeg or without the disk is a failure
+    another device may not have."""
     p = Params(params)
     height = p.integer("height", 112, 1080, 128)
     crf = p.integer("crf", 0, 51, 28)
@@ -526,6 +559,8 @@ def pack_vocab_count(tokenizer_json: bytes, text, *, add_special_tokens: bool = 
 
 
 def unpack_counts(body: bytes) -> Dict[int, int]:
+    """The token counts a ``vocab_count`` result's body carries, as
+    ``{token id: count}``."""
     data = json.loads(body.decode("utf-8"))
     return {int(i): int(c) for i, c in data["counts"]}
 
@@ -533,6 +568,12 @@ def unpack_counts(body: bytes) -> Dict[int, int]:
 @register("vocab_count", deterministic=True, needs={"tokenizers": True})
 def vocab_count(params: dict, body: bytes, workdir: Path, limits: Limits
                 ) -> Tuple[dict, bytes]:
+    """The ``vocab_count`` kind: count the tokens a shipped ``tokenizer.json`` makes of
+    shipped text. The body is the tokenizer's bytes (checked against its sha256 when one
+    is given) then the text, cut into ``segments`` (byte lengths) that are each encoded
+    on their own. Pieces are encoded 16 at a time, checking for a cancel between
+    batches. The counts are returned sorted by token id, so two devices give
+    byte-identical bodies."""
     if not body:
         raise Invalid("vocab_count needs a body: tokenizer.json followed by the text")
     p = Params(params)

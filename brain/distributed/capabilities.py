@@ -4,8 +4,7 @@
 if torch is importable — a phone has none and needs none), whether ffmpeg is on PATH,
 whether the ``tokenizers`` package is importable (``vocab_count`` needs it), whether a
 language model could be hosted (torch and the brain package importable: ``hosting``),
-free disk
-in the work folder, platform, architecture, Python version, and battery state.
+free disk in the work folder, platform, architecture, Python version, and battery state.
 
 Battery: Linux and Android expose ``/sys/class/power_supply/*/{type,status,capacity}``;
 recent Android versions hide that from apps, and there Termux's
@@ -35,12 +34,16 @@ POWER_SUPPLY = Path("/sys/class/power_supply")
 
 
 def is_android() -> bool:
+    """Whether this is an Android device (Termux included), where sysfs battery state is
+    often hidden and charging-only work is the default."""
     return ("ANDROID_ROOT" in os.environ or "ANDROID_DATA" in os.environ
             or "com.termux" in os.environ.get("PREFIX", "")
             or hasattr(sys, "getandroidapilevel"))
 
 
 def cpu_cores() -> int:
+    """The cores this process may run on (its CPU affinity where the platform says),
+    else every core the machine has; at least 1."""
     try:
         return len(os.sched_getaffinity(0)) or (os.cpu_count() or 1)
     except (AttributeError, OSError):
@@ -48,6 +51,8 @@ def cpu_cores() -> int:
 
 
 def memory_bytes() -> Dict[str, Optional[int]]:
+    """Total and available RAM in bytes from ``/proc/meminfo``; total falls back to
+    ``sysconf`` where there is no ``/proc``, and either is None when unknown."""
     total = available = None
     try:
         with open("/proc/meminfo", encoding="ascii") as handle:
@@ -147,6 +152,9 @@ def _sysfs_battery(root: Path) -> Optional[dict]:
 
 def _termux_battery(command: str = "termux-battery-status",
                     timeout: float = 10.0) -> Optional[dict]:
+    """Battery state from Termux:API's ``termux-battery-status``, or None when the
+    command is missing, fails, times out or prints something that is not a JSON object.
+    Plugged in counts as charging unless the battery says it is discharging."""
     executable = shutil.which(command)
     if executable is None:
         return None
@@ -169,6 +177,9 @@ def _termux_battery(command: str = "termux-battery-status",
 
 
 def battery(root: Path = POWER_SUPPLY, termux: str = "termux-battery-status") -> dict:
+    """The device's battery state: ``present``, ``charging`` and ``percent`` (each None
+    when unknown), and ``source``, which says where it was read. sysfs is asked first
+    and Termux second; see the module docstring for what each answer means."""
     found = _sysfs_battery(root)
     android = is_android()
     # On Android a readable but empty sysfs folder is SELinux hiding it, not a desktop.
@@ -192,6 +203,9 @@ def can_host_models() -> bool:
 
 def probe(workdir: Optional[Path] = None, *, gpu: bool = True,
           power: Optional[Callable[[], dict]] = None) -> dict:
+    """Everything this device has, as the JSON-ready dict described in the module
+    docstring. ``workdir`` is the folder whose free disk is reported; ``gpu=False``
+    skips looking for GPUs, and ``power`` replaces ``battery`` (tests use it)."""
     workdir = Path(workdir) if workdir is not None else Path.cwd()
     try:
         disk_free = shutil.disk_usage(workdir).free

@@ -44,6 +44,8 @@ _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
 def default_path() -> Path:
+    """Where the registry lives: ``BRAIN_DEVICES`` when set, else
+    ``~/.brain/devices.json``."""
     override = os.environ.get("BRAIN_DEVICES")
     if override:
         return Path(override)
@@ -52,6 +54,10 @@ def default_path() -> Path:
 
 @dataclass
 class Device:
+    """One enrolled device as the registry records it: its random id, the owner's name
+    for it, its 32-byte secret (hex), when it was enrolled, and whether and when it
+    was revoked."""
+
     id: str
     name: str
     secret: str                      # hex, 32 bytes
@@ -61,6 +67,7 @@ class Device:
 
     @property
     def key(self) -> bytes:
+        """The secret as bytes: the TLS pre-shared key this device connects with."""
         return bytes.fromhex(self.secret)
 
     def public(self) -> dict:
@@ -72,12 +79,18 @@ class Device:
 
 @dataclass
 class JoinCode:
+    """What a worker needs to join, and nothing else: its device id and secret,
+    the beacon key, and the coordinator's address as a first guess (the beacon
+    corrects it)."""
+
     device_id: str
     secret: bytes
     beacon_key: bytes
     address: str                     # "host:port" of the coordinator, a first guess
 
     def encode(self) -> str:
+        """The code as text: ``brain1.`` and the base64url of the version, id, secret,
+        beacon key and address, with a 4-byte sha256 checksum at the end."""
         address = self.address.encode("utf-8")
         if len(address) > 255:
             raise ValueError("coordinator address too long for a join code")
@@ -95,6 +108,9 @@ class JoinCode:
 
     @classmethod
     def decode(cls, code: str) -> "JoinCode":
+        """A ``JoinCode`` from text a person pasted (whitespace inside it is ignored).
+        ``ValueError``, with a hint, when it is not one, was cut short or altered (the
+        checksum), or is from a version this one cannot read."""
         code = "".join(str(code).split())
         if not code.startswith(CODE_PREFIX):
             raise ValueError("not a join code: it should start with " + CODE_PREFIX)
@@ -185,6 +201,10 @@ class Registry:
         return data
 
     def _write(self, data: dict) -> None:
+        """Replace the file atomically with ``data``: written to a 0600 temporary
+        file in the same folder, fsynced, then renamed over the old one, so a reader
+        sees the old file or the new one, never half of either. Callers hold the file
+        lock (``_editing``)."""
         folder = self.path.parent
         folder.mkdir(parents=True, exist_ok=True)
         with contextlib.suppress(OSError):
@@ -228,6 +248,12 @@ class Registry:
     # --------------------------------------------------------------- the devices
     @property
     def beacon_key(self) -> bytes:
+        """The key every enrolled worker checks the coordinator's beacon with, created
+        (and saved) the first time it is asked for."""
+        return self.ensure_beacon_key()
+
+    def ensure_beacon_key(self) -> bytes:
+        """The beacon key, created at random and saved first when the file has none."""
         key = self._fresh().get("beacon_key")
         if key:
             return bytes.fromhex(key)
@@ -239,17 +265,23 @@ class Registry:
 
     @property
     def address(self) -> Optional[str]:
+        """The coordinator's address the owner set for join codes (``host:port``),
+        or None."""
         return self._fresh().get("address")
 
     def set_address(self, address: str) -> None:
+        """Set the address join codes carry; ``ValueError`` when it does not parse."""
         parse_address(address)
         with self._editing() as data:
             data["address"] = address
 
     def devices(self) -> List[Device]:
+        """Every device in the file, revoked ones included."""
         return [Device(**record) for record in self._fresh()["devices"].values()]
 
     def get(self, name_or_id: str) -> Optional[Device]:
+        """The device with this id, else the unrevoked one with this name, else the last
+        one revoked under it; None when there is none."""
         for device in self.devices():
             if device.id == name_or_id:
                 return device
@@ -260,10 +292,16 @@ class Registry:
         return matches[-1] if matches else None
 
     def add(self, name: str) -> Device:
+        """Enroll a new device under ``name`` with a fresh random id and secret, and
+        return it. A name already used by an unrevoked device is refused, as is one that
+        is not 1-64 letters, digits, ``.``, ``_`` or ``-``."""
         if not _NAME.match(name or ""):
             raise ValueError(
                 f"device name {name!r}: use 1-64 letters, digits, '.', '_' or '-'")
-        self.beacon_key  # create it now, so the join code can carry it
+        # Created now, so the join code can carry it, and before the edit below:
+        # ``_editing`` does not nest (a second flock on the lock file would wait for
+        # the first, in this same process).
+        self.ensure_beacon_key()
         with self._editing() as data:
             for record in data["devices"].values():
                 if record["name"] == name and not record.get("revoked"):
@@ -279,6 +317,9 @@ class Registry:
         return device
 
     def revoke(self, name_or_id: str) -> Device:
+        """Revoke a device by name or id, and return its record. A running coordinator
+        reads the file again and refuses its next handshake; ``KeyError`` when there is
+        no such device. Revoking twice keeps the first time."""
         device = self.get(name_or_id)
         if device is None:
             raise KeyError(f"no device named {name_or_id!r}")
@@ -299,10 +340,14 @@ class Registry:
         return bytes.fromhex(record["secret"])
 
     def is_revoked(self, device_id: str) -> bool:
+        """Whether ``device_id`` is revoked or was never enrolled."""
         record = self._fresh()["devices"].get(device_id)
         return record is None or bool(record.get("revoked"))
 
     def join_code(self, device: Union[Device, str], address: Optional[str] = None) -> str:
+        """The join code for ``device`` (a ``Device``, or a name or id). The address is
+        ``address``, else the one set with ``set_address``, else this machine's hostname
+        on the default port. A revoked device has no code: pair it again."""
         if isinstance(device, str):
             found = self.get(device)
             if found is None:

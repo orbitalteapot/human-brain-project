@@ -111,6 +111,8 @@ def predicted_optimizer(cfg) -> str:
 
 # ------------------------------------------------------------------ the device
 def _meminfo() -> Tuple[Optional[float], Optional[float]]:
+    """Total and available memory in bytes from ``/proc/meminfo``; without it, the total from
+    ``sysconf`` and None for available, or ``(None, None)``."""
     try:
         fields = {}
         for line in Path("/proc/meminfo").read_text().splitlines():
@@ -185,11 +187,15 @@ def neighbours(memory: Optional[Dict[str, object]] = None, environ=None,
 
 # ------------------------------------------------------------------ the brain
 def workspace_of(model):
+    """The brain's workspace stack (``prefrontal_cortex.workspace``), or None when it has
+    none with layers."""
     workspace = getattr(getattr(model, "prefrontal_cortex", None), "workspace", None)
     return workspace if workspace is not None and hasattr(workspace, "layers") else None
 
 
 def ffn_hidden(layer) -> Optional[int]:
+    """A workspace layer's feed-forward width (its ``down_proj``'s input features), or None
+    when the layer has no such feed-forward."""
     ffn = getattr(layer, "ffn", None)
     down = getattr(ffn, "down_proj", None)
     return int(down.weight.shape[1]) if down is not None else None
@@ -291,6 +297,8 @@ class Budget:
     # ---------------------------------------------------------------- figures
     @property
     def state(self) -> float:
+        """Bytes the training state takes now: every trainable parameter at the average bytes
+        per parameter, plus the allocator's slack."""
         return self.trainable * self.bytes_per_parameter * (1.0 + self.slack)
 
     @property
@@ -303,28 +311,40 @@ class Budget:
 
     @property
     def room(self) -> float:
+        """Bytes of training state it may still add: ``for_state`` less ``state``,
+        never negative."""
         return max(self.for_state - self.state, 0.0)
 
     def parameter_cost(self, parameters: int) -> float:
+        """What ``parameters`` new workspace parameters cost: their training state (the
+        slow copy whole), the life's copy of them while the night trains one, and the
+        allocator's slack."""
         return parameters * (self.grown_bytes_per_parameter + self.copy_bytes_per_parameter) \
             * (1.0 + self.slack)
 
     def cost(self, parameters: int = 0, activation: float = 0.0, resident: float = 0.0) -> float:
+        """What a growth costs in all: its parameters (``parameter_cost``), the activations
+        it adds and anything else it keeps resident, with the allocator's slack."""
         return self.parameter_cost(parameters) + (activation + resident) * (1.0 + self.slack)
 
     @property
     def layer_cost(self) -> float:
+        """What one more workspace layer costs, its activations included."""
         return self.cost(self.per_layer, self.layer_activation)
 
     @property
     def layers_left(self) -> int:
+        """How many more workspace layers the room holds."""
         return int(self.room // self.layer_cost) if self.layer_cost > 0 else 0
 
     def units_left(self) -> int:
+        """How many more feed-forward units (in every workspace layer at once) the
+        room holds."""
         cost = self.cost(self.unit_parameters, self.unit_activation)
         return int(self.room // cost) if cost > 0 else 0
 
     def episodes_left(self) -> int:
+        """How many more stored episodes (across the stores) the room holds."""
         return int(self.room // self.episode_bytes) if self.episode_bytes > 0 else 0
 
     # ---------------------------------------------------------------- deciding
@@ -347,6 +367,8 @@ class Budget:
         return self if self.room <= other.room else other
 
     def with_cap(self, cap_gb: Optional[float]) -> "Budget":
+        """Lower the owner's limit on the training state to ``cap_gb`` (a limit can only be
+        lowered); returns itself. None or 0 changes nothing."""
         if cap_gb:
             cap = float(cap_gb) * GB
             self.cap = cap if self.cap is None else min(self.cap, cap)
@@ -354,10 +376,13 @@ class Budget:
 
     # ---------------------------------------------------------------- saying
     def describe(self) -> str:
+        """The one-line summary: the room in GB and about how many more workspace layers."""
         return (f"room to grow: {self.room / GB:.1f} GB, about {self.layers_left} more "
                 f"workspace layer{'s' if self.layers_left != 1 else ''}")
 
     def lines(self) -> List[str]:
+        """The whole budget, one line per part: the device, what is subtracted from it and
+        why, what the training state may reach, what it takes now, and the room."""
         out = [f"{self.device}: {self.total / GB:.1f} GB"
                + (f", {self.free / GB:.1f} GB free now" if self.free is not None else ""),
                f"  - headroom {self.headroom / GB:.1f} GB"]
@@ -376,6 +401,8 @@ class Budget:
         return out
 
     def as_dict(self) -> Dict[str, object]:
+        """Every field and the derived figures (``for_state``, ``room``, ``layers_left``,
+        ``state_bytes``), JSON-ready."""
         out = asdict(self)
         out.update(for_state=self.for_state, room=self.room, layers_left=self.layers_left,
                    state_bytes=self.state)
@@ -396,6 +423,12 @@ def _teacher_bytes(trainer) -> float:
 def _build(cfg, memory: Dict[str, object], *, trainable: int, optimizer: str, shape: Dict[str, int],
            windows: int, stores: int, life_copy: bool, extra: Dict[str, float],
            cap_gb: Optional[float], notes: List[str]) -> Budget:
+    """Assemble a ``Budget`` from a measured device and the brain's figures. What stays
+    resident is itemised: a step's activations at ``windows`` (on the Spark, the self-change
+    gate's limit instead when that is larger: the two never run at once), the episodic
+    stores, the life's copy of the weights when the night trains one, undo snapshots where
+    they stay in memory, and ``extra`` (a teacher). On the Spark the allocator's slack is
+    added to each."""
     from .. import hardware, machines
 
     weights = _activation_bytes(cfg)
@@ -510,6 +543,7 @@ def report_line(budget: Optional[Budget]) -> str:
 
 
 def gib(value: float) -> str:
+    """Bytes as ``"12.3 GB"``; ``"?"`` for infinity or NaN."""
     return f"{value / GB:.1f} GB" if math.isfinite(value) else "?"
 
 
@@ -554,6 +588,9 @@ class StageRoom:
     @classmethod
     def of(cls, name: str, memory: Dict[str, object], optimizer: str, param_dtype: str = "bf16",
            online: bool = True, why: str = "") -> "StageRoom":
+        """A shard's room from the memory it reports: its headroom by ``shard_headroom``, a
+        workspace parameter's training state for ``optimizer`` (the slow copy whole), and the
+        Spark's allocator slack for a unified-memory machine."""
         from .. import machines
 
         spark_like = bool(memory.get("gpu") and memory.get("unified"))
@@ -575,9 +612,12 @@ class StageRoom:
         return out
 
     def layer_cost(self, parameters: int, activation: float) -> float:
+        """Bytes one workspace layer of ``parameters`` with ``activation`` takes on this
+        shard, with its slack."""
         return (parameters * self.bytes_per_parameter + activation) * (1.0 + self.slack)
 
     def kind(self) -> str:
+        """What kind of machine it is, in words for the owner."""
         return ("a second Spark (unified memory)" if self.gpu and self.unified else
                 "a GPU" if self.gpu else "a CPU")
 
@@ -615,13 +655,17 @@ class CoreBudget:
     # ---------------------------------------------------------------- shape
     @property
     def online(self) -> List[StageRoom]:
+        """The shards that reported tonight; offline ones are listed but not counted."""
         return [s for s in self.shards if s.online]
 
     def per_layer_at(self, hidden: int) -> int:
+        """Parameters of one workspace layer at feed-forward width ``hidden`` (a unit is
+        three ``dim``-wide vectors: gate, up and down)."""
         return int(self.spark.per_layer + 3 * self.dim * (int(hidden) - self.hidden))
 
     @property
     def workspace_parameters(self) -> int:
+        """Parameters in the workspace's layers now."""
         return int(self.layers * self.spark.per_layer)
 
     @property
@@ -630,6 +674,8 @@ class CoreBudget:
         return max(int(self.spark.trainable) - self.workspace_parameters, 0)
 
     def parameters_at(self, layers: int, hidden: int) -> int:
+        """Trainable parameters of a brain with ``layers`` workspace layers of
+        width ``hidden``."""
         return self.rest + int(layers) * self.per_layer_at(hidden)
 
     def _rest_state(self) -> float:
@@ -639,6 +685,8 @@ class CoreBudget:
         return max(self.spark.state - workspace, 0.0)
 
     def spark_layer_cost(self, hidden: int) -> float:
+        """What one workspace layer of width ``hidden`` costs on the Spark,
+        activations included."""
         return (self.per_layer_at(hidden) * self.spark.grown_bytes_per_parameter
                 + self.spark.layer_activation) * (1.0 + self.spark.slack)
 
@@ -667,6 +715,10 @@ class CoreBudget:
         return self._rest_state() + int(layers) * self.spark_layer_cost(hidden)
 
     def fits(self, layers: int, hidden: int, spend: float = 1.0, resident: float = 0.0) -> Tuple[bool, str]:
+        """Whether a workspace of ``layers`` layers of width ``hidden`` fits, and why or why
+        not. It fits when the Spark keeps at least one layer, the machines together hold them
+        all, the living brain's extra weights fit the Spark's day, and the training state is
+        within the owner's limit. ``spend`` and ``resident`` are as in ``counts``."""
         counts = self.counts(layers, hidden, spend, resident)
         per_layer = self.per_layer_at(hidden)
         if counts[0] < 1:
@@ -721,73 +773,92 @@ class CoreBudget:
         return [0] + shards[:max(int(layers) - 1, 0)]
 
     def stages_used(self, layers: Optional[int] = None, hidden: Optional[int] = None) -> List[StageRoom]:
+        """The online shards a cut of ``layers`` uses, in stage order."""
         layers = self.layers if layers is None else int(layers)
         hidden = self.hidden if hidden is None else int(hidden)
         counts = self.counts(layers, hidden)
         return [self.online[i - 1] for i in self._used(counts, layers)[1:]]
 
     def describe_cut(self, layers: Optional[int] = None, hidden: Optional[int] = None) -> str:
+        """The cut in words: which layers each machine holds."""
         bounds = self.bounds(layers, hidden)
         names = ["this Spark"] + [s.name for s in self.stages_used(layers, hidden)]
         return "; ".join(f"layers {a}-{b - 1} on {n}" for n, a, b in zip(names, bounds, bounds[1:]) if b > a)
 
+    # The figures below answer as ``Budget``'s fields do, so a caller reads either the same
+    # way.
     # ---------------------------------------------------------------- as a Budget
     @property
     def device(self) -> str:
+        """The Spark's device, and how many core shards are counted beside it."""
         online = self.online
         return (f"{self.spark.device} + {len(online)} core shard{'s' if len(online) != 1 else ''}"
                 if online else self.spark.device)
 
     @property
     def optimizer(self) -> str:
+        """The Spark's optimizer, whose bytes per parameter every stage is counted at."""
         return self.spark.optimizer
 
     @property
     def bytes_per_parameter(self) -> float:
+        """The training state's average bytes per parameter, as the Spark measured it."""
         return self.spark.bytes_per_parameter
 
     @property
     def grown_bytes_per_parameter(self) -> float:
+        """A workspace parameter's training-state bytes (its slow copy is whole)."""
         return self.spark.grown_bytes_per_parameter
 
     @property
     def copy_bytes_per_parameter(self) -> float:
+        """Bytes per parameter of the life's copy while the night trains one
+        (the Spark's)."""
         return self.spark.copy_bytes_per_parameter
 
     @property
     def trainable(self) -> int:
+        """Trainable parameters across the machines."""
         return int(self.spark.trainable)
 
     @property
     def per_layer(self) -> int:
+        """Parameters of one workspace layer now."""
         return int(self.spark.per_layer)
 
     @property
     def layer_activation(self) -> float:
+        """Bytes one more workspace layer adds to a step's activations."""
         return self.spark.layer_activation
 
     @property
     def unit_parameters(self) -> int:
+        """Parameters one more feed-forward unit adds across every workspace layer."""
         return 3 * self.dim * max(self.layers, 1)
 
     @property
     def unit_activation(self) -> float:
+        """Bytes one more feed-forward unit adds to a step's activations."""
         return self.spark.unit_activation
 
     @property
     def episode_bytes(self) -> float:
+        """Bytes one more stored episode takes on the Spark."""
         return self.spark.episode_bytes
 
     @property
     def slack(self) -> float:
+        """The Spark's allocator slack, as a share of the tensors."""
         return self.spark.slack
 
     @property
     def free(self) -> Optional[float]:
+        """What the Spark has free now, or None when the device would not say."""
         return self.spark.free
 
     @property
     def total(self) -> float:
+        """Memory of the Spark and of every online shard together."""
         return self.spark.total + sum(s.total for s in self.online)
 
     @property
@@ -798,6 +869,8 @@ class CoreBudget:
 
     @property
     def state(self) -> float:
+        """Bytes of training state across the machines at the current shape (an upper bound:
+        see ``training_state``)."""
         return self.training_state(self.layers, self.hidden)
 
     @property
@@ -815,23 +888,31 @@ class CoreBudget:
         return max(spare, 0.0)
 
     def parameter_cost(self, parameters: int) -> float:
+        """As ``Budget.parameter_cost``, at the Spark's figures."""
         return self.spark.parameter_cost(parameters)
 
     def cost(self, parameters: int = 0, activation: float = 0.0, resident: float = 0.0) -> float:
+        """As ``Budget.cost``, at the Spark's figures (the strictest reading: everything on
+        the Spark)."""
         return self.spark.cost(parameters, activation, resident)
 
     @property
     def layer_cost(self) -> float:
+        """What one more workspace layer costs at the Spark's figures."""
         return self.cost(self.per_layer, self.layer_activation)
 
     @property
     def layers_left(self) -> int:
+        """How many more workspace layers fit across the machines (counted one by one with
+        ``fits``, at most 512)."""
         more = 0
         while more < 512 and self.fits(self.layers + more + 1, self.hidden)[0]:
             more += 1
         return more
 
     def units_left(self) -> int:
+        """How many more feed-forward units per layer fit across the machines, widening step
+        by step as ``ops.widen_step`` would (at most to 64 times the model width)."""
         from .ops import widen_step
 
         hidden = self.hidden
@@ -840,12 +921,17 @@ class CoreBudget:
         return hidden - self.hidden
 
     def episodes_left(self) -> int:
+        """How many more stored episodes the Spark's spare layers' worth of room
+        would hold."""
         counts = self.counts(self.layers, self.hidden)
         held = self.bounds()[1]
         spare = (counts[0] - held) * self.spark_layer_cost(self.hidden)
         return int(max(spare, 0.0) // self.episode_bytes) if self.episode_bytes > 0 else 0
 
     def allows_shape(self, shape: tuple, resident: float = 0.0) -> Tuple[bool, str]:
+        """Whether a growth of this shape fits across the machines: ``("deepen",)`` one more
+        layer, ``("widen", units)`` that many more units in every layer, anything else the
+        same shape with ``resident`` bytes more kept on the Spark."""
         kind = shape[0]
         if kind == "deepen":
             able, why = self.fits(self.layers + 1, self.hidden, resident=resident)
@@ -900,11 +986,13 @@ class CoreBudget:
         return replace(self, spark=spark, layers=layers, hidden=hidden)
 
     def tighter(self, other) -> "CoreBudget":
+        """The tighter of two measurements (the one with less room)."""
         if other is None:
             return self
         return self if self.room <= other.room else other
 
     def with_cap(self, cap_gb: Optional[float]) -> "CoreBudget":
+        """Lower the owner's limit on the training state to ``cap_gb``; returns itself."""
         if cap_gb:
             cap = float(cap_gb) * GB
             self.cap = cap if self.cap is None else min(self.cap, cap)
@@ -912,12 +1000,17 @@ class CoreBudget:
 
     # ---------------------------------------------------------------- saying
     def describe(self) -> str:
+        """The one-line summary: the room across the machines, and about how many more
+        workspace layers."""
         left = self.layers_left
         return (f"room to grow: {self.room / GB:.1f} GB across this Spark and {len(self.online)} core "
                 f"shard{'s' if len(self.online) != 1 else ''}, about {left} more workspace "
                 f"layer{'s' if left != 1 else ''}")
 
     def lines(self) -> List[str]:
+        """The whole budget across the machines, one line per part: the Spark, each shard (or
+        why it is not counted), what a layer costs and where each could go, the cut, the
+        day's room and the owner's limit."""
         out = [f"this Spark ({self.spark.device}): {self.spark.total / GB:.1f} GB; the training state "
                f"may reach {self.spark.for_state / GB:.1f} GB there, of which the rest of the brain "
                f"takes {self._rest_state() / GB:.1f} GB"]
@@ -944,6 +1037,7 @@ class CoreBudget:
         return out
 
     def as_dict(self) -> Dict[str, object]:
+        """The figures and the cut, JSON-ready."""
         return {"device": self.device, "for_state": self.for_state, "room": self.room,
                 "layers_left": self.layers_left, "state_bytes": self.state, "layers": self.layers,
                 "hidden": self.hidden, "bounds": self.bounds(), "spark": self.spark.as_dict(),
@@ -972,6 +1066,8 @@ def day_room(cfg, memory: Dict[str, object]) -> Tuple[Optional[float], float]:
 def core_budget(spark: Budget, shards: Sequence[StageRoom], layers: int, hidden: int, dim: int,
                 cfg=None, memory: Optional[Dict[str, object]] = None,
                 cap_gb: Optional[float] = None, notes: Sequence[str] = ()) -> CoreBudget:
+    """A ``CoreBudget`` from a measured Spark and its shards' rooms; with ``cfg`` and
+    ``memory``, the Spark's day is counted as well (``day_room``)."""
     room, per = day_room(cfg, memory) if cfg is not None and memory is not None else (None, 0.0)
     budget = CoreBudget(spark=spark, shards=list(shards), layers=int(layers), hidden=int(hidden),
                         dim=int(dim), day_room=room, day_bytes_per_parameter=per,
