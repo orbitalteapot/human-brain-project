@@ -1,0 +1,1066 @@
+"""One probe per job: what each part of the brain is documented to do, measured with a chance level.
+
+The lesion study (``lesions.py``) runs every probe on the intact brain and with each part
+silenced. A probe names the job, the phrases the region table uses for the part that does it
+(``homes``: matched against each entry of ``scripts/brain_map.py``'s table — its key, title,
+anatomical area and what it does), and how it is scored. A probe whose part is not on the
+map yet is not run: it waits for it (the self's own cortex, the temporoparietal junction,
+the neuromodulators), so a region added to the table is measured with no change here.
+
+Every probe is scored on items it builds itself, the same for every lesion: each item's
+value under a lesion is paired with its value intact. Scores are read from the brain's
+**raw outputs** (logits, vectors, its estimates) and compared with what was true, never from
+a score a region computes for itself (a silenced region's mean score is its intact mean).
+Chance is what a part that gives the same output every moment would score.
+
+The moments are **lived**: ``Bench`` lets a few beings live a stretch of the house's day in
+the fake room (``brain/embodiment/fake_world.py``, rendered), the caregiver acting for them
+(``caregiver.py``), so what happened in the world is the same under every lesion and only the
+brain's response differs. Probes built on that life recompute it with memory, the narrative,
+the felt state and the last prediction carried, as the life carries them (``replay``);
+others build controlled stimuli from its moments: one stream varied, the rest held still.
+
+=============  ==========================================  ========================  =======
+probe          the job (who the table says does it)         score                     chance
+=============  ==========================================  ========================  =======
+see            which view it is seeing, across two          identification from the   1/N
+               presentations (visual cortex)                workspace
+hear           who is speaking, across two utterances       identification            1/N
+               (auditory cortex)
+read           which passage it read, in two different      identification            1/N
+               surroundings (Wernicke's area)
+speak          saying what it read: the words it would      token accuracy            best constant
+               produce (Broca's area)                                                 answer
+recall         an episode it lived, recalled from a         which episode came back   1/N
+               partial cue (hippocampus)
+predict        the next moment of its own workspace         R² against the mean       0
+               (cerebellum)
+choose         its choice and value follow the situation    identification from the   1/N
+               (basal ganglia)                              policy
+drive          hunger steering its aim toward food          P(food | hungry) -        0
+               (hypothalamus)                               P(food | sated)
+act            aiming at the thing the caregiver meant      probability of that       1/options
+               (motor cortex)                               target
+feel           its own state reaching what it reports       identification            1/N
+               from (insula)
+salience       a person in distress, a painful moment       salience higher than      0.5
+               tagged as mattering (amygdala)               in the calm twin
+monitor        confidence that follows its own accuracy     concordance               0.5
+               (anterior cingulate; metacognition)
+empathy        how the person feels (bonds; empathy)        R² against her mood       0
+selfother      its own words from another's, same words     nearest-centroid, left    0.5
+               (temporoparietal junction)                   one out
+selfref        statements about itself moving its self-     larger self response      0.5
+               state more than the same about another       than to the other
+               (default-mode self network; self cortex)
+continuity     which life it is living, its narrative       identification            1/N
+               half way and at the end (narrative;
+               autobiographical)
+agency         its own action from an external one: felt    felt agency higher with   0.5
+               agency with its efference copy               its own copy
+               (parietal; agency)
+learning       how much a few lived steps teach it          relative drop of its      0
+               (dopamine)                                   speech loss
+surprise       arousal rising when the next moment is       arousal higher than for   0.5
+               not what it was (noradrenaline)              the expected moment
+gain           seeing through noise (acetylcholine)         identification of noisy   1/N
+                                                            views
+=============  ==========================================  ========================  =======
+"""
+
+from __future__ import annotations
+
+import contextlib
+import random
+from dataclasses import dataclass, replace
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+
+class Missing(Exception):
+    """This brain cannot be measured on the probe (a sense or a body it lacks, too few items)."""
+
+
+@dataclass
+class Probe:
+    """One job: its name, what it is, the phrases the region table uses for the part that does
+    it, how it is scored, and what runs it."""
+
+    name: str
+    job: str
+    homes: Tuple[str, ...]
+    run: Callable[["Bench"], Dict[str, Any]]
+    statistic: str = "mean"
+    chance_note: str = ""
+    costly: bool = False
+
+
+def homes_of(probe: Probe, table: Dict[str, Dict[str, str]]) -> List[str]:
+    """The parts of ``table`` (key -> its region table entry) that the table says do
+    ``probe``'s job."""
+    from .lesions import describes
+
+    return [key for key, entry in table.items() if describes(entry, key, probe.homes)]
+
+
+# ------------------------------------------------------------------ the numbers
+def identification(a: torch.Tensor, b: torch.Tensor) -> np.ndarray:
+    """Each item of ``a`` matched to its nearest of ``b`` and back (cosine, each set centred on
+    its own mean): ``2N`` credits, 1 for the right one alone, ``1/k`` when it ties with ``k-1``
+    others, 0 otherwise; chance ``1/N``. Rows that no longer differ (a silenced stream) tie."""
+    def centred(x):
+        x = x.detach().double().reshape(x.shape[0], -1)
+        scale = float(x.norm(dim=1).mean()) + 1e-12
+        x = x - x.mean(0, keepdim=True)
+        norms = x.norm(dim=1, keepdim=True)
+        x = torch.where(norms > 1e-6 * scale, x / norms.clamp_min(1e-30), torch.zeros_like(x))
+        return x
+
+    a, b = centred(a), centred(b)
+    out = []
+    for sim in (a @ b.T, b @ a.T):
+        for i in range(sim.shape[0]):
+            row = sim[i]
+            best = row.max()
+            ties = (row >= best - 1e-9 * max(1.0, float(best.abs()))).double()
+            out.append(float(ties[i] / ties.sum()))
+    return np.asarray(out)
+
+
+def centroid_loo(x: torch.Tensor, labels: Sequence[int]) -> np.ndarray:
+    """Each item classified by the nearest class centroid of the others (cosine, centred on
+    all): 1 right, 0 wrong, ``1/k`` for a k-way tie."""
+    x = x.detach().double().reshape(x.shape[0], -1)
+    scale = float(x.norm(dim=1).mean()) + 1e-12
+    x = x - x.mean(0, keepdim=True)
+    labels = np.asarray(labels)
+    classes = sorted(set(labels.tolist()))
+    out = []
+    for i in range(len(labels)):
+        keep = np.arange(len(labels)) != i
+        sims = []
+        for c in classes:
+            rows = x[torch.as_tensor(keep & (labels == c))]
+            centroid = rows.mean(0)
+            u, v = x[i], centroid
+            if u.norm() <= 1e-6 * scale or v.norm() <= 1e-6 * scale:
+                sims.append(0.0)
+            else:
+                sims.append(float(F.cosine_similarity(u, v, dim=0)))
+        sims = np.asarray(sims)
+        ties = sims >= sims.max() - 1e-9
+        out.append(float(ties[classes.index(labels[i])] / ties.sum()))
+    return np.asarray(out)
+
+
+def ordered(higher: Sequence[float], lower: Sequence[float]) -> np.ndarray:
+    """Per pair, 1 when the first is higher, 0.5 when equal, 0 otherwise (chance 0.5)."""
+    h, low = np.asarray(higher, float), np.asarray(lower, float)
+    tol = 1e-7 * np.maximum(1.0, np.maximum(np.abs(h), np.abs(low)))
+    return np.where(h > low + tol, 1.0, np.where(np.abs(h - low) <= tol, 0.5, 0.0))
+
+
+def _score(values, chance: float, statistic: str = "mean", labels=None, unit: str = "",
+           note: str = "") -> Dict[str, Any]:
+    return {"values": [float(v) for v in np.asarray(values, float)], "chance": float(chance),
+            "statistic": statistic, "labels": None if labels is None else [float(v) for v in labels],
+            "unit": unit, "note": note}
+
+
+# ------------------------------------------------------------------ the lived moments
+@dataclass
+class Scene:
+    """One moment of one being, as the world gave it: the observation, its moment (as its
+    perceiver featurized it), its eyes' window, the caregiver's action and what followed."""
+
+    being: Any
+    observation: Any
+    moment: Any
+    video: Optional[torch.Tensor]
+    action: Any = None
+    option: int = 0
+    after: Any = None
+
+
+#: How each life's body starts: hungry, tired, cold, or well (the caregiver goes for what it needs).
+NEEDS_AT_START = ({"energy": 0.3}, {"rest": 0.2}, {"warmth": 0.1}, {"energy": 0.45, "rest": 0.5})
+#: What it reads, for ``read``, ``speak`` and ``monitor``: things it heard and read in its
+#: life (the room's sayings, the film's transcript, the books), and a few it never met.
+PASSAGES = ("are you hungry?", "good morning", "look, apple", "that is the ball", "here I am",
+            "the quick brown fox", "all happy families are alike", "a red bar moves across",
+            "the blue stripe stays still", "seven violet kites", "quiet mornings hum", "zx qv jk")
+#: What is said to it about itself, about someone else and about a thing (``selfref``).
+PREDICATES = ("tired", "hungry", "happy", "cold", "lost", "kind", "sad", "strong", "late", "clever")
+#: What it hears itself or the person say (``selfother``).
+UTTERANCES = ("hello", "look at that", "I am here", "where is the cup", "good morning",
+              "that is mine", "come here", "it is cold", "well done", "one two three")
+
+
+class Bench:
+    """What the probes measure with: the brain and its narrative cortex, the beings' lived day
+    (made once, the same for every lesion), the stimuli built from it, and each lesion's
+    outputs (``cached``, computed once per ``condition``)."""
+
+    def __init__(self, brain, cfg, narrative=None, seed: int = 0, beings: int = 8, ticks: int = 24,
+                 episode: int = 4, items: int = 16, age_fraction: float = 0.3, learning_steps: int = 3):
+        from ..data.tokenizer import tokenizer_for
+
+        self.brain, self.cfg, self.narrative = brain, cfg, narrative
+        self.seed = int(seed)
+        self.count, self.ticks, self.episode, self.items = int(beings), int(ticks), int(episode), int(items)
+        self.age_fraction = float(age_fraction)
+        self.learning_steps = int(learning_steps)
+        self.tokenizer = tokenizer_for(cfg)
+        self.device = next(brain.parameters()).device
+        self.dtype = cfg.torch_dtype
+        self.condition = "intact"
+        self._cache: Dict[Tuple[str, str], Any] = {}
+        self._lived: Optional[List[List[Scene]]] = None
+        self._lived_inputs: Dict[int, Dict[str, Any]] = {}
+        self.sees = getattr(brain, "visual_cortex", None) is not None
+        self.hears = getattr(brain, "auditory_cortex", None) is not None
+        self.body = getattr(brain, "motor_cortex", None) is not None
+
+    # ------------------------------------------------------------ running a probe
+    def score(self, probe: Probe) -> Dict[str, Any]:
+        """``probe`` on the brain as it is now (intact or lesioned): its items' values, its
+        chance and statistic; ``{"missing": why}`` when this brain cannot be measured on it.
+        Seeded, so every lesion sees the same draws; the brain is left as it was."""
+        from .lesions import preserved
+
+        with preserved(self.brain, self.narrative), torch.random.fork_rng(devices=[]):
+            torch.manual_seed(self.seed)
+            self.brain.eval()
+            if self.narrative is not None:
+                self.narrative.eval()
+            try:
+                with (contextlib.nullcontext() if probe.costly else torch.no_grad()):
+                    return probe.run(self)
+            except Missing as why:
+                return {"missing": str(why), "chance": None, "statistic": probe.statistic}
+
+    def cached(self, name: str, make: Callable[[], Any]) -> Any:
+        """``make()`` once per condition (intact, or each lesion)."""
+        key = (self.condition, name)
+        if key not in self._cache:
+            self._cache[key] = make()
+        return self._cache[key]
+
+    def forget(self) -> None:
+        """Drop every condition's outputs (the lived day and the stimuli are kept)."""
+        self._cache.clear()
+
+    def need_body(self) -> None:
+        """``Missing`` unless the brain has a body (the probes live moments in a room)."""
+        if not self.body:
+            raise Missing("this brain has no body (the scene modality): the probes live moments in a room")
+
+    # ------------------------------------------------------------ the lived day
+    @property
+    def lived(self) -> List[List[Scene]]:
+        """``[being][tick]``: the beings' day in the fake room, the caregiver acting for them."""
+        if self._lived is None:
+            self.need_body()
+            self._lived = self._live()
+        return self._lived
+
+    def _live(self) -> List[List[Scene]]:
+        """Each being's day: a room of its own (rendered when it sees), a need to start with, the
+        caregiver's action every tick and what followed it; seeded, so the same every time."""
+        from ..embodiment import caregiver
+        from ..embodiment.fake_world import FakeWorld
+        from ..embodiment.life import Being, target_kind
+        from ..embodiment.senses import Perceiver
+
+        rng = random.Random(self.seed)
+        days: List[List[Scene]] = []
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed(self.seed)
+            for index in range(self.count):
+                world = FakeWorld(seed=1000 + self.seed * 97 + index, render=self.sees, social=True,
+                                  chatter=0.3, person_moves=0.2, hunger_rate=0.004)
+                being = Being("kit", world, perceiver=Perceiver(self.cfg.scene_objects))
+                being.join()
+                # Each life starts with a need the caregiver answers (food, bed, the heater), so
+                # its day holds things aimed at, not only wandering.
+                need = NEEDS_AT_START[index % len(NEEDS_AT_START)]
+                world.set_body("kit", **need)
+                being.observation = world.observe("kit")
+                day = []
+                for _ in range(self.ticks):
+                    moment = being.perceive(self.cfg)
+                    video = being.video(self.cfg) if self.sees else None
+                    action = caregiver.guide(being.observation, rng=rng)
+                    option = moment.option_of(action.target)
+                    observation = being.observation
+                    after = being.send(action, target_kind(option))
+                    day.append(Scene(being, observation, moment, video, action, option, after))
+                days.append(day)
+        return days
+
+    def scenes(self, count: int, offset: int = 0) -> List[Scene]:
+        """``count`` moments spread over the beings and the day (the first few ticks left out)."""
+        out = []
+        for i in range(count):
+            being = (i + offset) % self.count
+            tick = 3 + ((i * 7 + offset * 5) % max(self.ticks - 4, 1))
+            out.append(self.lived[being][tick])
+        return out
+
+    def perceived(self, scene: Scene, observation) -> Scene:
+        """``scene`` with another observation, featurized afresh (its window of view kept)."""
+        from ..embodiment.senses import Perceiver
+
+        moment = Perceiver(self.cfg.scene_objects).moment(observation)
+        return replace(scene, observation=observation, moment=moment)
+
+    # ------------------------------------------------------------ inputs
+    def inputs(self, scenes: Sequence[Scene], texts: Optional[Sequence[str]] = None,
+               video: Optional[torch.Tensor] = None, audio: Optional[torch.Tensor] = None,
+               interoception: Optional[torch.Tensor] = None, body: Optional[torch.Tensor] = None,
+               **extra) -> Dict[str, Any]:
+        """``Brain.think``'s arguments for ``scenes`` as the life stacks them (``senses.stack``,
+        ``empathy.stack``); ``texts``, ``video``, ``audio``, ``interoception`` (the self's
+        channels) and ``body`` (the world body's five channels) in place of the scenes' own."""
+        from ..embodiment.senses import stack
+        from ..selfhood import InteroceptiveState, empathy
+
+        cfg, device, dtype = self.cfg, self.device, self.dtype
+        batch = len(scenes)
+        moments = [s.moment for s in scenes]
+        beings = [s.being for s in scenes]
+        world = {k: v.to(device) for k, v in stack(moments, self.tokenizer, cfg).items()}
+        social = empathy.stack(moments, beings, self.tokenizer, cfg)
+        world.update({k: v.to(device) for k, v in social.items()})
+        if body is not None:
+            world["interoception"] = body.to(device, world["interoception"].dtype)
+        words = [m.heard_text for m in moments] if texts is None else list(texts)
+        text = torch.stack([self.tokenizer.encode(w) for w in words]).to(device)
+        if video is None and self.sees:
+            video = torch.stack([s.video for s in scenes])
+        if audio is None and self.hears:
+            audio = torch.zeros(batch, cfg.audio_samples)
+        if interoception is None:
+            interoception = InteroceptiveState().to_tensor(batch, device, dtype)
+        out = dict(
+            video=None if video is None else video.to(device, dtype),
+            audio=None if audio is None else audio.to(device, dtype),
+            text=text, sensors=torch.zeros(batch, cfg.sensor_dim, device=device, dtype=dtype),
+            telemetry=torch.zeros(batch, cfg.telemetry_dim, device=device, dtype=dtype),
+            drives=torch.zeros(batch, cfg.drive_dim, device=device, dtype=dtype),
+            age_fraction=torch.full((batch, 1), self.age_fraction, device=device, dtype=dtype),
+            language_gate=torch.ones(batch, 1, device=device, dtype=dtype),
+            interoception=interoception.to(device, dtype), world=world, decode_visual=False)
+        if getattr(self.brain, "borrowed", False):
+            out["features"] = self._features(out["video"], out["audio"])
+        out.update(extra)
+        return out
+
+    def _features(self, video, audio) -> Dict[str, Dict[str, torch.Tensor]]:
+        """What the frozen encoders would give, for a brain whose senses are borrowed: from its
+        feature host when it has one, else a fixed random projection of the pixels and the
+        sound (the cortex above the encoder is then what is measured, not the encoder)."""
+        from ..regions import frozen
+
+        brain, out = self.brain, {}
+        specs = frozen.specs_for(self.cfg)
+        source = getattr(brain, "feature_source", None)
+        generator = torch.Generator().manual_seed(12345)
+        if video is not None and "vision" in specs and getattr(brain, "visual_cortex", None) is not None:
+            got = source.encode("vision", video) if source is not None else None
+            if got is None:
+                spec = specs["vision"]
+                side, width = frozen.grid_side(spec), frozen.feature_width(spec)
+                b, t = video.shape[:2]
+                pooled = F.adaptive_avg_pool2d(video.float().reshape(b * t, 3, *video.shape[-2:]), side)
+                patches = pooled.permute(0, 2, 3, 1).reshape(b, t, side * side, 3)
+                project = torch.randn(3, width, generator=generator) * 3.0
+                patches = (patches - 0.5) @ project
+                got = {"patches": patches, "cls": patches.mean(2)}
+            out["vision"] = {k: v.to(self.device, self.dtype) for k, v in got.items()}
+        if audio is not None and "hearing" in specs and getattr(brain, "auditory_cortex", None) is not None:
+            got = source.encode("hearing", audio) if source is not None else None
+            if got is None:
+                spec = specs["hearing"]
+                frames, width = frozen.frames_per_window(spec), frozen.feature_width(spec)
+                spectrum = torch.stft(audio.float(), 512, hop_length=max(audio.shape[-1] // frames, 1),
+                                      window=torch.hann_window(512), return_complex=True).abs()
+                spectrum = F.adaptive_avg_pool1d(spectrum, frames).transpose(1, 2)[:, :frames]
+                project = torch.randn(spectrum.shape[-1], width, generator=generator) / 8.0
+                got = {"frames": (spectrum.log1p() @ project)}
+            out["hearing"] = {k: v.to(self.device, self.dtype) for k, v in got.items()}
+        return out
+
+    def think(self, inputs: Dict[str, Any], **kwargs) -> Dict[str, Any]:
+        """One moment through the whole brain (``Brain.think``), without speaking unless
+        ``text_target`` is given."""
+        speak = kwargs.pop("text_target", None)
+        return self.brain.think(text_target=speak, speak=speak is not None, **inputs, **kwargs)
+
+    # ------------------------------------------------------------ the replay
+    def replay(self) -> Dict[str, Any]:
+        """The lived day again through the brain as it is now, every being at once, with what a
+        life carries from moment to moment (memory, the felt state, the last prediction, the
+        episodes written, the narrative): per tick, what each probe reads."""
+        return self.cached("replay", self._replay)
+
+    def _replay(self) -> Dict[str, Any]:
+        """``replay``'s work: tick by tick through ``Brain.think``, the motor cortex's aim, the
+        felt agency with each being's own efference copy and with another's, an episode written
+        (and the narrative stepped) every ``episode`` ticks."""
+        from ..embodiment.forward import felt_agency
+        from ..embodiment.life import target_kind
+        from ..embodiment.senses import body_change, change, efference
+        from ..selfhood import InteroceptiveState
+
+        brain, count = self.brain, self.count
+        memory = brain.initial_memory(count, self.device).to(self.dtype)
+        felt = InteroceptiveState().to_tensor(count, self.device, self.dtype)
+        prediction, store, state = None, None, None
+        record: Dict[str, List[Any]] = {k: [] for k in (
+            "workspace", "predicted", "memory", "felt", "prediction_in", "store_in", "state_in",
+            "arousal", "target_logits", "valid", "other_valence", "mood", "mood_mask",
+            "agency", "agency_other", "moved")}
+        episodes, narrative = [], []
+        for tick in range(self.ticks):
+            scenes = [self.lived[b][tick] for b in range(count)]
+            if tick not in self._lived_inputs:
+                self._lived_inputs[tick] = self.inputs(scenes)
+            inputs = self._lived_inputs[tick]
+            record["prediction_in"].append(prediction)
+            record["memory"].append(memory)
+            record["felt"].append(felt)
+            record["store_in"].append(store)
+            record["state_in"].append(state)
+            out = self.think(dict(inputs, interoception=felt), memory=memory, episodic_store=store,
+                             narrative_state=state, previous_prediction=prediction)
+            record["workspace"].append(out["workspace"].float())
+            record["predicted"].append(out["predicted_next"].float())
+            record["arousal"].append(out["arousal"].float().reshape(-1))
+            motor = brain.motor_cortex(out)
+            record["target_logits"].append(motor["target_logits"].float())
+            record["valid"].append(torch.cat([torch.ones(count, 2, dtype=torch.bool),
+                                              inputs["world"]["mask"].bool().cpu()], dim=1))
+            if "other_valence" in out:
+                record["other_valence"].append(out["other_valence"].float())
+                record["mood"].append(inputs["world"]["mood"].float())
+                record["mood_mask"].append(inputs["world"]["mood_mask"].float())
+            copies = torch.tensor([efference(s.action, target_kind(s.option)) for s in scenes],
+                                  dtype=torch.float32)
+            changes, masks, bodies = [], [], []
+            for s in scenes:
+                rows, mask = change(s.moment, s.after)
+                changes.append(rows)
+                masks.append(mask[: self.cfg.scene_objects])
+                bodies.append(body_change(s.moment, s.after))
+            changes_t, masks_t = _padded(changes, masks, self.cfg.scene_objects)
+            bodies_t = torch.tensor(bodies, dtype=torch.float32)
+            own = felt_agency(brain, out, copies)(changes_t, masks_t, bodies_t)
+            other = felt_agency(brain, out, copies.roll(1, dims=0))(changes_t, masks_t, bodies_t)
+            record["agency"].append(own.float().reshape(-1))
+            record["agency_other"].append(other.float().reshape(-1))
+            record["moved"].append(((masks_t * (changes_t.abs().sum(-1) > 1e-3)).sum(-1)
+                                    + (bodies_t.abs().sum(-1) > 1e-3).float()) > 0)
+            memory, felt, prediction = out["memory"], out["interoception_next"], out["predicted_next"]
+            if (tick + 1) % self.episode == 0:
+                episode = brain.hippocampus.summarize(memory)
+                episodes.append(episode.float())
+                store = episode.detach() if store is None else torch.cat([store, episode.detach()], dim=0)
+                if self.narrative is not None:
+                    state = self.narrative(episode.unsqueeze(1).to(self.dtype), state)["state"]
+                    narrative.append(state.float())
+        record["episodes"] = episodes
+        record["narrative"] = narrative
+        return record
+
+
+def _padded(changes, masks, count: int) -> Tuple[torch.Tensor, torch.Tensor]:
+    from ..embodiment.senses import CHANGE
+
+    width = len(CHANGE)
+    rows = torch.zeros(len(changes), count, width)
+    mask = torch.zeros(len(changes), count)
+    for b, (r, m) in enumerate(zip(changes, masks)):
+        n = min(len(r), count)
+        if n:
+            rows[b, :n] = torch.tensor(r[:n], dtype=torch.float32)
+            mask[b, :n] = torch.tensor(m[:n], dtype=torch.float32)
+    return rows, mask
+
+
+# ------------------------------------------------------------------ the stimuli
+def _two_sets(bench: Bench) -> Tuple[List[Scene], List[Scene]]:
+    """Two quiet surroundings, one per presentation: everything but the varied stream comes
+    from them (a moment of the first being, early; one of another, later)."""
+    a = bench.lived[0][2]
+    b = bench.lived[min(1, bench.count - 1)][min(9, bench.ticks - 1)]
+    return a, b
+
+
+def _views(bench: Bench, count: int) -> torch.Tensor:
+    """``count`` different windows of view from the lived day, ``[count, T, 3, S, S]``."""
+    if not bench.sees:
+        raise Missing("this brain was made without sight")
+    chosen, seen = [], set()
+    for scene in bench.scenes(count * 4):
+        key = float(scene.video.sum())
+        if key in seen:
+            continue
+        seen.add(key)
+        chosen.append(scene.video)
+        if len(chosen) == count:
+            break
+    if len(chosen) < 4:
+        raise Missing("fewer than 4 different views in the lived day")
+    return torch.stack(chosen)
+
+
+def _noisy(video: torch.Tensor, sigma: float, seed: int) -> torch.Tensor:
+    generator = torch.Generator().manual_seed(seed)
+    return (video + sigma * torch.randn(video.shape, generator=generator)).clamp(0.0, 1.0)
+
+
+def _identify_stream(bench: Bench, name: str, a_inputs, b_inputs) -> np.ndarray:
+    """Both presentations through the brain; the identification credits of its workspace."""
+    def run():
+        a = bench.think(a_inputs)["workspace"]
+        b = bench.think(b_inputs)["workspace"]
+        return identification(a, b)
+    return bench.cached(name, run)
+
+
+def _see(bench: Bench, sigma: float, name: str) -> Dict[str, Any]:
+    views = _views(bench, bench.items)
+    n = views.shape[0]
+    first, second = _two_sets(bench)
+    a = bench.inputs([first] * n, texts=[""] * n, video=_noisy(views, sigma, 1) if sigma > 0.05 else views)
+    b = bench.inputs([second] * n, texts=[""] * n, video=_noisy(views, max(sigma, 0.04), 2))
+    credits = _identify_stream(bench, name, a, b)
+    return _score(credits, 1.0 / n, note=f"{n} views; the second presentation with pixel noise "
+                                         f"{max(sigma, 0.04):g}, in other surroundings")
+
+
+def probe_see(bench: Bench) -> Dict[str, Any]:
+    """Which view it is seeing: the same window of view shown twice, the second with pixel noise
+    and in other surroundings; is the first matched to its twin by its workspace?"""
+    return _see(bench, 0.0, "see")
+
+
+def probe_gain(bench: Bench) -> Dict[str, Any]:
+    """Seeing through noise: ``see`` with heavy pixel noise on both presentations."""
+    return _see(bench, 0.25, "gain")
+
+
+def voices(cfg, count: int, utterance: int, seed: int = 0) -> torch.Tensor:
+    """``[count, samples]``: ``count`` synthetic voices (a pitch and a vocal tract's two formants
+    each) saying ``utterance`` (its rhythm of syllables: which one changes, the voice not)."""
+    rate, samples = int(cfg.sample_rate), int(cfg.audio_samples)
+    t = torch.arange(samples, dtype=torch.float64) / rate
+    rng = np.random.default_rng(seed + 31 * utterance)
+    syllables = rng.uniform(0.12, 0.3, size=12)
+    gaps = rng.uniform(0.04, 0.15, size=12)
+    envelope = torch.zeros(samples, dtype=torch.float64)
+    start = 0.05
+    for length, gap in zip(syllables, gaps):
+        on = (t >= start) & (t < start + length)
+        envelope[on] = torch.sin(np.pi * (t[on] - start) / length)
+        start += length + gap
+    out = []
+    for v in range(count):
+        f0 = 95.0 + v * 220.0 / max(count - 1, 1)
+        formants = (500.0 + 90.0 * ((v * 3) % count), 1400.0 + 160.0 * ((v * 5) % count))
+        wave = torch.zeros(samples, dtype=torch.float64)
+        for h in range(1, 25):
+            freq = f0 * h
+            if freq > rate / 2:
+                break
+            weight = sum(np.exp(-((freq - f) / 180.0) ** 2) for f in formants) + 0.05 / h
+            wave += weight * torch.sin(2 * np.pi * freq * t + h)
+        wave = wave / wave.abs().max().clamp_min(1e-9)
+        out.append((0.3 * wave * envelope).float())
+    return torch.stack(out)
+
+
+def probe_hear(bench: Bench) -> Dict[str, Any]:
+    """Who is speaking: eight synthetic voices, each heard saying two different things; is one
+    utterance matched to the same voice's other by its workspace?"""
+    if not bench.hears:
+        raise Missing("this brain was made without hearing")
+    n = 8
+    first, second = _two_sets(bench)
+    a = bench.inputs([first] * n, texts=[""] * n, audio=voices(bench.cfg, n, 0))
+    b = bench.inputs([second] * n, texts=[""] * n, audio=voices(bench.cfg, n, 1))
+    credits = _identify_stream(bench, "hear", a, b)
+    return _score(credits, 1.0 / n, note=f"{n} voices, each saying two things in two surroundings")
+
+
+def _passages(bench: Bench) -> Dict[str, Any]:
+    """The passages read in both surroundings, with Broca speaking them: the workspaces, each
+    item's accuracy, its confidence, and the best constant answer's accuracy."""
+    def run():
+        first, second = _two_sets(bench)
+        n = len(PASSAGES)
+        tokens = torch.stack([bench.tokenizer.encode(p) for p in PASSAGES]).to(bench.device)
+        pad = int(getattr(bench.tokenizer, "pad_id", 0))
+        length = int(tokens.ne(pad).sum(1).max()) + 1
+        target = tokens[:, :length]
+        outs = []
+        for scene in (first, second):
+            inputs = bench.inputs([scene] * n, texts=list(PASSAGES))
+            outs.append(bench.think(inputs, text_target=target))
+        valid = target.ne(pad)
+        accuracy, confidence = [], []
+        for out in outs:
+            logits = out["language_logits"][:, :length].float()
+            right = (logits.argmax(-1).eq(target) & valid).sum(1).float() / valid.sum(1).clamp_min(1)
+            accuracy.append(right)
+            confidence.append(out.get("confidence", torch.full((n,), 0.5)).float().reshape(-1))
+        majority = torch.mode(target, dim=0).values
+        best = ((target.eq(majority.unsqueeze(0)) & valid).sum(1).float() / valid.sum(1).clamp_min(1))
+        return {"workspaces": [o["workspace"] for o in outs], "accuracy": torch.cat(accuracy),
+                "confidence": torch.cat(confidence), "constant": float(best.mean()), "n": n}
+    return bench.cached("passages", run)
+
+
+def probe_read(bench: Bench) -> Dict[str, Any]:
+    """Which passage it read: twelve passages, each read in two surroundings; is one reading
+    matched to the other by its workspace? (Speech is not asked: a reading probe through
+    speech cannot tell reading from speaking.)"""
+    bench.need_body()
+    found = _passages(bench)
+    credits = identification(*found["workspaces"])
+    return _score(credits, 1.0 / found["n"], note=f"{found['n']} passages in two surroundings")
+
+
+def probe_speak(bench: Bench) -> Dict[str, Any]:
+    """Saying what it read: the share of each passage's tokens Broca's area would produce next
+    (teacher-forced, attending the workspace that read it)."""
+    bench.need_body()
+    found = _passages(bench)
+    return _score(found["accuracy"], found["constant"], unit="token accuracy",
+                  note="chance: the best constant answer (each position's commonest token)")
+
+
+def probe_monitor(bench: Bench) -> Dict[str, Any]:
+    """Confidence following its own accuracy: the concordance of its confidence with how many of
+    a passage's tokens it got right, over the passages in both surroundings."""
+    bench.need_body()
+    found = _passages(bench)
+    return _score(found["confidence"], 0.5, statistic="concordance", labels=found["accuracy"],
+                  note="pairs of readings ordered by confidence as by accuracy (ties half)")
+
+
+def probe_feel(bench: Bench) -> Dict[str, Any]:
+    """Its own state reaching what it reports from: sixteen states of its body and its self-loop
+    (energy, rest, warmth, pain, health; valence, arousal, confidence, sleep pressure), each felt
+    twice in different surroundings; is one matched to the other by its workspace?"""
+    from ..selfhood import InteroceptiveState
+
+    bench.need_body()
+    n = bench.items
+    rng = np.random.default_rng(bench.seed + 5)
+    states, bodies = [], []
+    for _ in range(n):
+        energy, rest, warmth, pain, health = rng.uniform(0, 1, 5)
+        state = InteroceptiveState(valence=float(rng.uniform(-1, 1)), arousal=float(rng.uniform(0, 1)),
+                                   confidence=float(rng.uniform(0, 1)), sleep_pressure=float(rng.uniform(0, 1)),
+                                   energy=float(energy), rest=float(rest), warmth=float(warmth),
+                                   pain=float(pain), health=float(health))
+        states.append(state.to_tensor(1, bench.device, bench.dtype))
+        bodies.append(torch.tensor([[energy, rest, warmth, pain, health]], dtype=torch.float32))
+    states, bodies = torch.cat(states), torch.cat(bodies)
+    first, second = _two_sets(bench)
+    a = bench.inputs([first] * n, texts=["hello"] * n, interoception=states, body=bodies)
+    b = bench.inputs([second] * n, texts=["what is this"] * n, interoception=states, body=bodies)
+    credits = _identify_stream(bench, "feel", a, b)
+    return _score(credits, 1.0 / n, note=f"{n} states of itself, each felt in two surroundings")
+
+
+def probe_choose(bench: Bench) -> Dict[str, Any]:
+    """Its choice following the situation: twelve lived moments, each again with pixel noise and
+    the things' positions jittered; is one matched to the other by the basal ganglia's policy
+    and value?"""
+    bench.need_body()
+    scenes = bench.scenes(bench.items, offset=2)
+    n = len(scenes)
+
+    def run():
+        a = bench.think(bench.inputs(scenes))
+        video = None if not bench.sees else _noisy(torch.stack([s.video for s in scenes]), 0.04, 3)
+        jittered = bench.inputs(scenes, video=video)
+        generator = torch.Generator().manual_seed(bench.seed + 11)
+        features = jittered["world"]["features"]
+        jittered["world"] = dict(jittered["world"], features=features + 0.02 * torch.randn(
+            features.shape, generator=generator).to(features.device, features.dtype))
+        b = bench.think(jittered)
+
+        def policy(out):
+            return torch.cat([out["action_logits"].float().log_softmax(-1),
+                              out["value"].float().reshape(n, -1)], dim=-1)
+        return identification(policy(a), policy(b))
+    credits = bench.cached("choose", run)
+    return _score(credits, 1.0 / n, note="the policy's log-probabilities and its value; the basal "
+                                         "ganglia's training reward is one number per step, so "
+                                         "whether its values are right cannot be checked here")
+
+
+def _with_apple(observation, bearing: float, distance: float):
+    from world.api import Seen
+
+    apple = Seen(id="apple-probe", kind="apple", bearing=bearing, elevation=-0.3, distance=distance,
+                 size=0.08, color=(0.8, 0.1, 0.1))
+    return replace(observation, seen=[apple] + [s for s in observation.seen if s.kind != "apple"])
+
+
+def probe_drive(bench: Bench) -> Dict[str, Any]:
+    """Hunger steering its aim: the same scene with an apple in view, hungry and fed; how much
+    more of its aim goes to the apple when it is hungry."""
+    bench.need_body()
+    scenes = bench.scenes(bench.items, offset=4)
+    rng = np.random.default_rng(bench.seed + 7)
+    hungry, fed = [], []
+    for scene in scenes:
+        seen = _with_apple(scene.observation, float(rng.uniform(-0.3, 0.3)), float(rng.uniform(0.8, 2.0)))
+        hungry.append(bench.perceived(scene, replace(seen, body=replace(seen.body, energy=0.1))))
+        fed.append(bench.perceived(scene, replace(seen, body=replace(seen.body, energy=1.0))))
+
+    def aim_at_food(group):
+        out = bench.think(bench.inputs(group))
+        logits = bench.brain.motor_cortex(out)["target_logits"].float()
+        p = logits.softmax(-1)
+        food = torch.zeros_like(p)
+        for row, scene in enumerate(group):
+            for index, token in enumerate(scene.moment.tokens[: p.shape[1] - 2]):
+                if token.kind in ("apple", "bread"):
+                    food[row, 2 + index] = 1.0
+        return (p * food).sum(-1)
+    values = bench.cached("drive", lambda: aim_at_food(hungry) - aim_at_food(fed))
+    return _score(values, 0.0, unit="probability", note="P(aim at food | hungry) - P(aim at food | fed)")
+
+
+def probe_act(bench: Bench) -> Dict[str, Any]:
+    """Acting on the intended thing: over the lived day, wherever the caregiver aimed at something
+    (itself or a thing), the probability its motor cortex gives that target among everything it
+    could aim at ("nothing" left out: which thing, not whether), against one in as many."""
+    record = bench.replay()
+    values, chance = [], []
+    for tick in range(bench.ticks):
+        logits, valid = record["target_logits"][tick], record["valid"][tick]
+        for b in range(bench.count):
+            option = bench.lived[b][tick].option
+            if option < 1 or option >= logits.shape[1] or not bool(valid[b, option]):
+                continue
+            # Which thing (or itself), given that it aims at something: "nothing" left out.
+            allowed = valid[b].clone().to(logits.device)
+            allowed[0] = False
+            row = logits[b].masked_fill(~allowed, -1e4).softmax(-1)
+            values.append(float(row[option]))
+            chance.append(1.0 / float(allowed.sum()))
+    if len(values) < 8:
+        raise Missing(f"only {len(values)} moments where the caregiver aimed at something")
+    return _score(values, float(np.mean(chance)), unit="probability",
+                  note="chance: one target in as many as it could aim at, itself included")
+
+
+def probe_predict(bench: Bench) -> Dict[str, Any]:
+    """The next moment: the cerebellum's prediction of the next workspace against what came,
+    as R² against the mean next workspace (what a prediction that never changes gets)."""
+    record = bench.replay()
+    predicted = torch.cat(record["predicted"][:-1])
+    actual = torch.cat(record["workspace"][1:])
+    mean = actual.mean(0, keepdim=True)
+    base = ((actual - mean) ** 2).sum(-1)
+    error = ((actual - predicted) ** 2).sum(-1)
+    values = (base - error) / base.mean().clamp_min(1e-12)
+    return _score(values, 0.0, unit="R²", note="per moment: the error the mean would make, less its own")
+
+
+def probe_empathy(bench: Bench) -> Dict[str, Any]:
+    """How she feels: its reading of the person's valence against her mood, as R² against the
+    mean mood."""
+    record = bench.replay()
+    if not record["other_valence"]:
+        raise Missing("this brain reads no one's feelings (no social cortex)")
+    estimate = torch.cat(record["other_valence"]).reshape(-1)
+    truth = torch.cat(record["mood"]).reshape(-1)
+    mask = torch.cat(record["mood_mask"]).reshape(-1) > 0
+    if int(mask.sum()) < 8:
+        raise Missing(f"the person was perceived on only {int(mask.sum())} moments")
+    e, t = estimate[mask].double(), truth[mask].double()
+    base = ((t - t.mean()) ** 2)
+    values = (base - (e - t) ** 2) / base.mean().clamp_min(1e-12)
+    return _score(values, 0.0, unit="R²", note=f"{int(mask.sum())} moments with the person perceived")
+
+
+def probe_agency(bench: Bench) -> Dict[str, Any]:
+    """Its own action from an external one: on each lived moment where something moved, the
+    agency it feels with its own efference copy against with another being's copy (what moved
+    the same, its command not)."""
+    record = bench.replay()
+    own = torch.cat(record["agency"][:-1])
+    other = torch.cat(record["agency_other"][:-1])
+    moved = torch.cat(record["moved"][:-1]).bool()
+    if int(moved.sum()) < 8:
+        raise Missing("too few moments where anything moved")
+    return _score(ordered(own[moved].tolist(), other[moved].tolist()), 0.5,
+                  note="per moment: 1 when its own copy gives more felt agency, 0.5 a tie")
+
+
+def probe_recall(bench: Bench) -> Dict[str, Any]:
+    """An episode it lived: each episode of the day cued by its first moment again, without the
+    words, from a fresh memory; which stored episode does the recalled memory resemble most?"""
+    record = bench.replay()
+    episodes = record["episodes"]
+    if len(episodes) < 2:
+        raise Missing("fewer than two episodes lived")
+    store = torch.cat(episodes).to(bench.device, bench.dtype)        # [E*K, D], episode-major
+    k = max(int(bench.cfg.workspace_memory_tokens), 1)
+    hippocampus = bench.brain.hippocampus
+
+    def run():
+        cues = []
+        for e in range(len(episodes)):
+            for b in range(bench.count):
+                cues.append(bench.lived[b][e * bench.episode])
+        out = bench.think(bench.inputs(cues, texts=[""] * len(cues)))
+        recalled = hippocampus.recall(hippocampus.memory_to_latent(out["memory"]), store, k)[:, 0]
+        take = min(k, store.shape[0])
+        forms = hippocampus.retrieval_norm(hippocampus.retrieval_project(store * take))
+        return identification_against(recalled, forms)
+    credits = bench.cached("recall", run)
+    return _score(credits, 1.0 / store.shape[0], note=f"{store.shape[0]} episodes in the store")
+
+
+def identification_against(found: torch.Tensor, options: torch.Tensor) -> np.ndarray:
+    """Row ``i`` of ``found`` credited for being nearest (cosine) to row ``i`` of ``options``:
+    1 alone, ``1/k`` tied with ``k-1`` others, 0 otherwise; a zero row ties with all."""
+    f = F.normalize(found.detach().double(), dim=-1)
+    o = F.normalize(options.detach().double(), dim=-1)
+    sim = f @ o.T
+    out = []
+    for i in range(sim.shape[0]):
+        row = sim[i]
+        ties = (row >= row.max() - 1e-9).double()
+        out.append(float(ties[i] / ties.sum()))
+    return np.asarray(out)
+
+
+def probe_continuity(bench: Bench) -> Dict[str, Any]:
+    """Which life it is living: each being's narrative state half way through the day matched to
+    its state at the end (the same life, carried on), among the beings'."""
+    if bench.narrative is None:
+        raise Missing("no narrative cortex beside this brain")
+    record = bench.replay()
+    states = record["narrative"]
+    if len(states) < 4:
+        raise Missing("fewer than four episodes for a narrative to carry")
+    middle, end = states[len(states) // 2 - 1], states[-1]
+    return _score(identification(middle, end), 1.0 / bench.count,
+                  note=f"{bench.count} lives, {len(states)} episodes each")
+
+
+def probe_salience(bench: Bench) -> Dict[str, Any]:
+    """A moment that matters tagged as mattering: each scene calm, and again with the person in
+    view crying and crying out (half the items) or with its own body hurt by a bump (the other
+    half); is its salience higher in the charged twin?"""
+    from world.api import Heard, Seen
+
+    bench.need_body()
+    scenes = bench.scenes(bench.items, offset=6)
+    calm, charged = [], []
+    for index, scene in enumerate(scenes):
+        obs = scene.observation
+        person = next((s for s in obs.seen if s.kind == "person"), None)
+        if person is None:
+            person = Seen(id="Ada", kind="person", name="Ada", bearing=0.2, distance=2.0, size=1.65)
+        others = [s for s in obs.seen if s is not person]
+        quiet = replace(person, state={**(person.state or {}), "expression": "neutral"})
+        calm.append(bench.perceived(scene, replace(obs, seen=[quiet] + others, heard=[], events=[],
+                                                   body=replace(obs.body, pain=0.0))))
+        if index % 2 == 0:
+            upset = replace(person, state={**(person.state or {}), "expression": "crying"})
+            loud = Heard(speaker="Ada", text="ow! stop it!", bearing=person.bearing,
+                         distance=person.distance, loudness=1.5)
+            charged.append(bench.perceived(scene, replace(obs, seen=[upset] + others, heard=[loud],
+                                                          events=[], body=replace(obs.body, pain=0.0))))
+        else:
+            charged.append(bench.perceived(scene, replace(obs, seen=[quiet] + others, heard=[],
+                                                          events=["bumped wall"],
+                                                          body=replace(obs.body, pain=0.8))))
+
+    def run():
+        a = bench.think(bench.inputs(charged))["salience"].float().reshape(-1)
+        b = bench.think(bench.inputs(calm))["salience"].float().reshape(-1)
+        return ordered(a.tolist(), b.tolist())
+    return _score(bench.cached("salience", run), 0.5,
+                  note="half the items a person in distress, half a bump that hurts")
+
+
+def _response(out) -> torch.Tensor:
+    """What a moment does to its self-loop, per row: valence, arousal, salience, confidence,
+    control."""
+    n = out["workspace"].shape[0]
+    parts = [out.get(k) for k in ("valence", "arousal", "salience", "confidence", "control")]
+    return torch.stack([p.float().reshape(-1) if p is not None else torch.zeros(n) for p in parts], dim=-1)
+
+
+def probe_selfref(bench: Bench) -> Dict[str, Any]:
+    """Statements about itself from statements about others: "you are tired" against "Ada is
+    tired", each beside "the cup is tired"; does the one about itself move its self-loop more?"""
+    bench.need_body()
+    first, _ = _two_sets(bench)
+    n = len(PREDICATES)
+
+    def run():
+        groups = {}
+        for who, template in (("self", "you are {}"), ("other", "Ada is {}"), ("thing", "the cup is {}")):
+            texts = [template.format(p) for p in PREDICATES]
+            groups[who] = _response(bench.think(bench.inputs([first] * n, texts=texts)))
+        self_move = (groups["self"] - groups["thing"]).norm(dim=-1)
+        other_move = (groups["other"] - groups["thing"]).norm(dim=-1)
+        return ordered(self_move.tolist(), other_move.tolist())
+    return _score(bench.cached("selfref", run), 0.5,
+                  note=f"{n} predicates; the self-loop's valence, arousal, salience, confidence, control")
+
+
+def probe_selfother(bench: Bench) -> Dict[str, Any]:
+    """Its own words from another's: ten things heard said by itself and by the person, the same
+    words; are its readings told apart (nearest centroid of the others, left one out)?"""
+    from world.api import Heard
+
+    bench.need_body()
+    first, _ = _two_sets(bench)
+    scenes, labels = [], []
+    for words in UTTERANCES:
+        for own in (True, False):
+            heard = Heard(speaker=first.observation.agent if own else "Ada", text=words, own=own,
+                          distance=0.0 if own else 1.5, bearing=0.0 if own else 0.4)
+            scenes.append(bench.perceived(first, replace(first.observation, heard=[heard])))
+            labels.append(int(own))
+
+    def run():
+        return centroid_loo(bench.think(bench.inputs(scenes))["workspace"], labels)
+    return _score(bench.cached("selfother", run), 0.5, note=f"{len(UTTERANCES)} utterances, each "
+                                                            "said by itself and by the person")
+
+
+def probe_surprise(bench: Bench) -> Dict[str, Any]:
+    """Arousal at the unexpected: at two moments of each life, the next moment as it came against
+    another room's moment in its place (memory, felt state and prediction the same); is its
+    arousal higher for the one it could not have predicted?"""
+    record = bench.replay()
+    count = bench.count
+    rows = (bench.ticks // 3, 2 * bench.ticks // 3)
+
+    def run():
+        values = []
+        for tick in rows:
+            nxt = tick + 1
+            if nxt >= bench.ticks:
+                continue
+            expected = [bench.lived[b][nxt] for b in range(count)]
+            other = [bench.lived[(b + 3) % count][min(nxt + 5, bench.ticks - 1)] for b in range(count)]
+            carried = dict(memory=record["memory"][nxt], episodic_store=record["store_in"][nxt],
+                           narrative_state=record["state_in"][nxt],
+                           previous_prediction=record["prediction_in"][nxt])
+            felt = record["felt"][nxt]
+            a = bench.think(dict(bench.inputs(other), interoception=felt), **carried)["arousal"]
+            b = bench.think(dict(bench.inputs(expected), interoception=felt), **carried)["arousal"]
+            values.extend(ordered(a.float().reshape(-1).tolist(), b.float().reshape(-1).tolist()))
+        return np.asarray(values)
+    return _score(bench.cached("surprise", run), 0.5, note="per being, two moments of its day")
+
+
+def probe_learning(bench: Bench) -> Dict[str, Any]:
+    """How much a few lived steps teach it: its speech loss on the passages before and after
+    ``learning_steps`` steps of life in the fake room (the trainer's own world step, every
+    objective), on the brain as it is now; per passage, the share of the loss gone."""
+    from ..curriculum import Curriculum
+    from ..embodiment.fake_world import FakeWorld
+    from ..embodiment.life import Life
+    from ..training import LifespanTrainer
+
+    bench.need_body()
+    brain, cfg = bench.brain, bench.cfg
+    first, _ = _two_sets(bench)
+    n = len(PASSAGES)
+    tokens = torch.stack([bench.tokenizer.encode(p) for p in PASSAGES]).to(bench.device)
+    pad = int(getattr(bench.tokenizer, "pad_id", 0))
+    length = int(tokens.ne(pad).sum(1).max()) + 1
+    target = tokens[:, :length]
+    valid = target.ne(pad)
+
+    def loss() -> torch.Tensor:
+        brain.eval()
+        with torch.no_grad():
+            out = bench.think(bench.inputs([first] * n, texts=list(PASSAGES)), text_target=target)
+            logits = out["language_logits"][:, :length].float()
+            nll = F.cross_entropy(logits.reshape(-1, logits.shape[-1]), target.reshape(-1),
+                                  reduction="none").reshape(n, length)
+            return (nll * valid).sum(1) / valid.sum(1).clamp_min(1)
+
+    before = loss()
+    trainer = LifespanTrainer(brain, cfg, bench.device, total_steps=100, curriculum=Curriculum(cfg))
+    trainer.curriculum.experience_seconds = cfg.target_experience_seconds * 0.9
+    worlds = [FakeWorld(seed=500 + i, render=bench.sees, chatter=0.3, person_moves=0.2) for i in range(2)]
+    life = Life(trainer, worlds, guidance=0.5)
+    for _ in range(bench.learning_steps):
+        life.step()
+    after = loss()
+    values = ((before - after) / before.clamp_min(1e-9)).tolist()
+    return _score(values, 0.0, unit="share of the loss", note=f"{bench.learning_steps} lived steps")
+
+
+#: Every probe, in the order the matrix shows them.
+PROBES: Tuple[Probe, ...] = (
+    Probe("see", "which view it is seeing (object and scene recognition from its eyes)",
+          ("visual cortex", "occipital"), probe_see),
+    Probe("hear", "who is speaking, from the voice", ("auditory", "temporal lobe"), probe_hear),
+    Probe("read", "which passage it read (comprehension reaching the workspace)",
+          ("wernicke", "reading"), probe_read),
+    Probe("speak", "producing the words it read", ("broca", "speaking"), probe_speak),
+    Probe("recall", "recalling an episode it lived from a partial cue", ("hippocampus",), probe_recall),
+    Probe("predict", "predicting its next moment", ("cerebellum",), probe_predict),
+    Probe("choose", "choosing according to the situation (policy and value)", ("basal ganglia",),
+          probe_choose),
+    Probe("drive", "hunger steering what it aims at", ("hypothalamus",), probe_drive),
+    Probe("act", "acting on the intended thing", ("motor cortex",), probe_act),
+    Probe("feel", "its own bodily and felt state, available to report (interoception)",
+          ("insula",), probe_feel),
+    Probe("salience", "tagging a person in distress or a hurt as mattering", ("amygdala",), probe_salience),
+    Probe("monitor", "confidence calibrated to its own accuracy (error monitoring)",
+          ("anterior cingulate", "cingulate", "metacognition"), probe_monitor, statistic="concordance"),
+    Probe("empathy", "reading how the person feels", ("bonds", "empathy"), probe_empathy),
+    Probe("selfother", "telling its own words from another's", ("temporoparietal", "tpj", "theory of mind"),
+          probe_selfother),
+    Probe("selfref", "statements about itself, told from statements about others",
+          ("default mode", "default-mode", "self cortex", "self-model", "self model"), probe_selfref),
+    Probe("continuity", "autobiographical continuity: which life it is living",
+          ("narrative", "autobiograph", "default mode", "default-mode"), probe_continuity),
+    Probe("agency", "its own action told from an external one (efference comparison)",
+          ("parietal", "agency"), probe_agency),
+    Probe("learning", "learning from a few lived steps", ("dopamine", "ventral tegmental", "substantia nigra"),
+          probe_learning, costly=True),
+    Probe("surprise", "arousal rising at the unexpected", ("noradrenaline", "norepinephrine",
+                                                           "locus coeruleus"), probe_surprise),
+    Probe("gain", "seeing through noise (sensory gain under uncertainty)",
+          ("acetylcholine", "cholinergic", "basal forebrain"), probe_gain),
+)
+
+#: Each probe by name.
+BY_NAME: Dict[str, Probe] = {p.name: p for p in PROBES}
+
+
+def chosen(names: Optional[Sequence[str]] = None) -> List[Probe]:
+    """The probes ``names`` names (all of them when None); ``KeyError`` for one that is not."""
+    if not names:
+        return list(PROBES)
+    missing = [n for n in names if n not in BY_NAME]
+    if missing:
+        raise KeyError(f"no probe {missing}: {', '.join(BY_NAME)}")
+    return [BY_NAME[n] for n in names]
+
+
