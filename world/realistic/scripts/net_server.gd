@@ -622,6 +622,38 @@ func _poll() -> void:
 		# a being's body stays: joining again with the same name takes it back
 
 
+## A message's number: an int or a float (or a word that is one: "1.5"), and a bool as 0 or
+## 1; ``fallback`` for anything else (null, a list, another word) and for one that is not
+## finite, as for a field the message does not have. float() of those raised a script error,
+## which cut the message's handling short where it was.
+static func _number(v, fallback: float = 0.0) -> float:
+	var f := fallback
+	match typeof(v):
+		TYPE_INT, TYPE_FLOAT, TYPE_BOOL:
+			f = float(v)
+		TYPE_STRING:
+			if str(v).is_valid_float():
+				f = str(v).to_float()
+	return f if is_finite(f) else fallback
+
+
+## A message's flag, as the reference world reads one (Python's truth): null, false, 0, ""
+## and an empty list or object are false; anything else is true.
+static func _truthy(v) -> bool:
+	match typeof(v):
+		TYPE_NIL:
+			return false
+		TYPE_BOOL:
+			return v
+		TYPE_INT, TYPE_FLOAT:
+			return float(v) != 0.0
+		TYPE_STRING, TYPE_STRING_NAME:
+			return str(v) != ""
+		TYPE_ARRAY, TYPE_DICTIONARY:
+			return not v.is_empty()
+	return true
+
+
 ## Closes a session from the world's side: its close goes out, what it sends from now on is
 ## not read, and its connection is dropped CLOSE_GRACE_MSEC later if its peer has not
 ## answered the close by then (``_poll``).
@@ -660,8 +692,8 @@ func _handle(s, m: Dictionary) -> void:
 			if s.name != "" and s.name != name_:
 				_send_text(s, {"type": "error", "error": "this connection has joined already"})
 				return
-			var size = int(m.get("view", 0)) if m.get("view", 0) != null else 0
-			var r: Dictionary = world.join(name_, kind, size if kind == "being" else 0, bool(m.get("unnamed", false)),
+			var size := int(_number(m.get("view", 0)))
+			var r: Dictionary = world.join(name_, kind, size if kind == "being" else 0, _truthy(m.get("unnamed", false)),
 				str(m.get("body", "")) if m.get("body", null) != null else "")      # API 3: its body
 			if r.has("error"):
 				_send_text(s, {"type": "error", "error": r["error"]})
@@ -677,9 +709,9 @@ func _handle(s, m: Dictionary) -> void:
 			s.admin = bool(verdict.get("admin", false))
 			s.trusted = s.trusted or kind == "being" or s.admin
 			s.view = size if kind == "being" else 0
-			s.audio = bool(m.get("audio", false))
-			s.media = int(m.get("media", 0)) if m.get("media", 0) != null and kind == "being" else 0
-			s.depth = kind == "being" and bool(m.get("depth", false))
+			s.audio = _truthy(m.get("audio", false))
+			s.media = int(_number(m.get("media", 0))) if kind == "being" else 0
+			s.depth = kind == "being" and _truthy(m.get("depth", false))
 			if kind == "being":
 				world.set_media(name_, s.media)
 				if m.get("sensors", null) is String or m.get("sensors", null) is Dictionary:
@@ -728,8 +760,7 @@ func _handle(s, m: Dictionary) -> void:
 			_send_text(s, {"type": "renamed", "name": new_name})
 		"input":
 			for axis in ["forward", "strafe", "turn"]:
-				var v = float(m.get(axis, 0.0))
-				s.input[axis] = 0.0 if is_nan(v) else clampf(v, -1.0, 1.0)
+				s.input[axis] = clampf(_number(m.get(axis, 0.0)), -1.0, 1.0)
 		"say":
 			if s.kind == "host":
 				_host_message(s, t, m)
@@ -746,8 +777,8 @@ func _handle(s, m: Dictionary) -> void:
 				_send_text(s, {"type": "error", "error": "the remote is the owner's"})
 				return
 			var pid = str(m.get("player", "tv" if t == "screen" else "radio"))
-			var r = world.activities.control(str(m.get("op", "")), pid, m.get("item", null), m.get("seconds", null),
-				m.get("volume", null), world.agent(s.name))
+			var r = world.activities.control(str(m.get("op", "")), pid, m.get("item", null), _number(m.get("seconds", 0.0)),
+				_number(m.get("volume", 1.0), 1.0), world.agent(s.name))
 			r["type"] = "control"
 			_send_text(s, r)
 		"catalogue":
@@ -758,8 +789,8 @@ func _handle(s, m: Dictionary) -> void:
 				_admin(s, t, m)
 		"pose":
 			if s.kind == "visitor":
-				world.place_visitor(s.name, float(m.get("x", 0.0)), float(m.get("y", 0.0)),
-					float(m.get("heading", 0.0)), float(m.get("pitch", 0.0)))
+				world.place_visitor(s.name, _number(m.get("x", 0.0)), _number(m.get("y", 0.0)),
+					_number(m.get("heading", 0.0)), _number(m.get("pitch", 0.0)))
 		"audio":
 			var rate := int(m.get("rate", 16000)) if typeof(m.get("rate", 16000)) in [TYPE_INT, TYPE_FLOAT] else 0
 			if rate < 8000 or rate > 48000:

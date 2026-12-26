@@ -253,3 +253,35 @@ def test_a_visitors_utterances_are_transcribed_one_at_a_time_in_order():
         out = world.output()
         world.close()
     assert "SCRIPT ERROR" not in out, out[-3000:]
+
+
+@needs_godot
+def test_a_message_with_numbers_and_flags_of_the_wrong_kind_raises_no_script_error():
+    """A field that should be a number or a flag and is not (null, a list, a word) is taken
+    as its default, as a missing one is: from a connection that has not joined (its
+    "input"), a visitor (its pose and remote) or a being's join. It raised a script error,
+    which cut the message's handling short where it happened (a being's join half done:
+    no observation ever came) and wrote the error to the world's log, at whatever rate a
+    peer on the home network sent them."""
+    world = GodotWorld(extra=["--no-people"])
+    world.being = world.being_token_file.read_text().strip()
+    try:
+        with _ws(world.url) as stranger:
+            for bad in (None, [1], {"a": 1}):
+                stranger.send(json.dumps({"type": "input", "forward": bad, "strafe": bad, "turn": bad}))
+            assert _answer(stranger, {"type": "ping", "id": 1}, ("pong",))["type"] == "pong"
+        with _ws(world.url) as owner:
+            assert _answer(owner, {"type": "join", "name": "Owner", "kind": "visitor", "token": world.token},
+                           ("joined",))["type"] == "joined"
+            owner.send(json.dumps({"type": "pose", "x": None, "y": [2], "heading": "east", "pitch": {}}))
+            for op, extra in (("play", {}), ("seek", {"seconds": [3]}), ("volume", {"volume": {"v": 1}})):
+                assert _answer(owner, {"type": "screen", "op": op, **extra}, ("control",))["type"] == "control"
+        with _ws(world.url) as being:
+            joined = _answer(being, {"type": "join", "name": "Ada", "kind": "being", "token": world.being,
+                                     "view": [224], "unnamed": "no", "audio": "yes", "media": {}, "depth": None},
+                             ("observation",))
+            assert joined["type"] == "observation", joined
+    finally:
+        out = world.output()
+        world.close()
+    assert "SCRIPT ERROR" not in out, out[-3000:]
