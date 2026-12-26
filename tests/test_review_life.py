@@ -27,6 +27,8 @@ and scripts/): each test fails without its fix.
 * its computer counts the words it meets within a bound (``Computer.vocabulary``);
 * an unreadable record of how it improves itself is kept aside and said, with any change to
   its code that was waiting to be measured (``improve.load_improver``);
+* the ordinary corpus practice and improve read never holds the journal, where no link can be
+  made too (``practice.corpus_without``: a hard link, else a copy, said);
 * the sleep marks what it consolidated at the end of a whole passage, never inside one a turn
   is still appending (``sleep.passage_end``);
 * rows practised by day are each taken into the correctness record once, after a redaction
@@ -697,6 +699,36 @@ def test_rows_practised_by_day_are_not_lost_when_the_morning_saves_nothing(tmp_p
     kept = CorrectnessLog()
     kept.load_state(morning_saved_nothing.state())                # saved this time
     assert ingest_live(log, kept) == 0 and len(kept) == 3
+
+
+def test_the_ordinary_corpus_never_holds_the_journal_where_no_link_can_be_made(tmp_path, text_dir,
+                                                                             monkeypatch, capsys):
+    """Practice and improve read "ordinary" text without the journal (their told family
+    trains on its questions verbatim): a directory of links to the corpus but the journal.
+    Where no link could be made, the whole corpus was used instead, journal and all, without
+    a word."""
+    import os
+    import shutil
+
+    from brain.agency import practice as P
+    from brain.data.text import find_text
+
+    corpus = tmp_path / "text"
+    shutil.copytree(text_dir, corpus)
+    journal = corpus / "learned" / "journal.txt"
+    journal.parent.mkdir()
+    journal.write_text("What is a zebra?\nA striped horse.\n\n", encoding="utf-8")
+
+    def refuse(*args, **kwargs):
+        raise OSError(1, "Operation not permitted")
+
+    monkeypatch.setattr(Path, "symlink_to", refuse)
+    monkeypatch.setattr(os, "link", refuse)
+    with P.corpus_without(corpus, [journal]) as ordinary:
+        found = find_text(ordinary)
+        assert found and all("zebra" not in p.read_text(encoding="utf-8") for p in found)
+        assert len(found) == len(find_text(corpus)) - 1
+    assert "copy" in capsys.readouterr().out
 
 
 # ------------------------------------------------------------------ changing its code
