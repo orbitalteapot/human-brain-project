@@ -5281,10 +5281,19 @@ def cmd_restore(args) -> int:
 def restore_night(args) -> int:
     """./hbp restore --from USER@HOST:PATH [--night YYYY-MM-DD]: one of the nightly backup's nights
     (the newest without --night) back into this machine's volumes, owners and modes as they were;
-    on a machine with no settings (a new disk), its settings and tokens first (with your own ssh
-    to that machine). Then as ``cmd_restore``: refused, before stopping anything, where a volume
-    already holds a life (unless --force); each volume emptied and filled from that night, as root
-    in a container of the image on this machine's network (straight to the backup machine)."""
+    on a machine with no settings (a new disk), its settings first (with your own ssh to that
+    machine). A night holds no key nor token (``brain/backup.py`` ``SECRETS``): ./hbp up makes the
+    research and page tokens and the anchor key again, the rest is paired again (``without_keys``),
+    and the volumes come through this machine's own backup key, made by ./hbp backup --schedule.
+    Then as ``cmd_restore``: refused, before stopping anything, where a volume already holds a life
+    (unless --force); each volume emptied and filled from that night, as root in a container of the
+    image on this machine's network (straight to the backup machine)."""
+    without_keys = ("./hbp up makes the research and page tokens and the anchor key again (re-baseline the "
+                        "anchors); pair the rest again: the world's being token (./hbp setup spark "
+                        "--being-token-file FILE), the gateway's key (./hbp pair gateway), the code writer's key "
+                        "(./hbp setup gateway --code-writer-key-file FILE), the console's token (./hbp console "
+                        "token), the enrolled devices (enrol them again) and this backup's own key (./hbp backup "
+                        "--schedule nightly --to ...)")
     home = hbp_home()
     B = backup_module()
     cfg_now = load(home, required=False) if (home / "hbp.json").exists() else defaults()
@@ -5309,8 +5318,13 @@ def restore_night(args) -> int:
         got = subprocess.run(target.rsync("-a", target.remote(f"{night}/settings") + "/", f"{home}/"))
         if got.returncode != 0 or not (home / "hbp.json").exists():
             raise SystemExit(f"The night {night}'s settings did not come back ({got.returncode}).")
-        print(f"Your settings and tokens are back in {home} (from the night {night}).")
+        print(f"Your settings are back in {home} (from the night {night}), without the keys and tokens: a backup "
+              f"never holds them. {without_keys}.")
         target = backup_target_of(load(home), home, args.source)
+    if not (home / BACKUP_STATE / B.KEY).is_file():
+        raise SystemExit(f"The volumes come from {args.source} through this machine's own backup key, which no backup "
+                         f"holds: ./hbp backup --schedule nightly --to {args.source} makes it and says how to let it in "
+                         f"there; then ./hbp restore --from {args.source} --night {night.split('.')[0]} again.")
     cfg, home, docker = prepared(args)
     missing = missing_images(cfg, docker)
     if missing:
@@ -5345,8 +5359,9 @@ def restore_night(args) -> int:
                     f"cp /state/known_hosts /tmp/known_hosts 2>/dev/null; find /v -mindepth 1 -delete && {fetch}"])
     anchors = (", and re-baseline the anchors (./hbp record --net python -m brain.research.anchor rebase ...)"
                if cfg["spark"].get("anchors") else "")
-    print(f"Restored the night {night} from {args.source}. Before the life starts: run every withdrawal made since "
-          f"that night again{anchors} (docs/operations.md, section 9). Then ./hbp up.")
+    print(f"Restored the night {night} from {args.source}: every volume it holds, each file with its owner, and no "
+          f"key nor token (a backup holds none). Before the life starts: run every withdrawal made since that night "
+          f"again{anchors} (docs/operations.md, section 9). Then ./hbp up: {without_keys}.")
     return 0
 
 

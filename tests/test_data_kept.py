@@ -721,10 +721,20 @@ def test_hbp_restores_a_chosen_night_settings_first_on_a_new_machine(tmp_path, m
     source = f"me@nas.lan:{tmp_path / 'nas' / 'hbp'}"
     with pytest.raises(SystemExit, match="No night 2027-02-01"):
         _hbp_run(hbp, tmp_path, monkeypatch, "restore", "--from", source, "--night", "2027-02-01")
-    code, ran = _hbp_run(hbp, tmp_path, monkeypatch, "restore", "--from", source, "--night", "2027-01-05")
-    assert code == 0 and hbp.load(tmp_path / "hbp")["owner"]["name"] == "Kari"
+    # A night holds no key nor token: the settings come back, and the volumes wait for this
+    # machine's own backup key (./hbp backup --schedule makes it).
+    with pytest.raises(SystemExit, match="through this machine's own backup key, which no backup holds"):
+        _hbp_run(hbp, tmp_path, monkeypatch, "restore", "--from", source, "--night", "2027-01-05")
     out = capsys.readouterr().out
-    assert "Your settings and tokens are back" in out and "Restored the night 2027-01-05" in out
+    assert hbp.load(tmp_path / "hbp")["owner"]["name"] == "Kari"
+    assert "Your settings are back" in out and "without the keys and tokens" in out and "pair the rest again" in out
+    (tmp_path / "hbp" / hbp.BACKUP_STATE).mkdir(parents=True, exist_ok=True)
+    (tmp_path / "hbp" / hbp.BACKUP_STATE / "key").write_text("this machine's backup key")
+    code, ran = _hbp_run(hbp, tmp_path, monkeypatch, "restore", "--from", source, "--night", "2027-01-05")
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "Restored the night 2027-01-05" in out and "no key nor token" in out and "./hbp up makes" in out
+    assert "tokens are back" not in out
     fills = [c for c in ran if c[:3] == ["docker", "run", "--rm"] and "--network" in c and "host" in c]
     assert [c[c.index("-v") + 1].split(":")[0] for c in fills] == ["hbp_life-home", "hbp_record", "hbp_record-home"]
     script = fills[0][-1]
