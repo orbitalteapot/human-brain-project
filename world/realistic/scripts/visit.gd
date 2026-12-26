@@ -73,6 +73,7 @@ var _tts_voices: Dictionary = {}
 var _said_test := false
 var xr := false
 var join_token := ""                # sent with the join only (world/join_tokens.py)
+var _refused := ""                   # why the world's address was refused last (said once)
 var media_view                       # API 2: the film, the radio, a book's page, the remote (visit_media.gd)
 var research                         # sessions, markers, notes and the observer panel (visit_research.gd)
 var _house := {}                     # the house the world says it is (an imported home, today's variation)
@@ -122,15 +123,32 @@ func start(address: String, options: Dictionary) -> void:
 	_connect()
 
 
-## Opens the WebSocket to the world (again after it went away); the join is sent once it is
-## open (``_poll``).
-func _connect() -> void:
+## Opens the WebSocket to the world (again after it went away); the join, with the join
+## token, is sent once it is open (``_poll``). The world's name is resolved here, every
+## address it has must be on the home network, and the socket goes to that address (an
+## https certificate still checked against the name: address.gd for_home): a name made to
+## resolve elsewhere never takes the join token off the home network, and the check and
+## the connection use one resolution (Godot's WebSocketPeer would resolve the name again).
+## Refused, nothing is opened and nothing sent; it is tried again (``_poll``) in case the
+## name comes to resolve at home. The Host the world is sent is the address (WebSocketPeer
+## writes Host from the address it connects to, and a second Host header is refused by
+## conforming servers); the world asks no Host of a client that is not a browser.
+func _connect(resolve := Callable()) -> void:
 	ws = WebSocketPeer.new()
 	ws.inbound_buffer_size = 8 * 1024 * 1024
 	ws.outbound_buffer_size = 4 * 1024 * 1024
-	var err := ws.connect_to_url(url)
 	joined = false
-	_log("[i]connecting to %s ...[/i]" % url if err == OK else "[color=red]cannot connect to %s[/color]" % url)
+	var target: Dictionary = Address.for_home(url, resolve)
+	if str(target["error"]) != "":
+		if _refused != str(target["error"]):           # said once, not at every try
+			_refused = str(target["error"])
+			_log("[color=red]not connecting to %s: %s (the join token goes to the home network only)[/color]" % [
+				plain(url), plain(target["error"])])
+		return
+	_refused = ""
+	var tls: TLSOptions = TLSOptions.client(null, str(target["tls_name"])) if str(target["tls_name"]) != "" else null
+	var err := ws.connect_to_url(str(target["url"]), tls)
+	_log("[i]connecting to %s ...[/i]" % plain(url) if err == OK else "[color=red]cannot connect to %s[/color]" % plain(url))
 
 
 ## A token file of its own (FileAccess follows links: a link is not read).

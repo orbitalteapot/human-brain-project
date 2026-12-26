@@ -126,8 +126,9 @@ static func for_http(url: String, resolve := Callable()) -> Dictionary:
 ## would otherwise resolve the name again for every request, after the check: a name made to
 ## resolve to a home address for the check and to an internet one after (DNS rebinding)
 ## would have taken the calls, and a research token with them, off the home network. As
-## world/web_gateway.py connects to the address it checked. ``resolve``: name -> [address]
-## (tests); else the system's resolver. "error" says why it may not be used.
+## world/web_gateway.py connects to the address it checked. A ws:// or wss:// address (the
+## visit client's world) is pinned the same way. ``resolve``: name -> [address] (tests);
+## else the system's resolver. "error" says why it may not be used.
 static func for_home(url: String, resolve := Callable()) -> Dictionary:
 	var Minds = load("res://scripts/minds.gd")
 	var parts := split(url, "http", 0)
@@ -156,13 +157,13 @@ static func for_home(url: String, resolve := Callable()) -> Dictionary:
 	if address.length() < HOST_MIN_LEN:             # "::1": the same address, written out in full
 		address = _full_ipv6(address)
 	var named := "[%s]" % host if host.contains(":") else host
-	var default_port := 443 if parts["scheme"] == "https" else 80
+	var default_port := 443 if parts["scheme"] in ["https", "wss"] else 80
 	var direct := parts.duplicate()
 	direct["host"] = address
 	out["url"] = join(direct)
 	out["headers"] = PackedStringArray(["Host: %s" % (named if int(parts["port"]) == default_port
 		else "%s:%d" % [named, int(parts["port"])])])
-	if parts["scheme"] == "https" and not host.is_valid_ip_address():
+	if parts["scheme"] in ["https", "wss"] and not host.is_valid_ip_address():
 		out["tls_name"] = host
 	return out
 
