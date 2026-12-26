@@ -1285,15 +1285,19 @@ class Mind:
             f"progress is {self.progress_on_goal():+.1%}" if self.goal else "")
         if not why:
             return "[change] it has no reason to change itself yet: no request and no goal"
-        catalogue = "\n".join(f"  {path} — {summary}" for path, summary in editable_files(gate.repo))
+        editable = editable_files(gate.repo)
+        catalogue = "\n".join(f"  {path} — {summary}" for path, summary in editable)
         choice = self.instruments.word(
             f"You are helping a developing mind change its own code. Its reason: {why}\n"
             f"Files it may change:\n{catalogue}\n"
             f'Answer with JSON only: {{"files": [up to two paths from the list]}}.',
             max_new_tokens=120, purpose="change")
         picked = _first_json(choice) or {}
+        # Only paths from the list it was shown are read: a protected file, or one outside
+        # its repository (an absolute path, a ``..``), is never read into the next prompt.
+        offered = {path for path, _ in editable}
         files = [f for f in (picked.get("files") or []) if isinstance(f, str)]
-        files = [f for f in files if (gate.repo / f).is_file()][:2]
+        files = [f for f in dict.fromkeys(files) if f in offered and (gate.repo / f).is_file()][:2]
         if not files:
             return "[change] the voice did not pick a file it may change"
         sources = "\n\n".join(f"=== {f} ===\n{(gate.repo / f).read_text(encoding='utf-8')}" for f in files)

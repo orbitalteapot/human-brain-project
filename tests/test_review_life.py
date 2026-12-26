@@ -1,0 +1,310 @@
+"""Defects found by reviewing the life's code (its body, agency and memory, the entry points
+and scripts/): each test fails without its fix.
+
+* a person met just before a crash keeps an id no one else is given after it
+  (``PeopleMemory``: the ids it has given are kept the moment one is given);
+* the same words said again within half a minute are kept again where only one way brings
+  them, and a line brought both by the world and by the turn that answers it, once
+  (``LifeMemory.heard``, ``LifeMemory.said``);
+* its life memory keeps the last line of what it did lately, not of every page it ever read
+  (``LifeMemory._media``);
+* a life restarted in a container, where it gets the same process id as the life before it,
+  sweeps that life's day frames (``brain/embodiment/life.py``: ``sweep_day_frames``);
+* the activity chooser keeps its newest choices, not every one its life made
+  (``ActivityChooser.choices``);
+* the toolbox keeps the newest results of its calls, not every one its life made
+  (``ToolBox.history``), and a save of its tools cut short keeps the approvals it had
+  (``ToolBox.save_authored``);
+* the ``change`` action reads and offers its voice only files it may change, never a
+  protected one nor one outside its repository (``Mind._change_own_code``);
+* a life whose save fails as it stops still leaves the world and closes its memory and its
+  record (``live_in_world.save_and_close``, for ``live_in_world.py`` and ``run_life.py``).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+
+# ------------------------------------------------------------------ people's ids
+def test_a_person_met_before_a_crash_keeps_an_id_no_one_else_is_given(tmp_path):
+    """The lifelog keeps every row the moment it is lived, by the people memory's id of who
+    said it; the people memory was saved only at night and on a clean stop. A life that
+    crashed in the day lost the people it met that day, and the next life gave their ids to
+    the next people it met: Ingrid's words became Tobias's (his last conversation, what he
+    said on Tuesday, and what forgetting him would erase)."""
+    from brain.memory.recollection import LifeMemory
+
+    clock = {"t": 1_767_700_000.0}
+    root = tmp_path / "memory"
+    life = LifeMemory(root, clock=lambda: clock["t"], block=256, lists=16)
+    ingrid = life.heard("Ingrid", "I grew up by the sea.").person
+    life.log.close()                       # the crash: the rows are on disk, nothing was saved
+
+    clock["t"] += 3600.0
+    again = LifeMemory(root, clock=lambda: clock["t"], block=256, lists=16)
+    tobias = again.heard("Tobias", "Good morning.").person
+    try:
+        assert tobias.pid != ingrid.pid
+        theirs = again.log.rows(again.log.postings(f"who:{tobias.pid.lower()}").tolist())
+        assert [row["text"] for row in theirs] == ["Good morning."]
+    finally:
+        again.close()
+
+
+def test_the_same_words_said_again_are_kept_again_and_a_line_by_two_ways_once(tmp_path):
+    """A line said in the world reaches its life memory twice, by its observation and by the
+    turn that answers it, and was kept once by dropping any line heard or said again within
+    30 seconds. Where there is no world (talk.py, the page) that dropped what was really said
+    again: the owner's second "yes", its second "I don't know.". A line now comes in by the turn
+    as the world's only when the world brought it and no turn has claimed it yet."""
+    from brain.memory.recollection import LifeMemory
+    from world.api import Body, Heard, Observation
+
+    clock = {"t": 1_767_700_000.0}
+    life = LifeMemory(tmp_path / "memory", clock=lambda: clock["t"], block=256, lists=16)
+    try:
+        def texts(kind):
+            return [r["text"] for r in life.log.rows(life.log.postings(f"k:{kind}").tolist())]
+
+        life.heard("Marit", "yes")
+        life.said("I don't know.")
+        clock["t"] += 5.0
+        life.heard("Marit", "yes")
+        life.said("I don't know.")
+        assert texts("heard") == ["yes", "yes"] and texts("said") == ["I don't know.", "I don't know."]
+
+        # In the world: heard by its observation, then by the turn that answers it (kept once);
+        # its own words said by the turn, then heard back from the world (kept once).
+        clock["t"] += 60.0
+        line = Heard("Tobias", "Where is the ball?", 0.0, 1.0, 1.0)
+        life.observe(Observation(agent="Kit", tick=1, clock=10.0, day=0, heard=[line], body=Body()))
+        life.heard("Tobias", "Where is the ball?")
+        life.said("In the garden.")
+        clock["t"] += 0.2
+        echo = Heard("Kit", "In the garden.", 0.0, 0.0, 1.0, own=True)
+        life.observe(Observation(agent="Kit", tick=2, clock=10.0, day=0, heard=[echo], body=Body()))
+        assert texts("heard").count("Where is the ball?") == 1
+        assert texts("said").count("In the garden.") == 1
+        # Asked again, it is heard again (and its answer kept again).
+        clock["t"] += 5.0
+        life.observe(Observation(agent="Kit", tick=3, clock=10.0, day=0, heard=[line], body=Body()))
+        life.heard("Tobias", "Where is the ball?")
+        life.said("In the garden.")
+        clock["t"] += 0.2
+        life.observe(Observation(agent="Kit", tick=4, clock=10.0, day=0, heard=[echo], body=Body()))
+        assert texts("heard").count("Where is the ball?") == 2
+        assert texts("said").count("In the garden.") == 2
+    finally:
+        life.close()
+
+
+def test_the_ids_given_are_kept_beside_the_records_and_read_back_with_them(tmp_path):
+    from brain.memory.people import PeopleMemory
+
+    root = tmp_path / "people"
+    memory = PeopleMemory.load(root)
+    first = memory.perceive(name="Marit", when=0.0).person
+    memory.save()
+    second = memory.perceive(name="Ingrid", when=10.0).person   # not saved: the crash
+    loaded = PeopleMemory.load(root)
+    assert set(loaded.people) == {first.pid}
+    third = loaded.perceive(name="Tobias", when=20.0).person
+    assert third.pid not in (first.pid, second.pid)
+    # A memory with no folder writes nothing (a measure's, a test's).
+    PeopleMemory().perceive(name="Anna", when=0.0)
+    assert sorted(p.name for p in root.iterdir()) == sorted(["people.json", "views.npz", "issued.json"])
+
+
+def test_its_life_memory_keeps_the_last_line_of_what_it_did_lately_not_of_everything(tmp_path):
+    """To write a row only when what it is reading or watching changes, its life memory kept
+    the last line of every film, book and page it ever took in (each page on its computer
+    its own, with its text) for as long as it lived."""
+    from brain.memory.recollection import LifeMemory
+    from world.api import Body, Media, Observation
+
+    clock = {"t": 1_767_700_000.0}
+    life = LifeMemory(tmp_path / "memory", clock=lambda: clock["t"], block=256, lists=16)
+    try:
+        for n in range(2000):
+            clock["t"] += 1.0
+            page = Media(source="computer", title=f"Page {n}", item=f"https://example.org/{n}",
+                         text=f"what page {n} says")
+            life.observe(Observation(agent="Kit", tick=n, clock=10.0, day=0, media=[page], body=Body()))
+        assert len(life._media) <= 512, "the last line of every page it ever read"
+        rows = life.log.rows(life.log.postings("k:media").tolist())
+        assert sum(1 for r in rows if r.get("url") == "https://example.org/1999") == 1
+        # What it is doing now is kept however many came before it: a new line, not a first look.
+        clock["t"] += 1.0
+        page = Media(source="computer", title="Page 1999", item="https://example.org/1999", text="more of it")
+        life.observe(Observation(agent="Kit", tick=2000, clock=10.0, day=0, media=[page], body=Body()))
+        assert life.log.row(life.last_row)["text"] == "more of it"
+    finally:
+        life.close()
+
+
+# ------------------------------------------------------------------ day frames
+@pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="process start times are read from /proc")
+def test_a_restarted_life_with_the_same_process_id_sweeps_the_frames_of_the_one_before(tmp_path):
+    """In its container the life starts the same way every time, so it gets the same process
+    id as the life before it, which crashed. That life's day frames (up to ~17 GB a day) were
+    taken for this one's own and kept on the life's volume for ever."""
+    from brain.embodiment import life as lives
+    from brain.embodiment.life import OWNER_FILE, Recorder, sweep_day_frames
+
+    from test_world_sight import _cfg
+
+    before = tmp_path / "kit-before"                  # as the life before wrote it, same pid
+    before.mkdir()
+    (before / OWNER_FILE).write_text(f"{os.getpid()}\n")
+    (before / "0.npy").write_bytes(b"\0" * 1024)
+    marked = tmp_path / "kit-marked"                  # same pid, another process's start
+    marked.mkdir()
+    (marked / OWNER_FILE).write_text(f"{os.getpid()}\n0:1\n")
+
+    recorder = Recorder(_cfg(), 0, "kit", limit=6, spill=tmp_path)
+    try:
+        assert not before.exists() and not marked.exists(), "the life before's frames are swept"
+        owner = (recorder.spill / OWNER_FILE).read_text().split()
+        assert owner == [str(os.getpid()), lives._started(os.getpid())]
+        assert sweep_day_frames(tmp_path) == [], "its own folder is never swept"
+    finally:
+        recorder.close()
+
+
+# ------------------------------------------------------------------ choosing activities
+def test_the_chooser_keeps_its_newest_choices_not_every_one_its_life_made():
+    """A choice of what to read can be made every tick (the motor cortex picks "read" by a
+    shelf while the world does not hand it the book); each was kept in memory for as long as
+    the process lived, though only the last 200 were ever saved."""
+    from brain.embodiment.activities import ActivityChooser
+    from world.api import Action, Body, Observation, Seen
+
+    chooser = ActivityChooser(seed=0)
+    shelf = [Seen(id="book1", kind="book", distance=1.0, bearing=0.0, state={"title": "Moomins"})]
+    for tick in range(1000):
+        obs = Observation(agent="Kit", tick=tick, clock=10.0, day=0, seen=shelf, body=Body())
+        assert chooser.fill(Action(verb="read"), obs).target == "book1"
+    assert len(chooser.choices) <= 200 and chooser.choices[-1][0] == 999
+    assert chooser.state()["choices"] == chooser.choices
+
+
+# ------------------------------------------------------------------ the toolbox
+def test_the_toolbox_keeps_the_newest_results_not_every_one_its_life_made(tmp_path):
+    from brain.agency.tools import ToolBox
+
+    box = ToolBox(workspace=tmp_path)
+    box.add("echo", "say it back", lambda text: text, text="str")
+    for n in range(1000):
+        assert box.call("echo", text=str(n)).ok
+    assert len(box.history) <= 256, "every call its life made, kept in memory"
+    assert box.history[-1].value == "999"
+
+
+def test_a_save_of_its_tools_cut_short_keeps_the_approvals_it_had(tmp_path, monkeypatch):
+    """The manifest of what a person approved was written in place: a save cut short (a full
+    disk) left half of it, which reads as no manifest, so every tool approved before came
+    back unapproved, and the next save wrote a manifest without them, for good."""
+    from brain.agency.tools import ToolBox
+
+    box = ToolBox(workspace=tmp_path, timeout=20.0)
+    box.propose("double", "doubles", "def double(x):\n    return 2 * int(x)\n", x="int")
+    box.approve("double")
+    box.save_authored()
+    box.propose("triple", "triples", "def triple(x):\n    return 3 * int(x)\n", x="int")
+    box.approve("triple")
+    real_text, real_bytes = Path.write_text, Path.write_bytes
+
+    def cut(real):
+        def write(self, data, *args, **kwargs):
+            if self.name.startswith("approved.json"):
+                real(self, data[: len(data) // 2], *args, **kwargs)
+                raise OSError(28, "No space left on device")
+            return real(self, data, *args, **kwargs)
+        return write
+
+    monkeypatch.setattr(Path, "write_text", cut(real_text))
+    monkeypatch.setattr(Path, "write_bytes", cut(real_bytes))
+    with pytest.raises(OSError):
+        box.save_authored()
+    monkeypatch.undo()
+    later = ToolBox(workspace=tmp_path, timeout=20.0)
+    assert later.restore() == ["double"] and later.call("double", x=4).value == 8
+
+
+# ------------------------------------------------------------------ changing its code
+def test_its_voice_is_shown_only_files_it_may_change(tmp_path, monkeypatch):
+    """The ``change`` action asked its voice to pick from the files it may change, then read
+    whatever path came back, if it was a file: a protected one, or one outside its repository
+    by an absolute path, whose contents went into the voice's next prompt."""
+    import torch
+
+    from brain.agency.mind import Instruments
+    from brain.config import Config
+    from brain.guard import containment
+    from brain.guard.selfchange import SelfChange
+    from test_mind_round2 import make_mind
+    from test_tuning import Voice, _repo
+
+    cfg = dataclasses.replace(
+        Config(), model_dim=64, transformer_heads=4, memory_dim=96, transformer_layers=1,
+        frame_encoder_layers=1, temporal_encoder_layers=1, auditory_layers=1, text_encoder_layers=1,
+        language_production_layers=1, narrative_layers=1, video_frames=2, num_object_slots=3,
+        workspace_audio_tokens=4, workspace_text_tokens=4, workspace_memory_tokens=2,
+        text_tokens=32, param_dtype="fp32", episodic_capacity=200)
+    repo = _repo(tmp_path)
+    outside = tmp_path / "owner-secrets.txt"
+    outside.write_text("THE OWNER'S KEY\n")
+    monkeypatch.setattr(containment, "available", lambda: (False, "test"))
+    diff = ("```diff\n--- a/brain/habits.py\n+++ b/brain/habits.py\n@@ -1,3 +1,3 @@\n"
+            ' """Small habits."""\n \n-PATIENCE = 1\n+PATIENCE = 2\n```')
+    for picked in (str(outside), "../owner-secrets.txt", "tests/test_habits.py"):
+        voice = Voice([f'{{"files": ["{picked}"]}}', diff])
+        torch.manual_seed(0)
+        mind = make_mind(cfg, instruments=Instruments(voice=voice))
+        mind.selfchange = SelfChange(repo, mode="propose", record=tmp_path / "changes.jsonl")
+        said = mind.write_change("I give up on questions too quickly.")
+        assert said == "[change] the voice did not pick a file it may change", picked
+        assert len(voice.prompts) == 1 and "OWNER'S KEY" not in "".join(voice.prompts)
+        assert mind.last_change is None
+
+
+# ------------------------------------------------------------------ stopping
+def test_a_life_whose_save_fails_as_it_stops_still_closes(monkeypatch):
+    """A stop runs ``save`` and then ``close``; when ``save`` raised (a full disk, at its
+    episodes, the biggest file), ``close`` never ran: its people memory (saved after the
+    episodes) was lost, its lifelog not flushed to the disk, the record's ``life.stop`` never
+    written, and its body left standing in the world."""
+    import argparse
+
+    import live_in_world
+    import run_life
+
+    done = []
+
+    class Living:
+        def __init__(self, *args, **kwargs):
+            self.research = None
+
+        def run(self, ticks=None):
+            done.append("lived")
+
+        def save(self):
+            done.append("save")
+            raise OSError(28, "No space left on device")
+
+        def close(self, reason="closed"):
+            done.append("closed")
+
+    monkeypatch.setattr(live_in_world, "Living", Living)
+    args = argparse.Namespace(port=0, ticks=1)
+    with pytest.raises(OSError):
+        run_life.live(args, None, None)
+    assert done == ["lived", "save", "closed"]

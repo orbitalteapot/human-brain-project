@@ -461,7 +461,7 @@ class Recorder:
             Path(spill).mkdir(parents=True, exist_ok=True)
             sweep_day_frames(spill)
             self.spill = Path(tempfile.mkdtemp(prefix=f"{name or 'day'}-", dir=str(spill)))
-            (self.spill / OWNER_FILE).write_text(f"{os.getpid()}\n")
+            (self.spill / OWNER_FILE).write_text(f"{os.getpid()}\n{_started(os.getpid())}\n")
         self._spilled: Dict[int, object] = {}       # stretch index -> its frames' file
         self.length = int(cfg.sequence_length)
         self.limit = max(int(DAY_TICKS_KEPT if limit is None else limit), self.length)
@@ -608,7 +608,8 @@ class Recorder:
 DAY_FRAMES_DIR_ENV = "HBP_DAY_FRAMES_DIR"
 
 
-#: The file in a day's frame folder that names the process it belongs to.
+#: The file in a day's frame folder that names the process it belongs to: its id, and on
+#: the next line when it started (``_started``).
 OWNER_FILE = "owner.pid"
 
 
@@ -622,11 +623,34 @@ def _alive(pid: int) -> bool:
     return True
 
 
+def _started(pid: int) -> str:
+    """When process ``pid`` started, as this machine tells it apart from a later process given
+    the same id: the boot's id and the process's start in clock ticks since boot (Linux's
+    ``/proc``); "" where that cannot be read (another system, or no such process). A life in
+    its container starts the same way every time and so gets the same id as the life before
+    it: the id alone cannot say whether a folder is this process's or a crashed one's."""
+    from pathlib import Path
+
+    try:
+        ticks = Path(f"/proc/{int(pid)}/stat").read_text().rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError, ValueError):
+        return ""
+    try:
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:
+        boot = ""
+    return f"{boot}:{ticks}"
+
+
 def sweep_day_frames(spill) -> List[str]:
     """Delete the day-frame folders whose process has ended. A life that crashed or was
     killed never ran ``close``, and its day's frames (up to ~17 GB a day at 448 px) would
     otherwise stay on disk for ever; those frames are of no use to anyone, since only that
-    process's night could relive them. A folder with no owner file, or an owner still
+    process's night could relive them. A folder's process is running when a process with its
+    id started when its owner file says (``_started``); where start times cannot be read, or
+    for an owner file without one, when its id is this process's or a running one's (but on a
+    machine that reads start times, a file without one and with this process's id is an earlier
+    process's: this one writes its start). A folder with no owner file, or an owner still
     running, is left alone. Returns the names of the folders removed."""
     import shutil
     from pathlib import Path
@@ -640,10 +664,18 @@ def sweep_day_frames(spill) -> List[str]:
         if not folder.is_dir() or not owner.is_file():
             continue
         try:
-            pid = int(owner.read_text().strip())
-        except (OSError, ValueError):
+            words = owner.read_text().split()
+            pid = int(words[0])
+        except (OSError, ValueError, IndexError):
             continue
-        if pid == os.getpid() or _alive(pid):
+        started = words[1] if len(words) > 1 else ""
+        if started:
+            running = _started(pid) == started
+        elif pid == os.getpid():
+            running = not _started(pid)
+        else:
+            running = _alive(pid)
+        if running:
             continue
         shutil.rmtree(folder, ignore_errors=True)
         removed.append(folder.name)

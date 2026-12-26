@@ -253,6 +253,6 @@ def test_a_crashed_lifes_day_frames_are_swept_away_when_the_next_one_starts(tmp_
     recorder = Recorder(_cfg(), 0, "kit", limit=6, spill=tmp_path)
     assert not crashed.exists(), "a dead life's frames are swept"
     assert running.exists() and unowned.exists()
-    assert (recorder.spill / OWNER_FILE).read_text().strip() == str(os.getpid())
+    assert (recorder.spill / OWNER_FILE).read_text().split()[0] == str(os.getpid())
     assert sweep_day_frames(tmp_path) == [], "its own folder is never swept"
     recorder.close()

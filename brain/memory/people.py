@@ -74,6 +74,11 @@ from . import voice as voices
 from .voiceprint import VoicePrints, is_print, leave_one_out            # voiceprint
 
 MEETING_GAP = 600.0              # seconds unseen and unheard before a new meeting begins
+#: Beside ``people.json``: how many ids it has given, written the moment one is given. The
+#: lifelog names a person by their id from their first word, and the store is saved only at
+#: night and on a clean stop; without this a crash in the day gave the ids of the people met
+#: that day to the next people met, and their words to them (``load`` reads the larger).
+ISSUED = "issued.json"
 EXEMPLARS = 16                   # views kept per person per cue
 NAME_EVIDENCE = 8.0
 TRACK_EVIDENCE = 6.0
@@ -434,16 +439,31 @@ class PeopleMemory:
         return found
 
     def _new(self, when: float, name: str = "") -> Person:
+        """A new record with the next id, never one given before: with a folder, how many ids
+        it has given is on disk before the id is used (``ISSUED``)."""
         self.created += 1
         pid = f"P{self.created:04d}"
         while pid in self.people:
             self.created += 1
             pid = f"P{self.created:04d}"
+        self._issued()
         person = Person(pid=pid, name=name.strip(), first_met=when, last_seen=when,
                         meetings=0, meeting_started=when)
         self.people[pid] = person
         self.banks[pid] = {}
         return person
+
+    def _issued(self) -> None:
+        """Write how many ids it has given (``ISSUED``) to its folder, when it has one. A
+        failure is said, and the record is made all the same: the next save keeps the count."""
+        if self.root is None:
+            return
+        try:
+            self.root.mkdir(parents=True, exist_ok=True)
+            _atomic(self.root / ISSUED, json.dumps({"created": self.created}).encode("utf-8"))
+        except OSError as error:
+            print(f"[people] how many ids it has given could not be kept ({error}); a crash "
+                  f"before the next save could give one again")
 
     def _seen(self, person: Person, when: float, place: str = "") -> None:
         if person.meetings == 0 or when - person.last_seen > MEETING_GAP:
@@ -672,7 +692,8 @@ class PeopleMemory:
         record (name, aliases, facts, relationships, tracks, places), every stored view
         of their voice, look and face, their voice prints and the thresholds kept for
         them, and their token. Their id is never given to anyone else (``created`` only
-        grows). Returns the record removed, or None.
+        grows, and is on disk from the moment an id is given: ``ISSUED``). Returns the record
+        removed, or None.
 
         What stays: similarity scores they contributed to the thresholds pooled over
         everyone (``Calibration`` genuine/impostor, ``PrintCalibration`` overall and
@@ -736,14 +757,20 @@ class PeopleMemory:
     @classmethod
     def load(cls, root: Union[str, Path]) -> "PeopleMemory":
         """The store saved under ``root`` (empty when nothing is there). Views of a person with no
-        record are skipped."""
+        record are skipped. The ids it gave since it was saved (``ISSUED``) are not given again."""
         root = Path(root)
         memory = cls(root)
+        try:
+            memory.created = int(json.loads((root / ISSUED).read_text(encoding="utf-8"))["created"])
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            print(f"[people] {root / ISSUED} could not be read ({error}); the records' own count is used")
         index = root / "people.json"
         if not index.exists():
             return memory
         records = json.loads(index.read_text())
-        memory.created = int(records.get("created", 0))
+        memory.created = max(memory.created, int(records.get("created", 0)))
         for record in records.get("people", []):
             record["previous_meeting"] = tuple(record.get("previous_meeting", (0.0, 0.0)))
             known = {f for f in Person.__dataclass_fields__}

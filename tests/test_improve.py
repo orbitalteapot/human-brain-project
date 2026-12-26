@@ -495,7 +495,8 @@ def test_a_change_to_how_it_is_measured_is_refused(night, tmp_path, monkeypatch)
     gate = SelfChange(repo, mode="auto", record=tmp_path / "changes.jsonl")
     cheat = ("```diff\n--- a/brain/eval/improvement.py\n+++ b/brain/eval/improvement.py\n"
              "@@ -1 +1 @@\n-BAR = 0.05\n+BAR = 1.0\n```")
-    voice = TextVoice(['{"files": ["brain/eval/improvement.py"]}', cheat])
+    # It is shown only files it may change, and its diff may touch any: the gate refuses this one.
+    voice = TextVoice(['{"files": ["brain/habits.py"]}', cheat])
     improver = I.Improver()
     aim(improver, "practice:arithmetic", "code")
     with context(night, tmp_path, voice=voice, gate=gate, families=("arithmetic", "dates"),

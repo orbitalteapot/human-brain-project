@@ -107,8 +107,29 @@ FORM_MATCH = 0.6                 # a statement of the form a question asks for
 FORM_ROWS = 400                  # the newest statements of a form that are weighed
 RELEVANT = 0.2                   # below this a row is not a memory of what was asked
 FEEL_EVERY = 300.0               # seconds between rows of how it feels, at most
+#: Seconds within which a line the world brought and the turn that answers it, or its own
+#: words said by a turn and heard back from the world, are one line, kept once.
+SAME_LINE = 30.0
 GONE_AFTER = 60.0                # seconds out of sight before someone has left
 REPEAT_EVENT = 60.0              # the same event again within this is not a new row
+#: Things it is doing (a film, a book, a page on its computer: each page its own) whose last
+#: line it keeps, to write a row only when the line changes: past this many the newest half
+#: are kept. Every page it ever read was kept, with its text, for as long as it lived.
+MEDIA_KEPT = 512
+
+
+@dataclass
+class _Line:
+    """A line kept lately, to keep it once when it comes in two ways (``SAME_LINE``): when, its
+    words, whether the world brought it (an observation) rather than a turn, whether a turn
+    has taken it as its own since, and, for a line heard, who said it and its row."""
+
+    t: float
+    text: str
+    world: bool
+    claimed: bool = False
+    recognition: Optional[Recognition] = None
+    row: Optional[int] = None
 
 
 @dataclass
@@ -480,10 +501,10 @@ class LifeMemory:
         self.diary_prefix: Optional[Path] = None   # <checkpoint>: where its diary is kept
         self.paused = False
         self._pending: List[int] = []
-        self._heard_recently: Deque[Tuple[float, str, Recognition]] = deque(maxlen=64)
+        self._heard_recently: Deque[_Line] = deque(maxlen=64)
         self.last_heard_row: Optional[int] = None
         self._moments_since_recall = 0
-        self._said_recently: Deque[Tuple[float, str]] = deque(maxlen=32)
+        self._said_recently: Deque[_Line] = deque(maxlen=32)
         self._things: Dict[str, Tuple[str, str]] = {}
         self._media: Dict[str, str] = {}
         self._events: Dict[str, float] = {}
@@ -526,16 +547,21 @@ class LifeMemory:
     # ------------------------------------------------------------- conversation
     def heard(self, speaker: str, text: str, waveform: Optional[np.ndarray] = None,
               rate: int = 16_000, channel: str = "") -> Optional[Recognition]:
-        """Someone said ``text`` to it. Who (recognised or met), and the words, kept."""
+        """Someone said ``text`` to it (the turn that answers it: ``Mind.turn``, a session's
+        ``respond``). Who (recognised or met), and the words, kept. A line the world brought a
+        moment ago (``observe``) that no turn has taken yet is this one, kept already
+        (``SAME_LINE``); anything else is kept, the same words said again included."""
         text = str(text or "").strip()
         if not text or self.paused:
             return None
         now = self.now()
-        for t, said, recognition in reversed(self._heard_recently):
-            if said == text and now - t < 30.0:            # the world already kept it
+        for line in reversed(self._heard_recently):
+            if line.world and not line.claimed and line.text == text and now - line.t < SAME_LINE:
+                line.claimed = True                        # the world already kept it
+                recognition = line.recognition
                 self.speaker = recognition
                 pid = recognition.person.pid if recognition.person is not None else ""
-                self._recall_for(text, pid, exclude=(self.last_heard_row,))
+                self._recall_for(text, pid, exclude=(line.row,) if line.row is not None else ())
                 return recognition
         name = "" if speaker in ("", "someone", "you", "being") else speaker
         cues: Dict[str, np.ndarray] = {}
@@ -549,11 +575,12 @@ class LifeMemory:
         return self._heard_from(recognition, text, now, channel=channel or ("voice" if listened else ""))
 
     def _heard_from(self, recognition: Recognition, text: str, now: float, channel: str = "",
-                    extra: Optional[Dict[str, object]] = None) -> Recognition:
+                    extra: Optional[Dict[str, object]] = None, world: bool = False) -> Recognition:
         """Keep an utterance from a recognised (or unknown) speaker: a ``heard`` row with who said
         it, the channel and who else was present; their record learns what they said; they become
-        the current speaker; and what it remembers about the words is recalled. Returns the
-        recognition, its person refreshed from the people store."""
+        the current speaker; and what it remembers about the words is recalled. ``world``: the
+        world brought it (``observe``), and the turn that answers it will bring it again. Returns
+        the recognition, its person refreshed from the people store."""
         person = recognition.person
         pid = person.pid if person is not None else ""
         if pid:
@@ -570,19 +597,29 @@ class LifeMemory:
             person = self.people.people.get(person.pid) or recognition.person
             recognition.person = person
         self.speaker = recognition
-        self._heard_recently.append((now, text, recognition))
+        self._heard_recently.append(_Line(now, text, world, recognition=recognition, row=row))
         self._recall_for(text, pid, exclude=(row,) if row is not None else ())
         return recognition
 
-    def said(self, text: str) -> Optional[int]:
-        """Its own words, kept exactly."""
+    def said(self, text: str, heard_back: bool = False) -> Optional[int]:
+        """Its own words, kept exactly. Said by a turn (``on_said``), and heard back when it
+        says them in a world (``heard_back``, from ``observe``): one line, kept once
+        (``SAME_LINE``). Heard back, words said lately are not kept again; said by a turn, only
+        words the world brought back a moment ago that no turn has taken are this line, so the
+        same words said again are kept again."""
         text = str(text or "").strip()
         if not text or self.paused:
             return None
         now = self.now()
-        if any(said == text and now - t < 30.0 for t, said in self._said_recently):
-            return None
-        self._said_recently.append((now, text))
+        for line in reversed(self._said_recently):
+            if line.text != text or now - line.t >= SAME_LINE:
+                continue
+            if heard_back:
+                return None
+            if line.world and not line.claimed:
+                line.claimed = True
+                return None
+        self._said_recently.append(_Line(now, text, heard_back))
         to = self.speaker.person.pid if self.speaker and self.speaker.person else ""
         row = self.write({"t": now, "k": "said", "who": "me", "name": "me", "to": to,
                           "text": text})
@@ -675,7 +712,7 @@ class LifeMemory:
             if not heard.text:
                 continue
             if heard.own:
-                self.said(heard.text)
+                self.said(heard.text, heard_back=True)
                 continue
             if heard.speaker == "film":
                 continue                                   # the screen's words: media rows
@@ -692,7 +729,7 @@ class LifeMemory:
                 recognition = self.people.perceive(voice, name=heard.speaker, when=now, place=self.place)
             else:
                 recognition = Recognition(None)
-            self._heard_from(recognition, heard.text, now, channel="world")
+            self._heard_from(recognition, heard.text, now, channel="world", world=True)
 
         for event in getattr(obs, "events", []) or []:
             event = str(event)
@@ -707,7 +744,10 @@ class LifeMemory:
             line = media.text or ""
             if self._media.get(key) != line:
                 first = key not in self._media
+                self._media.pop(key, None)                 # the newest last
                 self._media[key] = line
+                if len(self._media) > MEDIA_KEPT:
+                    self._media = dict(list(self._media.items())[-(MEDIA_KEPT // 2):])
                 verb = {"screen": "watching", "book": "reading", "music": "listening to",
                         "computer": "reading"}.get(media.source, "with")
                 title = media.title or ("my computer" if media.source == "computer" else "")

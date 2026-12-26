@@ -98,6 +98,11 @@ from typing import Any, Callable, Dict, List, Optional
 #: most; this only has to stop a tool that prints forever from filling the brain's memory.
 OUTPUT_LIMIT = 1_000_000
 
+#: How many results of its calls a toolbox keeps (``ToolBox.history``), the newest: what it
+#: called lately, for a person to look at. Every one its life made, each with up to two
+#: streams of ``OUTPUT_LIMIT``, was kept for as long as the process lived.
+HISTORY = 256
+
 #: Where approvals are kept between sessions: name -> hash of the exact source a person
 #: approved, with its description, parameters and network grant. Written only from
 #: ``approve()``; never inferred from anything the being wrote.
@@ -175,7 +180,7 @@ class ToolBox:
         self.timeout = timeout
         self.memory_bytes = memory_bytes        # address space of an authored tool's child
         self.file_bytes = file_bytes            # largest single file it may write
-        self.history: List[ToolResult] = []
+        self.history: List[ToolResult] = []      # the newest ``HISTORY`` results
         # What the last sandboxed run actually got, so nobody has to take the docstring's
         # word for it: whether the network namespace was entered, and which limits the
         # platform refused.
@@ -275,6 +280,7 @@ class ToolBox:
         else:
             result = self._call_in_process(tool, arguments)
         self.history.append(result)
+        del self.history[:-HISTORY]
         return result
 
     def _call_in_process(self, tool: Tool, arguments: Dict[str, Any]) -> ToolResult:
@@ -490,6 +496,10 @@ class ToolBox:
         review and are never restored as approved. Descriptions are escaped so one
         cannot close the header's docstring and put code above the reviewed source.
 
+        Each file is written whole beside its place and then put there, the manifest last:
+        a save cut short (a full disk, a crash) leaves the files and the approvals of the save
+        before, never half a manifest, which reads as none and lost every approval for good.
+
         Returns the tool files written, approved first.
         """
         directory = Path(directory or (self.workspace / "tools"))
@@ -514,10 +524,10 @@ class ToolBox:
                 path = waiting
                 path.parent.mkdir(parents=True, exist_ok=True)
             header = _header(tool.description, approved, tool.needs_network)
-            path.write_bytes((header + tool.source).encode("utf-8"))
+            _replace(path, (header + tool.source).encode("utf-8"))
             written.append(path)
         if manifest:
-            (directory / MANIFEST).write_text(json.dumps(manifest, indent=2, sort_keys=True))
+            _replace(directory / MANIFEST, json.dumps(manifest, indent=2, sort_keys=True).encode("utf-8"))
         return written
 
     def restore(self, directory: Optional[Path] = None) -> List[str]:
@@ -736,6 +746,13 @@ def _header(description: str, approved: bool, needs_network: bool) -> str:
     network = " Needs network: True." if needs_network else ""
     return (f'"""{_inert(description)}\n\nWritten by the being. '
             f'Approved: {approved}.{network}\n"""\n\n')
+
+
+def _replace(path: Path, data: bytes) -> None:
+    """``data`` at ``path``, written whole beside it and then renamed over it."""
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_bytes(data)
+    os.replace(temporary, path)
 
 
 def _read_manifest(path: Path) -> Dict[str, Dict[str, Any]]:
