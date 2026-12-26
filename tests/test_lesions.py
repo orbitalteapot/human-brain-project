@@ -501,3 +501,40 @@ def test_the_memory_battery_also_measures_the_brains_own_hippocampus(made):
     assert silenced["result"]["hippocampus"]["recall"] == pytest.approx(found["chance"])
     life = {k: v for k, v in intact["result"].items() if k != "hippocampus"}
     assert {k: v for k, v in silenced["result"].items() if k != "hippocampus"} == life
+
+
+def test_a_self_measure_says_what_carried_its_result(made):
+    """On a fork, the self-state measure is computed again with the self silenced: built to read
+    its self tokens, its result is the self's; with a policy that does not read them, a result
+    survives the self's lesion and is reported as not the self's. Off a fork the check is skipped,
+    and says so."""
+    import copy
+
+    from brain.agency.mind import Mind
+    from brain.interface import InteractionSession
+    from brain.research import batteries
+    import lesion_study
+
+    brain, _, cfg, _ = made
+    built = copy.deepcopy(brain)
+    built.basal_ganglia = lesion_study.ReadsItself(built)
+    mind = Mind(InteractionSession(built, cfg, torch.device("cpu")))
+    args = {"permutations": 200}
+    off = batteries.measure("selfstate", batteries.Context(mind=mind, seed=0), args)
+    assert off["carried_by"] == {"skipped": "only on a fork: it silences parts of the brain"}
+    on = batteries.measure("selfstate", batteries.Context(mind=mind, seed=0, forked=True), args)
+    assert on["summary"]["verdict"] == "above chance" and on["result"] == off["result"]
+    carried = on["carried_by"]
+    assert list(carried["parts"]) == ["self_system"] and carried["parts"]["self_system"]["depends"]
+    assert carried["verdict"] == "carried by self_system" and carried["carried"]
+    # The same measure on a brain whose choices ignore the self: whatever it finds is not the self's.
+    other = copy.deepcopy(brain)
+    other.basal_ganglia = lesion_study.ReadsItself(other)
+    other.prefrontal_cortex._forward_pre_hooks.clear()
+    other.basal_ganglia.seen = torch.randn(1, 5, cfg.model_dim)      # a fixed reading, not its own
+    row = batteries.measure("selfstate", batteries.Context(mind=Mind(InteractionSession(other, cfg, torch.device("cpu"))),
+                                                           seed=0, forked=True), args)
+    assert not row["carried_by"]["carried"]
+    assert row["carried_by"]["verdict"] in ("nothing above chance to carry",
+                                            "not carried by self_system: it survives their lesion, so it is not theirs")
+    assert batteries.BATTERIES["embodied"].claims and batteries.BATTERIES["memory"].claims == ()

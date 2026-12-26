@@ -41,7 +41,15 @@ lesions        which part of its brain does which job: every part of the brain's
 =============  ==================================================================  ========
 
 Every measure leaves the session as it found it, except ``practice``. Nothing here may run
-on the life itself: only on a fork (``brain/research/fork.py``). ``ForkTarget.measure`` is the
+on the life itself: only on a fork (``brain/research/fork.py``).
+
+**What carried it.** A measure of the self says which parts of the brain it claims to measure
+(``Battery.claims``, phrases of the region table: the self, its insula, the anterior cingulate,
+the temporoparietal junction, the eyes for the mirror). On a fork its row also has
+``carried_by``: the result computed again with each such part silenced (``brain/eval/lesions.py``)
+and whether its summary moved (a verdict, or a number by more than ``CARRIED``). A result that
+survives the lesion of every part it claims is reported as not theirs. That costs one more run
+of the measure per part it claims. ``ForkTarget.measure`` is the
 only caller that makes a ``Context`` with ``forked=True``, and ``lesions`` — which reaches
 inside the brain while it runs — refuses any other.
 """
@@ -107,6 +115,10 @@ class Battery:
     summarize: Callable[[Dict[str, Any]], Dict[str, Any]]
     note: str = ""
     standard: bool = True
+    #: The parts of the brain this measure claims to measure, as the region table names them
+    #: (``lesions.describes``): on a fork its result is computed again with each silenced, and
+    #: the row says whether it depends on them (``carried_by``).
+    claims: Tuple[str, ...] = ()
 
     def code(self) -> str:
         """A digest of the code that measures: the instrument's files and this one."""
@@ -458,26 +470,29 @@ BATTERIES: Dict[str, Battery] = {
     "awareness": Battery(
         "awareness", "1", ("brain/eval/awareness.py", "brain/eval/perturbation.py", "brain/eval/selfhood.py"),
         {"moments": None, "min_moments": 6, "kinds": None, "strength": 1.0, "null_draws": 40, "others": True},
-        _awareness, _awareness_summary),
+        _awareness, _awareness_summary, claims=("self", "insula", "anterior cingulate", "metacognition")),
     "selfother": Battery(
         "selfother", "1", ("brain/eval/selfother.py", "brain/agency/practice.py"),
-        {"per_structure": 12, "trained": True, "draws": 200}, _selfother, _selfother_summary),
+        {"per_structure": 12, "trained": True, "draws": 200}, _selfother, _selfother_summary,
+        claims=("self", "temporoparietal", "default mode")),
     "improvement": Battery(
         "improvement", "1", ("brain/eval/improvement.py", "brain/agency/practice.py"),
         {"n": 12}, _improvement, _improvement_summary),
     "drift": Battery(
         "drift", "1", ("brain/eval/drift.py", "brain/eval/perturbation.py"),
-        {"texts": None, "kinds": None, "strength": 1.0}, _drift, _drift_summary),
+        {"texts": None, "kinds": None, "strength": 1.0}, _drift, _drift_summary, claims=("self", "insula")),
     "memory": Battery(
         "memory", "1", ("brain/eval/memory.py", "brain/memory/recollection.py", "brain/memory/lifelog.py",
                         "brain/memory/people.py", "brain/eval/lesion_probes.py", "brain/regions/hippocampus.py"),
         {"quick": True, "hippocampus": True}, _memory, _memory_summary),
     "embodied": Battery(
         "embodied", "1", ("brain/eval/embodied.py",),
-        {"episodes": 4, "plumbing": False, "rooms": "reference"}, _embodied, _embodied_summary),
+        {"episodes": 4, "plumbing": False, "rooms": "reference"}, _embodied, _embodied_summary,
+        claims=("self", "visual cortex", "parietal")),
     "selfstate": Battery(
         "selfstate", "1", ("brain/eval/selfstate.py", "brain/selfhood/system.py", "brain/eval/selfhood.py"),
-        {"moments": None, "draws": 32, "permutations": 1000, "arm": "all"}, _selfstate, _selfstate_summary),
+        {"moments": None, "draws": 32, "permutations": 1000, "arm": "all"}, _selfstate, _selfstate_summary,
+        claims=("self", "insula")),
     "practice": Battery(
         "practice", "1", ("brain/agency/practice.py",), {"count": 20}, _practice, _practice_summary,
         note="changes the fork: it practises", standard=False),
@@ -493,19 +508,96 @@ STANDARD: Tuple[str, ...] = tuple(name for name, b in BATTERIES.items() if b.sta
 
 
 def measure(name: str, ctx: Context, args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """Run one measure; the ``measure`` row's data (without provenance)."""
+    """Run one measure; the ``measure`` row's data (without provenance). A measure that claims
+    parts of the brain (``Battery.claims``) also says, on a fork, whether its result is carried
+    by them (``carried_by``)."""
     battery = BATTERIES[name]
     merged = battery.merged(args)
     began = time.perf_counter()
     was_training = ctx.model.training
     ctx.model.eval()
     try:
-        result = plain(battery.run(ctx, merged))
+        if battery.claims:
+            result, carried = _carried_by(battery, ctx, merged)
+        else:
+            result, carried = plain(battery.run(ctx, merged)), None
     finally:
         ctx.model.train(was_training)
-    return {"name": name, "version": battery.full_version(), "result": result,
-            "summary": plain(battery.summarize(result)), "args": plain(merged), "seed": ctx.seed,
-            "seconds": round(time.perf_counter() - began, 3)}
+    row = {"name": name, "version": battery.full_version(), "result": result,
+           "summary": plain(battery.summarize(result)), "args": plain(merged), "seed": ctx.seed,
+           "seconds": round(time.perf_counter() - began, 3)}
+    if carried is not None:
+        row["carried_by"] = carried
+    return row
+
+
+#: How far a number of a measure's summary must move under a lesion to say the result depends
+#: on the part (its numbers are shares, accuracies, AUROCs and effects on 0-1 scales).
+CARRIED = 0.1
+#: Verdicts that say there was nothing above chance to carry.
+NOTHING = ("at chance", "not enough data", "insufficient")
+
+
+def _carried_by(battery: Battery, ctx: Context, args: Dict[str, Any]) -> Tuple[Any, Dict[str, Any]]:
+    """The measure's result, and what carried it: on a fork, computed again with each part it
+    claims silenced (``brain/eval/lesions.py``, the brain restored after each), and whether its
+    summary moved. A result that survives the lesion of every part it claims is not theirs.
+    Elsewhere (not a fork) the check is skipped, and says so."""
+    if not ctx.forked:
+        return plain(battery.run(ctx, args)), {"skipped": "only on a fork: it silences parts of the brain"}
+    from ..eval import lesions as L
+
+    life = getattr(getattr(ctx.session, "continuity", None), "life", None)
+    harness = L.Harness(ctx.model, getattr(life, "narrative", None))
+    table = {key: part.entry for key, part in harness.parts.items()}
+    parts = [key for key, entry in table.items() if L.describes(entry, key, battery.claims)]
+    with harness.recording():                    # the result itself, and the means for the lesions
+        result = plain(battery.run(ctx, args))
+    summary = plain(battery.summarize(result))
+    out: Dict[str, Any] = {"claims": list(battery.claims), "parts": {}}
+    for key in parts:
+        with harness.lesioned(key):
+            lesioned = plain(battery.summarize(plain(battery.run(ctx, args))))
+        moved = _moved(summary, lesioned)
+        out["parts"][key] = {"summary": lesioned, "depends": bool(moved), "moved": moved}
+    nothing = any(str(v) in NOTHING for _, v in _leaves(summary) if isinstance(v, str))
+    carrying = [k for k, v in out["parts"].items() if v["depends"]]
+    if not parts:
+        out["verdict"] = "no part the measure claims is in this brain"
+    elif carrying:
+        out["verdict"] = f"carried by {', '.join(carrying)}"
+    elif nothing:
+        out["verdict"] = "nothing above chance to carry"
+    else:
+        out["verdict"] = f"not carried by {', '.join(parts)}: it survives their lesion, so it is not theirs"
+    out["carried"] = bool(carrying)
+    return result, out
+
+
+def _leaves(value, path: str = "") -> List[Tuple[str, Any]]:
+    if isinstance(value, dict):
+        return [leaf for key, item in value.items() for leaf in _leaves(item, f"{path}.{key}")]
+    if isinstance(value, (list, tuple)):
+        return [leaf for i, item in enumerate(value) for leaf in _leaves(item, f"{path}[{i}]")]
+    return [(path, value)]
+
+
+def _moved(intact: Any, lesioned: Any) -> List[str]:
+    """Where two summaries differ: a verdict or flag that changed, or a number that moved by more
+    than ``CARRIED``."""
+    before, after = dict(_leaves(intact)), dict(_leaves(lesioned))
+    moved = []
+    for path in sorted(set(before) | set(after)):
+        a, b = before.get(path), after.get(path)
+        if isinstance(a, bool) or isinstance(b, bool) or isinstance(a, str) or isinstance(b, str):
+            if a != b:
+                moved.append(path)
+        elif isinstance(a, (int, float)) and isinstance(b, (int, float)):
+            if abs(float(a) - float(b)) > CARRIED:
+                moved.append(path)
+        elif (a is None) != (b is None):
+            moved.append(path)
+    return moved
 
 
 def names() -> List[str]:
