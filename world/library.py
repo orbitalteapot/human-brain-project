@@ -174,16 +174,24 @@ def load_transcript(path: Path) -> List[Line]:
 
 
 def _sidecars(path: Path) -> List[Path]:
-    """Subtitle files that belong to a film: ``Film.srt``, ``Film.en.srt``, ``Film.vtt``."""
+    """Subtitle files that belong to a film: ``Film.srt``, ``Film.en.srt``, ``Film.vtt`` (never
+    a link: its words are served, and a link may lead anywhere)."""
     found = []
     for suffix in SUBTITLE_SUFFIXES:
         exact = path.with_suffix(suffix)
-        if exact.exists():
+        if exact.exists() and not exact.is_symlink():
             found.append(exact)
     for candidate in sorted(path.parent.glob(f"{glob_escape(path.stem)}.*")):
-        if candidate.suffix.lower() in SUBTITLE_SUFFIXES and candidate not in found:
+        if candidate.suffix.lower() in SUBTITLE_SUFFIXES and candidate not in found and not candidate.is_symlink():
             found.append(candidate)
     return found
+
+
+def _transcript(path: Path) -> Optional[Path]:
+    """A film's transcription sidecar (``Film.transcript.jsonl``), if there is one that is not a
+    link."""
+    side = path.with_name(path.stem + TRANSCRIPT_SUFFIX)
+    return side if side.exists() and not side.is_symlink() else None
 
 
 def glob_escape(text: str) -> str:
@@ -556,7 +564,7 @@ class Library:
         or "" (none yet)."""
         for side in _sidecars(path):
             return side.suffix.lower().lstrip(".")
-        if path.with_name(path.stem + TRANSCRIPT_SUFFIX).exists():
+        if _transcript(path) is not None:
             return "transcript"
         try:
             import av
@@ -612,8 +620,8 @@ class Library:
             if lines:
                 break
         if not lines:
-            transcript = item.path.with_name(item.path.stem + TRANSCRIPT_SUFFIX)
-            if transcript.exists():
+            transcript = _transcript(item.path)
+            if transcript is not None:
                 lines = load_transcript(transcript)
         if not lines and item.dialogue == "embedded":
             lines = _embedded_subtitles(item.path)
@@ -723,11 +731,12 @@ def private_address(host: Optional[str]) -> bool:
 def router(library: Library):
     """The library's HTTP routes (FastAPI): the catalogue, film frames, dialogue and
     sound, book pages, and the files themselves (with ranges, for a browser's player).
-    Every route refuses a client that is not on the home network."""
+    Every route refuses a client that is not on the home network, a ``Host`` that is an
+    internet name (DNS rebinding) and another site's page (``Origin``), as the world does."""
     from fastapi import APIRouter, Depends, HTTPException
     from fastapi.responses import FileResponse, JSONResponse, Response
 
-    from .home_network import trusted_host
+    from .home_network import same_origin, trusted_host
 
     def home_network(request: Request) -> None:
         host = request.client.host if request.client else None
@@ -736,6 +745,9 @@ def router(library: Library):
         if not trusted_host(request.headers.get("host")):        # DNS rebinding: an internet name
             raise HTTPException(403, "the library answers home-network names only (an address, a "
                                      "local name, or a name in HBP_HOME_NAMES)")
+        if not same_origin(request.headers.get("origin"), request.headers.get("host")):
+            # Another site's page in a browser on the home network: as the world refuses it.
+            raise HTTPException(403, "the library takes requests from its own pages only")
 
     api = APIRouter(dependencies=[Depends(home_network)])
 
@@ -838,7 +850,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     print(f"The library ({len(library.items)} items) is at http://{args.host}:{args.port}/catalogue "
           "(home network only)")
-    uvicorn.run(create_app(library), host=args.host, port=args.port, log_level="warning")
+    from .home_network import uvicorn_proxy_options
+
+    uvicorn.run(create_app(library), host=args.host, port=args.port, log_level="warning",
+                **uvicorn_proxy_options())
     return 0
 
 

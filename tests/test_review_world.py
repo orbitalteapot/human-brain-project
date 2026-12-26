@@ -608,3 +608,29 @@ source = "sim"
             assert "only the life's account" in _json.loads(connection.recv(timeout=10))["error"]
     finally:
         server.stop()
+
+
+def test_the_library_reads_no_subtitles_through_a_link_and_takes_no_other_sites_page(tmp_path):
+    """A film's subtitle file that was a link (to anything shaped like subtitles elsewhere on
+    the world PC) was read and its words served; and the standalone library (``python -m
+    world.library serve``, for the realistic world) took requests from any site's page in a
+    browser on the home network, which the world's own routes refuse."""
+    from synthetic_library import write_library
+
+    from world.library import Library, create_app
+
+    root = write_library(tmp_path / "lib")
+    film = next(root.glob("films/*.mp4"))
+    secret = tmp_path / "elsewhere.srt"
+    secret.write_text("1\n00:00:00,000 --> 00:00:30,000\nthe owner's private words\n")
+    for side in film.parent.glob(film.stem + ".*"):
+        if side.suffix in (".srt", ".vtt"):
+            side.unlink()
+    film.with_suffix(".srt").symlink_to(secret)
+    film.with_name(film.stem + ".transcript.jsonl").symlink_to(secret)
+    library = Library(root)
+    item = next(i for i in library.items.values() if i.kind == "film")
+    assert not any("private" in line[2] for line in library.dialogue(item.id))
+    client = TestClient(create_app(library))
+    assert client.get("/catalogue").status_code == 200
+    assert client.get("/catalogue", headers={"Origin": "http://elsewhere.example"}).status_code == 403
