@@ -1,0 +1,677 @@
+"""Training trips (``./hbp trip``, ``brain/trip.py``, docs/trips.md): the whole life on a rented
+machine for a while, then home. No real ssh, rsync, Docker or network: the rented machine is a
+folder here, with stand-ins for ssh and rsync that log what they were asked and do it on that
+folder (the remote ./hbp's steps done by brain/trip.py itself), the Spark's Docker is a stand-in
+that runs brain/trip.py's steps on folders standing for its volumes, and the record's writer is
+the writer process's own code on a socket, as tests/test_research_recorder.py runs it."""
+
+from __future__ import annotations
+
+import contextlib
+import datetime as dt
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from brain import trip
+from brain.memory.people import PeopleMemory
+from brain.research import recorder as recorder_module
+from brain.research.participants import Registry, main as participants_main, trip_consent
+from brain.research.record import ResearchPaused, ResearchRecord, pause_of, rows, verify
+from brain.research.recorder import Recorder, RecorderRefused, RemoteRecord
+
+REPO = Path(__file__).resolve().parents[1]
+ME = os.getuid()
+HOST = "me@rented"
+
+
+def _load(name: str, path: Path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(name, loader)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    loader.exec_module(module)
+    return module
+
+
+hbp = _load("hbp_trip_cli", REPO / "hbp")
+
+
+def _oslo(*when) -> dt.datetime:
+    from zoneinfo import ZoneInfo
+
+    return dt.datetime(*when, tzinfo=ZoneInfo("Europe/Oslo"))
+
+
+# ------------------------------------------------------------------ a life to send
+def _people(folder: Path, seed: int = 0) -> None:
+    rng = np.random.default_rng(seed)
+
+    def voice():
+        return [(rng.standard_normal(16000 * 5).astype(np.float32) * 0.1, 16000)]
+
+    def embed(piece, rate):
+        return "speaker:abc", rng.standard_normal(192).astype(np.float32)
+
+    def face():
+        return [("face:fp1", rng.standard_normal(64).astype(np.float32))]
+
+    people = PeopleMemory(folder)
+    people.enrol_owner("Kari", voice(), embed=embed, faces=face())
+    people.enrol("Anna", voice(), embed=embed, faces=face())        # consented to version 2
+    people.enrol("Bo", voice(), embed=embed, faces=face())          # consented to version 3
+    people.save()
+
+
+def _life(life: Path) -> None:
+    """A life's home as its volume holds it, with what goes and what stays home."""
+    import torch
+
+    from brain.memory.lifelog import LifeLog
+
+    clone = life / trip.CLONE
+    checkpoints = clone / "checkpoints"
+    (checkpoints / "memory" / "diary").mkdir(parents=True)
+    torch.save({"model": {"w": torch.arange(4.0)}, "steps": 7}, checkpoints / "life.pt")
+    (checkpoints / "life.pt.config.json").write_text('{"preset": "tiny"}')
+    (checkpoints / "life.pt.night.json").write_text('{"night": "2027-01-14", "state": "ended", "how": "finished"}')
+    (checkpoints / "world.state").write_bytes(b"\x00mind state")
+    (checkpoints / "memory" / "diary" / "2027-01-14.json").write_text('{"text": "Anna came by."}')
+    LifeLog(checkpoints / "memory" / "lifelog").close()
+    _people(checkpoints / "memory" / "people")
+    fork = clone / "experiments" / "fork1" / "checkpoints" / "memory" / "people"
+    _people(fork, seed=1)                                          # a fork's copy of the stores
+    for rel, text in (("corpora/text/learned/journal.txt", "Anna told me her sister is Ingrid.\n"),
+                      ("corpora/text/own/mine.txt", "the owner's own book"),
+                      ("corpora/text/pg-1.txt", "a fetched book"), ("corpora/speech/a.flac", "speech"),
+                      ("research/.token", "t" * 43), ("research/.page-token", "p" * 43),
+                      ("workspace/helper.py", "print('hi')\n"), ("night.py", "# --stretch\n")):
+        (clone / rel).parent.mkdir(parents=True, exist_ok=True)
+        (clone / rel).write_text(text)
+    (life / ".config" / "hbp").mkdir(parents=True)
+    (life / ".config" / "hbp" / "world-being-token").write_text("b" * 43)
+    (life / ".brain").mkdir()
+    (life / ".brain" / "devices.json").write_text('{"keys": "secret"}')
+
+
+def _record(record: Path) -> None:
+    registry = Registry.at(record)
+    registry.add("Kari", "owner")
+    registry.add("Anna", "researcher", text_version="2")
+    registry.add("Bo", "researcher", text_version="3")
+    registry.save()
+    (record / ".token").write_text("r" * 43)
+    (record / "join").mkdir()
+    (record / "join" / "R01.token").write_text("j" * 43)
+    with ResearchRecord(record) as record_:
+        record_.event("heard", {"text": "hello there", "speaker": "Anna"}, who="Anna")
+        record_.event("said", {"text": "hello Anna", "to": "Anna"}, who="entity")
+
+
+def _people_views(life: Path, rel: str = f"{trip.CLONE}/checkpoints/memory/people") -> set:
+    with zipfile.ZipFile(life / rel / "views.npz") as views:
+        return set(views.namelist())
+
+
+def _socket(base: Path) -> Path:
+    path = base / "w.sock"
+    if len(os.fsencode(str(path))) > 100:
+        pytest.skip("the temporary folder's path is too long for a Unix socket")
+    return path
+
+
+# ------------------------------------------------------------------ consent and the record
+def test_who_may_go_on_a_trip_is_their_consent_texts_to_say(tmp_path, capsys):
+    """Version 3 adds training trips; version 2 still lets someone take part, and keeps their
+    biometric data at home on a trip. The owner and the household need no consent."""
+    assert trip_consent({"role": "researcher", "consent": {"text_version": "3"}})
+    assert not trip_consent({"role": "guest", "consent": {"text_version": "2"}})
+    assert trip_consent({"role": "owner"}) and trip_consent({"role": "household"})
+    _record(tmp_path)
+    assert Registry.at(tmp_path).allows("Anna")[0]                  # version 2 takes part as before
+    assert participants_main(["--root", str(tmp_path), "list"]) == 0
+    listed = capsys.readouterr().out
+    assert "v2 (no trips)" in listed and "v3 (no trips)" not in listed
+    text = (REPO / "docs" / "research" / "consent.md").read_text()
+    assert "Version 3," in text and "Training trips" in text and "Changes from version 2" in text
+    assert "not encrypted while it is stored there" in text
+
+
+def test_a_trip_pauses_research_until_it_is_home_and_its_nights_do_not_lift_that(tmp_path):
+    from brain.research.record import HouseNight
+
+    now = [_oslo(2027, 1, 15, 12, 0).timestamp()]
+    record = ResearchRecord(tmp_path, clock=lambda: now[0], night=HouseNight("01:00-05:00"))
+    sid = record.begin("a visit", participants=[{"name": "Bo", "role": "researcher"}])
+    out = record.trip("out", {"host": HOST, "why": f"a training trip to {HOST}"})
+    assert out["data"]["sessions"] == [sid] and not record.open_sessions
+    assert record.paused["rule"] == "trip" and "away" in record.paused["message"]
+    with pytest.raises(ResearchPaused, match="./hbp trip home"):
+        record.begin("another")
+    now[0] = _oslo(2027, 1, 16, 2, 0).timestamp()                   # its night, on the trip
+    record.event("night", {"phase": "report"})
+    assert record.paused is not None and record.paused["rule"] == "trip"
+    with pytest.raises(ValueError, match="why"):
+        record.trip("home", {"host": HOST})
+    record.trip("home", {"host": HOST, "why": f"returned from {HOST}"})
+    assert record.paused is None
+    record.close()
+    assert any("training trip" in (r["data"].get("text") or "") for r in rows(tmp_path, kinds=["note"]))
+    assert pause_of(tmp_path) is None and verify(tmp_path).ok
+
+
+def test_only_the_owner_writes_a_trips_rows_through_the_writer(tmp_path):
+    life = Recorder(tmp_path / "record", _socket(tmp_path), [ME], [], log=lambda text: None).start()
+    try:
+        with RemoteRecord(_socket(tmp_path)) as remote:
+            for kind in ("trip.out", "trip.home", "trip.arrived"):
+                with pytest.raises(RecorderRefused, match="writer's own"):
+                    remote.event(kind, {"host": HOST})
+            with pytest.raises(RecorderRefused, match="owner"):
+                remote.trip("out", {"host": HOST, "why": "a trip"})
+    finally:
+        life.stop()
+    owner = Recorder(tmp_path / "record", _socket(tmp_path), [], [ME], log=lambda text: None).start()
+    try:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = recorder_module.main(["trip", "out", "--socket", str(_socket(tmp_path)), "--host", HOST,
+                                         "--why", f"a training trip to {HOST}", "--data", '{"held_back": []}'])
+        assert code == 0 and json.loads(out.getvalue())["paused"]["rule"] == "trip"
+    finally:
+        owner.stop()
+
+
+# ------------------------------------------------------------------ the round trip itself
+def test_a_round_trip_where_nothing_trained_brings_everything_back_byte_for_byte(tmp_path):
+    life, record = tmp_path / "home" / "life", tmp_path / "home" / "record"
+    _life(life)
+    _record(record)
+    with ResearchRecord(record) as writer:
+        writer.trip("out", {"host": HOST, "why": f"a training trip to {HOST}"})
+    before = {"life": trip.manifest("life", life), "record": trip.manifest("record", record)}
+    days_before = {p.name: p.read_bytes() for p in (record / "days").glob("*.jsonl")}
+    plan = trip.plan(life, record)
+    assert plan["held"] == ["R01"] and [p["pseudonym"] for p in plan["older"]] == ["R01"]
+    info = trip.pack(life, record, tmp_path / "out", plan, held=tmp_path / "held")
+    assert "Anna" not in json.dumps(info) and "Anna" not in (tmp_path / "held" / "held.json").read_text()
+
+    # On the rented machine: it lands in fresh volumes; its writer continues the chain.
+    there_life, there_record = tmp_path / "there" / "life", tmp_path / "there" / "record"
+    trip.land(tmp_path / "out", "life", there_life)
+    trip.land(tmp_path / "out", "record", there_record)
+    assert not (there_life / ".config").exists() and not (there_life / ".brain").exists()
+    assert not (there_life / trip.CLONE / "research" / ".token").exists()
+    assert not (there_life / trip.CLONE / "corpora" / "text" / "pg-1.txt").exists()
+    assert (there_life / trip.CLONE / "corpora" / "text" / "learned" / "journal.txt").exists()
+    assert (there_life / trip.CLONE / "corpora" / "text" / "own" / "mine.txt").exists()
+    assert not (there_record / ".token").exists() and not (there_record / "join").exists()
+    with ResearchRecord(there_record) as writer:
+        assert writer.paused["rule"] == "trip"                        # the pause went with it
+        writer.trip("arrived", {"host": HOST})
+        writer.event("night", {"phase": "report", "accelerated": True, "trip": HOST})
+    trip.pack(there_life, there_record, tmp_path / "back", {"held": [], "older": []})
+
+    # Home again: landed over what was here, what stays home kept, what was held back put back.
+    trip.land(tmp_path / "back", "life", life)
+    trip.land(tmp_path / "back", "record", record)
+    assert trip.put_back(tmp_path / "held", life)["restored"] >= 1
+    verdict = trip.verify_return(life, record, info)
+    assert verdict["ok"], verdict["problems"]
+    assert verdict["missing"] == [] and "passes through row" in verdict["chain"]
+    assert trip.manifest("life", life) == before["life"]             # byte for byte: nothing trained
+    for name, data in days_before.items():                         # the chain only grew
+        assert (record / "days" / name).read_bytes().startswith(data)
+    kinds = [r["kind"] for r in rows(record)]
+    assert kinds.index("trip.out") < kinds.index("trip.arrived") and verify(record).ok
+    assert (life / ".config" / "hbp" / "world-being-token").read_text() == "b" * 43
+    assert (life / trip.CLONE / "corpora" / "text" / "pg-1.txt").read_text() == "a fetched book"
+    assert (record / "join" / "R01.token").exists() and (record / ".token").exists()
+
+
+def test_older_consent_biometrics_stay_home_unless_the_owner_sends_them(tmp_path):
+    life, record = tmp_path / "life", tmp_path / "record"
+    _life(life)
+    _record(record)
+    people = f"{trip.CLONE}/checkpoints/memory/people"
+    fork = f"{trip.CLONE}/experiments/fork1/checkpoints/memory/people"
+    anna = {p.pid for p in PeopleMemory.load(life / people).people.values() if p.name == "Anna"}
+    assert anna
+
+    trip.pack(life, record, tmp_path / "out", trip.plan(life, record), held=tmp_path / "held")
+    there = tmp_path / "there"
+    trip.land(tmp_path / "out", "life", there)
+    for rel in (people, fork):                                     # its own people memory and its fork's
+        gone = {name for name in _people_views(life, rel) - _people_views(there, rel)}
+        assert gone and all(name.split("__")[0] in anna for name in gone)
+        assert all(name.split("__", 1)[1].startswith(("face:", "print=", "printn=", "voice")) for name in gone)
+    sent = PeopleMemory.load(there / people)
+    named = {p.name: p.pid for p in sent.people.values()}
+    assert "Anna" in named                                          # her record (and words) went
+    assert not sent.banks[named["Anna"]] and not sent.prints.has("speaker:abc", named["Anna"])
+    assert sent.banks[named["Bo"]] and sent.prints.has("speaker:abc", named["Kari"])
+
+    # With --include-older-consent, hers go too.
+    everyone = trip.plan(life, record, include_older=True)
+    assert everyone["held"] == [] and everyone["older"][0]["pseudonym"] == "R01"
+    trip.pack(life, record, tmp_path / "out2", everyone)
+    trip.land(tmp_path / "out2", "life", tmp_path / "there2")
+    assert _people_views(tmp_path / "there2", people) == _people_views(life, people)
+
+
+def test_what_trained_on_the_trip_comes_home_with_what_was_held_back_merged_in(tmp_path):
+    life, record = tmp_path / "life", tmp_path / "record"
+    _life(life)
+    _record(record)
+    info = trip.pack(life, record, tmp_path / "out", trip.plan(life, record), held=tmp_path / "held")
+    there = tmp_path / "there"
+    trip.land(tmp_path / "out", "life", there)
+    trip.land(tmp_path / "out", "record", tmp_path / "there-record")
+    people = there / trip.CLONE / "checkpoints" / "memory" / "people"
+    memory = PeopleMemory.load(people)                              # it met someone on the trip
+    memory.enrol("Cleo", [(np.ones(16000 * 3, np.float32) * 0.01, 16000)])
+    memory.save()
+    import torch
+
+    torch.save({"model": {"w": torch.arange(4.0) + 1}, "steps": 9}, there / trip.CLONE / "checkpoints" / "life.pt")
+    trip.pack(there, tmp_path / "there-record", tmp_path / "back", {"held": [], "older": []})
+    trip.land(tmp_path / "back", "life", life)
+    trip.land(tmp_path / "back", "record", record)
+    assert trip.put_back(tmp_path / "held", life)["merged"] >= 1
+    verdict = trip.verify_return(life, record, info)
+    assert verdict["ok"] and verdict["changed"] >= 2, verdict
+    home = PeopleMemory.load(life / trip.CLONE / "checkpoints" / "memory" / "people")
+    named = {p.name: p.pid for p in home.people.values()}
+    assert {"Anna", "Bo", "Cleo", "Kari"} <= set(named)
+    assert home.banks[named["Anna"]] and home.prints.has("speaker:abc", named["Anna"])    # hers, back
+
+
+def test_coming_home_refuses_what_lost_a_file_or_broke_its_chain(tmp_path):
+    life, record = tmp_path / "life", tmp_path / "record"
+    _life(life)
+    _record(record)
+    info = trip.pack(life, record, tmp_path / "out", trip.plan(life, record))
+    (life / trip.CLONE / "checkpoints" / "memory" / "diary" / "2027-01-14.json").unlink()
+    verdict = trip.verify_return(life, record, info, load=False)
+    assert not verdict["ok"] and any("diary/2027-01-14.json" in m for m in verdict["missing"])
+    day = sorted((record / "days").glob("*.jsonl"))[-1]
+    day.write_text(day.read_text().replace("hello there", "HELLO there"))     # a row rewritten
+    assert "broken" in trip.verify_return(life, record, info, load=False)["chain"]
+
+
+def test_an_archive_from_the_rented_machine_cannot_reach_outside_its_folder(tmp_path):
+    import tarfile
+
+    (tmp_path / "pack").mkdir()
+    with tarfile.open(tmp_path / "pack" / trip.TARS["life"], "w") as tar:
+        evil = tarfile.TarInfo("../outside.txt")
+        evil.size = 3
+        tar.addfile(evil, io.BytesIO(b"bad"))
+    with pytest.raises(trip.TripError, match="outside|not a file"):
+        trip.land(tmp_path / "pack", "life", tmp_path / "life")
+    assert not (tmp_path / "outside.txt").exists()
+
+
+# ------------------------------------------------------------------ the training stretch
+def test_the_stretch_trains_in_rounds_by_day_and_sleeps_its_real_night_by_the_house_clock():
+    from brain.agency.night import Window
+
+    now = [_oslo(2027, 1, 15, 10, 0)]
+    ran, said = [], []
+
+    def run(words):
+        ran.append((now[0], words))
+        window = Window.parse(words[words.index("--window") + 1])
+        now[0] = window.closes(now[0]) - dt.timedelta(minutes=10)   # it ends before its window closes
+        return 0
+
+    def sleep(seconds):
+        now[0] += dt.timedelta(seconds=seconds)
+
+    class Writer:
+        def event(self, kind, data):
+            said.append((kind, data))
+
+    until = _oslo(2027, 1, 16, 8, 0)
+    rounds = trip.stretch(HOST, until, ["night.py"], record=Writer(), clock=lambda: now[0], run=run,
+                          sleep=sleep, log=lambda text: None)
+    nights = [(when, words) for when, words in ran if "--stretch" not in words]
+    assert len(nights) == 1 and nights[0][0].hour == 1 and "01:00-05:00" in nights[0][1]
+    for when, words in ran:
+        if "--stretch" in words:
+            window = Window.parse(words[words.index("--window") + 1])
+            assert not any(Window("01:00", "05:00").contains(window.closes(when) - dt.timedelta(minutes=m))
+                           for m in (1, 30, 60)), window
+    assert rounds == len(ran) - 1 >= 5 and now[0] >= until
+    reports = [data for kind, data in said if data.get("phase") == "report"]
+    assert all(d["accelerated"] for d in reports if d["stretch"] == "round")
+    assert [d for d in reports if d["stretch"] == "night"][0].get("accelerated") is None
+    assert all(d["trip"] == HOST for _, d in said)
+
+
+def test_a_stretch_round_keeps_no_nights_ledger():
+    text = (REPO / "night.py").read_text()
+    assert '"--stretch"' in text and "ledger = None if args.stretch else NightLedger.beside" in text
+    assert trip.night_command()[1:2] == ["night.py"] and "--self-change" in trip.night_command()
+
+
+# ------------------------------------------------------------------ ./hbp trip, with a rented machine here
+SSH = r'''#!PYTHON
+"""A stand-in for ssh: logs what it was asked, and does it on the rented machine's folder."""
+import json, os, shlex, shutil, subprocess, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(json.dumps(["ssh", *args]) + "\n")
+words = list(args)
+while words and words[0].startswith("-"):
+    words = words[2:]                             # -J X, -o X, -p X
+target, script = words[0], " ".join(words[1:])
+host = Path(os.environ["FAKE_HOST"])
+volumes = host / ".docker-volumes"
+if "command -v" in script:
+    print("1000")
+    sys.exit(0)
+if "./hbp trip" in script:
+    folder = host / shlex.split(script.split("&&")[0])[1]
+    step = shlex.split(script.split("./hbp trip", 1)[1])
+    from brain import trip
+    from brain.research.record import ResearchRecord
+    if step[0] == os.environ.get("FAKE_FAIL"):
+        sys.exit(1)
+    if step[0] == "arrive":
+        trip.land(folder / "pack", "life", volumes / "life-home")
+        trip.land(folder / "pack", "record", volumes / "record")
+        with ResearchRecord(volumes / "record") as writer:          # its writer there, the chain going on
+            writer.trip("arrived", {"host": target})
+            writer.event("night", {"phase": "report", "trip": target, "stretch": "round", "accelerated": True})
+    elif step[0] == "leave":
+        trip.pack(volumes / "life-home", volumes / "record", folder / "back", {"held": [], "older": []})
+    elif step[0] == "clear":
+        shutil.rmtree(volumes, ignore_errors=True)
+    sys.exit(0)
+if "git init" in script:
+    script = script.split("&&")[0] + " && mkdir -p code settings && cp pack/settings/* settings/"
+if script.startswith(("mkdir", "rm -rf", "cd ")):
+    sys.exit(subprocess.run(["sh", "-c", script], cwd=host).returncode)
+if script.startswith("docker logs"):
+    print("[trip] round: 10:00-14:00 exited 0")
+sys.exit(0)
+'''
+
+RSYNC = r'''#!PYTHON
+"""A stand-in for rsync: logs what it was asked, and copies to or from the rented machine's folder."""
+import json, os, shutil, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(json.dumps(["rsync", *args]) + "\n")
+words, i = [], 0
+while i < len(args):
+    if args[i] == "-e":
+        i += 2
+        continue
+    if not args[i].startswith("-"):
+        words.append(args[i])
+    i += 1
+source, target = words
+host = Path(os.environ["FAKE_HOST"])
+place = lambda text: host / text.split(":", 1)[1] if ":" in text else Path(text)
+shutil.copytree(place(source), place(target), dirs_exist_ok=True)
+'''
+
+
+class House:
+    """The Spark's Docker, standing in: brain/trip.py's steps run on folders standing for its
+    volumes, the owner's record commands on the record's writer (a Recorder on a socket here,
+    stopped and started as the containers are), everything else only recorded."""
+
+    def __init__(self, tmp_path: Path, monkeypatch):
+        self.volumes = tmp_path / "volumes"
+        self.socket = _socket(tmp_path)
+        self.ran = []
+        self.writer = None
+        monkeypatch.setenv("HBP_RECORD_SOCKET", str(self.socket))
+        house = self
+
+        def run(docker, command, check=True, input=None, capture=False, cwd=None):
+            return house.run(list(command), check)
+
+        def output(docker, command, check=True):
+            house.ran.append(list(command))
+            return ""
+
+        monkeypatch.setattr(hbp.Docker, "run", run)
+        monkeypatch.setattr(hbp.Docker, "output", output)
+
+    def start(self) -> None:
+        if self.writer is None:
+            self.writer = Recorder(self.volumes / "record", self.socket, [ME], [ME], log=lambda text: None).start()
+
+    def stop(self) -> None:
+        if self.writer is not None:
+            self.writer.stop()
+            self.writer = None
+
+    def run(self, command, check=True):
+        self.ran.append(command)
+        out, code = io.StringIO(), 0
+        if "brain.trip" in command:
+            mounts = {}
+            for i, word in enumerate(command):
+                if word == "-v":
+                    source, target = command[i + 1].split(":")[:2]
+                    mounts[target] = str(self.volumes / source.split("_", 1)[1]) if source.startswith("hbp_") \
+                        else source
+            words = command[command.index("brain.trip") + 1:]
+            for i, word in enumerate(words):
+                for target, source in mounts.items():
+                    if word == target or word.startswith(target + "/"):
+                        words[i] = source + word[len(target):]
+            with contextlib.redirect_stdout(out):
+                code = trip.main(words)
+        elif "brain.research.recorder" in command:
+            with contextlib.redirect_stdout(out):
+                code = recorder_module.main(command[command.index("brain.research.recorder") + 1:])
+        elif "compose" in command and command[-1] == "stop" or "down" in command:
+            self.stop()
+        elif "compose" in command and ("up" in command or "start" in command):
+            self.start()
+        if check and code:
+            raise SystemExit(f"failed: {out.getvalue()}")
+        return subprocess.CompletedProcess(command, code, out.getvalue(), "")
+
+
+@pytest.fixture
+def spark(tmp_path, monkeypatch):
+    """A Spark set up with a gateway PC, its life and record in its volumes, its writer running,
+    the house's clock at midday, and a rented machine (a folder) behind stand-ins for ssh and rsync."""
+    home = tmp_path / "hbp"
+    monkeypatch.setenv("HBP_HOME", str(home))
+    cfg = hbp.defaults()
+    cfg["roles"] = ["spark"]
+    cfg["owner"].update(name="Kari", uid=1000, gid=1000)
+    cfg["variant"] = "gpu"
+    cfg["spark"].update(world="worldpc", gateway="gpupc", address="spark")
+    cfg["nets"] = hbp.choose_nets([])
+    hbp.save(cfg, home)
+    house = House(tmp_path, monkeypatch)
+    _life(house.volumes / "life-home")
+    _record(house.volumes / "record")
+    house.start()
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    for name, text in (("ssh", SSH), ("rsync", RSYNC)):
+        (bin_ / name).write_text(text.replace("PYTHON", sys.executable))
+        (bin_ / name).chmod(0o755)
+    (tmp_path / "rented").mkdir()
+    monkeypatch.setenv("PATH", f"{bin_}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_HOST", str(tmp_path / "rented"))
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "remote.log"))
+    monkeypatch.setenv("PYTHONPATH", str(REPO))
+    monkeypatch.setattr(hbp, "bundle", lambda repo, dest, dirty=False: dest.write_bytes(b"code") and "test")
+    monkeypatch.setattr(hbp, "house_now", lambda: _oslo(2027, 1, 15, 12, 0))
+    yield house
+    house.stop()
+
+
+def _remote_log(tmp_path: Path) -> list:
+    path = tmp_path / "remote.log"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def test_trip_out_and_home_through_the_gateway_recorded_held_back_and_cleared(spark, tmp_path, capsys):
+    life, record = spark.volumes / "life-home", spark.volumes / "record"
+    before = trip.manifest("life", life)
+    assert hbp.main(["trip", "out", "--host", HOST, "--hours", "48"]) == 0
+    said = capsys.readouterr().out
+    assert "R01 (researcher, version 2)" in said and "stay at home" in said and "WORDS go" in said
+    rented = tmp_path / "rented"
+    # The pack went through the gateway PC: every connection to the rented machine jumps there.
+    remote = _remote_log(tmp_path)
+    assert remote and all("-J" in call and call[call.index("-J") + 1] == "gpupc" for call in remote
+                          if call[0] == "ssh")
+    assert all(any("-J gpupc" in word for word in call) for call in remote if call[0] == "rsync")
+    assert not any(word in " ".join(c) for c in spark.ran for word in ("ip route", "nft", "offline", "iptables"))
+    # There: the life, without Anna's voice and face; her record and words went.
+    there = rented / ".docker-volumes" / "life-home"
+    people = f"{trip.CLONE}/checkpoints/memory/people"
+    assert _people_views(there, people) < _people_views(life, people)
+    assert not (there / ".config").exists()
+    # The record: the trip's row, by pseudonym, says why and what stayed home; research paused.
+    out = [r for r in rows(record) if r["kind"] == "trip.out"][0]
+    assert out["data"]["why"] == f"a training trip to {HOST}" and out["data"]["host"] == HOST
+    assert [p["pseudonym"] for p in out["data"]["held_back"]] == ["R01"] and "Anna" not in json.dumps(out)
+    assert out["data"]["include_older_consent"] is False and "words" in out["data"]["words_go"]
+    assert pause_of(record)["rule"] == "trip"
+    assert json.loads((tmp_path / "hbp" / "trip" / "trip.json").read_text())["where"] == "away"
+    with pytest.raises(SystemExit, match="away on a training trip"):
+        hbp.main(["up"])
+    capsys.readouterr()
+    assert hbp.main(["trip", "status"]) == 0
+    assert "away on a training trip to me@rented" in capsys.readouterr().out
+
+    assert hbp.main(["trip", "home"]) == 0
+    said = capsys.readouterr().out
+    assert "deleted" in said and "Home from me@rented" in said
+    spark.stop()
+    kinds = [r["kind"] for r in rows(record)]
+    assert kinds.index("trip.out") < kinds.index("trip.arrived") < kinds.index("trip.home")
+    home = [r for r in rows(record) if r["kind"] == "trip.home"][0]
+    assert home["data"]["why"] == f"returned from {HOST}" and home["data"]["remote"] == "deleted"
+    assert home["data"]["verified"]["ok"] and verify(record).ok and pause_of(record) is None
+    assert trip.manifest("life", life) == before                    # nothing trained: as it left
+    assert not (rented / "hbp-trip").exists() and not (rented / ".docker-volumes").exists()
+    assert all(call[call.index("-J") + 1] == "gpupc" for call in _remote_log(tmp_path) if call[0] == "ssh")
+    assert hbp.main(["trip", "status"]) == 0 and "The life is home" in capsys.readouterr().out
+
+
+def test_trip_out_refuses_inside_the_houses_night_and_touches_nothing(spark, tmp_path, monkeypatch):
+    monkeypatch.setattr(hbp, "house_now", lambda: _oslo(2027, 1, 16, 2, 30))
+    with pytest.raises(SystemExit, match="inside its night"):
+        hbp.main(["trip", "out", "--host", HOST])
+    assert not _remote_log(tmp_path) and not [c for c in spark.ran if "stop" in c]
+    spark.stop()
+    assert "trip.out" not in [r["kind"] for r in rows(spark.volumes / "record")]
+    hbp.save_trip_state(tmp_path / "hbp", {"where": "away", "host": HOST, "path": "hbp-trip"})
+    with pytest.raises(SystemExit, match="its night runs there"):            # nor comes home in it, unless --now
+        hbp.main(["trip", "home"])
+    assert not _remote_log(tmp_path)
+
+
+def test_a_trip_that_cannot_start_there_does_not_leave_and_leaves_nothing_there(spark, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_FAIL", "arrive")
+    with pytest.raises(SystemExit, match="did not leave.*deleted there"):
+        hbp.main(["trip", "out", "--host", HOST])
+    assert not (tmp_path / "rented" / "hbp-trip").exists()
+    assert not hbp.away(tmp_path / "hbp") and spark.writer is not None           # it lives here again
+    spark.stop()
+    trip_rows = [r for r in rows(spark.volumes / "record") if r["kind"].startswith("trip.")]
+    assert [r["kind"] for r in trip_rows] == ["trip.out", "trip.home"]
+    assert trip_rows[1]["data"]["left"] is False and pause_of(spark.volumes / "record") is None
+
+
+def test_with_older_consent_included_everything_goes_and_the_remote_copy_may_be_kept(spark, tmp_path, capsys):
+    life = spark.volumes / "life-home"
+    people = f"{trip.CLONE}/checkpoints/memory/people"
+    assert hbp.main(["trip", "out", "--host", HOST, "--include-older-consent"]) == 0
+    assert "GO too" in capsys.readouterr().out
+    assert _people_views(tmp_path / "rented" / ".docker-volumes" / "life-home", people) == _people_views(life, people)
+    out = [r for r in rows(spark.volumes / "record") if r["kind"] == "trip.out"][0]
+    assert out["data"]["include_older_consent"] is True and out["data"]["held_back"] == []
+    assert out["data"]["older_consent"] == ["R01"]
+    assert hbp.main(["trip", "home", "--keep-remote"]) == 0
+    assert "KEPT" in capsys.readouterr().out
+    assert (tmp_path / "rented" / "hbp-trip").exists()
+    spark.stop()
+    assert [r for r in rows(spark.volumes / "record") if r["kind"] == "trip.home"][0]["data"]["remote"] == "kept"
+
+
+def test_the_spark_goes_out_only_through_a_machine_that_has_the_internet():
+    cfg = hbp.defaults()
+    cfg["roles"] = ["spark"]
+    with pytest.raises(SystemExit, match="no way to the internet"):
+        hbp.trip_route(cfg)
+    cfg["spark"]["gateway"] = "gpupc"
+    assert hbp.trip_route(cfg) == ["-J", "gpupc"] and hbp.trip_route(cfg, "me@router") == ["-J", "me@router"]
+    cfg["roles"] = ["all"]                                          # one machine, its own gateway
+    assert hbp.trip_route(cfg) == []
+    for bad in ("", "/", "..", "a/../b", "x;rm -rf ~"):
+        with pytest.raises(SystemExit):
+            hbp.remote_path(bad or "/")
+    settings = hbp.trip_settings(dict(cfg, gpu=dict(cfg["gpu"], teacher_join="secret-join-code")))
+    assert settings["roles"] == ["spark"] and "secret-join-code" not in json.dumps(settings)
+    assert settings["spark"]["self_change_sandbox"] is False and settings["nets"] == {}
+
+
+def test_on_the_rented_machine_it_builds_lands_and_trains_and_clears_after(tmp_path, monkeypatch):
+    home = tmp_path / "hbp-trip" / "settings"
+    pack = tmp_path / "hbp-trip" / "pack"
+    (pack / "settings").mkdir(parents=True)
+    cfg = hbp.defaults()
+    cfg["roles"] = ["spark"]
+    cfg["owner"].update(name="Kari")
+    (pack / "settings" / "hbp.json").write_text(json.dumps(hbp.trip_settings(cfg)))
+    monkeypatch.setenv("HBP_HOME", str(home))
+    monkeypatch.setattr(hbp, "owner_ids", lambda: (1000, 1000))
+    ran = []
+    real = hbp.Docker.__init__
+
+    def recording(self, dry=False, verbose=False):
+        real(self, dry=True, verbose=False)
+        ran.append(self)
+
+    monkeypatch.setattr(hbp.Docker, "__init__", recording)
+    monkeypatch.setattr(hbp, "build", lambda cfg, docker, roles, **kw: docker.ran.append(["build", *roles]))
+    assert hbp.main(["trip", "arrive", "--pack", "pack", "--host", HOST, "--until", "2027-01-17T12:00:00+01:00"]) == 0
+    words = [" ".join(c) for d in ran for c in d.ran]
+    assert any(w == "build spark" for w in words) and any("fetch_models.py" in w for w in words)
+    assert any("volume create" in w and "hbp_life-home" in w for w in words)
+    land = [w for w in words if "brain.trip land" in w][0]
+    assert f"{pack}:/pack:ro" in land
+    assert any("provision-spark" in w for w in words) and any(w.endswith("up -d --no-deps writer") for w in words)
+    assert any("recorder trip arrived" in w for w in words)
+    stretch = [w for w in words if "brain.trip stretch" in w][0]
+    assert "run -d --no-deps --name hbp-trip-stretch life as-life" in stretch
+    assert "--until 2027-01-17T12:00:00+01:00" in stretch and "--window 01:00-05:00" in stretch
+    assert hbp.load(home)["owner"]["uid"] == 1000
+    ran.clear()
+    assert hbp.main(["trip", "leave", "--out", "back"]) == 0
+    words = [" ".join(c) for d in ran for c in d.ran]
+    assert any("docker stop" in w and "hbp-trip-stretch" in w for w in words)
+    assert any("brain.trip pack --coming-home" in w for w in words)
+    ran.clear()
+    assert hbp.main(["trip", "clear"]) == 0
+    words = [" ".join(c) for d in ran for c in d.ran]
+    assert any("down --volumes" in w for w in words) and any("volume rm -f hbp_record" in w for w in words)

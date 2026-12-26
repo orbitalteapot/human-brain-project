@@ -122,6 +122,18 @@ fields they do not know, and the writer may add more):
   (the date its window opened, on the house's wall clock), "report" (the night row's
   seq), "at" (the house's wall clock when it arrived), "zone", "window", "paused_by", "rule"}``.
   The writer's own row, never the life's.
+* ``trip.out`` — the owner sent the life on a training trip to a rented machine
+  (``./hbp trip out``, ``docs/trips.md``): ``{"host"*, "why"* ("a training trip to HOST"),
+  "path", "until", "goes", "held_back": [{"pseudonym", "role", "consent_version", "views"}]
+  (people whose biometric data stayed at home: by pseudonym, never by name),
+  "include_older_consent": bool, "words_go", "sessions"`` (the research sessions it
+  ended)``}``. It pauses research sessions like a welfare row (below), and no night lifts
+  that pause: only the life's return does. The writer's own row, on the owner's word.
+* ``trip.arrived`` — the life arrived on the rented machine and its record goes on there,
+  its own writer continuing the chain: ``{"host", "machine", "gpus", "stretch"}``.
+* ``trip.home`` — the life came home (``./hbp trip home``): ``{"host"*, "why"* ("returned
+  from HOST"), "verified": {...}, "remote": "deleted" | "kept", "away"}``; it lifts the
+  trip's pause. The writer's own row, on the owner's word.
 * ``record.verified`` — the writer rewrote closed days the verified prefix holds
   (``rewrite_rows``, to forget someone), walked each again and added an entry for its new
   bytes (``verified.py``): ``{"after": "rewrite", "days": {day: {"sha256", "bytes", "rows",
@@ -186,7 +198,9 @@ the record (``pause_of``) as the newest such ``welfare`` row unless a ``welfare.
 a ``welfare.resume`` row came after it. So it survives restarts, and it is lifted by the
 entity's next night or by the owner (``resume``: ``python -m brain.research.recorder resume
 --reason TEXT`` with the record's own writer, else ``python -m brain.research resume --life
-... --reason TEXT``).
+... --reason TEXT``). A training trip pauses research the same way (``trip.out``, rule
+``trip``) for as long as the life is away: no night lifts it, only its return (``trip.home``)
+or the owner's ``resume``.
 
 **The night that lifts it** is decided by the writer as a night ``report`` row
 (``{"phase": "report"}``) arrives, by **its own clock** (``clock``; never a time the row's
@@ -259,6 +273,13 @@ RESUME = "welfare.resume"
 #: The row that says the entity's next night lifted the welfare pause: the writer's own,
 #: written when the night's first report arrived inside the night by the writer's clock.
 LIFTED = "welfare.lifted"
+#: The rows that say the life left on a training trip and came home (``./hbp trip``): the
+#: first pauses research sessions until the second (rule ``TRIP_RULE``); no night lifts it.
+TRIP_OUT = "trip.out"
+TRIP_ARRIVED = "trip.arrived"
+TRIP_HOME = "trip.home"
+TRIP_STEPS = {"out": TRIP_OUT, "arrived": TRIP_ARRIVED, "home": TRIP_HOME}
+TRIP_RULE = "trip"
 #: The entity's night on the house's wall clock (``brain/agency/night.py``'s ``Window``),
 #: unless the writer is given another: ``--night-window`` or ``$HBP_NIGHT_WINDOW``.
 NIGHT_WINDOW = "01:00-05:00"
@@ -703,6 +724,13 @@ class ResearchRecord:
         if pause is None:
             return
         at = self.night.wall(arrived).strftime("%Y-%m-%d %H:%M")
+        if pause.get("rule") == TRIP_RULE:
+            # Away on a training trip: its nights go on there, and lift nothing; said once a night.
+            if first:
+                self.event("note", {"text": f"A night report (row {row['seq']}) did not lift the pause: the "
+                                            f"life is away on a training trip (row {pause.get('seq')}); only "
+                                            f"its return lifts it (./hbp trip home)."})
+            return
         if first:
             self.event(LIFTED, {"by": "night", "night": night, "report": row["seq"], "at": at,
                                 "zone": self.night.zone, "window": str(self.night.window),
@@ -774,6 +802,28 @@ class ResearchRecord:
                 return None
             return self.event(RESUME, {"reason": str(reason), "paused_by": pause["seq"],
                                        "rule": pause.get("rule")}, who=who)
+
+    def trip(self, step: str, data: Optional[Dict[str, Any]] = None, who: str = "") -> Dict[str, Any]:
+        """A training trip's row, on the owner's word (``./hbp trip``): ``step`` ``"out"``
+        (``trip.out``: it ends the open research sessions, reason ``trip``, and pauses research
+        until the life is home), ``"arrived"`` (``trip.arrived``, on the rented machine) or
+        ``"home"`` (``trip.home``: it lifts the trip's pause). ``data`` must say ``host`` and,
+        for out and home, ``why`` in words. Returns the row."""
+        kind = TRIP_STEPS.get(str(step))
+        if kind is None:
+            raise ValueError(f"a trip's step is one of {', '.join(TRIP_STEPS)}, not {step!r}")
+        data = dict(data or {})
+        if not str(data.get("host") or "").strip():
+            raise ValueError("a trip's row names the machine it goes to (host)")
+        if kind != TRIP_ARRIVED and not str(data.get("why") or "").strip():
+            raise ValueError("a trip's row says why, in words")
+        with self._lock:
+            if kind == TRIP_OUT:
+                ended = sorted(self.open_sessions)
+                for sid in ended:
+                    self.end(sid, reason=TRIP_RULE)
+                data["sessions"] = ended
+            return self.event(kind, data, who=who)
 
     def end(self, sid: str, reason: str = "", who: str = "") -> Dict[str, Any]:
         """Close open session ``sid`` with ``reason``: its ``session.end`` row, and its file
@@ -906,7 +956,8 @@ class ResearchRecord:
 
 # ------------------------------------------------------------------ the welfare pause
 #: What a line must hold to be read for the pause: only rows the writer writes itself.
-_PAUSE_MARKS = ('"kind":"welfare"', f'"kind":"{LIFTED}"', f'"kind":"{RESUME}"')
+_PAUSE_MARKS = ('"kind":"welfare"', f'"kind":"{LIFTED}"', f'"kind":"{RESUME}"', f'"kind":"{TRIP_OUT}"',
+                f'"kind":"{TRIP_HOME}"')
 _OPEN_MARK = '"kind":"record.open"'
 
 
@@ -917,14 +968,17 @@ def night_report(row: Dict[str, Any]) -> bool:
 
 def _pausing(row: Dict[str, Any]) -> Optional[bool]:
     """True for a row that pauses research sessions (a ``welfare`` row that ended
-    sessions), False for one that lifts the pause (the writer's ``welfare.lifted``: the
-    entity's next night; the owner's ``welfare.resume``), None for any other. A night's
-    ``report`` itself decides nothing: the writer judges it as it arrives
+    sessions; ``trip.out``, the life leaving on a training trip), False for one that lifts the
+    pause (the writer's ``welfare.lifted``: the entity's next night; the owner's
+    ``welfare.resume``; ``trip.home``, the life back from its trip), None for any other. A
+    night's ``report`` itself decides nothing: the writer judges it as it arrives
     (``ResearchRecord._night_reported``)."""
     kind, data = row.get("kind"), row.get("data") or {}
     if kind == "welfare":
         return True if data.get("action") == "end_sessions" and data.get("sessions") else None
-    if kind in (LIFTED, RESUME):
+    if kind == TRIP_OUT:
+        return True
+    if kind in (LIFTED, RESUME, TRIP_HOME):
         return False
     return None
 
@@ -940,6 +994,12 @@ def _pause(row: Dict[str, Any]) -> Dict[str, Any]:
            "in the owner's container)" if os.environ.get("HBP_CONTAINER") else
            "python -m brain.research.recorder resume --reason TEXT where the record has its own writer, else "
            "python -m brain.research resume --life http://127.0.0.1:8080 --reason TEXT")
+    if row.get("kind") == TRIP_OUT:
+        host = str(data.get("host") or "?")
+        message = (f"No research session may begin while the life is away: {data.get('why') or 'a training trip'} "
+                   f"(since {when} UTC). ./hbp trip home brings it back and lifts this (docs/trips.md)")
+        return {"seq": row.get("seq"), "t": row.get("t"), "rule": TRIP_RULE, "host": host,
+                "sessions": data.get("sessions"), "message": message}
     message = (f"No research session may begin until after its next night: the welfare rule "
                f"{data.get('rule', '?')!r} ended the research sessions at {when} UTC{said}. "
                f"The owner can lift this sooner, on the Spark: {how} (docs/operations.md, section 5)")

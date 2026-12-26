@@ -4,6 +4,7 @@
         --life-user hbp-life --admin-user owner
     python -m brain.research.recorder status --socket /run/hbp-record/record.sock
     python -m brain.research.recorder resume --socket ... --reason "I checked on it; it is well"
+    python -m brain.research.recorder trip out --host me@rented --why "a training trip to me@rented"
 
 **Why** (``docs/security-review.md``, H1 and M8; the owner's decision). The entity may
 change its own code, and a change that passes the gate runs in the living process. If that
@@ -24,7 +25,8 @@ markers, notes, and its world snapshot files (``{"op": "replay", "file", "offset
 "last", "info"}``, in pieces: the file is kept in the record's ``replay/`` folder, its hash
 checked against what the life sealed, and its ``replay`` row written here;
 ``brain/research/replay.py``, ``send``/``receive``). The owner's account (``--admin-user``) may do that and the owner's own
-operations: ``resume`` (lift the welfare pause before the entity's next night). The code
+operations: ``resume`` (lift the welfare pause before the entity's next night) and ``trip``
+(a training trip's rows: leaving pauses research, coming home lifts it; ``docs/trips.md``). The code
 relay's account (``--relay-user``; ``world/code_relay.py``) may say hello and write
 ``code_writer`` rows (``RELAY_KINDS``) and nothing else, and no one else may write those rows:
 the record of every exchange with the writer of its code changes is the relay's, never the
@@ -119,7 +121,7 @@ Operations: ``hello {"provenance"}``; ``event {"kind", "data", "who", "tick", "r
 (the writer's clock gives ``t``); ``begin {"title", "protocol", "participants", "learn",
 "notes", "live", "who", "meta"}``; ``end {"id", "reason", "who"}``; ``mark {"label",
 "note", "who", "request"}``; ``note {"text", "who", "request"}``; ``resume {"reason",
-"who"}`` and ``forget`` (above) are the owner's;
+"who"}``, ``trip {"step", "data", "who"}`` and ``forget`` (above) are the owner's;
 ``learning``; ``sessions``; ``alerts {"n"}``; ``head``; ``flush``; ``view``. The first
 write of each connection is preceded by a ``record.open`` row naming the peer (its pid and
 uid from the socket, the provenance it reported, ``"via": "recorder"``).
@@ -167,7 +169,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
-from .record import (DEFAULT_ROOT, GENESIS, LIFTED, NIGHT_ENV, NIGHT_WINDOW, RESUME, HouseNight,
+from .record import (DEFAULT_ROOT, GENESIS, LIFTED, NIGHT_ENV, NIGHT_WINDOW, RESUME, TRIP_STEPS, HouseNight,
                      ParticipantRefused, ResearchPaused, ResearchRecord, Verdict, _clean, file_mode,
                      list_sessions, private_folder, provenance, shared_with_group, verify)
 
@@ -199,8 +201,8 @@ ADMIN_CLIENTS = 4
 #: lifted here (by its next night, judged by this process's clock, or the owner), sessions
 #: open and close through ``begin``/``end``, forgetting runs with the writer stopped.
 RESERVED = frozenset({"record.open", "day.begin", "session.begin", "session.end", "welfare",
-                      RESUME, LIFTED, "forget", "record.verified"})
-WRITES = frozenset({"event", "begin", "end", "mark", "note", "resume", "replay"})
+                      RESUME, LIFTED, "forget", "record.verified", *TRIP_STEPS.values()})
+WRITES = frozenset({"event", "begin", "end", "mark", "note", "resume", "replay", "trip"})
 #: Writes that carry an id the writer checks (``"request"``), so one sent again after a
 #: broken connection is answered with the row it wrote, never written twice.
 ANSWERED_OPS = frozenset({"event", "mark", "note"})
@@ -209,7 +211,7 @@ ANSWERED_OPS = frozenset({"event", "mark", "note"})
 ANSWERED_KEPT = 1024
 ANSWERED_BYTES = 16 << 20
 _REQUEST_ID = re.compile(r"[0-9a-f]{32}")
-ADMIN = frozenset({"resume", "forget"})
+ADMIN = frozenset({"resume", "forget", "trip"})
 #: Rows only the code relay writes (``--relay-user``): its exchanges with the writer of the
 #: entity's code changes (``world/code_relay.py``). The relay may write nothing else.
 RELAY_KINDS = frozenset({"code_writer"})
@@ -902,6 +904,16 @@ class Recorder:
     def _op_resume(self, peer: Peer, request: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         return public(self.record.resume(_text(request, "reason"), who=_text(request, "who", 200)))
 
+    def _op_trip(self, peer: Peer, request: Dict[str, Any]) -> Dict[str, Any]:
+        """``trip {"step": "out" | "arrived" | "home", "data", "who"}``: the owner's training
+        trip, in the record (``ResearchRecord.trip``: leaving pauses research, coming home lifts
+        it)."""
+        data = _object(request, "data") or {}
+        if len(json.dumps(data, default=str)) > 64_000:
+            raise ValueError("a trip's row is at most 64 kB")
+        return public(self.record.trip(_text(request, "step", limit=16, required=True), data,
+                                       who=_text(request, "who", 200)))
+
     def _op_learning(self, peer: Peer, request: Dict[str, Any]) -> bool:
         return self.record.learning()
 
@@ -1482,6 +1494,11 @@ class RemoteRecord:
             raise ValueError("lifting the welfare pause needs a reason, in words")
         return self.call("resume", reason=str(reason), who=who)
 
+    def trip(self, step: str, data: Dict[str, Any], who: str = "") -> Dict[str, Any]:
+        """A training trip's row (the owner's account only): ``step`` out, arrived or home,
+        with ``data`` (``host``, and ``why`` in words); the row (``ResearchRecord.trip``)."""
+        return self.call("trip", step=str(step), data=dict(data or {}), who=who)
+
     def learning(self) -> bool:
         """Whether what happens now may be learned from: as of the writer's last reply."""
         return self._learning
@@ -1637,11 +1654,38 @@ def _resume(args) -> int:
     return 0
 
 
+def _trip(args) -> int:
+    """``trip STEP``: a training trip's row through the writer, as the owner: ``out`` (with
+    ``--why``; it pauses research), ``arrived``, ``home`` (with ``--why``; it lifts the trip's
+    pause); ``--data`` adds what ./hbp trip says of it (JSON). Prints the row as JSON."""
+    try:
+        data = json.loads(args.data) if args.data else {}
+    except ValueError as error:
+        print(f"--data is not JSON: {error}")
+        return 2
+    if not isinstance(data, dict):
+        print("--data is a JSON object")
+        return 2
+    data.update(host=args.host, **({"why": args.why} if args.why else {}))
+    try:
+        with RemoteRecord(args.socket) as record:
+            row = record.trip(args.step, data, who=args.who)
+    except RecorderRefused as error:
+        print(f"refused: {error}")
+        return 1
+    except (ValueError, *RECORDER_ERRORS) as error:
+        print(str(error))
+        return 1
+    print(json.dumps({"seq": row.get("seq"), "kind": row.get("kind"), "hash": row.get("hash"),
+                      "paused": record.paused}))
+    return 0
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    """The command line (the module docstring): ``serve`` (the default), ``status`` or
-    ``resume``."""
+    """The command line (the module docstring): ``serve`` (the default), ``status``,
+    ``resume`` or ``trip``."""
     argv = list(sys.argv[1:] if argv is None else argv)
-    command = argv.pop(0) if argv and argv[0] in ("serve", "status", "resume") else "serve"
+    command = argv.pop(0) if argv and argv[0] in ("serve", "status", "resume", "trip") else "serve"
     parser = argparse.ArgumentParser(prog=f"python -m brain.research.recorder {command}",
                                      description="The research record's writer process.")
     parser.add_argument("--socket", default=writer_socket() or DEFAULT_SOCKET,
@@ -1676,6 +1720,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         parser.add_argument("--reason", required=True, help="why, in words (kept in the record)")
         parser.add_argument("--who", default="", help="who lifts it (a name)")
         return _resume(parser.parse_args(argv))
+    if command == "trip":
+        parser.add_argument("step", choices=sorted(TRIP_STEPS), help="the trip's step")
+        parser.add_argument("--host", required=True, help="the rented machine (USER@HOST)")
+        parser.add_argument("--why", default="", help="why, in words (out and home)")
+        parser.add_argument("--data", default="", help="more of the row, as a JSON object")
+        parser.add_argument("--who", default="", help="who (a name)")
+        return _trip(parser.parse_args(argv))
     return _status(parser.parse_args(argv))
 
 

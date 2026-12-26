@@ -11,7 +11,7 @@ Researchers visit the entity in its house and analyse the record afterwards
 | File | What it is |
 |---|---|
 | `brain/research/participants.py` | the registry `research/participants.json`, and the command line `python -m brain.research.participants add\|list\|show\|withdraw\|refuse` |
-| `docs/research/consent.md` | the consent text participants read (version 2) |
+| `docs/research/consent.md` | the consent text participants read (version 3) |
 | `brain/research/governance.py` | forgetting a person across every store, and checking it |
 | `brain/research/welfare.py` | the welfare rules, attached to the record as a listener; `python -m brain.research.welfare defaults\|alerts\|replay` |
 | `scripts/enrol_owner.py --role researcher` | a researcher's voice and look, enrolled into the people memory |
@@ -22,8 +22,8 @@ Researchers visit the entity in its house and analyse the record afterwards
 person, keyed by their name as the world knows them (a visitor's `--name`).
 
 ```
-python -m brain.research.participants add Anna --role researcher --consent-version 2
-python -m brain.research.participants add Tobias-visitor --role guest --consent-version 2 --recorded words,movement
+python -m brain.research.participants add Anna --role researcher --consent-version 3
+python -m brain.research.participants add Tobias-visitor --role guest --consent-version 3 --recorded words,movement
 python -m brain.research.participants add Marit --role household
 python -m brain.research.participants list
 python -m brain.research.participants show R01 --holdings   # what is kept about her, per store
@@ -42,7 +42,7 @@ python -m brain.research.participants show R01 --holdings   # what is kept about
   voice (signature and voice print) and by name from their first visit:
 
   ```
-  python -m brain.research.participants add Anna --role researcher --consent-version 2 \
+  python -m brain.research.participants add Anna --role researcher --consent-version 3 \
       -- --voice anna.wav --encode-on-coordinator
   ```
 
@@ -120,7 +120,7 @@ them is refused, saying so, and `participants list` marks their consent `(old)`.
 records it, keeping their entry and pseudonym, with
 
 ```bash
-python -m brain.research.participants consent R01 --consent-version 2   # --recorded as before
+python -m brain.research.participants consent R01 --consent-version 3   # --recorded as before
 ```
 
 The consent before is kept in their entry's `consent_history`. Version 2 (December 2026)

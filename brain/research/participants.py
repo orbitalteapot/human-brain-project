@@ -1,9 +1,9 @@
 """Who takes part in research, under which pseudonym, and what they agreed to.
 
-    python -m brain.research.participants add Anna --role researcher --consent-version 2
-    python -m brain.research.participants add Anna --role researcher --consent-version 2 \\
+    python -m brain.research.participants add Anna --role researcher --consent-version 3
+    python -m brain.research.participants add Anna --role researcher --consent-version 3 \\
         -- --voice anna.wav --encode-on-coordinator           # and enrol her voice
-    python -m brain.research.participants consent R01 --consent-version 2   # she read the new text
+    python -m brain.research.participants consent R01 --consent-version 3   # she read the new text
     python -m brain.research.participants list
     python -m brain.research.participants show R01 --holdings  # what is kept about her
     python -m brain.research.participants withdraw R01 --dry-run
@@ -20,7 +20,9 @@ anyone else, even after they withdraw (``issued`` remembers the highest number o
 letter); a **consent record** (the date, the version of ``docs/research/consent.md``
 they read, and what they agreed may be recorded: ``words``, ``voice``, ``face``,
 ``movement``); and ``withdrawn``. Researchers and guests need a consent record; the
-household has none.
+household has none. Version 3 of the text adds training trips (``./hbp trip``): someone who
+agreed to version 2 takes part as before, and their voice prints and face views stay at home
+when the life goes on one (``trip_consent``; ``list`` marks them ``(no trips)``).
 
 Enrolling a researcher's voice (or look) into the people memory, so the entity knows
 them from their first visit, is ``scripts/enrol_owner.py --role researcher``: everything
@@ -84,11 +86,21 @@ REGISTRY_NAME = "participants.json"
 ROLES: Dict[str, str] = {"owner": "O", "researcher": "R", "guest": "G", "household": "H"}
 #: What a person may agree to have recorded (``docs/research/consent.md``).
 RECORDED: Tuple[str, ...] = ("words", "voice", "face", "movement")
-#: The version of ``docs/research/consent.md`` this code was written with. A researcher or
-#: guest whose consent is to an older version takes part again only once they have read
-#: this one and agreed (``participants consent``): version 2 says that a salted digest of a
-#: withdrawn person's name is kept (``Registry.keep_withdrawn``), which version 1 did not.
-CONSENT_VERSION = "2"
+#: The version of ``docs/research/consent.md`` this code was written with. Version 2 says
+#: that a salted digest of a withdrawn person's name is kept (``Registry.keep_withdrawn``),
+#: which version 1 did not; version 3 adds one thing to version 2: the life, their data with
+#: it, may be trained for a while on a rented machine outside the house (``./hbp trip``,
+#: docs/trips.md).
+CONSENT_VERSION = "3"
+#: The consent text versions a person takes part under, and may agree to: the one now, and
+#: version 2, which is it without the training trips. Someone who agreed to version 1 takes
+#: part again only once they have read one of these and agreed (``participants consent``).
+AGREEABLE: Tuple[str, ...] = ("2", "3")
+#: The first version that lets the life take a person's voice prints and face views with it on
+#: a training trip (``trip_consent``). Anyone who agreed to an older one takes part as before,
+#: and on a trip their biometric data stays at home unless the owner says otherwise
+#: (``./hbp trip out --include-older-consent``); their words go with the life all the same.
+TRIP_CONSENT_VERSION = "3"
 #: Roles that take part only with a consent record.
 NEEDS_CONSENT = ("researcher", "guest")
 #: Roles that visit the world in person, and so are given a join token.
@@ -124,13 +136,14 @@ def withdrew_message(name: str) -> str:
 
 
 def consent_outdated(entry: Dict[str, Any]) -> str:
-    """Why ``entry``'s consent is to an older text than ``CONSENT_VERSION`` ("" when it is
-    not, or their role needs none): they consent again before they take part again."""
+    """Why ``entry``'s consent is to a text older than any they may take part under
+    (``AGREEABLE``; "" when it is not, or their role needs none): they consent again before
+    they take part again."""
     consent = (entry or {}).get("consent") or {}
     if entry.get("role") not in NEEDS_CONSENT or not consent:
         return ""
     version = str(consent.get("text_version", ""))
-    if version == CONSENT_VERSION:
+    if version in AGREEABLE:
         return ""
     return (f"{entry.get('pseudonym', '?')} consented to version {version or '?'} of the consent text; "
             f"it is now version {CONSENT_VERSION} (docs/research/consent.md). They take part again once "
@@ -140,15 +153,35 @@ def consent_outdated(entry: Dict[str, Any]) -> str:
             f"/srv/hbp/research; docs/operations.md, section 6)")
 
 
+def _version_number(text: object) -> int:
+    """A consent text version as a number (0 for one that is not a whole number)."""
+    try:
+        return int(str(text).strip())
+    except ValueError:
+        return 0
+
+
+def trip_consent(entry: Dict[str, Any]) -> bool:
+    """Whether the life may take ``entry``'s voice prints and face views with it on a training
+    trip outside the house (``./hbp trip``): the owner (whose decision trips are) and the
+    household (small models, not people) always; a researcher or guest only once they agreed to
+    ``TRIP_CONSENT_VERSION`` or a later text."""
+    if (entry or {}).get("role") not in NEEDS_CONSENT:
+        return True
+    version = ((entry or {}).get("consent") or {}).get("text_version", "")
+    return _version_number(version) >= _version_number(TRIP_CONSENT_VERSION)
+
+
 def forgotten_key(pseudonym: str) -> str:
     """The key a withdrawn person's entry is kept under: no name, the pseudonym."""
     return f"{FORGOTTEN} {pseudonym}"
 
 
 def _current(text_version: str) -> None:
-    """Only the consent text as it is now can be agreed to: anyone who read an older one
+    """Only a consent text one may take part under (``AGREEABLE``: the one now, or version 2,
+    which is it without the training trips) can be agreed to: anyone who read an older one
     reads this one first."""
-    if str(text_version) != CONSENT_VERSION:
+    if str(text_version) not in AGREEABLE:
         raise RegistryError(f"version {text_version} is not the consent text as it is now: they read "
                             f"version {CONSENT_VERSION} (docs/research/consent.md) and agree to it "
                             f"(--consent-version {CONSENT_VERSION})")
@@ -394,8 +427,8 @@ class Registry:
                 recorded: Optional[Sequence[str]] = None) -> Dict[str, Any]:
         """``who`` (a name or pseudonym, not withdrawn) read the consent text as it is now
         and agreed again: their consent record becomes the new one, and the one before is
-        kept in ``consent_history``. Same entry, same pseudonym: they never left. Only the
-        current text (``CONSENT_VERSION``) can be agreed to; ``recorded`` defaults to what
+        kept in ``consent_history``. Same entry, same pseudonym: they never left. Only a text
+        one takes part under (``AGREEABLE``) can be agreed to; ``recorded`` defaults to what
         they agreed to before."""
         key, entry = self.find(who)
         if entry.get("withdrawn"):
@@ -631,7 +664,7 @@ def _print_list(registry: Registry) -> None:
     for key, entry in sorted(registry.people.items(), key=lambda item: item[1].get("pseudonym", "")):
         consent = entry.get("consent") or {}
         agreed = (f"{consent.get('date', '?')} v{consent.get('text_version', '?')}" if consent else "-")
-        agreed += " (old)" if consent_outdated(entry) else ""
+        agreed += " (old)" if consent_outdated(entry) else "" if trip_consent(entry) else " (no trips)"
         print(f"{entry.get('pseudonym', '?'):<10} {entry.get('role', '?'):<11} {agreed:<22} "
               f"{entry.get('withdrawn') or '-':<11} {key}")
     kept = len(registry.withdrawn_names().get("names") or [])

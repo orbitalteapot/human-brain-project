@@ -14,8 +14,10 @@ default, ./hbp setup gpu gateway --card 32gb --join CODE), anchors (the anchors'
 another machine), all (one GPU machine for spark, world, gpu and gateway).
 
 The rest: down, status, logs, check, offline, enrol, body, participants, visitors, visit, pair, add,
-grow, resume, as-life, owner, record, update, backup, restore, build, config, compose. `./hbp
-COMMAND --help`. `./hbp offline` says how to cut this machine off the internet once `./hbp
+grow, resume, as-life, owner, record, update, backup, restore, trip, build, config, compose. `./hbp
+COMMAND --help`. `./hbp trip out --host USER@HOST` sends the whole life to a rented machine for a
+training stretch, through the gateway PC (the Spark never goes out itself), and `./hbp trip home`
+brings it back (docs/trips.md). `./hbp offline` says how to cut this machine off the internet once `./hbp
 fetch` and `./hbp up` have run (all but the gateway's own way out). `./hbp add` adds a machine
 and the roles it can run; `./hbp grow` grows the core into what the Spark now has.
 `./hbp visit` runs the Godot visit client on the PC you visit from (a desktop program, not a
@@ -2224,6 +2226,7 @@ def cmd_up(args) -> int:
     ``docker compose up -d`` with this machine's profiles. It refuses to start the robot role without
     its configuration and e-stop, and the life without its AppArmor profile where the sandbox needs it."""
     cfg, home, docker = prepared(args)
+    refuse_while_away(cfg, home, "starting")                         # away on a training trip
     if lives_in_robot(cfg) and robot_problem(robot_config(home)):    # the robot role: never without its e-stop
         raise SystemExit(f"Not starting: {robot_problem(robot_config(home))}")
     missing = missing_images(cfg, docker)
@@ -2294,6 +2297,8 @@ def cmd_status(args) -> int:
     writer's use tonight, a note when the images are behind the checkout; then each service that keeps
     failing, with its last words. Returns 1 when any is not well."""
     cfg, home, docker = prepared(args)
+    if away(home):                                       # away on a training trip: stopped here
+        print(f"The life is away on a training trip to {away(home).get('host')}: ./hbp trip status\n")
     docker.run([*compose(cfg, home, role_profiles(cfg)), "ps", "-a"])
     machines = load_machines(home)
     if "spark" in roles_of(cfg):
@@ -3778,6 +3783,7 @@ def cmd_update(args) -> int:
     """Your new commit into every image, and into the life's own clone as a merge that keeps
     its self-changes (docs/operations.md, "Updating the code")."""
     cfg, home, docker = prepared(args)
+    refuse_while_away(cfg, home, "updating")                         # away on a training trip
     build(cfg, docker, roles_of(cfg) + (["anchors"] if "anchors" in cfg["roles"] else []), dirty=args.dirty,
           ca_file=args.ca_file)
     problem = ensure_apparmor(cfg, docker, interactive=tty())          # the new commit's profile, if it changed
@@ -3911,6 +3917,591 @@ def cmd_restore(args) -> int:
                if cfg["spark"].get("anchors") else "")
     print(f"Restored. Before the life starts: run every withdrawal made since that backup again{anchors} "
           f"(docs/operations.md, section 9). Then ./hbp up.")
+    return 0
+
+
+# ------------------------------------------------------------------ training trips
+#: A training trip (docs/trips.md): the whole life for a while on a rented machine with more GPUs,
+#: then home. What it takes: the life's home and its record (brain/trip.py says what of them
+#: stays here). Its state, the pack as it left, the biometric data held back and what came back
+#: are in HBP_HOME/trip, the owner's alone.
+TRIP_VOLUMES = {"life": "life-home", "record": "record"}
+TRIP_FOLDER = "trip"
+#: On the rented machine, under its account's home unless --path says otherwise.
+TRIP_REMOTE = "hbp-trip"
+LOCALE_SOURCE = REPO / "world" / "locale.py"
+NIGHT_DEFAULT = "01:00-05:00"
+
+
+def house_now() -> dt.datetime:
+    """The house's wall clock now (world/locale.json: Europe/Oslo, whatever this machine's zone)."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("hbp_locale", str(LOCALE_SOURCE))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.load_locale().now()
+
+
+def night_window(cfg: dict) -> Tuple[dt.time, dt.time, str]:
+    """The life's night on the house's clock: its --window, else 01:00-05:00, as (start, end, text)."""
+    text = life_option(cfg, "--window") or NIGHT_DEFAULT
+    start, _, end = text.partition("-")
+    return (dt.datetime.strptime(start.strip(), "%H:%M").time(), dt.datetime.strptime(end.strip(), "%H:%M").time(),
+            text)
+
+
+def in_night(cfg: dict, now: dt.datetime) -> bool:
+    """Whether ``now`` (the house's clock) is inside the life's night, which may span midnight."""
+    start, end, _ = night_window(cfg)
+    t = now.time()
+    return start <= t < end if start < end else (t >= start or t < end)
+
+
+def trip_until(args, now: dt.datetime) -> Optional[dt.datetime]:
+    """When the training stretch ends: --hours from now, or --until (an ISO time, a date and time
+    on the house's clock, or HH:MM, the next such time there); None for until it is brought home."""
+    if getattr(args, "hours", None):                    # real hours, across a change of summer time too
+        return (now.astimezone(dt.timezone.utc) + dt.timedelta(hours=float(args.hours))).astimezone(now.tzinfo)
+    text = (getattr(args, "until", "") or "").strip()
+    if not text:
+        return None
+    try:
+        when = dt.datetime.fromisoformat(text)
+    except ValueError:
+        try:
+            clock = dt.datetime.strptime(text, "%H:%M").time()
+        except ValueError:
+            raise SystemExit(f"--until {text!r}: give a time on the house's clock (08:00, or 2027-01-10 08:00), "
+                             f"or an ISO time with its offset") from None
+        when = dt.datetime.combine(now.date(), clock, tzinfo=now.tzinfo)
+        if when <= now:
+            when += dt.timedelta(days=1)
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=now.tzinfo)
+    if when <= now:
+        raise SystemExit(f"--until {text}: that is not after now ({now:%Y-%m-%d %H:%M} on the house's clock)")
+    return when
+
+
+def trip_dir(home: Path) -> Path:
+    """HBP_HOME/trip: the trip's state and what it moves, the owner's alone."""
+    path = home / TRIP_FOLDER
+    path.mkdir(parents=True, exist_ok=True)
+    os.chmod(path, 0o700)
+    return path
+
+
+def trip_state(home: Path) -> dict:
+    """The trip's state (HBP_HOME/trip/trip.json): {} when the life never went on one."""
+    path = home / TRIP_FOLDER / "trip.json"
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def save_trip_state(home: Path, state: dict) -> None:
+    """Keep the trip's state, owner-only."""
+    write_private(trip_dir(home) / "trip.json", json.dumps(state, indent=1, sort_keys=True) + "\n")
+
+
+def away(home: Path) -> dict:
+    """The trip the life is on now, or {} when it is home."""
+    state = trip_state(home)
+    return state if state.get("where") == "away" else {}
+
+
+def refuse_while_away(cfg: dict, home: Path, what: str) -> None:
+    """Stops ./hbp ``what`` on the Spark while the life is away: the copy here is the one it left,
+    and its record goes on elsewhere (starting it here would fork both)."""
+    trip = away(home)
+    if trip and "spark" in roles_of(cfg):
+        raise SystemExit(f"Not {what}: the life is away on a training trip to {trip.get('host')} (since "
+                         f"{trip.get('left_house', trip.get('left'))}). What is here is the life as it left, and its "
+                         f"record goes on there: ./hbp trip home brings it back (./hbp trip status).")
+
+
+def trip_route(cfg: dict, via: str = "") -> List[str]:
+    """ssh's options to reach the rented machine. The Spark has no way to the internet and is never
+    given one: its connection goes to the gateway PC over the home network, and from there out
+    (``-J``: ssh's ProxyJump, end to end encrypted, nothing stored there). Only a machine that is
+    its own gateway (it runs the gateway role) goes out directly."""
+    if "gateway" in roles_of(cfg) and not via:
+        return []
+    jump = (via or cfg["spark"].get("gateway") or "").strip()
+    if not jump:
+        raise SystemExit("The Spark has no way to the internet, and no gateway PC is set to go through: ./hbp setup "
+                         "spark --gateway HOST (the gateway PC), or --via USER@HOST (a machine on the home network "
+                         "with the internet, that your ssh key opens).")
+    return ["-J", jump]
+
+
+class Remote:
+    """The rented machine, over ssh through ``jump`` (``trip_route``): commands there, and folders
+    sent and fetched with rsync. ``dry`` prints what it would run."""
+
+    def __init__(self, target: str, jump: Sequence[str], dry: bool = False):
+        self.target, self.jump, self.dry = target, list(jump), dry
+        self.ran: List[List[str]] = []
+
+    def ssh(self) -> List[str]:
+        """ssh to the rented machine: through the jump, never asking (a key, BatchMode)."""
+        return ["ssh", *self.jump, "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", self.target]
+
+    def _do(self, command: List[str], check: bool, capture: bool, what: str) -> subprocess.CompletedProcess:
+        """Runs ``command`` (recorded; printed instead when dry); a failure with ``check`` stops ./hbp
+        saying ``what`` did not happen."""
+        self.ran.append(command)
+        if self.dry:
+            print("+ " + " ".join(shlex.quote(c) for c in command), file=sys.stderr)
+            return subprocess.CompletedProcess(command, 0, "", "")
+        sys.stdout.flush()
+        done = subprocess.run(command, text=True, stdout=subprocess.PIPE if capture else None,
+                              stderr=subprocess.PIPE if capture else None)
+        if check and done.returncode != 0:
+            raise SystemExit(f"{what} failed ({done.returncode})" + (f": {(done.stderr or '').strip()[-1500:]}"
+                                                                    if capture else ""))
+        return done
+
+    def run(self, script: str, check: bool = True, capture: bool = False, what: str = "") -> subprocess.CompletedProcess:
+        """A shell command on the rented machine."""
+        return self._do([*self.ssh(), script], check, capture, what or f"on {self.target}")
+
+    def send(self, local: Path, remote: str) -> None:
+        """The folder ``local`` into ``remote`` there (rsync: resumable, compressed on the way)."""
+        self._do(["rsync", "-a", "--partial", "--compress", "-e", " ".join(shlex.quote(w) for w in self.ssh()[:-1]),
+                  f"{local}/", f"{self.target}:{remote}/"], True, False, f"sending to {self.target}")
+
+    def fetch(self, remote: str, local: Path) -> None:
+        """The folder ``remote`` there into ``local`` here."""
+        local.mkdir(parents=True, exist_ok=True)
+        self._do(["rsync", "-a", "--partial", "--compress", "-e", " ".join(shlex.quote(w) for w in self.ssh()[:-1]),
+                  f"{self.target}:{remote}/", f"{local}/"], True, False, f"fetching from {self.target}")
+
+
+def remote_path(path: str) -> str:
+    """The trip's folder on the rented machine, checked: relative to its account's home, or
+    absolute, never the home itself, the root, or anything with ``..``."""
+    path = (path or TRIP_REMOTE).strip().rstrip("/")
+    if not path or path in (".", "~", "/") or ".." in path.split("/") or not all(
+            c.isalnum() or c in "/._-" for c in path):
+        raise SystemExit(f"--path {path!r}: a folder of its own on the rented machine (letters, digits, / . _ -)")
+    return path
+
+
+def remote_hbp(path: str, words: Sequence[str]) -> str:
+    """The shell command that runs ./hbp there, in the trip's folder: its code, its own settings."""
+    q = shlex.quote
+    return (f"cd {q(path)} && P=$(pwd) && cd code && HBP_HOME=\"$P/settings\" ./hbp trip "
+            + " ".join(q(w) for w in words))
+
+
+def trip_local(path: str) -> Path:
+    """A folder ./hbp trip was given on the rented machine: absolute, or in the trip's folder there
+    (the parent of its settings, HBP_HOME)."""
+    given = Path(path)
+    return given.resolve() if given.is_absolute() else (hbp_home().parent / given).resolve()
+
+
+def trip_container(cfg: dict, image: str, mounts: Sequence[Tuple[str, str, bool]], words: Sequence[str]) -> List[str]:
+    """brain/trip.py's step ``words`` in a container of the image's code, as root (every account's
+    files are read, and written back with their owners), with no network: ``mounts`` are (volume or
+    folder, where, read-only)."""
+    command = ["docker", "run", "--rm", "--network", "none", "--user", "0:0", "-w", "/opt/hbp/code",
+               "--entrypoint", "python"]
+    for source, target, read_only in mounts:
+        command += ["-v", f"{source}:{target}{':ro' if read_only else ''}"]
+    return [*command, image, "-m", "brain.trip", *words]
+
+
+def volume_mounts(cfg: dict, read_only: bool) -> List[Tuple[str, str, bool]]:
+    """The trip's two volumes as brain/trip.py's steps see them: /v/life and /v/record."""
+    return [(f"{cfg['project']}_{TRIP_VOLUMES['life']}", "/v/life", read_only),
+            (f"{cfg['project']}_{TRIP_VOLUMES['record']}", "/v/record", read_only)]
+
+
+def stretch_name(cfg: dict) -> str:
+    """The training stretch's container on the rented machine."""
+    return f"{cfg['project']}-trip-stretch"
+
+
+def trip_settings(cfg: dict) -> dict:
+    """The Spark's settings as the rented machine takes them: the life and its record alone (no
+    world, no gateway, no anchors, no core shards, no robot, no battery, no sandbox for self-changes:
+    a trip trains and changes no code), its networks and owner chosen there."""
+    out = json.loads(json.dumps(cfg))
+    out["roles"] = ["spark"]
+    out["nets"] = {}
+    for part in ("world", "gpu", "gateway", "anchors"):      # their join codes and keys stay home
+        out[part] = defaults()[part]
+    out["spark"].update(world="", anchors="", gateway="", address="", core_shards=[], core_link="", core_iface="",
+                        core_address="", self_change_sandbox=False, gpu_cdi=False, life_gpu="", life_gpu_why="",
+                        cdi_dir="", battery=False, lives_in="house", robot_body="")
+    out["trip"] = {"from": machine_name(cfg), "host": socket.gethostname()}
+    return out
+
+
+def plan_words(done: subprocess.CompletedProcess) -> dict:
+    """The JSON line a brain/trip.py step printed last ({} when none)."""
+    for line in reversed((done.stdout or "").strip().splitlines()):
+        try:
+            found = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(found, dict):
+            return found
+    return {}
+
+
+def say_held(plan: dict, include: bool) -> List[str]:
+    """Who is held back on this trip, in words: by pseudonym, what of them stays home, and that
+    their words go all the same."""
+    older = plan.get("older") or []
+    if not older:
+        return ["Everyone taking part has agreed to training trips (consent text version 3, or they need no "
+                "consent): all of it goes."]
+    lines = [f"Agreed to an older consent text than version {plan.get('trip_consent_version', '3')}, which allows "
+             f"trips:"]
+    for person in older:
+        views = person.get("views") or {}
+        lines.append(f"  {person.get('pseudonym')} ({person.get('role')}, version {person.get('consent_version')}): "
+                     f"{views.get('voice_views', 0)} voice views, {views.get('face_views', 0)} face views, "
+                     f"{views.get('voice_prints', 0)} voice prints")
+    if include:
+        lines.append("--include-older-consent: their voice prints and face views GO too, on your decision; the record "
+                     "says so.")
+    else:
+        lines.append("Their voice prints and face views stay at home (put back when it returns); their WORDS go with "
+                     "it all the same (in its life memory, its journal and the record), as you decided. "
+                     "--include-older-consent sends the rest too.")
+    return lines
+
+
+def cmd_trip(args) -> int:
+    """./hbp trip out|home|status: the life on a rented machine for a while (docs/trips.md). arrive,
+    leave and clear are the rented machine's side, which ./hbp trip runs there over ssh."""
+    return {"out": trip_out, "home": trip_home, "status": trip_status, "arrive": trip_arrive,
+            "leave": trip_leave, "clear": trip_clear}[args.action](args)
+
+
+def trip_out(args) -> int:
+    """./hbp trip out --host USER@HOST: at a quiet moment (never in the house's night), the life
+    paused (the record says why), packed whole but for what stays home and the biometric data of
+    people whose consent predates trips (unless --include-older-consent), sent through the gateway
+    PC to the rented machine, and started there: the same image built, the models and books fetched,
+    its record's writer continuing the chain, the training stretch running."""
+    cfg, home, docker = prepared(args)
+    if "spark" not in roles_of(cfg):
+        raise SystemExit("./hbp trip runs on the Spark, where the life lives")
+    if not args.host:
+        raise SystemExit("./hbp trip out --host USER@HOST: the rented machine")
+    trip = away(home)
+    if trip:
+        raise SystemExit(f"The life is already away, on a trip to {trip.get('host')}: ./hbp trip status")
+    now = house_now()
+    if in_night(cfg, now):
+        raise SystemExit(f"Not now: it is {now:%H:%M} on the house's clock, inside its night "
+                         f"({night_window(cfg)[2]}), when its night's phases may be running. A trip leaves at a "
+                         f"quiet moment: after the night.")
+    until = trip_until(args, now)
+    path = remote_path(args.path)
+    remote = Remote(args.host, trip_route(cfg, args.via), dry=getattr(args, "dry_run", False))
+    # What it needs, looked at first, while everything still runs: a refusal stops nothing.
+    behind = images_behind(cfg, docker)
+    if behind or missing_images(cfg, docker):
+        raise SystemExit(f"Not leaving: the images must hold the code a trip runs ({behind or 'they are missing'}). "
+                         f"./hbp update first.")
+    if docker.run(as_life_command(cfg, home, docker, ["sh", "-c", "grep -q -- --stretch night.py && test -f "
+                                                      "brain/trip.py"], interactive=False),
+                  check=False, capture=True).returncode != 0:
+        raise SystemExit("Not leaving: the life's own clone does not hold a trip's code yet (night.py --stretch): "
+                         "./hbp update merges your commit into it.")
+    reach = remote.run("for c in docker git python3 rsync; do command -v $c >/dev/null || { echo \"no $c\"; exit 3; }; "
+                       "done; docker compose version >/dev/null && id -u", check=False, capture=True)
+    if reach.returncode != 0:
+        raise SystemExit(f"{args.host} cannot be reached as it must be ({(reach.stdout or reach.stderr or '').strip()}): "
+                         f"through {' '.join(remote.jump[1:]) or 'this machine'}, with your ssh key, and with Docker "
+                         f"(Compose v2), git, python3 and rsync there. If you cut the gateway PC off with ./hbp offline, "
+                         f"its sshd has no way out either: ./hbp offline --undo there for the trip, --apply after "
+                         f"./hbp trip home (docs/trips.md).")
+    if (reach.stdout or "").strip().splitlines()[-1:] == ["0"]:
+        raise SystemExit(f"Your account on {args.host} is root: ./hbp gives its files to an ordinary account there "
+                         f"(one in the docker group).")
+    stage = trip_dir(home)
+    out, held = stage / "out", stage / "held"
+    for old in (out, held, stage / "back"):
+        shutil.rmtree(old, ignore_errors=True)
+    out.mkdir(mode=0o700)
+    image = images_for(cfg)[0]
+    uid, gid = int(cfg["owner"]["uid"]), int(cfg["owner"]["gid"])
+    services = docker.output([*compose(cfg, home, role_profiles(cfg)), "ps", "--status", "running", "--services"],
+                             check=False).split()
+    # 1. The life stops (it saves as it stops); who is held back is read from what it left.
+    docker.run([*compose(cfg, home, role_profiles(cfg)), "stop", "life"], check=False)
+    include = bool(args.include_older_consent)
+    plan = plan_words(docker.run(trip_container(cfg, image, volume_mounts(cfg, True),
+                                                ["plan", "--life", "/v/life", "--record", "/v/record",
+                                                 *(["--include-older-consent"] if include else [])]),
+                                 capture=True))
+    for line in say_held(plan, include):
+        print(line)
+    why = f"a training trip to {args.host}"
+    about = {"host": args.host, "path": path, "until": until.isoformat() if until else None,
+             "via": " ".join(remote.jump[1:]), "left_house": f"{now:%Y-%m-%d %H:%M} {now.tzname()}"}
+    goes = ("the life's home (its clone, checkpoint and sidecars, every memory folder, its journal, workspace and "
+            "forks) and the record with its chain; not its keys and tokens, nor the books fetched there again")
+    row_data = {**{k: about[k] for k in ("path", "until", "via")}, "goes": goes, "held_back": [
+        {k: p.get(k) for k in ("pseudonym", "role", "consent_version", "views")} for p in plan.get("older") or []
+        if p.get("pseudonym") in (plan.get("held") or [])],
+        "include_older_consent": include, "older_consent": [p.get("pseudonym") for p in plan.get("older") or []],
+        "words_go": "their words go with it, in its life memory, its journal and the record"}
+    # 2. The record says why (it pauses research until the life is back); then everything stops.
+    said = docker.run(owner_command(cfg, home, ["python", "-m", "brain.research.recorder", "trip", "out", "--host",
+                                                args.host, "--why", why, "--data", json.dumps(row_data)],
+                                    interactive=False), check=False, capture=True)
+    if said.returncode != 0:
+        docker.run([*compose(cfg, home, role_profiles(cfg)), "start", *services], check=False)
+        raise SystemExit(f"Not leaving: the record's writer did not take the trip's row ({(said.stdout or '').strip()}). "
+                         f"Everything runs again as it did.")
+    docker.run([*compose(cfg, home, role_profiles(cfg)), "stop"], check=False)
+    try:
+        # 3. Packed whole (what stays home, and what is held back, left out), with the code and settings.
+        done = docker.run(trip_container(cfg, image, [*volume_mounts(cfg, True), (str(out), "/pack", False),
+                                                      (str(held), "/held", False)],
+                                         ["pack", "--life", "/v/life", "--record", "/v/record", "--out", "/pack",
+                                          "--held", "/held", "--owner", f"{uid}:{gid}", "--about", json.dumps(about),
+                                          *(["--include-older-consent"] if include else [])]), capture=True)
+        packed = plan_words(done)
+        if not remote.dry:
+            bundle(REPO, out / "code.bundle")
+        settings = out / "settings"
+        settings.mkdir(mode=0o700, exist_ok=True)
+        write_private(settings / "hbp.json", json.dumps(trip_settings(cfg), indent=1))
+        if (home / "welfare.toml").exists():
+            write_private(settings / "welfare.toml", (home / "welfare.toml").read_text(), 0o644)
+        # 4. Sent, through the gateway PC, and started there.
+        print(f"Sending it to {args.host}:{path} through {' '.join(remote.jump[1:]) or 'this machine'} (rsync over "
+              f"ssh: encrypted on its way, not at rest there, as you decided) ...")
+        remote.run(f"mkdir -p {shlex.quote(path)}/pack", what=f"making {path} on {args.host}")
+        remote.send(out, f"{path}/pack")
+        remote.run(f"cd {shlex.quote(path)} && (test -d code/.git || git init -q code) && git -C code fetch -q "
+                   f"../pack/code.bundle refs/hbp/build && git -C code checkout -q -f FETCH_HEAD && mkdir -p settings "
+                   f"&& cp pack/settings/* settings/", what=f"unpacking the code on {args.host}")
+        remote.run(remote_hbp(path, ["arrive", "--pack", "pack", "--host", args.host,
+                                     *(["--until", until.isoformat()] if until else [])]),
+                   what=f"starting the life on {args.host}")
+    except (SystemExit, Exception) as error:
+        # It did not leave: whatever reached the rented machine removed there (best effort: it may not
+        # answer), the life as it was, here, and the record says so (lifting the pause).
+        remote.run(remote_hbp(path, ["clear"]), check=False, capture=True)
+        cleared = remote.run(f"rm -rf -- {shlex.quote(path)}", check=False, capture=True).returncode == 0
+        docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--remove-orphans"], check=False)
+        docker.run(owner_command(cfg, home, ["python", "-m", "brain.research.recorder", "trip", "home", "--host",
+                                             args.host, "--why", f"the trip to {args.host} did not leave",
+                                             "--data", json.dumps({"left": False, "error": str(error)[-500:]})],
+                                 interactive=False), check=False, capture=True)
+        raise SystemExit(f"The trip did not leave: {error}. The life lives here as it was (the record says "
+                         f"so). " + (f"What reached {args.host} was deleted there." if cleared else
+                                     f"Whatever reached {args.host} could not be deleted from here: delete {path} "
+                                     f"there, and its docker volumes {cfg['project']}_life-home and "
+                                     f"{cfg['project']}_record, yourself.")) from None
+    if remote.dry:
+        print("(a dry run: nothing left, and nothing here was changed)")
+        return 0
+    save_trip_state(home, {"where": "away", "host": args.host, "path": path, "via": " ".join(remote.jump[1:]),
+                           "jump": remote.jump, "left": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+                           "left_house": about["left_house"], "until": about["until"],
+                           "head": packed.get("head"), "plan": plan, "include_older_consent": include,
+                           "history": trip_state(home).get("history") or []})
+    for name in out.glob("*.tar"):
+        name.unlink()                   # sent: the volumes here hold the life as it left
+    print(f"The life is on its way: on {args.host} it trains (its nights' phases in rounds by day, its real night "
+          f"by the house's clock) until {f'{until:%Y-%m-%d %H:%M} on the house clock' if until else 'you bring it home'}."
+          f" Research is paused while it is away (the record says why). ./hbp trip status; ./hbp trip home brings it back.")
+    return 0
+
+
+def trip_home(args) -> int:
+    """./hbp trip home: the life fetched back from the rented machine the way it went, checked (the
+    record's chain continuous from the row it left with, nothing missing, the checkpoint and its
+    memories load), put in place here with what was held back, living again, the record saying it
+    returned; then its copy there deleted (unless --keep-remote). A brain that grew there beyond
+    what the Spark trains comes home all the same: it lives, and its nights train what fits."""
+    cfg, home, docker = prepared(args)
+    trip = away(home)
+    if not trip:
+        raise SystemExit("The life is home (./hbp trip status).")
+    host, path = trip["host"], trip["path"]
+    now = house_now()
+    if in_night(cfg, now) and not args.now:
+        raise SystemExit(f"Not now: it is {now:%H:%M} on the house's clock, inside its night ({night_window(cfg)[2]}), "
+                         f"and its night runs there: stopping it would cut that night short, and nothing of it would "
+                         f"be kept. After the night, or --now.")
+    remote = Remote(host, trip.get("jump") if args.via == "" else trip_route(cfg, args.via),
+                    dry=getattr(args, "dry_run", False))
+    stage = trip_dir(home)
+    back, out, held = stage / "back", stage / "out", stage / "held"
+    image = images_for(cfg)[0]
+    # 1. There: the stretch stopped (a round cut short is not kept), its writer stopped, packed.
+    print(f"Bringing it home from {host} through {' '.join(remote.jump[1:]) or 'this machine'} ...")
+    remote.run(remote_hbp(path, ["leave", "--out", "back"]), what=f"packing the life on {host}")
+    remote.fetch(f"{path}/back", back)
+    # 2. Here: what was here replaced by what came back (what stays home kept), then checked.
+    docker.run([*compose(cfg, home, role_profiles(cfg)), "stop"], check=False)
+    docker.run(trip_container(cfg, image, [*volume_mounts(cfg, False), (str(back), "/pack", True)],
+                              ["land", "--pack", "/pack", "--life", "/v/life", "--record", "/v/record"]))
+    verdict = plan_words(docker.run(trip_container(
+        cfg, image, [*volume_mounts(cfg, True), (str(out), "/before", True)],
+        ["verify", "--pack", "/before", "--life", "/v/life", "--record", "/v/record"]), check=False, capture=True))
+    if not verdict.get("ok") and not docker.dry:
+        print("What came back did not pass its checks:\n  " + "\n  ".join(verdict.get("problems") or
+                                                                         [str(verdict.get("error") or "no answer")]))
+        if not args.force:
+            raise SystemExit(f"Not home yet: nothing on {host} is deleted, and what came back is in {back}. The life "
+                             f"is not started here. Look into it, then ./hbp trip home again (it fetches anew), or "
+                             f"--force to take it as it came back.")
+    # 3. What was held back, put back; its copy there deleted; it lives here again; the record says so.
+    put = plan_words(docker.run(trip_container(cfg, image, [*volume_mounts(cfg, False), (str(held), "/held", True)],
+                                               ["put-back", "--held", "/held", "--life", "/v/life"]), capture=True))
+    kept = bool(args.keep_remote)
+    deleted = "kept"
+    if not kept:
+        remote.run(remote_hbp(path, ["clear"]), check=False, what=f"clearing {host}")
+        gone = remote.run(f"rm -rf -- {shlex.quote(path)}", check=False, capture=True)
+        deleted = "deleted" if gone.returncode == 0 else f"not deleted ({(gone.stderr or '').strip()[-200:]})"
+    provision(cfg, home, docker)
+    docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--remove-orphans"])
+    left = dt.datetime.fromisoformat(trip["left"])
+    hours = round((dt.datetime.now(dt.timezone.utc) - left).total_seconds() / 3600.0, 1)
+    data = {"verified": {k: verdict.get(k) for k in ("ok", "chain", "same", "changed", "added", "missing")},
+            "forced": bool(args.force and not verdict.get("ok")), "remote": deleted,
+            "away_hours": hours, "put_back": put}
+    said = docker.run(owner_command(cfg, home, ["python", "-m", "brain.research.recorder", "trip", "home", "--host",
+                                                host, "--why", f"returned from {host}", "--data", json.dumps(data)],
+                                    interactive=False), check=False, capture=True)
+    if said.returncode != 0:
+        print(f"NOTE: the record's writer did not take the return's row yet ({(said.stdout or '').strip()}): research "
+              f"stays paused until it does (./hbp resume --reason \"returned from {host}\").", file=sys.stderr)
+    history = (trip.get("history") or []) + [{"host": host, "left": trip.get("left"),
+                                              "returned": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+                                              "remote": data["remote"], "held_back": (trip.get("plan") or {}).get("held")}]
+    save_trip_state(home, {"where": "home", "history": history[-20:]})
+    for folder in (back, out, held):
+        shutil.rmtree(folder, ignore_errors=True)
+    print(f"Home from {host} after {hours} hours: {verdict.get('chain', 'checked')}; {verdict.get('same', 0)} files as "
+          f"they left, {verdict.get('changed', 0)} changed, {verdict.get('added', 0)} new. What was held back is back "
+          f"in its people memory. It lives here again (./hbp status), and research may begin again.")
+    print(f"Its copy on {host} is " + (f"KEPT at {path} (--keep-remote): delete it yourself when you are done, with "
+                                       f"everyone's data in it." if kept else
+                                       f"deleted: the volumes, the code, the settings and {path} there."
+                                       if deleted == "deleted" else
+                                       f"NOT deleted, {deleted[12:]}: delete {path} there yourself, with everyone's "
+                                       f"data in it."))
+    print("If it grew there beyond what the Spark trains in a night, it lives on all the same: its nights train "
+          "what fits (docs/trips.md).")
+    return 0
+
+
+def trip_status(args) -> int:
+    """./hbp trip status: where the life is, since when, until when, through which machine, who is
+    held back at home; with --remote, the training stretch's last lines there."""
+    home = hbp_home()
+    state = trip_state(home)
+    trip = away(home)
+    if not trip:
+        last = (state.get("history") or [{}])[-1]
+        print("The life is home." + (f" Its last trip: to {last.get('host')}, {last.get('left')} to "
+                                     f"{last.get('returned')} (its copy there {last.get('remote')})." if last else ""))
+        return 0
+    print(f"The life is away on a training trip to {trip['host']} (its folder there: {trip['path']}), since "
+          f"{trip.get('left_house')}, through {trip.get('via') or 'this machine'}.")
+    print(f"It trains until {trip['until']}." if trip.get("until") else "It trains until you bring it home.")
+    for line in say_held(trip.get("plan") or {}, bool(trip.get("include_older_consent"))):
+        print(line)
+    print("Research is paused while it is away. ./hbp trip home brings it back.")
+    if args.remote:
+        cfg = load(home)
+        remote = Remote(trip["host"], trip.get("jump") or [], dry=getattr(args, "dry_run", False))
+        remote.run(f"docker logs --tail 20 {shlex.quote(stretch_name(cfg))} 2>&1", check=False)
+    return 0
+
+
+def trip_arrive(args) -> int:
+    """On the rented machine (run by ./hbp trip out over ssh): its settings from the pack, the
+    Spark's image built here, the models and books fetched (it has the internet), the life and its
+    record unpacked into volumes of their own, the record's writer started (it continues the chain),
+    the record told it arrived, and the training stretch started in the life's container."""
+    home = hbp_home()
+    pack = trip_local(args.pack)
+    settings = json.loads((pack / "settings" / "hbp.json").read_text())
+    uid, gid = owner_ids()
+    settings["owner"].update(uid=uid, gid=gid)
+    docker = Docker(dry=getattr(args, "dry_run", False), verbose=getattr(args, "verbose", False))
+    settings["variant"] = "gpu" if has_nvidia(docker) else "cpu"
+    if (pack / "settings" / "welfare.toml").exists() and not (home / "welfare.toml").exists():
+        write_private(home / "welfare.toml", (pack / "settings" / "welfare.toml").read_text(), 0o644)
+    save(merge(defaults(), settings), home)
+    cfg, home, docker = prepared(args)
+    if owner_problem(cfg):
+        raise SystemExit(owner_problem(cfg))
+    build(cfg, docker, ["spark"])
+    cmd_fetch(argparse.Namespace(dry_run=docker.dry, verbose=docker.verbose, ca_file=None, corpora=False,
+                                 no_corpora=False))
+    image = images_for(cfg)[0]
+    for volume in TRIP_VOLUMES.values():
+        docker.run(["docker", "volume", "create", "--label", f"com.docker.compose.project={cfg['project']}",
+                    "--label", f"com.docker.compose.volume={volume}", f"{cfg['project']}_{volume}"], capture=True)
+    docker.run(trip_container(cfg, image, [*volume_mounts(cfg, False), (str(pack), "/pack", True)],
+                              ["land", "--pack", "/pack", "--life", "/v/life", "--record", "/v/record"]))
+    provision(cfg, home, docker)
+    docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--no-deps", "writer"])
+    gpus = [line.strip() for line in docker.output(["nvidia-smi", "--query-gpu=name,memory.total",
+                                                    "--format=csv,noheader"], check=False).splitlines() if line.strip()]
+    docker.run(owner_command(cfg, home, ["python", "-m", "brain.research.recorder", "trip", "arrived", "--host",
+                                         args.host, "--data", json.dumps({"machine": socket.gethostname(),
+                                                                          "gpus": gpus, "until": args.until or None})],
+                             interactive=False), check=False)
+    docker.run(["docker", "rm", "-f", stretch_name(cfg)], check=False, capture=True)
+    docker.run([*compose(cfg, home, role_profiles(cfg)), "run", "-d", "--no-deps", "--name", stretch_name(cfg),
+                "life", "as-life", "python", "-m", "brain.trip", "stretch", "--host", args.host,
+                "--window", night_window(cfg)[2], *(["--until", args.until] if args.until else [])])
+    print(f"Arrived: the life trains here ({', '.join(gpus) or 'no GPU found'}); its record goes on here. "
+          f"docker logs -f {stretch_name(cfg)}")
+    return 0
+
+
+def trip_leave(args) -> int:
+    """On the rented machine (run by ./hbp trip home over ssh): the stretch stopped, the record's
+    writer stopped, the life and its record packed into --out for the way home (nothing held back:
+    what was held back never left)."""
+    cfg, home, docker = prepared(args)
+    docker.run(["docker", "stop", "--time", "120", stretch_name(cfg)], check=False, capture=True)
+    docker.run(["docker", "rm", "-f", stretch_name(cfg)], check=False, capture=True)
+    docker.run([*compose(cfg, home, role_profiles(cfg) + ["tools"]), "stop"], check=False)
+    out = trip_local(args.out)
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True, mode=0o700)
+    uid, gid = int(cfg["owner"]["uid"]), int(cfg["owner"]["gid"])
+    docker.run(trip_container(cfg, images_for(cfg)[0], [*volume_mounts(cfg, True), (str(out), "/pack", False)],
+                              ["pack", "--coming-home", "--life", "/v/life", "--record", "/v/record", "--out", "/pack",
+                               "--owner", f"{uid}:{gid}"]))
+    print(f"Packed for the way home: {out}")
+    return 0
+
+
+def trip_clear(args) -> int:
+    """On the rented machine (run by ./hbp trip home over ssh): every container and volume of the
+    life removed (its home, its record, the models), and the image; ./hbp trip home then deletes the
+    trip's folder (the pack, the code, the settings)."""
+    cfg, home, docker = prepared(args)
+    docker.run(["docker", "rm", "-f", stretch_name(cfg)], check=False, capture=True)
+    docker.run([*compose(cfg, home, role_profiles(cfg) + ["tools"]), "down", "--volumes", "--remove-orphans"],
+               check=False)
+    for volume in (*TRIP_VOLUMES.values(), "record-home", "record-sock", "models"):
+        docker.run(["docker", "volume", "rm", "-f", f"{cfg['project']}_{volume}"], check=False, capture=True)
+    docker.run(["docker", "image", "rm", "-f", *images_for(cfg)], check=False, capture=True)
+    print("Cleared: the life's containers, volumes and image are gone from this machine.")
     return 0
 
 
@@ -5245,6 +5836,27 @@ the Spark, the world PC, the anchors' machine; not the gateway PC."""))
     rs.add_argument("dir")
     rs.add_argument("--force", action="store_true")
     rs.set_defaults(func=cmd_restore)
+    tr = common(sub.add_parser("trip", help="the whole life on a rented machine for a while, then home "
+                                            "(docs/trips.md): out, status, home"))
+    tr.add_argument("action", choices=["out", "home", "status", "arrive", "leave", "clear"],
+                    help="out, home, status (arrive, leave and clear are run on the rented machine by out and home)")
+    tr.add_argument("--host", default="", help="out: the rented machine, USER@HOST (your ssh key opens it)")
+    tr.add_argument("--path", default=TRIP_REMOTE, help="out: the trip's folder there (default %(default)s, in its home)")
+    when = tr.add_mutually_exclusive_group()
+    when.add_argument("--hours", type=float, default=None, help="out: train there this many hours, then wait")
+    when.add_argument("--until", default="", help="out: train there until this time on the house's clock "
+                                                  "(08:00, 2027-01-10 08:00); default: until ./hbp trip home")
+    tr.add_argument("--via", default="", help="the machine with the internet to go through (default: the gateway PC, "
+                                              "./hbp setup spark --gateway); the Spark never goes out itself")
+    tr.add_argument("--include-older-consent", action="store_true",
+                    help="out: send the voice prints and face views of people whose consent predates trips too")
+    tr.add_argument("--keep-remote", action="store_true", help="home: keep the copy on the rented machine")
+    tr.add_argument("--force", action="store_true", help="home: take it as it came back though a check failed")
+    tr.add_argument("--now", action="store_true", help="home: even inside its night (that night there is cut short)")
+    tr.add_argument("--remote", action="store_true", help="status: the training stretch's last lines there")
+    tr.add_argument("--pack", default="", help=argparse.SUPPRESS)
+    tr.add_argument("--out", default="", help=argparse.SUPPRESS)
+    tr.set_defaults(func=cmd_trip)
     return top
 
 

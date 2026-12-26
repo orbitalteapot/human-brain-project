@@ -11,7 +11,7 @@ goes through the life's research API (`contract.md`, section 3). The code is
 ## Before the visit
 
 - **Your join token.** Nobody can join the world under your name but you. When the owner
-  adds you (`./hbp participants add Anna --role researcher --consent-version 2` in the
+  adds you (`./hbp participants add Anna --role researcher --consent-version 3` in the
   containers; `python -m brain.research.participants add ...` without), you are given a
   *join token*, a file (`research/join/R01.token` on the Spark, owner-only), which the
   owner hands you with the research token (`./hbp participants handover R01 DIR`:

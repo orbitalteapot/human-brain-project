@@ -15,7 +15,8 @@ own computer on the study desk: it may search and read pages through a **read-on
 gateway** on one of your PCs, the 32 GB GPU PC by default (names stripped on the Spark first,
 every look-up in the research record; [computer.md](computer.md)). That PC's gateway is the
 one part with a way out: once set up, the Spark and every other machine can be cut off the
-internet (below, "Cutting the machines off").
+internet (below, "Cutting the machines off"). Only on a training trip, when you send it, does
+the life leave the house, whole, for a rented machine (below, "Training trips").
 
 **Every part runs as a container, with the GPU where it needs one.** One command, `./hbp`
 at the top of the repository, sets a machine up, builds its images there (no registry: the
@@ -585,6 +586,27 @@ night: nothing of it is saved, and the next night decides again.
 Nothing joins on its own: a machine takes part only because you ran `./hbp add` on the Spark
 and on it ([distributed.md](distributed.md#boundary-first)).
 
+## Training trips: the life on a rented machine for a while
+
+For a big stretch of training you can send the whole life (its brain, every memory, the
+research record) to a machine you rent with more GPUs, and bring it home after
+([trips.md](trips.md)). By day, on the Spark:
+
+```bash
+./hbp trip out --host me@gpu.rented.example --hours 72   # paused here, packed, sent, training there
+./hbp trip status                                        # where it is, since when, who stayed home
+./hbp trip home                                          # fetched back, checked, living here again
+```
+
+It goes through the gateway PC (ssh's ProxyJump), so the Spark never gets a way to the
+internet; it is encrypted on its way and, as you decided, not at rest there, and the copy there
+is deleted when it comes home (`--keep-remote` keeps it). The voice prints and face views of
+researchers and guests whose consent predates trips (consent text version 3) stay at home
+unless you pass `--include-older-consent`; their words go with it. Research is paused while it
+is away, and the record says why, and when it returned. There it trains as its nights do, at
+that machine's size, by day in rounds and by night under the house's clock; a brain that grew
+there beyond the Spark comes home all the same.
+
 ## The first-day checklist
 
 In this order:
@@ -626,7 +648,7 @@ In this order:
    `living in real time (2 accelerated day(s) behind it)` when it moves into the world.
 9. Open `http://spark:8080/mind`: its body, needs, regions and thoughts, live (the page
    token: `~/.config/hbp/page-token`). Researchers: `./hbp participants add NAME --role
-   researcher --consent-version 2`, then `./hbp participants handover R01 ~/hbp-handover`
+   researcher --consent-version 3`, then `./hbp participants handover R01 ~/hbp-handover`
    (their join token and the research token, to give them), and the visitors file to the
    world PC ([operations.md](operations.md), section 6).
 10. **Visit it**: from your PC, with the repository cloned there (no `./hbp setup` and no

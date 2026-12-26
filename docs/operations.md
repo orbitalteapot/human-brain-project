@@ -39,7 +39,7 @@ The everyday ones:
 ./hbp owner python -m brain.research.welfare --root /srv/hbp/research alerts -n 20
 ./hbp as-life python -m brain.guard.selfchange list --repo /srv/hbp/life/human-brain-project
 ./hbp as-life git -C /srv/hbp/life/human-brain-project --no-pager log --oneline -10
-./hbp participants add Anna --role researcher --consent-version 2 --date 2027-01-05 --recorded words,voice,face,movement
+./hbp participants add Anna --role researcher --consent-version 3 --date 2027-01-05 --recorded words,voice,face,movement
 ./hbp participants handover R01 ~/hbp-handover   # their join token and the research token, owner-only
 ./hbp visitors                                # the visitors file, out to ~/.config/hbp/visitors.json
 ./hbp visit worldpc                           # on your PC: the visit client, with your own join token
@@ -47,6 +47,8 @@ The everyday ones:
 ./hbp participants withdraw R01 --dry-run     # the life stopped first: ./hbp compose stop life
 ./hbp update                                  # your new commit: the images, and a merge into the life's clone
 ./hbp backup /mnt/backup                       # a stopped life's volumes and your settings
+./hbp trip out --host me@rented --hours 72     # by day: the whole life to a rented machine for a while
+./hbp trip status                              # where it is; ./hbp trip home brings it back (trips.md)
 ```
 
 **Visiting it.** `./hbp up` on the Spark registers you, once, as the owner under your visitor
@@ -474,7 +476,7 @@ text and what they agreed may be recorded.
 
 ```bash
 sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m brain.research.participants --root /srv/hbp/research \
-    add Anna --role researcher --consent-version 2 --date 2027-01-05 --recorded words,voice,face,movement
+    add Anna --role researcher --consent-version 3 --date 2027-01-05 --recorded words,voice,face,movement
 ```
 
 - The name is the name they will visit under (`--name` in the visit client). It is
@@ -658,8 +660,14 @@ the record's account, keeping their pseudonym and token:
 
 ```bash
 sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m brain.research.participants --root /srv/hbp/research \
-    consent R01 --consent-version 2
+    consent R01 --consent-version 3
 ```
+
+Version 3 (December 2026) adds one thing, training trips ([trips.md](trips.md)), and asks
+nobody to agree again: someone who agreed to version 2 takes part as before, `participants
+list` marks them `(no trips)`, and on a trip their voice prints and face views stay at home
+(`./hbp trip out` lists them). When they have read version 3 and agreed, record it as above
+(`--consent-version 3`).
 
 A withdrawal made before names were kept this way left no digest: their name would be
 taken for a stranger's. Add it, as the record's account, and copy the visitors file:

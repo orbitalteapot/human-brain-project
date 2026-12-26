@@ -1,0 +1,197 @@
+# Training trips: the life on a rented machine for a while
+
+The Spark is the life's home, and its brain is as large as the Spark can train in a night. For
+a big stretch of training you can send the **whole life**, its brain, every memory and the
+research record, to a machine you rent with more GPUs, let it train there for days, and bring it
+home again. That is a **training trip**: `./hbp trip`.
+
+Your decision, as owner: **everything goes, with no encryption at rest.** It travels over SSH
+(encrypted on its way), and it lies unencrypted on the rented machine while it is there; when it
+comes home, the copy there is deleted. The people who take part were told so in the consent text
+(version 3, [research/consent.md](research/consent.md#training-trips-away-from-the-house-for-a-while));
+those who agreed to an older version keep their voice and face at home (below).
+
+```bash
+./hbp trip out --host me@gpu.rented.example --hours 72   # on the Spark, by day
+./hbp trip status                                        # where it is, since when, who stayed home
+./hbp trip status --remote                               # and the training stretch's last lines there
+./hbp trip home                                          # back: checked, living here again, the copy there deleted
+```
+
+## How it travels
+
+```
+ home network: the Spark never reaches the internet, and the trip changes nothing of that
+ ┌──────────────── DGX Spark ─────────────────┐
+ │ ./hbp trip out                              │   stays home: its keys and tokens, the
+ │ 1 the life stops; the trip.out row          │   fetched books, and the voice and face
+ │   (research paused, saying why)             │   of consents older than version 3
+ │ 2 packed in a container with no network:    │   (~/.config/hbp/trip/held)
+ │   life-home.tar, record.tar, trip.json      │
+ │   (every file's hash, the record's head),   │
+ │   code.bundle, settings                     │
+ │ 3 rsync -e "ssh -J gatewaypc" ...           │
+ └──────────────────────┬──────────────────────┘
+                        │ ssh to the gateway PC, over the home network
+ ┌──────────────────────┴──────────────────────┐
+ │ gateway PC: ProxyJump passes the connection │  end to end encrypted; it stores nothing
+ │ on; the one machine with a way out          │
+ └──────────────────────┬──────────────────────┘
+                        │ ssh over the internet
+ ┌──────────────────────┴──────────────────────┐
+ │ rented machine, ~/hbp-trip                  │
+ │ ./hbp trip arrive: the same image built,    │   unencrypted at rest there, as you
+ │ the models and books fetched, the volumes   │   decided; deleted when it comes home
+ │ landed, the writer up (the chain goes on),  │
+ │ the training stretch started                │
+ │ ./hbp trip leave: packed for the way home   │
+ └─────────────────────────────────────────────┘
+   ./hbp trip home: fetched back the same way, checked, landed, what was held back put back,
+   the life started at home, the trip.home row; then ./hbp trip clear there and the folder deleted
+```
+
+The Spark has no way out, and the trip gives it none: its SSH connection goes to the gateway PC
+(`./hbp setup spark --gateway`, the 32 GB GPU PC) over the home network, and ssh's **ProxyJump**
+(`-J`) carries it on from there to the rented machine, end to end encrypted, nothing stored on the
+gateway PC. Another machine with the internet can carry it instead (`--via USER@HOST`); only a
+machine that is its own gateway (`./hbp setup all`, `spark gateway`) connects directly.
+
+If you cut the gateway PC off with `./hbp offline --apply`, its own sshd has no way out either
+(its gateway's namespace keeps one; the PC itself does not): `./hbp offline --undo` there for the
+trip, and `--apply` again once it is home. `./hbp trip out` tries the way first and says so,
+before it stops anything.
+
+## What goes, and what stays home
+
+| | Goes | Stays home |
+|---|---|---|
+| **The life's home** (its volume) | its own clone of the code; its checkpoint and every sidecar beside it (the night's ledger, the tuner, its schedule, its practice logs, its autobiography); every memory folder (people, life memory, episodes, diary, activities, addressee, computer); its journal (`corpora/text/learned`) and your own books (`corpora/text/own`); its workspace; its forks | its world's being token, the enrolled devices' keys, the research and page tokens (the rented machine is given its own); the books `./hbp fetch` fetches again there (`corpora/`) |
+| **The record** (its volume) | every day file of the chain, the sessions, the participants registry, the anchors' local copy, the verified prefix, alerts, replays | the research token, the visitors' join tokens |
+| **Settings** | the Spark's, with its night window and welfare rules (`welfare.toml`); no world, gateway, anchors, core shards, robot or battery there | the join codes and keys to your other machines, your API key |
+| **People** | everyone's words; the voice prints and face views of the owner and of everyone who agreed to consent version 3 | the voice prints, voice views and face views (and the scores kept for their prints) of researchers and guests whose consent is older, unless `--include-older-consent` |
+
+`brain/trip.py` holds these rules (`stays_home`), and nothing that stays home is overwritten when
+the life comes back.
+
+## People's voices and faces
+
+Researchers and guests consented to their voices and faces staying in the house. Consent text
+**version 3** adds training trips: the life, their data with it, may be trained for a while on a
+rented machine outside the house. Version 2 is version 3 without the trips, so nobody is asked to
+agree again to keep taking part; `./hbp participants list` marks such a consent `(no trips)`, and
+when they have read version 3 you record it with `./hbp participants consent R01
+--consent-version 3`.
+
+On `./hbp trip out`, everyone whose recorded consent predates version 3 is listed, by pseudonym,
+with how many voice views, face views and voice prints the life keeps of them, and by default
+**their biometric data stays at home**: it is taken out of every people memory that goes (its own
+and its forks'), kept in `~/.config/hbp/trip/held`, and put back when the life returns, byte for
+byte when the people memory did not change there. **Their words go all the same** (in its life
+memory, its journal and the record: they run through all of it), as you decided, and the output
+says so. `--include-older-consent` sends their voice prints and face views too: the output says
+it in capitals, and the `trip.out` row in the record says it (`include_older_consent`), with the
+pseudonyms concerned.
+
+A withdrawal asked for while the life is away is carried out once it is home again
+(`./hbp participants withdraw`, as always): the forgetting runs on the life that came back.
+
+## On the rented machine
+
+It needs Docker with Compose v2 and the NVIDIA Container Toolkit, `git`, `python3` and `rsync`,
+your SSH key, an **ordinary account** in the `docker` group (not root: `./hbp` gives the owner's
+files to it), and room for the images (~20 GB while building), the models, the books (~15 GB) and
+the life (its checkpoint's generations, its memories and its record) twice over.
+
+`./hbp trip out` sends the pack, your code (a git bundle of your commit) and the settings to
+`~/hbp-trip` there (`--path` for another folder), and runs `./hbp trip arrive` there, staying
+connected while it builds and fetches (tens of minutes the first time), which:
+
+1. builds the same image from the same commit (`./hbp` builds where it runs, as on a GPU PC);
+2. fetches the models of the Spark's preset and the books its nights read (`./hbp fetch`: that
+   machine has the internet);
+3. lands the life and its record in volumes of their own, and provisions them (tokens of their own);
+4. starts the record's **writer**: the same code, continuing the chain from the row the Spark left
+   with (`record.open`, then `trip.arrived`, which names the GPUs);
+5. starts the **training stretch** in the life's container, as the life.
+
+## The training stretch
+
+What the life does there is what its nights do (`night.py`: the day's diary, consolidate,
+practice, connect, tune and grow, improve), on its journal, diary and life memory, **at the rented
+machine's size**: every round measures its own memory budget on that machine, as a night does on
+the Spark, and tune may grow the core into it (the owner's `./hbp grow` plan's steps first).
+
+- **By day, rounds back to back.** Each round is a night's length at most (4 hours), ends 5
+  minutes before the house's night opens, and runs `night.py --stretch` with its own window: a
+  round is not a night of the house, so it neither reads nor writes the night's ledger. Each is
+  said to the record as a `night` report row with `accelerated: true` and `trip`.
+- **Inside the house's night, its real night.** 01:00–05:00 on the house's clock (Europe/Oslo,
+  [world/locale.json](../world/locale.json)), whatever the rented machine's own zone, its night
+  runs under the usual rule, one night a night ([night.md](night.md)), and the writer judges its
+  report by its own clock as at home. The welfare rules run in the writer there as here.
+- **It changes no code.** The gate's sandbox stays home (its AppArmor profile is the Spark's), so
+  a trip runs with `--self-change off --self-approve-tools off`.
+- **Until** `--hours N` or `--until TIME` (on the house's clock: `08:00`, `2027-01-10 08:00`), or,
+  without either, until you bring it home. When the stretch ends it waits.
+
+A round cut short by `./hbp trip home` is not kept: the checkpoint is the last round's, as a night
+left behind is not saved. `./hbp trip home` does not come inside the house's night, when its real
+night runs there (`--now` does, and that night is cut short and not kept).
+
+## The record
+
+| Row | Written | Says |
+|---|---|---|
+| `trip.out` | at home, by the writer, on your word | `why` (`a training trip to HOST`), the host and folder, until when, what goes, `held_back` (by pseudonym, with counts), `include_older_consent`, `words_go`, the research sessions it ended. It **pauses research** like a welfare row, and **no night lifts it**: only `trip.home` (or `./hbp resume`) |
+| `trip.arrived` | there, by its writer | the machine and its GPUs: the chain goes on there |
+| `night` (`report`, `accelerated`, `trip`) | there, by the life | each round of the stretch and each real night |
+| `trip.home` | at home, by the writer, on your word | `why` (`returned from HOST`), what the checks found, whether the copy there was `deleted` or `kept`, how long it was away; it lifts the pause |
+
+The life cannot write these rows itself (they are the writer's own), and only your account may
+ask the writer for them.
+
+## Coming home
+
+`./hbp trip home`:
+
+1. there: the stretch stopped, the writer stopped, the life and its record packed;
+2. fetched the same way (through the gateway PC) into `~/.config/hbp/trip/back`;
+3. here, with everything stopped: landed over what was here, what stays home kept;
+4. **checked**: the record's chain is intact and still passes through the row it left with (its
+   seq, its hash), every file that left came back (a temporary file or lock aside), the
+   checkpoint loads, and its memories load (every people memory, every life memory, every JSON
+   file beside the checkpoint). If anything fails, nothing there is deleted and the life is not
+   started here: it says what failed; `./hbp trip home` again fetches anew, `--force` takes it
+   as it came back;
+5. what was held back put back;
+6. the copy there deleted (its containers, volumes, image and `~/hbp-trip`), and it says so;
+   `--keep-remote` keeps it, and the output reminds you that everyone's data is in it;
+7. the life started here, and `trip.home` written: research may begin again.
+
+**If it grew there beyond what the Spark trains in a night**, it comes home all the same: you
+chose to keep it whole and train less. It lives on the Spark at its new size, and its nights
+train what fits.
+
+## While it is away
+
+- `./hbp up` and `./hbp update` refuse on the Spark: what is here is the life as it left, and its
+  record goes on there; starting it here would fork both. `./hbp status` says where it is.
+- Research is paused (the record says why), and the life's pages here are stopped with it.
+- The anchors' machine gets no daily anchor (the record's jobs are stopped here); the next one
+  after its return anchors the chain as it continued.
+- A backup made now backs up the life as it left.
+
+## What was run here
+
+`tests/test_trip.py`: a round trip on folders where nothing trained comes back byte for byte,
+its record's chain continuous through the row it left with; the voice and face data of a
+version 2 consent stays home and is put back, and goes with `--include-older-consent`; what
+trained there comes home with what was held back merged in; a lost file and a rewritten row are
+refused; a trip does not leave inside the house's night; every connection to the rented machine
+jumps through the gateway PC, and nothing touches a route or the offline rules; `trip.out` and
+`trip.home` are written and the pause holds through its nights there; the copy there is removed,
+or kept with `--keep-remote`; the stretch's rounds keep out of the house's night and its real
+night runs once. ssh and rsync were stand-ins acting on a folder, Docker a stand-in running
+`brain/trip.py`'s steps on folders, the record's writer its own code on a socket. **Not run
+here:** real SSH and rsync, Docker, a rented GPU, a real night's training on a life's checkpoint,
+and the time and disk a real life's pack takes.

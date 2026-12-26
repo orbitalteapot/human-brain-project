@@ -216,11 +216,12 @@ def _participants(data: ResearchData, info: pd.Series, talk: pd.DataFrame) -> st
 def _consent(entry: Dict[str, Any]) -> str:
     """What the participants registry says of someone's consent (``docs/research/consent.md``):
     withdrawn, and when (forgotten since); else the version of the consent text they agreed
-    to, said to be out of date when it is not the current one (they agree again before they
-    take part again); else "not needed" for a role that takes part without consent (the
-    owner, the household), or "none recorded" for one that needs it. "" for someone the
-    registry does not have."""
-    from .participants import CONSENT_VERSION, NEEDS_CONSENT
+    to, said to be out of date when it is not one they take part under (they agree again
+    before they take part again), or not for training trips when it predates them (version
+    2); else "not needed" for a role that takes part without consent (the owner, the
+    household), or "none recorded" for one that needs it. "" for someone the registry does
+    not have."""
+    from .participants import AGREEABLE, CONSENT_VERSION, NEEDS_CONSENT, trip_consent
 
     if not entry:
         return ""
@@ -228,8 +229,9 @@ def _consent(entry: Dict[str, Any]) -> str:
         return f"withdrawn {entry['withdrawn']}"
     version = str((entry.get("consent") or {}).get("text_version") or "")
     if version:
-        return f"version {version}" + ("" if version == CONSENT_VERSION else
-                                       f" (out of date: version {CONSENT_VERSION} now)")
+        if version not in AGREEABLE:
+            return f"version {version} (out of date: version {CONSENT_VERSION} now)"
+        return f"version {version}" + ("" if trip_consent(entry) else " (not for training trips)")
     return "none recorded" if entry.get("role") in NEEDS_CONSENT else "not needed"
 
 
