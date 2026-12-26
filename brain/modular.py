@@ -35,7 +35,6 @@ def run_module(
     logged: Sequence[str],
     trainable_prefixes: Optional[Tuple[str, ...]] = None,
     evaluate: Optional[Callable[[LifespanTrainer], Dict[str, float]]] = None,
-    force_gates: Optional[Dict[str, float]] = None,
 ) -> None:
     """Train one module to its gate, then save a checkpoint the lifecycle can merge."""
     cfg = load_config(args.checkpoint, args.set, getattr(args, 'preset', None),
@@ -43,10 +42,6 @@ def run_module(
     device = resolve_device(args.device)
 
     curriculum = Curriculum(cfg)
-    if force_gates:
-        # A module trainer is not living a lifecycle; its objective is on from step one.
-        curriculum.experience_seconds = cfg.target_experience_seconds
-
     model = Brain(cfg)
 
     # Freeze before the optimizer is built, so frozen regions never enter a parameter

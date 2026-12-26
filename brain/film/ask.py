@@ -75,14 +75,20 @@ class Answer:
         return self.text
 
 
+def _says(lowered: str, markers) -> bool:
+    """Whether one of ``markers`` is in ``lowered`` as whole words ("count" is not in
+    "accounts", nor "the plot" in "the plotter")."""
+    return any(re.search(rf"\b{re.escape(marker)}\b", lowered) for marker in markers)
+
+
 def classify(question: str) -> str:
-    """Which kind of question this is."""
+    """Which kind of question this is, by its markers as whole words."""
     lowered = question.lower().strip()
-    if any(marker in lowered for marker in COUNTING_MARKERS):
+    if _says(lowered, COUNTING_MARKERS):
         return "counting"
-    if any(marker in lowered for marker in GLOBAL_MARKERS):
+    if _says(lowered, GLOBAL_MARKERS):
         return "global"
-    if any(re.search(rf"\b{re.escape(m)}\b", lowered) for m in TEMPORAL_MARKERS):
+    if _says(lowered, TEMPORAL_MARKERS):
         return "temporal"
     return "local"
 

@@ -317,13 +317,16 @@ def estimate_of(outputs, world, key: str) -> Optional[float]:
 
 
 def felt_for_others(outputs, world) -> float:
-    """How the people it cares about seem to feel, care-weighted (-1 .. 1; 0 when no one
-    it cares about is perceived): what their distress or their joy is to it now."""
+    """How the people it cares about seem to feel, care-weighted: each person's estimated
+    valence counted by how much it cares about them (``care``, 0 .. 1), summed over the
+    people perceived and kept within -1 .. 1 (0 when no one it cares about is there). A
+    stranger's distress barely registers, a close friend's counts almost fully, and two
+    friends' add up — person by person as the empathic reward counts a change, so the
+    change of this over a moment is that reward without ``EMPATHY`` (until it saturates)."""
     if not outputs or not isinstance(world, dict) or "other_valence" not in outputs:
         return 0.0
     care = world["bonds"][0, :, BOND_FEATURES.index("care")].float().cpu()
     estimate = outputs["other_valence"][0].detach().float().cpu()
-    weight = float(care.sum())
-    if weight <= 1e-6:
+    if float(care.sum()) <= 1e-6:
         return 0.0
-    return float((care * estimate).sum()) / max(weight, 1.0)
+    return max(-1.0, min(1.0, float((care * estimate).sum())))
