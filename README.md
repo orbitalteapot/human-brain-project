@@ -481,6 +481,13 @@ several machines, and the commands at its terminal are in
   budget, every exchange recorded; the API provider keeps what it is sent under its own
   terms ([docs/self-change.md](docs/self-change.md#who-writes-its-code-changes)). After
   set-up the other machines can be cut off the internet (`./hbp offline`).
+- **Training trips, only when you send it.** `./hbp trip out` sends the whole life, its
+  memories and the record, to a machine you rent, through the gateway PC (the Spark never gets a
+  way out), encrypted on its way and not at rest there, as you decided; `./hbp trip home` brings
+  it back, checks it came back whole and deletes the copy there. Research pauses while it is
+  away, and the record says why. Visitors whose consent predates trips (consent text version
+  3) keep their voice and face at home unless you decide otherwise; their words go
+  ([docs/trips.md](docs/trips.md)).
 - **A record it cannot rewrite.** Rows go to one writer process with no network; each is
   chained by hash to the one before, and the chain is anchored daily on another machine
   ([docs/research/capture.md](docs/research/capture.md)).
@@ -518,7 +525,7 @@ where that can be watched, and a suite that catches it when it doesn't.
 
 | For | Read |
 |---|---|
-| **Set it up and run it** | [setup.md](docs/setup.md) (every machine, the first day) · [operations.md](docs/operations.md) (daily and weekly) · [wiring.md](docs/wiring.md) (each capability, from `./hbp up` to its code) · [rehearsal.md](docs/rehearsal.md) · [soak.md](docs/soak.md) · [distributed.md](docs/distributed.md) (enrolled devices) · [region-parallel.md](docs/region-parallel.md) (one brain on several machines) |
+| **Set it up and run it** | [setup.md](docs/setup.md) (every machine, the first day) · [operations.md](docs/operations.md) (daily and weekly) · [trips.md](docs/trips.md) (training trips: the whole life on a rented machine for a while) · [wiring.md](docs/wiring.md) (each capability, from `./hbp up` to its code) · [rehearsal.md](docs/rehearsal.md) · [soak.md](docs/soak.md) · [distributed.md](docs/distributed.md) (enrolled devices) · [region-parallel.md](docs/region-parallel.md) (one brain on several machines) |
 | **How it works** | [architecture.md](docs/architecture.md) (the self, the Mind, the awareness tests) · [brain-map.md](docs/brain-map.md) (every region, layer, matrix and connection, from the code) · [language.md](docs/language.md) · [night.md](docs/night.md) · [self-change.md](docs/self-change.md) · [friendship.md](docs/friendship.md) · [introspection.md](docs/introspection.md) · [senses.md](docs/senses.md) · [drift.md](docs/drift.md) |
 | **Its world** | [world.md](docs/world.md) (the reference world) · [realistic-world.md](docs/realistic-world.md) (Godot) · [houses.md](docs/houses.md) · [people.md](docs/people.md) · [computer.md](docs/computer.md) |
 | **Its body, and a robot** | [body.md](docs/body.md) · [body-change.md](docs/body-change.md) · [robot.md](docs/robot.md) |

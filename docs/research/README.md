@@ -50,6 +50,7 @@ Read the first two before your first visit. The rest when you need them.
 | Who sees the identified record | Every enrolled researcher; exports and reports are pseudonymised by default | [analysis.md](analysis.md), [governance.md](governance.md), decision 7 |
 | A withdrawal and others' exports | Finished pseudonymised analyses may stay; raw exports and notes are deleted | [consent.md](consent.md) |
 | Going back to a checkpoint from before someone came | Never | [governance.md](governance.md), decision 5 |
+| Training it for a while on a rented machine outside the house | Allowed: the whole life goes, unencrypted at rest there, and its copy there is deleted when it returns; research pauses while it is away. Consent text version 3 says so; the voice prints and face views of anyone who agreed only to an older version stay home unless the owner decides otherwise, and their words go | [consent.md](consent.md), [../trips.md](../trips.md) |
 | Sustained pain or distress in a session | The session ends, a protocol stops, researchers are alerted, no session until after its next night | [governance.md](governance.md), "What a firing does" |
 | Learning from sessions | By default; a session may ask not to be | [contract.md](contract.md), section 4 |
 | Protocols that perturb it | On a copy, by default | [protocols.md](protocols.md) |

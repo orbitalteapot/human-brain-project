@@ -107,6 +107,12 @@ counts only a night's first report: [research/capture.md](research/capture.md)).
 `night.py` follows the same rule: run again inside the window after tonight's night ended or
 was interrupted, it says so (`Not sleeping again: ...`) and exits 0.
 
+**A training trip's rounds** (`night.py --stretch`, [trips.md](trips.md)): on a rented machine,
+by day, the same phases run in rounds of a night's length at most, each in a window of its own,
+and are recorded as `accelerated`. A round is not a night of the house: it neither reads nor
+writes the ledger, so the real night that follows, inside the house's window, is slept under
+this rule as any night is.
+
 **What it does not touch.** The accelerated infancy's compressed nights (`run_life.py`,
 `brain/embodiment/growing.py`) are not the house's nights: they neither read nor write the
 ledger, and its record rows carry `accelerated`. With `--grow-when night` the accelerated

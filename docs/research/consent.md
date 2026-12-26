@@ -176,8 +176,8 @@ comes home when the trip ends.
   home on a trip, unless the owner decides otherwise; the record then says so, by your
   pseudonym. Your words go with it all the same: they run through its memory and the record,
   and cannot be left behind.
-- Withdrawing works as before. A withdrawal asked for while it is away is carried out when it
-  is home again, before it lives on.
+- Withdrawing works as before. A withdrawal asked for while it is away is carried out once it
+  is home again.
 
 ## Changes from version 2
 
