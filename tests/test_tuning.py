@@ -52,7 +52,7 @@ def test_a_grown_layer_changes_nothing_until_it_learns(trainer):
     out.pow(2).mean().backward()
     assert growth.block.attention.o_proj.weight.grad.abs().sum() > 0
     assert growth.block.ffn.down_proj.weight.grad.abs().sum() > 0
-    ungrow(trainer, growth)
+    ungrow(growth)
     assert len(model.prefrontal_cortex.workspace.layers) == layers
     assert len(target_layers) == layers
     assert sum(len(g["params"]) for g in trainer.optimizer.param_groups) == params_before

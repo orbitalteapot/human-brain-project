@@ -1366,7 +1366,7 @@ def _diary(stores: Stores, person: _Person, dry_run: bool) -> Dict[str, int]:
             counts["files"] += 1
             if not dry_run:
                 _write_text(path, "\n".join(lines) + "\n")
-                diary._write_readable(str(path)[:-len(".diary.jsonl")])
+                diary.write_readable(str(path)[:-len(".diary.jsonl")])
     return counts
 
 

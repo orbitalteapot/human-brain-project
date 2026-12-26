@@ -867,7 +867,7 @@ class FakeWorld(WorldClient):
                     holding=agent.holding, touching=list(agent.touching), energy=agent.energy,
                     rest=agent.rest, health=agent.health, warmth=agent.warmth, pain=agent.pain,
                     asleep=agent.asleep, marks=list(agent.marks))
-        view = self._render(agent, seen) if self.render else None
+        view = self._render(seen) if self.render else None
         depth = self._depth(agent, seen) if self.depth and not agent.asleep else None
         return Observation(agent=agent.name, tick=self.tick, clock=self.clock, day=self.day,
                            seen=[] if agent.asleep else seen,
@@ -903,7 +903,7 @@ class FakeWorld(WorldClient):
             image[max(r - half, 0): r + half + 1, max(c - half, 0): c + half + 1] = z
         return encode_depth(image)
 
-    def _render(self, agent: Agent, seen: List[Seen]) -> bytes:
+    def _render(self, seen: List[Seen]) -> bytes:
         """A crude first-person picture: floor and wall, and each thing a coloured bar
         where it is, taller the nearer and bigger it is."""
         n = self.view_size

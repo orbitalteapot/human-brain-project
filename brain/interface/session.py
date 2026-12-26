@@ -59,9 +59,10 @@ class InteractionSession:
         self.episodic = episodic or EpisodicStore(
             cfg.model_dim, cfg.episodic_capacity, identity_dim=cfg.identity_dim
         )
-        # Who and what it knows, accumulated across every encounter.
-        self.entities = EntityStore(cfg.identity_dim)
+        # Who and what it knows, accumulated across every encounter: taken back from beside
+        # the state (``save`` writes it there), unless it was made for another identity width.
         self.state_path = Path(state_path) if state_path else None
+        self.entities = _entities_beside(self.state_path, cfg.identity_dim)
         # >>> life memory: who it knows and everything it lived, kept beside the mind
         # state for good (``brain/memory/recollection.py``). None without a state path.
         self.life = None
@@ -76,6 +77,8 @@ class InteractionSession:
         self.segmenter = EventSegmenter(
             percentile=cfg.event_boundary_percentile, min_windows=cfg.event_min_windows
         )
+        if self.state.segmenter:            # the surprise it had learned to expect, if kept
+            self.segmenter.load_state(self.state.segmenter)
 
         # Only the senses it was made with have a device here (``brain/modalities.py``):
         # no microphone and no ear without hearing, no camera without sight.
@@ -97,6 +100,8 @@ class InteractionSession:
         # Without them goal congruence was fixed at zero in every conversation, so
         # nothing that happened while talking could register as going well or badly.
         self.curiosity = Curiosity()
+        if self.state.curiosity:            # what it was learning from, if kept
+            self.curiosity.load_state(self.state.curiosity)
         self._predicted_next: Optional[torch.Tensor] = None
         self.goal_stream: Optional[str] = None
         self.last_understanding: Optional[float] = None
@@ -505,9 +510,12 @@ class InteractionSession:
 
     # ------------------------------------------------------------- persistence
     def save(self) -> None:
-        """Persist the conversation. Called on shutdown and periodically."""
+        """Persist the conversation, with its curiosity and its event segmenter in the mind
+        state, and whom it saw. Called on shutdown and periodically."""
         if self.state_path is None:
             return
+        self.state.curiosity = self.curiosity.state()
+        self.state.segmenter = self.segmenter.state()
         self.state.save(self.state_path)
         if len(self.episodic):
             self.episodic.save(self.state_path.with_suffix(".episodes"))
@@ -532,3 +540,18 @@ class InteractionSession:
             "modalities": list(modalities.present(self.cfg)),
             **({"autonomy": self.autonomy.summary()} if self.autonomy is not None else {}),
         }
+
+
+def _entities_beside(state_path: Optional[Path], dim: int) -> EntityStore:
+    """The entity store kept beside the mind state (``<state>.entities``, written by
+    ``InteractionSession.save``), or a new one: when there is none, or it was made for another
+    identity width (a brain built differently), which is said once and left on disk."""
+    path = state_path.with_suffix(".entities") if state_path is not None else None
+    if path is None or not path.exists():
+        return EntityStore(dim)
+    store = EntityStore.load(path)
+    if store.dim != dim:
+        print(f"[memory] {path.name} was made for identity width {store.dim}, this brain's is {dim}: "
+              f"it is left on disk and whom it saw is learned again.")
+        return EntityStore(dim)
+    return store

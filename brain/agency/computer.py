@@ -179,6 +179,20 @@ class Computer:
         self._recent.extend(fresh)
         self.vocabulary.update(fresh)
 
+    def state(self) -> Dict[str, Any]:
+        """What to keep across a restart: how often it has met each word, the words it met
+        lately (what it wonders about) and its last look-ups. The screen and a look-up under
+        way are not: they are the world's and the gateway's, and gone when it stops."""
+        return {"vocabulary": dict(self.vocabulary), "recent": list(self._recent),
+                "history": list(self.history)}
+
+    def load_state(self, state: Optional[Dict[str, Any]]) -> None:
+        """Take back what ``state`` kept (None, or an empty one: nothing kept yet)."""
+        state = state or {}
+        self.vocabulary = Counter({str(w): int(n) for w, n in dict(state.get("vocabulary") or {}).items()})
+        self._recent = deque((str(w) for w in state.get("recent") or []), maxlen=self._recent.maxlen)
+        self.history = deque(list(state.get("history") or []), maxlen=self.history.maxlen)
+
     def wondering(self, mind=None) -> str:
         """What it wonders about now: the least familiar words of what it met lately
         (curiosity), else the goal it is pursuing (its want), else nothing."""

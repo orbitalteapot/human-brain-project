@@ -269,6 +269,17 @@ class Addressee:
         """The last moment's lines with their cues and scores (for the record, the page)."""
         return [s.to_dict() for s in self.last]
 
+    # --------------------------------------------------------------- keeping --
+    def state(self) -> Dict[str, object]:
+        """What to keep across a restart: the names it knows. The rest is of the last few
+        seconds, counted in ticks a new run starts again from."""
+        return {"names": sorted(self.names)}
+
+    def load_state(self, state: Optional[Dict[str, object]]) -> None:
+        """Take back the names ``state`` kept (as many as ``_know`` would have learned)."""
+        for name in (state or {}).get("names") or []:
+            self._know(str(name), "")
+
     # -------------------------------------------------------------- remembering --
     def _learn_names(self, obs, name: Optional[str]) -> None:
         mine = (name or "").strip().lower()

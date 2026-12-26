@@ -591,3 +591,52 @@ def test_asking_for_none_gives_none(tmp_path):
     for i in range(3):
         state.remember_turn("Marit", f"line {i}", float(i))
     assert [t.text for t in state.recent_dialogue(1)] == ["line 2"] and state.recent_dialogue(0) == []
+
+
+def test_a_session_keeps_whom_it_saw_and_what_it_learns_from_across_a_restart(tmp_path, tiny):
+    """Its entity store (whom it saw, by face) was saved beside its state as ``.entities`` and
+    never read back, and its curiosity and its event segmenter were never saved at all (the
+    mind state has a place for both): every restart began them anew. A session made with the
+    same state path now takes all three back."""
+    from brain.brain import Brain
+    from brain.interface import InteractionSession
+    from brain.memory import MindState
+
+    torch.manual_seed(0)
+    brain = Brain(tiny).eval()
+    path = tmp_path / "mind.state"
+    session = InteractionSession(brain, tiny, torch.device("cpu"), ear_backend="learned", state_path=path)
+    face = torch.randn(tiny.identity_dim)
+    session.entities.name_current(face, "Marit")
+    for surprise in (0.9, 0.7, 0.5, 0.4):
+        session.curiosity.observe("live:world", surprise)
+    for i in range(40):
+        session.segmenter.observe(0.1 * (i % 7))
+    session.save()
+    session.life.close()
+
+    again = InteractionSession(brain, tiny, torch.device("cpu"), ear_backend="learned",
+                               state=MindState.load(path), state_path=path)
+    try:
+        entity, _, _ = again.entities.observe(face, context="camera")
+        assert entity is not None and entity.name == "Marit"
+        assert again.curiosity.state() == session.curiosity.state()
+        assert list(again.segmenter.history) == list(session.segmenter.history)
+        assert again.segmenter.boundaries == session.segmenter.boundaries
+    finally:
+        again.life.close()
+
+
+def test_the_readable_diary_is_written_again_through_a_public_door(tmp_path):
+    """Forgetting a person rewrites the diary's entries and then its readable copy, from
+    another module (``brain/research/governance.py``): that door is public,
+    ``diary.write_readable``, and the private name it used is gone."""
+    from brain.memory import diary
+
+    prefix = tmp_path / "brain.pt"
+    with open(f"{prefix}.diary.jsonl", "w", encoding="utf-8") as handle:
+        handle.write(json.dumps({"date": "2026-01-06", "text": "I talked with [forgotten]."}) + "\n")
+    diary.write_readable(prefix)
+    assert Path(f"{prefix}.diary.md").read_text(encoding="utf-8").splitlines()[:5] == [
+        "# Diary", "", "## 2026-01-06", "", "I talked with [forgotten]."]
+    assert not hasattr(diary, "_write_readable")

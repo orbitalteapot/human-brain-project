@@ -570,6 +570,11 @@ class Living:
         # >>> life: it joins as its name, or by a handle no one calls it by while it has none
         called = self.identity.world_name
         self.being = Being(called, self.world, perceiver=Perceiver(cfg.scene_objects))
+        # What it watched and read, kept with its life memory: back before its first look
+        # (an empty mind where nothing was kept yet), saved whenever the life saves.
+        from brain.embodiment.activities import ActivityMind, folder_beside
+
+        self.being.activity = ActivityMind().load(folder_beside(args.state))
         self.being.observation = self._join(args.kind)
         self.body.inhabit(args.world, self.identity.name or "someone with no name yet", form=self.form)
         self.house, self.house_move = note_move(args, self.world)   # the designed house, or its home
@@ -594,6 +599,11 @@ class Living:
         self.nights: list = []                    # NightReport of each night lived
         from brain.embodiment.addressee import Addressee
         self.addressee = Addressee()              # whom a line is said to (it answers its own)
+        # What it held only in memory, kept with its life memory: the names its addressee
+        # knows, and the words its computer met (what it wonders about) with its look-ups.
+        self.addressee.load_state(_read_kept(kept_file(args, "addressee.json")))
+        if self.computer is not None:
+            self.computer.load_state(_read_kept(kept_file(args, "computer.json")))
         # <<< life
         self._befriend()                          # friendship: its bonds, requests, errands
         if self.research is not None:                                        # research
@@ -1616,10 +1626,19 @@ class Living:
                       "visitor and talk where it can hear you)")
 
     def save(self) -> None:
-        """Saves what it lives with: its session (its mind state and episodes), its name, its
+        """Saves what it lives with: its session (its mind state and episodes), what it
+        watched and read, the names it knows and the words its computer met, its name, its
         friendships, and the self beside the checkpoint."""
         with self.lock:
             self.session.save()
+            activity = getattr(self.being, "activity", None)            # films, books, choices
+            if activity is not None:
+                from brain.embodiment.activities import folder_beside
+
+                activity.save(folder_beside(self.args.state))
+            _write_kept(kept_file(self.args, "addressee.json"), self.addressee.state())
+            if self.computer is not None:
+                _write_kept(kept_file(self.args, "computer.json"), self.computer.state())
             self.identity.save()                                        # life
             bonds = getattr(getattr(self, "friendship", None), "bonds", None)   # friendship
             if bonds is not None and bonds.path is not None:
@@ -1679,6 +1698,37 @@ class Living:
                                         nights=len(self.nights))
                 if self._owns_research:
                     self.research.close()
+
+
+def kept_file(args, name: str) -> Path:
+    """A file of what the life keeps with its life memory: ``<state dir>/memory/<name>``
+    (``brain.memory.recollection.beside``), which a fork copies and forgetting sweeps."""
+    return Path(args.state).parent / "memory" / name
+
+
+def _read_kept(path: Path) -> dict:
+    """What ``_write_kept`` wrote at ``path``; empty when nothing was kept yet, or the file
+    cannot be read (said, and left on disk)."""
+    import json
+
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        print(f"[life] {path} could not be read ({error}): it starts without it")
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_kept(path: Path, data: dict) -> None:
+    """``data`` as JSON at ``path``, through a temporary file renamed over it."""
+    import json
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    os.replace(temporary, path)
 
 
 def house_options(args):

@@ -291,7 +291,7 @@ def _doing_phrase(situation: Situation) -> str:
     return situation.doing or (f"working on {situation.want.replace('_', ' ')}" if situation.want else "")
 
 
-def reason_for(because: str, situation: Situation, bond=None) -> str:
+def reason_for(because: str, situation: Situation) -> str:
     """Its reason in its own words, from the factor that weighed most against helping."""
     if because == "fatigue":
         return "I'm tired"
@@ -415,7 +415,7 @@ class Requests:
             familiarity = float(getattr(bond, "familiarity", 0.0) or 0.0) if bond is not None else 0.0
             because = ("hurt" if hurt > 0.2 else "stranger" if familiarity < 0.2 and care < 0.05
                        else "none")
-        reason = reason_for(because, situation, bond)
+        reason = reason_for(because, situation)
         said = sentence(chosen, request, reason, because, care)
         choice = Choice(request, chosen, reason if chosen != "help" else "", because,
                         {k: round(v, 4) for k, v in values.items()},

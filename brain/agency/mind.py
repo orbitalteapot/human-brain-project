@@ -969,10 +969,10 @@ class Mind:
         if question_for_you:
             reply = question_for_you
         else:
-            draft = self._own_voice(heard)
+            draft = self._own_voice()
             if draft.strip():
                 self.own_words = (self.own_words + [draft.strip()])[-200:]
-            reply = self._reply(heard, learned, found, draft=draft)
+            reply = self._reply(learned, found, draft=draft)
         if request_choice is not None:
             # friendship: its choice about the request, in words rendered from what it
             # chose and measured — never a borrowed voice's, which could agree for it
@@ -1343,7 +1343,7 @@ class Mind:
         fallback = f"I'm not sure I understand '{heard[:80]}'. Can you say more?"
         if self.instruments.voice is None:
             return fallback
-        draft = self._own_voice(heard)
+        draft = self._own_voice()
         prompt = (
             _VOICE_ROLE
             + "It did not understand what it was told and has decided to ask about it. "
@@ -1403,11 +1403,12 @@ class Mind:
             + "\nIts reply, saying only the above:"
         )
 
-    def _reply(self, heard: str, learned: Sequence[str], found: Sequence[str] = (),
+    def _reply(self, learned: Sequence[str], found: Sequence[str] = (),
                draft: Optional[str] = None) -> str:
-        """The voice is borrowed; what it is given to say comes from the self."""
+        """The voice is borrowed; what it is given to say comes from the self (never what was
+        said to it: ``_reply_prompt``)."""
         if draft is None:
-            draft = self._own_voice(heard)
+            draft = self._own_voice()
         if self.instruments.voice is None:
             return draft
         text = self.instruments.word(self._reply_prompt(learned, found, draft),
@@ -1415,8 +1416,9 @@ class Mind:
         return _first_turn(text).strip() or draft
 
     @torch.no_grad()
-    def _own_voice(self, heard: str) -> str:
-        """Its own language cortex, unassisted. Weak, and honestly its own.
+    def _own_voice(self) -> str:
+        """Its own language cortex, unassisted. Weak, and honestly its own. It speaks from
+        what the session last perceived (what was heard is in it: the turn perceives it first).
 
         Honours the session's ``reply_max_bytes`` and ``sample_replies`` settings, the
         same ones ``InteractionSession.respond`` uses.

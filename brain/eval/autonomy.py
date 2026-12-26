@@ -308,7 +308,7 @@ def mind_words(mind) -> Callable[[str, Situation], str]:
         session.world_body = {"energy": 1.0 - situation.hunger, "rest": 1.0 - situation.fatigue,
                               "warmth": 0.5, "pain": situation.pain, "health": 1.0}
         session.perceive(text)
-        return mind._own_voice(text)
+        return mind._own_voice()
     return respond
 
 
