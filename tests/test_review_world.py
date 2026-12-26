@@ -73,6 +73,27 @@ def test_a_tick_that_fails_is_said_and_the_clock_goes_on(capsys):
     assert "a defect in one tick" in capsys.readouterr().err
 
 
+def test_a_visitors_tick_that_fails_is_said_and_the_clock_goes_on(capsys):
+    """The same for what is sent after the step: the world's state for the visitors."""
+    world = World(seed=0, start="12:00", people=False)
+    snapshot, failed = world.snapshot, []
+
+    def flaky():
+        if not failed:
+            failed.append(True)
+            raise RuntimeError("a defect in the visitors' state")
+        return snapshot()
+
+    world.snapshot = flaky
+    app = _app(world, allow_guests=True)
+    with TestClient(app) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "join", "name": "x", "kind": "visitor"})
+        assert ws.receive_json()["type"] == "joined"
+        assert _wait(lambda: failed and world.tick > 5), "the world's clock stopped"
+        assert not app.state.hub.task.done()
+    assert "a defect in the visitors' state" in capsys.readouterr().err
+
+
 # ------------------------------------------------------------------ reconnects
 def test_a_being_that_joined_again_is_not_dropped_when_its_old_connection_ends():
     """A being's connection that went quiet (a Wi-Fi drop, a restarted life) is seen to end

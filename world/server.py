@@ -283,16 +283,25 @@ class Hub:
         speed`` seconds of real time, giving up on catching up once it falls more than a
         second behind. In lockstep, while beings are joined, their acts drive the ticks, and
         this only looks every 50 ms for a being that has kept the others waiting too long
-        (``maybe_lockstep``)."""
+        (``maybe_lockstep``). A tick that fails is printed in full and the clock goes on."""
         loop = asyncio.get_running_loop()
         next_at = loop.time()
         while True:
-            if self.pace == "lockstep" and self.beings:
+            lockstep = self.pace == "lockstep" and bool(self.beings)
+            if lockstep:
                 await asyncio.sleep(0.05)              # lockstep ticks are driven by the beings
-                await self.maybe_lockstep(waited=True)  # ... and by the patience with a silent one
+            else:
+                next_at += TICK_SECONDS / self.speed
+            try:
+                if lockstep:
+                    await self.maybe_lockstep(waited=True)  # ... and by the patience with a silent one
+                else:
+                    await self.tick()
+            except Exception:                           # noqa: BLE001 — said; the clock goes on
+                print(f"world: a tick failed; the world goes on:\n{traceback.format_exc()}",
+                      file=sys.stderr, flush=True)
+            if lockstep:
                 continue
-            next_at += TICK_SECONDS / self.speed
-            await self.tick()
             await asyncio.sleep(max(0.0, next_at - loop.time()))
             if loop.time() - next_at > 1.0:            # fell far behind: do not try to catch up
                 next_at = loop.time()
