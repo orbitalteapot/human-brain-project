@@ -451,10 +451,39 @@ that only holds a shard (the teacher served elsewhere) holds ~16.
 **What is tested here and what only real hardware shows.** On this CPU with gloo
 (`tests/test_core_night.py`): a life's night across two processes gives the one-machine
 night's losses and weights, through a growth and a re-cut; a lost shard abandons the night;
-an offline shard shrinks the budget (`tests/test_growth_budget.py`). Only real machines show
+an offline shard shrinks the budget (`tests/test_growth_budget.py`), and a night whose shard
+did not come trains the layers the Spark holds (`tests/test_night_partial.py`). Only real machines show
 NCCL between two Sparks, the link's real speed in containers, the real memory each night
 takes against these estimates, and how a brain larger than one Spark learns.
 
 What only the real machine can show: the activation and neighbour figures (the probe and
 `free` measure what they can; the budget refuses past what the device reports free right
 now), whether 85% is the right share to spend, and how a grown workspace trains.
+
+### Removing machines lowers it: the brain trains less, and stays whole
+
+A brain grown into a core shard is larger than the Spark alone can train. When that shard is
+gone — it did not come tonight, the owner took it away, or the brain moved to a smaller
+machine — the owner's decision is **keep it whole, train less**: the brain is never cut down
+to fit. It lives by day as long as running it fits (the living brain is whole on the Spark,
+inference only, 2 bytes a parameter, whatever trains at night), and each night trains what
+fits ([night.md](night.md#a-brain-larger-than-its-machines-it-trains-less)):
+
+* **the whole brain** when its training state fits (alone, or across the shards that came);
+* **part of its workspace** when it does not: the rest of the brain trains in full beside k
+  of its L workspace layers, and the other layers are frozen — their weights and slow copy
+  resident for every forward pass, their gradients and optimizer moments not (the moments wait
+  on disk in the checkpoint, and come back by name the night their layer trains again). The k
+  layers turn by rotation, so every layer trains once in ⌈L / k⌉ nights;
+* **nothing** when not even one layer fits beside the rest of the brain and every layer's
+  weights and slow copy: the night says why, and waits for the hardware.
+
+What decides it is `brain/growth/partial.py`'s `plan_night`, plain arithmetic on the budget
+above (a frozen layer costs its weights and slow copy, 2 × 2 bytes a parameter in bf16; a
+layer that trains ~10 with plain AdamW, ~8 with 8-bit moments; the Spark's 5% allocator slack
+on each): what `./hbp fit` is to answer for any machine. On `spark-max` with plain AdamW (the
+72.1 GB its state needs against the 65.5 GB one Spark leaves it: the table above) a night
+trains the 5.6B parameters outside the workspace and **6 of its 16 workspace layers**, every
+layer once in three nights (counted on a simulated GB10, as the table: an estimate, not a
+measurement); with 8-bit moments it fits whole. Every growth waits until the whole brain
+fits again.

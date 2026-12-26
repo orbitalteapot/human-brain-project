@@ -233,13 +233,19 @@ which wait at it all day; the budget across the machines is measured from those 
   but is not needed is let go.
 * **On the Spark alone**, when no shard came (or none can hold a layer) and the brain fits
   the Spark: as every night did before shards; it grows only within the Spark's room.
-* **It waits**, when neither: nothing trains tonight, each training phase says why
-  (`waits: its training state needs …; spark2 did not come: nothing trains tonight`), and
-  the research record has a `core` night row with the decision, the shards that came and
-  the cut. The diary is still written.
+* **Part of it, on the Spark alone**, when even the shards that came cannot hold the brain
+  but some of its workspace layers can train on the Spark beside the rest of it: those train
+  tonight and the others are frozen, and the next nights train them in turn (below, "A brain
+  larger than its machines"). The shards that came are let go; nothing grows tonight.
+* **It waits**, when not even that: nothing trains tonight, each training phase says why
+  (`waits: its training state needs …; not one workspace layer can train …; spark2 did not
+  come: nothing trains tonight`), and the research record has a `core` night row with the
+  decision, the shards that came and the cut (and `plan`, below). The diary is still written.
 
 A shard that is offline shrinks that night's budget: the night trains on what is there if
-the brain still fits (the owner's next growth step waits, and says so), or it waits.
+the brain still fits (the owner's next growth step waits, and says so), the layers the Spark
+holds if only some fit, or it waits. (A night that used to wait whenever a shard was missing
+now trains part of the brain when it can.)
 
 **What each phase does with the shards:**
 
@@ -265,6 +271,83 @@ again when it starts.
 **In the morning** the brain is saved whole by parameter name (the shards' stages come
 through files on disk, never all into the Spark's memory) and the living brain takes its
 grown shape and its weights from that checkpoint.
+
+## A brain larger than its machines: it trains less
+
+The owner's decision for a living brain that no longer fits its hardware — a machine taken
+away, or the brain moved to a smaller one — is **keep it whole, train less**. It keeps living
+by day as long as running it fits (day inference is not changed by any of this). Its nights
+train only what fits, or wait until the hardware is back. Nothing it learned is lost.
+
+**At its start, every night decides how it trains** (`brain/growth/partial.py`'s
+`plan_night`, from the budget measured then: `brain/growth/budget.py`), with core shards or
+without (`lifecore.night_plan`; `live_in_world.py` and `night.py` alike), before the night's
+trainer is built:
+
+| How | When | What trains |
+|---|---|---|
+| **whole** | the whole brain's training state fits this machine | everything, as always |
+| **across** | it fits the Spark and the core shards that came | everything, across them (above) |
+| **partial** | it fits neither, but some workspace layers can train beside the rest of the brain | the rest of the brain, and **k of its L workspace layers**; the others are frozen all night |
+| **rest** | not even one workspace layer can | nothing; each training phase says why |
+
+**What fits** is counted with the cost model growth uses, at the bytes per parameter of the
+optimizer the trainer builds. What may reach the device is what the budget leaves after its
+headroom and what stays resident (activations, both episodic stores, the living brain's own
+copy, undo snapshots; the owner's limit, `--memory-budget-gb`, can lower it). Inside that:
+
+* the rest of the brain, training: weights, gradients, optimizer moments, its slow copy;
+* each workspace layer that trains: its weights, gradients, moments and whole slow copy;
+* each frozen layer: its weights and slow copy only. Every forward pass still runs through
+  it, and gradients flow *through* it to the layers below, but it gets none of its own.
+
+**Which layers** — by rotation. Tonight's k layers follow on from where the last partial
+night stopped, wrapping round past the last layer (on 8 layers, 3 a night: 0–2, 3–5, 6–7 and
+0, …), so over ⌈L / k⌉ nights every layer has trained. Where the rotation stands is kept
+beside the checkpoint (`<checkpoint>.rotation.json`), as the night's ledger is. It moves on
+only when the night's training is saved: a night abandoned, or one that kept nothing, leaves
+the same layers for the next.
+
+**Nothing is lost while a layer is frozen.** Its optimizer moments are not on the device:
+the night's trainer reads the checkpoint mapped from disk and takes them out of it by name
+(`brain/growth/frozen.py`), and the morning's checkpoint has them back, by name and in their
+place, bit for bit. The next night that trains the layer loads them as it loads any, its
+Adam step count where it stopped: a layer's state is never reset by having been frozen. Its
+slow copy keeps following it, as every night (towards weights that do not move).
+
+**What trains besides the workspace.** The rest of the brain — the readers, speech, memory,
+self, choosing, drives and the pathways between them — trains in full on a partial night.
+That is a choice: the night's text phases (consolidate, practice) train exactly those parts
+(a text step never passes through the workspace), so freezing them would leave a night that
+barely trains; they feed one another in every objective, with no stack of like layers that
+could take turns; and what outgrows a machine is the workspace, which is what grows, while
+the rest is the size the brain was born with. So when the rest of the brain and every layer's
+weights leave no room for one workspace layer to train, the night rests: the brain is never
+trained in pieces smaller than that.
+
+**Growth waits** on a night that cannot train the whole brain: it does not fit, so it has no
+room to grow into. The tune phase's budget counts the whole brain (its room is none) and says
+`growth waits: tonight trains 3 of 8 workspace layers (layers 2..4)`; every way to grow
+refuses (`ops.check`), the owner's step of `./hbp grow` too, which waits and says why
+(`./hbp grow --status`).
+
+**Said plainly.** The night's report has one line for it — `trained 3 of 8 layers (layers
+2..4); the rest on the next nights`, or `rested: its training state needs …` — and so do the
+research record's `report` row (`trained`, and `plan`: the mode, the layers, the reason) and
+`./hbp status` (`Last night (…): trained 3 of 8 layers …`; with core shards, under `Core, last
+night: partial — …`). The core's status file says what each night decided from the first night
+that could not train the whole brain on.
+
+**Not for the accelerated infancy.** `run_life.py` lives its accelerated days with one
+trainer from start to end; a brain whose training does not fit waits there, as before.
+
+`tests/test_night_partial.py` holds it on a tiny brain of four workspace layers: with a budget
+that fits all the night is bit for bit the night it was before plans; with one that fits two,
+exactly those two change, the other two and their Adam moments are bit-identical in the
+morning's checkpoint, and the next night trains those two with their moments back on their
+parameters; the rotation covers every layer in ⌈L / k⌉ nights; a budget that fits nothing
+rests and says why; and a core shard that did not come, where the Spark alone holds three of
+the four layers, trains those three instead of waiting.
 
 ## New connections
 
