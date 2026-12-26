@@ -1267,7 +1267,7 @@ def workspace_block(brain, cfg) -> Dict[str, Any]:
 
 # -------------------------------------------------------------------------------- the map
 def summary_config(cfg) -> Dict[str, Any]:
-    keep = ("modalities", "senses", "vision_encoder", "hearing_encoder", "image_size", "vision_pool",
+    keep = ("modalities", "senses", "vision_encoder", "hearing_encoder", "image_size", "vision_grid", "vision_pool",
             "hearing_pool", "video_frames", "num_object_slots", "identity_dim", "model_dim",
             "memory_dim", "transformer_heads", "transformer_layers", "text_encoder_layers",
             "temporal_encoder_layers", "borrowed_hearing_layers", "cerebellum_layers",

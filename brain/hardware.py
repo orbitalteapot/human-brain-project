@@ -533,7 +533,8 @@ ACTIVATION_FITS: Dict[int, Dict[str, float]] = {
 #: is the upper bound). The slot decoder rebuilds every patch of two frames for every slot,
 #: so four times the patches is most of it (2D wide, three times, per row); the slots'
 #: grouping over eight frames is the rest. At spark-max's width ~208 MB a window, at
-#: spark-donor's ~166.
+#: spark-donor's ~166. Held out, spark-max's structure at width 32 and four windows was
+#: predicted to 1.7% (99.7 MB against 98.1 measured).
 GRID_16_FIT = {"g0": 2.80e6, "g1": 72.4e3, "g2": 20.5e3}
 
 
