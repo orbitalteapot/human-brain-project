@@ -722,7 +722,8 @@ def test_falling_snow_and_flames_move_by_ticks_under_lockstep():
     """Particles (an open hearth's flames, the bonfire, falling snow) moved with the frames,
     so what a being saw of them depended on how many frames fell between ticks. Under
     lockstep they now move a tick at a time: ticked a frame each in _process or with three
-    frames between ticks in _physics_process, the snow is drawn the same after each tick."""
+    frames between ticks in _physics_process, the snow is drawn the same after each tick;
+    two ticks in one frame (only when no being waits for a view) move it both ticks."""
     done = subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 640x480x24", GODOT, "--path", str(PROJECT),
                            "--rendering-driver", "opengl3", "--script", str(CHECKS), "--", "flames"],
                           capture_output=True, text=True, timeout=300)
@@ -733,3 +734,5 @@ def test_falling_snow_and_flames_move_by_ticks_under_lockstep():
     out = json.loads(line[len("CHECKS "):])
     assert len(out["process"]) == 10 and len({tuple(x) for x in out["process"]}) > 1     # it moved
     assert out["process"] == out["physics"]
+    assert out["asked_process"] == 0.2 and out["asked_process2"] == 0.4      # two ticks a frame: both asked for
+    assert len(out["process2"]) == 5

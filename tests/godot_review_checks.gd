@@ -13,7 +13,7 @@
 #   flames   snow falling round the house in a lockstep world (particles, as the flames of an
 #            open hearth and the bonfire), ten ticks: where its flakes are just before each
 #            tick's frame is drawn, once ticked in _process a frame each, once ticked in
-#            _physics_process with three frames between ticks
+#            _physics_process with three frames between ticks, once two ticks a frame
 #   peers NOT_HOME OWN ADDRESS...   (headless will do) minds.gd home_peer for each address,
 #            with HBP_NOT_HOME and HBP_HOME_NETS as given ("-" for none), and home_address
 #   pinned PORT   (headless will do) where the library, the ASR host, a person's model and
@@ -39,11 +39,12 @@ class Driver:
 	var when := ""                     # "process" | "physics": step once, there
 	var ticked := false
 
-	## A tick in _process, as lockstep's _process does when every being has acted.
+	## A tick in _process, as lockstep's _process does when every being has acted ("process2":
+	## two, as when its _physics_process and its _process both tick in one frame).
 	func _process(_delta: float) -> void:
-		if when == "process":
+		if when == "process" or when == "process2":
+			world.step(2 if when == "process2" else 1)
 			when = ""
-			world.step()
 			ticked = true
 
 	## A tick in _physics_process, as lockstep's _physics_process does.
@@ -236,7 +237,7 @@ func _talklog() -> Dictionary:
 ## built alike (its particles seeded alike).
 func _flames() -> Dictionary:
 	var out := {}
-	for when in ["process", "physics"]:
+	for when in ["process", "physics", "process2"]:
 		var world = await _world("medium")
 		world.builder.set_season({"snowing": true})        # snow falling round the house
 		var driver := Driver.new()
@@ -249,8 +250,9 @@ func _flames() -> Dictionary:
 				driver.ticked = false
 				var box := flames.capture_aabb()
 				drawn.append([snappedf(box.position.y, 0.0001), snappedf(box.size.y, 0.0001)])
+				out["asked_" + when] = snappedf(world.builder._particle_time, 0.0001)   # this frame's ticks' time
 		RenderingServer.frame_pre_draw.connect(at_draw)
-		for _k in 10:
+		for _k in (5 if when == "process2" else 10):
 			driver.when = when
 			while driver.when != "":
 				await process_frame

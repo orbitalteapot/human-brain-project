@@ -23,6 +23,7 @@ var furniture_bodies: Dictionary = {}
 var scan: Node3D = null           # an imported home's scanned mesh, when it shows that
 var by_ticks := false             # lockstep: particles move by the world's ticks (advance_particles), not frames
 var _particles: Array = []        # every particle system drawn here (the fires' flames, the bonfire, snowfall)
+var _particle_time := 0.0         # the ticks' time asked of them since the last frame was drawn
 
 
 ## Builds the whole place under ``parent`` from a layout: an imported home's scanned mesh
@@ -464,11 +465,26 @@ func _particles_of(p: CPUParticles3D) -> CPUParticles3D:
 
 
 ## One tick of the particles' time (by_ticks): each moves on ``seconds`` when it is next
-## processed, in the frame the tick is drawn in.
+## processed, in the frame the tick is drawn in. Godot keeps one request a frame (a second
+## replaces the first), so the time of every tick since the last frame was drawn is asked
+## for together (``_particles_drawn`` starts it again): as far on, in one step. (Ticks come
+## a frame each while a being waits for its view; several to a frame only when none does,
+## or when the admin's "advance" or a scenario steps the world.) Headless, nothing is drawn
+## or asked.
 func advance_particles(seconds: float) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	if not RenderingServer.frame_pre_draw.is_connected(_particles_drawn):
+		RenderingServer.frame_pre_draw.connect(_particles_drawn)
+	_particle_time += seconds
 	for p in _particles:
 		if is_instance_valid(p):
-			p.request_particles_process(seconds)
+			p.request_particles_process(_particle_time)
+
+
+## Just before a frame is drawn: the particles have taken the ticks' time asked of them.
+func _particles_drawn() -> void:
+	_particle_time = 0.0
 
 
 ## Opens or shuts a door: swung over 0.6 s when ``animate``, else at once.
