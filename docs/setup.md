@@ -490,6 +490,7 @@ machine's own settings decide, as before. Its form (version 1):
   "senses":  {"machine": "laptop", "card": "0", "image": "gpu"},
   "asr":     {"machine": "owner", "card": "cpu"},
   "people":  {"machine": "owner", "card": "cpu"},
+  "advisor": {"machine": "owner", "card": "cpu", "threads": 6},
   "gateway": {"machine": "owner"},
   "teacher": null
  },
@@ -503,10 +504,12 @@ machine's own settings decide, as before. Its form (version 1):
 * `brain`: the machine the life and its core run on and its **mode**: `resident` (a Spark, or a
   card that trains it: Ampere or newer), `offload` (the machine's RAM, its heaviest layers on
   `card`) or `cpu` (RAM and the CPU alone).
-* `roles`: each part (`world`, `senses`, `asr`, `teacher`, `people`, `gateway`) and where: a
-  machine (by its host name, as `./hbp fit` names it) and a `card` (its index as `nvidia-smi`
-  numbers them) or `cpu`; `null` where nothing here runs it. `image` is the image a part on a
-  card runs (`gpu`, or `pascal` for a card older than Turing).
+* `roles`: each part (`world`, `senses`, `asr`, `teacher`, `people`, `advisor`, `gateway`) and
+  where: a machine (by its host name, as `./hbp fit` names it) and a `card` (its index as
+  `nvidia-smi` numbers them) or `cpu`; `null` where nothing here runs it. `image` is the image a
+  part on a card runs (`gpu`, or `pascal` for a card older than Turing). The `advisor` (the being's
+  advisor, a large open model under llama.cpp's server: [advisor.md](advisor.md)) runs where the
+  brain is held, with `threads` of its CPU; on a card, its layers there and its experts in RAM.
 * `shards`: core shards (as `./hbp add NAME --roles core` enrols them); `pace`: `lockstep` where
   the brain thinks a moment slower than a tick (the world waits for it), else `realtime`.
 
