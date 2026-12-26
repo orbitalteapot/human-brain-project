@@ -250,3 +250,23 @@ def test_a_nan_in_the_brains_look_does_not_reach_the_robots_head():
     finally:
         bridge.leave("kit")
     assert all(math.isfinite(v) for skill in started for v in _numbers(skill))
+
+
+# ------------------------------------------------------------------ what leaves the house
+def test_a_norwegian_phone_number_does_not_leave_the_house():
+    """The house is in Norway (``world/locale.json``), where every phone number has eight
+    digits and none begins with 0: the rule (nine digits, or seven after ``+``, ``(`` or
+    ``0``) let every one of them out in a search or an address, in each way they are
+    written. Dates of eight digits, and other numbers, still stay."""
+    from world.web_privacy import Sanitiser
+
+    sanitiser = Sanitiser()
+    for number in ("912 34 567", "22 33 44 55", "41234567", "4123 4567", "912.34.567"):
+        cleaned = sanitiser.clean(f"who has the number {number} in Oslo")
+        assert cleaned.text == "who has the number a phone number in Oslo", number
+        assert cleaned.removed == {"phones": 1}
+    url = sanitiser.clean_url("https://example.org/search?q=91234567")
+    assert "91234567" not in url.text and url.removed == {"phones": 1}
+    for kept in ("the 2024-12-24 weather", "on 24.12.2024", "on 24/12/2024", "the 20241224 edition",
+                 "10 000 000 people", "in 1999"):
+        assert not sanitiser.clean(kept).changed, kept

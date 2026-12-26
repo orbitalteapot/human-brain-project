@@ -26,9 +26,12 @@ or more), so "Anna" alone is stripped when "Anna Berg" is registered.
 
 **Emails** are anything shaped ``x@y.z``. **Phone numbers** are runs of digits with spaces,
 dots, dashes, slashes or brackets between them that have at least nine digits, or at
-least seven when they begin with ``+``, ``(`` or ``0``: years (``1999``), dates
-(``2024-12-24``) and short numbers stay. A false match costs a search a word; a missed
-one would cost someone their privacy, so the rules lean towards removing.
+least seven when they begin with ``+``, ``(`` or ``0``, or eight written as a Norwegian
+number is (the house's country, ``world/locale.json``: ``91234567``, ``912 34 567``,
+``22 33 44 55``, ``4123 4567``) and not a date: years (``1999``), dates (``2024-12-24``,
+``24.12.2024``, ``20241224``) and other numbers (``10 000 000``) stay. A false match costs
+a search a word; a missed one would cost someone their privacy, so the rules lean towards
+removing.
 
 On the Spark the gateway runs as ``hbp-web`` and cannot read the record's folder: the
 registry's names reach it through a names-only file that ``hbp-web-names.service`` writes
@@ -70,11 +73,27 @@ _EDGE_BEFORE = r"(?<![^\W_])"           # not after a letter or digit (an unders
 _EDGE_AFTER = r"(?![^\W_])"
 
 
+#: How an eight-digit Norwegian number is grouped when it is written (the digits of each group).
+NORWEGIAN = ((8,), (2, 2, 2, 2), (3, 2, 3), (4, 4))
+
+
 def _is_phone(text: str) -> bool:
+    """Whether a run of digits ``_PHONE`` found is a phone number (see the module)."""
     digits = sum(ch.isdigit() for ch in text)
     if digits >= 9:
         return True
-    return digits >= 7 and text.lstrip()[:1] in ("+", "(", "0")
+    if digits >= 7 and text.lstrip()[:1] in ("+", "(", "0"):
+        return True
+    groups = re.findall(r"\d+", text)
+    if digits != 8 or tuple(len(g) for g in groups) not in NORWEGIAN:
+        return False
+    return len(groups) > 1 or not _is_date(groups[0])
+
+
+def _is_date(digits: str) -> bool:
+    """Whether eight digits in a row are a date, ``yyyymmdd``."""
+    year, month, day = int(digits[:4]), int(digits[4:6]), int(digits[6:])
+    return 1800 <= year <= 2199 and 1 <= month <= 12 and 1 <= day <= 31
 
 
 @dataclass
