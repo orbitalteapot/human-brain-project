@@ -14,14 +14,16 @@ default, ./hbp setup gpu gateway --card 32gb --join CODE), anchors (the anchors'
 another machine), all (one GPU machine for spark, world, gpu and gateway).
 
 The rest: down, status, logs, check, offline, enrol, body, participants, visitors, visit, pair, add,
-grow, resume, as-life, owner, record, update, backup, restore, trip, build, config, compose. `./hbp
+grow, fit, resume, as-life, owner, record, update, backup, restore, trip, build, config, compose. `./hbp
 COMMAND --help`. `./hbp trip out --host USER@HOST` sends the whole life to a rented machine for a
 training stretch, through the gateway PC (the Spark never goes out itself), and `./hbp trip home`
 brings it back (docs/trips.md). `./hbp offline` says how to cut this machine off the internet once `./hbp
 fetch` and `./hbp up` have run (all but the gateway's own way out). `./hbp add` adds a machine
 and the roles it can run; `./hbp grow` grows the core into what the Spark now has.
 `./hbp visit` runs the Godot visit client on the PC you visit from (a desktop program, not a
-container), with your own join token: it needs no Docker there, only the repository.
+container), with your own join token: it needs no Docker there, only the repository. `./hbp fit`
+says which brain fits the machines there are (and --with / --without others), where each part
+runs and how its nights train; --apply sets it (docs/hardware.md, "Fit it to your machines").
 
 Settings live in ~/.config/hbp (HBP_HOME): hbp.json (what setup asked), the files compose
 reads (compose.env, life.env, door.conf, web-gateway.toml) and the owner's own copies of
@@ -2371,7 +2373,9 @@ def cmd_status(args) -> int:
     if "spark" in roles_of(cfg):
         # Every machine in the brain's body, its roles and what it gives (./hbp add).
         print()
-        for line in machines_lines(devices_status(cfg, home, docker), machines):
+        rows = devices_status(cfg, home, docker)
+        machines = remember_reports(home, rows) if rows else machines    # what each said, for ./hbp fit
+        for line in machines_lines(rows, machines):
             print(line)
     elif machines.get("this"):
         mine = machines["this"]
@@ -2587,6 +2591,281 @@ def cmd_grow(args) -> int:
             words += ["--memory-budget-gb", str(args.memory_budget_gb)]
         words += core_words(cfg)          # every core shard that answers the core door now counts
     return docker.run(growth_command(cfg, home, docker, words), check=False).returncode
+
+
+# ------------------------------------------------------------------ fitting the brain to the machines
+# ./hbp fit (docs/hardware.md, "Fit it to your machines"): the machines there are, where each part
+# runs, which brain fits them and how its nights train. The machines and where each part runs are
+# brain/growth/fit.py's, standard library only, read here on the host; the sizes are counted with
+# PyTorch on the meta device, in the life's container (or the owner's, without the life), as
+# ./hbp grow --plan's are.
+
+#: How long the sizes may take to count on this machine's own Python, in seconds (the first count of
+#: each preset measures its forward FLOPs: about half a minute for all of them).
+FIT_SECONDS = 600
+
+
+def fit_module():
+    """brain/growth/fit.py: standard library only at import (its counting imports torch, and runs in
+    the containers)."""
+    if str(REPO) not in sys.path:
+        sys.path.insert(0, str(REPO))
+    from brain.growth import fit
+    return fit
+
+
+def fit_here(fit):
+    """This machine as it probes itself (``machine_resources``: nvidia-smi and /proc/meminfo), named
+    as it is called on the network."""
+    resources = machine_resources()
+    name = str(resources.get("host") or socket.gethostname()).split(".")[0] or "this"
+    return fit.from_resources(name, resources, source="here")
+
+
+def remember_reports(home: Path, rows: Sequence[dict], now: Optional[float] = None) -> dict:
+    """What each enrolled machine reported to the life's coordinator just now (``devices_status``'s
+    rows: its GPUs, their memory and compute capability, its memory and cores), kept in machines.json
+    beside it as ``reported`` with when, so ./hbp fit knows it when the machine is off. Only machines
+    ./hbp add listed, and only what they reported; returns the list as saved."""
+    fit = fit_module()
+    listed = load_machines(home)
+    stamp = (dt.datetime.now() if now is None else dt.datetime.fromtimestamp(now)).isoformat(timespec="seconds")
+    changed = False
+    for row in rows:
+        name, caps = row.get("name"), row.get("capabilities")
+        if name in listed and name != "this" and isinstance(caps, dict) and caps.get("gpus") is not None:
+            listed[name]["reported"] = dict(fit.resources_from_capabilities(caps), at=stamp)
+            changed = True
+    if changed:
+        save_machines(home, listed)
+    return listed
+
+
+def fit_enrolled(cfg: dict, home: Path, docker: Optional["Docker"], fit) -> list:
+    """Every machine enrolled in the brain's body, as it last reported: now (the life's coordinator,
+    kept with ``remember_reports``), else its last report kept in machines.json, else a core shard's
+    memory from the last night, else the card it was enrolled with (./hbp add --card); one that
+    never said is absent, with how to make it say. The world PC named in the settings is listed too
+    when it was not enrolled. Nothing is reached on the network: the coordinator is asked as the life,
+    on this machine (without Docker here, only what machines.json keeps)."""
+    asking = docker is not None and not docker.dry and "spark" in roles_of(cfg)
+    rows = devices_status(cfg, home, docker) if asking else []
+    live = {r.get("name"): r for r in rows}
+    listed = remember_reports(home, rows) if rows else load_machines(home)
+    night = {s.get("name"): s for s in (last_night_status(cfg, home, docker).get("shards") or [])} \
+        if asking and cfg["spark"].get("core_shards") else {}
+    out = []
+    for name in sorted(n for n in listed if n != "this"):
+        entry = listed[name] or {}
+        roles = list(entry.get("roles") or [])
+        reported = entry.get("reported") or {}
+        connected = bool((live.get(name) or {}).get("connected"))
+        if reported.get("at"):
+            try:
+                when = dt.datetime.fromisoformat(reported["at"]).timestamp()
+            except ValueError:
+                when = 0.0
+            machine = fit.from_resources(name, reported, source="enrolled", reported=when,
+                                         online=connected if rows else None)
+        elif name in night:
+            shard = night[name]
+            gib = float(shard.get("memory_gb") or 0.0) * 1e9 / 2**30
+            machine = fit.from_resources(name, {"memory_gib": gib, "gpus": [{"name": "its card" if not shard.get(
+                "unified") else "a unified GPU", "memory_gib": gib, "unified": bool(shard.get("unified"))}]
+                if shard.get("gpu") else []}, source="enrolled", online=None)
+            machine.told = "as the last night found it (a core shard)"
+        elif entry.get("card") in machines().GPU_PCS:
+            machine = fit.from_card_plan(name, entry["card"], roles=roles)
+        else:
+            machine = fit.Machine(name=name, kind="gpu", memory=0.0, source="enrolled", counted=False,
+                                  why=f"it has not reported what it has (./hbp up on it, then ./hbp status here; or "
+                                      f"./hbp fit --with {name}=SPEC describes it)")
+        machine.roles = roles
+        out.append(machine)
+    world = (cfg["spark"].get("world") or "").split(":")[0] if "spark" in roles_of(cfg) and not single(cfg) else ""
+    if world and world.lower() not in {m.name.lower() for m in out}:
+        out.append(fit.Machine(name=world, kind="gpu", memory=0.0, source="enrolled", counted=False,
+                               why=f"the world PC (./hbp setup spark --world) is not enrolled, so its card is not "
+                                   f"known here (./hbp fit --with {world}=gpu:16gb describes it)"))
+    return out
+
+
+def fit_count(cfg: Optional[dict], home: Path, docker: Optional["Docker"], request: dict,
+              checkpoint: str = "") -> Tuple[Optional[dict], str]:
+    """The brain sizes ``request``'s machines hold (``python -m brain.growth fit``), and the living
+    brain's nights there: counted in the life's container on the Spark (its checkpoint is there), in
+    the owner's tools container elsewhere, or by this machine's own Python where it has PyTorch (a
+    checkout without the containers: ``checkpoint`` is then its life's). Returns (the answer, "") or
+    (None, why it was not counted)."""
+    # The request goes as one argument (a few kilobytes of JSON, nothing secret in it): no stdin through Docker.
+    words = ["python", "-m", "brain.growth", "fit", "--request", json.dumps(request, separators=(",", ":"))]
+    command: Optional[List[str]] = None
+    if cfg is not None and docker is not None and not checkpoint and not missing_images(cfg, docker):
+        if "spark" in roles_of(cfg):
+            command = as_life_command(cfg, home, docker, [*words, "--checkpoint", LIFE_CHECKPOINT],
+                                      cwd="/opt/hbp/code", interactive=False)
+        else:
+            command = owner_command(cfg, home, words, interactive=False, workdir="/opt/hbp/code")
+    if command is None:
+        import importlib.util
+
+        if importlib.util.find_spec("torch") is None:
+            return None, ("not counted: the sizes are counted with PyTorch, in this machine's images (./hbp setup "
+                          "builds them), or by a Python here that has the repository's requirements")
+        print("Counting the sizes (about half a minute)...", file=sys.stderr, flush=True)
+        try:
+            done = subprocess.run([sys.executable, *words[1:], *(["--checkpoint", checkpoint] if checkpoint else [])],
+                                  text=True, capture_output=True, cwd=REPO, timeout=FIT_SECONDS)
+        except subprocess.TimeoutExpired:
+            return None, f"not counted: it took more than {FIT_SECONDS} s"
+    elif docker.dry:
+        docker.run(command, check=False)
+        return None, "not counted (a dry run)"
+    else:
+        print("Counting the sizes (about half a minute)...", file=sys.stderr, flush=True)
+        done = docker.run(command, check=False, capture=True)
+    lines = [line for line in (done.stdout or "").splitlines() if line.startswith("{")]
+    if done.returncode != 0 or not lines:
+        return None, f"not counted: {(done.stderr or done.stdout or '').strip()[-600:] or 'no answer'}"
+    return json.loads(lines[-1]), ""
+
+
+def fit_changes(cfg: Optional[dict], result: dict, chosen: str) -> Tuple[List[dict], List[str]]:
+    """What ``--apply`` changes in this machine's settings, each ``{"setting", "from", "to", "why"}``,
+    and what to run on the other machines, said and never run. For a new brain: the preset ./hbp setup
+    keeps (the Spark's ``--preset``; a GPU PC's ``--serves``), and on a GPU PC the hosts its part of the
+    placement runs. For a living brain nothing about its size: its growth is ./hbp grow's, said here."""
+    fit = fit_module()
+    changes: List[dict] = []
+    commands: List[str] = []
+    sizes = result.get("sizes") or {}
+    placement = result.get("placement") or {}
+    living = bool(sizes.get("brain"))
+    roles = roles_of(cfg) if cfg else []
+    here = next((m["name"] for m in result.get("machines") or [] if m.get("source") == "here"), "")
+    if chosen and not living:
+        if "spark" in roles and (cfg["spark"].get("preset") or "spark-donor") != chosen:
+            changes.append({"setting": "spark.preset", "from": cfg["spark"].get("preset") or "spark-donor",
+                            "to": chosen, "why": "the brain a new life is made as (./hbp setup spark --preset)"})
+        if "gpu" in roles and "spark" not in roles and (cfg["gpu"].get("preset") or "") != chosen:
+            changes.append({"setting": "gpu.preset", "from": cfg["gpu"].get("preset") or "",
+                            "to": chosen, "why": "the Spark's preset this PC's hosts serve (./hbp setup gpu --serves)"})
+    if "gpu" in roles and here in (placement.get("roles") or {}) and not placement.get("trip"):
+        mine = [fit.HOSTS[r] for r in placement["roles"][here] if r in fit.HOSTS]
+        if mine and here != placement.get("core") and sorted(mine) != sorted(gpu_hosts(cfg)):
+            changes.append({"setting": "gpu.hosts", "from": ",".join(gpu_hosts(cfg)), "to": ",".join(mine),
+                            "why": "the GPU hosts this PC runs in the placement (./hbp setup gpu --hosts)"})
+    for machine in result.get("machines") or []:
+        name = machine["name"]
+        if name == here or not machine.get("counted") or machine.get("source") == "with":
+            continue
+        parts = (placement.get("roles") or {}).get(name) or []
+        hosts = [fit.HOSTS[r] for r in parts if r in fit.HOSTS]
+        if hosts and not living and chosen:
+            commands.append(f"on {name}: ./hbp setup gpu --serves {chosen} --hosts {','.join(hosts)}")
+        elif hosts:
+            commands.append(f"on {name}: ./hbp setup gpu --hosts {','.join(hosts)}")
+        recogniser = next((n for n, r in (placement.get("roles") or {}).items() if "asr" in r), "")
+        if "world" in parts and recogniser and recogniser != name:
+            commands.append(f"on {name}: ./hbp setup world --asr {recogniser}   # its speech recogniser is "
+                            f"{recogniser}'s")
+        if "people" in parts:
+            commands.append(f"on {name}: the household's models under llama.cpp (./hbp add --join CODE "
+                            f"--roles people says how)")
+    grow = (sizes.get("brain") or {}).get("grow")
+    if grow:
+        commands.append(f"on {placement.get('core')}: ./hbp grow   # {grow['words']}, over the next nights")
+    return changes, commands
+
+
+def fit_result(fit, listed: list, placement, sizes: Optional[dict], why: str) -> dict:
+    """``./hbp fit``'s answer, as ``--json`` prints it (``fit.SCHEMA``): the machines, where each part
+    runs, the sizes (or why they were not counted)."""
+    return {"schema": fit.SCHEMA, "machines": [m.as_dict() for m in listed], "placement": placement.as_dict(),
+            "sizes": sizes, "sizes_why": why}
+
+
+def cmd_fit(args) -> int:
+    """./hbp fit: the machines there are (this one, every enrolled one as it last reported, and --with
+    / --without for "what if"), where each part runs, which brain fits them and how its nights train;
+    with a living brain, its own nights there and its room to grow, never a smaller brain. --apply
+    sets the chosen preset of a new brain where ./hbp setup keeps it (and the hosts this GPU PC
+    runs), after saying exactly what changes; --json for scripts. Works without the internet; the
+    sizes need this machine's images (or PyTorch here)."""
+    fit = fit_module()
+    home = hbp_home()
+    cfg: Optional[dict] = None
+    docker: Optional[Docker] = None
+    if (home / "hbp.json").exists() and (shutil.which("docker") or getattr(args, "dry_run", False)):
+        cfg, home, docker = prepared(args)                 # its compose files, for the containers
+    elif (home / "hbp.json").exists():
+        cfg = load(home)
+    enrolled = fit_enrolled(cfg, home, docker, fit) if cfg is not None else []
+    try:
+        listed = fit.inventory(fit_here(fit), enrolled, args.with_, args.without)
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+    placement = fit.place(listed)
+    request = fit.request(listed, placement, optimizer="plain" if args.plain_adamw else "8bit",
+                          modalities=(cfg or defaults())["spark"].get("modalities") or LIFE_MODALITIES)
+    sizes, why = fit_count(cfg, home, docker, request, args.checkpoint) if placement.core else (None, placement.why)
+    result = fit_result(fit, listed, placement, sizes, why)
+    rows = {r["preset"]: r for r in (sizes or {}).get("rows") or []}
+    chosen = args.preset or (sizes or {}).get("recommended") or ""
+    if args.preset and args.preset not in rows:
+        raise SystemExit(f"--preset {args.preset}: not one fit counted ({', '.join(rows) or 'none'})")
+    changes, commands = fit_changes(cfg, result, chosen)
+    result["apply"] = {"preset": chosen, "changes": changes, "commands": commands, "applied": False}
+    if not args.json:
+        for line in fit.result_lines(result):
+            print(line)
+    if args.apply:
+        result["apply"]["applied"] = fit_apply(cfg, home, result, chosen, args)
+    elif not args.json and (changes or commands):
+        print("\n./hbp fit --apply would change: " + ("; ".join(f"{c['setting']} {c['from'] or '(unset)'} -> {c['to']}"
+                                                         for c in changes) or "nothing here")
+              + ("".join(f"\n  then {c}" for c in commands)))
+    if args.json:
+        print(fit.dumps(result))
+    return 0
+
+
+def fit_apply(cfg: Optional[dict], home: Path, result: dict, chosen: str, args) -> bool:
+    """--apply: says each change to this machine's settings and what to run elsewhere, then, with the
+    owner's yes (at a terminal, or --yes), writes only those settings (and the files compose reads).
+    A living brain's size is never changed here. Returns whether anything was written."""
+    plan = result["apply"]
+    say = (lambda text: print(text, file=sys.stderr)) if args.json else print
+    living = (result.get("sizes") or {}).get("brain")
+    if living:
+        say("\nThe living brain keeps its size: fit never changes it (keep it whole, train less); "
+            + ("./hbp grow takes the room it has." if living.get("grow") else "it has no room to grow here."))
+    if cfg is None:
+        say("\n--apply: nothing to change here: this machine is not set up (./hbp setup first).")
+        return False
+    sized = {r["preset"]: r for r in (result.get("sizes") or {}).get("rows") or []}
+    if chosen in sized and not sized[chosen]["fits"] and not living:
+        say(f"\nNOTE: {chosen} does not fit these machines whole: {sized[chosen]['night']['reason']}")
+    if not plan["changes"]:
+        say("\n--apply: nothing to change in this machine's settings.")
+        for command in plan["commands"]:
+            say(f"  {command}")
+        return False
+    say(f"\n--apply changes in {home / 'hbp.json'}:")
+    for change in plan["changes"]:
+        say(f"  {change['setting']}: {change['from'] or '(unset)'} -> {change['to']}   ({change['why']})")
+    for command in plan["commands"]:
+        say(f"  then, said and not run here: {command}")
+    if not ((args.yes or tty()) and confirm("Change these?", True, args.yes)):
+        say("Nothing changed (--yes changes them without asking).")
+        return False
+    for change in plan["changes"]:
+        section, key = change["setting"].split(".", 1)
+        cfg[section][key] = change["to"]
+    save(cfg, home)
+    render(cfg, home)
+    say("Changed. Next: ./hbp fetch (the models the preset asks for), then ./hbp up.")
+    return True
 
 
 #: On one machine, the devices that are containers here beside the life (the GPU role's hosts,
@@ -6062,6 +6341,45 @@ the Spark, the world PC, the anchors' machine; not the gateway PC."""))
     gr.add_argument("--memory-budget-gb", type=float, default=None,
                     help="your limit on its training state (it can only lower the measured budget)")
     gr.set_defaults(func=cmd_grow)
+    ft = common(sub.add_parser("fit", help="which brain fits your machines, how its nights train and where each part "
+                                           "runs (--with / --without: what if; --apply: set it)",
+                               formatter_class=argparse.RawDescriptionHelpFormatter, description="""\
+Which brain fits the machines there are (docs/hardware.md, "Fit it to your machines"): this
+machine, every enrolled one as it last reported, and --with / --without for "what if".
+It says where each part runs, every preset's day and night here, whether it fits, whether it
+understands language (only a brain whose language is a donor model's layers does), how its
+nights train (whole, across the core shards, part of its workspace in turn, or not at all),
+the largest that fits and the one recommended; with a living brain, its own nights here and
+its room to grow. A living brain is never made smaller: it trains less.
+
+  ./hbp fit                                    the machines there are
+  ./hbp fit --with spark                       and a second Spark (a core shard)
+  ./hbp fit --without all --with gpu:16gb      one 16 GB card alone
+  ./hbp fit --with cloud:h100-80gb             a training trip to a rented H100 (./hbp trip)
+  ./hbp fit --without gtx1080-b                one machine away
+  ./hbp fit --apply                            set the recommended preset (says what first)
+
+--with SPEC: spark | gpu:<GB>gb[:<capability>] | gpu:<card> or <card> (5090, 5080, 4090,
+3090, 1080, 1080ti) | cloud:<card> (h100-80gb, h200, a100-80gb, a100-40gb, l40s, rtx6000-ada,
+b200) or cloud:<GB>gb | cpu:<GB>gb, each NAME=SPEC to name it (or describe an enrolled machine
+anew). --without NAME, this, or all."""))
+    ft.add_argument("--with", dest="with_", action="append", default=[], metavar="SPEC",
+                    help="plan with this machine too (repeatable): spark, gpu:32gb[:8.9], 1080, cloud:h100-80gb, "
+                         "NAME=SPEC ...")
+    ft.add_argument("--without", action="append", default=[], metavar="NAME",
+                    help="plan without this machine (repeatable): its name, this, or all")
+    ft.add_argument("--apply", action="store_true",
+                    help="a new brain: set the recommended preset (or --preset) where ./hbp setup keeps it, after "
+                         "saying what changes; a living brain keeps its size (./hbp grow grows it)")
+    ft.add_argument("--preset", default="", help="--apply: this preset instead of the recommended one")
+    ft.add_argument("--yes", action="store_true", help="--apply without asking")
+    ft.add_argument("--json", action="store_true", help="the answer as JSON (schema hbp-fit/1), for scripts")
+    ft.add_argument("--plain-adamw", action="store_true",
+                    help="count as if the 8-bit optimizer did not load (plain AdamW: about a quarter more state)")
+    ft.add_argument("--checkpoint", default="",
+                    help="a living brain's checkpoint on this machine, outside the containers "
+                         "(docs/setup-without-containers.md): counted by this machine's own Python")
+    ft.set_defaults(func=cmd_fit, docker=False)       # this machine and --with need no Docker
     pr = common(sub.add_parser("pair", help="a join code for a device (the GPU PC's hosts, a phone), or for "
                                             "its computer's gateway on another PC (./hbp pair gateway)"))
     pr.add_argument("name", help="the device's name; gateway: the gateway PC")
