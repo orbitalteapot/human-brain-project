@@ -507,3 +507,39 @@ def test_every_llama_cpp_flag_hbp_uses_is_one_the_pinned_release_has(tmp_path, m
     overlay = hbp.placement_module().cards_overlay(
         {"roles": {"advisor": {"machine": "owner", "card": "1"}}}, {"owner"}, "pascal")
     assert set(overlay["services"]["advisor"]["environment"]) <= {"LLAMA_ARG_N_GPU_LAYERS", "LLAMA_ARG_CPU_MOE"}
+
+
+# ------------------------------------------------------------------ the Pascal image's own versions
+def test_the_pascal_image_installs_versions_that_take_its_torch(tmp_path, monkeypatch):
+    """The Pascal image keeps torch 2.7.1 (the last PyPI build with Pascal's code), but took every other
+    requirement at its newest: the day transformers or accelerate asks for a newer torch, the build stops
+    at its own check ("transformers turns off torch") on the owner's machine. Everything that image installs
+    beside torch is pinned (deploy/container/pascal-pins.txt: resolved by pip against torch==2.7.1 and
+    Python 3.13; transformers 5.27.1 and accelerate 1.16.0 ask for torch>=2.6), given to the build and added
+    to the constraints its pip install keeps; the other images are as they were."""
+    monkeypatch.setattr(hbp, "bundle", lambda repo, dest, dirty=False: "c0ffee")
+    import re
+
+    pins = {}
+    for line in (hbp.DEPLOY / "container" / "pascal-pins.txt").read_text().splitlines():
+        if line.strip() and not line.startswith("#"):
+            name, _, version = line.strip().partition("==")
+            pins[re.sub(r"[-_.]+", "-", name).lower()] = version
+    assert pins.get("transformers") == "5.27.1" and pins.get("accelerate") == "1.16.0"
+    assert "torch" not in pins
+    wanted = [re.split(r"[\s#<>=]", line.strip(), maxsplit=1)[0].lower()
+              for line in (hbp.REPO / "requirements.txt").read_text().splitlines()
+              if line.strip() and not line.startswith("#")]
+    assert {w for w in wanted if w not in ("torch", "bitsandbytes")} | {"cryptography"} <= set(pins)
+    from test_hbp import _cfg
+
+    docker = hbp.Docker(dry=True)
+    hbp.build(_cfg("gpu", gpu={"card": "8gb-pascal"}), docker, ["gpu", "world"])
+    builds = [c for c in docker.ran if c[:2] == ["docker", "build"] and "VARIANT=pascal" in c]
+    assert builds and all(f"PINS={' '.join(f'{k}=={v}' for k, v in sorted(pins.items()))}" in c for c in builds)
+    docker = hbp.Docker(dry=True)
+    hbp.build(_cfg("gpu", gpu={"card": "32gb"}), docker, ["gpu"])
+    assert not any(w.startswith("PINS=") for c in docker.ran for w in c)
+    text = (hbp.DEPLOY / "container" / "Dockerfile").read_text()
+    assert "printf '%s\\n' $PINS >> /opt/hbp/torch-constraint.txt" in text
+    assert text.index("ARG PINS") < text.index("pip install -c /opt/hbp/torch-constraint.txt -r /tmp/rest.txt")

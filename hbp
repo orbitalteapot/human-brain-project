@@ -1973,7 +1973,7 @@ def build(cfg: dict, docker: Docker, roles: Sequence[str], dirty: bool = False, 
             if var not in ("gpu", "cpu"):         # the helpers' image: its own torch (brain/machines.py IMAGES)
                 helper = machines().IMAGES[var]
                 index = cfg.get("torch_index") or helper["index"]
-                torch_spec = ["--build-arg", f"TORCH_SPEC={helper['torch']}"]
+                torch_spec = ["--build-arg", f"TORCH_SPEC={helper['torch']}", *image_pins(var, dirty)]
             if index == "pypi":
                 index = ""
             common = ["-f", str(DEPLOY / "container" / "Dockerfile"),
@@ -1986,7 +1986,8 @@ def build(cfg: dict, docker: Docker, roles: Sequence[str], dirty: bool = False, 
                 run(["docker", "build", *extra, *secret, "-f", str(DEPLOY / "container" / "Dockerfile"),
                      "--build-arg", f"BASE={cfg.get('base') or DEFAULT_BASE}", "--build-arg", f"VARIANT={second}",
                      "--build-arg", f"TORCH_INDEX={spec['index']}", "--build-arg", f"TORCH_SPEC={spec['torch']}",
-                     "--build-arg", f"HBP_SOURCE={source}", str(context)], f"hbp:{second}")
+                     *image_pins(second, dirty), "--build-arg", f"HBP_SOURCE={source}", str(context)],
+                    f"hbp:{second}")
             if "world" in roles:             # the same without the code (cached): the world's base
                 run(["docker", "build", "--quiet", *secret, *common, "--target", "deps", str(context)],
                     f"hbp-deps:{var}")
@@ -2006,6 +2007,20 @@ def build(cfg: dict, docker: Docker, roles: Sequence[str], dirty: bool = False, 
 
 #: The suffix an image is built under until every image of the build is there.
 NEXT = "-next"
+#: Each helpers' image's pinned versions (beside its own torch), by its tag.
+IMAGE_PINS = {"pascal": "deploy/container/pascal-pins.txt"}
+
+
+def image_pins(tag: str, dirty: bool = False) -> List[str]:
+    """The build argument that pins the helpers' image ``tag``'s versions (``IMAGE_PINS``: everything it
+    installs beside its torch, so none asks for a newer one), from the commit the image is built from
+    (the working tree with ``dirty``); none for an image without pins."""
+    path = IMAGE_PINS.get(tag)
+    if not path:
+        return []
+    text = (REPO / path).read_text() if dirty else git_out(REPO, "show", f"HEAD:{path}")
+    pins = [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("#")]
+    return ["--build-arg", "PINS=" + " ".join(pins)] if pins else []
 
 
 def images_for(cfg: dict) -> List[str]:
