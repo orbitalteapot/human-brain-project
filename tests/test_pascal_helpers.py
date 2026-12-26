@@ -231,8 +231,10 @@ def test_setup_gpu_refuses_what_a_1080_cannot_run_and_saves_nothing(tmp_path, mo
             _run(tmp_path, monkeypatch, "setup", "gpu", "--yes", "--no-build", "--gpu", "--owner-uid", "1000", *words)
         assert said in str(refused.value) and "nothing was saved" in str(refused.value), words
         assert not (tmp_path / "hbp" / "hbp.json").exists()
-    # The life on a 1080 (one machine for everything): refused, for its bf16.
+    # The life on a 1080 (one machine for everything) without the RAM to hold it there: refused, for
+    # its bf16 (with the RAM it lives in RAM: tests/test_cpu_life.py).
     _smi(monkeypatch, GTX1080["gpus"][0])
+    monkeypatch.setattr(hbp, "machine_resources", lambda: dict(GTX1080, memory_gib=16.0))
     with pytest.raises(SystemExit, match="the life needs Ampere or newer: this card is Pascal"):
         _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--no-build", "--gpu", "--owner-uid", "1000",
              "--owner-name", "Kari", "--anchors", "")

@@ -476,3 +476,40 @@ def describe_speed(speed: Optional[Speed]) -> str:
 def finite(value: float) -> float:
     """``value``, or 0 where it is not a finite number."""
     return value if math.isfinite(value) else 0.0
+
+
+# ------------------------------------------------------------------ measuring here
+def measure(cfg, path: str, device: str = "", repeats: int = 2, log: Callable[[str], None] = print) -> Speed:
+    """``cfg``'s brain timed on this machine on ``path`` (``cpu``, or ``offload`` to ``device``,
+    ``cuda:0`` by default): built at its real size with random weights (nothing of a life is read
+    or written), adapted to the path (``brain.compute.adapt``); a moment (``time_moment``), then a
+    night window (``time_night``: one row of two windows, the update included)."""
+    import torch
+
+    from .. import compute
+    from ..brain import Brain
+    from ..hardware import sized
+    from ..offload import Offload
+
+    cfg = compute.adapt(cfg, "cpu" if path == "cpu" else "offload")
+    target = device or "cuda:0"
+    with sized(cfg) as (counted, notes):
+        for note in notes:
+            log(f"  ({note})")
+        torch.manual_seed(0)
+        model = Brain(counted).to(dtype=counted.torch_dtype)
+        model.cfg = counted
+        offload = Offload(target).attach(model) if path == "offload" else None
+        if offload is not None:
+            log(f"  {offload.describe()}")
+        log("  a moment...")
+        day = time_moment(model, counted, repeats=repeats)
+        if offload is not None:
+            offload.detach()
+        del model
+        log("  a night step...")
+        night = time_night(counted, windows=2, steps=1,
+                           offload=(lambda m: Offload(target).attach(m)) if path == "offload" else None)
+    where = f"offload:{target}" if path == "offload" else "cpu"
+    return Speed(where, day["moment"], night, "measured",
+                 f"here, the brain at its real size with random weights, {torch.get_num_threads()} threads")
