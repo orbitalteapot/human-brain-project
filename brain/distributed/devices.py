@@ -250,6 +250,10 @@ class Registry:
     def beacon_key(self) -> bytes:
         """The key every enrolled worker checks the coordinator's beacon with, created
         (and saved) the first time it is asked for."""
+        return self.ensure_beacon_key()
+
+    def ensure_beacon_key(self) -> bytes:
+        """The beacon key, created at random and saved first when the file has none."""
         key = self._fresh().get("beacon_key")
         if key:
             return bytes.fromhex(key)
@@ -294,7 +298,10 @@ class Registry:
         if not _NAME.match(name or ""):
             raise ValueError(
                 f"device name {name!r}: use 1-64 letters, digits, '.', '_' or '-'")
-        self.beacon_key  # create it now, so the join code can carry it
+        # Created now, so the join code can carry it, and before the edit below:
+        # ``_editing`` does not nest (a second flock on the lock file would wait for
+        # the first, in this same process).
+        self.ensure_beacon_key()
         with self._editing() as data:
             for record in data["devices"].values():
                 if record["name"] == name and not record.get("revoked"):

@@ -1276,7 +1276,8 @@ class Stage:
         grad = bool(flags & GRAD) and which == ONLINE
         layers = self.layers if which == ONLINE else self.target
         layers.train(bool(flags & TRAINING))
-        running = [l for l in layers if id(l) not in self.silenced] if which == ONLINE else list(layers)
+        running = ([layer for layer in layers if id(layer) not in self.silenced]
+                   if which == ONLINE else list(layers))
         sizes = chunk_sizes(rows, parts)
         keeps = ([link.recv((s, length), torch.uint8, 0).bool() for s in sizes] if flags & KEEP
                  else [None] * len(sizes))
@@ -1466,7 +1467,7 @@ class Stage:
             del self.target[i]
             del self.indices[i]
         self.growths = {k: g for k, g in self.growths.items()
-                        if not (g["kind"] == DEEPEN and any(g["block"] is l for l in online))}
+                        if not (g["kind"] == DEEPEN and any(g["block"] is layer for layer in online))}
         return blob
 
     def take(self, blob: dict, side: int) -> None:
