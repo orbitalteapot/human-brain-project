@@ -128,6 +128,12 @@ var _first_act_ms := 0             # when a being first acted for the coming tic
 # waiting(): a film's frame at that tick, the dialogue of a film put on in it): what a being
 # perceives is decided by the world's ticks, never by how fast the library answered.
 var _held := false
+# The owner's utterances wait here for the ASR host, each speaker's in the order said: one of a
+# speaker's is transcribed at a time, so their words come in that order whichever the host
+# would have finished first, and a speaker cannot open request after request at the host.
+const ASR_WAITING := 8             # utterances a speaker may have waiting; more are heard as sound only
+var _asr_waiting: Dictionary = {}  # speaker -> [[pcm, rate], ...]
+var _asr_busy: Dictionary = {}     # speaker -> true while one of theirs is at the ASR host
 
 
 ## One connection and what it is: the being's, a visitor's, a person-runner's (``kind``
@@ -1077,15 +1083,37 @@ static func wav(pcm: PackedByteArray, rate: int) -> PackedByteArray:
 ## says: another server's verbose_json has none, and the line then carries none). The
 ## host has already dropped what it judged silence or a repetition loop.
 ##
-## The request runs while the world goes on; the words, when they come, are said by the
-## speaker at their next tick.
+## The utterance waits behind the speaker's earlier ones (at most ASR_WAITING; one more is
+## heard as sound only) and is sent when they are done (``_transcribe_next``); the world
+## goes on meanwhile, and the words, when they come, are said by the speaker at their next
+## tick, in the order they were said.
 func _transcribe(speaker: String, pcm: PackedByteArray, rate: int) -> void:
 	if asr_url == "":
 		return
+	var queue: Array = _asr_waiting.get_or_add(speaker, [])
+	if queue.size() >= ASR_WAITING:
+		print("ASR: %s talks faster than %s transcribes: an utterance was heard as sound only" % [speaker, asr_url])
+		return
+	queue.append([pcm, rate])
+	if not _asr_busy.has(speaker):
+		_transcribe_next(speaker)
+
+
+## Sends the speaker's oldest waiting utterance to the ASR host; when its answer comes (or
+## the request fails, or cannot be made) the words go to the speaker's session and the next
+## one is sent. With none waiting, the speaker is no longer busy.
+func _transcribe_next(speaker: String) -> void:
+	var queue: Array = _asr_waiting.get(speaker, [])
+	if queue.is_empty():
+		_asr_waiting.erase(speaker)
+		_asr_busy.erase(speaker)
+		return
+	_asr_busy[speaker] = true
+	var item: Array = queue.pop_front()
 	var boundary = "----hbp%d" % Time.get_ticks_usec()
 	var body = PackedByteArray()
 	body.append_array(("--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n" % boundary).to_utf8_buffer())
-	body.append_array(wav(pcm, rate))
+	body.append_array(wav(item[0], int(item[1])))
 	body.append_array(("\r\n--%s\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-1" % boundary).to_utf8_buffer())
 	body.append_array(("\r\n--%s\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\nverbose_json\r\n--%s--\r\n" % [boundary, boundary]).to_utf8_buffer())
 	var http = HTTPRequest.new()
@@ -1106,6 +1134,11 @@ func _transcribe(speaker: String, pcm: PackedByteArray, rate: int) -> void:
 						s.say.append(line)
 		else:
 			print("ASR: %s did not answer (result %d, HTTP %d): %s was heard as sound only" % [asr_url, result, code, speaker])
-		http.queue_free())
-	http.request_raw(asr_url + "/audio/transcriptions", ["Content-Type: multipart/form-data; boundary=" + boundary],
+		http.queue_free()
+		_transcribe_next(speaker))
+	var err := http.request_raw(asr_url + "/audio/transcriptions", ["Content-Type: multipart/form-data; boundary=" + boundary],
 		HTTPClient.METHOD_POST, body)
+	if err != OK:
+		print("ASR: cannot ask %s (error %d): %s was heard as sound only" % [asr_url, err, speaker])
+		http.queue_free()
+		_transcribe_next.call_deferred(speaker)

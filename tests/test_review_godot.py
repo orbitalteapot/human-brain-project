@@ -180,3 +180,76 @@ def test_a_connection_the_world_closed_does_not_keep_its_place():
         out = world.output()
         world.close()
     assert "SCRIPT ERROR" not in out, out[-3000:]
+
+
+class _SlowAsr:
+    """An ASR host on loopback that answers its n-th request "line n", the first one slowly,
+    and counts how many requests it had open at once."""
+
+    def __init__(self, first_delay: float = 1.5):
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        self.count, self.open, self.most = 0, 0, 0
+        lock = threading.Lock()
+        asr = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):  # noqa: N802 - the http.server name
+                self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                with lock:
+                    asr.count += 1
+                    n = asr.count
+                    asr.open += 1
+                    asr.most = max(asr.most, asr.open)
+                time.sleep(first_delay if n == 1 else 0.05)
+                body = json.dumps({"text": f"line {n}", "confidence": 0.9}).encode()
+                with lock:
+                    asr.open -= 1
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@needs_godot
+def test_a_visitors_utterances_are_transcribed_one_at_a_time_in_order():
+    """The owner's utterances become words in the order they were said, whichever the ASR
+    host finishes first, and a visitor never has more than one transcription open at the
+    host at a time (each was an HTTPRequest of its own, as many as a visitor sent)."""
+    asr = _SlowAsr()
+    world = GodotWorld(extra=["--no-people", "--pace", "realtime", "--asr", asr.url])
+    try:
+        with _ws(world.url) as owner:
+            assert _answer(owner, {"type": "join", "name": "Owner", "kind": "visitor", "token": world.token},
+                           ("joined",))["type"] == "joined"
+            for _ in range(3):
+                owner.send(json.dumps({"type": "audio", "rate": 16000}))
+                owner.send(bytes(3200))
+                owner.send(json.dumps({"type": "audio_end"}))
+            said = []
+            deadline = time.monotonic() + 20
+            while len(said) < 3 and time.monotonic() < deadline:
+                raw = owner.recv(timeout=max(0.05, deadline - time.monotonic()))
+                if isinstance(raw, str):
+                    message = json.loads(raw)
+                    said += [h["text"] for h in message.get("heard", []) if h.get("own")]
+        assert said == ["line 1", "line 2", "line 3"], said
+        assert asr.most == 1
+    finally:
+        asr.close()
+        out = world.output()
+        world.close()
+    assert "SCRIPT ERROR" not in out, out[-3000:]
