@@ -752,3 +752,25 @@ def test_the_snapshots_format_says_what_is_written(tmp_path):
     described = re.search(r'\{"k": "session"[^}]*\}', doc).group(0)
     assert '"begin"' not in described and '"end"' in described, described
     assert written[0]["k"] == "head" and written[0]["sessions"] == ["s-1"]
+
+
+def test_a_fast_walk_to_something_does_not_pass_through_a_closed_door():
+    """``go_to``'s own walking (``world/skills.py``) checked only where each step ends too: a
+    fast body walked a planned path through a door closed after the plan was made."""
+    import copy
+
+    from world.api import Action
+    from world.skills import Goal, Skill
+
+    world = World(seed=0, start="12:00", people=False)
+    world.join("Ada")
+    agent = world.agent("Ada")
+    world.place_agent("Ada", 4.6, 6.0, 0.0)                  # west of the closed bedroom door (x = 5)
+    assert not world.doors["bedroom_door"].open
+    agent.spec = copy.copy(agent.spec)
+    agent.spec.walk_speed = 6.0                              # 1.2 m a tick
+    assert world._body_blocked(5.8, agent.y, agent.radius, agent.id) is None
+    agent.skill = Skill("go_to", None, path=[(5.8, agent.y)], goal=Goal("point", 6.5, agent.y), what="there")
+    obs = world.act("Ada", Action())
+    assert agent.x < 5.0, f"walked through the closed door to x = {agent.x:.2f}"
+    assert any("door is closed" in e for e in obs.events)
