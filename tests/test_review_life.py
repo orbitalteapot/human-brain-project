@@ -7,10 +7,13 @@ and scripts/): each test fails without its fix.
   sweeps that life's day frames (``brain/embodiment/life.py``: ``sweep_day_frames``);
 * the toolbox keeps the newest results of its calls, not every one its life made
   (``ToolBox.history``);
+* the ``change`` action reads and offers its voice only files it may change, never a
+  protected one nor one outside its repository (``Mind._change_own_code``).
 """
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import sys
 from pathlib import Path
@@ -102,3 +105,40 @@ def test_the_toolbox_keeps_the_newest_results_not_every_one_its_life_made(tmp_pa
         assert box.call("echo", text=str(n)).ok
     assert len(box.history) <= 256, "every call its life made, kept in memory"
     assert box.history[-1].value == "999"
+
+
+# ------------------------------------------------------------------ changing its code
+def test_its_voice_is_shown_only_files_it_may_change(tmp_path, monkeypatch):
+    """The ``change`` action asked its voice to pick from the files it may change, then read
+    whatever path came back, if it was a file: a protected one, or one outside its repository
+    by an absolute path, whose contents went into the voice's next prompt."""
+    import torch
+
+    from brain.agency.mind import Instruments
+    from brain.config import Config
+    from brain.guard import containment
+    from brain.guard.selfchange import SelfChange
+    from test_mind_round2 import make_mind
+    from test_tuning import Voice, _repo
+
+    cfg = dataclasses.replace(
+        Config(), model_dim=64, transformer_heads=4, memory_dim=96, transformer_layers=1,
+        frame_encoder_layers=1, temporal_encoder_layers=1, auditory_layers=1, text_encoder_layers=1,
+        language_production_layers=1, narrative_layers=1, video_frames=2, num_object_slots=3,
+        workspace_audio_tokens=4, workspace_text_tokens=4, workspace_memory_tokens=2,
+        text_tokens=32, param_dtype="fp32", episodic_capacity=200)
+    repo = _repo(tmp_path)
+    outside = tmp_path / "owner-secrets.txt"
+    outside.write_text("THE OWNER'S KEY\n")
+    monkeypatch.setattr(containment, "available", lambda: (False, "test"))
+    diff = ("```diff\n--- a/brain/habits.py\n+++ b/brain/habits.py\n@@ -1,3 +1,3 @@\n"
+            ' """Small habits."""\n \n-PATIENCE = 1\n+PATIENCE = 2\n```')
+    for picked in (str(outside), "../owner-secrets.txt", "tests/test_habits.py"):
+        voice = Voice([f'{{"files": ["{picked}"]}}', diff])
+        torch.manual_seed(0)
+        mind = make_mind(cfg, instruments=Instruments(voice=voice))
+        mind.selfchange = SelfChange(repo, mode="propose", record=tmp_path / "changes.jsonl")
+        said = mind.write_change("I give up on questions too quickly.")
+        assert said == "[change] the voice did not pick a file it may change", picked
+        assert len(voice.prompts) == 1 and "OWNER'S KEY" not in "".join(voice.prompts)
+        assert mind.last_change is None
