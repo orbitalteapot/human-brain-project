@@ -21,6 +21,7 @@ and scripts/): each test fails without its fix.
 * the toolbox keeps the newest results of its calls, not every one its life made
   (``ToolBox.history``), and a save of its tools cut short keeps the approvals it had
   (``ToolBox.save_authored``);
+* an enrolment is refused while the life lives on that memory (``scripts/enrol_owner.py``);
 * an unreadable record of how it improves itself is kept aside and said, with any change to
   its code that was waiting to be measured (``improve.load_improver``);
 * rows practised by day are each taken into the correctness record once, after a redaction
@@ -487,6 +488,31 @@ def test_a_save_of_its_tools_cut_short_keeps_the_approvals_it_had(tmp_path, monk
     monkeypatch.undo()
     later = ToolBox(workspace=tmp_path, timeout=20.0)
     assert later.restore() == ["double"] and later.call("double", x=4).value == 8
+
+
+# ------------------------------------------------------------------ enrolment
+def test_enrolment_is_refused_while_the_life_is_living_on_that_memory(tmp_path):
+    """An enrolment while the life ran was written to the people memory on disk, and the life
+    saved its own over it at its next night or stop: its owner (or a researcher) enrolled and
+    then forgotten, without a word."""
+    import importlib.util
+
+    from brain.memory.lifelog import LifeLog
+
+    spec = importlib.util.spec_from_file_location(
+        "enrol_owner", Path(__file__).resolve().parents[1] / "scripts" / "enrol_owner.py")
+    enrol_owner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(enrol_owner)
+
+    state = tmp_path / "checkpoints" / "mind.state"
+    life = LifeLog(state.parent / "memory" / "lifelog", dim=32, block=256, lists=16)   # the life
+    try:
+        code = enrol_owner.main(["--name", "Alex", "--state", str(state), "--look", "0.2,0.3,0.9,1.8"])
+        assert code != 0 and not (state.parent / "memory" / "people" / "people.json").exists()
+    finally:
+        life.close()
+    assert enrol_owner.main(["--name", "Alex", "--state", str(state), "--look", "0.2,0.3,0.9,1.8"]) == 0
+    assert (state.parent / "memory" / "people" / "people.json").exists()
 
 
 # ------------------------------------------------------------------ improving itself
