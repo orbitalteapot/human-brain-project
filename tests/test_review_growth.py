@@ -1,0 +1,195 @@
+"""A review of the offload path, partial nights, growth's budget and fit: what each pins.
+
+Each test here failed on the code it was written against and passes on the fix beside it. The
+CPU stands in for the card, as in tests/test_cpu_life.py (``Offload("cpu")``), with the tiny
+Qwen3.5-shaped donor brain those tests use.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import torch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_cpu_life import brain_pair, donor_cfg  # noqa: E402
+
+from brain import offload  # noqa: E402
+from brain.growth import ops, speed  # noqa: E402
+
+
+def _speech_layer(model):
+    """The first hybrid layer of the brain's speech (on the path of ``language_logits``)."""
+    return next(m for n, m in model.named_modules() if n.startswith("language_production") and hasattr(m, "ffn"))
+
+
+# ------------------------------------------------------------------ the offload path
+def test_a_copy_of_an_offloaded_layer_computes_itself_not_the_layer_it_was_copied_from():
+    # Growth deepens the workspace with a copy of its last layer (ops.identity_block: a deepcopy)
+    # born as the identity. On the offload path that layer's forward is the offload's wrapper; a
+    # copy must not compute, nor send its gradients to, the layer it was copied from.
+    plain, moved, cfg = brain_pair()
+    offload.Offload("cpu", stream_dtype=None).attach(moved)
+    template = moved.prefrontal_cortex.workspace.layers[-1]
+    block = ops.identity_block(template)
+    x = torch.randn(1, 5, 64, requires_grad=True)
+    out, _ = block(x)
+    assert torch.equal(out, x)                                     # the identity, as it was born
+    out.square().sum().backward()
+    assert all(p.grad is None for p in template.parameters())
+    assert any(p.grad is not None for p in block.parameters())
+    ours = ops.identity_block(plain.prefrontal_cortex.workspace.layers[-1])
+    assert torch.equal(block(x)[0], ours(x)[0])
+
+
+def _widened(model, generator):
+    """``model``'s first workspace layer widened by 64 units whose outgoing weights are not zero
+    (as a trial's units are once they trained, when growth folds them in: ``ops._widen_ffn``,
+    which puts new tensors in the parameters' place, ``param.data = ...``)."""
+    ffn = model.prefrontal_cortex.workspace.layers[0].ffn
+    gate, up, down = (torch.randn(64, 64, generator=generator) * 0.1 for _ in range(3))
+    ops._widen_ffn(ffn, gate, up, down)
+    return model.prefrontal_cortex.workspace.layers[0]
+
+
+def test_a_layer_widened_after_it_reached_the_card_computes_and_learns_at_its_new_width():
+    for budget, stream in ((None, None), (0, torch.bfloat16)):    # resident; streamed in bf16
+        plain, moved, cfg = brain_pair(tie=False)
+        offload.Offload("cpu", budget=budget, stream_dtype=stream).attach(moved)
+        x = torch.randn(1, 5, 64)
+        with torch.no_grad():
+            moved.prefrontal_cortex.workspace.layers[0](x)         # its weights on the card
+        ours, theirs = _widened(moved, torch.Generator().manual_seed(3)), _widened(plain, torch.Generator().manual_seed(3))
+        if stream is not None:
+            with torch.no_grad():
+                for p in theirs.parameters():
+                    p.copy_(p.to(stream).float())
+        assert torch.equal(ours(x)[0], theirs(x)[0])
+        ours(x)[0].square().sum().backward()
+        theirs(x)[0].square().sum().backward()
+        for (name, a), b in zip(theirs.named_parameters(), ours.parameters()):
+            assert b.grad is not None and b.grad.shape == b.shape and torch.allclose(a.grad, b.grad), name
+
+
+def test_autograd_grad_on_an_offloaded_layer_answers_with_its_gradient_and_leaves_grad_alone():
+    # The night trains a growth's trial units and its pathways with torch.autograd.grad
+    # (connectome_training.moments_step): kept on the card for .grad, the answer was None.
+    plain, moved, cfg = brain_pair()
+    offload.Offload("cpu", stream_dtype=None).attach(moved)
+    state, tokens = torch.randn(1, 64), torch.randint(1, 200, (1, 16))
+    answers = []
+    for model in (plain, moved):
+        weights = list(_speech_layer(model).ffn.parameters())
+        loss = model.language_logits(state, tokens).square().mean()
+        answers.append(torch.autograd.grad(loss, weights, allow_unused=True))
+        assert all(w.grad is None for w in weights)
+    assert all(a is not None and torch.equal(a, b) for a, b in zip(*answers))
+    # .backward(inputs=...) still adds to .grad, as the plain path does.
+    for model in (plain, moved):
+        weights = list(_speech_layer(model).ffn.parameters())
+        model.language_logits(state, tokens).square().mean().backward(inputs=weights)
+    for a, b in zip(_speech_layer(plain).ffn.parameters(), _speech_layer(moved).ffn.parameters()):
+        assert b.grad is not None and torch.equal(a.grad, b.grad)
+
+
+def test_a_backward_pass_that_failed_does_not_stop_the_layers_on_the_card_learning():
+    # A backward pass that raises (a card out of memory; the night's phases catch it and go on)
+    # never reaches its end, where the gradients kept on the card are sent home.
+    plain, moved, cfg = brain_pair()
+    card = offload.Offload("cpu", stream_dtype=None).attach(moved)
+    tokens = torch.randint(1, 200, (1, 16))
+    state = torch.randn(1, 64, requires_grad=True)
+    failed = []
+
+    def out_of_memory(grad):
+        if not failed:
+            failed.append(True)
+            raise RuntimeError("CUDA out of memory (as a card says it)")
+        return grad
+
+    state.register_hook(out_of_memory)
+    try:
+        moved.language_logits(state, tokens).square().mean().backward()
+    except RuntimeError:
+        pass
+    assert failed
+    moved.zero_grad(set_to_none=True)
+    for model in (plain, moved):                                   # the next step, as the night's
+        model.language_logits(state.detach(), tokens).square().mean().backward()
+    for (name, a), b in zip(plain.named_parameters(), moved.parameters()):
+        assert (a.grad is None) == (b.grad is None), name
+        if a.grad is not None:
+            assert torch.allclose(a.grad, b.grad, rtol=1e-5, atol=1e-7), name
+    assert not card._kept and card._kept_bytes == 0
+
+
+def test_a_measurement_lets_go_of_the_card_before_the_next_one_measures_its_room():
+    # ./hbp fit --measure times a night window, then tunes the night's rows, then the infancy's
+    # beings, each with an offload of its own. One left holding its resident copies (its units
+    # keep it alive: their forward is its method) takes the card's memory from the next, which
+    # measures its room from what the card has free (Offload._rooms) and streams what it would
+    # have kept: it times another placement than the life's.
+    made = []
+
+    def install(model):
+        made.append(offload.Offload("cpu", stream_dtype=None).attach(model))
+        return made[-1]
+
+    cfg = donor_cfg()
+    speed.time_night(cfg, windows=2, steps=1, offload=install)
+    speed.tune_night(cfg, choices=(1,), offload=install, log=lambda _: None)
+    speed.tune_infancy(cfg, choices=(1,), offload=install, log=lambda _: None)
+    assert len(made) == 3
+    for each in made:
+        assert not each.units and each.resident_bytes == 0
+
+
+def test_whole_night_steps_on_two_cards_learn_what_the_plain_path_learns():
+    # Three media steps of the night's trainer (forward, backward through every objective with
+    # each stack's layers checkpointed, the CPU's AdamW, the slow copy): the head and some layers
+    # resident on the first card, some on the second, the rest streamed. Sent home at once, the
+    # gradients are the plain path's bit for bit; summed on the card first, within rounding.
+    import dataclasses
+
+    cfg = dataclasses.replace(donor_cfg(), sequence_length=3, teacher="")
+    trained = {}
+    for name, options in (("plain", None), ("home at once", {"accumulate": False}), ("summed", {})):
+        trainer, _ = speed._night_trainer(cfg, "cpu")
+        if options is not None:
+            sizes = sorted(offload.unit_bytes(u) for u in offload.units_of(trainer.model))
+            card = offload.Offload(["cpu", "cpu"], budget=[sum(sizes[:4]), sum(sizes[:3])], stream_dtype=None,
+                                   **options).attach(trainer.model)
+            assert {e.card for e in card.units.values()} == {0, 1} and card.streamed_bytes > 0
+        batch = speed.night_batch(cfg, trainer.model.language_production.vocab_size, 2, 3)
+        for _ in range(3):
+            torch.manual_seed(7)
+            trainer.media_step(batch)
+        trained[name] = trainer
+    plain = trained["plain"]
+    for name in ("home at once", "summed"):
+        for part in ("model", "target"):
+            for (key, a), b in zip(getattr(plain, part).named_parameters(), getattr(trained[name], part).parameters()):
+                if name == "home at once":
+                    assert torch.equal(a, b), (name, part, key)
+                else:
+                    assert torch.allclose(a, b, rtol=1e-4, atol=1e-4), (name, part, key)
+
+
+# ------------------------------------------------------------------ the budget
+def test_a_life_whose_brain_is_in_the_pcs_ram_is_not_budgeted_as_the_spark(monkeypatch, tmp_path):
+    # Every life's container mounts its life.env at /etc/hbp/life.env (deploy/compose.yaml), the
+    # owner's PC's too: that alone made the PC's budget the Spark's plan (DGX OS, the Spark's
+    # containers, the self-change gate at its limit) in place of the machine's own reserve.
+    from brain.growth import budget as B
+
+    ram = {"name": "CPU (12 cores)", "total": 128 * 2**30, "free": 100e9, "unified": True, "gpu": False}
+    sign = tmp_path / "life.env"
+    monkeypatch.setattr(B, "CONTAINER_SIGN", sign)
+    for compute in ("offload:cuda:0,cuda:1", "cpu"):
+        sign.write_text(f"LIFE_ARGS=--preset small-donor --device cpu --compute {compute} --lockstep\n")
+        assert not B.on_the_spark(ram), compute
+        assert B.neighbours(ram) == {} and B.headroom(ram) == max(0.1 * ram["total"], 2e9)
+    # The Spark's own life (no --compute: its card decides) is the Spark's plan, as before.
+    sign.write_text("LIFE_ARGS=--preset spark-donor --modalities text,hearing,vision,scene\n")
+    assert B.on_the_spark(ram) and B.on_the_spark({"gpu": True, "unified": False})

@@ -275,7 +275,8 @@ def time_speech(model, cfg, tokens: int = 24) -> float:
 def _night_trainer(cfg, device, offload=None):
     """A mature trainer of ``cfg``'s brain with random weights (every curriculum gate open: the
     heaviest step), its borrowed senses' features taken from the batch; ``offload`` installs the
-    offload path on its model."""
+    offload path on its model (what it returns, ``_let_go`` detaches when the measurement ends).
+    Returns ``(trainer, installed)``."""
     import torch
 
     from ..brain import Brain
@@ -286,11 +287,20 @@ def _night_trainer(cfg, device, offload=None):
     curriculum = Curriculum(cfg)
     curriculum.experience_seconds = cfg.target_experience_seconds
     trainer = LifespanTrainer(Brain(cfg), cfg, torch.device(device), total_steps=10, curriculum=curriculum)
-    if offload is not None:
-        offload(trainer.model)
+    installed = offload(trainer.model) if offload is not None else None
     if getattr(cfg, "senses", "grown") == "pretrained":
         trainer.sense_features = _Given()
-    return trainer
+    return trainer, installed
+
+
+def _let_go(installed) -> None:
+    """The offload a measurement installed (``brain.offload.Offload``), detached: its copies leave
+    the card, and the card's cache is emptied, before the next measurement measures the room it
+    has. Left attached, its units would keep it alive (their forward is its method) and the next
+    would stream what this one kept resident: another placement than the life's."""
+    detach = getattr(installed, "detach", None)
+    if callable(detach):
+        detach()
 
 
 def night_batch(cfg, vocab: int, rows: int, windows: int):
@@ -321,9 +331,12 @@ def time_night(cfg, device="cpu", windows: int = 2, steps: int = 2, offload=None
     after one untimed, divided by its windows. ``offload``: a function given the trainer's model,
     installing the offload path on it."""
     cfg = dataclasses.replace(cfg, sequence_length=int(windows), teacher="")
-    trainer = _night_trainer(cfg, device, offload)
-    batch = night_batch(cfg, trainer.model.language_production.vocab_size, rows, windows)
-    best = _best(lambda: trainer.media_step(batch), steps)
+    trainer, installed = _night_trainer(cfg, device, offload)
+    try:
+        batch = night_batch(cfg, trainer.model.language_production.vocab_size, rows, windows)
+        best = _best(lambda: trainer.media_step(batch), steps)
+    finally:
+        _let_go(installed)
     return best / (rows * windows)
 
 
@@ -344,20 +357,23 @@ def tune_night(cfg, device="cpu", windows: int = 2, offload=None, choices=TUNE_C
     untimed; a size that runs out of memory ends the trial. ``{"rows", "windows_per_hour", "tried":
     {rows: windows a second}}``."""
     cfg = dataclasses.replace(cfg, sequence_length=int(windows), teacher="")
-    trainer = _night_trainer(cfg, device, offload)
+    trainer, installed = _night_trainer(cfg, device, offload)
     vocab = trainer.model.language_production.vocab_size
     tried: Dict[int, float] = {}
-    for rows in choices:
-        batch = night_batch(cfg, vocab, rows, windows)
-        try:
-            seconds = _best(lambda batch=batch: trainer.media_step(batch), 1)
-        except (RuntimeError, MemoryError) as error:
-            if not _too_big(error):
-                raise
-            log(f"  night: {rows} rows do not fit here")
-            break
-        tried[rows] = rows * windows / seconds
-        log(f"  night: {rows} rows, {tried[rows] * 3600:,.0f} windows an hour")
+    try:
+        for rows in choices:
+            batch = night_batch(cfg, vocab, rows, windows)
+            try:
+                seconds = _best(lambda batch=batch: trainer.media_step(batch), 1)
+            except (RuntimeError, MemoryError) as error:
+                if not _too_big(error):
+                    raise
+                log(f"  night: {rows} rows do not fit here")
+                break
+            tried[rows] = rows * windows / seconds
+            log(f"  night: {rows} rows, {tried[rows] * 3600:,.0f} windows an hour")
+    finally:
+        _let_go(installed)
     best = max(tried, key=tried.get) if tried else 1
     return {"rows": best, "windows_per_hour": round(tried.get(best, 0.0) * 3600), "tried": tried}
 
@@ -384,21 +400,23 @@ def tune_infancy(cfg, device="cpu", ticks: int = 2, offload=None, choices=TUNE_C
     torch.manual_seed(0)
     # Random weights, the donor's not read (begin_life would graft them): the time is the same.
     trainer = LifespanTrainer(Brain(cfg), cfg, torch.device(device), total_steps=100, curriculum=Curriculum(cfg))
-    if offload is not None:
-        offload(trainer.model)
+    installed = offload(trainer.model) if offload is not None else None
     tried: Dict[int, float] = {}
-    for beings in choices:
-        worlds = reference_worlds(cfg, beings, 0)
-        life = Life(trainer, worlds, names=[f"being-{i}" for i in range(beings)], guidance=0.8)
-        try:
-            seconds = _best(life.step, 1)
-        except (RuntimeError, MemoryError) as error:
-            if not _too_big(error):
-                raise
-            log(f"  infancy: {beings} beings do not fit here")
-            break
-        tried[beings] = beings * ticks * TICK_SECONDS / seconds
-        log(f"  infancy: {beings} beings, {tried[beings]:.2f} s of world time lived a second")
+    try:
+        for beings in choices:
+            worlds = reference_worlds(cfg, beings, 0)
+            life = Life(trainer, worlds, names=[f"being-{i}" for i in range(beings)], guidance=0.8)
+            try:
+                seconds = _best(life.step, 1)
+            except (RuntimeError, MemoryError) as error:
+                if not _too_big(error):
+                    raise
+                log(f"  infancy: {beings} beings do not fit here")
+                break
+            tried[beings] = beings * ticks * TICK_SECONDS / seconds
+            log(f"  infancy: {beings} beings, {tried[beings]:.2f} s of world time lived a second")
+    finally:
+        _let_go(installed)
     best = max(tried, key=tried.get) if tried else 1
     return {"beings": best, "world_hours_per_hour": round(tried.get(best, 0.0), 3), "tried": tried}
 
