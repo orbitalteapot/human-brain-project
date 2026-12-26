@@ -436,3 +436,48 @@ def test_rows_in_a_window_are_all_found_after_the_clock_was_stepped_back(tmp_pat
     found = [row["data"]["text"] for row in rec.rows(root, start=midnight - 700, end=midnight - 400, kinds=["note"])]
     assert found == ["inside, before", "inside, stepped back", "inside, the next day's file"]
     assert {p.stem for p in rec.day_files(root)} == {"2027-01-05", "2027-01-06"}
+
+
+# ------------------------------------------------------------------ the record's writer
+def test_a_forks_deposit_begun_before_a_forgetting_is_not_kept(tmp_path):
+    """A fork's record sent to the writer while someone is being forgotten (or begun
+    before, and finished after) may still hold them: the forget pass has already forgotten
+    the copies it found, so keeping it would bring their rows back. It is refused, and
+    sent again from the forgotten copy."""
+    import base64
+    import os
+    import time
+
+    from brain.research import participants as parts
+    from brain.research.recorder import Peer, Recorder
+
+    root = tmp_path / "research"
+    registry = parts.Registry.at(root)
+    registry.add("Anna", "researcher", consent_date="2027-01-04", text_version="2")
+    registry.save()
+    fork = tmp_path / "fork" / "research"
+    with rec.ResearchRecord(fork, clock=Clock(time.time() - 600), provenance_of={}) as record:
+        record.event("heard", {"text": "my blue teapot is in Bergen", "speaker": "Anna"}, who="Anna")
+    recorder = Recorder(root, tmp_path / "w.sock", life_uids=[os.getuid()], admin_uids=[os.getuid() + 1],
+                        welfare=False, check_chain=False, log=lambda line: None)
+    life, owner = Peer(1, os.getuid(), 0, "life", hello=True), Peer(2, os.getuid() + 1, 0, "admin", hello=True)
+
+    def deposit(peer, **request):
+        return recorder.handle(peer, {"op": "deposit", **request})
+
+    try:
+        for when in ("during", "before"):
+            assert deposit(life, step="begin", experiment=f"e-{when}", info={}, summary={})["ok"]
+            for path in sorted((fork / "days").glob("*.jsonl")):
+                assert deposit(life, step="file", path=f"research/days/{path.name}", offset=0,
+                               data=base64.b64encode(path.read_bytes()).decode())["ok"]
+            plan = recorder.handle(owner, {"op": "forget", "step": "plan", "who": "Anna"})
+            assert plan["ok"], plan
+            if when == "before":
+                assert recorder.handle(owner, {"op": "forget", "step": "release"})["ok"]
+            answer = deposit(life, step="end")
+            assert not answer["ok"] and "forgotten" in answer["error"]["message"], answer
+            assert not (root / "experiments" / f"e-{when}" / "research").exists()
+            recorder.handle(owner, {"op": "forget", "step": "release"})
+    finally:
+        recorder.stop()

@@ -133,7 +133,11 @@ id, "info", "summary"}``, then each file of the record (``"step": "file", "path"
 keeps it in ``<root>/experiments/<id>/`` (shared with the readers' group as the record is)
 only if its chain is whole and continues what it kept there before, and only while all it
 keeps of forks stays under a cap (``--deposits-max``, ``$HBP_DEPOSITS_MAX``: 32 GiB), and
-writes an ``experiment.deposit`` row naming its head; ``"step": "abort"`` drops what was sent. The
+writes an ``experiment.deposit`` row naming its head; ``"step": "abort"`` drops what was sent. A
+deposit is not kept while someone is being forgotten (from the ``plan`` step until the hold
+ends), nor one begun before a forgetting began: the copy it brings may still hold them, and
+the record pass has already forgotten the copies it found; the fork sends its forgotten
+copy again afterwards. The
 life's account and the owner's may deposit; nothing else of the record is reachable so.
 
 ``RemoteRecord`` is the life's side: the same interface as ``ResearchRecord`` for what
@@ -521,6 +525,9 @@ class Recorder:
         #: While a person is being forgotten: {"pseudonym", "redactor" (their names), "until"}.
         self._forgetting: Optional[Dict[str, Any]] = None
         self.forget_hold = FORGET_HOLD
+        #: Counts the forgettings begun (a plan held, a record pass run): a fork's deposit
+        #: begun before one may hold the person, and is not kept (``_deposit_end``).
+        self._forget_epoch = 0
         self.record.listeners.append(self._seen)
         self._server: Optional[socket.socket] = None
         self._clients: Dict[int, Tuple[socket.socket, str]] = {}     # id -> (connection, role)
@@ -975,16 +982,23 @@ class Recorder:
                 plan.add(gov._strings(request.get("names"), "names", 1000))
                 plan.add(said=gov.gather_record(plan, self.root))
                 if not dry:
-                    self._forgetting = {"pseudonym": plan.pseudonym, "until": time.monotonic() + self.forget_hold,
-                                        "redactor": gov.Redactor(plan.names, (), plan.case_sensitive)}
+                    with self._deposit_lock:
+                        self._forget_epoch += 1
+                        self._forgetting = {"pseudonym": plan.pseudonym, "until": time.monotonic() + self.forget_hold,
+                                            "redactor": gov.Redactor(plan.names, (), plan.case_sensitive)}
                 return plan.as_dict()
             if step == "record":
                 plan = gov.Plan.from_dict(request.get("plan"))
                 life = request.get("life")
                 life = gov.PassResult.from_dict(life) if life is not None else None
                 try:
-                    result = gov.record_pass(None if dry else self.record, plan, root=self.root, life=life,
-                                             dry_run=dry, log=self.log)
+                    # No fork's deposit is kept while the pass runs, nor one begun before it
+                    # (``_deposit_end``): its copy may still hold the person being forgotten.
+                    with self._deposit_lock:
+                        if not dry:
+                            self._forget_epoch += 1
+                        result = gov.record_pass(None if dry else self.record, plan, root=self.root, life=life,
+                                                 dry_run=dry, log=self.log)
                 finally:
                     if not dry:
                         self._forgetting = None
@@ -1118,7 +1132,7 @@ class Recorder:
             shutil.rmtree(staging, ignore_errors=True)
             raise ValueError(self._over_cap(kept))
         self._deposits[id(peer)] = {"peer": peer, "id": ident, "staging": staging, "bytes": 0, "files": {},
-                                    "t": now, "kept": kept}
+                                    "t": now, "kept": kept, "epoch": self._forget_epoch}
         return {"experiment": ident}
 
     def _deposits_kept(self, leaving_out: str = "") -> int:
@@ -1193,6 +1207,12 @@ class Recorder:
         home = self.root / "experiments" / entry["id"]
         before_rows = 0
         with self._deposit_lock:
+            held = self._forgetting
+            if (held is not None and time.monotonic() <= held["until"]) or entry.get("epoch") != self._forget_epoch:
+                self._deposit_drop(peer)
+                raise _Refused("someone is being forgotten, or was since this deposit began: its copy may still hold "
+                               "them, so it is not kept. Send it again (python -m brain.research.fork deposit) once "
+                               "the forgetting is done, from the fork's forgotten copy")
             total = self._deposits_kept(leaving_out=entry["id"]) + entry["bytes"]
             if total > self.deposits_max:          # what others kept while this one was sent
                 self._deposit_drop(peer)
