@@ -342,3 +342,22 @@ def test_words_said_keep_no_line_breaks_of_any_kind():
         out = world.output()
         world.close()
     assert "SCRIPT ERROR" not in out, out[-3000:]
+
+
+@needs_godot
+def test_the_world_takes_its_library_from_the_home_network_only():
+    """The library is the owner's service on the home network (library.gd), and the being's
+    world never reaches the internet: a --library off the home network is refused, as an
+    ASR host or a person's model is, not fetched from (films, dialogue and books from it
+    would have reached the being), nor handed to a visit client to fetch from."""
+    world = GodotWorld(extra=["--no-people", "--library", "http://203.0.113.5:8700"])
+    try:
+        with _ws(world.url) as owner:
+            joined = _answer(owner, {"type": "join", "name": "Owner", "kind": "visitor", "token": world.token},
+                             ("joined",))
+        assert joined["type"] == "joined" and joined["library"] == "", joined
+    finally:
+        out = world.output()
+        world.close()
+    assert "203.0.113.5:8700 is not on the home network" in out, out[-3000:]
+    assert "SCRIPT ERROR" not in out, out[-3000:]
