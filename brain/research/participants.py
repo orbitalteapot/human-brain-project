@@ -584,19 +584,16 @@ class Registry:
 
     def save(self) -> None:
         """Owner-only (0600) — or 0640 in a record shared with its readers' group
-        (``record.shared_with_group``: the research page reads names when asked)."""
-        from .record import file_mode
+        (``record.shared_with_group``: the research page reads names when asked); whole or
+        not at all (``record.write_atomically``)."""
+        from .record import file_mode, write_atomically
 
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        mode = file_mode(self.path.parent)
-        temporary = self.path.with_name(self.path.name + ".tmp")
-        handle = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
-        with os.fdopen(handle, "w", encoding="utf-8") as out:
-            out.write(json.dumps(self.data, ensure_ascii=False, indent=1) + "\n")
-            out.flush()
-            os.fsync(out.fileno())
-        os.chmod(temporary, mode)
-        os.replace(temporary, self.path)
+        # Through a temporary file made new, never through a link (one planted there would
+        # take every name in the registry elsewhere), synced before it replaces the file.
+        written = write_atomically(self.path, json.dumps(self.data, ensure_ascii=False, indent=1) + "\n",
+                                   mode=file_mode(self.path.parent))
+        os.chmod(written, file_mode(self.path.parent))
 
 
 # ------------------------------------------------------------------ join tokens

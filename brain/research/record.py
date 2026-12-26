@@ -666,8 +666,10 @@ class ResearchRecord:
             self._handle.flush()
             os.fsync(self._handle.fileno())
             self._unsynced, self._synced_at = 0, time.monotonic()
+            # head.json is said again at every sync (and the newest row says the same): it
+            # is replaced whole, but not synced each time.
             _write_json(self.root / "head.json", {"seq": self.seq - 1, "hash": self.prev,
-                                                  "day": self._day, "t": self.clock()})
+                                                  "day": self._day, "t": self.clock()}, durable=False)
 
     # -------------------------------------------------------------- writing rows
     def event(self, kind: str, data: Optional[Dict[str, Any]] = None, who: str = "",
@@ -1110,12 +1112,45 @@ def _repair_tail(path: Path) -> Optional[Dict[str, Any]]:
     return None
 
 
-def _write_json(path: Path, value: Dict[str, Any]) -> None:
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.unlink(missing_ok=True)                        # a leftover (or a planted link) goes first
-    with open(tmp, "w", encoding="utf-8", opener=_owner_only) as handle:
-        handle.write(json.dumps(value, ensure_ascii=False, indent=1, default=_plain))
-    os.replace(tmp, path)
+def write_atomically(path: PathLike, data: Union[str, bytes], mode: Optional[int] = None,
+                     durable: bool = True) -> Path:
+    """Write ``data`` to ``path`` whole or not at all: into a temporary file beside it (a
+    leftover one, or a link planted there, removed first; made new, never through a link;
+    ``mode``, default the folder's, ``file_mode``), synced, then renamed over ``path``, and
+    the folder synced so the rename itself survives a crash (``durable``; a file written
+    again every few seconds, such as ``head.json``, may pass False). Returns ``path``."""
+    path = Path(path)
+    temporary = path.with_name(path.name + ".tmp")
+    if temporary.is_symlink() or temporary.exists():
+        temporary.unlink()
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(temporary, flags, file_mode(path.parent) if mode is None else mode)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(data.encode("utf-8") if isinstance(data, str) else bytes(data))
+            out.flush()
+            if durable:
+                os.fsync(out.fileno())
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+    os.replace(temporary, path)
+    if durable:
+        try:
+            folder = os.open(path.parent, os.O_RDONLY)
+        except OSError:
+            return path
+        try:
+            os.fsync(folder)
+        except OSError:
+            pass                                       # a folder that cannot be synced (some filesystems)
+        finally:
+            os.close(folder)
+    return path
+
+
+def _write_json(path: Path, value: Dict[str, Any], durable: bool = True) -> None:
+    write_atomically(path, json.dumps(value, ensure_ascii=False, indent=1, default=_plain), durable=durable)
 
 
 # ------------------------------------------------------------------ reading

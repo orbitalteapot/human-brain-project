@@ -1051,9 +1051,9 @@ def _rewrite(source: Path, target: Path, change: Callable[[Dict[str, Any]], Opti
         if line is not None:
             out.append(json.dumps(line, ensure_ascii=False, separators=(",", ":")))
     blob = gzip.compress(("\n".join(out) + "\n").encode("utf-8"), compresslevel=6, mtime=0)
-    temporary = target.with_name(target.name + ".tmp")
-    temporary.write_bytes(blob)
-    temporary.replace(target)
+    from .record import write_atomically
+
+    write_atomically(target, blob)                 # whole or not at all, never through a link
     return {"sha256": sn.sha256_file(target), "bytes": len(blob)}
 
 
@@ -1153,8 +1153,10 @@ def forget(root: PathLike, names: Iterable[str], record: Optional[ResearchRecord
                 if item.get("file") == name:
                     item.update(sha256=after["sha256"], bytes=after["bytes"], redacted=True)
                     entry = item
-            index.write_text("".join(json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n"
-                                     for e in entries), encoding="utf-8")
+            from .record import write_atomically
+
+            write_atomically(index, "".join(json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n"
+                                            for e in entries))
         if record is not None:
             base = dict((row or {}).get("data") or entry or {"file": name})
             base.update(file=name, path=str(path), sha256=after["sha256"], bytes=after["bytes"])

@@ -499,11 +499,11 @@ def test_a_request_whose_row_was_written_before_a_failure_is_not_written_twice(t
     life = Peer(1, os.getuid(), 0, "life", hello=True)
     real, failed, armed = record_module._write_json, [], []
 
-    def full(path, value):
+    def full(path, value, **options):
         if path.name == "head.json" and armed and not failed:
             failed.append(path)
             raise OSError(28, "No space left on device")
-        return real(path, value)
+        return real(path, value, **options)
 
     monkeypatch.setattr(record_module, "_write_json", full)
     request = {"op": "note", "text": "the lamp is on", "request": "ab" * 16}
@@ -518,3 +518,33 @@ def test_a_request_whose_row_was_written_before_a_failure_is_not_written_twice(t
     assert again["ok"] and again.get("again") and again["result"]["data"]["text"] == "the lamp is on"
     notes = [row for row in rec.rows(root, kinds=["note"]) if row["data"]["text"] == "the lamp is on"]
     assert len(notes) == 1
+
+
+def test_the_registry_is_never_written_through_a_link_and_session_files_are_synced(tmp_path, monkeypatch):
+    """The registry holds every participant's name: a link planted where its temporary
+    file goes must not take them elsewhere. And a session file reaches the disk before it
+    replaces the old one (fsync, then rename), so a crash cannot leave it empty."""
+    import os
+
+    from brain.research import participants as parts
+
+    root = tmp_path / "research"
+    registry = parts.Registry.at(root)
+    registry.add("Anna", "researcher", consent_date="2027-01-04", text_version="2")
+    elsewhere = tmp_path / "elsewhere.json"
+    elsewhere.write_text("")
+    root.mkdir()
+    os.symlink(elsewhere, root / "participants.json.tmp")
+    registry.save()
+    assert elsewhere.read_text() == "" and "Anna" in (root / "participants.json").read_text()
+    assert not (root / "participants.json").is_symlink()
+
+    calls = []
+    real_fsync, real_replace = os.fsync, os.replace
+    monkeypatch.setattr(os, "fsync", lambda fd: calls.append("fsync") or real_fsync(fd))
+    monkeypatch.setattr(os, "replace", lambda a, b: calls.append(f"replace {Path(b).name}") or real_replace(a, b))
+    with rec.ResearchRecord(root, clock=Clock(), provenance_of={"commit": "test"}) as record:
+        calls.clear()
+        sid = record.begin("mirror", participants=[])
+    at = calls.index(f"replace {sid}.json")
+    assert "fsync" in calls[:at]

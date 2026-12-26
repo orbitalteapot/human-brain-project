@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Union
@@ -112,7 +113,13 @@ class RegressionAlarm:
             ],
         }
         temporary = path.with_suffix(path.suffix + ".tmp")
-        temporary.write_text(json.dumps(payload, indent=2))
+        if temporary.is_symlink() or temporary.exists():
+            temporary.unlink()                    # a leftover, or a link planted there
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            out.write(json.dumps(payload, indent=2))
+            out.flush()
+            os.fsync(out.fileno())                # on disk before it replaces the old file
         temporary.replace(path)
 
     @classmethod

@@ -81,7 +81,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from .record import fingerprint, provenance
+from .record import fingerprint, provenance, write_atomically
 
 #: Where experiments are kept unless told otherwise (relative to the repository; gitignored).
 EXPERIMENTS = Path("experiments")
@@ -417,7 +417,7 @@ class Experiment:
                      "left_out": skipped, "reflinked": ways["reflink"]},
             "snapshot": snapshot,
         }
-        (home / "experiment.json").write_text(json.dumps(info, indent=1))
+        _write_json(home / "experiment.json", info)
         (home / "research").mkdir()
         (home / "runs").mkdir()
         return cls(home)
@@ -504,7 +504,7 @@ class Experiment:
         for folder in ("workspace/tools", "journal", "state", "checkpoints"):
             (home / folder).mkdir(parents=True, exist_ok=True)
         self.info["runs"] = number
-        (self.root / "experiment.json").write_text(json.dumps(self.info, indent=1))
+        _write_json(self.root / "experiment.json", self.info)
         return Run(self, number, home)
 
     # ------------------------------------------------------------ after a run
@@ -714,9 +714,9 @@ def _last_used(experiment: Experiment) -> float:
 
 
 def _write_json(path: Path, value: Dict[str, Any]) -> None:
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(value, indent=1, default=str))
-    os.replace(temporary, path)
+    """An experiment's JSON file (``experiment.json``, ``summary.json``), whole or not at
+    all, never through a link, synced (``record.write_atomically``), readable as before."""
+    write_atomically(path, json.dumps(value, indent=1, default=str), mode=0o644)
 
 
 def _alive(pid: int) -> bool:

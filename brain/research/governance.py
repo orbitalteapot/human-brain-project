@@ -1688,7 +1688,11 @@ def _other_files(roots: Sequence[Optional[Path]], handled: Tuple[List[Path], Lis
                     if not _same(new_payload, payload):
                         if not dry_run:
                             temporary = path.with_name(path.name + ".tmp")
-                            torch.save(new_payload, temporary)
+                            temporary.unlink(missing_ok=True)       # a leftover or a planted link
+                            with open(temporary, "xb", opener=_owner_only) as out:
+                                torch.save(new_payload, out)
+                                out.flush()
+                                os.fsync(out.fileno())
                             os.replace(temporary, path)
                         done = True
             counts["files_redacted" if done else "files_left"] += 1
