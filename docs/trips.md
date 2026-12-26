@@ -9,7 +9,8 @@ Your decision, as owner: **everything goes, with no encryption at rest.** It tra
 (encrypted on its way), and it lies unencrypted on the rented machine while it is there; when it
 comes home, the copy there is deleted. The people who take part were told so in the consent text
 (version 3, [research/consent.md](research/consent.md#training-trips-away-from-the-house-for-a-while));
-those who agreed to an older version keep their voice and face at home (below).
+everyone else, those who agreed to an older version and the people it met who never registered,
+keeps their voice and face at home (below).
 
 ```bash
 ./hbp trip out --host me@gpu.rented.example --hours 72   # on the Spark, by day
@@ -68,7 +69,7 @@ before it stops anything.
 | **The life's home** (its volume) | its own clone of the code; its checkpoint and every sidecar beside it (the night's ledger, the tuner, its schedule, its practice logs, its autobiography); every memory folder (people, life memory, episodes, diary, activities, addressee, computer); its journal (`corpora/text/learned`) and your own books (`corpora/text/own`); its workspace; its forks | its world's being token, the enrolled devices' keys, the research and page tokens (the rented machine is given its own); the books `./hbp fetch` fetches again there (`corpora/`) |
 | **The record** (its volume) | every day file of the chain, the sessions, the participants registry, the anchors' local copy, the verified prefix, alerts, replays | the research token, the visitors' join tokens |
 | **Settings** | the Spark's, with its night window and welfare rules (`welfare.toml`); no world, gateway, anchors, core shards, robot or battery there | the join codes and keys to your other machines, your API key |
-| **People** | everyone's words; the voice prints and face views of the owner and of everyone who agreed to consent version 3 | the voice prints, voice views and face views (and the scores kept for their prints) of researchers and guests whose consent is older, unless `--include-older-consent` |
+| **People** | everyone's words; the voice prints and face views of the owner, of the household (the house's AI roles) and of everyone who agreed to consent version 3 | the voice prints, voice views and face views (and the scores kept for their prints) of everyone else: researchers and guests whose consent is older, and people it met who are not registered, unless `--include-all-biometrics` |
 
 `brain/trip.py` holds these rules (`stays_home`), and nothing that stays home is overwritten when
 the life comes back.
@@ -82,15 +83,24 @@ agree again to keep taking part; `./hbp participants list` marks such a consent 
 when they have read version 3 you record it with `./hbp participants consent R01
 --consent-version 3`.
 
-On `./hbp trip out`, everyone whose recorded consent predates version 3 is listed, by pseudonym,
-with how many voice views, face views and voice prints the life keeps of them, and by default
-**their biometric data stays at home**: it is taken out of every people memory that goes (its own
-and its forks'), kept in `~/.config/hbp/trip/held`, and put back when the life returns, byte for
-byte when the people memory did not change there. **Their words go all the same** (in its life
-memory, its journal and the record: they run through all of it), as you decided, and the output
-says so. `--include-older-consent` sends their voice prints and face views too: the output says
-it in capitals, and the `trip.out` row in the record says it (`include_older_consent`), with the
-pseudonyms concerned.
+Only three kinds of people's voice and face go: yours, the household's (AI roles, not people)
+and those of researchers and guests who agreed to version 3. On `./hbp trip out` everyone else is
+listed, and by default **their biometric data stays at home**:
+
+- researchers and guests whose recorded consent predates version 3, by pseudonym, each with how
+  many voice views, face views and voice prints the life keeps of them;
+- people it met who are not registered at all (a stranger, a guest never registered, someone it
+  met before it learned their name, someone who withdrew), as one count of people-memory records
+  and of their views: they never consented to anything. Never by name.
+
+Their biometric data is taken out of every people memory that goes (its own and its forks'), kept
+in `~/.config/hbp/trip/held`, and put back when the life returns, byte for byte when the people
+memory did not change there. **Their words go all the same** (in its life memory, its journal and
+the record: they run through all of it), as you decided, and the output says so.
+`--include-all-biometrics` (the old name `--include-older-consent` still works) sends everyone's
+voice prints and face views: the output says it in capitals, and the `trip.out` row in the record
+says it (`include_all_biometrics`). The row carries the same counts (`held_back` by pseudonym,
+`held_back_unregistered` as numbers), never a name.
 
 A withdrawal asked for while the life is away is carried out once it is home again
 (`./hbp participants withdraw`, as always): the forgetting runs on the life that came back.
@@ -103,8 +113,8 @@ files to it), and room for the images (~20 GB while building), the models, the b
 the life (its checkpoint's generations, its memories and its record) twice over.
 
 `./hbp trip out` sends the pack, your code (a git bundle of your commit) and the settings to
-`~/hbp-trip` there (`--path` for another folder), and runs `./hbp trip arrive` there, staying
-connected while it builds and fetches (tens of minutes the first time), which:
+`~/hbp-trip` there (`--path` for another folder), and starts `./hbp trip arrive` there as a
+process of its own, which:
 
 1. builds the same image from the same commit (`./hbp` builds where it runs, as on a GPU PC);
 2. fetches the models of the Spark's preset and the books its nights read (`./hbp fetch`: that
@@ -113,6 +123,20 @@ connected while it builds and fetches (tens of minutes the first time), which:
 4. starts the record's **writer**: the same code, continuing the chain from the row the Spark left
    with (`record.open`, then `trip.arrived`, which names the GPUs);
 5. starts the **training stretch** in the life's container, as the life.
+
+**A dropped connection does not stop a trip.** The rented machine's long steps (`arrive`: the
+build, the fetch, the landing, the writer and the stretch's start; `leave` on the way home) run
+there detached, in a session of their own, each with its pid, its log and, when it ends, its exit
+status in `~/hbp-trip/steps/` (`arrive.pid`, `arrive.log`, `arrive.json`). `./hbp trip out` and
+`./hbp trip home` ask after them every 30 seconds (`./hbp trip poll` there) and print their
+progress; if the connection drops, they say so and keep waiting (up to a day), and a step that
+never reached the machine is started again. The stretch itself is a container of its own there.
+Copies (rsync, with `--partial`) and short commands cut off by a dropped connection are tried
+again, waiting longer each time. A real failure is handled as before: on the way out whatever
+reached the machine is cleared and the life lives at home again; on the way home nothing here
+changes and the copy there is kept. If you stop `./hbp trip out` while it waits (Ctrl-C), the
+life counts as away: `./hbp trip status --remote` says how it is going there, and `./hbp trip
+home` brings back whatever is there (checked, as always, before it replaces anything).
 
 ## The training stretch
 
@@ -145,7 +169,8 @@ night runs there (`--now` does, and that night is cut short and not kept).
 | `trip.out` | at home, by the writer, on your word | `why` (`a training trip to HOST`), the host and folder, until when, what goes, `held_back` (by pseudonym, with counts), `include_older_consent`, `words_go`, the research sessions it ended. It **pauses research** like a welfare row, and **no night lifts it**: only `trip.home` (or `./hbp resume`) |
 | `trip.arrived` | there, by its writer | the machine and its GPUs: the chain goes on there |
 | `night` (`report`, `accelerated`, `trip`) | there, by the life | each round of the stretch and each real night |
-| `trip.home` | at home, by the writer, on your word | `why` (`returned from HOST`), what the checks found, whether the copy there was `deleted` or `kept`, how long it was away; it lifts the pause |
+| `trip.home` | at home, by the writer, on your word, once the checked copy is in place and the life has started | `why` (`returned from HOST`), what the checks found, whether the copy there is `to be deleted` or `kept`, how long it was away, where the copy from before is kept; it lifts the pause |
+| `trip.cleared` | at home, by the writer, on your word | what became of the copy there: `deleted`, or `not deleted` and why |
 
 The life cannot write these rows itself (they are the writer's own), and only your account may
 ask the writer for them.
@@ -156,17 +181,23 @@ ask the writer for them.
 
 1. there: the stretch stopped, the writer stopped, the life and its record packed;
 2. fetched the same way (through the gateway PC) into `~/.config/hbp/trip/back`;
-3. here, with everything stopped: landed over what was here, what stays home kept;
-4. **checked**: the record's chain is intact and still passes through the row it left with (its
-   seq, its hash), every file that left came back (a temporary file or lock aside), the
+3. here, with everything stopped, **beside home and not over it**: landed in two volumes of its
+   own (`hbp_trip-stage-life`, `hbp_trip-stage-record`), and what was held back put back into it;
+4. **checked there**: the record's chain is intact and still passes through the row it left with
+   (its seq, its hash), every file that left came back (a temporary file or lock aside), the
    checkpoint loads, and its memories load (every people memory, every life memory, every JSON
-   file beside the checkpoint). If anything fails, nothing there is deleted and the life is not
-   started here: it says what failed; `./hbp trip home` again fetches anew, `--force` takes it
-   as it came back;
-5. what was held back put back;
-6. the copy there deleted (its containers, volumes, image and `~/hbp-trip`), and it says so;
-   `--keep-remote` keeps it, and the output reminds you that everyone's data is in it;
-7. the life started here, and `trip.home` written: research may begin again.
+   file beside the checkpoint). If anything fails, home is exactly as it was before the return
+   began (the life as it left, stopped), the copy there is kept (stopped there), and it says
+   what failed; `./hbp trip home` again fetches anew, `--force` takes it as it came back;
+5. only then: the copy that was here packed into `~/.config/hbp/trip/before`, and the checked copy
+   swapped in (what stays home kept);
+6. the life started here, and `trip.home` written: research may begin again. If it does not start,
+   or the record does not take the row, the copy from `before` goes back in place: home is as it
+   was before the return began, and the copy there is kept;
+7. the copy there deleted (its containers, volumes, image and `~/hbp-trip`), and `trip.cleared`
+   says so; `--keep-remote` keeps it, and the output reminds you that everyone's data is in it;
+8. it says where the copy from before its return is: `~/.config/hbp/trip/before` (owner-only,
+   everyone's data in it). Remove it once you are content: `rm -rf ~/.config/hbp/trip/before`.
 
 **If it grew there beyond what the Spark trains in a night**, it comes home all the same: you
 chose to keep it whole and train less. It lives on the Spark at its new size, and its nights
@@ -185,7 +216,8 @@ train what fits.
 
 `tests/test_trip.py`: a round trip on folders where nothing trained comes back byte for byte,
 its record's chain continuous through the row it left with; the voice and face data of a
-version 2 consent stays home and is put back, and goes with `--include-older-consent`; what
+version 2 consent, and of people it met who never registered, stays home and is put back, and goes
+with `--include-all-biometrics`; what
 trained there comes home with what was held back merged in; a lost file and a rewritten row are
 refused; a trip does not leave inside the house's night; every connection to the rented machine
 jumps through the gateway PC, and nothing touches a route or the offline rules; `trip.out` and

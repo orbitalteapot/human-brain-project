@@ -132,8 +132,11 @@ fields they do not know, and the writer may add more):
 * ``trip.arrived`` — the life arrived on the rented machine and its record goes on there,
   its own writer continuing the chain: ``{"host", "machine", "gpus", "stretch"}``.
 * ``trip.home`` — the life came home (``./hbp trip home``): ``{"host"*, "why"* ("returned
-  from HOST"), "verified": {...}, "remote": "deleted" | "kept", "away"}``; it lifts the
-  trip's pause. The writer's own row, on the owner's word.
+  from HOST"), "verified": {...}, "remote": "to be deleted" | "kept", "away_hours", "kept_before"}``,
+  written once the copy that came back, checked, is in place and the life has started; it lifts
+  the trip's pause. The writer's own row, on the owner's word.
+* ``trip.cleared`` — what became of the life's copy on the rented machine after its return:
+  ``{"host"*, "remote": "deleted" | "not deleted: ..."}``. The writer's own row, on the owner's word.
 * ``record.verified`` — the writer rewrote closed days the verified prefix holds
   (``rewrite_rows``, to forget someone), walked each again and added an entry for its new
   bytes (``verified.py``): ``{"after": "rewrite", "days": {day: {"sha256", "bytes", "rows",
@@ -278,7 +281,8 @@ LIFTED = "welfare.lifted"
 TRIP_OUT = "trip.out"
 TRIP_ARRIVED = "trip.arrived"
 TRIP_HOME = "trip.home"
-TRIP_STEPS = {"out": TRIP_OUT, "arrived": TRIP_ARRIVED, "home": TRIP_HOME}
+TRIP_CLEARED = "trip.cleared"
+TRIP_STEPS = {"out": TRIP_OUT, "arrived": TRIP_ARRIVED, "home": TRIP_HOME, "cleared": TRIP_CLEARED}
 TRIP_RULE = "trip"
 #: The entity's night on the house's wall clock (``brain/agency/night.py``'s ``Window``),
 #: unless the writer is given another: ``--night-window`` or ``$HBP_NIGHT_WINDOW``.
@@ -807,15 +811,16 @@ class ResearchRecord:
         """A training trip's row, on the owner's word (``./hbp trip``): ``step`` ``"out"``
         (``trip.out``: it ends the open research sessions, reason ``trip``, and pauses research
         until the life is home), ``"arrived"`` (``trip.arrived``, on the rented machine) or
-        ``"home"`` (``trip.home``: it lifts the trip's pause). ``data`` must say ``host`` and,
-        for out and home, ``why`` in words. Returns the row."""
+        ``"home"`` (``trip.home``: it lifts the trip's pause) or ``"cleared"`` (``trip.cleared``:
+        what became of its copy there). ``data`` must say ``host`` and, for out and home, ``why``
+        in words. Returns the row."""
         kind = TRIP_STEPS.get(str(step))
         if kind is None:
             raise ValueError(f"a trip's step is one of {', '.join(TRIP_STEPS)}, not {step!r}")
         data = dict(data or {})
         if not str(data.get("host") or "").strip():
             raise ValueError("a trip's row names the machine it goes to (host)")
-        if kind != TRIP_ARRIVED and not str(data.get("why") or "").strip():
+        if kind in (TRIP_OUT, TRIP_HOME) and not str(data.get("why") or "").strip():
             raise ValueError("a trip's row says why, in words")
         with self._lock:
             if kind == TRIP_OUT:
