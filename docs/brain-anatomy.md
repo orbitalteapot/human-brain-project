@@ -217,7 +217,33 @@ brain together, most of it the projections at the core's width.
 
 ### The speed of a moment
 
-PLACEHOLDER_SPEED
+A moment's cost is mostly speech and its head over every word heard; the self cortex reads
+28 tokens, not 98, through its layers. On the reference CPU `brain/growth/speed.py` is
+calibrated on (a Xeon held to AVX2, 4 threads, fp32), the self cortex is **counted**: its
+layers' arithmetic at the rate the rest of the moment was measured at (13.95 GFLOP a moment
+for `small-donor`'s 12 layers, 51.3 for `spark-donor`'s 16). Measured here, on a machine
+shared with other work at the time (a load of ~7 on 4 cores), 12 such layers took 0.40 s a
+moment (0.032 s a layer, the best of 15 runs): an upper bound, about twice the counted
+figure, since a short sequence is bound by reading the weights. The small regions and the
+self-loop's heads are a few thousandths of a second.
+
+| `small-donor` | before | after |
+|---|---|---|
+| reference CPU, a moment | 3.38 s | 3.45 s (counted; ≤ 3.8 s on the measured upper bound) |
+| the PC's CPU (12-core Xeon, 2.7 GHz), AVX2 / AVX only | 1.59 / 3.18 s | 1.62 / 3.24 s |
+| offloaded to the GTX 1080 (AVX2 / AVX host) | 0.163 / 0.210 s | 0.166 / 0.213 s: still about real time |
+| a 4 h night, windows: offloaded / CPU | 11,537-14,691 / 794-1,589 | 10,751-13,440 / 778-1,557 |
+| the PC's RAM by day / by night (the senses on the laptop) | 65.6 / 69.5 GB | 67.6 / 74.5 GB |
+
+Every figure but the reference's measured "before" is an estimate (`./hbp fit --measure` times
+the PC itself). The self cortex's layers are offload units: on the 1080 they are resident
+beside the rest (1.34B of the units' parameters, the card's budget about 1.3B in fp32), so
+the card's part grows by their arithmetic, a few milliseconds. The RAM is `./hbp fit`'s
+accounting: two copies of the weights by day (the life and its battery's fork), +2.0 GB; by
+night the training state (16 bytes a parameter with fp32 AdamW) and the living copy, +5.0 GB.
+
+`spark-donor` (5.06B) on the same PC: 2.68 → 2.75 s a moment on the AVX2 CPU, 0.54 → 0.68 s
+offloaded (its units no longer fit the card's 8 GB and stream).
 
 ### What each part gives the experiment
 
@@ -244,7 +270,9 @@ ganglia's value head.
 
 | Preset | Cerebellum's predictor | Striatum's critic |
 |---|---|---|
-| `small-donor` | PLACEHOLDER_CB | PLACEHOLDER_VH |
+| `small-donor` | 19.3M | 0.5M |
+| `spark-donor` | 140.6M | 2.0M |
+| `spark-max` | 211.9M | 3.0M |
 
 ## One moment of the brain
 

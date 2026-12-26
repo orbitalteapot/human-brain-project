@@ -89,11 +89,12 @@ night reads them from disk again, a minute or two). `./hbp fit` counts them in t
 its working memory (~1.2 GB) day and night.
 
 **The whole PC in 128 GB**, as `./hbp fit` counts it for `small-donor` with the senses on the
-laptop: by day **65.6 GB** (the brain and a fork for its daily battery, a moment's working memory,
+laptop: by day **67.6 GB** (the brain and a fork for its daily battery, a moment's working memory,
 the containers, the world's process, the speech recogniser and the household's models in fp32 on
-the CPU, and the advisor whole); by night **69.5 GB**, the whole brain training, with the advisor's
-weights still resident beside it (90.6 GB) if nothing needs them. Without the laptop (the senses
-on the CPU too): 73.0 GB by day, 76.9 GB by night. **The cost, for a larger brain:**
+the CPU, and the advisor whole); by night **74.5 GB**, the whole brain training, with the advisor's
+weights still resident beside it (95.6 GB) if nothing needs them. Without the laptop (the senses
+on the CPU too): 75.0 GB by day, 81.9 GB by night. (With the brain's self cortex,
+[brain-anatomy.md](brain-anatomy.md): 2.0 GB more by day, 5.0 GB by night.) **The cost, for a larger brain:**
 `spark-donor`'s nights on this PC already train part of its workspace in turn, and the advisor's
 working memory (1.2 GB, which the night cannot take back) leaves them room for 1 of its 16 layers
 a night instead of 3 (its mapped weights are the night's to take, so they cost nothing there).

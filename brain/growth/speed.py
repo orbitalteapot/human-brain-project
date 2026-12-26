@@ -64,12 +64,21 @@ REFERENCE: Dict[str, object] = {
     "cpu": "Intel Xeon (Sapphire Rapids class, KVM, 4 vCPUs), held to AVX2: 106 GFLOP/s a core in fp32 matrix "
            "products (436 on 4 threads), as an AVX2 core with FMA at 3.3 GHz",
     "cores": 4, "ghz": 3.3, "flops_per_cycle": 32,
-    # Measured 2026-12-26 (layer_costs, fp32, 4 threads; the night from night_ratio).
+    # Measured 2026-12-26 (layer_costs, fp32, 4 threads; the night from night_ratio), before the
+    # self had a cortex of its own: spark-donor 5.70 s (units 5.19, 1617 GFLOP, 3.04e9, 4.08e9
+    # trainable), small-donor 3.38 s (3.28, 621, 1.09e9, 1.32e9). The self cortex is added here
+    # COUNTED, not measured (docs/brain-anatomy.md): its layers' arithmetic (2 x parameters x
+    # its 28 tokens: 13.95 GFLOP for small-donor's 12 layers, 51.27 for spark-donor's 16) at the
+    # rate the units were measured at, and its 0.249e9 / 0.916e9 parameters among the units.
+    # This machine was shared with other work when the brain grew it (a load of ~7 on 4
+    # cores), and 12 layers then took 0.40 s here (0.032 s a layer, the best of 15): an upper
+    # bound, about twice the counted figure, short sequences being bound by reading weights.
+    # The small regions around it and the self-loop's heads add a few millionths of that.
     "presets": {
-        "spark-donor": {"moment": 5.70, "units": 5.19, "unit_gflop": 1617.0, "unit_params": 3.04e9,
-                        "trainable": 4.08e9},
-        "small-donor": {"moment": 3.38, "units": 3.28, "unit_gflop": 621.0, "unit_params": 1.09e9,
-                        "trainable": 1.32e9},
+        "spark-donor": {"moment": 5.86, "units": 5.35, "unit_gflop": 1668.3, "unit_params": 3.96e9,
+                        "trainable": 5.06e9},
+        "small-donor": {"moment": 3.45, "units": 3.35, "unit_gflop": 635.0, "unit_params": 1.34e9,
+                        "trainable": 1.58e9},
     },
     #: A night window's seconds over a moment's: a media step's forward, backward and update
     #: per window against the day's forward, measured at width 512 (4.2 for spark-donor's

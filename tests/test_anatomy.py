@@ -60,6 +60,8 @@ def _inputs(cfg, batch=2, seed=0):
     generator = torch.Generator().manual_seed(seed)
     inputs = brain_map.moment_inputs(cfg, "cpu", batch, generator)
     inputs["interoception"] = torch.rand(batch, len(CHANNELS), generator=generator)
+    # Its efference copy: what it last did (the map's moments start with none).
+    inputs["world"]["efference"] = torch.rand(inputs["world"]["efference"].shape, generator=generator)
     processes = brain_map._Processes(cfg, "cpu", True)
     inputs["features"] = {"vision": processes.dinov2(inputs["video"]),
                           "hearing": processes.whisper(inputs["audio"])}
