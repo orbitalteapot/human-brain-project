@@ -492,3 +492,40 @@ def test_the_pcs_budget_counts_what_shares_its_ram_with_the_brain(monkeypatch):
     assert set(placement.life_memory_env(cpu_only, {"owner"})) == {"HBP_NEIGHBOURS_GB"}
     spark = dict(OWNERS_PLAN, brain={"machine": "owner", "mode": "resident", "card": "0"})
     assert placement.life_memory_env(spark, {"owner"}) == {}
+
+
+def test_after_a_night_that_left_a_phase_behind_the_living_brain_gets_the_room_the_phase_lets_go(
+        tmp_path, monkeypatch):
+    # A phase left behind at the night's end still computes with the night's brain, holding its
+    # memory on the card: the room measured then is a fraction of the card's, and the living brain
+    # placed in it would stream all day what it could keep.
+    import threading
+
+    from brain.agency.night import NightReport
+    from test_cpu_life import _living
+
+    hold = threading.Event()
+    phase = threading.Thread(target=hold.wait, name="night-tune", daemon=True)
+    monkeypatch.setattr(offload.Offload, "free_bytes",
+                        lambda self, device=None: 1e8 if phase.is_alive() else 1e12)   # the card, held
+    living = _living(tmp_path, donor_cfg(param_dtype="bf16"), "--compute", "offload:cpu")
+    try:
+        living._phases()
+        phase.start()
+        report = NightReport(window="01:00-05:00", began="01:00", abandoned="tune", behind=[phase])
+        living.LEFT_BEHIND_WAIT = 0.05
+        living._woke(report)
+        card = living.offload
+        assert card.resident_bytes == 0 and card.streamed_bytes > 0       # placed in what was left
+        hold.set()
+        phase.join(5)
+        living._replace_when_free()                                       # the next tick
+        assert card.resident_bytes > 0 and card.streamed_bytes == 0       # the room it let go
+        assert set(card.units) == {id(u) for u in offload.units_of(living.model)}
+        # A phase that ends within the wait: the living brain is placed once, with the room.
+        phase2 = threading.Thread(target=lambda: None, name="night-connect")
+        phase2.start()
+        living._offload_after(NightReport(window="01:00-05:00", began="01:00", abandoned="connect", behind=[phase2]))
+        assert card.resident_bytes > 0 and not living._replace_after
+    finally:
+        living.close()

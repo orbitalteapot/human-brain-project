@@ -1170,7 +1170,7 @@ class Living:
             if self.mind is not None:
                 remember_night(self.mind.self_model, report)
             self.trainer = None
-            self._offload_to(self.model)
+            self._offload_after(report)
             self._night_report(report, saved=False)                     # research
             return
         remember_night(trainer.self_model, report)
@@ -1225,6 +1225,7 @@ class Living:
         from brain.embodiment.senses import INTEROCEPTION, NEEDS, stack
         from world.api import MEDIA_SPEAKERS
 
+        self._replace_when_free()               # after a night that left a phase behind
         being, session, cfg = self.being, self.session, self.cfg
         obs = being.observation
         began = time.perf_counter()                                     # life: latency
@@ -1571,6 +1572,35 @@ class Living:
             return live_tick(self.being, moment, sent, chosen, led=led, guided=guided)
         finally:
             self.timing["world_seconds"] += time.perf_counter() - began
+
+    #: How long the morning waits for a phase left behind to let go of the night's brain before it
+    #: places the living brain on the offload's cards all the same (and again once it has).
+    LEFT_BEHIND_WAIT = 30.0
+
+    def _offload_after(self, report) -> None:
+        """The living brain placed on the offload's cards after a night that left a phase behind
+        (``NightReport.behind``): the phase still computes with the night's brain and holds its
+        memory on the cards, so the room measured now would be too small and the day would stream
+        what it could keep. It waits ``LEFT_BEHIND_WAIT`` seconds for the phase to end; if it has
+        not, it places the living brain now (the day goes on) and again once the phase has ended
+        (``_replace_when_free``, at a tick)."""
+        behind = [t for t in getattr(report, "behind", None) or [] if t.is_alive()]
+        until = time.monotonic() + float(self.LEFT_BEHIND_WAIT)
+        for thread in behind:
+            thread.join(max(until - time.monotonic(), 0.0))
+        self._replace_after = [t for t in behind if t.is_alive()]
+        self._offload_to(self.model)
+        if self._replace_after and getattr(self, "offload", None) is not None:
+            print(f"[compute] {', '.join(t.name for t in self._replace_after)} still runs: the living brain "
+                  f"is placed again once it has ended")
+
+    def _replace_when_free(self) -> None:
+        """Once every phase the night left behind has ended, the living brain placed again on the
+        offload's cards, in the room they have now (``_offload_after``)."""
+        waiting = getattr(self, "_replace_after", None)
+        if waiting and not any(t.is_alive() for t in waiting):
+            self._replace_after = []
+            self._offload_to(self.model)
 
     def _offload_to(self, model) -> None:
         """On the offload path, ``model``'s layers resident on its cards first, the other's
