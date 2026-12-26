@@ -516,8 +516,14 @@ class LifespanTrainer:
         # and means nothing.
         self.scaler.unscale_(self.optimizer)
         norm = torch.nn.utils.clip_grad_norm_(self._trainable, self.cfg.grad_clip)
+        scale = self.scaler.get_scale() if self.scaler.is_enabled() else None
         self.scaler.step(self.optimizer)
         self.scaler.update()
+        if scale is not None and self.scaler.get_scale() < scale:
+            # fp16 loss scaling found the gradients overflowed and skipped the step (and
+            # lowered its scale): nothing was learned, so the schedule, the slow copy and
+            # the count of steps stay where they are.
+            return float(norm)
         self.scheduler.step()
         self.target.update(self.model)
         self.steps += 1

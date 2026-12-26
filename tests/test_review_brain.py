@@ -512,3 +512,24 @@ def test_drives_carry_every_windows_regulation(tiny, video_file):
     assert torch.allclose(trainer.drives.float(), drives, atol=1e-6)
     for window, used in enumerate(targeted, start=1):
         assert torch.allclose(used, perceived[window][0], atol=1e-6)
+
+
+# ------------------------------------------------------------- a step the scaler skips
+def test_a_step_the_loss_scaler_skips_moves_nothing(tiny):
+    """With fp16 loss scaling, an overflowing step is skipped by the scaler: the weights
+    do not move. The schedule, the slow copy and the step count moved anyway, so the
+    learning rate and the EMA ran ahead of the training that actually happened."""
+    trainer = LifespanTrainer(Brain(tiny), tiny, torch.device("cpu"), total_steps=10,
+                              curriculum=Curriculum(tiny))
+    trainer.scaler = torch.amp.GradScaler("cpu", enabled=True)
+    weight = trainer._trainable[0]
+    slow = {k: v.clone() for k, v in trainer.target.state_dict().items()}
+    before = (trainer.steps, trainer.scheduler.last_epoch, weight.detach().clone())
+    overflowing = (weight.float() * 1e38).sum() * 1e38            # inf: the scaler skips
+    trainer._optimize(overflowing)
+    assert torch.equal(weight.detach(), before[2])
+    assert (trainer.steps, trainer.scheduler.last_epoch) == before[:2]
+    assert all(torch.equal(v, slow[k]) for k, v in trainer.target.state_dict().items())
+    ordinary = sum(p.float().pow(2).sum() for p in trainer._trainable[:3])
+    trainer._optimize(ordinary)                                   # a good step still counts
+    assert (trainer.steps, trainer.scheduler.last_epoch) == (before[0] + 1, before[1] + 1)
