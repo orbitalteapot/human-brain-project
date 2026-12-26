@@ -1307,15 +1307,12 @@ def rows_of_session(root: PathLike, info: Dict[str, Any],
     ``session.begin`` row (``first_seq``) to its ``session.end`` row (``last_seq``; to the
     end of the record while it is open). Found by seq, not by time: a clock stepped back
     while it was open (a time sync) leaves rows whose ``t`` is before its start, or after
-    its end. A session file without ``first_seq`` (written before it was kept) is read by
-    its times."""
+    its end. ``begin`` writes ``first_seq`` into the file as it begins and ``end``
+    ``last_seq`` as it ends; nothing is yielded for info without ``first_seq``."""
     sid = str(info["id"])
     first, last = info.get("first_seq"), info.get("last_seq")
-    started, ended = info.get("started"), info.get("ended")
-    if not isinstance(first, int) or (ended is not None and not isinstance(last, int)):
-        # A row's ``t`` is rounded to the microsecond, its session file's times are not.
-        yield from rows(root, start=None if started is None else float(started) - 1e-6,
-                        end=None if ended is None else float(ended) + 1e-6, kinds=kinds, session=sid)
+    started = info.get("started")
+    if not isinstance(first, int):
         return
     wanted = set(kinds) if kinds else None
     # Its begin row is in the day file of its start or a later one: days only move forward.

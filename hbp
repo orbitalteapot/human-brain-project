@@ -3421,7 +3421,7 @@ def addresses_of_quietly(text: str) -> List[str]:
 
 
 # ------------------------------------------------------------------ people
-RECORD_SUBCOMMANDS = ("add", "token", "consent", "refuse", "visitors")
+RECORD_SUBCOMMANDS = ("add", "token", "consent", "visitors")
 
 
 def participants_base() -> List[str]:
@@ -3433,7 +3433,7 @@ def participants_base() -> List[str]:
 
 def cmd_participants(args) -> int:
     """./hbp participants [SUBCOMMAND ...]: the research registry (list without one). withdraw
-    and handover are ./hbp's own; what writes the registry (add, token, consent, refuse, visitors) runs as
+    and handover are ./hbp's own; what writes the registry (add, token, consent, visitors) runs as
     the record's account, and then the visitors file goes to the world; anything else runs in the owner's
     container, which only reads the record. Returns the exit status."""
     cfg, home, docker = prepared(args)

@@ -664,13 +664,6 @@ sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m brain.research.participants
     consent R01 --consent-version N
 ```
 
-A withdrawal made before names were kept this way left no digest: their name would be
-taken for a stranger's. Add it, as the record's account, and copy the visitors file:
-
-```bash
-sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m brain.research.participants --root /srv/hbp/research refuse NAME
-```
-
 ## 7. Protocols for researchers: forks and live runs on the Spark
 
 A fork needs the life's checkpoint and memory, which only the life's account can read,

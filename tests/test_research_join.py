@@ -333,13 +333,6 @@ def test_one_who_withdrew_is_refused_by_name_until_they_consent_again(tmp_path, 
         sid = record.begin("back again", participants=[{"name": "Quinlan", "role": "researcher"}])
         record.end(sid, "done")
     assert list(rows(root, kinds=["note"], session=sid)) == []          # not a stranger: registered
-
-    # A withdrawal from before digests were kept is refused once the owner names them.
-    assert participants(common + ["refuse", "Ola"]) == 0
-    assert "Ola" not in (root / "participants.json").read_text()
-    with ResearchRecord(root, provenance_of={}) as record, pytest.raises(ParticipantRefused, match="ola withdrew"):
-        record.begin("z", participants=[{"name": "ola"}])
-    assert participants(common + ["refuse", "Quinlan"]) == 2            # registered: withdraw them instead
     assert verify(root).ok
 
 

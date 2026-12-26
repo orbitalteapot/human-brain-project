@@ -162,7 +162,7 @@ Every line the entity hears says where its words came from (`source`):
 | `household` | the household's people |
 | `world` | the world itself: a film or the radio, a protocol's scripted line, another being |
 
-A row with no `source` was written before lines had one. A line heard by the life's page's
+A row with no `source` came from a world that did not say. A line heard by the life's page's
 microphone also says which ear heard it (`ear`: `whisper` or `learned`).
 
 Speech recognition can invent words from silence or room noise ("Thank you for
@@ -503,7 +503,7 @@ print(result.describe())
   was `typed` or recognised `speech`, and how sure the speech host was (`confidence`).
   To leave out the lines it was unsure of, load with `min_confidence=0.5` (or export with
   `--min-confidence 0.5`), and say in your report that you did. `sources=["typed"]` keeps
-  only typed lines. Rows written before lines had a source are never dropped for their
+  only typed lines. Rows without a source are never dropped for their
   confidence ([analysis.md](analysis.md), "Loading").
 
 ## 10. Checking the study and its report

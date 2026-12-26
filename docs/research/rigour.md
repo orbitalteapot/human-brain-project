@@ -462,8 +462,7 @@ still runs. The tests do this.
   `session.begin` row as well as into `sessions/<id>.json`. Study membership by name
   (`meta.prereg`), `session = {...}` conditions and the sessions blind coding takes are
   read from the chained row (`_rigour.as_chained`); where the file says otherwise, the
-  chain's is used and the difference is listed as a deviation. A record written before
-  `meta` was chained has no such row to say, and the file is read as before. A field the
+  chain's is used and the difference is listed as a deviation. A field the
   chain holds forgotten (someone withdrew) is the file's, redacted as it was.
 - **A fork's sessions are ordered against the registration by the clock.** A fork's
   record is a chain of its own, so the record's order cannot be used; the life's own

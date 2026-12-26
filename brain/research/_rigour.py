@@ -333,8 +333,6 @@ def session_rows(root: PathLike, info: Dict[str, Any]) -> List[Dict[str, Any]]:
     while it was open loses none of them)."""
     from .record import rows_of_session
 
-    if info.get("started") is None and not isinstance(info.get("first_seq"), int):
-        return []
     return list(rows_of_session(root, info))
 
 

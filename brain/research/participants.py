@@ -10,7 +10,6 @@
     python -m brain.research.participants withdraw R01         # forget her, for good
     python -m brain.research.participants token R01            # a new join token (the old one stops)
     python -m brain.research.participants visitors             # write the world's visitors file again
-    python -m brain.research.participants refuse Quinlan        # refuse a name forgotten before digests were kept
 
 The registry is ``research/participants.json`` (``docs/research/contract.md`` §2): one
 entry per person, keyed by their name as the world knows them, with a **pseudonym**
@@ -41,8 +40,7 @@ refused, saying they withdrew, instead of taking them for a stranger. They come 
 by consenting again (``add``), which gives them a new pseudonym, never the old one, and
 takes the digest of their name away: their old data was forgotten, and their old pseudonym
 may still label finished pseudonymised analyses (``consent.md``), so nothing may tie the
-new registration to it. ``refuse NAME`` keeps the digest for someone forgotten before
-names were kept this way. It needs the life to be stopped. With
+new registration to it. It needs the life to be stopped. With
 a record's writer (``--socket``, or ``$HBP_RECORD_SOCKET``: the life under its own account,
 ``deploy/accounts.sh``) it runs in two passes, each by the account that owns what it
 changes: the life's stores as ``--life-account`` (through ``deploy/as_life.py``, in the life's
@@ -968,10 +966,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     sub.add_parser("visitors", help="write the world's visitors file again (to --visitors-file)")
 
-    refuse = sub.add_parser("refuse", help="refuse a name as one who withdrew (only a salted digest of it "
-                                           "is kept): for someone forgotten before names were kept this way")
-    refuse.add_argument("name", help="their name as the world knew them")
-
     show = sub.add_parser("show", help="one participant's entry")
     show.add_argument("who", help="a name or a pseudonym")
     show.add_argument("--holdings", action="store_true",
@@ -1085,28 +1079,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         else:
             print(f"A new join token: {path} (readable only by the record's account; give them the file). "
                   f"The old one stops working once {written} is copied to the world PC.")
-        return 0
-    if args.command == "refuse":
-        try:
-            key, entry = registry.find(args.name)
-        except KeyError:
-            entry = None
-        if entry is not None:
-            print(f"Not refused: {key} ({entry.get('pseudonym')}) is in the registry"
-                  + (" (give their name, not a pseudonym)." if entry.get("withdrawn")
-                     else f"; to forget them: withdraw {entry.get('pseudonym')}."))
-            return 2
-        if not args.name.strip() or args.name.strip().startswith(FORGOTTEN):
-            print("Not refused: give the name the world knew them by.")
-            return 2
-        registry.keep_withdrawn(args.name)
-        try:
-            written = save_with_visitors(registry, args.visitors_file)
-        except OSError as error:
-            print(f"Not refused, nothing changed: {error}. {_WRITER_HINT}")
-            return 1
-        print(f"A session or a join that names {args.name.strip()} is refused from now on, as one who "
-              f"withdrew; only a salted digest of the name is kept. Copy {written} to the world PC.")
         return 0
     if args.command == "visitors":
         try:

@@ -282,12 +282,12 @@ def test_response_latency_and_turns_on_known_data(tmp_path):
 
 
 def _heard_from(root: Path) -> None:
-    """Heard lines from every source, a recognised one the host was unsure of, and rows
-    written before heard rows said where they came from."""
+    """Heard lines from every source, a recognised one the host was unsure of, and a row
+    whose world did not say where it came from."""
     with rec.ResearchRecord(root, clock=Clock(), provenance_of={"commit": "test"}) as record:
         sid = record.begin("voices", participants=[{"name": "Anna", "role": "researcher"}])
     rows = [
-        (10, "heard", {"text": "hello", "speaker": "Anna"}, "Anna"),                                # an old row
+        (10, "heard", {"text": "hello", "speaker": "Anna"}, "Anna"),                                # no source given
         (12, "said", {"text": "hello Anna", "to": "Anna", "kind": "reply", "confidence": 0.2}, "entity"),
         (20, "heard", {"text": "is the kettle on?", "speaker": "Anna", "source": "speech", "confidence": 0.82},
          "Anna"),
@@ -336,9 +336,9 @@ def test_heard_lines_can_be_filtered_by_source_and_confidence(tmp_path):
     assert an.latency(kept)["answered"].sum() == 3
 
 
-def test_old_rows_without_a_source_still_analyse(tmp_path):
-    """A record written before heard rows had ``source`` and ``confidence`` loads, its
-    measures run, a filter leaves its lines alone, and its export and report work."""
+def test_rows_without_a_source_still_analyse(tmp_path):
+    """Heard rows without ``source`` and ``confidence`` (a world that did not give them) load,
+    their measures run, a filter leaves their lines alone, and the export and report work."""
     root = tmp_path / "research"
     data = _conversation(root)
     assert set(data.utterances["source"]) == {""} and data.utterances["confidence"].isna().all()

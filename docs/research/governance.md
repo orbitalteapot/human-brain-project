@@ -10,7 +10,7 @@ Researchers visit the entity in its house and analyse the record afterwards
 
 | File | What it is |
 |---|---|
-| `brain/research/participants.py` | the registry `research/participants.json`, and the command line `python -m brain.research.participants add\|list\|show\|withdraw\|refuse` |
+| `brain/research/participants.py` | the registry `research/participants.json`, and the command line `python -m brain.research.participants add\|list\|show\|withdraw` |
 | `docs/research/consent.md` | the consent text participants read (version 1) |
 | `brain/research/governance.py` | forgetting a person across every store, and checking it |
 | `brain/research/welfare.py` | the welfare rules, attached to the record as a listener; `python -m brain.research.welfare defaults\|alerts\|replay` |
@@ -105,9 +105,6 @@ is not one.
   name was one of someone who withdrew. Registering one of the household under that name
   takes the digest away the same way: the registry then has the name as theirs, and a
   session that names it as a researcher is refused for the role.
-- **Withdrawals from before.** A withdrawal made before digests were kept left none. The
-  owner, who knows the name, adds it: `participants refuse NAME` (refused for anyone in
-  the registry). Then copy the visitors file to the world PC.
 - `participants list` says how many names are kept this way; `participants show NAME`
   says when a name is one of them. Enrolment (`scripts/enrol_owner.py`) refuses them too.
 
