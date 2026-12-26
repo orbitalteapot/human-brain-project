@@ -23,6 +23,11 @@ var furniture_bodies: Dictionary = {}
 var scan: Node3D = null           # an imported home's scanned mesh, when it shows that
 
 
+## Builds the whole place under ``parent`` from a layout: an imported home's scanned mesh
+## first (if it cannot be loaded, the walls are drawn instead), then the ground, floors and
+## ceilings, every wall piece and gap, the corners, mirrors, furniture, the rooms' lamps,
+## the roof and the garden; with ``high_quality``, a reflection probe per room. The server
+## and the visit client call it alike, so both have the same geometry and collisions.
 func build(parent: Node3D, the_layout, the_assets, high_quality: bool) -> Node3D:
 	layout = the_layout
 	assets = the_assets
@@ -50,6 +55,8 @@ func build(parent: Node3D, the_layout, the_assets, high_quality: bool) -> Node3D
 	return root
 
 
+## A StaticBody3D on the given collision layers, tagged with the id and kind that sight and
+## touch report when a ray hits it.
 func _static(name: String, id: String, kind: String, layer: int, mask: int = 0) -> StaticBody3D:
 	var body = StaticBody3D.new()
 	body.name = name
@@ -60,6 +67,7 @@ func _static(name: String, id: String, kind: String, layer: int, mask: int = 0) 
 	return body
 
 
+## A box collision shape of ``size`` centred at ``pos`` (turned by ``rot_y``) on a body.
 func _shape(body: CollisionObject3D, size: Vector3, pos: Vector3, rot_y: float = 0.0) -> void:
 	var cs = CollisionShape3D.new()
 	var shape = BoxShape3D.new()
@@ -70,6 +78,9 @@ func _shape(body: CollisionObject3D, size: Vector3, pos: Vector3, rot_y: float =
 	body.add_child(cs)
 
 
+## The ground: a large grass plane with a collision slab under it (scenery.ground_size, 160
+## m by default, around ground_centre), and the gravel path from the gate to the front door
+## when the description has one.
 func _ground() -> void:
 	var size = float(layout.data.get("scenery", {}).get("ground_size", 160.0))
 	var body = _static("Ground", "floor", "floor", C.L_WORLD)
@@ -103,6 +114,9 @@ func _ground() -> void:
 		root.add_child(pm)
 
 
+## Each indoor room's floor (its day's material, kept by room for ``restyle``) and ceiling
+## (which collides), and a soft fill light under the ceiling for the daylight that comes in
+## (``daylight``); a long room gets one at each end.
 func _floors_and_ceilings() -> void:
 	for zone in layout.zones:
 		if not bool(zone.get("indoor", false)):
@@ -140,6 +154,9 @@ func _floors_and_ceilings() -> void:
 		_shape(body, Vector3(w, 0.1, d), C.p2g(c.x, c.y, layout.wall_height + 0.05))
 
 
+## A box along the plan segment a..b from height z0 to z1, ``thickness`` thick, offset
+## sideways by ``offset`` and lengthened by ``extend`` at each end, on the given visual
+## layers: how walls, sills and trim are drawn.
 func _segment_box(a: Vector2, b: Vector2, z0: float, z1: float, thickness: float, mat: Material,
 		parent: Node3D, extend: float = 0.0, offset: float = 0.0, layers: int = 1) -> MeshInstance3D:
 	var dir = (b - a).normalized()
@@ -152,8 +169,8 @@ func _segment_box(a: Vector2, b: Vector2, z0: float, z1: float, thickness: float
 	return mi
 
 
+## +1 when the outside of the house is on the left normal of a->b, -1 otherwise.
 func _outside_sign(a: Vector2, b: Vector2) -> float:
-	# +1 when the outside of the house is on the left normal of a->b, -1 otherwise.
 	var dir = (b - a).normalized()
 	var normal = Vector2(-dir.y, dir.x)
 	var mid = (a + b) * 0.5
@@ -161,6 +178,8 @@ func _outside_sign(a: Vector2, b: Vector2) -> float:
 	return 1.0 if (mid + normal * 0.3).distance_to(middle) > mid.distance_to(middle) else -1.0
 
 
+## Whether the wall piece a..b is the one a mirror hangs on (it is hidden from reflection
+## cameras, which look out through it).
 func _mirror_wall(a: Vector2, b: Vector2) -> bool:
 	for id in layout.mirrors:
 		var m: Dictionary = layout.mirrors[id]
@@ -173,12 +192,14 @@ func _mirror_wall(a: Vector2, b: Vector2) -> bool:
 	return false
 
 
+## Whether a plan point lies on a mirror's line (within 2 cm).
 func _on_mirror_line(p: Vector2, m: Dictionary) -> bool:
 	var dir: Vector2 = (m["b"] - m["a"]).normalized()
 	var rel: Vector2 = p - m["a"]
 	return absf(rel.x * dir.y - rel.y * dir.x) < 0.02
 
 
+## Whether a plan point lies on any mirror's line.
 func _on_any_mirror_line(p: Vector2) -> bool:
 	for id in layout.mirrors:
 		if _on_mirror_line(p, layout.mirrors[id]):
@@ -186,6 +207,10 @@ func _on_any_mirror_line(p: Vector2) -> bool:
 	return false
 
 
+## One piece of a wall or fence line. A wall or fence piece collides (it stops sight and
+## muffles sound) and is drawn. A gap in a wall gets what is around it: a lintel above, and
+## for a window a sill below, glass that stops bodies but not sight, its frame and its
+## curtains; a door its leaf (``_door``); an arch its posts. A gate in a fence is two posts.
 func _piece(piece: Dictionary) -> void:
 	var kind: String = piece["kind"]
 	var style: String = piece["style"]
@@ -256,8 +281,10 @@ func _piece(piece: Dictionary) -> void:
 			post2.rotation.y = yaw
 
 
+## A column where walls meet closes every corner and T-junction.
+##
+## Each is drawn a hair thinner than the walls and collides at their full thickness.
 func _corners() -> void:
-	# A column where walls meet closes every corner and T-junction.
 	var t: float = layout.wall_thickness
 	var done = {}
 	for line in layout.data.get("lines", []):
@@ -280,6 +307,10 @@ func _corners() -> void:
 			_shape(body, Vector3(t, layout.wall_height, t), C.p2g(p.x, p.y, layout.wall_height * 0.5))
 
 
+## Draws a stretch of wall from height z0 to z1: a fence's rails, or a wall's two faces (the
+## outside in the house's cladding, the inside in plaster, or each room's own paint where
+## the house's look gives one) and, at floor level, the skirting. Nothing for a wall the
+## scanned mesh shows.
 func _wall_visual(a: Vector2, b: Vector2, z0: float, z1: float, style: String, full: bool, layers: int) -> void:
 	if not bool(layout.data.get("walls_visible", true)) and style != "fence":
 		return                                   # the scanned mesh shows this wall (collision stays)
@@ -318,9 +349,9 @@ func _wall_visual(a: Vector2, b: Vector2, z0: float, z1: float, style: String, f
 				_segment_box(a, b, 0.0, 0.1, 0.012, assets.material("trim"), root, 0.0, s2 * (t * 0.5 + 0.006), layers)
 
 
+## The stretch a..b cut where the room on its ``side`` changes (at the rooms' edges), each
+## piece with that room's wall: [[from, to, material], ...].
 func _by_room(a: Vector2, b: Vector2, side: Vector2) -> Array:
-	# The stretch a..b cut where the room on its ``side`` changes (at the rooms' edges), each
-	# piece with that room's wall: [[from, to, material], ...].
 	var cuts := [0.0, 1.0]
 	var length := a.distance_to(b)
 	for zone in layout.zones:
@@ -344,9 +375,9 @@ func _by_room(a: Vector2, b: Vector2, side: Vector2) -> Array:
 	return out
 
 
+## The inside wall of the room at ``p``: painted in its colour when the house's look gives
+## one (house.json look.walls), else as drawn.
 func _room_wall(p: Vector2) -> Material:
-	# The inside wall of the room at ``p``: painted in its colour when the house's look gives
-	# one (house.json look.walls), else as drawn.
 	var colours: Dictionary = layout.data.get("look", {}).get("walls", {})
 	var room: String = layout.zone_at(p)
 	if colours.has(room):
@@ -354,6 +385,7 @@ func _room_wall(p: Vector2) -> Material:
 	return assets.material("wall_plaster")
 
 
+## A fence's posts every 1.8 m or so and its boards every 14 cm.
 func _fence_posts(a: Vector2, b: Vector2) -> void:
 	var n = maxi(1, int(a.distance_to(b) / 1.8))
 	var wood = assets.material("fence")
@@ -372,6 +404,9 @@ func _fence_posts(a: Vector2, b: Vector2) -> void:
 		board.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
+## A door in its gap: a leaf on a pivot at its hinge that collides (shut, it stops sight and
+## muffles sound), two panels a side, handles, its frame, and the way it swings (95 degrees
+## toward the room it opens into); shown open or shut as the description says.
 func _door(piece: Dictionary) -> void:
 	var info: Dictionary = layout.doors[piece["id"]]
 	var a: Vector2 = info["a"]
@@ -411,6 +446,7 @@ func _door(piece: Dictionary) -> void:
 		post.rotation.y = yaw
 
 
+## Opens or shuts a door: swung over 0.6 s when ``animate``, else at once.
 func set_door(id: String, open: bool, animate: bool = true) -> void:
 	if not doors.has(id):
 		return
@@ -424,8 +460,8 @@ func set_door(id: String, open: bool, animate: bool = true) -> void:
 		pivot.rotation.y = target
 
 
+## Furniture with a door (the fridge, props.gd): its door swung open or shut.
 func set_opened(id: String, open: bool, animate: bool = true) -> void:
-	# Furniture with a door (the fridge, props.gd): its door swung open or shut.
 	if not furniture_nodes.has(id):
 		return
 	var door: Node3D = furniture_nodes[id].find_child("door", true, false)
@@ -438,6 +474,10 @@ func set_opened(id: String, open: bool, animate: bool = true) -> void:
 		door.rotation.y = target
 
 
+## A mirror on its wall: a node facing the room with its frame, a dull backing (seen when no
+## reflection is drawn, as on a headless server) and the cloth that covers it; all of it on
+## the mirror-wall layer, so reflection cameras do not see it. The reflections themselves
+## are eyes.gd's MirrorViews, which use what is kept here.
 func _mirror(m: Dictionary) -> void:
 	var a: Vector2 = m["a"]
 	var b: Vector2 = m["b"]
@@ -477,6 +517,8 @@ func _mirror(m: Dictionary) -> void:
 		"point": node.position, "size": Vector2(width, height), "surfaces": {}}
 
 
+## Covers or uncovers a mirror: the cloth shown, every viewer's reflection hidden, or the
+## other way round.
 func set_mirror_covered(id: String, covered: bool) -> void:
 	if mirrors.has(id):
 		mirrors[id]["cover"].visible = covered
@@ -484,6 +526,8 @@ func set_mirror_covered(id: String, covered: bool) -> void:
 			s.visible = not covered
 
 
+## A piece of furniture: a static body with a box shape for each of its boxes, its visual,
+## and its fire if it has one.
 func _furniture(furn: Dictionary) -> void:
 	var body = _static("furniture_" + str(furn["id"]), str(furn["id"]), str(furn["kind"]), C.L_WORLD)
 	root.add_child(body)
@@ -497,6 +541,9 @@ func _furniture(furn: Dictionary) -> void:
 		_fire(furn)
 
 
+## Draws a piece: nothing of its own when the scanned mesh shows it, else the home's own
+## mesh for it, else props.gd's. A tree is dressed for the season; a television's picture
+## material is kept for ``set_screen``.
 func _furniture_visual(furn: Dictionary) -> void:
 	var visual: Node3D = null
 	_trees.erase(furniture_nodes.get(furn["id"], null))
@@ -519,8 +566,8 @@ func _furniture_visual(furn: Dictionary) -> void:
 		screens[furn["id"]] = picture.material_override
 
 
+## An imported home's own mesh for a piece (homes/NAME/meshes/...), fitted to its box.
 func _own_mesh(furn: Dictionary) -> Node3D:
-	# An imported home's own mesh for a piece (homes/NAME/meshes/...), fitted to its box.
 	var path = str(furn["mesh"])
 	if not path.is_absolute_path() and not path.begins_with("res://"):
 		path = layout.dir.path_join(path)
@@ -539,8 +586,10 @@ func _own_mesh(furn: Dictionary) -> Node3D:
 	return root_node
 
 
+## A piece moved or recoloured by the day's variation: its body moves, its visual is redrawn.
+##
+## A television keeps the picture it was showing.
 func rebuild_furniture(id: String, furn: Dictionary, delta: Vector2 = Vector2.ZERO) -> void:
-	# A piece moved or recoloured by the day's variation: its body moves, its visual is redrawn.
 	if furniture_bodies.has(id) and delta != Vector2.ZERO:
 		furniture_bodies[id].position += Vector3(delta.x, 0.0, -delta.y)
 	if furniture_nodes.has(id):
@@ -555,9 +604,9 @@ func rebuild_furniture(id: String, furn: Dictionary, delta: Vector2 = Vector2.ZE
 		screens[id].albedo_color = Color.WHITE
 
 
+## The day's materials: every surface drawn with its role's material again (the role may
+## be drawn with another material today, and shaded), each room's floor its own.
 func restyle(the_layout) -> void:
-	# The day's materials: every surface drawn with its role's material again (the role may
-	# be drawn with another material today, and shaded), each room's floor its own.
 	for n in root.find_children("*", "MeshInstance3D", true, false):
 		var mi: MeshInstance3D = n
 		if mi.has_meta("floor_of"):
@@ -572,9 +621,9 @@ func restyle(the_layout) -> void:
 				mat.get_meta("shade") if mat.has_meta("shade") else null)
 
 
+## Two curtains inside a window, drawn back to the day's share (visual only: sight and
+## light in the logic pass the window as before).
 func _curtain(piece: Dictionary) -> void:
-	# Two curtains inside a window, drawn back to the day's share (visual only: sight and
-	# light in the logic pass the window as before).
 	var a: Vector2 = piece["a"]
 	var b: Vector2 = piece["b"]
 	var dir = (b - a).normalized()
@@ -593,6 +642,8 @@ func _curtain(piece: Dictionary) -> void:
 	set_curtains(str(piece["id"]), float(layout.curtains.get(piece["id"], 1.0)))
 
 
+## Draws a window's curtains back so that ``share_open`` of the window shows (never narrower
+## than 12 cm each).
 func set_curtains(id: String, share_open: float) -> void:
 	if not curtains.has(id):
 		return
@@ -611,9 +662,11 @@ func set_curtains(id: String, share_open: float) -> void:
 	c["right"].position = C.p2g(right.x, right.y, z)
 
 
+## An imported home's scanned mesh, placed as the importer aligned it (rotated about the
+## vertical, scaled, moved): plan = rotate(scale * (x, -z)) + offset, height = scale * y + offset z.
+##
+## When it cannot be loaded, the walls are drawn from the description instead.
 func _scan_mesh(spec: Dictionary) -> void:
-	# An imported home's scanned mesh, placed as the importer aligned it (rotated about the
-	# vertical, scaled, moved): plan = rotate(scale * (x, -z)) + offset, height = scale * y + offset z.
 	var path = str(spec.get("file", ""))
 	if not path.is_absolute_path() and not path.begins_with("res://"):
 		path = layout.dir.path_join(path)
@@ -633,8 +686,10 @@ func _scan_mesh(spec: Dictionary) -> void:
 	scan = holder
 
 
+## The television's picture: a film frame (Image), or dark (null).
+##
+## The texture is updated in place when the frame's size is unchanged.
 func set_screen(id: String, image) -> void:
-	# The television's picture: a film frame (Image), or dark (null).
 	var mat: StandardMaterial3D = screens.get(id, null)
 	if mat == null:
 		return
@@ -651,6 +706,10 @@ func set_screen(id: String, image) -> void:
 	mat.albedo_color = Color.WHITE
 
 
+## A fire in a hearth or stove: a warm light that flickers (``flicker``) and, in an open
+## hearth, flame particles; in a stove the light falls from just before its glass, where
+## props.gd's glow shows the fire. A hearth facing elsewhere (an imported home's) has its
+## fire 0.55 m in from its back.
 func _fire(furn: Dictionary) -> void:
 	var centre: Vector2 = furn["center"]
 	var top = float(furn["top"])
@@ -712,6 +771,7 @@ func _fire(furn: Dictionary) -> void:
 	set_fire(str(furn["id"]), bool(furn.get("lit", false)))
 
 
+## Lights or puts out a fire: its light, flames and a stove's glow.
 func set_fire(id: String, lit: bool) -> void:
 	if fires.has(id):
 		fires[id]["light"].visible = lit
@@ -723,10 +783,10 @@ func set_fire(id: String, lit: bool) -> void:
 			glow.visible = lit
 
 
+## A room's lamp (layout.gd's lights): a ceiling lamp, a white glass shade on a cord, or a
+## standing lamp on its pole, and a real light under it; a switch plate on the wall by the
+## room's way in. Nothing of it collides: the logic's lamp is light and a switch, not a body.
 func _lamp(spec: Dictionary) -> void:
-	# A room's lamp (layout.gd's lights): a ceiling lamp, a white glass shade on a cord, or a
-	# standing lamp on its pole, and a real light under it; a switch plate on the wall by the
-	# room's way in. Nothing of it collides: the logic's lamp is light and a switch, not a body.
 	var at: Vector2 = spec["at"]
 	var z := float(spec["z"])
 	var node := Node3D.new()
@@ -765,15 +825,16 @@ func _lamp(spec: Dictionary) -> void:
 	set_light(str(spec["id"]), bool(spec.get("lit", false)))
 
 
+## Switches a room's lamp: its light, and its glass shade glowing.
 func set_light(id: String, lit: bool) -> void:
 	if lamps.has(id):
 		lamps[id]["light"].visible = lit
 		(lamps[id]["shade"] as StandardMaterial3D).emission_energy_multiplier = 3.0 if lit else 0.0
 
 
+## What daylight bounces round a room through its windows and doors; with real-time GI
+## (SDFGI) the engine does most of it and the fill is only a touch.
 func daylight(level: float, gi: bool, tint: Color = Color(0.95, 0.97, 1.0)) -> void:
-	# What daylight bounces round a room through its windows and doors; with real-time GI
-	# (SDFGI) the engine does most of it and the fill is only a touch.
 	for f in fills:
 		var light: OmniLight3D = f["light"]
 		light.light_color = tint
@@ -781,6 +842,8 @@ func daylight(level: float, gi: bool, tint: Color = Color(0.95, 0.97, 1.0)) -> v
 		light.visible = light.light_energy > 0.01
 
 
+## Moves each lit fire's brightness with three sine waves of unrelated periods, so it never
+## visibly repeats; called every frame.
 func flicker(time: float) -> void:
 	for f in fires.values():
 		var light: OmniLight3D = f["light"]
@@ -788,6 +851,8 @@ func flicker(time: float) -> void:
 			light.light_energy = 2.0 + 0.35 * sin(time * 13.0) + 0.25 * sin(time * 7.3 + 1.3) + 0.15 * sin(time * 23.0)
 
 
+## The roof when the description has one (the designed house's): two pitched slopes over its
+## 12 x 8 m footprint, a ridge cap and the gable ends, all hidden from reflection cameras.
 func _roof() -> void:
 	var roof: Dictionary = layout.data.get("scenery", {}).get("roof", {})
 	if roof.is_empty():
@@ -827,6 +892,9 @@ func _roof() -> void:
 		root.add_child(gm)
 
 
+## The garden: the season's scenery (snow, snowfall), the flagpole, the shoe shelf, the fire
+## pit and the trees (each a little larger than the one before, and colliding at its trunk);
+## the trees beyond the house's north side are hidden from reflection cameras.
 func _scenery() -> void:
 	_season_scenery()
 	var scenery: Dictionary = layout.data.get("scenery", {})
@@ -865,10 +933,12 @@ var _bonfire: Node3D = null        # the fire pit's fire (Midsummer Eve)
 const SNOW_COVER_CM := 5.0        # snow covers the ground at this depth, in patches below it (world/eyes.py)
 
 
+## Snow lying in the garden and on the roof, falling when it snows; the trees as the year has
+## them; the flag up on a flag day, the pennant otherwise (visual only: the logic is the
+## world's, scripts/seasons.gd). A world without a date: summer, as the house was drawn.
+##
+## Nothing is redrawn when the view is the same as before.
 func set_season(view: Dictionary) -> void:
-	# Snow lying in the garden and on the roof, falling when it snows; the trees as the year has
-	# them; the flag up on a flag day, the pennant otherwise (visual only: the logic is the
-	# world's, scripts/seasons.gd). A world without a date: summer, as the house was drawn.
 	var key := "%s|%.1f|%s|%s|%s" % [str(view.get("date", "")), float(view.get("snow_cm", 0.0)),
 		str(view.get("snowing", false)), str(view.get("flag", false)), str(view.get("bonfire", false))]
 	if key == str(season.get("key", "")):
@@ -901,9 +971,9 @@ func set_season(view: Dictionary) -> void:
 			n.emitting = lit
 
 
+## What a tree in Oslo wears: "summer" without a date (as drawn), "spring" (May), "autumn"
+## (from late September through October), "bare" (November to April).
 static func _leaves_of(date: String) -> String:
-	# What a tree in Oslo wears: "summer" without a date (as drawn), "spring" (May), "autumn"
-	# (from late September through October), "bare" (November to April).
 	if date.length() < 10:
 		return "summer"
 	var month := int(date.substr(5, 2))
@@ -917,6 +987,9 @@ static func _leaves_of(date: String) -> String:
 	return "summer"
 
 
+## Dresses a tree for the season: a drawn tree's crown in spring, summer or autumn colours,
+## or bare twigs (with snow on them under snow); the owner's model keeps its leaves, frosted
+## white under snow.
 func _dress_tree(tree: Node3D, leaves: String, cover: float) -> void:
 	var crown := tree.find_children("leaves*", "MeshInstance3D", true, false)
 	if crown.is_empty():
@@ -939,9 +1012,9 @@ func _dress_tree(tree: Node3D, leaves: String, cover: float) -> void:
 		n.visible = cover > 0.3 and leaves == "bare"
 
 
+## Snow over the ground (patchy below SNOW_COVER_CM; the gravel path stays clear, as swept),
+## on the roof, and falling: hidden until set_season says.
 func _season_scenery() -> void:
-	# Snow over the ground (patchy below SNOW_COVER_CM; the gravel path stays clear, as swept),
-	# on the roof, and falling: hidden until set_season says.
 	var size = float(layout.data.get("scenery", {}).get("ground_size", 160.0))
 	var mat: StandardMaterial3D = assets.material("snow").duplicate()
 	if mat.albedo_texture == null:
@@ -1036,6 +1109,8 @@ func _season_scenery() -> void:
 static var _patches: Texture2D = null
 
 
+## A seamless noise texture for snow (made once): white, its alpha the noise, so cutting it
+## at a threshold leaves drifts.
 static func _snow_patches() -> Texture2D:
 	if _patches == null:
 		var noise := FastNoiseLite.new()
@@ -1053,9 +1128,9 @@ static func _snow_patches() -> Texture2D:
 	return _patches
 
 
+## A white flagpole in the garden (visual only: nobody walks there; the logic has none), with
+## the Norwegian flag on flag days and the pennant (vimpel) the rest of the time.
 func _flagpole(at: Vector2) -> void:
-	# A white flagpole in the garden (visual only: nobody walks there; the logic has none), with
-	# the Norwegian flag on flag days and the pennant (vimpel) the rest of the time.
 	var white = assets.plain(Color(0.94, 0.94, 0.92), 0.4)
 	var height := 7.0
 	Props.box(Vector3(0.35, 0.12, 0.35), assets.plain(Color(0.6, 0.6, 0.58), 0.9), C.p2g(at.x, at.y, 0.06), root)
@@ -1089,8 +1164,8 @@ func _flagpole(at: Vector2) -> void:
 	_pennant.rotation.y = PI / 4.0
 
 
+## Norway's flag: red, a white-bordered blue Nordic cross (6-1-2-1-12 across, 6-1-2-1-6 down).
 static func _flag_texture() -> Texture2D:
-	# Norway's flag: red, a white-bordered blue Nordic cross (6-1-2-1-12 across, 6-1-2-1-6 down).
 	var img := Image.create(220, 160, false, Image.FORMAT_RGB8)
 	img.fill(Color(0.73, 0.05, 0.18))
 	img.fill_rect(Rect2i(60, 0, 40, 160), Color(1, 1, 1))
@@ -1101,8 +1176,8 @@ static func _flag_texture() -> Texture2D:
 	return ImageTexture.create_from_image(img)
 
 
+## The pennant: red, with the cross's white and blue running along it, tapering to a point.
 static func _pennant_texture() -> Texture2D:
-	# The pennant: red, with the cross's white and blue running along it, tapering to a point.
 	var w := 320
 	var h := 26
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
@@ -1117,10 +1192,10 @@ static func _pennant_texture() -> Texture2D:
 	return ImageTexture.create_from_image(img)
 
 
+## An iron fire pit (bålpanne) on its legs in the garden, logs in it; on Midsummer Eve the
+## household's bonfire burns in it (scripts/seasons.gd's bonfire; visual only, as the
+## flagpole: it blocks nobody, and the logic keeps no fire there).
 func _fire_pit(at: Vector2) -> void:
-	# An iron fire pit (bålpanne) on its legs in the garden, logs in it; on Midsummer Eve the
-	# household's bonfire burns in it (scripts/seasons.gd's bonfire; visual only, as the
-	# flagpole: it blocks nobody, and the logic keeps no fire there).
 	var iron = assets.plain(Color(0.1, 0.09, 0.085), 0.7, 0.4)
 	var node := Node3D.new()
 	node.name = "fire_pit"
@@ -1175,9 +1250,9 @@ func _fire_pit(at: Vector2) -> void:
 	_bonfire.visible = false
 
 
+## The shoe and boot shelf inside the front door, and the coats on their pegs above it, as
+## every Norwegian hall has (visual only: against the wall, out of everyone's way).
 func _shoe_shelf(spec: Dictionary) -> void:
-	# The shoe and boot shelf inside the front door, and the coats on their pegs above it, as
-	# every Norwegian hall has (visual only: against the wall, out of everyone's way).
 	var box: Array = spec["box"]
 	var x0 := float(box[0])
 	var y0 := float(box[1])
@@ -1230,6 +1305,8 @@ func _shoe_shelf(spec: Dictionary) -> void:
 		Props.sphere(0.08, hat, Vector3(0.02, h + 0.03, along * 0.3), node, Vector3(1.0, 0.7, 1.0))
 
 
+## A reflection probe in each indoor room, box-projected and updated once, so shiny surfaces
+## reflect the room they are in.
 func _probes() -> void:
 	for zone in layout.zones:
 		if not bool(zone.get("indoor", false)):
