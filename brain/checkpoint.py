@@ -21,7 +21,9 @@ rotated away, and loading falls back through the generations until one loads.
 
 from __future__ import annotations
 
+import pickle
 import shutil
+import types
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Union
 
@@ -444,18 +446,90 @@ def safe_save(
     return result
 
 
+# ------------------------------------------- optimizer state from a backend not installed
+#: Packages whose tensor classes a checkpoint's optimizer state may hold and a machine may
+#: lack: torchao's 8-bit AdamW keeps each moment as a tensor subclass of its own
+#: (``OptimState8bit``: codes, block scales, the code map), and unpickling one needs the
+#: package. A machine that trained with it (the containers fall back to torchao where
+#: bitsandbytes does not install) would otherwise write a brain no machine without it can
+#: read at all: not its moments only, its weights, its self and its age.
+OPTIONAL_STATE_PACKAGES: Tuple[str, ...] = ("torchao.",)
+
+
+class _Absent:
+    """A tensor class from an optional package this machine lacks, met while unpickling."""
+
+    def __init__(self, module: str, name: str):
+        self.qualified = f"{module}.{name}"
+
+
+def _rebuild_wrapper_subclass(cls, *args, **kwargs):
+    """``torch._utils._rebuild_wrapper_subclass``, except for an absent class: nothing to build."""
+    if isinstance(cls, _Absent):
+        return cls
+    return torch._utils._rebuild_wrapper_subclass(cls, *args, **kwargs)
+
+
+def _rebuild_from_type_v2(func, new_type, args, state):
+    """``torch._tensor._rebuild_from_type_v2``, except that a tensor of an absent class comes back
+    as its parts: a dict of what it held (an 8-bit moment's ``codes``, ``scale``, ``qmap``...),
+    with ``absent`` naming its class. ``optim.adam_moments`` reads a moment from them."""
+    if isinstance(new_type, _Absent):
+        parts = dict(state[0] if isinstance(state, tuple) else (state or {}))
+        return {"absent": new_type.qualified, **parts}
+    return torch._tensor._rebuild_from_type_v2(func, new_type, args, state)
+
+
+class _PartsUnpickler(pickle.Unpickler):
+    """Unpickles as usual, but a class from ``OPTIONAL_STATE_PACKAGES`` that does not import
+    here is read as its parts (``_rebuild_from_type_v2``) instead of failing the load."""
+
+    def find_class(self, module, name):
+        """The class or function ``module.name`` names, as pickle's; the two rebuild functions
+        above in place of torch's, and an ``_Absent`` for an optional package's class that does
+        not import here."""
+        if (module, name) == ("torch._utils", "_rebuild_wrapper_subclass"):
+            return _rebuild_wrapper_subclass
+        if (module, name) == ("torch._tensor", "_rebuild_from_type_v2"):
+            return _rebuild_from_type_v2
+        try:
+            return super().find_class(module, name)
+        except (ImportError, AttributeError):
+            if module.startswith(OPTIONAL_STATE_PACKAGES):
+                return _Absent(module, name)
+            raise
+
+
+_PARTS_PICKLE = types.SimpleNamespace(__name__="brain_checkpoint_parts", Unpickler=_PartsUnpickler,
+                                      load=lambda file, **kw: _PartsUnpickler(file, **kw).load())
+
+
+def load_payload(path: Union[str, Path], map_location="cpu", mmap: bool = False) -> dict:
+    """``torch.load`` of a checkpoint (``weights_only=False``), readable where the optimizer
+    backend that wrote its moments is not installed: those moments come back as their parts
+    (``OPTIONAL_STATE_PACKAGES``) and ``drop_mismatched_moments`` carries them into the
+    loading optimizer's own form."""
+    options = {"map_location": map_location, "weights_only": False, **({"mmap": True} if mmap else {})}
+    try:
+        return torch.load(path, **options)
+    except (ImportError, AttributeError):
+        # A class that does not import here: read again, an optional package's as its parts
+        # (any other still fails, as it did).
+        return torch.load(path, pickle_module=_PARTS_PICKLE, **options)
+
+
 def load_newest_valid(path: Union[str, Path], map_location="cpu",
                       mmap: bool = False) -> Tuple[Optional[dict], Path]:
     """Load the newest generation that actually loads, falling back through them.
 
     A truncated or corrupt newest file costs one generation rather than the run.
-    ``mmap``: its tensors mapped from the file, read as they are used.
+    ``mmap``: its tensors mapped from the file, read as they are used. Moments written by
+    an optimizer backend this machine lacks are read as their parts (``load_payload``).
     """
     path = Path(path)
     for candidate in generations(path):
         try:
-            payload = torch.load(candidate, map_location=map_location, weights_only=False,
-                                 **({"mmap": True} if mmap else {}))
+            payload = load_payload(candidate, map_location=map_location, mmap=mmap)
             if find_corruption(payload.get("model", {})):
                 print(f"  {candidate.name}: non-finite weights, trying the previous generation")
                 continue

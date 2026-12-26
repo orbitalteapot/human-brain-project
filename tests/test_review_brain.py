@@ -135,3 +135,95 @@ def test_the_film_it_is_still_watching_keeps_its_trace(tiny):
     _, _, resumed = trainer._resume_streams(
         {"stream": ["long film"], "chunk": torch.tensor([2])}, 1, torch.float32)
     assert resumed == 1
+
+
+# ------------------------------------------- moments from a backend this machine lacks
+#: A stand-in for torchao's 8-bit optimizer state (torchao.optim.subclass_8bit): a wrapper
+#: tensor subclass holding its codes, block scales and code map, pickled as torchao's is.
+_ABSENT_BACKEND = '''
+import torch
+
+
+class OptimState8bit(torch.Tensor):
+    @staticmethod
+    def __new__(cls, codes, scale, qmap, signed):
+        return torch.Tensor._make_wrapper_subclass(cls, codes.shape, device=codes.device)
+
+    def __init__(self, codes, scale, qmap, signed):
+        self.codes, self.scale, self.qmap, self.signed = codes, scale, qmap, signed
+        self.block_size = codes.numel() // scale.numel()
+
+    @classmethod
+    def __torch_dispatch__(cls, func, types, args=(), kwargs=None):
+        raise NotImplementedError(str(func))
+'''
+
+_SAVE_WITH_BACKEND = '''
+import sys
+import torch
+from absent8bit.subclass_8bit import OptimState8bit
+
+torch.manual_seed(0)
+weight = torch.randn(8, 64)
+moments = {}
+for key, signed in (("exp_avg", True), ("exp_avg_sq", False)):
+    qmap = torch.linspace(-1.0 if signed else 0.0, 1.0, 256)
+    codes = torch.randint(0, 256, (8, 64), dtype=torch.uint8)
+    scale = torch.rand(2) + 0.5
+    moments[key] = OptimState8bit(codes, scale, qmap, signed)
+    torch.save((qmap[codes.long()].reshape(2, 256) * scale[:, None]).reshape(8, 64),
+               sys.argv[1] + "." + key)
+optimizer = {"state": {0: {"step": torch.tensor(3.0), **moments}},
+             "param_groups": [{"lr": 1e-3, "betas": (0.9, 0.999), "eps": 1e-8,
+                               "weight_decay": 0.0, "amsgrad": False, "params": [0]}]}
+torch.save({"model": {"weight": weight}, "optimizer": optimizer, "steps": 3}, sys.argv[1])
+'''
+
+
+def test_a_checkpoint_from_a_machine_with_another_optimizer_backend_loads(tmp_path, monkeypatch):
+    """A brain trained where the 8-bit optimizer is torchao's (the containers fall back to
+    it where bitsandbytes does not install) keeps its moments as torchao tensor
+    subclasses, and ``torch.load`` cannot unpickle them where torchao is not installed:
+    the WHOLE checkpoint was unreadable there — weights, self and age — so
+    ``LifespanTrainer.load`` said "no loadable checkpoint" and began a new life, whose
+    saves then rotated the old one away. Proven with the real torchao too. Now the
+    moments come back as their plain parts and are carried into this optimizer's form."""
+    import os
+    import subprocess
+    import sys
+
+    from brain import checkpoint
+    from brain.checkpoint import drop_mismatched_moments, load_newest_valid
+
+    package = tmp_path / "site" / "absent8bit"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("")
+    (package / "subclass_8bit.py").write_text(_ABSENT_BACKEND)
+    script = tmp_path / "save.py"
+    script.write_text(_SAVE_WITH_BACKEND)
+    path = tmp_path / "brain.pt"
+    subprocess.run([sys.executable, str(script), str(path)], check=True,
+                   env={**os.environ, "PYTHONPATH": str(tmp_path / "site")})
+    # This process cannot import the package that wrote the moments.
+    with pytest.raises(ImportError):
+        __import__("absent8bit")
+    monkeypatch.setattr(checkpoint, "OPTIONAL_STATE_PACKAGES",
+                        getattr(checkpoint, "OPTIONAL_STATE_PACKAGES", ()) + ("absent8bit.",),
+                        raising=False)
+
+    payload, source = load_newest_valid(path)
+    assert payload is not None and source == path
+    assert payload["steps"] == 3 and payload["model"]["weight"].shape == (8, 64)
+
+    parameter = torch.nn.Parameter(payload["model"]["weight"].clone())
+    optimizer = torch.optim.AdamW([parameter], lr=1e-3)
+    optimizer.load_state_dict(payload["optimizer"])
+    assert drop_mismatched_moments(optimizer) == 0
+    state = optimizer.state[parameter]
+    for key in ("exp_avg", "exp_avg_sq"):
+        expected = torch.load(str(path) + "." + key)
+        assert torch.is_tensor(state[key]) and state[key].shape == parameter.shape
+        assert torch.allclose(state[key].float(), expected, atol=1e-6)
+    assert float(state["step"]) == 3.0
+    parameter.grad = torch.randn_like(parameter)
+    optimizer.step()                                  # it trains on, moments and all
