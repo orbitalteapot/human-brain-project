@@ -6,6 +6,7 @@ test client, which runs its lifespan (and so the world's clock) on a thread of i
 
 from __future__ import annotations
 
+import math
 import time
 from pathlib import Path
 
@@ -841,3 +842,38 @@ def test_a_world_in_process_takes_no_view_past_the_largest_any_use_needs():
     assert world.observe("Ada").view_size == 64
     with pytest.raises(ValueError):
         World(seed=0, view_size=5000)
+
+
+def test_a_rescued_robot_body_charges_in_a_home_whose_charger_is_hemmed_in(tmp_path):
+    """The rescue put a shut-down body on the free floor nearest a spot half a metre from the
+    charger; in a home where that is farther than the docking range (0.8 m), it was never
+    docked and never charged. Now it is put where it docks: a free spot within the range, or,
+    when there is none, where it is put is its dock while it stays there."""
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import home_scans
+
+    from world import sensing
+    from world.api import Action
+    from world.homes import place_for
+    from world.realistic.import_home import import_scan
+
+    import_scan(home_scans.roomplan_json(tmp_path), tmp_path / "home", "synthetic", None, log=lambda *_: None)
+    world = World(seed=0, place=place_for(str(tmp_path / "home")), people=False, body="optimus_like")
+    world.join("Ada")
+    agent = world.agent("Ada")
+    x, y, _ = world.thing_position(sensing.charger(world))
+    for x0, y0, x1, y1 in ((x - 1.6, y - 1.6, x + 1.6, y - 0.15), (x - 1.6, y + 0.15, x + 1.6, y + 1.6),
+                           (x - 1.6, y - 0.15, x - 0.15, y + 0.15), (x + 0.15, y - 0.15, x + 1.6, y + 0.15)):
+        world.blockers.rects.append(("crates", x0, y0, x1, y1))           # the charger hemmed in
+    nearest = world.free_spot(x, y - 0.5, agent.id)
+    assert math.hypot(nearest[0] - x, nearest[1] - y) > 0.8
+    senses = sensing.of(agent)
+    senses.robot.soc = 0.0
+    world.act("Ada", Action())
+    assert senses.shut_down
+    for _ in range(int(sensing.RESCUE_SECONDS / 0.2) + 50):
+        world.act("Ada", Action())
+    assert senses.robot.charging, "rescued, and never charged"
+
