@@ -403,6 +403,9 @@ class Config:
     # (``world/sensors.py``: ideal, current, optimus_like); "" for the ideal senses.
     body_sensors: str = ""
     motor_weight: float = 0.10       # the actor-critic objective over its own actions
+    # The striatum's values of what the body could aim at, taught by dopamine's error
+    # (``brain/embodiment/objective.py``'s ``_striatum``).
+    striatum_weight: float = 0.5
     efference_weight: float = 0.10   # the cerebellum's prediction from its efference copy
     imitation_weight: float = 0.50   # copying the caregiver, while one guides it
     motor_entropy: float = 0.01

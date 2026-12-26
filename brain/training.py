@@ -1771,6 +1771,7 @@ class LifespanTrainer:
             value.reshape(-1),
             action.reshape(-1),
             reward.reshape(-1),
+            teach=self.model.vta.teach if getattr(self.model, "vta", None) is not None else None,
         )
 
     def _inquiry_loss(self, states, surprise: Optional[torch.Tensor] = None):

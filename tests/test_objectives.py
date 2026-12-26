@@ -227,3 +227,126 @@ def test_the_fork_run_ablation_drops_what_it_names():
     assert result["dropped"]["imitation"]["measures"]["scale"] == 0.0
     assert result["dropped"]["imitation"]["change"]["scale"] == -1.0
     assert "imitation" in result["baseline"]["losses"]
+
+
+# ------------------------------------------------------------------ the readout and the world model
+def test_the_readout_is_asked_for_each_sense_even_when_the_scene_disagrees():
+    cfg = tiny("text,hearing,vision,scene")
+    trainer = trainer_for(cfg)
+    seen = watched(trainer)
+    crossed = []
+    make = trainer._crossed
+
+    def spy(inputs, current, index):
+        found = make(inputs, current, index)
+        crossed.append(found)
+        return found
+    trainer._crossed = spy
+    life = life_for(trainer, count=4)
+    life.step()
+    terms = seen[-1][0]
+    assert "readout_senses" in terms and "world_contrast" in terms
+    (found,) = crossed
+    window, readout, source = found
+    assert window == cfg.sequence_length - 1 and readout.shape == (4, cfg.model_dim)
+    rows = torch.arange(4)
+    # each sense from another row, and from a different one for each sense
+    assert all(not torch.equal(source[s], rows) for s in source)
+    assert len({tuple(v.tolist()) for v in source.values()}) == 3
+
+
+def test_the_readout_heads_and_the_striatums_values_all_learn():
+    cfg = tiny("text,hearing,vision,scene")
+    trainer = trainer_for(cfg)
+    new = {n: p for n, p in trainer.model.named_parameters()
+           if n.startswith(("prefrontal_cortex.readout_heads.", "basal_ganglia.option_"))}
+    assert any(n.startswith("prefrontal_cortex.readout_heads.slots") for n in new)
+    assert any(n.startswith("basal_ganglia.option_query") for n in new)
+    reached = set()
+    optimize = trainer._optimize
+
+    def take(loss):
+        trainer.optimizer.zero_grad(set_to_none=True)
+        loss.backward(retain_graph=True)
+        reached.update(n for n, p in new.items() if p.grad is not None and float(p.grad.abs().sum()) > 0)
+        return optimize(loss)
+    trainer._optimize = take
+    life = life_for(trainer, count=4)
+    for _ in range(3):
+        life.step()
+    # Words and sound come and go in a room: those heads learn whenever there were some.
+    missing = sorted(set(n for n in new if not n.startswith(("prefrontal_cortex.readout_heads.audio",
+                                                             "prefrontal_cortex.readout_heads.text")))
+                     - reached)
+    assert not missing, missing
+    assert any(n.startswith("prefrontal_cortex.readout_heads.text") for n in reached)
+
+
+def test_the_covariance_term_counts_only_as_far_as_a_step_can_decorrelate():
+    from brain.losses import decorrelatable_share
+
+    assert decorrelatable_share(6, 64) == pytest.approx(5 / 64)
+    assert decorrelatable_share(65, 64) == 1.0
+    assert decorrelatable_share(1, 64) == 0.0
+
+
+# ------------------------------------------------------------------ the striatum and dopamine
+def test_the_striatums_values_reach_what_the_body_aims_at_and_an_old_life_is_unchanged():
+    from brain.checkpoint import quiet_new_pathways
+
+    cfg = tiny()
+    trainer = trainer_for(cfg)
+    life = life_for(trainer)
+    batch = life.rollout()
+    model = trainer.model
+    model.eval()
+    from brain.embodiment.objective import window
+    inputs = dict(video=None, audio=None, text=batch["text"][:, 0],
+                  sensors=batch["sensors"][:, 0], telemetry=torch.zeros(2, cfg.telemetry_dim),
+                  drives=torch.zeros(2, cfg.drive_dim), age_fraction=torch.zeros(2, 1),
+                  language_gate=torch.ones(2, 1), **window(batch, 0, torch.device("cpu")))
+    with torch.no_grad():
+        out = model.encode(**inputs)
+        values = out["striatal_values"]
+        assert values.shape[1] == 2 + cfg.scene_objects and torch.all(values[:, 0] == 0)
+        with_values = model.motor_cortex(out)["target_logits"]
+        without = model.motor_cortex({k: v for k, v in out.items() if k != "striatal_values"})["target_logits"]
+        valid = with_values > -1e3
+        assert torch.allclose(with_values[valid], (without + values)[valid], atol=1e-5)
+        # A life from before has them at zero: it aims as it did.
+        state = {k: v for k, v in model.state_dict().items() if not k.startswith("basal_ganglia.option_")}
+        quiet = quiet_new_pathways(state, model.state_dict())
+        assert {k for k in quiet if k.startswith("basal_ganglia.")} == {
+            "basal_ganglia.option_query.weight", "basal_ganglia.option_query.bias"}
+        model.load_state_dict({**model.state_dict(), **quiet})
+        assert torch.all(model.encode(**inputs)["striatal_values"] == 0)
+
+
+def test_dopamine_is_the_striatums_teaching_signal():
+    trainer = trainer_for(tiny())
+    seen = watched(trainer)
+    calls = []
+    teach = trainer.model.vta.teach
+
+    def spy(outcome, expected):
+        calls.append(outcome.shape)
+        return teach(outcome, expected)
+    trainer.model.vta.teach = spy
+    life_for(trainer).step()
+    terms = seen[-1][0]
+    assert "striatum" in terms and calls
+    error = trainer.striatal_error
+    assert error.shape == (2, trainer.cfg.sequence_length) and torch.isfinite(error).all()
+    # Silenced to a constant, the teaching signal moves every value alike: nothing about which.
+    trainer.model.vta.teach = lambda outcome, expected: torch.full_like(outcome.float(), 0.3)
+    params = [p for p in trainer.model.basal_ganglia.parameters()]
+    grads = {}
+
+    def take(loss):
+        grads["g"] = torch.autograd.grad(trainer.objective_terms["striatum"], params, allow_unused=True,
+                                         retain_graph=True)
+        trainer.optimizer.zero_grad(set_to_none=True)
+        return 0.0
+    trainer._optimize = take
+    life_for(trainer).step()
+    assert any(g is not None and float(g.abs().sum()) > 0 for g in grads["g"])

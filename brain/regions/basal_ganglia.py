@@ -91,6 +91,18 @@ class BasalGanglia(nn.Module):
         self.value_head = nn.Sequential(
             nn.Linear(dim, dim // 4), nn.GELU(), nn.Linear(dim // 4, 1)
         )
+        # >>> the body's choice (a brain with a body only): what each thing it could aim at is
+        # worth to it now (``option_values``), the striatum's action values over the motor
+        # cortex's options. Drawn from a generator of its own, so every other weight of a new
+        # brain is what it was; zero in a life that gains them (``checkpoint.QUIET_FOR_A_LIFE``).
+        from .. import modalities
+
+        if modalities.embodied(cfg):
+            with torch.random.fork_rng(devices=[]):
+                torch.manual_seed((torch.initial_seed() + 0xB61) % 2**63)
+                self.option_query = nn.Linear(dim, cfg.model_dim)
+                self.option_key = nn.Linear(cfg.model_dim, cfg.model_dim)
+        # <<< the body's choice
 
     @property
     def dtype(self) -> torch.dtype:
@@ -104,6 +116,20 @@ class BasalGanglia(nn.Module):
         # inside a bf16 brain, and memory arrives in the brain's dtype.
         memory = memory.to(self.dtype)
         return self.action_head(memory), self.value_head(memory).squeeze(-1)
+
+    def option_values(self, state: torch.Tensor, options: torch.Tensor) -> torch.Tensor:
+        """What each option is worth now, ``[B, O]``: the striatum's value of aiming at each of
+        ``options`` ``[B, O, model_dim]`` (its own body, the things in view: the motor cortex's
+        tokens of them) from its input ``state`` ``[B, memory_dim]`` — the memory, with the
+        hypothalamus's pull of its drives and felt needs, the cingulate's control and the default
+        mode's self, under dopamine's gain (``Brain.encode``'s ``choice_input``). Hunger makes food
+        worth more because the hypothalamus's pull is in ``state``. Learned from what aiming at
+        an option was then worth (the return), with dopamine's error as the teaching signal
+        (``brain/embodiment/objective.py``; Schultz, Dayan & Montague 1997). In float32 like the
+        rest of the region's outputs."""
+        query = self.option_query(state.to(self.dtype)).float()
+        key = self.option_key(options.to(self.dtype)).float()
+        return (query.unsqueeze(1) * key).sum(-1) / float(key.shape[-1]) ** 0.5
 
     def critic_parameters(self) -> list:
         """The critic — the value head, the striatum's estimate of what its state is worth —
@@ -130,6 +156,7 @@ def policy_loss(
     action: torch.Tensor,
     reward: torch.Tensor,
     entropy_weight: float = 0.01,
+    teach=None,
 ) -> Dict[str, torch.Tensor]:
     """Advantage-weighted policy gradient over the epistemic actions.
 
@@ -143,13 +170,18 @@ def policy_loss(
     much, and a policy trained on a flat reward collapses onto whichever action it
     happened to favour at initialization and stops exploring. Entropy holds it open
     until the reward has shape.
+
+    ``teach(outcome, expected)``: where the advantage comes from — dopamine's reward
+    prediction error (``VentralTegmental.teach``), so silencing the VTA silences what the
+    policy learns from. None: the difference itself.
     """
     logits = logits.float()
     log_probabilities = logits.log_softmax(dim=-1)
     probabilities = log_probabilities.exp()
 
     chosen = log_probabilities.gather(-1, action.unsqueeze(-1)).squeeze(-1)
-    advantage = (reward.float() - value.float()).detach()
+    advantage = (teach(reward.float(), value.float()) if teach is not None
+                 else reward.float() - value.float()).detach()
 
     policy = -(chosen * advantage).mean()
     # The baseline is regressed onto the reward it is meant to predict; without it the

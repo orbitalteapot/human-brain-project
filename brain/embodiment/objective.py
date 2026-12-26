@@ -97,6 +97,34 @@ def _imitation(moments, verbs: torch.Tensor, guided: torch.Tensor) -> torch.Tens
     return total / max(count, 1.0)
 
 
+def _striatum(trainer, states, world, returns: torch.Tensor, metrics: Dict[str, float]):
+    """The striatum's values of the body's options taught by dopamine: for every moment, the value
+    of the option the body went for (``striatal_values``, ``Brain.encode``: the motor cortex's
+    target, its own or the caregiver's) moved toward what going for it was then worth (the return,
+    as the motor critic's), by the VTA's error (``VentralTegmental.teach``) — a semi-gradient
+    temporal-difference step (Sutton & Barto 2018, ch. 9) whose error is dopamine's (Schultz,
+    Dayan & Montague 1997). None when the brain gives no values (no basal ganglia option values).
+    Its error per moment is kept as ``trainer.striatal_error`` ``[B, L]`` (squared), and on the
+    values' differences from their mean as ``striatal_values_error``, for the lesion study's
+    ``learning`` probe."""
+    model = trainer.model
+    found = [state.get("striatal_values") for state in states]
+    if any(v is None for v in found) or getattr(model, "vta", None) is None:
+        return None
+    taken = world["target"].long()
+    values = torch.stack([v.gather(1, taken[:, t:t + 1].clamp(0, v.shape[1] - 1)).squeeze(1)
+                          for t, v in enumerate(found)], dim=1).float()
+    error = model.vta.teach(returns, values)
+    trainer.striatal_error = (returns.detach().float() - values.detach()).pow(2)
+    # The same on the values' differences from their mean over the stretch: what a constant
+    # teaching signal, shifting every value alike, could not lower.
+    trainer.striatal_values_error = ((returns.detach().float() - returns.detach().float().mean())
+                                     - (values.detach() - values.detach().mean())).pow(2)
+    metrics["striatum_error"] = float(trainer.striatal_error.mean())
+    metrics["dopamine_teaching"] = float(error.detach().abs().mean())
+    return -(error.detach() * values).mean()
+
+
 def objective(trainer, states, batch, metrics: Dict[str, float], terms: Optional[Dict[str, torch.Tensor]] = None):
     """The motor, imitation and efference terms for a recorded stretch of life; zero
     (a float) for any other batch or a brain without a body. ``terms``: when given, each
@@ -168,6 +196,10 @@ def objective(trainer, states, batch, metrics: Dict[str, float], terms: Optional
     efference = torch.stack(efferences).mean()
     parts = {"motor": cfg.motor_weight * motor, "efference": cfg.efference_weight * efference}
     total = parts["motor"] + parts["efference"]
+    striatum = _striatum(trainer, states, world, returns, metrics)
+    if striatum is not None:
+        parts["striatum"] = cfg.striatum_weight * striatum
+        total = total + parts["striatum"]
     feeling = social.objective(trainer, states, world, metrics)         # friendship
     if torch.is_tensor(feeling):
         parts["empathy"] = feeling

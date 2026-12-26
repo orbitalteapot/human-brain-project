@@ -116,6 +116,16 @@ class VentralTegmental(Float32Scales, nn.Module):
             return None
         return (-error / (2.0 * self.rpe_scale.to(error.device, torch.float32))).tanh()
 
+    def teach(self, outcome: torch.Tensor, expected: torch.Tensor) -> torch.Tensor:
+        """Dopamine as the teaching signal: the reward prediction error, what came (``outcome``:
+        a return, or the step's learning progress) less what the striatum expected
+        (``expected``), with no gradient: the third factor of a three-factor rule, which gates
+        how much the striatum's values and its choosing are changed by what happened (Schultz,
+        Dayan & Montague 1997; Reynolds, Hyland & Wickens 2001; Frémaux & Gerstner 2016). What
+        the striatum learns from is this region's output, so a lesion of the VTA leaves it a
+        constant and value stops being learned."""
+        return (outcome.detach().float() - expected.detach().float())
+
     def invigorate(self, dopamine: Optional[torch.Tensor], dtype: torch.dtype) -> Optional[torch.Tensor]:
         """Dopamine's gain on the striatum's input, ``[B, memory_dim]``: ``1 + vigor x dopamine``
         per feature (the identity at first); None without dopamine."""

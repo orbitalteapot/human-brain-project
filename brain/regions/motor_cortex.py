@@ -115,12 +115,24 @@ class MotorCortex(nn.Module):
         fixes what it aims at — the recorded choice when learning from it; otherwise the
         most likely target conditions the rest (``act`` samples one instead)."""
         state, options, valid = self._inputs(outputs)
-        scale = 1.0 / math.sqrt(state.shape[-1])
-        logits = (self.query(state).unsqueeze(1) * self.key(options)).sum(-1) * scale
-        logits = logits.float().masked_fill(~valid, -1e4)
+        logits = self._pointer(state, options, valid, outputs)
         if target is None:
             target = logits.argmax(dim=-1)
         return self._heads(state, options, logits, target)
+
+    def _pointer(self, state, options, valid, outputs) -> torch.Tensor:
+        """The target's logits ``[B, 2 + things]`` in fp32: what its state attends to among the
+        options, plus what the striatum says each is worth now (``striatal_values``, the basal
+        ganglia's, ``Brain.encode``): the cortico-basal ganglia loop selects what the body goes for
+        (Alexander, DeLong & Strick 1986), and the hypothalamus's pull on the striatum makes food
+        worth more to a hungry body. Options it cannot aim at are masked."""
+        scale = 1.0 / math.sqrt(state.shape[-1])
+        logits = (self.query(state).unsqueeze(1) * self.key(options)).sum(-1) * scale
+        logits = logits.float()
+        values = outputs.get("striatal_values")
+        if values is not None and values.shape == logits.shape:
+            logits = logits + values.to(logits.device, logits.dtype)
+        return logits.masked_fill(~valid, -1e4)
 
     def _heads(self, state, options, logits, target) -> Dict[str, torch.Tensor]:
         """The rest of the action distribution once ``target`` is fixed: the state plus the value of the
@@ -146,9 +158,7 @@ class MotorCortex(nn.Module):
         """Choose an action: sample (or take the most likely) target first, then the
         rest given it."""
         state, options, valid = self._inputs(outputs)
-        scale = 1.0 / math.sqrt(state.shape[-1])
-        logits = (self.query(state).unsqueeze(1) * self.key(options)).sum(-1) * scale
-        logits = logits.float().masked_fill(~valid, -1e4)
+        logits = self._pointer(state, options, valid, outputs)
         t = max(float(temperature), 1e-3)
         target = (logits.argmax(-1) if greedy else
                   torch.distributions.Categorical(logits=logits / t).sample())
