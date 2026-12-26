@@ -386,6 +386,12 @@ def _stop(process: subprocess.Popen) -> None:
 # ---------------------------------------------------------------------- transcode
 AUDIO_RATES = (8_000, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000)
 PRESETS = ("ultrafast", "superfast", "veryfast", "faster", "fast", "medium")
+#: The demuxers ffmpeg may open the input with: self-contained media files only. A
+#: playlist or manifest (DASH, HLS, concat) names other files, and under the ``file``
+#: protocol ffmpeg would open any of them, inside the shared folder or not; their
+#: demuxers are not on this list, so such an input is refused.
+INPUT_FORMATS = ("mov", "matroska", "avi", "mpegts", "mpeg", "flv", "asf", "ogg",
+                 "wav", "mp3", "flac", "aac")
 
 
 def transcode_command(ffmpeg: str, source: Path, destination: Path, *, height: int,
@@ -395,7 +401,9 @@ def transcode_command(ffmpeg: str, source: Path, destination: Path, *, height: i
 
     Only validated numbers and choices are substituted. Input and output are absolute
     paths under the ``file:`` protocol with ``-protocol_whitelist file``, so a crafted
-    input (an HLS playlist, a concat list) cannot make ffmpeg open a network URL.
+    input (an HLS playlist, a concat list) cannot make ffmpeg open a network URL, and
+    ``-format_whitelist`` (``INPUT_FORMATS``) leaves only self-contained media demuxers,
+    so a shipped manifest cannot make it open another local file either.
     """
     for name, value in (("height", height), ("crf", crf), ("rate", rate),
                         ("audio_kbps", audio_kbps), ("threads", threads)):
@@ -406,6 +414,7 @@ def transcode_command(ffmpeg: str, source: Path, destination: Path, *, height: i
     argv = [
         ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
         "-protocol_whitelist", "file",
+        "-format_whitelist", ",".join(INPUT_FORMATS),
         "-i", f"file:{source}",
         # Scale the SHORT side, whichever it is, and keep the aspect. -2 keeps the other
         # side even, which H.264 requires.

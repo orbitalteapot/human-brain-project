@@ -411,6 +411,40 @@ def test_ffmpeg_command_is_a_fixed_template(tmp_path):
                                 threads=1, max_bytes=None)
 
 
+def test_a_shipped_manifest_cannot_make_ffmpeg_read_outside_the_shared_folder(tmp_path,
+                                                                             video_file):
+    """A body that is a DASH manifest naming a local file: ffmpeg's dash demuxer opened
+    it under the ``file`` protocol the template allows, transcoded it, and the worker
+    sent the owner's file (any path ffmpeg could read) back to the coordinator. Only
+    single-file media demuxers may open the input, so the manifest is refused."""
+    import shutil
+
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("ffmpeg is not installed")
+    private = tmp_path / "private" / "home-video.mp4"          # outside any shared folder
+    private.parent.mkdir()
+    shutil.copy(video_file, private)
+    manifest = f"""<?xml version="1.0" encoding="UTF-8"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT1S"
+ minBufferTime="PT1S" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011">
+ <Period><AdaptationSet mimeType="video/mp4">
+  <Representation id="1" bandwidth="100000" codecs="avc1.64000c" width="320" height="180">
+   <BaseURL>file:{private}</BaseURL>
+  </Representation>
+ </AdaptationSet></Period>
+</MPD>
+""".encode()
+    work = tmp_path / "work"
+    work.mkdir()
+    with pytest.raises(tasks.TaskError, match="ffmpeg failed"):
+        tasks.run("transcode", {"timeout": 60}, manifest, work, Limits())
+    # A media file still transcodes.
+    work2 = tmp_path / "work2"
+    work2.mkdir()
+    meta, out = tasks.run("transcode", {"timeout": 60}, video_file.read_bytes(), work2, Limits())
+    assert out and meta["height"] == 128
+
+
 def test_registry_refuses_code_execution_kinds():
     table = {}
     for name in ("exec", "run_python", "shell", "eval_code", "system"):
