@@ -93,9 +93,11 @@ laptop: by day **65.6 GB** (the brain and a fork for its daily battery, a moment
 the containers, the world's process, the speech recogniser and the household's models in fp32 on
 the CPU, and the advisor whole); by night **69.5 GB**, the whole brain training, with the advisor's
 weights still resident beside it (90.6 GB) if nothing needs them. Without the laptop (the senses
-on the CPU too): 73.0 GB by day, 76.9 GB by night. (`spark-donor`'s nights, which already train
-part of its workspace in turn, keep the same share: the advisor's mapped weights are the night's
-to take.)
+on the CPU too): 73.0 GB by day, 76.9 GB by night. **The cost, for a larger brain:**
+`spark-donor`'s nights on this PC already train part of its workspace in turn, and the advisor's
+working memory (1.2 GB, which the night cannot take back) leaves them room for 1 of its 16 layers
+a night instead of 3 (its mapped weights are the night's to take, so they cost nothing there).
+`small-donor`, the brain recommended here, trains whole either way.
 
 **Speed** (`brain/growth/speed.py`, `advisor_speed`). Writing an answer a token at a time, a CPU
 reads every active weight once a token: 2.95B × 4.88 bits = 1.8 GB. Two bounds, the slower wins:

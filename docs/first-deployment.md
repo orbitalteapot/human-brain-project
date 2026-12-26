@@ -59,7 +59,7 @@ two brains at their real width, their depth and vocabulary extrapolated from sma
 | brain | understands language | this repository's CPU (4 threads, measured) | the PC's CPU alone (estimate) | offloaded to the 1080 (estimate) | a 4 h night |
 |---|---|---|---|---|---|
 | `small-donor` (1.32B, Qwen3.5-0.8B's layers) | yes, as a 0.8B model does | 3.4 s a moment | 1.6 s (AVX2 Xeon), 3.2 s (AVX only) | **~0.16-0.21 s: about real time** | whole: ~11,500-14,700 windows offloaded, ~800-1,600 on the CPU |
-| `spark-donor` (4.08B, Qwen3.5-2B's layers) | yes, better | 5.7 s a moment | 2.7 s (AVX2), 5.4 s (AVX) | ~0.5-0.8 s: 3-4x slower than real time | 3 of its 16 workspace layers a night, all in 6 (the rest of the brain every night), and only with the senses on the laptop: with them on the PC's CPU too its nights rest |
+| `spark-donor` (4.08B, Qwen3.5-2B's layers) | yes, better | 5.7 s a moment | 2.7 s (AVX2), 5.4 s (AVX) | ~0.5-0.8 s: 3-4x slower than real time | 1 of its 16 workspace layers a night with its advisor beside it (3 without), all in 16 (the rest of the brain every night), and only with the senses on the laptop: with them on the PC's CPU too its nights rest |
 
 The PC's CPU: "an old 12-core Xeon at 2.7 GHz" is most likely an E5-2697 v2 (Ivy Bridge: AVX
 without FMA, half the arithmetic of AVX2). `lscpu | grep -o 'avx2\|fma'` says which; `./hbp
