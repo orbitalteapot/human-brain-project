@@ -34,6 +34,7 @@ and scripts/): each test fails without its fix.
 * the ``change`` action reads and offers its voice only files it may change, never a
   protected one nor one outside its repository (``Mind._change_own_code``);
 * a transcription stopped mid-video leaves no sidecar to be skipped as done (``transcribe.py``);
+* training saves its last checkpoint while it still holds the run lock (``train.py``);
 * a life whose save fails as it stops still leaves the world and closes its memory and its
   record (``live_in_world.save_and_close``, for ``live_in_world.py`` and ``run_life.py``), and
   every store is saved when one fails, the failures raised (``memory.state.save_each``).
@@ -49,6 +50,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))                   # the entry points
 from test_sleep import QUICK, TOLD, journal, tiny, trainer  # noqa: E402,F401  (the sleep's fixtures)
 
 
@@ -821,6 +823,38 @@ def test_a_transcription_stopped_mid_video_leaves_no_sidecar_to_be_skipped(tmp_p
         transcribe.transcribe_file(Model(), "faster", video, None)
     assert not video.with_suffix(".transcript.jsonl").exists()
     assert sorted(p.name for p in tmp_path.iterdir()) == ["evening.mp4"]
+
+
+def test_training_saves_its_last_checkpoint_while_it_still_holds_the_run_lock(tmp_path, text_dir, monkeypatch):
+    """train.py let its run lock go and then saved: for as long as the last save took, a night,
+    a sleep or a life could start on the checkpoint (they wait while a training run holds it),
+    load the one from before that save, and later save over it."""
+    import shutil
+
+    import torch
+
+    import train
+    from brain.agency.sleep import training_on
+    from test_modalities import tiny
+
+    corpora = tmp_path / "corpora"
+    shutil.copytree(text_dir, corpora / "text")
+    checkpoint = tmp_path / "checkpoints" / "brain.pt"
+    checkpoint.parent.mkdir()
+    monkeypatch.setattr(train, "load_config", lambda *args, **kwargs: tiny("text"))
+    monkeypatch.setattr(train, "resolve_device", lambda *args: torch.device("cpu"))
+    held = []
+    save = train.LifespanTrainer.save
+
+    def saving(self, path, *args, **kwargs):
+        held.append(training_on(path) is not None)
+        return save(self, path, *args, **kwargs)
+
+    monkeypatch.setattr(train.LifespanTrainer, "save", saving)
+    monkeypatch.setattr(sys, "argv", ["train.py", str(corpora), "--checkpoint", str(checkpoint),
+                                      "--max-steps", "1", "--workers", "0", "--batch-size", "1"])
+    train.main()
+    assert held == [True] and training_on(checkpoint) is None and checkpoint.exists()
 
 
 # ------------------------------------------------------------------ stopping
