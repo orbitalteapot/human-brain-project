@@ -229,7 +229,7 @@ class Person:
                         if t.portable and not t.state.get("held_by")]
             if portable:
                 thing = rng.choice(portable)
-                world._carry(thing, me, teleport=True)
+                world._carry(thing, me)             # from wherever it was, into her hands
                 me.holding = thing.id
                 thing.state["held_by"] = me.name
                 thing.state["held"] = True
@@ -708,7 +708,7 @@ class FakeWorld(WorldClient):
         elif verb == "drink":
             agent.events.append("nothing to drink")
 
-    def _carry(self, thing: Thing, agent: Agent, teleport: bool = False) -> None:
+    def _carry(self, thing: Thing, agent: Agent) -> None:
         thing.x = agent.x + 0.3 * math.cos(agent.heading)
         thing.z = agent.z + 0.3 * math.sin(agent.heading)
 

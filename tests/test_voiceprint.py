@@ -355,7 +355,7 @@ def test_prints_survive_a_restart_and_follow_a_merge(tmp_path):
     base = voiceprint.unit(rng.normal(size=16))
     marit = memory.perceive({cue: base}, name="Marit", when=0.0).person
     split = memory._new(5.0)                             # met unnamed, a split
-    memory._learn(split, {cue: base + 0.01 * rng.normal(size=16)}, "", False, when=5000.0)
+    memory._learn(split, {cue: base + 0.01 * rng.normal(size=16)}, "", when=5000.0)
     memory.prints.calibration_for(cue).record(marit.pid, 0.9, {split.pid: 0.5})
     memory.save()
     loaded = PeopleMemory.load(tmp_path)

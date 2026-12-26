@@ -650,3 +650,17 @@ def test_it_lives_in_the_reference_house():
             break
         being.send(action, "none")
     assert night.state == "awake" and not being.observation.body.asleep
+
+
+def test_ada_carries_a_thing_by_holding_it_with_no_flag_that_does_nothing():
+    """``FakeWorld._carry`` puts a thing in front of whoever holds it, wherever it was:
+    picking it up from across the room is the same call as carrying it, so there is no
+    ``teleport`` flag to pass (it was never read)."""
+    import inspect
+
+    assert list(inspect.signature(FakeWorld._carry).parameters) == ["self", "thing", "agent"]
+    world = FakeWorld(seed=0)
+    ada, cup = world.person.body, world.things["cup-1"]
+    cup.x, cup.z = 5.5, 5.5
+    world._carry(cup, ada)
+    assert math.hypot(cup.x - ada.x, cup.z - ada.z) == pytest.approx(0.3)

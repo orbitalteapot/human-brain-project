@@ -416,7 +416,7 @@ class PeopleMemory:
                 for cue, query in cues.items():
                     if is_print(cue):
                         self.prints.newcomer(cue, query, others)
-            self._learn(person, cues, track, confirmed=False, when=when)
+            self._learn(person, cues, track, when=when)
             self._seen(person, when, place)
             return Recognition(person, 0.0, new=True, cues=found.cues)
         person = found.person
@@ -428,7 +428,7 @@ class PeopleMemory:
             person = self.people.get(person.pid) or self.by_name(name)
         # A view joins what it knows of them only when the match is sure: one mistaken
         # match must not make the next mistake easier.
-        self._learn(person, cues if confirmed else {}, track, confirmed=confirmed, when=when)
+        self._learn(person, cues if confirmed else {}, track, when=when)
         self._seen(person, when, place)
         found.person = person
         return found
@@ -475,12 +475,13 @@ class PeopleMemory:
             self.calibration_for(cue).record([genuine], impostor)
 
     def _learn(self, person: Person, cues: Dict[str, np.ndarray], track: str,
-               confirmed: bool, when: Optional[float] = None) -> None:
+               when: Optional[float] = None) -> None:
         """Add this moment's views to the person's exemplars, one per cue: a view almost the same
         as one kept (similarity above 0.995) is skipped, and once ``EXEMPLARS`` are kept the most
         crowded one is replaced, so the views stay spread out. A voice print is added to their
-        print instead. The world's body id is remembered, one per run, the last 16. ``perceive``
-        passes no cues unless the match is sure."""
+        print instead. The world's body id is remembered, one per run, the last 16. Whether a
+        view is sure enough to keep is the caller's to decide: ``perceive`` passes no cues
+        unless the match is sure."""
         bank = self.banks.setdefault(person.pid, {})
         for cue, query in cues.items():
             if is_print(cue):           # >>> voiceprint: into their print, by meeting <<<
@@ -642,7 +643,7 @@ class PeopleMemory:
             for piece in pieces or [audio]:
                 signature = voices.signature(piece, voices.RATE)
                 if signature is not None:
-                    self._learn(person, {"voice": signature}, "", confirmed=True)
+                    self._learn(person, {"voice": signature}, "")
                 found = embed(piece, voices.RATE) if embed is not None else None  # voiceprint
                 if found is not None:
                     embedded.setdefault(found[0], []).append(found[1])
@@ -656,9 +657,9 @@ class PeopleMemory:
             self.prints.calibration_for(cue).record_floor(person.pid, [f for f in floor if f is not None])
         # <<< voiceprint
         if appearance_vector is not None:
-            self._learn(person, {"world": np.asarray(appearance_vector, np.float32)}, "", True)
+            self._learn(person, {"world": np.asarray(appearance_vector, np.float32)}, "")
         for cue, embedding in faces:                                              # faces
-            self._learn(person, {cue: np.asarray(embedding, np.float32)}, "", True)
+            self._learn(person, {cue: np.asarray(embedding, np.float32)}, "")
         if owner:
             for other in self.people.values():
                 if other.pid != person.pid:

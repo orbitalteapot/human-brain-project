@@ -117,7 +117,7 @@ def test_two_records_of_one_person_merge_when_the_name_is_learned():
     memory = PeopleMemory()
     named = memory.perceive({"voice": signature(voices.utterance(low, rng))}, name="Ruth", when=0.0)
     stranger = memory._new(5.0)                          # met unnamed, a split
-    memory._learn(stranger, {"voice": signature(voices.utterance(low, rng))}, "", False)
+    memory._learn(stranger, {"voice": signature(voices.utterance(low, rng))}, "")
     memory.heard(stranger.pid, "Oh, it's Ruth.", when=6.0)
     assert stranger.pid not in memory.people and len(memory) == 1
     assert memory.people[named.person.pid].utterances == 1
@@ -514,3 +514,28 @@ def test_the_battery_beats_its_controls():
     placed = where(things=4, moves=30)
     assert placed["vs_own_observation"] == 1.0
     assert placed["vs_truth"] >= placed["no_memory_vs_truth"]
+
+
+def _unread_parameters(function) -> list:
+    """The parameters ``function`` takes and never reads."""
+    import ast
+    import inspect
+    import textwrap
+
+    tree = ast.parse(textwrap.dedent(inspect.getsource(function))).body[0]
+    taken = [a.arg for a in tree.args.args + tree.args.kwonlyargs if a.arg not in ("self", "cls")]
+    read = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+    return [name for name in taken if name not in read]
+
+
+def test_learning_a_view_takes_only_what_it_uses():
+    """``perceive`` decides whether a view is sure enough to keep (it passes no cues
+    otherwise), so ``_learn`` takes no ``confirmed`` flag it would only ignore; and an
+    unsure match still leaves the record's views as they were."""
+    assert _unread_parameters(PeopleMemory._learn) == []
+    rng, low, high = _speakers()
+    memory = PeopleMemory()
+    ruth = memory.perceive({"voice": signature(voices.utterance(low, rng))}, name="Ruth", when=0.0).person
+    views = len(memory.banks[ruth.pid]["voice"])
+    memory.perceive({"voice": signature(voices.utterance(high, rng))}, when=10.0)   # not sure: someone new
+    assert len(memory.banks[ruth.pid]["voice"]) == views

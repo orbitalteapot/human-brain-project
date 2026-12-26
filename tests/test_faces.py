@@ -328,7 +328,7 @@ def test_her_face_through_its_own_eyes_raises_its_evidence_for_her(tmp_path):
     life.people.perceive({"world": np.asarray([0.1, 0.9, 0.1, 0.1, 0.0], np.float32)}, name="Marit",
                          when=clock())
     marit = life.people.by_name("Marit")
-    life.people._learn(marit, life.faces.cues(obs.view, seen.face, obs.view_size), "", True)
+    life.people._learn(marit, life.faces.cues(obs.view, seen.face, obs.view_size), "")
     cue = CUE
     assert cue in life.people.banks[marit.pid]
     life.faces._looked.clear()

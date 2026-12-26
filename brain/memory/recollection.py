@@ -627,7 +627,7 @@ class LifeMemory:
                 self.people._seen(known, now, self.place)
                 if face:                  # faces: a new view of a face it is following
                     self.people._calibrate(known.pid, face, True)
-                    self.people._learn(known, face, "", confirmed=True, when=now)
+                    self.people._learn(known, face, "", when=now)
             else:
                 recognition = self.people.perceive({"world": appearance(item), **face}, name=item.name,
                                                    track=track, when=now, place=self.place)
