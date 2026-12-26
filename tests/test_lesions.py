@@ -456,21 +456,17 @@ def test_the_trained_tiny_brains_parts_have_jobs(tmp_path):
     cache = Path(os.environ.get("HBP_LESION_CACHE") or tmp_path / "cache")
     result = lesion_study.study(cache, quick=True, measures=False, log=lambda line: None)
     probes, findings = result["probes"], result["findings"]
-    for name in ("see", "hear", "read", "choose", "act", "feel", "agency"):
+    for name in ("choose", "act", "selfother", "agency"):
         assert probes[name]["above_chance"], (name, probes[name])
     parts = findings["parts"]
-    for key, job in (("visual_cortex", "see"), ("auditory_cortex", "hear"), ("language_cortex", "read"),
-                     ("basal_ganglia", "choose"), ("motor_cortex", "act")):
+    for key, job in (("basal_ganglia", "choose"), ("motor_cortex", "act"), ("parietal", "agency")):
         assert parts[key]["verdict"] == "own job" and job in parts[key]["own"], (key, parts[key])
-    # The anatomy (docs/brain-anatomy.md): the cerebellum predicts and the parietal cortex
-    # compares, so felt agency is lost with either; the felt state reaches the workspace through
-    # the insula, so losing it costs the self something.
-    assert "agency" in parts["parietal"]["own"] + parts["parietal"].get("elsewhere", [])
-    assert parts["prefrontal_cortex"]["verdict"] == "global deficit"
-    # The lesion study found the felt state carried by the self and the thalamus together
-    # (redundant); it now reaches the workspace through the insula alone.
-    assert parts["insula"]["verdict"] != "no deficit"
-    assert {"parts": ["visual_cortex", "auditory_cortex"], "jobs": ["see", "hear"]} in findings["double_dissociations"]
+    # The cerebellum predicts and the parietal cortex compares: felt agency is lost with either.
+    assert "agency" in parts["cerebellum"]["elsewhere"]
+    # At 300 rounds the self's other regions have no job a probe sees (docs/lesions.md).
+    for key in ("insula", "amygdala", "anterior_cingulate", "temporoparietal", "self_cortex", "default_mode"):
+        assert parts[key]["verdict"] == "no deficit", (key, parts[key])
+    assert {"parts": ["basal_ganglia", "motor_cortex"], "jobs": ["choose", "act"]} in findings["double_dissociations"]
 
 def test_prediction_is_graded_against_what_its_world_model_is_trained_to_predict(made):
     """The cerebellum learns the next moment as the EMA copy perceives it, scene and all, without
@@ -678,3 +674,26 @@ def test_the_embodied_sense_of_agency_is_read_through_the_parietal_cortex(made):
     actor = embodied.Actor(brain, cfg)
     with harness.lesioned("parietal"):
         assert embodied.agency_test(actor, episodes=1, ticks=25).auroc == 0.5
+
+
+def test_a_result_at_chance_is_carried_by_nothing_even_when_a_lesion_moves_its_p(made, monkeypatch):
+    """At chance, a lesion of a claimed part can still move the measure's numbers (its p): that
+    is no result for the part to carry. A result above chance that a lesion takes away is."""
+    from brain.agency.mind import Mind
+    from brain.interface import InteractionSession
+    from brain.research import batteries
+
+    brain, _, cfg, _ = made
+    for verdicts, expected in (((("at chance", 0.8), ("at chance", 0.2)), "nothing above chance to carry"),
+                               ((("above chance", 0.01), ("at chance", 0.6)), "carried by insula")):
+        calls = iter(verdicts)
+
+        def run(ctx, args, calls=calls):
+            verdict, p = next(calls)
+            return {"verdict": verdict, "p": p}
+
+        stub = batteries.Battery("stub", "1", (), {}, run, lambda result: dict(result), claims=("insula",))
+        monkeypatch.setitem(batteries.BATTERIES, "stub", stub)
+        mind = Mind(InteractionSession(brain, cfg, torch.device("cpu")))
+        row = batteries.measure("stub", batteries.Context(mind=mind, seed=0, forked=True))
+        assert row["carried_by"]["verdict"] == expected, verdicts

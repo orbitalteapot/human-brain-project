@@ -615,21 +615,22 @@ def _carried_by(battery: Battery, ctx: Context, args: Dict[str, Any]) -> Tuple[A
         moved = _moved(summary, lesioned)
         out["parts"][key] = {"summary": lesioned, "depends": bool(moved), "moved": moved}
     leaves = [v for _, v in _leaves(summary)]
-    verdicts = [v for v in leaves if isinstance(v, str)]
+    verdicts = [v for v in leaves if isinstance(v, str) and (v in NOTHING or v == "above chance")]
     passes = [v for v in leaves if isinstance(v, bool)]
-    # Nothing to carry: a verdict at chance, or a measure of pass/fail verdicts none of which passed.
-    nothing = any(v in NOTHING for v in verdicts) or (bool(passes) and not any(passes)
-                                                      and "above chance" not in verdicts)
+    # Nothing to carry: verdicts none of which is above chance, or pass/fail verdicts none of
+    # which passed. A lesion can still move such a result's numbers (its p), but there is no
+    # result for a part to carry.
+    nothing = bool(verdicts or passes) and "above chance" not in verdicts and not any(passes)
     carrying = [k for k, v in out["parts"].items() if v["depends"]]
     if not parts:
         out["verdict"] = "no part the measure claims is in this brain"
-    elif carrying:
-        out["verdict"] = f"carried by {', '.join(carrying)}"
     elif nothing:
         out["verdict"] = "nothing above chance to carry"
+    elif carrying:
+        out["verdict"] = f"carried by {', '.join(carrying)}"
     else:
         out["verdict"] = f"not carried by {', '.join(parts)}: it survives their lesion, so it is not theirs"
-    out["carried"] = bool(carrying)
+    out["carried"] = bool(carrying) and not nothing
     return result, out
 
 
