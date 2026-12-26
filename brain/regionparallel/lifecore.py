@@ -55,6 +55,10 @@ WAIT_SECONDS = 120.0
 #: (torch.distributed's timeout, seconds). A shard that ends or drops its link is noticed
 #: at once; this is for one whose machine stops without closing anything.
 SILENCE_SECONDS = 300.0
+#: How long a night across the shards that never said it ended counts as still running
+#: (``check_spark``): a life that stopped in the middle of one does not keep its shards
+#: "busy" in ./hbp check for ever.
+NIGHT_HOURS = 8.0
 #: The training phases a waiting night does not run (each says why).
 TRAINING_PHASES = ("relive", "consolidate", "practice", "connect", "tune", "improve", "grow")
 
@@ -219,6 +223,8 @@ class NightCore:
                 self.pipe.close()
             finally:
                 self.pipe = None
+                # The shards wait at the door again: ./hbp check may admit and probe them.
+                self.write_status(ended=time.time())
 
 
 def _shape(cfg) -> Dict[str, int]:
@@ -367,6 +373,15 @@ def check_spark(settings: CoreSettings, seconds: float = 20.0, megabytes: float 
 
     rows: List[Dict[str, object]] = []
     registry = Registry(settings.registry) if settings.registry else Registry()
+    path = settings.status or status_path()
+    try:
+        night = json.loads(Path(path).read_text()).get("night") or {}
+    except (OSError, ValueError, AttributeError):
+        night = {}
+    # A night across the shards that has not ended: they are training it, not knocking.
+    serving = ({s.get("name") for s in night.get("shards") or []}
+               if night.get("decision") == "pipeline" and not night.get("ended")
+               and time.time() - float(night.get("at") or 0) < NIGHT_HOURS * 3600 else set())
     try:
         door = corelink.CoreDoor(registry, settings.shards, settings.link, settings.networks,
                                  port=settings.port or corelink.CORE_PORT,
@@ -393,12 +408,15 @@ def check_spark(settings: CoreSettings, seconds: float = 20.0, megabytes: float 
             row = {"name": name, **probes[name]}
             if "speed_gbps" in row:
                 row["verdict"] = link_verdict(float(row["speed_gbps"]))
+        elif name in serving and name in missing:
+            row = {"name": name, "busy": True,
+                   "detail": f"it is training tonight's night with this Spark ({night.get('why')}): it knocks "
+                             "again when the night ends"}
         else:
             row = {"name": name, "reachable": False, "authenticated": False,
                    "detail": f"it did not knock within {seconds:.0f} s (is its core-shard service up, and "
                              f"the cable?)" if name in missing else "not enrolled"}
         rows.append(row)
-    path = settings.status or status_path()
     try:
         data = json.loads(path.read_text()) if path.exists() else {}
     except (OSError, ValueError):

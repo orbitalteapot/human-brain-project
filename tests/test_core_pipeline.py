@@ -188,3 +188,48 @@ def test_the_being_cannot_reach_the_core_across_machines():
                 assert not any("regionparallel" in a.name or "distributed" in a.name for a in node.names), path
         # Nor does it name the pipeline: its nights take undo points through the trainer.
         assert "core_pipeline" not in path.read_text(encoding="utf-8"), path
+
+
+def test_a_check_during_a_night_across_the_shards_says_they_are_training_it(tmp_path):
+    """Found in the two-machine rehearsal: ./hbp check on the Spark while a night trained
+    across the shard said FAIL "not reachable ... it did not knock (is its core-shard service
+    up, and the cable?)": the night closes the door once its shards are in, and they knock
+    again only when it ends. Now they are busy with it; once the night has said it ended (or a
+    night that never did is old), a shard that does not knock is red as before."""
+    import time
+
+    from brain.distributed.devices import Registry
+    from brain.regionparallel import lifecore
+
+    registry = Registry(tmp_path / "devices.json")
+    registry.add("core1")
+    status = tmp_path / "core.json"
+    night = {"decision": "pipeline", "why": "across this Spark and core1: layers 0-1 on this Spark; layers 2-2 on core1",
+             "shards": [{"name": "core1"}], "at": time.time()}
+    status.write_text(json.dumps({"night": night}))
+    settings = lifecore.CoreSettings(shards=["core1"], link="127.0.0.1", networks=[], allow_loopback=True,
+                                     port=free_port(), store_port=free_port(), registry=tmp_path / "devices.json",
+                                     status=status)
+    row, = lifecore.check_spark(settings, seconds=0.5, megabytes=1)
+    assert row["busy"] and "training tonight's night" in row["detail"]
+    status.write_text(json.dumps({"night": {**night, "ended": time.time()}}))
+    row, = lifecore.check_spark(settings, seconds=0.5, megabytes=1)
+    assert not row.get("busy") and row["reachable"] is False and "did not knock" in row["detail"]
+    status.write_text(json.dumps({"night": {**night, "at": time.time() - 9 * 3600}}))
+    row, = lifecore.check_spark(settings, seconds=0.5, megabytes=1)
+    assert not row.get("busy")
+
+
+def test_a_night_across_the_shards_says_when_it_ended(tmp_path):
+    from types import SimpleNamespace
+
+    from brain.regionparallel import lifecore
+
+    status = tmp_path / "core.json"
+    settings = lifecore.CoreSettings(shards=["core1"], link="127.0.0.1", networks=[], status=status)
+    night = lifecore.NightCore(settings=settings, decision="pipeline", why="across", bounds=[0, 1, 2],
+                               pipe=SimpleNamespace(close=lambda: None), log=lambda _: None)
+    night.write_status()
+    assert "ended" not in json.loads(status.read_text())["night"]
+    night.close()
+    assert json.loads(status.read_text())["night"]["ended"] > 0
