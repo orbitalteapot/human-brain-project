@@ -696,3 +696,21 @@ def test_a_visitors_words_waiting_to_be_said_are_bounded(people_world):
         refused = _answer(owner, {"type": "say", "text": "one more"}, ("pong",), timeout=10)
         assert refused == {"type": "error", "error": "too many words at once: this line was not said"}
         owner.send(json.dumps({"type": "leave"}))
+
+
+def test_a_runner_that_hosts_another_releases_the_first_in_the_reference_world_too():
+    """world/server.py: a connection that hosted Marit and then hosts Nora gives Marit back
+    to her routine, as the Godot world now does; she stayed hosted, and nothing released her."""
+    from fastapi.testclient import TestClient
+
+    from world.server import create_app
+    from world.world import World
+
+    reference = World(seed=0, start="12:00", people=True)
+    app = create_app(reference, admin_token="a" * 40, being_token="b" * 40)
+    with TestClient(app, client=("192.168.1.20", 4000)).websocket_connect("/ws") as runner:
+        for who in ("Marit", "Nora"):
+            runner.send_json({"type": "host", "name": who, "token": "a" * 40})
+            assert runner.receive_json()["type"] == "hosted"
+        assert reference.person("Nora").hosted and not reference.person("Marit").hosted
+        runner.send_json({"type": "release"})

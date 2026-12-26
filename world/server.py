@@ -630,6 +630,12 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                                 await old["socket"].close()
                             except Exception:
                                 pass
+                        # A connection hosts one person: the one it hosted goes back to their routine
+                        # (no one else would ever release them).
+                        before = hub.hosts.get(name) if kind == "host" and name not in (None, who) else None
+                        if before is not None and before["socket"] is ws:
+                            hub.hosts.pop(name, None)
+                            before["channel"].release()
                         hub.hosts[who] = {"socket": ws, "channel": channel}
                         name, kind = who, "host"
                         await ws.send_text(json.dumps(channel.hello()))
