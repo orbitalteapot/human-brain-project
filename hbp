@@ -4386,9 +4386,16 @@ def withdraw(cfg: dict, home: Path, docker: Docker, words: List[str]) -> int:
     return code
 
 
+#: How long an enrolment waits for a feature host started beside it on one machine, in seconds: the
+#: host's retries back off to 45 s apart (brain/regionparallel/host.py), so the enrolment's default
+#: 30 s can pass between two of them.
+ENROL_FEATURE_WAIT = 120
+
+
 def cmd_enrol(args) -> int:
     """Enrol a voice, and a face from photos, into the life's people memory, as the life, with
-    the life stopped."""
+    the life stopped. The feature host that serves the speaker model (and the vision encoder) is
+    reached through the door; on one machine it runs here, and is started for the enrolment."""
     cfg, home, docker = prepared(args)
     if not args.voice and not args.face:
         raise SystemExit("./hbp enrol --voice ME.WAV (10-30 s of the person speaking), --face PHOTO "
@@ -4407,8 +4414,12 @@ def cmd_enrol(args) -> int:
     # The voice print is made by the speaker model on the GPU PC's feature host, and a face's
     # views by its vision encoder, which reach the enrolment (in the life's place on its
     # network, port 47476) only through the door: before the first ./hbp up nothing else would
-    # have started it.
-    docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--no-deps", "door"], check=False)
+    # have started it. On one machine the feature host is a container here (profile features),
+    # which nothing has started before the first ./hbp up either: it is started too, and the
+    # enrolment waits for it to connect (its retries back off to 45 s apart).
+    here = "features" in role_profiles(cfg)
+    docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--no-deps", "door",
+                *(["features"] if here else [])], check=False)
     with tempfile.TemporaryDirectory(prefix="hbp-enrol-") as folder:
         os.chmod(folder, 0o755)
         given: List[str] = []
@@ -4430,7 +4441,8 @@ def cmd_enrol(args) -> int:
         if not name:
             raise SystemExit("whose voice? ./hbp enrol --name NAME ...")
         life = [*compose(cfg, home, role_profiles(cfg)), "run", "--rm", "--no-deps", "-T", "-v", f"{folder}:/in:ro",
-                "life", "as-life", "python", "scripts/enrol_owner.py", "--name", name, *given]
+                "life", "as-life", "python", "scripts/enrol_owner.py", "--name", name, *given,
+                *(["--feature-wait", str(ENROL_FEATURE_WAIT)] if here else [])]
         if args.role == "owner":
             life += ["--avatar", cfg["owner"].get("avatar") or "Owner"]
             code = docker.run(life, check=False).returncode
