@@ -12,7 +12,10 @@
 #   * never, as a visitor, under the name of someone who withdrew: the visitors file keeps a
 #     salted digest of each such name ("withdrawn": {"salt", "names"}; name_digest, as
 #     world/join_tokens.py computes it), and the refusal says they withdrew, whatever the
-#     token; a name the file lists as a visitor again (they consented again) joins as before.
+#     token; a name the file lists as a visitor again (they consented again) joins as before;
+#   * never under the name of a registered person who may not visit in person (no consent to
+#     their movement being recorded, or consent to an older text): the visitors file lists
+#     them under "refused" with why ({name: why}), and the refusal says it, whatever the token.
 # Tokens are compared as SHA-256 digests of both sides.
 extends RefCounted
 
@@ -30,6 +33,7 @@ var problem := ""                       # why the visitors file cannot be used, 
 var _table: Dictionary = {}             # lower-case name -> [name, sha256]
 var _withdrawn_salt := ""               # the names of people who withdrew: their digests' salt
 var _withdrawn: Dictionary = {}         # digest -> true
+var _refused: Dictionary = {}           # lower-case name -> why they may not visit in person
 var _stamp := -2
 
 
@@ -115,6 +119,7 @@ func visitors() -> Dictionary:
 	_table = {}
 	_withdrawn_salt = ""
 	_withdrawn = {}
+	_refused = {}
 	problem = ""
 	if link:
 		problem = "%s is a symbolic link: not trusted" % visitors_file
@@ -138,6 +143,11 @@ func visitors() -> Dictionary:
 			var low := str(d).strip_edges().to_lower()
 			if low.length() == 64 and low.is_valid_hex_number():
 				_withdrawn[low] = true
+	var held = parsed.get("refused", {})
+	if typeof(held) == TYPE_DICTIONARY:
+		for name_ in held:
+			if str(name_).strip_edges() != "":
+				_refused[str(name_).strip_edges().to_lower()] = str(held[name_])
 	return _table
 
 
@@ -149,9 +159,16 @@ func withdrew(name_: String) -> bool:
 	return d != "" and _withdrawn.has(d)
 
 
-## Whether the visitors file lists the name.
+## Why the visitors file says this name may not visit in person (no consent for it), or "".
+func refused(name_: String) -> String:
+	visitors()
+	return str(_refused.get(name_.strip_edges().to_lower(), ""))
+
+
+## Whether the visitors file lists the name, as a visitor or as one who may not visit.
 func registered(name_: String) -> bool:
-	return visitors().has(name_.strip_edges().to_lower())
+	var low := name_.strip_edges().to_lower()
+	return visitors().has(low) or _refused.has(low)
 
 
 ## A name the being may not take: a visitor's or a guest's.
@@ -178,6 +195,8 @@ func admit(kind: String, name_: String, token: String) -> Dictionary:
 		return {"error": "a body joins as a 'being' or a 'visitor'", "token": false}
 	if wanted != "" and withdrew(wanted):
 		return {"error": WITHDREW % wanted, "token": false}
+	if wanted != "" and refused(wanted) != "":
+		return {"error": refused(wanted), "token": false}
 	if admin:
 		return {"name": wanted, "admin": true, "guest": false} if wanted != "" else {"error": "a body needs a name", "token": false}
 	var known = visitors().get(wanted.to_lower(), null) if wanted != "" else null

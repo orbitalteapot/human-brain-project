@@ -260,3 +260,123 @@ def test_forgetting_finds_every_spelling_of_a_name(tmp_path):
     redactor = gov.Redactor(["José Weiß"])
     assert redactor.text("KİM said Jose\u0301 Weiss") == "KİM said [forgotten]"
     assert redactor.found_in("hi JOSE WEISS".encode()) == "name"
+
+
+# ------------------------------------------------------------------ consent
+def _consenting_registry(root: Path):
+    """A registry with Anna (agreed to everything), Gina (a guest who agreed to her movement
+    only), Vera (agreed to her words only) and Olav (agreed to version 1 of the consent text)."""
+    from brain.research import participants as parts
+
+    registry = parts.Registry.at(root)
+    registry.add("Anna", "researcher", consent_date="2027-01-04", text_version="2")
+    registry.add("Gina", "guest", consent_date="2027-01-04", text_version="2", recorded=["movement"])
+    registry.add("Vera", "guest", consent_date="2027-01-04", text_version="2", recorded=["words"])
+    registry.add("Olav", "guest", consent_date="2027-01-04", text_version="2")
+    registry.people["Olav"]["consent"]["text_version"] = "1"
+    for name in ("Anna", "Gina", "Vera", "Olav"):
+        parts.issue_join_token(registry, name, root)
+    registry.save()
+    return registry
+
+
+def test_what_a_participant_did_not_agree_to_is_not_recorded(tmp_path):
+    """``docs/research/consent.md``: "Anything you do not tick is not recorded about you".
+    The record's writer leaves out the words of one who did not agree to their words being
+    recorded (and of one whose consent is to an older text, until they agree again), and a
+    world event naming one who did not agree to their movement: a placeholder says that
+    something was not recorded, and why, and no more."""
+    from brain.research import participants as parts
+
+    root = tmp_path / "research"
+    _consenting_registry(root)
+    clock = Clock()
+    with rec.ResearchRecord(root, clock=clock, provenance_of={"commit": "test"}) as record:
+        rows = [record.event("heard", {"text": f"I am {name}, and I like blue teapots", "speaker": name}, who=name)
+                for name in ("Anna", "Gina", "Olav", "vera")]
+        events = [record.event("world", {"text": f"{name} picked up the cup", "kind": "event"})
+                  for name in ("Anna", "Vera")]
+        asked = record.event("request", {"direction": "asked", "text": "fetch my teapot", "choice": "help"}, who="Gina")
+        said = record.event("said", {"text": "hello Gina", "to": "Gina", "kind": "reply"}, who="entity")
+    assert [r["data"]["text"] for r in rows] == ["I am Anna, and I like blue teapots", parts.not_recorded("words"),
+                                                 parts.not_recorded("words"), "I am vera, and I like blue teapots"]
+    assert rows[1]["data"]["withheld"] == ["words"] and "withheld" not in rows[0]["data"]
+    assert [r["data"]["text"] for r in events] == ["Anna picked up the cup", parts.not_recorded("movement")]
+    assert asked["data"]["text"] == parts.not_recorded("words") and said["data"]["text"] == "hello Gina"
+    text = "".join(path.read_text(encoding="utf-8") for path in (root / "days").glob("*.jsonl"))
+    assert "fetch my teapot" not in text and "Vera picked" not in text and "I am Gina" not in text
+    assert rec.verify(root).ok
+
+
+def test_the_life_keeps_what_was_not_agreed_to_out_of_its_memories(tmp_path):
+    """What reaches the life from the world is withheld the same way (``capture.withhold``):
+    a line of one who did not agree to their words is not heard (its memories would keep it
+    word for word), only a placeholder of it is recorded; the sound of a voice not agreed to
+    is dropped, and so is a face box, with the body marked so the people memory keeps no
+    look of them."""
+    from brain.research import participants as parts
+    from brain.research.capture import withhold
+    from world.api import Heard, Observation, Seen
+
+    consents = parts.Consents.of(_consenting_registry(tmp_path / "research").people)
+    anna = Heard("Anna", "hello there")
+    anna.audio = b"\x00\x01" * 8
+    gina, vera = Heard("Gina", "my secret is here"), Heard("Vera", "it is me")
+    vera.audio = b"\x00\x01" * 8
+    seen = [Seen("p1", "person", name="Anna", face=[0.1, 0.1, 0.3, 0.3]),
+            Seen("p2", "person", name="Vera", face=[0.5, 0.1, 0.7, 0.3])]
+    obs = Observation("being", 1, 9.0, 1, seen=seen, heard=[anna, gina, vera])
+    out = withhold(obs, consents)
+    assert [h.speaker for h in obs.heard] == ["Anna", "Vera"]
+    assert [(h.speaker, h.text) for h in out] == [("Gina", parts.not_recorded("words"))]
+    assert anna.audio is not None and vera.audio is None
+    assert seen[0].face and not seen[1].face and "face" in seen[1].withheld
+    from brain.memory.recollection import LifeMemory
+
+    life = LifeMemory(tmp_path / "memory", clock=Clock(), block=8, lists=4)
+    life.observe(Observation("being", 2, 9.0, 1, seen=seen))
+    looks = {life.people.people[pid].name: bank for pid, bank in life.people.banks.items()}
+    assert "world" in looks["Anna"] and "world" not in looks["Vera"]   # no look of hers is kept
+
+
+def test_who_may_not_visit_in_person_is_refused_at_the_door(tmp_path):
+    """Movement in the world is recorded wherever a body goes: one who did not agree that
+    their movement may be, or whose consent is to an older text, cannot take part that way.
+    The visitors file says so, and the world refuses their join, saying why, with their own
+    token and with guests let in."""
+    from brain.research import participants as parts
+    from world.join_tokens import JoinRules
+
+    root = tmp_path / "research"
+    registry = _consenting_registry(root)
+    path = parts.write_visitors_file(registry, root / "visitors.json")
+    body = json.loads(path.read_text())
+    assert sorted(body["visitors"]) == ["Anna", "Gina"] and sorted(body["refused"]) == ["Olav", "Vera"]
+    rules = JoinRules("admin-token", visitors_file=path, allow_guests=True)
+    token = (root / "join" / "R01.token").read_text().strip()
+    assert rules.admit("visitor", "Anna", token).ok
+    for name, pseudonym, why in (("Vera", "G02", "movement"), ("Olav", "G03", "version 2")):
+        mine = (root / "join" / f"{pseudonym}.token").read_text().strip()
+        verdict = rules.admit("visitor", name, mine)
+        assert not verdict.ok and why in verdict.error
+        assert not rules.admit("visitor", name.upper(), "").ok
+        assert rules.taken(name)                  # nor may the being's code take their name
+
+
+def test_the_writer_tells_the_life_what_is_withheld(tmp_path):
+    """The life, under its own account, cannot read the registry: the record's writer says
+    in every answer what may not be recorded about whom (its ``view``)."""
+    import os
+
+    from brain.research.recorder import Recorder
+
+    root = tmp_path / "research"
+    _consenting_registry(root)
+    recorder = Recorder(root, tmp_path / "w.sock", life_uids=[os.getuid()], welfare=False, check_chain=False,
+                        log=lambda line: None)
+    try:
+        view = recorder.view()
+    finally:
+        recorder.stop()
+    assert view["withheld"]["Gina"] == ["face", "voice", "words"]
+    assert view["withheld"]["Olav"] == ["face", "movement", "voice", "words"] and "Anna" not in view["withheld"]

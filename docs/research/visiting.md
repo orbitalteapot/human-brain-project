@@ -264,6 +264,12 @@ client given no `--join-token-file` still joins with the world's admin token fil
 (`--admin-token-file`, default `world/realistic/.admin-token`): the world PC without
 containers, and `--local`.
 
+**Who may not visit in person.** A registered researcher or guest who did not agree that
+their movement may be recorded, or whose consent is to an older version of the text, is
+listed in the visitors file under `refused` (`{name: why}`); both worlds refuse a join under
+that name, with their own token, the admin token or as a guest, and say why. They visit
+once they have agreed (`participants consent`) and the visitors file is copied again.
+
 ## Safety and failures
 
 - The token goes only in the `Authorization: Bearer` header, only to the research

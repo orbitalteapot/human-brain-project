@@ -198,6 +198,13 @@ that paused, and is the first report of that night; the writer then writes a
 adds a ``note`` saying that it did not lift the pause, and why. A life whose code writes a
 report by day (faulty, or changed by itself) so lifts nothing.
 
+**Consent.** What a registered participant did not agree may be recorded
+(``participants.withheld``; everything while their consent is to an older text) never
+reaches the file: the writer replaces the words of a ``heard`` line they spoke or a
+``request`` they made, and the text of a ``world`` event that names one who did not agree
+to their movement, with ``participants.not_recorded`` and says which in the row's
+``"withheld"`` (``participants.Consents.row``), whoever sent the row.
+
 **Participants** given to ``begin`` are checked against ``participants.json`` in the
 record's folder when it exists (``brain/research/participants.py``): one who withdrew is
 refused (``ParticipantRefused``), by pseudonym or by the salted digest the registry keeps
@@ -578,6 +585,10 @@ class ResearchRecord:
         #: Called with each row just written (welfare rules, live views). A listener may
         #: write rows itself; one that raises is dropped, with a ``note`` saying so.
         self.listeners: List[Callable[[Dict[str, Any]], None]] = []
+        #: What may not be recorded about whom (``participants.Consents``), as read from the
+        #: registry in the record's folder, and that file's identity when it was read.
+        self._consents: Any = None
+        self._consents_of: Optional[Tuple] = None
         # ``paused``: the pause as this writer found it, so reading back stops here (pause_of).
         self.event("record.open", {"pid": os.getpid(), "host": socket.gethostname(),
                                    "provenance": provenance_of if provenance_of is not None
@@ -669,6 +680,9 @@ class ResearchRecord:
             # row's own ``t`` says what the clock said.
             day = max(utc_day(when), self._latest_day)
             self._latest_day = day
+            # Nothing a participant did not agree may be recorded reaches the file: whoever
+            # sent the row, the writer leaves it out (participants.Consents.row).
+            data = self.consents().row(str(kind), data or {}, str(who or ""))
             self._file_for(day)
             row = self._append(kind, data, who, tick, when, request=request)
             for listener in list(self.listeners):
@@ -686,6 +700,30 @@ class ResearchRecord:
             if night_report(row):
                 self._night_reported(row, arrived)
             return row
+
+    def consents(self):
+        """What may not be recorded about whom (``participants.Consents``), from the
+        participants registry in the record's folder, read again whenever that file
+        changes. No registry: nothing is withheld. A registry that cannot be read leaves
+        the consents last read in force (none, if it never could be)."""
+        from .participants import Consents, Registry
+
+        path = self.root / REGISTRY
+        try:
+            info = path.stat()
+            identity: Optional[Tuple] = (info.st_ino, info.st_size, info.st_mtime_ns)
+        except OSError:
+            identity = None
+        if identity != self._consents_of or self._consents is None:
+            if identity is None:
+                self._consents = Consents()
+            else:
+                try:
+                    self._consents = Consents.of(Registry(path).people)
+                except (OSError, ValueError):
+                    self._consents = self._consents or Consents()
+            self._consents_of = identity
+        return self._consents
 
     def _night_reported(self, row: Dict[str, Any], arrived: float) -> None:
         """A night's ``report`` row arrived at ``arrived`` (the writer's clock). It lifts

@@ -73,7 +73,7 @@ import os
 import stat
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Sequence, Tuple, Union
 
 from .record import DEFAULT_ROOT, FORGOTTEN
 
@@ -138,6 +138,134 @@ def consent_outdated(entry: Dict[str, Any]) -> str:
             f"the registry: python -m brain.research.participants consent NAME --consent-version "
             f"{CONSENT_VERSION} (on the Spark with its own accounts: sudo -u hbp-record ... --root "
             f"/srv/hbp/research; docs/operations.md, section 6)")
+
+
+# ------------------------------------------------------------------ what may be recorded
+#: Kinds of row whose ``text`` is the words of the one who acted (``who``; a heard line's
+#: ``speaker``): what a person who did not agree that their words may be recorded leaves
+#: out of the record.
+WORD_KINDS = ("heard", "request")
+
+
+def not_recorded(scope: str) -> str:
+    """What stands where a person's ``scope`` (one of ``RECORDED``) would have been
+    recorded but was not, for want of their consent: the record says so, and no more."""
+    return f"[not recorded: no consent to record their {scope}]"
+
+
+def withheld(entry: Dict[str, Any]) -> FrozenSet[str]:
+    """What may not be recorded about a registered person (of ``RECORDED``;
+    ``docs/research/consent.md``, "Anything you do not tick is not recorded about you, or
+    you cannot take part in that way"): nothing for the owner and the household (they take
+    part without a consent record); for a researcher or guest, every scope their consent
+    does not list, and every scope while they have no consent record or theirs is to an
+    older text (``consent_outdated``: nothing about them is recorded until they agree to
+    the current one); everything for one who withdrew."""
+    entry = entry or {}
+    if entry.get("withdrawn"):
+        return frozenset(RECORDED)
+    if entry.get("role") not in NEEDS_CONSENT:
+        return frozenset()
+    consent = entry.get("consent") or {}
+    if not consent or consent_outdated(entry):
+        return frozenset(RECORDED)
+    return frozenset(RECORDED) - set(consent.get("recorded") or [])
+
+
+def visit_refused(entry: Dict[str, Any]) -> str:
+    """Why a registered person may not visit the world in person, or "" when they may.
+    Their body's movement in the world is recorded and perceived wherever they go: one
+    who did not agree that their movement may be recorded cannot take part that way, and
+    neither can one whose consent is to an older text, until they agree to the current
+    one (``withheld``). They may still take part without a body of their own."""
+    entry = entry or {}
+    if "movement" not in withheld(entry) or entry.get("withdrawn"):
+        return ""
+    who = entry.get("pseudonym", "?")
+    outdated = consent_outdated(entry)
+    if outdated or not entry.get("consent"):
+        return (f"{who} visits again once they have read the consent text as it is now and agreed "
+                f"(version {CONSENT_VERSION}, docs/research/consent.md): until then nothing about them is "
+                f"recorded, and in the world their movement would be")
+    return (f"{who} did not agree that their movement in the world may be recorded, so they cannot visit it "
+            f"in person (docs/research/consent.md); they take part without a body of their own")
+
+
+class Consents:
+    """What may not be recorded about whom (``withheld``), by name: each registered name
+    and the nicknames its entry lists (``aliases``), found in any spelling of it
+    (``world.join_tokens.fold_name``). A name the registry does not have is withheld
+    nothing: it may take part, and its session says so (``contract.md`` §3).
+
+    ``row`` applies it to a record row as the record's writer is given it; the life reads
+    ``withheld`` for what reaches its memories (``brain/research/capture.py``,
+    ``withhold``)."""
+
+    def __init__(self, table: Optional[Dict[str, Iterable[str]]] = None):
+        from world.join_tokens import fold_name
+
+        #: ``{name: withheld scopes}``, only names withheld something.
+        self.table: Dict[str, FrozenSet[str]] = {str(n): frozenset(str(s) for s in scopes)
+                                                 for n, scopes in (table or {}).items() if scopes}
+        self._folded = {fold_name(n): scopes for n, scopes in self.table.items() if fold_name(n)}
+        self._finders: Dict[str, Any] = {}
+
+    @classmethod
+    def of(cls, people: Dict[str, Dict[str, Any]]) -> "Consents":
+        """The consents of a registry's people (``{name: entry}``)."""
+        table: Dict[str, FrozenSet[str]] = {}
+        for key, entry in (people or {}).items():
+            if str(key).startswith(FORGOTTEN):
+                continue                          # withdrawn: their name is nowhere
+            scopes = withheld(entry or {})
+            for name in [key, *[str(a) for a in (entry or {}).get("aliases") or []]]:
+                if scopes and str(name).strip():
+                    table[str(name).strip()] = scopes
+        return cls(table)
+
+    def __bool__(self) -> bool:
+        return bool(self.table)
+
+    def withheld(self, name: Any) -> FrozenSet[str]:
+        """The scopes not recorded about ``name`` (empty for anyone else)."""
+        from world.join_tokens import fold_name
+
+        return self._folded.get(fold_name(name), frozenset()) if isinstance(name, str) and name else frozenset()
+
+    def names(self, scope: str) -> List[str]:
+        """Every name withheld ``scope``."""
+        return sorted(n for n, scopes in self.table.items() if scope in scopes)
+
+    def as_table(self) -> Dict[str, List[str]]:
+        """``{name: [scopes]}`` as JSON holds it (the record's writer gives the life this)."""
+        return {name: sorted(scopes) for name, scopes in sorted(self.table.items())}
+
+    def _finder(self, scope: str):
+        if scope not in self._finders:
+            from .names import NameFinder
+
+            self._finders[scope] = NameFinder(self.names(scope))
+        return self._finders[scope]
+
+    def row(self, kind: str, data: Dict[str, Any], who: str = "") -> Dict[str, Any]:
+        """A record row's ``data`` as it may be recorded: the words of one who did not agree
+        that their words may be (a heard line they spoke, a request they made) and a
+        world event that names one who did not agree that their movement may be, each
+        replaced by ``not_recorded``, with ``withheld`` saying which. Anything else as it
+        is (the entity's own words and state are its own)."""
+        if not self.table or not isinstance(data, dict):
+            return data
+        out, kept = dict(data), set()
+        actor = data.get("speaker") if kind == "heard" and data.get("speaker") else who
+        if kind in WORD_KINDS and "words" in self.withheld(actor) and isinstance(out.get("text"), str):
+            out["text"] = not_recorded("words")
+            kept.add("words")
+        if kind == "world" and isinstance(out.get("text"), str) and self._finder("movement").holds(out["text"]):
+            out["text"] = not_recorded("movement")
+            kept.add("movement")
+        if kept:
+            out["withheld"] = sorted(set(out.get("withheld") or []) | kept)
+        return out
 
 
 def forgotten_key(pseudonym: str) -> str:
@@ -507,10 +635,25 @@ def issue_join_token(registry: Registry, who: str, root: PathLike) -> Tuple[str,
 
 
 def visitors(registry: Registry) -> Dict[str, Dict[str, str]]:
-    """Who may join the world under their own name: everyone active with a join token."""
+    """Who may join the world under their own name: everyone active with a join token who
+    may visit in person (``visit_refused``)."""
     return {key: {"sha256": entry["join"]["sha256"], "pseudonym": entry.get("pseudonym", "")}
             for key, entry in registry.active().items()
-            if isinstance(entry.get("join"), dict) and entry["join"].get("sha256")}
+            if isinstance(entry.get("join"), dict) and entry["join"].get("sha256") and not visit_refused(entry)}
+
+
+def refused_visitors(registry: Registry) -> Dict[str, str]:
+    """``{name: why}`` for everyone active who may not visit in person (``visit_refused``):
+    the visitors file lists them so, and the world refuses a join under their name (or a
+    nickname of theirs), saying why, with any token and whether or not guests are let in."""
+    out: Dict[str, str] = {}
+    for key, entry in registry.active().items():
+        why = visit_refused(entry)
+        if why and entry.get("role") in VISITS:
+            for name in [key, *[str(a) for a in entry.get("aliases") or []]]:
+                if name.strip():
+                    out[name.strip()] = why
+    return out
 
 
 def visitors_file(root: PathLike, given: Optional[PathLike] = None) -> Path:
@@ -521,16 +664,19 @@ def visitors_file(root: PathLike, given: Optional[PathLike] = None) -> Path:
 
 
 def write_visitors_file(registry: Registry, path: PathLike) -> Path:
-    """The world's visitors file (``world/join_tokens.py``): names and token digests, and
-    the digests of the names of people who withdrew (``Registry.withdrawn_names``), so the
-    world refuses a join under one of them. Owner-only — or 0640 in a record shared with
+    """The world's visitors file (``world/join_tokens.py``): names and token digests, the
+    digests of the names of people who withdrew (``Registry.withdrawn_names``), so the
+    world refuses a join under one of them, and those who may not visit in person with why
+    (``refused_visitors``: no consent to their movement being recorded, or consent to an
+    older text), whose joins it refuses too. Owner-only — or 0640 in a record shared with
     its readers' group, as the registry (``record.file_mode``), so the owner can copy it to
     the world PC."""
     from world.join_tokens import write_visitors
 
     from .record import file_mode
 
-    written = write_visitors(path, visitors(registry), withdrawn=registry.withdrawn_names())
+    written = write_visitors(path, visitors(registry), withdrawn=registry.withdrawn_names(),
+                             refused=refused_visitors(registry))
     mode = file_mode(written.parent)
     if mode != 0o600:
         os.chmod(written, mode)
