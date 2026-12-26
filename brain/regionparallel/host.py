@@ -390,7 +390,7 @@ class RegionHost:
         cfg = _config(header.get("cfg") or {})
         if self.media is not None:
             self._feature_reader = MediaReader(self.media, cfg)
-        served, failed = {}, {}
+        served, failed, geometry = {}, {}, {}
         self.encoders = {}
         for name, spec in (header.get("encoders") or {}).items():
             try:
@@ -398,8 +398,15 @@ class RegionHost:
                 if encoder is None:
                     encoder = build_encoder(spec, self.device)
                     self._built[key(spec)] = encoder
+                    if hasattr(encoder, "describe"):       # vision: the size it reads at
+                        self.log(f"region host: {name} reads {encoder.describe()}")
                 self.encoders[name] = encoder
                 served[name] = encoder.digest()
+                if hasattr(encoder, "image_size"):
+                    # What it really reads a frame at and hands on: the coordinator checks
+                    # it against what it asked for.
+                    geometry[name] = {"image_size": encoder.image_size, "pool": encoder.pool,
+                                      "side": encoder.side}
             except Exception as error:      # a missing model, no memory: say so
                 failed[name] = f"{type(error).__name__}: {error}"[:300]
         if self._feature_reader is None:
@@ -411,7 +418,8 @@ class RegionHost:
             served = {n: d for n, d in served.items() if n in needless}
             self.encoders = {n: e for n, e in self.encoders.items() if n in needless}
             # <<< speaker
-        connection.send("serving", "", encoders=served, failed=failed)
+        connection.send("serving", "", encoders=served, failed=failed,
+                        geometry={n: g for n, g in geometry.items() if n in served})
         self.log(f"region host: serving {', '.join(sorted(served)) or 'nothing'} on "
                  f"{self.device}" + (f" (failed: {failed})" if failed else ""))
 

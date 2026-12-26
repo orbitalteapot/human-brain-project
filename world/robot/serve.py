@@ -114,7 +114,7 @@ class RobotServer:
     """The bridge and its safety layer, served to one being at a time (module docstring)."""
 
     def __init__(self, config: Path, socket_path: Path = Path(SOCKET), status: Optional[Path] = Path(STATUS),
-                 allow_uid: Optional[int] = None, view: int = 224, log=print, realtime: Optional[bool] = None):
+                 allow_uid: Optional[int] = None, view: int = 448, log=print, realtime: Optional[bool] = None):
         self.config_path = Path(config)
         self.socket_path = Path(socket_path)
         self.status_path = Path(status) if status else None
@@ -340,7 +340,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--socket", type=Path, default=Path(SOCKET), help=f"where to serve it (default {SOCKET})")
     parser.add_argument("--status", type=Path, default=Path(STATUS), help=f"its status file (default {STATUS})")
     parser.add_argument("--allow-uid", type=int, default=None, help="the only account that may use it (the life's)")
-    parser.add_argument("--view", type=int, default=224, help="the camera's view before a being asks (default 224)")
+    parser.add_argument("--view", type=int, default=448,
+                        help="the camera's view before a being asks (default 448, the presets' eye)")
     parser.add_argument("--check", action="store_true",
                         help="only say whether the configuration would be served (its e-stop, its safety file)")
     return parser

@@ -148,7 +148,7 @@ def test_no_feature_host_spec_for_an_absent_sense():
     from brain.regions.sources import synthetic_features
 
     cfg = tiny("text,hearing", senses="pretrained", vision_encoder="stand-in:32",
-               hearing_encoder="stand-in:32", image_size=56, borrowed_hearing_layers=1)
+               hearing_encoder="stand-in:32", image_size=56, vision_grid=4, borrowed_hearing_layers=1)
     assert set(frozen.specs_for(cfg)) == {"hearing"}
     assert set(synthetic_features(cfg, 1, 2)) == {"hearing"}
     assert frozen.specs_for(dataclasses.replace(cfg, modalities="text")) == {}
@@ -197,7 +197,7 @@ def test_no_parameter_is_dead_with_borrowed_hearing_alone(video_file, text_dir, 
     from brain.regions.sources import LocalFeatures
 
     cfg = tiny("text,hearing", senses="pretrained", vision_encoder="stand-in:32",
-               hearing_encoder="stand-in:32", image_size=56, borrowed_hearing_layers=1,
+               hearing_encoder="stand-in:32", image_size=56, vision_grid=4, borrowed_hearing_layers=1,
                cerebellum_layers=1)
     source = LocalFeatures(frozen.specs_for(cfg), "cpu")
     trainer = trainer_for(cfg, features=source)
@@ -224,7 +224,7 @@ def test_no_parameter_is_dead_with_borrowed_sight_alone(video_file, text_dir, sp
     from brain.regions.sources import LocalFeatures
 
     cfg = tiny("text,vision", senses="pretrained", vision_encoder="stand-in:32",
-               hearing_encoder="stand-in:32", image_size=56, cerebellum_layers=1)
+               hearing_encoder="stand-in:32", image_size=56, vision_grid=4, cerebellum_layers=1)
     trainer = trainer_for(cfg, features=LocalFeatures(frozen.specs_for(cfg), "cpu"))
     trainer.curriculum.experience_seconds = cfg.target_experience_seconds * 0.9
     model = trainer.model
@@ -522,7 +522,7 @@ def test_a_conversation_has_no_camera_or_microphone_for_an_absent_sense(made, tm
 
 def test_an_absent_sense_is_never_reported_dark(tmp_path):
     cfg = tiny("text,hearing", senses="pretrained", vision_encoder="stand-in:32",
-               hearing_encoder="stand-in:32", image_size=56, borrowed_hearing_layers=1)
+               hearing_encoder="stand-in:32", image_size=56, vision_grid=4, borrowed_hearing_layers=1)
     session = _session(cfg, tmp_path)
     told = []
     session.senses_reporter = lambda word, usable, why: told.append((word, usable))

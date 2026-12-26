@@ -343,6 +343,22 @@ def face_in_view(detection: Detection, frame: Optional[CameraFrame], distance: f
     return [round(v, 4) for v in (left, top, right, bottom)]
 
 
+def square_frame(frame: Optional[CameraFrame]):
+    """The colour frame's centre square at the camera's own resolution, ``[s, s, 3]``
+    uint8 (a view of the frame's bytes, not a copy), or None: what ``square_view`` shrinks
+    to the view, kept for a face's crop (``Observation.full_view``, ``brain/memory/faces.py``)."""
+    if frame is None or frame.color is None or not frame.width or not frame.height:
+        return None
+    import numpy as np
+
+    image = np.frombuffer(frame.color, dtype=np.uint8)
+    if image.size != frame.width * frame.height * 3:
+        return None
+    side = min(frame.width, frame.height)
+    top, left = (frame.height - side) // 2, (frame.width - side) // 2
+    return image.reshape(frame.height, frame.width, 3)[top:top + side, left:left + side]
+
+
 def square_view(frame: Optional[CameraFrame], size: int) -> Optional[bytes]:
     """The colour frame as the contract's view: centre-cropped square, ``size`` pixels a
     side, RGB8 (nearest neighbour: no dependency beyond numpy)."""

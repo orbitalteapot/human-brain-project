@@ -695,21 +695,47 @@ renders = pytest.mark.skipif(GODOT is None or shutil.which("xvfb-run") is None,
 
 
 @renders
-def test_godot_renders_the_beings_eyes():
+@pytest.mark.parametrize("size", [224, 448])
+def test_godot_renders_the_beings_eyes(size):
+    """At 224 px, and at 448 px, the presets' eye now (DINOv2 reads 448)."""
     np = pytest.importorskip("numpy")
     server = GodotWorld(render=True)
     try:
-        world = server.client(view_size=224, timeout=120)
+        world = server.client(view_size=size, timeout=120)
         obs = world.join("Ada")
-        assert obs.view is not None and len(obs.view) == VIEW and obs.view_size == 224
+        assert obs.view is not None and len(obs.view) == size * size * 3 and obs.view_size == size
         world.place("Ada", 6.0, 5.6, 1.5708)                                      # the hall, facing the mirror
-        first = np.frombuffer(world.act("Ada", Action()).view, dtype=np.uint8).reshape(224, 224, 3)
+        first = np.frombuffer(world.act("Ada", Action()).view, dtype=np.uint8).reshape(size, size, 3)
         assert first.std() > 5.0                                                   # a picture, not a fill
         for _ in range(4):
             obs = world.act("Ada", Action(turn=1.0))
-        turned = np.frombuffer(obs.view, dtype=np.uint8).reshape(224, 224, 3)
+        turned = np.frombuffer(obs.view, dtype=np.uint8).reshape(size, size, 3)
         assert np.abs(turned.astype(int) - first.astype(int)).mean() > 5.0      # it sees what it turned to
         world.close()
+    finally:
+        out = server.output()
+        server.close()
+    assert "SCRIPT ERROR" not in out, out[-4000:]
+
+
+@renders
+def test_a_being_back_with_sharper_eyes_gets_views_at_their_size():
+    """A life restarted with sharper sight (224 to 448 px) takes its body back in a world
+    that kept running: its eyes are made again at the size it asks, not left at the old one
+    (whose views would arrive under the new size's name)."""
+    np = pytest.importorskip("numpy")
+    server = GodotWorld(render=True)
+    try:
+        before = server.client(view_size=224, timeout=120)
+        assert before.join("Ada").view_size == 224
+        before.close()
+        after = server.client(view_size=448, timeout=120)
+        obs = after.join("Ada")
+        after.place("Ada", 6.0, 5.6, 1.5708)
+        obs = after.act("Ada", Action())
+        assert obs.view_size == 448 and len(obs.view) == 448 * 448 * 3
+        assert np.frombuffer(obs.view, dtype=np.uint8).std() > 5.0
+        after.close()
     finally:
         out = server.output()
         server.close()

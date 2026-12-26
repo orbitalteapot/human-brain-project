@@ -52,14 +52,17 @@ there, chosen by a flag:
                         byte crosses the network, which then bounds the whole run, and
                         it says so with the numbers before starting.
 
-**224p for borrowed senses** (``--resolution 224``). The presets from 16 GB up read the
-life through DINOv2, which looks at 224x224 (``senses=pretrained``); at 112 it would be
-interpolating up from a quarter of the pixels it was trained on. ``--resolution 224``
-keeps a 256-pixel short side for the same crop margin as 128 gives 112. The archive
+**448p for borrowed senses** (``--resolution 448``). The presets from 16 GB up read the
+life through DINOv2 at 448x448 (``senses=pretrained``, ``image_size`` 448: 32x32 patches
+pooled 4x4 to the brain's 8x8 scene grid); a 224p archive would be interpolated up from
+a quarter of the pixels the eyes now take, and 112 from a sixteenth. ``--resolution 448``
+keeps a 512-pixel short side for the same crop margin as 128 gives 112; ``--resolution
+224`` (256p) is for a brain set to read 224 px (``--set image_size=224``). The archive
 grows less than the pixel count does — H.264 at a fixed quality spends roughly
 pixels^0.75 — so ``archive_estimate``: ~80 MB per hour at 128p (14 TB for 175,000
-hours), ~200 MB per hour at 256p (~35 TB), audio included. The feature hosts each read
-their own copy, so it is that size on every host that serves vision.
+hours), ~200 MB per hour at 256p (~35 TB), ~540 MB per hour at 512p (~94 TB), audio
+included. The feature hosts each read their own copy, so it is that size on every host
+that serves vision.
 
 **The sound only** (``--modalities text,hearing``). A brain made without sight never
 decodes a frame, so no video is transcoded at all: each file becomes its 16 kHz mono
@@ -97,7 +100,7 @@ ARCHIVE_BYTES = 350e12
 
 #: The short side kept for each resolution the senses read: the loader centre-crops
 #: to the resolution, and the margin is what makes the crop a crop.
-RESOLUTIONS = {112: 128, 224: 256}
+RESOLUTIONS = {112: 128, 224: 256, 448: 512}
 #: The life as the docs measure it, and what an hour of it is at 128p (14 TB in all).
 LIFE_HOURS = 175_000
 AUDIO_BYTES_PER_HOUR = 32_000 / 8 * 3600          # 16 kHz mono AAC at ~32 kbit/s
@@ -516,8 +519,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--height", type=int, default=None,
                         help="short side in pixels (default: from --resolution)")
     parser.add_argument("--resolution", type=int, default=112, choices=sorted(RESOLUTIONS),
-                        help="what the senses read: 112 (grown vision) or 224 (DINOv2, "
-                             "borrowed senses); sets the short side to 128 or 256")
+                        help="what the senses read: 112 (grown vision), 448 (DINOv2, the "
+                             "borrowed senses' presets) or 224 (DINOv2 set to 224 px); sets "
+                             "the short side to 128, 512 or 256")
     parser.add_argument("--crf", type=int, default=28, help="H.264 quality, lower is better")
     parser.add_argument("--rate", type=int, default=16_000, help="audio sample rate")
     parser.add_argument("--workers", type=int, default=8,

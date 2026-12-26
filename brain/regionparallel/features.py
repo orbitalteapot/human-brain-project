@@ -137,6 +137,20 @@ class _Worker:
         return (self.rate or 0.0) if rates_known else self.prior
 
 
+def _odd_geometry(spec: dict, said: Optional[dict]) -> str:
+    """Why a host's vision encoder does not read frames as ``spec`` asks (its size, its
+    pool), or "" — also when the host does not say (the fingerprint, which holds both, is
+    checked then)."""
+    if not isinstance(said, dict) or spec.get("kind") != "dinov2":
+        return ""
+    for name in ("image_size", "pool"):
+        if name in said and name in spec and int(said[name]) != int(spec[name]):
+            return (f"its vision encoder reads frames at {said.get('image_size')} px pooled "
+                    f"{said.get('pool')}x{said.get('pool')}, not the {spec.get('image_size')} px "
+                    f"pooled {spec.get('pool')}x{spec.get('pool')} asked for")
+    return ""
+
+
 def can_hold(capabilities: dict, spec: dict) -> Tuple[bool, str]:
     """Whether a host can hold an encoder: its largest GPU in fp16, else half its RAM
     in fp32 (on the CPU, slower). A stand-in is small enough for anything."""
@@ -425,15 +439,24 @@ class FeaturePool:
         kind = header.get("type")
         if kind == "serving":
             digests = header.get("encoders") or {}
+            geometry = header.get("geometry") or {}
             accepted = {}
             for encoder, digest in digests.items():
+                odd = _odd_geometry(self.specs.get(encoder) or {}, geometry.get(encoder))
+                if odd:
+                    # It does not read frames as asked (a host of other code): its features
+                    # would be another sense, whatever its weights.
+                    self.refused[f"{worker.name}/{encoder}"] = odd
+                    self.log(f"!! {worker.name}: {odd}; not used for {encoder}")
+                    continue
                 reference = self.reference.setdefault(encoder, digest)
                 if digest == reference:
                     accepted[encoder] = digest
                 else:
                     self.refused[f"{worker.name}/{encoder}"] = (
-                        f"its {encoder} encoder's weights differ from the other hosts' "
-                        f"({digest} ≠ {reference})")
+                        f"its {encoder} encoder is not the other hosts' function: its weights, "
+                        f"or the size it reads frames at and its pool, differ ({digest} ≠ "
+                        f"{reference})")
                     self.log(f"!! {worker.name}: {self.refused[f'{worker.name}/{encoder}']}; "
                              f"not used for {encoder}")
             for encoder, reason in (header.get("failed") or {}).items():

@@ -5,7 +5,11 @@ stable feature space. This is where the life gets one. When it sees a person who
 is turned towards it, the world says where that face is in its view (``Seen.face``: the
 reference world and the realistic world from where each body's head is; a robot from its
 detector's face box, checked against the camera's depth, ``world/robot/perception.py``).
-The life crops its view there and asks the **borrowed vision encoder** for the crop's
+The life crops the eye's own frame there — the view at its full resolution (448 px a side
+at the presets that borrow vision), or a robot camera's frame where it is sharper than the
+view (``Observation.full_view``, set by the robot's bridge in this process), never the
+encoder's resized input — resizes the crop to the encoder's input size (``frozen.fit``:
+what the encoder would do itself) and asks the **borrowed vision encoder** for the crop's
 features — DINOv2, frozen, on the feature hosts (the GPU PC), the same function that sees
 everything else it sees, reached the way its senses and its voice prints are
 (``Brain.feature_source``: ``HostFeatures``, or this machine only with
@@ -43,7 +47,11 @@ import numpy as np
 
 PREFIX = "face:"
 VISION = "vision"
-#: A face narrower than this many pixels of the view is not made out.
+#: A face narrower than this many pixels of the eye's frame is not made out. A floor on
+#: what the frame holds of the face, in pixels on purpose — not a distance: sharper eyes
+#: make out a face farther away (at 224 px a face is 8 pixels at ~3 m, at 448 px at ~6 m:
+#: ``docs/people.md``, "Faces"). Not lowered with the sharper sight: nothing here measured
+#: DINOv2 on faces under 8 pixels (``scripts/measure_faces.py`` runs where it is cached).
 MIN_PIXELS = 8
 #: Seconds between two looks at the same person's face.
 EVERY = 2.0
@@ -113,13 +121,34 @@ def crop(view, box: Sequence[float], size: int = 0, margin: float = MARGIN,
     return out
 
 
-def embed_with(encoder, image: np.ndarray) -> Tuple[str, np.ndarray]:
-    """``(cue, unit embedding)`` of a face crop by a built ``VisionEncoder`` on this
-    machine — what ``scripts/measure_faces.py`` and the tests use; the life asks its hosts."""
+def as_input(image: np.ndarray, size: int = 0):
+    """A face crop (``[h, w, 3]`` uint8) as the encoder's input ``[1, 1, 3, size, size]``
+    in [0, 1]: resized to the encoder's input size as the encoder itself resizes
+    (``frozen.fit``), so what goes to a host is what it reads (``size`` 0: as it is)."""
     import torch
 
     pixels = torch.from_numpy(np.ascontiguousarray(image)).float().div(255.0)
-    out = encoder(pixels.permute(2, 0, 1).reshape(1, 1, 3, *image.shape[:2]))
+    pixels = pixels.permute(2, 0, 1).unsqueeze(0)
+    if size:
+        from ..regions.frozen import fit
+
+        pixels = fit(pixels, int(size)).clamp(0.0, 1.0)
+    return pixels.reshape(1, 1, 3, *pixels.shape[-2:])
+
+
+def input_size(source) -> int:
+    """The vision encoder's input size a feature source serves (its spec's), or 0."""
+    specs = getattr(source, "specs", None) or {}
+    try:
+        return int((specs.get(VISION) or {}).get("image_size") or 0)
+    except (TypeError, ValueError, AttributeError):
+        return 0
+
+
+def embed_with(encoder, image: np.ndarray) -> Tuple[str, np.ndarray]:
+    """``(cue, unit embedding)`` of a face crop by a built ``VisionEncoder`` on this
+    machine — what ``scripts/measure_faces.py`` and the tests use; the life asks its hosts."""
+    out = encoder(as_input(image, getattr(encoder, "image_size", 0)))
     cls = out["cls"].reshape(-1).float().numpy()
     return cue_for(encoder.digest()), unit(cls)
 
@@ -187,11 +216,7 @@ class FaceListener:
         if self.clock() < self._retry_at:
             return None
         try:
-            import torch
-
-            pixels = torch.from_numpy(np.ascontiguousarray(image)).float().div(255.0)
-            out = source.encode(VISION, pixels.permute(2, 0, 1).reshape(1, 1, 3, *image.shape[:2]),
-                                wait=False)
+            out = source.encode(VISION, as_input(image, input_size(source)), wait=False)
         except Exception as error:     # a host that left mid-request, an encoder that failed
             self._retry_at = self.clock() + RETRY_AFTER
             self._unavailable(f"the vision encoder could not be used ({type(error).__name__}: "
@@ -210,15 +235,21 @@ class FaceListener:
         return cue, unit(cls)
 
     def cues(self, view, box: Sequence[float], size: int = 0, key: str = "",
-             now: Optional[float] = None) -> Dict[str, np.ndarray]:
+             now: Optional[float] = None, full=None) -> Dict[str, np.ndarray]:
         """The face cue of the face at ``box`` in ``view``: ``{"face:<fingerprint>": embedding}``,
         or nothing (no face to see, too small, looked at less than ``every`` seconds ago
-        when ``key`` names whose face it is, or no encoder)."""
+        when ``key`` names whose face it is, or no encoder). ``full``: the eye's frame at a
+        higher resolution than ``view`` with the same framing (a robot camera's square,
+        ``[s, s, 3]`` uint8), cropped instead when it is there."""
         if not box:
             return {}
         if key and not self.due(key, now):
             return {}
-        image = crop(view, box, size, min_pixels=self.min_pixels)
+        sharper = as_image(full) if full is not None else None
+        if sharper is not None and sharper.shape[0] > (int(size) or 0):
+            image = crop(sharper, box, min_pixels=self.min_pixels)
+        else:
+            image = crop(view, box, size, min_pixels=self.min_pixels)
         if image is None:
             return {}
         if key:

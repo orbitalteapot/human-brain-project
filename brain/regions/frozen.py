@@ -19,8 +19,9 @@ agency must not import the region-parallel package even indirectly.
 The interface is one call on a batch of raw windows:
 
 ``VisionEncoder``   ``video [N, T, 3, H, W]`` in [0, 1] → ``patches [N, T, P, D]`` (the
-                    patch tokens, average-pooled ``pool``×``pool`` — 16×16 at 224 px
-                    pooled 2×2 is 64 per frame) and ``cls [N, T, D]``, in fp16
+                    patch tokens, average-pooled ``pool``×``pool`` to the scene grid —
+                    32×32 at 448 px pooled 4×4, or 16×16 at 224 px pooled 2×2, is 64 per
+                    frame) and ``cls [N, T, D]``, in fp16
 ``HearingEncoder``  ``audio [N, S]`` at 16 kHz → ``frames [N, F, D]``: Whisper's
                     log-mel, its encoder, frames average-pooled ``pool``× (2 s → 100
                     encoder frames → 25 at 4×), in fp16
@@ -41,9 +42,20 @@ the hub offline for the load: ``brain.hub``; the owner fetches them once with
 ``scripts/fetch_models.py``); ``{"kind": "dinov2", "stand_in": {...}, "seed": 0}`` builds
 a small randomly initialised model from a config (what the tests use: nothing is
 downloaded). ``digest()`` fingerprints the weights in fp32, before they are cast for the
-device, and the coordinator refuses a host whose fingerprint differs from the others' —
-features from two different functions would be one sense seeing two worlds, while a GPU
-host in fp16 and a CPU host in fp32 serve the same function and may work side by side.
+device — and for vision the size it reads a frame at and its pool, which make another
+function of the same weights — and the coordinator refuses a host whose fingerprint
+differs from the others' — features from two different functions would be one sense
+seeing two worlds (a 224 px host beside a 448 px one), while a GPU host in fp16 and a CPU
+host in fp32 serve the same function and may work side by side.
+
+**DINOv2 at 448 px.** Its checkpoints carry a 37×37 position table (518 px, the size its
+training ended at); ``transformers``' ``Dinov2Embeddings`` interpolates the table
+(bicubic, in fp32) to whatever grid a frame gives, with no flag to pass (5.27.1, as
+installed here: ``interpolate_pos_encoding`` is called on every forward and returns the
+table unchanged only when the grids agree). So 224 px reads it at 16×16 and 448 px at
+32×32, both interpolated from 37×37. ``VisionEncoder`` checks the tokens it gets back are
+the frame's grid, so a library that did not interpolate fails loudly rather than seeing
+a cut-off table.
 
 Whisper's encoder is built for 30 s of audio (1,500 positions). A window is 2 s, so its
 positional table is cut to the window's length — the encoder then runs on 100 positions
@@ -72,6 +84,13 @@ _CONSTRUCTED: Dict[str, int] = {}
 def constructed() -> int:
     """How many frozen encoders this process has built."""
     return sum(_CONSTRUCTED.values())
+
+
+def geometry_digest(weights: str, image_size: int, pool: int) -> str:
+    """A vision encoder's fingerprint: its weights', with the size it reads a frame at and
+    the pool it hands the scene grid through."""
+    text = f"{weights}|image {int(image_size)}|pool {int(pool)}"
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
 def _digest(module: torch.nn.Module) -> str:
@@ -129,6 +148,24 @@ class _Frozen:
         return self(windows)
 
 
+def fit(pixels: torch.Tensor, size: int) -> torch.Tensor:
+    """Frames ``[N, 3, H, W]`` in [0, 1] at ``size`` x ``size``: how the vision encoder
+    resizes what it is given (bilinear, antialiased), so a caller that resizes first — a
+    face's crop (``brain/memory/faces.py``) — gives the encoder exactly what it would have
+    made itself."""
+    if pixels.shape[-1] == size and pixels.shape[-2] == size:
+        return pixels
+    return F.interpolate(pixels.float(), size=(size, size), mode="bilinear",
+                         align_corners=False, antialias=True)
+
+
+#: Frames through DINOv2 at once at 224 px; fewer at a larger size (a quarter at 448), so a
+#: shard's frames (``sequence_length`` x ``video_frames``, 128 at the presets) hold the
+#: same working memory on the host at any size. Each frame is its own forward: the
+#: features do not depend on the chunk.
+FRAMES_PER_PASS = 64
+
+
 class VisionEncoder(_Frozen):
     """DINOv2 over each frame of a window."""
 
@@ -140,26 +177,57 @@ class VisionEncoder(_Frozen):
         self.pool = int(spec.get("pool", 2))
         self.patch = int(self.model.config.patch_size)
         self.registers = int(getattr(self.model.config, "num_register_tokens", 0) or 0)
+        self.chunk = max(1, int(FRAMES_PER_PASS * (224.0 / self.image_size) ** 2))
+        # The size and the pool make another function of the same weights: in the
+        # fingerprint, so a 224 px host and a 448 px host are never one sense.
+        self._fingerprint = geometry_digest(self._fingerprint, self.image_size, self.pool)
+
+    @property
+    def side(self) -> int:
+        """Patches a side of the scene grid it hands a sense."""
+        return self.image_size // self.patch // self.pool
+
+    @property
+    def table_side(self) -> int:
+        """Patches a side of the position table the model was made with."""
+        positions = int(self.model.embeddings.position_embeddings.shape[1]) - 1
+        return int(round(positions ** 0.5))
+
+    def describe(self) -> str:
+        grid = self.image_size // self.patch
+        return (f"{self.image_size} px, {grid}x{grid} patches (position table {self.table_side}x"
+                f"{self.table_side}{', interpolated' if self.table_side != grid else ''}) pooled "
+                f"{self.pool}x{self.pool} to {self.side}x{self.side}")
 
     @torch.inference_mode()
     def features(self, video: torch.Tensor) -> Dict[str, torch.Tensor]:
         batch, frames = video.shape[:2]
-        pixels = video.reshape(batch * frames, *video.shape[2:]).to(self.device, torch.float32)
-        if pixels.shape[-1] != self.image_size or pixels.shape[-2] != self.image_size:
-            pixels = F.interpolate(pixels, size=(self.image_size, self.image_size),
-                                   mode="bilinear", align_corners=False, antialias=True)
+        flat = video.reshape(batch * frames, *video.shape[2:])
+        parts = [self._frames(flat[i:i + self.chunk]) for i in range(0, flat.shape[0], self.chunk)]
+        patches = torch.cat([p[0] for p in parts]) if len(parts) > 1 else parts[0][0]
+        cls = torch.cat([p[1] for p in parts]) if len(parts) > 1 else parts[0][1]
+        return {"patches": patches.reshape(batch, frames, -1, patches.shape[-1]),
+                "cls": cls.reshape(batch, frames, -1)}
+
+    def _frames(self, pixels: torch.Tensor):
+        """One pass: frames ``[n, 3, H, W]`` → ``(patches [n, P, D], cls [n, D])`` in fp16."""
+        pixels = fit(pixels.to(self.device, torch.float32), self.image_size)
         mean = torch.tensor(IMAGENET_MEAN, device=self.device).view(1, 3, 1, 1)
         std = torch.tensor(IMAGENET_STD, device=self.device).view(1, 3, 1, 1)
         hidden = self.model(pixel_values=((pixels - mean) / std).to(self.dtype)).last_hidden_state
         side = self.image_size // self.patch
+        if hidden.shape[1] != 1 + self.registers + side * side:
+            raise RuntimeError(
+                f"DINOv2 gave {hidden.shape[1] - 1 - self.registers} patch tokens for a "
+                f"{self.image_size} px frame, not {side * side}: this transformers does not "
+                f"interpolate its {self.table_side}x{self.table_side} position table")
         cls = hidden[:, 0]
-        patches = hidden[:, 1 + self.registers:].reshape(batch * frames, side, side, -1)
+        patches = hidden[:, 1 + self.registers:].reshape(pixels.shape[0], side, side, -1)
         if self.pool > 1:
             patches = F.avg_pool2d(patches.permute(0, 3, 1, 2).float(), self.pool)
             patches = patches.permute(0, 2, 3, 1)
-        patches = patches.reshape(batch, frames, -1, patches.shape[-1])
-        return {"patches": patches.to(torch.float16),
-                "cls": cls.reshape(batch, frames, -1).to(torch.float16)}
+        return (patches.reshape(pixels.shape[0], -1, patches.shape[-1]).to(torch.float16),
+                cls.to(torch.float16))
 
     @classmethod
     def build(cls, spec: dict, device="cpu") -> "VisionEncoder":
@@ -409,11 +477,25 @@ def to_device(encoder: _Frozen, device) -> _Frozen:
 
 
 # --------------------------------------------------------------------- the specs
-def pretrained_specs(image_size: int = 224, window_seconds: float = 2.0) -> Dict[str, dict]:
+#: DINOv2's patch, in pixels (ViT-S/B/L/g /14).
+DINOV2_PATCH = 14
+#: The scene grid the brain sees, patches a side (``Config.vision_grid``).
+SCENE_GRID = 8
+
+
+def vision_pool_for(image_size: int, patch: int = DINOV2_PATCH, grid: int = SCENE_GRID) -> int:
+    """The pool that brings a frame's patch grid to ``grid`` a side: ``image_size / patch /
+    grid`` (2 at 224 px, 4 at 448 px for DINOv2's 14-pixel patches and an 8x8 grid), at
+    least 1 — a frame with fewer patches than the grid is handed whole."""
+    return max(1, (int(image_size) // int(patch)) // max(int(grid), 1))
+
+
+def pretrained_specs(image_size: int = 448, window_seconds: float = 2.0,
+                     grid: int = SCENE_GRID) -> Dict[str, dict]:
     """The owner's choice: DINOv2 ViT-B/14 and Whisper large-v3-turbo's encoder."""
     return {
         VISION: {"kind": "dinov2", "name": "facebook/dinov2-base",
-                 "image_size": image_size, "pool": 2},
+                 "image_size": image_size, "pool": vision_pool_for(image_size, DINOV2_PATCH, grid)},
         HEARING: {"kind": "whisper", "name": "openai/whisper-large-v3-turbo",
                   "window_seconds": window_seconds, "pool": 4},
     }
@@ -486,7 +568,8 @@ def feature_width(spec: dict) -> int:
 
 
 def grid_side(spec: dict) -> int:
-    """Patches per side of a frame's pooled grid (8 for DINOv2/14 at 224 px, 2x2)."""
+    """Patches per side of a frame's pooled grid: the scene grid (8 for DINOv2/14 at 448 px
+    pooled 4x4, and at 224 px pooled 2x2)."""
     patch = int((spec.get("stand_in") or {}).get("patch_size", 14))
     return int(spec.get("image_size", 224)) // patch // int(spec.get("pool", 2))
 
@@ -515,7 +598,7 @@ def specs_for(cfg) -> Dict[str, dict]:
 
     made_with = senses(cfg)    # a sense it was made without has no encoder, no host
     out = {}
-    for modality, field, kind, pool in ((VISION, "vision_encoder", "dinov2", cfg.vision_pool),
+    for modality, field, kind, pool in ((VISION, "vision_encoder", "dinov2", 0),
                                         (HEARING, "hearing_encoder", "whisper", cfg.hearing_pool)):
         if modality not in made_with:
             continue
@@ -528,12 +611,21 @@ def specs_for(cfg) -> Dict[str, dict]:
             seed = int(parts[2]) if len(parts) > 2 and parts[2] else 0
             spec = stand_in_specs(image_size=image, window_seconds=seconds, width=width,
                                   seed=seed)[modality]
-            spec["pool"] = int(pool)
+            if pool:
+                spec["pool"] = int(pool)
         else:
             spec = pretrained_specs(image, seconds)[modality]
             spec["name"] = value or spec["name"]
-            spec["pool"] = int(pool)
+            if pool:
+                spec["pool"] = int(pool)
         if spec.get("kind") != kind:
             raise ValueError(f"{field} must be a {kind} encoder, got {spec.get('kind')!r}")
+        if modality == VISION and not value.startswith("{"):
+            # The pool follows the image size, to the scene grid the brain is made with
+            # (``cfg.vision_grid``); a config that fixed the pool keeps it.
+            patch = int((spec.get("stand_in") or {}).get("patch_size", DINOV2_PATCH))
+            fixed = int(getattr(cfg, "vision_pool", 0) or 0)
+            spec["pool"] = fixed or vision_pool_for(image, patch, int(getattr(cfg, "vision_grid",
+                                                                              SCENE_GRID)))
         out[modality] = spec
     return out
