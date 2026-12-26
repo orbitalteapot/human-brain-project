@@ -18,7 +18,8 @@ and scripts/): each test fails without its fix.
 * a life restarted in a container, where it gets the same process id as the life before it,
   sweeps that life's day frames (``brain/embodiment/life.py``: ``sweep_day_frames``);
 * the activity chooser keeps its newest choices, not every one its life made
-  (``ActivityChooser.choices``);
+  (``ActivityChooser.choices``), and counts the words it meets within a bound
+  (``ActivityChooser.vocabulary``);
 * the toolbox keeps the newest results of its calls, not every one its life made
   (``ToolBox.history``), and a save of its tools cut short keeps the approvals it had
   (``ToolBox.save_authored``);
@@ -484,6 +485,28 @@ def test_the_chooser_keeps_its_newest_choices_not_every_one_its_life_made():
         assert chooser.fill(Action(verb="read"), obs).target == "book1"
     assert len(chooser.choices) <= 200 and chooser.choices[-1][0] == 999
     assert chooser.state()["choices"] == chooser.choices
+
+
+def test_the_chooser_counts_the_words_it_meets_within_a_bound():
+    """How much of what it reads is new is judged against every word the chooser has met:
+    every distinct word of every film, book and page was counted, kept and saved for as long
+    as it lived."""
+    from brain.embodiment.activities import ActivityChooser
+    from world.api import Media
+
+    chooser = ActivityChooser(seed=0)
+    for _ in range(50):
+        chooser.error(Media(source="book", title="Moomins", item="b1", text="zebra"), [])
+    for n in range(30_000):                                        # 30,000 different words
+        word = "word" + "".join(chr(97 + n // 26 ** k % 26) for k in range(4))
+        chooser.error(Media(source="book", title="Moomins", item="b1", text=word), [])
+    page = Media(source="book", title="Moomins", item="b1", text="quokka")
+    assert chooser.error(page, []) == 1.0                          # a word never met: all new
+    assert len(chooser.vocabulary) <= 20_000, "every word it ever met"
+    assert chooser.vocabulary["zebra"] == 50 and chooser.vocabulary["quokka"] == 1
+    again = ActivityChooser(seed=0)
+    again.load_state(chooser.state())
+    assert again.vocabulary == chooser.vocabulary
 
 
 # ------------------------------------------------------------------ the toolbox
