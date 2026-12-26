@@ -750,15 +750,9 @@ from `git clone` to `./hbp restore` (the tiny brain named in the world, a resear
 paused by the welfare rule, forgotten, the owner's commit merged into the life's clone, a
 backup restored), with what it found and what changed.
 
-**On GitHub** (`.github/workflows/ci.yml`), every push and pull request runs the test suite
-on Ubuntu 24.04 with Python 3.13 and PyTorch's CPU wheels: the files that need no Godot in
-four shards, balanced by how long each file took (`scripts/ci_shards.py`, its timings in
-`scripts/ci_durations.json`, refreshed from the shards' JUnit reports with `--update`), and
-the files that run the realistic world in a Godot job of three shards, with Godot 4.4.1 fetched
-by `world/realistic/get_godot.py` from Godot's own release (its SHA-512 checked) and a display
-from `xvfb-run`. The containers (`HBP_DOCKER_TESTS=1`) run there only when started by hand
-(Actions, CI, "Run workflow"). A push that changes only documents or pictures skips that
-suite; `.github/workflows/docs.yml` runs the documents' own checks for it in seconds instead
-(every README link and picture resolves, and its first steps name commands that exist). Run
-one shard here as CI does:
-`OMP_NUM_THREADS=1 python -m pytest $(python scripts/ci_shards.py --shard 1 --of 4)`.
+**Running the tests.** `OMP_NUM_THREADS=1 python -m pytest -q` runs the whole suite on one
+machine. The tests that run the realistic world need Godot 4.4.1 (`GODOT_BIN`, or
+`python world/realistic/get_godot.py`, which fetches it from Godot's own release and checks
+its SHA-512) and, on a machine without a screen, a display from `xvfb-run -a`; without
+Godot they are skipped. The containers' tests run only with `HBP_DOCKER_TESTS=1`. There is
+no CI service: the suite is run before a change is pushed.

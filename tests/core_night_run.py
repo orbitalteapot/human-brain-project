@@ -463,9 +463,11 @@ def spark(ports, folder: Path, shard_pid: int) -> None:
     from brain.agency import practice as P
 
     before = {k: v.clone() for k, v in pipe.whole_state(split)[0].items()}
-    practised = P.practice_night(split, folder / "learned" / "journal.txt", folder / "text", minutes=0.1,
+    # Bounded by its items and steps, not by the clock: 6 s of practice was 1.3 s of work here,
+    # and no learning at all on a machine five times slower (a loaded one).
+    practised = P.practice_night(split, folder / "learned" / "journal.txt", folder / "text", minutes=5.0,
                                  max_forgetting=float("-inf"), config=P.PracticeConfig(items=6),
-                                 eval_windows=4, seed=0)
+                                 eval_windows=4, seed=0, max_steps=2)
     report["practice"] = {"items": practised["items"], "slept": practised.get("slept"),
                           "kept": practised["kept"],
                           "restored": relative(before, pipe.whole_state(split)[0])[0]}
