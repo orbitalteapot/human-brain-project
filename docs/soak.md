@@ -549,8 +549,7 @@ A session naming them is refused (403, saying they withdrew; `Registry.check`, t
 (`participants add`): a new pseudonym, never the old one, and the digest goes. The salt is in
 the files, not in a secret apart: the world PC must test names too, and the visitors file is
 read where the registry is. One of the household under a registered person's name, or the
-other way round, is refused too. `participants refuse NAME` adds the digest for a withdrawal
-made before. Docs: `docs/research/governance.md`, "Someone who withdrew". Tests:
+other way round, is refused too. Docs: `docs/research/governance.md`, "Someone who withdrew". Tests:
 `tests/test_research_join.py` (`test_one_who_withdrew_is_refused_by_name_until_they_consent_again`,
 `test_one_of_the_house_is_not_taken_for_a_registered_person`), `tests/test_security_join.py`
 (`test_a_join_under_the_name_of_one_who_withdrew_is_refused_saying_so`).

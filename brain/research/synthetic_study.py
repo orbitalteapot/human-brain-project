@@ -37,11 +37,11 @@ REGISTRY = {
     "version": 1,
     "people": {
         "Anna": {"pseudonym": "R01", "role": "researcher", "withdrawn": None,
-                 "consent": {"date": "2027-01-04", "text_version": "2", "recorded": ["words", "movement"]}},
+                 "consent": {"date": "2027-01-04", "text_version": "1", "recorded": ["words", "movement"]}},
         "Ben": {"pseudonym": "R02", "role": "researcher", "withdrawn": None,
-                "consent": {"date": "2027-01-04", "text_version": "2", "recorded": ["words", "movement"]}},
+                "consent": {"date": "2027-01-04", "text_version": "1", "recorded": ["words", "movement"]}},
         "Cleo": {"pseudonym": "R03", "role": "researcher", "withdrawn": None,
-                 "consent": {"date": "2027-01-04", "text_version": "2", "recorded": ["words", "movement"]}},
+                 "consent": {"date": "2027-01-04", "text_version": "1", "recorded": ["words", "movement"]}},
         "Owner": {"pseudonym": "O01", "role": "owner", "consent": None, "withdrawn": None},
     },
 }

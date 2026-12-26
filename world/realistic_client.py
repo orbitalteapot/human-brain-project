@@ -86,8 +86,6 @@ TOKEN_FILE = Path(__file__).resolve().parent / "realistic" / ".admin-token"
 
 #: Where the brain's side may be given the world's admin token instead of a file.
 TOKEN_ENV = "WORLD_ADMIN_TOKEN"
-#: An older name for the same variable, still read.
-_OLD_TOKEN_ENV = "HBP_WORLD_ADMIN_TOKEN"
 
 
 def admin_token_from(path: Optional[os.PathLike] = None, token: str = "") -> str:
@@ -99,9 +97,8 @@ def admin_token_from(path: Optional[os.PathLike] = None, token: str = "") -> str
         return token.strip()
     if path:
         return Path(path).expanduser().read_text(encoding="utf-8").strip()
-    for name in (TOKEN_ENV, _OLD_TOKEN_ENV):
-        if os.environ.get(name, "").strip():
-            return os.environ[name].strip()
+    if os.environ.get(TOKEN_ENV, "").strip():
+        return os.environ[TOKEN_ENV].strip()
     try:
         return TOKEN_FILE.read_text(encoding="utf-8").strip()
     except OSError:

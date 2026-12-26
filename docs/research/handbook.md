@@ -3,7 +3,7 @@
 This handbook is for a researcher who visits the entity and analyses what happened. It
 goes task by task, from consent to the study report, with the exact commands. The
 detail behind each step is in the part it links to ([README.md](README.md) lists them
-all). Written on 24 December 2026, for consent text version 2; version 3 (training trips) since.
+all). Written in December 2026, for consent text version 1.
 
 **Names used here.** `spark` is the DGX Spark, where the entity's brain lives and the
 record is kept. `worldpc` is the PC that serves the house. Put the real addresses of your
@@ -48,14 +48,12 @@ night" or "open too long" (section 5).
 
 The owner does this with you once, before your first visit.
 
-1. **Read the consent text**, [consent.md](consent.md) (version 3). Tick what may be
-   recorded about you: words, voice, face, movement. Sign the last page. When the text
-   changes, you read it and agree again before your next session: until the owner records
-   that, a session that names you is refused, saying so (version 2 added that a salted
-   fingerprint of a withdrawn person's name is kept; if you agreed to version 1, read it
-   again). Version 3 adds training trips, the life trained for a while on a rented machine
-   outside the house: if you agreed to version 2 you take part as before, and your voice
-   prints and face views stay at home on a trip until you agree to version 3.
+1. **Read the consent text**, [consent.md](consent.md) (version 1). Tick what may be
+   recorded about you: words, voice, face, movement. Sign the last page. It includes
+   training trips: the life, your data with it, may be trained for a while on a rented
+   machine outside the house. When the text changes, you read it and agree again before
+   your next session: until the owner records that, a session that names you is refused,
+   saying so.
 2. **The owner registers you** on the Spark. You get a pseudonym (`R01`, `R02`, ... for
    researchers; `G01`, ... for guests) that is never given to anyone else. The name you
    are registered under is the name you visit under, so choose it now. The owner's steps
@@ -164,7 +162,7 @@ Every line the entity hears says where its words came from (`source`):
 | `household` | the household's people |
 | `world` | the world itself: a film or the radio, a protocol's scripted line, another being |
 
-A row with no `source` was written before lines had one. A line heard by the life's page's
+A row with no `source` came from a world that did not say. A line heard by the life's page's
 microphone also says which ear heard it (`ear`: `whisper` or `learned`).
 
 Speech recognition can invent words from silence or room noise ("Thank you for
@@ -505,7 +503,7 @@ print(result.describe())
   was `typed` or recognised `speech`, and how sure the speech host was (`confidence`).
   To leave out the lines it was unsure of, load with `min_confidence=0.5` (or export with
   `--min-confidence 0.5`), and say in your report that you did. `sources=["typed"]` keeps
-  only typed lines. Rows written before lines had a source are never dropped for their
+  only typed lines. Rows without a source are never dropped for their
   confidence ([analysis.md](analysis.md), "Loading").
 
 ## 10. Checking the study and its report
@@ -581,7 +579,7 @@ notes that carry their name or pseudonym (consent.md, "What being forgotten cann
 | You see | It means | Do |
 |---|---|---|
 | `refused` when you join the house | wrong or missing join token, or a name other than the one it was issued for | check `--name` and `--join-token-file`; ask the owner for a new token |
-| `... consented to version 1 of the consent text; it is now version 3` | the consent text changed since you agreed | read the new text and agree again; the owner records it (`participants consent`), same pseudonym |
+| `... consented to version 1 of the consent text; it is now version 2` | the consent text changed since you agreed | read the new text and agree again; the owner records it (`participants consent`), same pseudonym |
 | `... withdrew from the research and was forgotten` | the name is one of someone who withdrew (a join or a session) | they take part again only by consenting again; the owner registers them anew |
 | `HTTP 401, the token was refused` | wrong research token | copy `research.token` again |
 | 403 | not on the home network, a name the page does not accept, a participant who withdrew, or one of the household and a registered person under one name | use the Spark's address or short name; name the participants as the registry has them |

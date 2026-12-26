@@ -653,10 +653,10 @@ research record) to a machine you rent with more GPUs, and bring it home after
 
 It goes through the gateway PC (ssh's ProxyJump), so the Spark never gets a way to the
 internet; it is encrypted on its way and, as you decided, not at rest there, and the copy there
-is deleted when it comes home (`--keep-remote` keeps it). The voice prints and face views of
-everyone but you, the household and those who agreed to trips (consent text version 3) stay at
-home, researchers and guests with an older consent and people it met who never registered alike,
-unless you pass `--include-all-biometrics`; their words go with it. Research is paused while it
+is deleted when it comes home (`--keep-remote` keeps it). The consent text researchers and
+guests agree to covers trips; the voice prints and face views of people it met who never
+consented (strangers, guests who are not registered) stay at home unless you pass
+`--include-all-biometrics`; their words go with it. Research is paused while it
 is away, and the record says why, and when it returned. There it trains as its nights do, at
 that machine's size, by day in rounds and by night under the house's clock; a brain that grew
 there beyond the Spark comes home all the same.
@@ -702,7 +702,7 @@ In this order:
    `living in real time (2 accelerated day(s) behind it)` when it moves into the world.
 9. Open `http://spark:8080/mind`: its body, needs, regions and thoughts, live (the page
    token: `~/.config/hbp/page-token`). Researchers: `./hbp participants add NAME --role
-   researcher --consent-version 3`, then `./hbp participants handover R01 ~/hbp-handover`
+   researcher --consent-version 1`, then `./hbp participants handover R01 ~/hbp-handover`
    (their join token and the research token, to give them), and the visitors file to the
    world PC ([operations.md](operations.md), section 6).
 10. **Visit it**: from your PC, with the repository cloned there (no `./hbp setup` and no

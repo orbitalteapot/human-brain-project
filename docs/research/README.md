@@ -11,7 +11,7 @@ Read the first two before your first visit. The rest when you need them.
 | Page | What it is |
 |---|---|
 | [handbook.md](handbook.md) | **Start here.** The house rules, then every task with its commands: consent, tokens, visiting, protocols, preregistration, blind coding, analysis, ethics in practice. |
-| [consent.md](consent.md) | The consent text you read and sign (version 3): what is recorded, who sees it, how long it is kept, withdrawing and what forgetting cannot undo. |
+| [consent.md](consent.md) | The consent text you read and sign (version 1): what is recorded, who sees it, how long it is kept, withdrawing and what forgetting cannot undo. |
 | [visiting.md](visiting.md) | The visit client in research mode: join tokens, sessions, markers, notes, the observer panel, blind mode, keys and errors. |
 | [household.md](household.md) | The household during an experiment (`normal`, `quiet`, `elsewhere`, `away`) and how the entity decides whom it answers. |
 | [protocols.md](protocols.md) | Protocols: writing one, its steps, running it on a fork or live, the measures, the daily battery, forks. |
@@ -50,7 +50,7 @@ Read the first two before your first visit. The rest when you need them.
 | Who sees the identified record | Every enrolled researcher; exports and reports are pseudonymised by default | [analysis.md](analysis.md), [governance.md](governance.md), decision 7 |
 | A withdrawal and others' exports | Finished pseudonymised analyses may stay; raw exports and notes are deleted | [consent.md](consent.md) |
 | Going back to a checkpoint from before someone came | Never | [governance.md](governance.md), decision 5 |
-| Training it for a while on a rented machine outside the house | Allowed: the whole life goes, unencrypted at rest there, and its copy there is deleted when it returns; research pauses while it is away. Consent text version 3 says so; the voice prints and face views of anyone it does not cover (registered with an older version, or never registered) stay home unless the owner decides otherwise, and their words go | [consent.md](consent.md), [../trips.md](../trips.md) |
+| Training it for a while on a rented machine outside the house | Allowed: the whole life goes, unencrypted at rest there, and its copy there is deleted when it returns; research pauses while it is away. The consent text says so; the voice prints and face views of anyone who never consented (a stranger, a guest who is not registered) stay home unless the owner decides otherwise, and their words go | [consent.md](consent.md), [../trips.md](../trips.md) |
 | Sustained pain or distress in a session | The session ends, a protocol stops, researchers are alerted, no session until after its next night | [governance.md](governance.md), "What a firing does" |
 | Learning from sessions | By default; a session may ask not to be | [contract.md](contract.md), section 4 |
 | Protocols that perturb it | On a copy, by default | [protocols.md](protocols.md) |

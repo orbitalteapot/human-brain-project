@@ -284,9 +284,9 @@ def test_the_wider_relay_starts_as_the_narrow_one_and_moves_no_other_region(smal
 
 
 def test_a_brain_saved_with_the_narrow_relay_is_widened_and_perceives_as_before(small, tmp_path, capsys):
-    """A checkpoint from before: its config is widened when it is read, said; its relay's
-    16 columns are carried and the 8 it never read start at zero, so it relays exactly
-    what it did. It keeps the workspace order it learned in unless it is told to move."""
+    """A checkpoint saved with fewer interoceptive channels (channels are appended as the
+    body changes): its config is widened when it is read, said; its relay's 16 columns are
+    carried and the 8 it never read start at zero, so it relays exactly what it did."""
     import json
 
     import torch.nn.functional as F
@@ -303,7 +303,6 @@ def test_a_brain_saved_with_the_narrow_relay_is_widened_and_perceives_as_before(
         sidecar = tmp_path / f"{name}.config.json"
         data = json.loads(sidecar.read_text())
         data["sensor_dim"] = 16
-        data.pop("workspace_order")
         sidecar.write_text(json.dumps(data))
         return checkpoint
 
@@ -311,15 +310,6 @@ def test_a_brain_saved_with_the_narrow_relay_is_widened_and_perceives_as_before(
     cfg = load_config(checkpoint, [], None)
     said = capsys.readouterr().out
     assert cfg.sensor_dim == len(CHANNELS) and "widened from 16 to all 24" in said
-    # A grown workspace: the order it had is what ``auto`` gives it anyway — nothing said.
-    assert cfg.workspace_order == "legacy" and "Workspace order" not in said
-    # An inherited (causal) one keeps the order it learned in, and is told so.
-    inherited = saved_before(_hybrid("auto"), "inherited.pt")
-    assert load_config(inherited, [], None).workspace_order == "legacy"
-    assert "keeps the order it learned in" in capsys.readouterr().out
-    moved = load_config(inherited, ["workspace_order=percepts-first"], None)
-    assert moved.workspace_order == "percepts-first"
-    assert "legacy → percepts-first" in capsys.readouterr().out
 
     torch.manual_seed(0)
     saved = Brain(cfg).state_dict()

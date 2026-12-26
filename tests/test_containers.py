@@ -318,7 +318,7 @@ def test_a_researcher_is_registered_handed_over_and_forgotten_between_the_contai
     sys.path.insert(0, str(REPO))
     from world.visitor import Visitor
 
-    added = stack.hbp("participants", "add", "Anna", "--role", "researcher", "--consent-version", "2",
+    added = stack.hbp("participants", "add", "Anna", "--role", "researcher", "--consent-version", "1",
                       "--recorded", "words,voice", check=False)
     assert added.returncode == 0 and "Anna is R01 (researcher)" in added.stdout, added.stdout + added.stderr
     handover = tmp_path / "handover"

@@ -443,7 +443,7 @@ def test_in_the_containers_the_registry_says_the_owners_next_command_not_a_path(
 
     common = ["--root", str(tmp_path / "research"), "--visitors-file", str(tmp_path / "visitors.json")]
     monkeypatch.setenv("HBP_CONTAINER", "1")
-    assert participants(common + ["add", "Anna", "--role", "researcher", "--consent-version", "2"]) == 0
+    assert participants(common + ["add", "Anna", "--role", "researcher", "--consent-version", "1"]) == 0
     out = capsys.readouterr().out
     assert "`./hbp participants handover R01 DIR`" in out and "copy that to the world PC" not in out
     assert participants(common + ["token", "R01"]) == 0
@@ -452,14 +452,14 @@ def test_in_the_containers_the_registry_says_the_owners_next_command_not_a_path(
     assert participants(common + ["visitors"]) == 0
     assert "Copy it to the world PC" not in capsys.readouterr().out             # ./hbp says where it went
     monkeypatch.delenv("HBP_CONTAINER")
-    assert participants(common + ["add", "Bo", "--role", "researcher", "--consent-version", "2"]) == 0
+    assert participants(common + ["add", "Bo", "--role", "researcher", "--consent-version", "1"]) == 0
     assert "copy that to the world PC" in capsys.readouterr().out          # the accounts' way, as before
 
 
 def test_handover_says_how_the_researcher_visits(tmp_path, capsys):
     cfg, home, record, world, docker = _owner_world(tmp_path, "spark")
     docker.run(hbp.record_command(cfg, home, [*hbp.participants_base(), "add", "Anna Berg", "--role", "researcher",
-                                              "--consent-version", "2"], interactive=False))
+                                              "--consent-version", "1"], interactive=False))
     (record / ".token").write_text("r" * 48 + "\n")             # the research token (provisioning's)
     capsys.readouterr()
     assert hbp.handover(cfg, home, docker, ["R01", str(tmp_path / "out")]) == 0
@@ -558,7 +558,7 @@ def test_a_withdrawal_writes_the_visitors_file_again_as_the_records_account(tmp_
     from brain.research import participants as P
 
     common = ["--root", str(tmp_path / "research"), "--visitors-file", str(tmp_path / "visitors.json")]
-    assert P.main(common + ["add", "Anna", "--role", "researcher", "--consent-version", "2"]) == 0
+    assert P.main(common + ["add", "Anna", "--role", "researcher", "--consent-version", "1"]) == 0
     capsys.readouterr()
 
     real = P.write_visitors_file
@@ -968,7 +968,7 @@ def test_on_the_spark_alone_the_owner_is_told_to_copy_the_token_and_the_visitors
 def test_a_visitor_name_registered_to_someone_else_is_left_alone(tmp_path, capsys):
     cfg, home, record, world, docker = _owner_world(tmp_path, "all")
     docker.run(hbp.record_command(cfg, home, [*hbp.participants_base(), "add", "Owner", "--role", "researcher",
-                                              "--consent-version", "2"], interactive=False))
+                                              "--consent-version", "1"], interactive=False))
     assert hbp.ensure_owner(cfg, home, docker) == ""
     assert not (home / "owner.token").exists()
     assert "as R01 (researcher), not as you" in capsys.readouterr().err
@@ -1686,10 +1686,9 @@ def test_pairing_the_spark_and_the_gateway_pc(tmp_path, monkeypatch, capsys):
     assert join not in capsys.readouterr().out
 
 
-def test_an_older_spark_keeps_its_gateway_until_the_owner_moves_it(tmp_path, monkeypatch, capsys):
+def test_a_spark_that_runs_its_gateway_keeps_it_until_the_owner_moves_it(tmp_path, monkeypatch, capsys):
     home = tmp_path / "hbp"
-    cfg = _cfg("spark")
-    cfg["version"] = 2
+    cfg = _cfg("spark", "gateway")
     del cfg["nets"]["relay"]
     hbp.save(cfg, home)
     again = hbp.load(home)

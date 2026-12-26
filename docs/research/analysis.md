@@ -59,10 +59,10 @@ the break on have `verified=False`. Exports and reports say so in red.
   data you have already loaded.
 - `sources` and `min_confidence` touch heard lines only, in `utterances` and `events`
   (`an.heard_kept` says which). `sources` keeps the lines from those sources: `typed`,
-  `speech`, `household`, `world`, and `""` for a row that names none (a row written
-  before heard rows had a source). `min_confidence` drops speech the ASR host (or the
+  `speech`, `household`, `world`, and `""` for a row that names none (its world did
+  not say). `min_confidence` drops speech the ASR host (or the
   life's page's ear) recognised with a confidence below it. A line without a confidence (typed,
-  an old row, an ASR server that gave none) is never dropped for its confidence: nothing
+  a row whose world gave none, an ASR server that gave none) is never dropped for its confidence: nothing
   says it was unsure. The filters are kept in `data.filters` and the export's manifest.
 - `data.people()` lists everyone the data names as a person.
 

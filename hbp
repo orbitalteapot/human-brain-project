@@ -166,25 +166,10 @@ def defaults() -> dict:
     }
 
 
-#: 2: the self-change gate's sandbox in the life's container is on by default (the narrow
-#: exception: deploy/compose.selfchange.yaml); a version-1 file's "off" was only the old default.
-#: 3: its computer's gateway is a role of its own (gateway); a Spark set up before ran it, and
-#: keeps it until ./hbp setup spark --gateway ADDRESS moves it to another PC.
-SETTINGS_VERSION = 3
-
-
-def migrate(given: dict) -> dict:
-    """Settings an earlier ./hbp wrote, brought up to this one's (setup says what they are)."""
-    version = int(given.get("version") or 1)
-    if version < 2 and isinstance(given.get("spark"), dict) \
-            and given["spark"].get("self_change_sandbox") is False:
-        given["spark"]["self_change_sandbox"] = True
-    roles = given.get("roles")
-    if version < 3 and isinstance(roles, list) and "spark" in roles and "gateway" not in roles \
-            and not (given.get("spark") or {}).get("gateway"):
-        roles.append("gateway")
-    given["version"] = SETTINGS_VERSION
-    return given
+#: The version of hbp.json's layout this ./hbp writes. A setting added later keeps its default
+#: under an older file (``merge``); a change that needs an older file read differently raises
+#: this and brings such a file up to date in ``load``.
+SETTINGS_VERSION = 1
 
 
 def merge(base: dict, given: dict) -> dict:
@@ -200,7 +185,7 @@ def merge(base: dict, given: dict) -> dict:
 
 
 def load(home: Optional[Path] = None, required: bool = True) -> dict:
-    """The settings in ``home``'s hbp.json, migrated to this version and laid over ``defaults``.
+    """The settings in ``home``'s hbp.json, laid over ``defaults``.
     Without the file: the defaults when ``required`` is false, else ./hbp stops and says to run
     ./hbp setup first."""
     home = home or hbp_home()
@@ -209,7 +194,7 @@ def load(home: Optional[Path] = None, required: bool = True) -> dict:
         if required:
             raise SystemExit(f"No settings in {home}: run ./hbp setup ROLE first (docs/setup.md).")
         return defaults()
-    return merge(defaults(), migrate(json.loads(path.read_text())))
+    return merge(defaults(), json.loads(path.read_text()))
 
 
 def save(cfg: dict, home: Optional[Path] = None) -> Path:
@@ -3718,7 +3703,7 @@ def addresses_of_quietly(text: str) -> List[str]:
 
 
 # ------------------------------------------------------------------ people
-RECORD_SUBCOMMANDS = ("add", "token", "consent", "refuse", "visitors")
+RECORD_SUBCOMMANDS = ("add", "token", "consent", "visitors")
 
 
 def participants_base() -> List[str]:
@@ -3730,7 +3715,7 @@ def participants_base() -> List[str]:
 
 def cmd_participants(args) -> int:
     """./hbp participants [SUBCOMMAND ...]: the research registry (list without one). withdraw
-    and handover are ./hbp's own; what writes the registry (add, token, consent, refuse, visitors) runs as
+    and handover are ./hbp's own; what writes the registry (add, token, consent, visitors) runs as
     the record's account, and then the visitors file goes to the world; anything else runs in the owner's
     container, which only reads the record. Returns the exit status."""
     cfg, home, docker = prepared(args)
@@ -4781,22 +4766,21 @@ def plan_words(done: subprocess.CompletedProcess) -> dict:
 
 
 def say_held(plan: dict, include: bool) -> List[str]:
-    """Whose voice and face stay home on this trip, in words: the registered whose consent
-    predates trips by pseudonym, the unregistered as counts (never a name), and that everyone's
+    """Whose voice and face stay home on this trip, in words: anyone registered without a
+    consent record by pseudonym, the unregistered as counts (never a name), and that everyone's
     words go all the same."""
-    older, unregistered = plan.get("older") or [], plan.get("unregistered") or {}
+    unconsented, unregistered = plan.get("unconsented") or [], plan.get("unregistered") or {}
 
     def counts(views: dict) -> str:
         return (f"{views.get('voice_views', 0)} voice views, {views.get('face_views', 0)} face views, "
                 f"{views.get('voice_prints', 0)} voice prints")
 
-    if not older and not unregistered.get("records"):
-        return ["Everyone it knows by voice or face is the owner, the household, or agreed to training trips "
-                "(consent text version 3): all of it goes."]
-    lines = ["Not covered by a consent to training trips (consent text version "
-             f"{plan.get('trip_consent_version', '3')}):"]
-    for person in older:
-        lines.append(f"  {person.get('pseudonym')} ({person.get('role')}, version {person.get('consent_version')}): "
+    if not unconsented and not unregistered.get("records"):
+        return ["Everyone it knows by voice or face is the owner, the household, or consented (the consent text "
+                "includes training trips): all of it goes."]
+    lines = ["Not covered by a consent (the consent text includes training trips):"]
+    for person in unconsented:
+        lines.append(f"  {person.get('pseudonym')} ({person.get('role')}, registered without a consent record): "
                      f"{counts(person.get('views') or {})}")
     if unregistered.get("records"):
         lines.append(f"  {unregistered['records']} people-memory record(s) of people it met who are not registered (a "
@@ -5006,10 +4990,10 @@ def trip_out(args) -> int:
     goes = ("the life's home (its clone, checkpoint and sidecars, every memory folder, its journal, workspace and "
             "forks) and the record with its chain; not its keys and tokens, nor the books fetched there again")
     row_data = {**{k: about[k] for k in ("path", "until", "via")}, "goes": goes, "held_back": [
-        {k: p.get(k) for k in ("pseudonym", "role", "consent_version", "views")} for p in plan.get("older") or []
+        {k: p.get(k) for k in ("pseudonym", "role", "views")} for p in plan.get("unconsented") or []
         if p.get("pseudonym") in (plan.get("held") or [])],
         "held_back_unregistered": (plan.get("unregistered") or {}) if plan.get("held_unregistered") else {},
-        "include_all_biometrics": include, "older_consent": [p.get("pseudonym") for p in plan.get("older") or []],
+        "include_all_biometrics": include, "unconsented": [p.get("pseudonym") for p in plan.get("unconsented") or []],
         "unregistered_records": (plan.get("unregistered") or {}).get("records", 0),
         "words_go": "their words go with it, in its life memory, its journal and the record"}
     # 2. The record says why (it pauses research until the life is back); then everything stops.
@@ -6711,9 +6695,9 @@ anew). --without NAME, this, or all."""))
                                                   "(08:00, 2027-01-10 08:00); default: until ./hbp trip home")
     tr.add_argument("--via", default="", help="the machine with the internet to go through (default: the gateway PC, "
                                               "./hbp setup spark --gateway); the Spark never goes out itself")
-    tr.add_argument("--include-all-biometrics", "--include-older-consent", dest="include_all_biometrics",
+    tr.add_argument("--include-all-biometrics", dest="include_all_biometrics",
                     action="store_true", help="out: send everyone's voice prints and face views too, also of people "
-                                              "whose consent predates trips or who never registered")
+                                              "who never consented")
     tr.add_argument("--keep-remote", action="store_true", help="home: keep the copy on the rented machine")
     tr.add_argument("--force", action="store_true", help="home: take it as it came back though a check failed")
     tr.add_argument("--now", action="store_true", help="home: even inside its night (that night there is cut short)")
