@@ -90,6 +90,10 @@ const NetGate = preload("res://scripts/net_gate.gd")
 const NetJoin = preload("res://scripts/net_join.gd")
 const MAX_FAILURES := 5
 const MAX_SESSIONS := 32
+# A connection the world closed is dropped this long after, answered or not: Godot's
+# WebSocketPeer waits for the peer to answer a close for ever, and a peer that never does
+# would keep its place among the sessions (and be read) as long as it liked.
+const CLOSE_GRACE_MSEC := 5000
 
 var world
 var server = TCPServer.new()
@@ -160,6 +164,7 @@ class Session:
 	var sound_allowance = 512.0 * 1024.0
 	var at = 0
 	var failures = 0
+	var closed_at = 0               # when the world closed it (msec; 0: it has not)
 
 
 ## Starts serving the world: the admin and being tokens (read from their owner-only files,
@@ -548,8 +553,10 @@ func _on_frame_drawn() -> void:
 # --------------------------------------------------------------- receiving --
 ## Reads the sockets (called every frame): new connections go to the door, doors it lets in
 ## become sessions on Godot's WebSocketPeer, each session's messages are read within its
-## budget and handled, and closed sessions are taken away (a visitor's avatar leaves; a
-## hosted person goes back to their routine; a being's body stays, for it to join again).
+## budget and handled (a session the world closed is read no more, and dropped once its peer
+## answered the close or CLOSE_GRACE_MSEC have passed), and closed sessions are taken away
+## (a visitor's avatar leaves; a hosted person goes back to their routine; a being's body
+## stays, for it to join again).
 func _poll() -> void:
 	while server.is_connection_available():
 		gate.knock(server.take_connection(), sessions.size() < max_sessions)    # net_gate.gd
@@ -571,15 +578,16 @@ func _poll() -> void:
 		s.door.pump_in()
 		s.ws.poll()
 		var st: int = s.ws.get_ready_state()
-		# Read what arrived even if the peer has closed since (a "leave" then a close).
+		# Read what arrived even if the peer has closed since (a "leave" then a close); once
+		# the world has closed it, nothing more.
 		if st != WebSocketPeer.STATE_CONNECTING:
-			while s.ws.get_available_packet_count() > 0:
+			while s.closed_at == 0 and s.ws.get_available_packet_count() > 0:
 				var packet: PackedByteArray = s.ws.get_packet()
 				if not _spend(s, 1.0 if s.ws.was_string_packet() else 0.1):
-					s.ws.close(1008, "too many messages")
+					_close(s, 1008, "too many messages")
 					break
 				if s.failures >= MAX_FAILURES:
-					s.ws.close(1008, "too many refused tokens")
+					_close(s, 1008, "too many refused tokens")
 					break
 				if s.ws.was_string_packet():
 					var parsed = JSON.parse_string(packet.get_string_from_utf8())
@@ -590,6 +598,12 @@ func _poll() -> void:
 				else:
 					_binary(s, packet)
 		s.door.pump_out()
+		if s.closed_at > 0 and st != WebSocketPeer.STATE_CLOSED:
+			while s.ws.get_available_packet_count() > 0:
+				s.ws.get_packet()                # not read: the world closed it
+			if Time.get_ticks_msec() - s.closed_at > CLOSE_GRACE_MSEC:
+				s.ws.close(-1)                   # its peer never answered the close: dropped
+				st = s.ws.get_ready_state()
 		if st == WebSocketPeer.STATE_CLOSED:
 			gone.append(s)
 	for s in gone:
@@ -600,6 +614,16 @@ func _poll() -> void:
 		if s.kind == "host" and s.name != "":
 			_release(s.name)                 # back to the routine and the templates
 		# a being's body stays: joining again with the same name takes it back
+
+
+## Closes a session from the world's side: its close goes out, what it sends from now on is
+## not read, and its connection is dropped CLOSE_GRACE_MSEC later if its peer has not
+## answered the close by then (``_poll``).
+func _close(s, code: int, reason: String) -> void:
+	if s.ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
+		s.ws.close(code, reason)
+	if s.closed_at == 0:
+		s.closed_at = maxi(Time.get_ticks_msec(), 1)
 
 
 ## One message from a session: joins (checked by net_join.gd), actions, renames, a visitor's
@@ -641,7 +665,7 @@ func _handle(s, m: Dictionary) -> void:
 			for other in sessions:
 				if other != s and other.name == name_ and other.ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
 					other.name = ""              # the newer connection takes the body over
-					other.ws.close(1000, "taken over")
+					_close(other, 1000, "taken over")
 			s.name = name_
 			s.kind = kind
 			s.admin = bool(verdict.get("admin", false))
@@ -752,7 +776,7 @@ func _handle(s, m: Dictionary) -> void:
 			elif s.name != "":
 				world.leave(s.name)
 			s.name = ""
-			s.ws.close(1000, "left")
+			_close(s, 1000, "left")
 		"ping":
 			_send_text(s, {"type": "pong", "id": m.get("id", null)})
 		"host":
@@ -854,7 +878,7 @@ func _host(s, m: Dictionary) -> void:
 	for other in sessions:
 		if other != s and other.kind == "host" and other.name == who and other.ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
 			other.name = ""                  # the newer runner takes the person over
-			other.ws.close(1000, "taken over")
+			_close(other, 1000, "taken over")
 	var before: String = s.name if s.kind == "host" else ""
 	s.kind = "host"
 	s.name = who

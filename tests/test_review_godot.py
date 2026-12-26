@@ -8,7 +8,11 @@ world has closed.
 
 from __future__ import annotations
 
+import base64
 import json
+import os
+import socket
+import struct
 import time
 
 import pytest
@@ -116,3 +120,63 @@ def test_a_runner_that_leaves_releases_its_person(people_world):
         while time.monotonic() < deadline and _hosted(world, "Nora"):
             time.sleep(0.2)
     assert not _hosted(world, "Nora")
+
+
+def _frame(text: bytes) -> bytes:
+    """A masked WebSocket text frame, as a client sends it."""
+    mask = os.urandom(4)
+    head = bytes([0x81]) + (bytes([0x80 | len(text)]) if len(text) < 126 else bytes([0x80 | 126]) + struct.pack(">H", len(text)))
+    return head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(text))
+
+
+def _raw_ws(port: int):
+    """A WebSocket opened by hand, so a test can be a client that never answers a close:
+    (the socket, the handshake's status line)."""
+    raw = socket.create_connection(("127.0.0.1", port), timeout=10)
+    key = base64.b64encode(os.urandom(16)).decode()
+    raw.sendall((f"GET /ws HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                 f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+    got = b""
+    while b"\r\n\r\n" not in got:
+        piece = raw.recv(4096)
+        if not piece:
+            break
+        got += piece
+    return raw, got.split(b"\r\n")[0]
+
+
+@needs_godot
+def test_a_connection_the_world_closed_does_not_keep_its_place():
+    """A connection the world closes (a flood here; a token guesser, one taken over) is
+    gone even when its peer never answers the close: it does not keep one of the
+    --max-sessions places. Godot's WebSocketPeer waits for the answer for ever."""
+    world = GodotWorld(extra=["--no-people", "--max-sessions", "1"])
+    try:
+        flood, status = _raw_ws(world.port)
+        assert status.endswith(b"101 Switching Protocols")
+        flood.sendall(_frame(json.dumps({"type": "ping", "id": 0}).encode()) * 3000)
+        let_in = b""
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            other, let_in = _raw_ws(world.port)
+            other.close()
+            if let_in.endswith(b"101 Switching Protocols"):
+                break
+            time.sleep(0.5)
+        assert let_in.endswith(b"101 Switching Protocols"), let_in
+        flood.settimeout(5)
+        said = b""
+        try:
+            while True:
+                piece = flood.recv(1 << 20)
+                if not piece:
+                    break
+                said += piece
+        except OSError:
+            pass
+        assert b"too many messages" in said
+        flood.close()
+    finally:
+        out = world.output()
+        world.close()
+    assert "SCRIPT ERROR" not in out, out[-3000:]
