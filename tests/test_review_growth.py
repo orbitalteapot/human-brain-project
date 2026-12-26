@@ -176,6 +176,24 @@ def test_whole_night_steps_on_two_cards_learn_what_the_plain_path_learns():
                     assert torch.allclose(a, b, rtol=1e-4, atol=1e-4), (name, part, key)
 
 
+def test_a_fused_optimizer_step_does_not_leave_a_stale_copy_on_the_card():
+    # torch's fused AdamW steps the weights without moving their version counters: a copy kept
+    # on the card while its master's counter stood still would have gone on computing the
+    # weights as they were before the step.
+    plain, moved, cfg = brain_pair()
+    offload.Offload("cpu", stream_dtype=None).attach(moved)                  # every layer resident
+    state, tokens = torch.randn(1, 64), torch.randint(1, 200, (1, 16))
+    optimizers = [torch.optim.AdamW(m.parameters(), lr=1e-2, fused=True) for m in (plain, moved)]
+    for _ in range(2):
+        for model, optimizer in zip((plain, moved), optimizers):
+            optimizer.zero_grad()
+            model.language_logits(state, tokens).float().pow(2).mean().backward()
+            optimizer.step()
+    with torch.no_grad():
+        assert torch.allclose(plain.language_logits(state, tokens), moved.language_logits(state, tokens),
+                              rtol=1e-5, atol=1e-6)
+
+
 # ------------------------------------------------------------------ the budget
 def test_a_life_whose_brain_is_in_the_pcs_ram_is_not_budgeted_as_the_spark(monkeypatch, tmp_path):
     # Every life's container mounts its life.env at /etc/hbp/life.env (deploy/compose.yaml), the

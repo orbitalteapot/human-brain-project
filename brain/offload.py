@@ -25,8 +25,8 @@ CPU, ZeRO-Offload style). What moves is the arithmetic of the layers that hold m
   added to the master's ``.grad``, so the CPU optimizer steps as always and PCIe carries a
   step's gradients once, not once a window (where the card has no room for the sums, a
   gradient goes home at once). A resident copy is fetched again only when its master changed (its version
-  counter moves when the optimizer steps; its storage and shape when growth puts a new tensor in
-  its place: ``_stamp``), so a day pays nothing for it;
+  counter moves when an optimizer steps it, a fused one included: ``_stepped``; its storage and
+  shape when growth puts a new tensor in its place: ``_stamp``), so a day pays nothing for it;
 * **two cards** (``Offload(["cuda:0", "cuda:1"])``): each card takes a contiguous run of the
   layers, resident first on the first card, then on the next, the rest streamed to the last;
   the activations hop between them by the host (a few MB a hop). The cards compute in turn,
@@ -219,6 +219,8 @@ class Offload:
         self._flush_ref = None
         self._lock = threading.RLock()
         self._sides = {str(d): _cuda_side(d) for d in self.devices}
+        #: The hook that sees every optimizer step while units are attached (``_stepped``).
+        self._step_hook = None
 
     # ---------------------------------------------------------------- attaching
     def free_bytes(self, device: Optional[torch.device] = None) -> float:
@@ -271,7 +273,37 @@ class Offload:
                     self.streamed_bytes += size
                 self._wrap(unit, resident, card)
             self.order.extend(id(u) for u in found)
+            self._watch_steps()
             return self
+
+    def _watch_steps(self) -> None:
+        """See every optimizer step from now on (``torch.optim``'s global step hook, held by a
+        weak reference: it never keeps this offload alive), so that ``_stepped`` marks the
+        masters it moved."""
+        if self._step_hook is not None:
+            return
+        from torch.optim.optimizer import register_optimizer_step_post_hook
+
+        mine = weakref.ref(self)
+
+        def stepped(optimizer, args, kwargs) -> None:
+            offload = mine()
+            if offload is not None:
+                offload._stepped(optimizer)
+
+        self._step_hook = register_optimizer_step_post_hook(stepped)
+
+    def _stepped(self, optimizer) -> None:
+        """After ``optimizer`` stepped: the version counter of each master of ours it holds moves
+        (``torch.autograd.graph.increment_version``), so every copy of it is made again
+        (``_stamp``). torch's own AdamW moves them itself; a fused one (``fused=True``: its
+        kernel writes the weights in place without a word to autograd) does not, and the card
+        would have gone on computing the weights as they were before the step."""
+        with self._lock:
+            ours = {id(t) for entry in self.units.values() for t in entry.module.parameters()}
+        moved = [p for group in optimizer.param_groups for p in group["params"] if id(p) in ours]
+        if moved:
+            torch.autograd.graph.increment_version(moved)
 
     def retarget(self, devices, models: Sequence[nn.Module]) -> "Offload":
         """Every unit let go, then ``models`` attached again on ``devices`` (the night's cards and
@@ -302,6 +334,9 @@ class Offload:
             self.resident_bytes = self.streamed_bytes = 0
             self.resident_on = [0.0] * len(self.devices)
             self._budgets = None                       # measured again at the next attach
+            if self._step_hook is not None:
+                self._step_hook.remove()
+                self._step_hook = None
         if any(d.type == "cuda" for d in self.devices):
             torch.cuda.empty_cache()
 
