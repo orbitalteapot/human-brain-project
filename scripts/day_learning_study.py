@@ -10,8 +10,9 @@ social rooms and two kitchens, the caregiver guiding). That brain is the start o
 
 * ``off``: no day learning (the life before it);
 * ``on``: day learning as the life has it (``brain/day_learning.py``'s ``DaySettings()``);
-* ``on, lr x10``: the same with a learning rate ten times larger (a tenth of... the night's
-  rate itself), to tell "it does not help" from "it is too small to show here".
+* ``on, lr x10``: the same with a learning rate ten times larger (1e-4; the night's is 1.5e-4),
+  to tell "it does not help" from "it is too small to show in a day this short" (a day here is
+  30 steps; a day of the life is tens of thousands).
 
 Each arm lives ``--days`` days. A **day** is ``--ticks`` ticks in a fake room of its own (rendered,
 the person talking and moving, hunger rising; the caregiver guiding half the time) through the live
