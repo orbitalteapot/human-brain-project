@@ -80,8 +80,11 @@ def _a_life_is_awake_whatever_the_hour(monkeypatch):
 def _what_it_saw_is_kept_in_the_test(monkeypatch, tmp_path_factory):
     """A life keeps the frames it saw in ``~/day-frames`` (``brain/embodiment/day_frames.py``);
     a test's life keeps them in a folder of the test's own, never in the home of whoever runs
-    the suite."""
+    the suite. And it never pauses for the suite's machine's disk."""
     monkeypatch.setenv("HBP_DAY_ARCHIVE_DIR", str(tmp_path_factory.mktemp("day-frames-archive")))
+    # A life pauses when its disk is nearly full (brain/diskspace.py); the machine running the
+    # suite may well have less free than a life needs, and a test's life writes little.
+    monkeypatch.setenv("HBP_DISK_FLOOR_GB", "0")
 
 
 @pytest.fixture(scope="session")

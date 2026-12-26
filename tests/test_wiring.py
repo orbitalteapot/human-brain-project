@@ -212,6 +212,8 @@ def shell_words(line: str, env: Dict[str, str]) -> List[str]:
 def life_args(life: dict):
     """The life's process, as entry.sh starts it, parsed by run_life.py's own parsers."""
     words = shell_words(entry_command("life", "run_life.py"), life["environment"])
+    assert words[:3] == ["--name", "life", "--"], words          # under the log keeper ($keep)
+    words = words[3:]
     assert words[:2] == ["python", "run_life.py"], words
     import live_in_world
     import run_life

@@ -1596,13 +1596,28 @@ class Living:
     # ---------------------------------------------------------------- running
     def run(self, ticks: Optional[int] = None) -> None:
         """Lives tick after tick until stopped (/quit) or ``ticks`` are lived, each tick paced to the
-        world's ``TICK_SECONDS`` unless --fast or the world is served elsewhere (it paces the ticks then)."""
+        world's ``TICK_SECONDS`` unless --fast or the world is served elsewhere (it paces the ticks then);
+        paused while its disk is too full to keep what it lives (``brain.diskspace.Guard``)."""
+        from brain.diskspace import Guard
         from world.api import TICK_SECONDS
 
+        # Its disk (docs/data.md, "When the disk fills"): nothing it keeps is let go to make room,
+        # so with too little space left, or a write refused for want of it, it pauses, says so,
+        # and lives on once there is room again.
+        disk = getattr(self, "disk", None) or Guard([Path(self.args.checkpoint).resolve().parent, Path.home()])
+        self.disk = disk
         count = 0
         while self.running and (ticks is None or count < ticks):
+            if disk.paused():
+                time.sleep(1.0)
+                continue
             began = time.monotonic()
-            self.tick()
+            try:
+                self.tick()
+            except OSError as error:
+                if not disk.failed(error):
+                    raise
+                continue
             count += 1
             if not self.args.fast and not self.paced:
                 time.sleep(max(TICK_SECONDS - (time.monotonic() - began), 0.0))

@@ -532,8 +532,12 @@ class Recorder:
         if self.day is None:
             self.day = day_frames.house_day()
         frames = list(self._leads.get(index, [])) + [t.frame for t in ticks]
-        path = day_frames.write_stretch(self.spill, f"{self.days}-{index}", index, torch.stack(frames).numpy(),
-                                        lead=len(frames) - len(ticks), day=self.day)
+        try:
+            path = day_frames.write_stretch(self.spill, f"{self.days}-{index}", index, torch.stack(frames).numpy(),
+                                            lead=len(frames) - len(ticks), day=self.day)
+        except OSError as error:            # a full disk: they stay in memory (the life pauses soon)
+            print(f"!! [frames] a stretch's frames could not go to disk ({error}): kept in memory")
+            return
         self._spilled[index] = (path, len(frames) - len(ticks))
         self._leads.pop(index, None)
         for tick in ticks:
@@ -609,7 +613,12 @@ class Recorder:
 
     def clear(self) -> None:
         """Let the day go (after the night relived it): every stretch, and its frames to the
-        archive (on disk, in the background), and count the day."""
+        archive (on disk, in the background), and count the day. Frames a full disk kept in
+        memory go to disk now, where there is room again."""
+        if self.spill is not None:
+            for index, ticks, _ in self.stretches:
+                if index not in self._spilled and ticks and getattr(ticks[0], "frame", None) is not None:
+                    self._spill(index, ticks)
         for index in list(self._spilled):
             self._release(index)
         if self.archiver is not None:

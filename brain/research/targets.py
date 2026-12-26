@@ -1516,7 +1516,12 @@ def battery_command(args) -> int:
 
 
 def _prune(root: Path, prefix: str, keep: int) -> None:
-    """Only the newest ``keep`` of these experiments stay (each is a record by now)."""
+    """Only the newest ``keep`` of these experiments stay (each is a record by now: its copy of
+    the life was freed when its rows were safe); ``keep`` 0 or less keeps every one, as the
+    owner's rule asks (docs/data.md): a battery's record holds what each measure heard and
+    said, which the life's record holds only the results of."""
+    if keep <= 0:
+        return
     def created(path: Path) -> float:
         try:
             return float(json.loads((path / "experiment.json").read_text()).get("created_t") or 0.0)
@@ -1525,5 +1530,5 @@ def _prune(root: Path, prefix: str, keep: int) -> None:
 
     found = sorted((p for p in Path(root).glob(prefix + "*") if (p / "experiment.json").exists()),
                    key=lambda p: (created(p), p.stat().st_mtime))
-    for old in found[:-keep] if keep > 0 else found:
+    for old in found[:-keep]:
         shutil.rmtree(old, ignore_errors=True)

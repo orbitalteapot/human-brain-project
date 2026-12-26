@@ -190,3 +190,132 @@ def test_safe_save_keeps_each_save_in_the_history_as_a_link_not_a_copy(tmp_path,
     monkeypatch.setenv(checkpoint.HISTORY_ENV, "off")
     result = checkpoint.safe_save({"model": {"w": torch.ones(2)}, "steps": 4}, path)
     assert result["saved"] and "history" not in result
+
+
+# ------------------------------------------------------------------ logs, batteries
+def _keep_log():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("keep_log", REPO / "deploy" / "container" / "keep_log.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_lifes_log_is_kept_a_file_a_day_and_compressed_only_once_it_reads_back(tmp_path):
+    """Docker's own log of a container is capped, its oldest lines deleted; the life's lines are
+    also kept in a file a day, compressed once the day is over and checked before the plain
+    file goes, and every line still reaches Docker's log."""
+    import gzip
+    import io
+    import time
+
+    keep_log = _keep_log()
+    now = [time.mktime((2027, 1, 5, 23, 59, 0, 0, 0, -1))]
+    out = io.BytesIO()
+    keeper = keep_log.Keeper(tmp_path / "life", out=out, clock=lambda: now[0])
+    keeper.line(b"[night] Night 12 begins\n")
+    keeper.line(b"[night] saved\n")
+    now[0] += 120                                                     # past midnight: a new day
+    keeper.line(b"woke at 05:00\n")
+    keeper.close()
+    for _ in range(100):
+        if (tmp_path / "life" / "2027-01-05.log.gz").exists():
+            break
+        time.sleep(0.05)
+    assert gzip.decompress((tmp_path / "life" / "2027-01-05.log.gz").read_bytes()) == \
+        b"[night] Night 12 begins\n[night] saved\n"
+    assert not (tmp_path / "life" / "2027-01-05.log").exists()
+    assert (tmp_path / "life" / "2027-01-06.log").read_bytes() == b"woke at 05:00\n"
+    assert out.getvalue().count(b"\n") == 3, "Docker's log gets every line too"
+
+    code = keep_log.run([os.sys.executable, "-c", "print('hello'); raise SystemExit(3)"], tmp_path / "cmd")
+    assert code == 3 and b"hello" in b"".join(p.read_bytes() for p in (tmp_path / "cmd").glob("*.log"))
+
+
+def test_every_battery_keeps_its_record_unless_the_owner_says_otherwise(tmp_path):
+    """The daily battery's experiments were deleted past the newest 7, each with the record of
+    what its measures heard and said; now every one is kept (its copy of the life is freed
+    once its rows are safe), unless ``--keep N`` asks for the newest N only."""
+    import json
+
+    from brain.research.protocol import build_parser
+    from brain.research.targets import _prune
+
+    for n in range(10):
+        folder = tmp_path / f"battery-{n:02d}"
+        folder.mkdir()
+        (folder / "experiment.json").write_text(json.dumps({"created_t": float(n)}))
+    assert build_parser().parse_args(["battery", "--checkpoint", "x"]).keep == 0
+    _prune(tmp_path, "battery-", 0)
+    assert len(list(tmp_path.glob("battery-*"))) == 10
+    _prune(tmp_path, "battery-", 3)
+    assert sorted(p.name for p in tmp_path.glob("battery-*")) == ["battery-07", "battery-08", "battery-09"]
+
+
+# ------------------------------------------------------------------ disk space
+def test_the_disk_space_left_is_measured_and_warned_of_a_month_ahead(tmp_path):
+    """Samples of the disk give the rate it fills and the days left at that rate; under 30
+    days ``./hbp status`` warns, and says nothing is deleted to make room."""
+    from brain import diskspace
+
+    samples = diskspace.Samples(tmp_path / "disk.jsonl")
+    assert samples.rate() is None
+    total, t0 = 4_000 * diskspace.GB, 1_800_000_000.0
+    for day in range(11):                                        # 20 GB a day, for ten days
+        used = (1_000 + 20 * day) * diskspace.GB
+        samples.add(total, used, total - used, now=t0 + day * 86400)
+    samples.add(total, used, total - used, now=t0 + 10 * 86400 + 60)    # within the hour: not kept
+    assert len(samples.read()) == 11
+    assert samples.rate() == pytest.approx(20 * diskspace.GB)
+    line, warn = diskspace.describe(total, used, total - used, samples.rate())
+    assert not warn and "~140 days left" in line
+    line, warn = diskspace.describe(total, total - 500 * diskspace.GB, 500 * diskspace.GB, samples.rate())
+    assert warn and "~25 days left" in line and "WARNING" in line and "nothing is deleted" in line
+    assert diskspace.describe(total, used, total - used, None)[0].endswith("half a day of samples)")
+
+
+def test_a_full_disk_pauses_the_life_loudly_and_it_lives_on_once_there_is_room(tmp_path):
+    """With too little space left, or a write refused for want of it, the life must not live
+    a tick (nothing new is made that could not be kept); it says so, and lives on by itself
+    once there is room again. A stretch's frames that cannot go to disk stay in memory."""
+    import errno
+
+    from brain import diskspace
+    from brain.embodiment import day_frames
+    from brain.embodiment.life import Recorder
+
+    said, now = [], [0.0]
+    guard = diskspace.Guard([tmp_path], floor=1e18, log=said.append, clock=lambda: now[0])
+    assert guard.paused() and "THE LIFE IS PAUSED" in said[0] and "under" in said[0]
+    guard.floor = 0.0
+    assert guard.paused(), "looked again only a minute later"
+    now[0] += diskspace.LOOK_EVERY
+    assert not guard.paused() and "lives on" in said[-1]
+    assert not guard.failed(ValueError("not about space"))
+    assert guard.failed(OSError(errno.ENOSPC, "No space left on device")) and guard.paused()
+    now[0] += diskspace.LOOK_EVERY
+    assert not guard.paused()
+
+    from test_world_sight import _cfg
+
+    class Tick:
+        def __init__(self):
+            self.change, self.change_mask, self.value = [[0.0]], [0.0], 0.0
+
+    def refuse(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    recorder = Recorder(_cfg(), 0, "kit", limit=60, spill=tmp_path / "spill")
+    original = day_frames.write_stretch
+    day_frames.write_stretch = refuse
+    try:
+        for i in range(8):
+            recorder.add(Tick(), {"needs": torch.zeros(6)}, torch.zeros(4, dtype=torch.long),
+                         frame=torch.full((3, 8, 8), i / 10.0))
+    finally:
+        day_frames.write_stretch = original
+    assert recorder.stretches and all(t.frame is not None for _, ticks, _ in recorder.stretches for t in ticks)
+    recorder.close()                                       # room again: to disk, and archived
+    (day,) = day_frames.days(day_frames.archive_root())
+    assert sum(e["frames"] for e in day.entries()) == 8
