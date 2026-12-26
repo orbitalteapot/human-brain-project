@@ -608,3 +608,75 @@ def test_both_worlds_take_a_beings_name_as_one_line_without_markup(people_world,
         while reply.get("type") not in ("renamed", "error"):
             reply = ws.receive_json()
         assert reply == {"type": "renamed", "name": "Nova Owner"}
+
+
+def _bounded_sessions(call, admin_token: str, being_token: str) -> None:
+    """The bounds on the sessions the being's token begins, asked through ``call(message)``
+    (one world's admin messages): 4 open at once, 20 begun in an hour; the owner unbounded."""
+    def snap(op, sid, token):
+        return call({"type": "snapshots", "id": 1, "op": op, "session": sid, "token": token})
+
+    for k in range(4):
+        assert "error" not in snap("begin", f"s{k}", being_token), k
+    refused = snap("begin", "s4", being_token)
+    assert refused["type"] == "error" and "4 research sessions open" in refused["error"], refused
+    for k in range(4):
+        snap("end", f"s{k}", being_token)
+    for k in range(4, 20):
+        assert "error" not in snap("begin", f"s{k}", being_token), k
+        snap("end", f"s{k}", being_token)
+    refused = snap("begin", "s20", being_token)
+    assert refused["type"] == "error" and "in the last hour" in refused["error"], refused
+    assert "error" not in snap("begin", "owner", admin_token)          # the owner is not bounded
+
+
+@needs_godot
+def test_the_sessions_the_beings_token_begins_are_bounded_in_both_worlds(tmp_path):
+    """The being's token may begin snapshot sessions (the replay's), and each begin seals a
+    segment and starts a file: unbounded, the being's code could fill the world PC's disk
+    with files. Now at most 4 open at once, 20 begun in an hour, and none while the
+    folder's segments hold --snapshots-max-gb; the owner's admin token has no bounds."""
+    from fastapi.testclient import TestClient
+
+    from world.server import create_app
+    from world.snapshots import SnapshotWriter
+    from world.world import World
+
+    world = GodotWorld(extra=["--no-people", "--snapshots", str(tmp_path / "godot"), "--snapshots-when", "session"])
+    being = world.being_token_file.read_text().strip()
+    try:
+        with _ws(world.url) as admin:
+            _bounded_sessions(lambda m: _answer(admin, m, ("snapshots",)), world.token, being)
+    finally:
+        out = world.output()
+        world.close()
+    assert "SCRIPT ERROR" not in out, out[-3000:]
+    full = tmp_path / "full"
+    full.mkdir()
+    (full / "snap-earlier-t1.jsonl.gz").write_bytes(b"\x1f\x8b" + bytes(4096))
+    world = GodotWorld(extra=["--no-people", "--snapshots", str(full), "--snapshots-when", "session",
+                              "--snapshots-max-gb", "0.000001"])
+    being = world.being_token_file.read_text().strip()
+    try:
+        with _ws(world.url) as admin:
+            refused = _answer(admin, {"type": "snapshots", "id": 1, "op": "begin", "session": "x", "token": being},
+                              ("snapshots",))
+            assert refused["type"] == "error" and "--snapshots-max-gb" in refused["error"], refused
+    finally:
+        world.close()
+
+    reference = World(seed=0, start="12:00", people=False)
+    SnapshotWriter(tmp_path / "reference", mode="session").attach(reference)
+    app = create_app(reference, admin_token="a" * 40, being_token="b" * 40)
+    with TestClient(app, client=("192.168.1.20", 4000)).websocket_connect("/ws") as ws:
+        def call(message):
+            ws.send_json(message)
+            reply = ws.receive_json()
+            while reply.get("type") not in ("snapshots", "error"):
+                reply = ws.receive_json()
+            return reply
+
+        _bounded_sessions(call, "a" * 40, "b" * 40)
+    writer = SnapshotWriter(full, mode="session", max_bytes=1024)
+    with pytest.raises(RuntimeError, match="--snapshots-max-gb"):
+        writer.begin_session("x", by_being=True)

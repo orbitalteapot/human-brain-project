@@ -3,13 +3,20 @@
 # byte for byte the same meaning: segments of JSON lines in gzip members, an index.jsonl,
 # positions in centimetres, angles in milliradians. Started from main.gd with
 #
-#   --snapshots DIR [--snapshots-rate 5] [--snapshots-when always|session]
+#   --snapshots DIR [--snapshots-rate 5] [--snapshots-when always|session] [--snapshots-max-gb 20]
 #
 # "always" (the default) records whenever the world runs; "session" only while a research
 # session is open. The life tells it when sessions begin and end through the admin message
 #   {"type": "snapshots", "op": "begin"|"end"|"status", "session": id, "token": T}
 # ("end" answers with the segments it sealed, their SHA-256, which the life writes into the
 # research record). It reads the world through its own state, never changes it.
+#
+# The being's token may begin sessions too (net_join.gd BEING_MAY), within bounds the
+# owner's admin token does not have (world/snapshots.py's, the same): at most
+# BEING_BEGINS_PER_HOUR begun in any hour, BEING_OPEN_SESSIONS open at once, and none
+# while the folder's segments hold --snapshots-max-gb (20) or more. Each begin seals a
+# segment and starts a file: without them, a being's code beginning session after session
+# would fill the world PC's disk with files.
 extends Node
 
 const C = preload("res://scripts/consts.gd")
@@ -42,6 +49,11 @@ var _last_key := 0                       # the frame count at the last keyframe
 var _house := {}
 var _house_key := ""
 var _closed := false
+const BEING_BEGINS_PER_HOUR := 20
+const BEING_OPEN_SESSIONS := 4
+var max_bytes := 20 * 1024 * 1024 * 1024       # the folder's segments, past which the being begins none
+var _being_begins: Array = []            # when (msec) the being's token began a session, in the last hour
+var _by_being: Dictionary = {}           # session id -> true: begun with the being's token, open
 
 
 ## Starts recording from the command line's options: the folder (a relative path is the
@@ -61,6 +73,7 @@ func setup(the_world, args: Dictionary) -> Node:
 	if mode != "session":
 		mode = "always"
 	every = maxi(1, roundi(1.0 / (rate * C.TICK_SECONDS)))
+	max_bytes = int(maxf(float(args.get("snapshots_max_gb", 20.0)), 0.0) * 1024.0 * 1024.0 * 1024.0)
 	DirAccess.make_dir_recursive_absolute(directory)
 	_house = _house_of()
 	world.ticked.connect(_on_tick)
@@ -381,14 +394,51 @@ func _seal() -> Dictionary:
 
 
 ## A research session begins: the open segment is sealed, so each segment's sessions are
-## known when it begins.
-func begin_session(sid: String) -> Dictionary:
+## known when it begins. One the being's token begins (``by_being``) is refused, {"error":
+## why}, past its bounds (``being_refusal``).
+func begin_session(sid: String, by_being: bool = false) -> Dictionary:
 	if not open_sessions.has(sid):
+		if by_being:
+			var why := being_refusal()
+			if why != "":
+				return {"error": why, "session": sid}
+			_being_begins.append(Time.get_ticks_msec())
+			_by_being[sid] = true
 		_seal()
 		open_sessions.append(sid)
 		if not _session_segments.has(sid):
 			_session_segments[sid] = []
 	return {"recording": recording(), "session": sid}
+
+
+## Why the being's token may not begin a session now, or "": it began BEING_BEGINS_PER_HOUR
+## in the last hour, has BEING_OPEN_SESSIONS open, or the folder's segments hold max_bytes.
+func being_refusal() -> String:
+	var now := Time.get_ticks_msec()
+	_being_begins = _being_begins.filter(func(at): return now - int(at) < 3600 * 1000)
+	if _being_begins.size() >= BEING_BEGINS_PER_HOUR:
+		return "the being's token began %d research sessions in the last hour: no more until an hour has passed since the first (the owner's admin token is not bounded)" % _being_begins.size()
+	if _by_being.size() >= BEING_OPEN_SESSIONS:
+		return "the being's token has %d research sessions open: one must end first" % _by_being.size()
+	var held := folder_bytes()
+	if held >= max_bytes:
+		return "the snapshots folder holds %.1f GB, at its bound (%.1f GB, --snapshots-max-gb): the being's token begins no session until there is room" % [
+			held / 1073741824.0, max_bytes / 1073741824.0]
+	return ""
+
+
+## The bytes the folder's segments hold (every *.jsonl.gz in it, this run's and earlier ones).
+func folder_bytes() -> int:
+	var total := 0
+	var dir := DirAccess.open(directory)
+	if dir == null:
+		return 0
+	for file in dir.get_files():
+		if file.ends_with(SUFFIX):
+			var f := FileAccess.open(directory.path_join(file), FileAccess.READ)
+			if f != null:
+				total += f.get_length()
+	return total
 
 
 ## A research session ends: a line marks the end in the open segment, which is sealed, and
@@ -400,6 +450,7 @@ func end_session(sid: String) -> Array:
 			"t": snappedf(Time.get_unix_time_from_system(), 0.001), "end": sid}, "", false))
 	_seal()
 	open_sessions.erase(sid)
+	_by_being.erase(sid)
 	var out := []
 	for info in _session_segments.get(sid, []):
 		if not _returned.has(info["file"]):
@@ -417,11 +468,12 @@ func status() -> Dictionary:
 		"frames_written": frames_written}
 
 
-## The net server's "snapshots" admin message.
-func admin(m: Dictionary) -> Dictionary:
+## The net server's "snapshots" admin message; ``by_being``: sent with the being's token, not
+## the owner's (``begin_session``'s bounds).
+func admin(m: Dictionary, by_being: bool = false) -> Dictionary:
 	match str(m.get("op", "status")):
 		"begin":
-			return begin_session(str(m.get("session", "")))
+			return begin_session(str(m.get("session", "")), by_being)
 		"end":
 			return {"sealed": end_session(str(m.get("session", "")))}
 		_:

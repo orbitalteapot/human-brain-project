@@ -56,6 +56,13 @@ withdraws is in the life's folder until its session ends.
   python -m world.server --snapshots /data/snapshots --snapshots-when session
   ```
 
+  The being's token is bounded in the sessions it begins (each begin seals a segment and
+  starts a file, so code that began session after session would fill the disk): at most
+  20 begun in any hour, 4 open at once, and none while the folder's segments hold
+  `--snapshots-max-gb` (20 by default) or more. A begin past them is answered with an
+  error saying which, and the record notes that the world's snapshots could not be begun.
+  The owner's admin token is not bounded.
+
 When the record writes a `session.begin` row, the world starts a new segment. When it
 writes the `session.end` row, the world seals the segment: it writes the last line, takes
 the SHA-256 and adds a line to `index.jsonl`. The record then writes one `replay` row per

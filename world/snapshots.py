@@ -84,6 +84,13 @@ POS = 100                       # units per metre: centimetres
 ANG = 1000                      # units per radian: milliradians
 CATEGORIES = ("env", "bodies", "things", "doors", "mirrors", "lights", "media")
 DEFAULT_RATE = 5.0              # frames per second of world time
+#: What the being's token may begin (the owner's admin token is not bounded; the realistic
+#: world's snapshots.gd has the same): research sessions begun in any hour, open at once,
+#: and the folder's segments' size past which it begins none (each begin seals a segment and
+#: starts a file: without them its code could fill the disk with files).
+BEING_BEGINS_PER_HOUR = 20
+BEING_OPEN_SESSIONS = 4
+DEFAULT_MAX_BYTES = 20 * 1024 ** 3
 TICK_SECONDS = 0.2              # world/api.py's; repeated so reading needs no world
 
 PathLike = Union[str, Path]
@@ -295,7 +302,7 @@ class SnapshotWriter:
     def __init__(self, directory: PathLike, rate: float = DEFAULT_RATE, mode: str = "always",
                  keyframe_every: float = 60.0, flush_every: float = 5.0, rotate_every: float = 3600.0,
                  clock: Callable[[], float] = time.time, world: str = "reference",
-                 tick_seconds: float = TICK_SECONDS, fsync: bool = True):
+                 tick_seconds: float = TICK_SECONDS, fsync: bool = True, max_bytes: int = DEFAULT_MAX_BYTES):
         if mode not in ("always", "session"):
             raise ValueError("mode is 'always' or 'session'")
         if rate <= 0:
@@ -321,6 +328,9 @@ class SnapshotWriter:
         self._world_house: Dict[str, Any] = {}
         self._session_segments: Dict[str, List[Dict[str, Any]]] = {}
         self.closed = False
+        self.max_bytes = int(max_bytes)
+        self._being_begins: List[float] = []       # when (monotonic) the being's token began one, last hour
+        self._by_being: set = set()                # sessions begun with the being's token, open
 
     # -------------------------------------------------------------- the hook
     def attach(self, world) -> "SnapshotWriter":
@@ -456,15 +466,46 @@ class SnapshotWriter:
         return info
 
     # -------------------------------------------------------------- sessions
-    def begin_session(self, sid: str) -> Dict[str, Any]:
+    def begin_session(self, sid: str, by_being: bool = False) -> Dict[str, Any]:
         """A research session began: seal what came before (so the session's frames
-        start with a keyframe of their own) and record while it is open."""
+        start with a keyframe of their own) and record while it is open. One the being's
+        token begins (``by_being``) past its bounds (``being_refusal``) raises
+        ``RuntimeError`` with why."""
         if sid in self.open_sessions:
             return {"recording": self.recording(), "session": sid}
+        if by_being:
+            why = self.being_refusal()
+            if why:
+                raise RuntimeError(why)
+            self._being_begins.append(time.monotonic())
+            self._by_being.add(sid)
         self._seal()
         self.open_sessions.append(sid)
         self._session_segments.setdefault(sid, [])
         return {"recording": True, "session": sid}
+
+    def being_refusal(self) -> str:
+        """Why the being's token may not begin a session now, or "": it began
+        ``BEING_BEGINS_PER_HOUR`` in the last hour, has ``BEING_OPEN_SESSIONS`` open, or the
+        folder's segments hold ``max_bytes``."""
+        now = time.monotonic()
+        self._being_begins = [at for at in self._being_begins if now - at < 3600.0]
+        if len(self._being_begins) >= BEING_BEGINS_PER_HOUR:
+            return (f"the being's token began {len(self._being_begins)} research sessions in the last hour: no more "
+                    "until an hour has passed since the first (the owner's admin token is not bounded)")
+        if len(self._by_being) >= BEING_OPEN_SESSIONS:
+            return f"the being's token has {len(self._by_being)} research sessions open: one must end first"
+        held = self.folder_bytes()
+        if held >= self.max_bytes:
+            return (f"the snapshots folder holds {held / 1024 ** 3:.1f} GB, at its bound "
+                    f"({self.max_bytes / 1024 ** 3:.1f} GB, --snapshots-max-gb): the being's token begins no "
+                    "session until there is room")
+        return ""
+
+    def folder_bytes(self) -> int:
+        """The bytes the folder's segments hold (every ``*.jsonl.gz`` in it, this run's and
+        earlier ones)."""
+        return sum(path.stat().st_size for path in self.directory.glob("*" + SUFFIX) if path.is_file())
 
     def end_session(self, sid: str) -> List[Dict[str, Any]]:
         """A research session ended: seal the segment, and return every segment sealed
@@ -477,6 +518,7 @@ class SnapshotWriter:
         self._seal()
         if sid in self.open_sessions:
             self.open_sessions.remove(sid)
+        self._by_being.discard(sid)
         out = [info for info in self._session_segments.pop(sid, []) if not info.get("_returned")]
         for info in out:
             info["_returned"] = True

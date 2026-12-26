@@ -12,7 +12,8 @@
 #   --mind URL --mind-model NAME --mind-key-env VAR
 #   --asr URL --scenario NAME --scenario-options JSON --admin-token TOKEN --admin-token-file PATH
 #   --library URL (the owner's library service: python -m world.library serve) --quit-after SECONDS
-#   --snapshots DIR [--snapshots-rate HZ] [--snapshots-when always|session] (scripts/snapshots.gd)
+#   --snapshots DIR [--snapshots-rate HZ] [--snapshots-when always|session] [--snapshots-max-gb 20]
+#   (scripts/snapshots.gd; the max bounds the sessions the being's token may begin)
 #   --household PATH (the household file; default world/household.json, which the reference world
 #   reads too: the people, and each person's model, "mind" — the one place it is configured)
 #   --body NAME (the body a being lives in unless it joins with another: world/bodies/NAME.json,

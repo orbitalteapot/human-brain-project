@@ -36,7 +36,8 @@
 #             connection unasked). Every admin call but "hello" needs the admin token: --admin-token,
 #             or one made at start and written, readable only by the owner, to --admin-token-file
 #             (default world/realistic/.admin-token). A being never needs it: the life's own
-#             "snapshots" (op begin, end, status) also take its being token (net_join.gd BEING_MAY).
+#             "snapshots" (op begin, end, status) also take its being token (net_join.gd BEING_MAY),
+#             within bounds on the sessions it begins (snapshots.gd: a refusal is an "error").
 #
 # API 2 (activities): a being that joins with "media": <size> is given the film frames of a
 # screen it watches at that size: one binary frame per media entry with a frame_size, after the
@@ -1091,7 +1092,15 @@ func _admin(s, t: String, m: Dictionary) -> void:
 		"control":
 			reply.merge(world.activities.control(str(m.get("op", "")), str(m.get("player", "tv")), m.get("item", null),
 				m.get("seconds", null), m.get("volume", null), null), true)
-		"snapshots": reply.merge(world.get_node("Snapshots").admin(m) if world.has_node("Snapshots") else {"error": "this world runs without --snapshots"}, true)
+		"snapshots":
+			if not world.has_node("Snapshots"):
+				reply["error"] = "this world runs without --snapshots"
+			else:
+				# The being's token is bounded in what it begins (snapshots.gd); a refusal is an error.
+				var r: Dictionary = world.get_node("Snapshots").admin(m, not join.is_admin(str(m.get("token", ""))))
+				reply.merge(r, true)
+				if r.has("error"):
+					reply["type"] = "error"
 		"catalogue":
 			var items = []
 			for item in world.activities.library.items:

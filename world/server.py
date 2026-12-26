@@ -481,8 +481,10 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                     if writer is None:
                         raise RuntimeError("this world runs without --snapshots")
                     op = str(message.get("op") or "status")
-                    if op == "begin":
-                        reply.update(writer.begin_session(str(message.get("session") or "")) or {})
+                    if op == "begin":                # the being's token is bounded (world/snapshots.py)
+                        reply.update(writer.begin_session(str(message.get("session") or ""),
+                                                          by_being=not rules.is_admin(str(message.get("token") or "")))
+                                     or {})
                     elif op == "end":
                         reply["sealed"] = writer.end_session(str(message.get("session") or ""))
                     else:
@@ -782,6 +784,9 @@ def main() -> None:
     parser.add_argument("--snapshots-rate", type=float, default=5.0, help="snapshot frames per second of world time")
     parser.add_argument("--snapshots-when", choices=("always", "session"), default="always",
                         help="always, or only between the admin messages snapshots begin/end (a life's sessions)")
+    parser.add_argument("--snapshots-max-gb", type=float, default=20.0,
+                        help="the being's token begins no snapshot session while the folder holds this many GB "
+                             "(world/snapshots.py; it also begins at most 20 an hour, 4 open at once)")
     parser.add_argument("--being-token-file", default=str(Path(__file__).with_name(".being-token")),
                         help="the being's token: what the life joins with (made, readable only by you, "
                              "if there is none; give the life a copy: --being-token-file)")
@@ -816,8 +821,8 @@ def main() -> None:
     snapshots = None
     if args.snapshots:
         from .snapshots import SnapshotWriter
-        snapshots = SnapshotWriter(args.snapshots, rate=args.snapshots_rate,
-                                   mode=args.snapshots_when).attach(world)
+        snapshots = SnapshotWriter(args.snapshots, rate=args.snapshots_rate, mode=args.snapshots_when,
+                                   max_bytes=int(max(args.snapshots_max_gb, 0.0) * 1024 ** 3)).attach(world)
         print(f"Snapshots: {args.snapshots}, {args.snapshots_rate:g} frames a second of world time")
     import uvicorn
 
