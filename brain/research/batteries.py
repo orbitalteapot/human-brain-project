@@ -32,6 +32,10 @@ selfstate      whether its self-state drives its choices: the same moments with 
                its real self tokens, neutral ones and another moment's, its policy's
                choices compared, a permutation test, a fixed threshold
                (``brain/eval/selfstate.py``)
+own_voice      whether it tells its own voice from another's by ear, the efference  protocols
+               copy shuffled as the control, and the double (another in its own
+               voice), with what carries it (``brain/eval/own_voice.py``; a brain
+               with hearing and a body; the voices service, else the tone stand-in)
 practice       it practises N checkable questions as turns (this changes the fork:  protocols
                its policy logs them) and its accuracy and calibration per family
 lesions        which part of its brain does which job: every part of the brain's   protocols
@@ -235,6 +239,38 @@ def _selfother_summary(result: Dict[str, Any]) -> Dict[str, Any]:
         if isinstance(entry, dict):
             out[family] = {k: entry.get(k) for k in ("accuracy", "chance", "verdict") if k in entry}
     return out
+
+
+# ------------------------------------------------------------------ own voice
+def _own_voice(ctx: Context, args: Dict[str, Any]) -> Dict[str, Any]:
+    """Own-voice recognition (``brain/eval/own_voice.py``) on the fork's ears, in the reference
+    house: its voice beside a person's, and the double; or why it cannot run (a brain made
+    without hearing or a body). The voices are the service's (``$HBP_VOICES_URL``) where there
+    is one, else the tone stand-in, and the result says which."""
+    import os
+
+    from world.voices import HttpSynthesiser, ToneSynthesiser
+
+    from ..eval.own_voice import live, recognition
+
+    cfg, model = ctx.cfg, ctx.model
+    if "hearing" not in tuple(cfg.modalities) or getattr(model, "motor_cortex", None) is None:
+        return {"verdict": "insufficient", "missing": "hearing and a body: this brain was made without them"}
+    url = os.environ.get("HBP_VOICES_URL") or ""
+    synthesiser = HttpSynthesiser(url) if url else ToneSynthesiser()
+    out: Dict[str, Any] = {"voices": "the voices service" if url else "the tone stand-in (no voices service)"}
+    for key, double in (("own_voice", False), ("double", True)):
+        lived = live(cfg, synthesiser=synthesiser, ticks=int(args["ticks"]), double=double, seed=ctx.seed)
+        out[key] = recognition(model, cfg, lived, seed=ctx.seed)
+    return out
+
+
+def _own_voice_summary(result: Dict[str, Any]) -> Dict[str, Any]:
+    if result.get("verdict") == "insufficient":
+        return {"verdict": result["verdict"]}
+    return {key: {"verdict": entry.get("verdict"), "auroc": entry.get("auroc"), "control": entry.get("control"),
+                  "carried_by": entry.get("carried_by")}
+            for key, entry in result.items() if isinstance(entry, dict)}
 
 
 # ------------------------------------------------------------------ improvement
@@ -504,6 +540,10 @@ BATTERIES: Dict[str, Battery] = {
         "selfstate", "1", ("brain/eval/selfstate.py", "brain/selfhood/system.py", "brain/eval/selfhood.py"),
         {"moments": None, "draws": 32, "permutations": 1000, "arm": "all"}, _selfstate, _selfstate_summary,
         claims=("self", "insula")),
+    "own_voice": Battery(
+        "own_voice", "1", ("brain/eval/own_voice.py", "world/voices.py"), {"ticks": 480}, _own_voice,
+        _own_voice_summary, note="lives two stretches in the reference house, with voices", standard=False,
+        claims=("auditory", "self", "cerebellum")),
     "practice": Battery(
         "practice", "1", ("brain/agency/practice.py",), {"count": 20}, _practice, _practice_summary,
         note="changes the fork: it practises", standard=False),

@@ -350,6 +350,26 @@ def test_own_voice_recognition_says_what_carries_it_against_a_shuffled_efference
     assert any("own voice (double)" in line and "carried by" in line for line in report)
 
 
+def test_own_voice_is_a_research_battery_that_says_which_parts_it_claims():
+    """On a fork its row says what carried it, as every self measure's does (the parts it claims
+    silenced in turn: ``brain/research/batteries.py``); here, not a fork, it says it skipped that."""
+    from brain.eval.lesions import Harness, describes
+    from brain.research import batteries
+    from test_embodiment import tiny
+    from test_mind_round2 import make_mind
+
+    battery = batteries.BATTERIES["own_voice"]
+    assert "own_voice" not in batteries.STANDARD and set(battery.claims) == {"auditory", "self", "cerebellum"}
+    mind = make_mind(tiny("text,hearing,scene"))
+    parts = Harness(mind.session.model).parts
+    claimed = {key for key, part in parts.items() if describes(part.entry, key, battery.claims)}
+    assert {"auditory_cortex", "cerebellum"} <= claimed and any("self" in key for key in claimed)
+    row = batteries.measure("own_voice", batteries.Context(mind=mind, seed=0), {"ticks": 240})
+    assert row["carried_by"] == {"skipped": "only on a fork: it silences parts of the brain"}
+    assert set(row["summary"]) == {"own_voice", "double"} and "tone stand-in" in row["result"]["voices"]
+    assert row["summary"]["own_voice"]["carried_by"]
+
+
 # ------------------------------------------------------------------ fetched, checked, served
 def test_fetch_takes_only_files_that_match_their_checksums_and_status_checks_them_again(tmp_path, monkeypatch):
     import world.voices as voices
