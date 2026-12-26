@@ -29,6 +29,36 @@ others less, not the morning. The last 15 minutes are kept for measuring and sav
 phase with under a minute left is skipped and says so, and none starts once the night's
 time is up. A phase that fails is reported, and the night goes on.
 
+## First, what the day learned
+
+The big learning is the night's. By day the brain acts, and only two small parts learn from
+what just happened, as in a human brain ([brain-anatomy.md](brain-anatomy.md#day-learning),
+`brain/day_learning.py`): the **cerebellum's predictor** of the next moment, from its
+prediction error, and the **striatum's critic**, from dopamine's error. Everything else waits
+for the night. What the day changed is a separate, bounded delta on top of the night's weights
+(at most 2% of each group's norm), and **the night's first act is to check it**, before the
+diary and before any phase trains:
+
+* each group's error on **held-out moments of the day** (every 8th moment is never learned
+  from; a reservoir keeps 512 of them from across the whole day) is measured with the delta and
+  without it;
+* where it **lowered** that group's error, on at least 16 moments, the delta is **kept**: folded
+  into the weights the night then trains;
+* otherwise it is **dropped**: the night's weights come back exactly, and the night trains from
+  them;
+* either way a `night` row says so (`phase: "day"`: what was kept and dropped, both errors per
+  group, the delta's size, the day's steps; [research/capture.md](research/capture.md)), and the
+  log a line (`[night] day: cerebellum kept (...); critic dropped (...)`).
+
+A night that saves its checkpoint saves what was folded into it. One that saves nothing (it
+trained nothing, or was left behind) leaves the fold beside the checkpoint
+(`<checkpoint>.day.pt`), so a restart on that checkpoint takes it back. A night that does not
+run at all leaves the day's delta as it is: the next day goes on learning within the same bound
+of the same night's weights, so it never grows past it. `--day-learning off` (the owner's
+setting) means nothing learns by day; `frozen` keeps what was learned today for the night's
+check and learns nothing new. An accelerated day of its infancy is checked the same way at its
+end, before its compressed night (`run_life.py`, `growing.py`).
+
 ## Ending on time, whatever the brain's size
 
 Every phase looks at its own deadline between the items of its work, never after a

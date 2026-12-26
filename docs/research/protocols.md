@@ -46,6 +46,8 @@ start = "06:30"               # a fork's world clock when it starts (default 10:
 keep = false                  # keep the fork's copy to run on again (default false: deleted
                               # once the run's rows are safe; run --keep does the same)
 trains = false                # it trains the fork's brain: copy its optimizer state (default false)
+day_learning = false          # freeze its day learning (brain/day_learning.py): live, while this
+                              # session is open (its meta says so); a fork's is frozen unless true
 
 [[participants]]
 name = "Anna"                 # as the world knows them
