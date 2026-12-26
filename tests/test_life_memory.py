@@ -343,13 +343,14 @@ def test_a_lifelog_indexed_before_statement_forms_is_indexed_again_once(tmp_path
 
 
 def test_time_words_become_windows():
-    now = dt.datetime(2026, 1, 8, 10, 0).timestamp()                             # Thursday
+    from brain.memory.diary import house_stamp, house_wall               # the house's clock
+
+    now = house_stamp(dt.datetime(2026, 1, 8, 10, 0))                    # Thursday
     t0, t1 = parse_time("on Tuesday evening", now)
-    assert dt.datetime.fromtimestamp(t0) == dt.datetime(2026, 1, 6, 17, 0)
-    assert dt.datetime.fromtimestamp(t1) == dt.datetime(2026, 1, 6, 22, 0)
+    assert house_wall(t0) == dt.datetime(2026, 1, 6, 17, 0)
+    assert house_wall(t1) == dt.datetime(2026, 1, 6, 22, 0)
     t0, t1 = parse_time("yesterday", now)
-    assert (dt.datetime.fromtimestamp(t0), dt.datetime.fromtimestamp(t1)) == (
-        dt.datetime(2026, 1, 7), dt.datetime(2026, 1, 8))
+    assert (house_wall(t0), house_wall(t1)) == (dt.datetime(2026, 1, 7), dt.datetime(2026, 1, 8))
     t0, t1 = parse_time("3 hours ago", now)
     assert t0 < now - 3 * 3600 < t1 <= now
     assert parse_time("what is my favourite film", now) == (None, None)

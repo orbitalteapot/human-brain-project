@@ -7,7 +7,8 @@ and scripts/): each test fails without its fix.
   them, and a line brought both by the world and by the turn that answers it, once
   (``LifeMemory.heard``, ``LifeMemory.said``), and a line it was not sure it heard once,
   marked unclear; and its moments' summaries are found after every way its brain grows
-  (none changes the width they are kept by: checked, nothing to carry across);
+  (none changes the width they are kept by: checked, nothing to carry across); and its diary
+  and recollections keep the house's clock, as its night does (``diary.house_wall``);
 * its life memory keeps the last line of what it did lately, not of every page it ever read
   (``LifeMemory._media``);
 * someone who says, or is said to be, a person it knows (its owner above all) is taken for
@@ -144,6 +145,50 @@ def test_a_line_it_was_not_sure_it_heard_is_kept_once_marked_unclear(tmp_path):
         assert [(r["text"], r.get("unclear")) for r in heard()][-1] == ("good morning", True)
     finally:
         life.close()
+
+
+def test_its_diary_and_recollections_keep_the_houses_clock_not_the_machines(tmp_path, monkeypatch):
+    """Its night is kept by the house's clock (Europe/Oslo); its diary and its recollections
+    were kept by whatever zone the machine keeps. On a machine in UTC its diary's days began an
+    hour (two in summer) late, a talk at half past noon in the house was "in the morning", and
+    "yesterday" was the machine's yesterday."""
+    import datetime as dt
+    import time
+
+    from brain.memory.diary import read_diary, verify, write_diary
+    from brain.memory.recollection import LifeMemory, parse_time, when_text
+
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    try:
+        oslo = dt.timezone(dt.timedelta(hours=1))                 # winter in the house
+        noon = dt.datetime(2026, 1, 6, 12, 30, tzinfo=oslo).timestamp()    # 11:30 on the machine
+        row = {"id": 0, "t": noon, "k": "heard", "who": "P0001", "name": "Marit", "text": "Hello there."}
+        assert not verify("In the morning I talked with Marit.", [row])["supported"]
+        assert verify("In the afternoon I talked with Marit.", [row])["supported"]
+        assert "12:30" in when_text(noon)
+
+        clock = {"t": dt.datetime(2026, 1, 7, 1, 0, tzinfo=oslo).timestamp()}
+        life = LifeMemory(tmp_path / "memory", clock=lambda: clock["t"], block=256, lists=16)
+        try:
+            early = dt.datetime(2026, 1, 6, 0, 30, tzinfo=oslo).timestamp()     # 23:30 the 5th, UTC
+            life.write({"t": early, "k": "heard", "who": "P0001", "name": "Marit", "text": "Up late."})
+            life.write({"t": noon, "k": "heard", "who": "P0001", "name": "Marit", "text": "Hello there."})
+            entry = write_diary(life, tmp_path / "life.pt", day=dt.date(2026, 1, 6))
+            assert entry["rows"] == 2 and read_diary(tmp_path / "life.pt")[-1]["date"] == "2026-01-06"
+            # Written at 01:00 in the house with no day given: the day just lived is the 6th.
+            assert write_diary(life, tmp_path / "life.pt")["date"] == "2026-01-06"
+        finally:
+            life.close()
+
+        # "Yesterday" across the night summer time ends (25 hours in the house).
+        now = dt.datetime(2026, 10, 26, 10, 0, tzinfo=oslo).timestamp()
+        t0, t1 = parse_time("yesterday", now)
+        assert t1 - t0 == 25 * 3600
+        assert t0 == dt.datetime(2026, 10, 25, 0, 0, tzinfo=dt.timezone(dt.timedelta(hours=2))).timestamp()
+    finally:
+        monkeypatch.undo()
+        time.tzset()
 
 
 def test_the_ids_given_are_kept_beside_the_records_and_read_back_with_them(tmp_path):

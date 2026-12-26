@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING, Callable, Deque, Dict, List, Optional, Sequenc
 
 import numpy as np
 
+from .diary import house_stamp, house_wall
 from .lifelog import STATEMENT_FORMS, LifeLog, content_words, words
 from .faces import FaceListener                                               # faces
 from .people import PeopleMemory, Recognition, ago, appearance
@@ -201,9 +202,10 @@ def _day_start(moment: dt.datetime) -> dt.datetime:
 
 def parse_time(text: str, now: float) -> Tuple[Optional[float], Optional[float]]:
     """A time window from words like "yesterday evening", "on Tuesday", "3 hours ago",
-    "last week", "this morning", "at 3pm" — in local time, relative to ``now``."""
+    "last week", "this morning", "at 3pm" — on the house's clock (``diary.house_wall``: the
+    clock its night and its diary keep, whatever zone this machine keeps), relative to ``now``."""
     lowered = text.lower()
-    today = dt.datetime.fromtimestamp(now)
+    today = house_wall(now)
     midnight = _day_start(today)
     day: Optional[dt.datetime] = None
     t0 = t1 = None
@@ -215,10 +217,10 @@ def parse_time(text: str, now: float) -> Tuple[Optional[float], Optional[float]]
         unit = UNITS[match.group(2)]
         target = now - count * unit
         if unit >= 86400:
-            day = _day_start(dt.datetime.fromtimestamp(target))
+            day = _day_start(house_wall(target))
             span = max(1, int(round(unit / 86400 * 0.5))) if unit > 86400 else 1
-            t0 = (day - dt.timedelta(days=span - 1 if span > 1 else 0)).timestamp()
-            t1 = (day + dt.timedelta(days=span)).timestamp()
+            t0 = house_stamp(day - dt.timedelta(days=span - 1 if span > 1 else 0))
+            t1 = house_stamp(day + dt.timedelta(days=span))
         else:
             t0, t1 = target - 0.5 * unit * max(1, count) ** 0.5, target + 0.5 * unit * max(1, count) ** 0.5
             t1 = min(t1, now)
@@ -229,7 +231,7 @@ def parse_time(text: str, now: float) -> Tuple[Optional[float], Optional[float]]
         day = midnight
     elif re.search(r"\blast night\b", lowered):
         day = midnight - dt.timedelta(days=1)
-        return (day + dt.timedelta(hours=18)).timestamp(), (midnight + dt.timedelta(hours=5)).timestamp()
+        return house_stamp(day + dt.timedelta(hours=18)), house_stamp(midnight + dt.timedelta(hours=5))
     else:
         for index, name in enumerate(WEEKDAYS):
             if re.search(rf"\b{name}s?\b", lowered):
@@ -240,10 +242,10 @@ def parse_time(text: str, now: float) -> Tuple[Optional[float], Optional[float]]
     if day is None:
         if re.search(r"\blast week\b", lowered):
             monday = midnight - dt.timedelta(days=today.weekday() + 7)
-            return monday.timestamp(), (monday + dt.timedelta(days=7)).timestamp()
+            return house_stamp(monday), house_stamp(monday + dt.timedelta(days=7))
         if re.search(r"\bthis week\b", lowered):
             monday = midnight - dt.timedelta(days=today.weekday())
-            return monday.timestamp(), now
+            return house_stamp(monday), now
         if re.search(r"\blast month\b", lowered):
             return now - 60 * 86400, now - 30 * 86400 + 86400
         if re.search(r"\blast year\b", lowered):
@@ -259,17 +261,17 @@ def parse_time(text: str, now: float) -> Tuple[Optional[float], Optional[float]]
         if hour.group(3) == "pm" and h < 12:
             h += 12
         centre = day + dt.timedelta(hours=h, minutes=int(hour.group(2) or 0))
-        return (centre - dt.timedelta(minutes=45)).timestamp(), (centre + dt.timedelta(minutes=45)).timestamp()
+        return house_stamp(centre - dt.timedelta(minutes=45)), house_stamp(centre + dt.timedelta(minutes=45))
     if part:
         a, b = PARTS_OF_DAY[part]
-        return (day + dt.timedelta(hours=a)).timestamp(), (day + dt.timedelta(hours=b)).timestamp()
-    return day.timestamp(), (day + dt.timedelta(days=1)).timestamp()
+        return house_stamp(day + dt.timedelta(hours=a)), house_stamp(day + dt.timedelta(hours=b))
+    return house_stamp(day), house_stamp(day + dt.timedelta(days=1))
 
 
 def when_text(t: float, now: Optional[float] = None) -> str:
-    """A row's time as people read it ("Mon 03 Mar 2025 14:05"), with how long ago when ``now`` is
-    given."""
-    moment = dt.datetime.fromtimestamp(t)
+    """A row's time as people read it ("Mon 03 Mar 2025 14:05", on the house's clock), with how
+    long ago when ``now`` is given."""
+    moment = house_wall(t)
     label = moment.strftime("%a %d %b %Y %H:%M")
     return f"{label} ({ago((now or time.time()) - t)})" if now is not None else label
 
