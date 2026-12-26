@@ -19,8 +19,8 @@ from urllib.parse import unquote
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
-PAGES = ["README.md", "docs/training.md", "docs/films.md", "docs/hardware.md", "docs/architecture.md",
-         "docs/history.md", "docs/brain-map.md"]
+#: Every page a reader reaches from the README: the README itself and every page in docs/.
+PAGES = ["README.md"] + sorted(str(p.relative_to(REPO)) for p in (REPO / "docs").glob("*.md"))
 
 
 def _without_code(text: str) -> str:

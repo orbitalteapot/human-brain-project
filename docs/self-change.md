@@ -152,8 +152,8 @@ sent for a period under its data-retention terms** (Anthropic's commercial terms
 policy; some models are not offered under zero data retention), so treat what leaves as
 sent to a third party: code, its test output and a sentence about a weakness.
 
-**What it costs.** At the default cap and Opus-tier prices ($4 per million input tokens,
-$20 per million output), a night that used all of it would cost **$2.20** (250,000 × $4 +
+**What it costs.** At the default cap, and at $4 per million input tokens and $20 per million
+output (the prices this budget was set for; check your chosen model's), a night that used all of it would cost **$2.20** (250,000 × $4 +
 60,000 × $20, per million), about **$66 a month** if every night did. Most nights use far
 less: the improve phase tries one means a night, `code` only some nights, and a change
 takes two requests. Cache reads are billed at a small fraction of the input price (the

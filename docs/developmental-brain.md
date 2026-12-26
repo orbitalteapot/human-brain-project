@@ -64,7 +64,7 @@ Smaller card? `--preset 16gb` gives a real 748M brain, roughly 2–3× slower. S
 - [Curiosity and autonomy](#curiosity-and-autonomy)
 - [Installation](#installation)
 - [The data it needs](#the-data-it-needs)
-- [Usage](#usage)
+- [Usage](#usage--step-by-step)
 - [Hardware and model size](#hardware-and-model-size)
 - [Verifying it works](#verifying-it-works)
 - [What to actually expect](#what-to-actually-expect)
