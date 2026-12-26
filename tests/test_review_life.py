@@ -6,7 +6,8 @@ and scripts/): each test fails without its fix.
 * the same words said again within half a minute are kept again where only one way brings
   them, and a line brought both by the world and by the turn that answers it, once
   (``LifeMemory.heard``, ``LifeMemory.said``), and a line it was not sure it heard once,
-  marked unclear;
+  marked unclear; and its moments' summaries are found after every way its brain grows
+  (none changes the width they are kept by: checked, nothing to carry across);
 * its life memory keeps the last line of what it did lately, not of every page it ever read
   (``LifeMemory._media``);
 * someone who says, or is said to be, a person it knows (its owner above all) is taken for
@@ -286,6 +287,68 @@ def test_who_they_are_still_wins_over_a_new_coat_and_a_photo_against_an_avatar()
     assert len(house.banks[owner.pid]["face:dino"]) == 2
     stranger = house.perceive({"face:dino": other}, name="Alex", when=20.0)
     assert stranger.person.pid != owner.pid and stranger.person.claims == ["Alex"]
+
+
+# ------------------------------------------------------------------ growing
+@pytest.fixture
+def grown_trainer():
+    """A tiny brain with two workspace layers, plain AdamW: what the growth ops' own tests grow."""
+    import torch
+
+    from brain.brain import Brain
+    from brain.config import Config
+    from brain.curriculum import Curriculum
+    from brain.training import LifespanTrainer
+
+    cfg = dataclasses.replace(
+        Config(), model_dim=64, transformer_heads=4, memory_dim=96, transformer_layers=2,
+        frame_encoder_layers=1, temporal_encoder_layers=1, auditory_layers=1, text_encoder_layers=1,
+        language_production_layers=1, narrative_layers=1, video_frames=2, num_object_slots=3,
+        workspace_audio_tokens=4, workspace_text_tokens=4, workspace_memory_tokens=2, text_tokens=32,
+        param_dtype="fp32", sequence_length=3, negative_queue_size=64, warmup_steps=2,
+        lifetime_experience_hours=1.0, learning_rate=1e-3, episodic_capacity=200, dropout=0.0,
+        use_8bit_optimizer=False)
+    torch.manual_seed(0)
+    return LifespanTrainer(Brain(cfg), cfg, torch.device("cpu"), total_steps=200,
+                           curriculum=Curriculum(cfg))
+
+
+def test_its_moments_summaries_are_found_after_every_way_the_brain_grows(tmp_path, grown_trainer):
+    """The hippocampal summary of each moment is kept by its width (``EpisodeVectors``:
+    ``d<width>``) and read back at ``cfg.model_dim`` (``LifeMemory.workspace``). A growth that
+    changed that width would leave every earlier moment's summary where nothing reads it. None
+    does: deeper, wider (the workspace's own feed-forward width), remembering more, and sharper
+    sight where the brain has borrowed vision all keep ``model_dim`` and the summary's width."""
+    import torch
+
+    from brain.growth import ops
+    from brain.memory.recollection import LifeMemory
+
+    trainer = grown_trainer
+    model = trainer.model.eval()
+
+    def summary(seed):
+        torch.manual_seed(seed)
+        with torch.no_grad():
+            return model.hippocampus.summarize(torch.randn(1, trainer.cfg.memory_dim)).reshape(-1).numpy()
+
+    life = LifeMemory(tmp_path / "memory", block=256, lists=16)
+    try:
+        width = int(trainer.cfg.model_dim)
+        kept = summary(0)
+        assert kept.size == width
+        life._episode_store(kept.size).add(7, kept)
+        grown = [ops.deepen(trainer), ops.widen(trainer, units=64), ops.grow_memory(trainer, stores=[])]
+        try:
+            grown.append(ops.sharpen(trainer))
+        except ops.Refused:
+            pass                                          # no borrowed vision in this brain
+        assert all(g is not None for g in grown) and trainer.cfg.transformer_layers == 3
+        assert int(trainer.cfg.model_dim) == width and summary(1).size == width
+        found = life._episode_store(int(trainer.cfg.model_dim)).get(7)
+        assert found is not None and float(abs(found - kept.astype("float16")).max()) == 0.0
+    finally:
+        life.close()
 
 
 # ------------------------------------------------------------------ day frames

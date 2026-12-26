@@ -280,6 +280,10 @@ class EpisodeVectors:
     the way a recalled episode does. Appended on disk, one file per vector width; the
     newest ``CACHE`` read or written are kept in memory too (a vector is
     ``model_dim`` floats: 10 KB on the Spark, and a life adds hundreds of thousands).
+    The width is ``model_dim``, which no growth changes (``brain/growth/ops.py``: deeper,
+    wider in the workspace's own feed-forward, more memory, sharper sight), so a grown brain
+    reads every earlier moment's summary; only a brain made anew at another width starts
+    a folder of its own.
 
     Which place in the files holds a row's vector is read from the rows file itself
     (``rows.i64``), not from a dict: rows are appended in the order the lifelog numbered
