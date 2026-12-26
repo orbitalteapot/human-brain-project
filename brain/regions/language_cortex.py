@@ -1,7 +1,8 @@
 """Language cortex (Wernicke's area): comprehension.
 
-Learns what language means from raw bytes and grounded experience — no pretrained
-embeddings, no vocabulary handed down.
+Learns what language means from its tokens and grounded experience. Grown, it starts
+from raw bytes (or a teacher's token ids) with no pretrained embeddings; with an
+inherited language (``brain/regions/donor.py``) its stack is the donor's first layers.
 
 The important change from the earlier version is what leaves this module. It used to
 mean-pool every byte into a single vector, which made word-to-object grounding
@@ -23,6 +24,10 @@ from ._encoder import build_encoder, sinusoidal_position
 
 
 class LanguageCortex(nn.Module):
+    """Reading: token ids become a sequence of encoded tokens for the workspace and the association
+    cortex, and a pooled vector for whole-utterance comparisons. The stack is grown, or the donor's
+    first layers when its language is inherited."""
+
     def __init__(self, cfg: Config):
         super().__init__()
         self.cfg = cfg

@@ -57,6 +57,11 @@ SYNOPSIS_INSTRUCTION = (
 
 @dataclass
 class WatchSettings:
+    """How a film is watched: frames per second and their size, whether to decode on the GPU, how many
+    frames are encoded at once, how scenes are cut (the discontinuity percentile and the shortest
+    and longest scene), how many scenes make a chapter, the token budgets for scene, chapter and
+    synopsis summaries, an optional cap on frames, and how many scenes go by between saves."""
+
     fps: float = 1.0
     frame_size: int = 224
     gpu_decode: bool = False
@@ -95,6 +100,11 @@ class FilmWatcher:
         dialogue: Optional[Sequence] = None,
         on_progress: Optional[Callable[[dict], None]] = None,
     ) -> FilmMemory:
+        """Watch the film at ``path`` and return what it remembers of it. The film is decoded, its frames
+        encoded by the frozen vision tower and cut into scenes where the picture changes; each scene is
+        described from its frames and dialogue, the descriptions are embedded for search, and chapter
+        summaries and a synopsis are written over them. With ``save_to`` the memory is saved every
+        ``save_every`` scenes and at the end; ``on_progress`` hears of each stage."""
         settings = self.settings
         started = time.time()
 

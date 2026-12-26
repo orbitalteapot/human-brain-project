@@ -154,6 +154,7 @@ class Offer:
 
     @property
     def consultant(self) -> bool:
+        """Whether the self can consult it: an aux brain or a hosted model, not bulk work."""
         return self.role in ("aux", "model")
 
 
@@ -183,6 +184,7 @@ class Part:
 
     @property
     def state(self) -> str:
+        """``available``, ``not connected``, or ``unavailable:`` and why, in short words."""
         if not self.connected:
             return "not connected"
         if self.available:
@@ -191,19 +193,23 @@ class Part:
 
     @property
     def usable(self) -> bool:
+        """Whether the self can use the part now: connected and available."""
         return self.connected and self.available
 
     @property
     def usable_cores(self) -> float:
+        """The CPU cores its owner lets the self use (cores times the CPU share)."""
         return float(self.cores or 0) * self.cpu_share
 
     @property
     def gpu_memory(self) -> float:
+        """The GPU memory its owner lends the self, in bytes (0 when the GPU is not lent)."""
         if not self.gpu_allowed:
             return 0.0
         return float(sum(memory or 0 for _, memory in self.gpus))
 
     def consultants(self) -> List[Offer]:
+        """The offers the self can consult: aux brains and hosted models."""
         return [offer for offer in self.offers if offer.consultant]
 
 
@@ -270,6 +276,9 @@ def _gpus(capabilities: dict) -> Tuple[Tuple[str, Optional[int]], ...]:
 
 
 def _offers(name: str, row: dict, capabilities: dict) -> Tuple[Offer, ...]:
+    """What a device offers the self, read from its status row and capabilities: each model its owner
+    lets it host (as teacher, voice or consultant, by the tasks it takes), each aux brain its owner
+    declared and its worker reported, and the bulk work in ``WORK`` it takes."""
     kinds = set(row.get("kinds") or [])
     limits = row.get("limits") or {}
     offers: List[Offer] = []
@@ -314,6 +323,9 @@ def _throughput(capabilities: dict) -> Optional[float]:
 
 def _part(name: str, capabilities: dict, *, local: bool = False, row: Optional[dict] = None
           ) -> Part:
+    """One ``Part`` from what a device measured (``capabilities``) and the coordinator's ``row`` for it
+    (its owner's limits, whether it is available and why not, what it is doing). This machine
+    (``local``) is always available, uses all its cores and its GPU, and offers nothing."""
     row = row or {}
     limits = row.get("limits") or {}
     power = capabilities.get("battery") or {}
@@ -426,6 +438,8 @@ class Body:
             return events
 
     def _compare(self, old: Optional[Part], new: Part) -> List[BodyEvent]:
+        """The events between a part's last measurement and this one: joined (or rejoined), and
+        unavailable too if it arrived so; otherwise left, became unavailable, or returned."""
         name, out = new.name, []
         if old is None or (new.connected and not old.connected):
             if new.connected:
@@ -521,6 +535,8 @@ class Body:
                 self._feeling = {**({"form": form} if form else {}), **dict(reading)}
 
     def leave_world(self, why: str = "") -> Optional[BodyEvent]:
+        """Its world body is no longer connected (it left the world, for ``why``); the ``left`` event, or
+        None when it had no connected world body."""
         with self._lock:
             if self._world is None or not self._world.connected:
                 return None
@@ -531,6 +547,7 @@ class Body:
                                f"{self._world.name} left: I am not in the world now")
 
     def world_body(self) -> Optional[Dict[str, object]]:
+        """Its world body's name, whether it is connected, and how it feels; None without one."""
         with self._lock:
             if self._world is None:
                 return None
@@ -546,6 +563,7 @@ class Body:
                     + ((self._world,) if self._world is not None else ()))   # embodiment
 
     def part(self, name: str) -> Optional[Part]:
+        """The part called ``name``, or None."""
         return next((p for p in self.parts() if p.name == name), None)
 
     def channels(self) -> Dict[str, float]:
@@ -569,6 +587,7 @@ class Body:
                 for offer in part.consultants()]
 
     def offer(self, name: str) -> Optional[Offer]:
+        """The offer the self calls ``name``, from whichever part carries it; None if no part does."""
         for part in self.parts():
             for offer in part.offers:
                 if offer.name == name:
@@ -585,10 +604,12 @@ class Body:
         return bool(part and part.usable)
 
     def events_since(self, seq: int = 0) -> List[BodyEvent]:
+        """The events numbered after ``seq``, oldest first (reading them changes nothing)."""
         with self._lock:
             return [e for e in self._events if e.seq > seq]
 
     def recent_events(self, limit: int = 8) -> List[BodyEvent]:
+        """The last ``limit`` events, oldest first."""
         with self._lock:
             return list(self._events)[-limit:]
 
@@ -715,6 +736,8 @@ def _listing(part: Part) -> str:
 
 
 def _compute(part: Part) -> List[str]:
+    """A part's compute, in phrases: cores (and the share it may use), memory, GPUs, throughput and
+    battery."""
     bits = []
     if part.cores:
         share = ("" if part.local or part.cpu_share >= 1.0 else
@@ -737,6 +760,7 @@ def _compute(part: Part) -> List[str]:
 
 
 def _offer_text(offer: Offer) -> str:
+    """One offer in words: an aux brain with its backend, model, size and health, or a model with its uses."""
     if offer.role == "aux":
         health = {True: "answering", False: "not answering"}.get(offer.healthy,
                                                                   "not checked yet")
@@ -752,6 +776,8 @@ def _offer_text(offer: Offer) -> str:
 
 
 def _sentence(part: Part) -> str:
+    """One part in a first-person sentence: what it is, its compute, what it offers, what it is doing
+    now, and whether it is usable."""
     head = "This machine" if part.local else f"{part.name}, a {part.kind}"
     compute = _compute(part)
     text = head + (": " + ", ".join(compute) if compute else "") + "."
@@ -793,40 +819,53 @@ class BodyView:
 
     @property
     def version(self) -> int:
+        """The body's version, which grows whenever it changes."""
         return self._body.version
 
     def parts(self) -> Tuple[Part, ...]:
+        """The parts (``Body.parts``)."""
         return self._body.parts()
 
     def part(self, name: str) -> Optional[Part]:
+        """The part called ``name`` (``Body.part``)."""
         return self._body.part(name)
 
     def channels(self) -> Dict[str, float]:
+        """The two interoceptive channels (``Body.channels``)."""
         return self._body.channels()
 
     def offered(self) -> List[Offer]:
+        """Every consultant a connected part carries (``Body.offered``)."""
         return self._body.offered()
 
     def offer(self, name: str) -> Optional[Offer]:
+        """The offer the self calls ``name`` (``Body.offer``)."""
         return self._body.offer(name)
 
     def usable(self, name: str) -> Optional[bool]:
+        """Whether the part carrying advisor ``name`` is usable now (``Body.usable``)."""
         return self._body.usable(name)
 
     def prior(self, name: str, latency: Optional[float] = None) -> Optional[Prior]:
+        """The innate prior for advisor ``name`` (``Body.prior``)."""
         return self._body.prior(name, latency=latency)
 
     def events_since(self, seq: int = 0) -> List[BodyEvent]:
+        """The events numbered after ``seq`` (``Body.events_since``)."""
         return self._body.events_since(seq)
 
     def senses(self) -> Dict[str, bool]:
+        """Each sense reported on and whether it is usable (``Body.senses``)."""
         return self._body.senses()
 
     def recent_events(self, limit: int = 8) -> List[BodyEvent]:
+        """The last ``limit`` events (``Body.recent_events``)."""
         return self._body.recent_events(limit)
 
     def describe(self) -> str:
+        """The body in first-person sentences (``Body.describe``)."""
         return self._body.describe()
 
     def snapshot(self) -> Dict[str, object]:
+        """The body as JSON-ready data (``Body.snapshot``)."""
         return self._body.snapshot()

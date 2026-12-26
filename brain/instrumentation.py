@@ -50,6 +50,10 @@ def _contains_tensor(value: object) -> bool:
 
 
 class BrainProbe:
+    """Forward hooks on every anatomical region that record how strongly each one is firing.
+    ``snapshot`` gives each region's activation scaled to 0..1 by its own decaying peak, and
+    ``cause`` says which sensory region is driving the being; ``remove`` takes the hooks off."""
+
     REGIONS = (
         "visual_cortex",
         "auditory_cortex",
@@ -103,6 +107,7 @@ class BrainProbe:
         return {"inputs": inputs, "dominant": dominant}
 
     def remove(self) -> None:
+        """Take every hook off the brain."""
         for handle in self._handles:
             handle.remove()
         self._handles.clear()

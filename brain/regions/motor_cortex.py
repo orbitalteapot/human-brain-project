@@ -64,6 +64,10 @@ class Choice:
 
 
 class MotorCortex(nn.Module):
+    """A body's action each moment: a pointer over nothing, its own body and the things in view; a
+    Gaussian over locomotion and gaze; a verb; whether to speak; and a critic's value of the
+    state, for actor-critic learning."""
+
     def __init__(self, cfg):
         super().__init__()
         dim = cfg.model_dim
@@ -84,10 +88,14 @@ class MotorCortex(nn.Module):
 
     @property
     def dtype(self) -> torch.dtype:
+        """The precision the region's weights are held at."""
         return self.nothing.dtype
 
     # ------------------------------------------------------------------ reading
     def _inputs(self, outputs: Dict[str, torch.Tensor]):
+        """What it acts from: the state ``(batch, dim)`` (memory's readout and the workspace, plus which
+        body it is in), the pointer's options ``(batch, 2 + things, dim)`` (nothing, its body, each
+        thing in view) and which of them are real ``(batch, 2 + things)``."""
         dtype = self.dtype
         memory = outputs.get("motor_input", outputs["memory_latent"]).to(dtype)    # connectome
         state = self.state(torch.cat([memory, outputs["workspace"].to(dtype)], dim=-1))
@@ -115,6 +123,9 @@ class MotorCortex(nn.Module):
         return self._heads(state, options, logits, target)
 
     def _heads(self, state, options, logits, target) -> Dict[str, torch.Tensor]:
+        """The rest of the action distribution once ``target`` is fixed: the state plus the value of the
+        option aimed at gives the intent, which the locomotion mean, verb logits and speak logit are
+        read from; the critic reads the state alone. Every output is in fp32."""
         rows = torch.arange(state.shape[0], device=state.device)
         aimed = self.value(options[rows, target.clamp(0, options.shape[1] - 1)])
         intent = state + aimed

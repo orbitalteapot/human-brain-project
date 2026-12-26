@@ -70,6 +70,7 @@ class SelfEpisode:
     salience: float = 0.0
 
     def describe(self) -> str:
+        """The episode on one line: local date and time, its age, its kind and what happened."""
         clock = time.strftime("%Y-%m-%d %H:%M", time.localtime(self.timestamp))
         return f"[{clock} · age {self.age_years:.2f}y · {self.kind}] {self.text}"
 
@@ -91,10 +92,12 @@ class Competence:
 
     @property
     def accuracy(self) -> float:
+        """The share of its attempts that were correct; 0 before the first."""
         return self.correct / self.attempts if self.attempts else 0.0
 
     @property
     def believed(self) -> float:
+        """Its mean confidence over its attempts: how good it thinks it is; 0 before the first."""
         return self.confidence_sum / self.attempts if self.attempts else 0.0
 
     @property
@@ -103,6 +106,7 @@ class Competence:
         return self.believed - self.accuracy
 
     def observe(self, correct: float, confidence: float, error: float = 0.0) -> None:
+        """Count one scored attempt: whether it was correct, how confident it was, and its error."""
         self.attempts += 1
         self.correct += float(correct)
         self.confidence_sum += float(confidence)
@@ -132,6 +136,7 @@ class SelfModel:
 
     @property
     def age_seconds(self) -> float:
+        """Wall-clock seconds since the life began (``born``)."""
         return max(time.time() - self.born, 0.0)
 
     def remember_self(
@@ -166,6 +171,7 @@ class SelfModel:
         return episode
 
     def recent(self, limit: int = 10, kind: str = "") -> List[SelfEpisode]:
+        """The last ``limit`` self-episodes, of ``kind`` only when one is given."""
         episodes = [e for e in self.autobiography if not kind or e.kind == kind]
         return episodes[-limit:]
 
@@ -210,6 +216,7 @@ class SelfModel:
         return "; ".join(lines)
 
     def weakest(self) -> Optional[str]:
+        """The domain it does worst in, among those with at least 20 attempts; None before any."""
         entries = [c for c in self.competence.values() if c.attempts >= 20]
         return min(entries, key=lambda c: c.accuracy).domain if entries else None
 
@@ -221,6 +228,7 @@ class SelfModel:
         self.provenance[key] = source
 
     def source_of(self, key: str) -> Optional[str]:
+        """How the knowledge kept under ``key`` arrived (one of ``SOURCES``); None if unrecorded."""
         return self.provenance.get(key)
 
     # -------------------------------------------------------------- longitudinal
@@ -231,6 +239,7 @@ class SelfModel:
         self.history.append(row)
 
     def trajectory(self, metric: str) -> List[float]:
+        """The recorded values of ``metric`` over the life, oldest first."""
         return [row[metric] for row in self.history if metric in row]
 
     def improving(self, metric: str, window: int = 5) -> Optional[bool]:
@@ -273,6 +282,7 @@ class SelfModel:
 
     # ------------------------------------------------------------- persistence
     def state(self) -> Dict[str, object]:
+        """Everything it knows about itself, as JSON-ready data."""
         return {
             "schema": self.schema,
             "born": self.born,
@@ -286,6 +296,8 @@ class SelfModel:
         }
 
     def load_state(self, state: Dict[str, object]) -> None:
+        """Restore what ``state`` holds. Refuses (``ValueError``) a record written by a newer schema
+        rather than silently drop what it does not know."""
         state = state or {}
         version = int(state.get("schema", 0))
         if version > SCHEMA_VERSION:
@@ -319,6 +331,7 @@ class SelfModel:
 
     @classmethod
     def load(cls, path: Union[str, Path]) -> "SelfModel":
+        """The self-model saved at ``path``."""
         model = cls()
         model.load_state(json.loads(Path(path).read_text(encoding="utf-8")))
         return model
@@ -408,6 +421,7 @@ class SelfNarrator:
         return event
 
     def state(self) -> Dict[str, object]:
+        """Whether it is confused, how long it has gone without learning, and the domains it has met."""
         return {
             "confused": self.confused,
             "steps_without_progress": self.steps_without_progress,
@@ -415,6 +429,7 @@ class SelfNarrator:
         }
 
     def load_state(self, state: Dict[str, object]) -> None:
+        """Restore what ``state`` saved; missing entries start fresh."""
         state = state or {}
         self.confused = bool(state.get("confused", False))
         self.steps_without_progress = int(state.get("steps_without_progress", 0))

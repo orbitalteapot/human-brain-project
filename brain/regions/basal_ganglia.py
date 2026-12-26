@@ -76,6 +76,10 @@ def mask_actions(logits: torch.Tensor, unavailable=LIVE_ONLY) -> torch.Tensor:
 
 
 class BasalGanglia(nn.Module):
+    """Action selection over ``ACTIONS``: an action head and a value head (the policy gradient's
+    baseline) read the memory state. Trained by ``policy_loss`` with learning progress as the
+    reward, and possibly held at a higher precision than the brain around it."""
+
     def __init__(self, cfg: Config):
         super().__init__()
         if cfg.action_dim != len(ACTIONS):
@@ -94,12 +98,16 @@ class BasalGanglia(nn.Module):
         return self.action_head[0].weight.dtype
 
     def forward(self, memory: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+        """``(logits, value)`` for ``memory`` ``(batch, memory_dim)``: ``(batch, len(ACTIONS))`` and
+        ``(batch,)``, in this module's own dtype."""
         # Cast to this module's own precision: the Mind keeps the policy in float32
         # inside a bf16 brain, and memory arrives in the brain's dtype.
         memory = memory.to(self.dtype)
         return self.action_head(memory), self.value_head(memory).squeeze(-1)
 
     def policy(self, memory: torch.Tensor, temperature: float = 1.0) -> Dict[str, torch.Tensor]:
+        """What it would choose: the logits, the value, the action probabilities at ``temperature`` and
+        the most probable action's index, each per row of ``memory``."""
         logits, value = self(memory.to(self.dtype))
         probabilities = (logits / max(temperature, 1e-6)).softmax(dim=-1)
         return {

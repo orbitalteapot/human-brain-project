@@ -109,12 +109,14 @@ class _Vocabulary:
         self.raw = hasattr(self.backend, "id_to_token")  # a tokenizers.Tokenizer
 
     def tokens(self, ids: Sequence[int]) -> List[Optional[str]]:
+        """The token string of each id in ``ids`` (None for an id the tokenizer has no string for)."""
         ids = [int(i) for i in ids]
         if self.raw:
             return [self.backend.id_to_token(i) for i in ids]
         return list(self.backend.convert_ids_to_tokens(ids))
 
     def id(self, token: str) -> Optional[int]:
+        """The id whose token is exactly the string ``token``, or None if there is none."""
         if self.raw:
             found = self.backend.token_to_id(token)
         else:
@@ -299,6 +301,7 @@ class SubVocabulary:
 
     @property
     def size(self) -> int:
+        """How many teacher tokens are kept: the student's vocabulary size."""
         return len(self.kept)
 
     def __len__(self) -> int:
@@ -312,6 +315,7 @@ class SubVocabulary:
 
     # ------------------------------------------------------------------ maps
     def is_kept(self, teacher_id: int) -> bool:
+        """Whether teacher id ``teacher_id`` is among the kept tokens."""
         return 0 <= teacher_id < self.teacher_vocab_size and bool(self._t2s[teacher_id] >= 0)
 
     def to_student(self, teacher_ids: torch.Tensor) -> torch.Tensor:
@@ -351,6 +355,7 @@ class SubVocabulary:
 
     # ------------------------------------------------------------------ files
     def to_json(self) -> dict:
+        """The sub-vocabulary as a JSON-ready record (what ``save`` writes and ``load`` reads)."""
         return {
             "format": FORMAT,
             "teacher": self.teacher,
@@ -363,6 +368,8 @@ class SubVocabulary:
         }
 
     def save(self, path: Union[str, Path]) -> Path:
+        """Write the sub-vocabulary to ``path`` as JSON, through a temporary file so an interrupted save
+        leaves the old one whole; returns ``path``."""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_suffix(path.suffix + ".tmp")
@@ -372,6 +379,8 @@ class SubVocabulary:
 
     @classmethod
     def load(cls, path: Union[str, Path]) -> "SubVocabulary":
+        """The sub-vocabulary saved at ``path``, with that path noted in its ``meta``. Raises
+        ``ValueError`` for a file in another format."""
         path = Path(path)
         record = json.loads(path.read_text(encoding="utf-8"))
         if record.get("format") != FORMAT:
@@ -424,6 +433,7 @@ class Respeller:
             always_kept(tokenizer)  # raises with the specific missing byte
 
     def token_bytes(self, teacher_id: int) -> bytes:
+        """The bytes teacher token ``teacher_id`` stands for."""
         return _token_bytes(teacher_id, self.tokens[teacher_id], self.added)
 
     def table(self, teacher_to_student: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
@@ -544,6 +554,7 @@ class SubVocabTokenizer:
 
     @property
     def teacher_tokenizer(self):
+        """The teacher's own tokenizer, which works in the full teacher vocabulary."""
         return self._inner
 
     # ------------------------------------------------------------ re-spelling
@@ -604,6 +615,8 @@ class SubVocabTokenizer:
         return tokens
 
     def decode(self, ids) -> str:
+        """The text for a sequence of student ids (a list or a tensor), decoded by the teacher's tokenizer
+        after mapping back to teacher ids."""
         if isinstance(ids, torch.Tensor):
             ids = ids.tolist()
         return self._inner.decode(self.to_teacher_ids(ids))
@@ -656,6 +669,8 @@ _ACTIVE: List[SubVocabulary] = []
 
 
 def register(subvocab: SubVocabulary) -> SubVocabulary:
+    """Make ``subvocab`` the most recent sub-vocabulary the brain speaks (``subvocabulary_for``
+    looks there first) and return it. Registering one again moves it to the end."""
     if subvocab in _ACTIVE:
         _ACTIVE.remove(subvocab)
     _ACTIVE.append(subvocab)
@@ -663,6 +678,7 @@ def register(subvocab: SubVocabulary) -> SubVocabulary:
 
 
 def clear_registry() -> None:
+    """Forget every registered sub-vocabulary (tests use it to start clean)."""
     _ACTIVE.clear()
 
 

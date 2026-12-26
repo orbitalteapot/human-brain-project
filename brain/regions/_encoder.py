@@ -75,6 +75,8 @@ class LegacyTransformerEncoder(nn.Module):
         src_key_padding_mask: Optional[torch.Tensor] = None,
         is_causal: bool = False,
     ) -> torch.Tensor:
+        """``src`` ``(batch, tokens, dim)`` through every layer, with ``src_key_padding_mask`` True where
+        a token is padding. ``is_causal`` without a ``mask`` builds the causal mask."""
         if is_causal and mask is None:
             mask = nn.Transformer.generate_square_subsequent_mask(
                 src.shape[1], device=src.device, dtype=src.dtype)

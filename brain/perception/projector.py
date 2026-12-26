@@ -37,6 +37,9 @@ import torch.nn.functional as F
 
 
 class _CrossAttentionBlock(nn.Module):
+    """One Perceiver layer: the latents cross-attend over the frame tokens (pre-normed, residual),
+    then pass through a GELU feed-forward (pre-normed, residual)."""
+
     def __init__(self, dim: int, heads: int, context_dim: int):
         super().__init__()
         self.norm_latents = nn.LayerNorm(dim)
@@ -55,6 +58,8 @@ class _CrossAttentionBlock(nn.Module):
     def forward(
         self, latents: torch.Tensor, context: torch.Tensor, mask: Optional[torch.Tensor]
     ) -> torch.Tensor:
+        """``latents`` ``(batch, L, dim)`` updated from ``context`` ``(batch, tokens, context_dim)``;
+        ``mask`` ``(batch, tokens)`` is True where a context token is real. Returns ``(batch, L, dim)``."""
         batch, num_latents, _ = latents.shape
         q = self.to_q(self.norm_latents(latents))
         k, v = self.to_kv(self.norm_context(context)).chunk(2, dim=-1)

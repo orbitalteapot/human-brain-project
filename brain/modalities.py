@@ -58,10 +58,12 @@ def present(cfg) -> Tuple[str, ...]:
 
 
 def sees(cfg) -> bool:
+    """Whether ``cfg`` builds a brain that sees."""
     return "vision" in present(cfg)
 
 
 def hears(cfg) -> bool:
+    """Whether ``cfg`` builds a brain that hears."""
     return "hearing" in present(cfg)
 
 
@@ -360,6 +362,9 @@ def _flops_at(cfg, width: int) -> Dict[str, float]:
 
 @functools.lru_cache(maxsize=16)
 def _measure(cfg_json: str) -> Tuple[Tuple[str, float], ...]:
+    """``forward_flops`` for the config serialized as ``cfg_json`` (cached, since measuring builds
+    two brains): FLOPs per part counted at widths 128 and 256, fitted to ``a d^2 + b d`` and read
+    at the config's width."""
     from .config import Config
 
     cfg = Config(**json.loads(cfg_json))

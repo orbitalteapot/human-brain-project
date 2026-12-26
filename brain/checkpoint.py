@@ -384,6 +384,8 @@ def generations(path: Path) -> List[Path]:
 
 
 def free_gigabytes(path: Path) -> float:
+    """Free disk space, in GiB, where ``path`` will be written (its folder, or the working directory
+    when that folder does not exist yet)."""
     target = path.parent if path.parent.exists() else Path.cwd()
     return shutil.disk_usage(target).free / 2**30
 

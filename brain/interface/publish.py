@@ -77,6 +77,7 @@ class TrainingPublisher:
         self.calls = 0
 
     def should_publish(self) -> bool:
+        """Whether this call is one of the ``every``-th that publishes."""
         return self.calls % self.every == 0
 
     @torch.no_grad()
@@ -89,6 +90,9 @@ class TrainingPublisher:
         vocoder=None,
         extra: Optional[Dict[str, Any]] = None,
     ) -> None:
+        """Send one dashboard frame: the metrics, the curriculum's summary and anything in ``extra``;
+        every ``media_every`` publishes also the vision panel and the audio. A failure building a media
+        panel leaves it out rather than stopping the run."""
         self.calls += 1
         if not self.should_publish():
             return
@@ -113,6 +117,9 @@ class TrainingPublisher:
         self.broadcast.publish(frame)
 
     def _vision(self, outputs, video) -> Dict[str, Any]:
+        """The vision panel: the first input frame, the visual cortex's reconstruction of it (grown
+        senses only: borrowed ones rebuild features, not pixels) and the slots' ownership of the patch
+        grid, as flat RGB byte lists."""
         vision: Dict[str, Any] = {}
         if video is not None:
             vision["input"] = _to_rgb_bytes(video[0, 0])

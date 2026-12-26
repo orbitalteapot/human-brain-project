@@ -288,6 +288,8 @@ class BorrowedAuditoryCortex(nn.Module):
         return max(1, -(-int(samples) // int(round(self.samples_per_position))))
 
     def ctc_frames_for(self, samples: int) -> int:
+        """CTC positions a waveform of ``samples`` yields: each hearing position spells ``upsample`` of
+        them."""
         return self.frames_for(samples) * self.upsample
 
     def _mask(self, tokens: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:

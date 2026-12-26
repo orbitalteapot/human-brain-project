@@ -85,6 +85,11 @@ class SlotAttention(nn.Module):
     def forward(
         self, inputs: torch.Tensor, initial_slots: Optional[torch.Tensor] = None
     ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """Group ``inputs`` ``(batch, patches, dim)`` into ``num_slots`` slots by iterated competitive
+        attention: each patch's attention is a softmax across the slots, each slot takes the weighted
+        mean of the patches it won and is updated by a GRU and an MLP. ``initial_slots`` carries the
+        previous frame's slots (else they are drawn around a learned mean). Returns the slots
+        ``(batch, num_slots, dim)`` and the last iteration's attention ``(batch, num_slots, patches)``."""
         batch_size, _, _ = inputs.shape
         slots = (
             self._initial_slots(batch_size, inputs.device, inputs.dtype)
@@ -223,6 +228,12 @@ class VisualCortex(nn.Module):
         decode: bool = True,
         modulation: Optional[torch.Tensor] = None,
     ) -> Dict[str, torch.Tensor]:
+        """See a window ``video`` ``(batch, frames, 3, H, W)``. Patches are embedded, partly masked while
+        training, scaled by the top-down ``modulation`` and encoded per frame; slot attention groups
+        each frame into object slots, starting from the previous frame's so identities persist. Returns
+        the window's ``latent`` ``(batch, dim)``, the ``slots`` ``(batch, frames, K, dim)``, the patch
+        attention, one ``identity`` vector per slot per frame, and with ``decode`` the reconstruction of
+        a few evenly spaced frames from the slots and each slot's decoder mask."""
         batch, frames, channels, height, width = video.shape
         if channels != 3 or height != self.cfg.image_size or width != self.cfg.image_size:
             raise ValueError(

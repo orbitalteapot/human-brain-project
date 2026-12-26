@@ -123,19 +123,24 @@ class Bond:
 
     @property
     def trust(self) -> float:
+        """The share of their promises kept, pulled toward ``trust_prior`` as if ``PRIOR`` promises had
+        been kept at that rate."""
         return (self.trust_prior * PRIOR + self.kept) / (PRIOR + self.kept + self.broken)
 
     @property
     def familiarity(self) -> float:
+        """``1 - exp(-together / FAMILIAR_SECONDS)``: how familiar they are, 0 to 1."""
         return 1.0 - math.exp(-max(self.together, 0.0) / FAMILIAR_SECONDS)
 
     @property
     def closeness(self) -> float:
+        """Warmth, weighed by familiarity, less half the hurt they caused; clamped to -1 .. 1."""
         value = self.warmth * (0.5 + 0.5 * self.familiarity) - 0.5 * self.hurt
         return max(-1.0, min(1.0, value))
 
     @property
     def care(self) -> float:
+        """How much their feelings matter to it: closeness, never below zero."""
         return max(self.closeness, 0.0)
 
     def features(self) -> List[float]:
@@ -151,6 +156,7 @@ class Bond:
 
 
 def owner_bond(now: float) -> Bond:
+    """The bond its owner starts with at ``now``: warm, trusted, and as familiar as an hour together."""
     return Bond(warmth=OWNER_WARMTH, trust_prior=OWNER_TRUST, together=OWNER_TOGETHER,
                 owner=True, first=now, last=now, decayed=now)
 
@@ -175,6 +181,7 @@ class Bonds:
         return iter(self.bonds.items())
 
     def get(self, key: str) -> Optional[Bond]:
+        """The bond kept under ``key``; None for someone it has not met (or an empty key)."""
         return self.bonds.get(key) if key else None
 
     def meet(self, key: str, owner: bool = False, now: Optional[float] = None) -> Bond:
@@ -194,13 +201,17 @@ class Bonds:
         return bond
 
     def enrol_owner(self, key: str, now: Optional[float] = None) -> Bond:
+        """Make ``key`` its owner's bond: the warm start when new, never less than it already feels."""
         return self.meet(key, owner=True, now=now)
 
     def care(self, key: str) -> float:
+        """How much ``key``'s feelings matter to it; 0 for someone it has not met."""
         bond = self.get(key)
         return bond.care if bond is not None else 0.0
 
     def features(self, key: str) -> List[float]:
+        """``BOND_FEATURES`` for ``key``, as the brain reads them; all zero (``known`` included) for
+        someone it has not met."""
         bond = self.get(key)
         return bond.features() if bond is not None else [0.0] * len(BOND_FEATURES)
 
@@ -231,6 +242,9 @@ class Bonds:
 
     # ---------------------------------------------------------------- keeping
     def save(self, path: Optional[Union[str, Path]] = None) -> Optional[Path]:
+        """Write every bond to ``path`` (or the path it was made with) as JSON that only the file's
+        owner may read, through a temporary file so an interrupted save leaves the old one whole.
+        Returns the path, or None when there is nowhere to save."""
         path = Path(path) if path else self.path
         if path is None:
             return None
@@ -244,6 +258,8 @@ class Bonds:
 
     @classmethod
     def load(cls, path: Union[str, Path], clock: Callable[[], float] = time.time) -> "Bonds":
+        """The bonds kept at ``path`` (none when it does not exist yet); fields this version does not know
+        are ignored."""
         bonds = cls(path, clock=clock)
         path = Path(path)
         if path.exists():
@@ -271,6 +287,9 @@ def body_valence(body) -> float:
 
 @dataclass
 class Promise:
+    """A promise heard: who made it, its verb and the thing it names, when it was made and by when it
+    must be kept, since when they have been away, and which things of that kind were already near."""
+
     key: str
     verb: str
     thing: str
@@ -329,20 +348,25 @@ class Friendship:
 
     # ------------------------------------------------------------------ who
     def is_owner(self, key: str) -> bool:
+        """Whether ``key`` is its owner's."""
         if callable(self.owner):
             return bool(self.owner(key))
         return bool(self.owner) and key == self.owner
 
     def key_of(self, name: str = "", track: str = "") -> Tuple[str, str]:
+        """The bond key and the display name for a person the world shows as ``name`` (or ``track``); the
+        name is remembered for ``label``."""
         key, label = self.resolve(name or "", track or "")
         if key:
             self.labels[key] = label or key
         return key, label
 
     def label(self, key: str) -> str:
+        """The display name for ``key``, or the key itself when it has none."""
         return self.labels.get(key, key)
 
     def bond(self, key: str, now: float) -> Bond:
+        """``key``'s bond, met now if they had not met (warm if they are its owner)."""
         return self.bonds.meet(key, owner=self.is_owner(key), now=now)
 
     def contacts(self, obs) -> Dict[str, Contact]:
@@ -411,6 +435,9 @@ class Friendship:
         return changes
 
     def _comfort(self, felt: float, now: float, contacts: Dict[str, Contact]) -> List[Dict[str, object]]:
+        """Comfort: while it is distressed, note since when and how low; when the distress eases by at
+        least ``RELIEF`` within a few minutes, warm toward whoever was close or speaking, by how much it
+        eased."""
         if felt < DISTRESS:
             since, low = self.distress or (now, felt)
             self.distress = (since, min(low, felt))
@@ -418,6 +445,7 @@ class Friendship:
         if self.distress is None:
             return []
         since, low = self.distress
+        # Distress that began long ago and eases only now is credited to nobody here.
         if now - since > COMFORT_SECONDS * 4:
             self.distress = None
             return []
@@ -436,6 +464,9 @@ class Friendship:
         return changes
 
     def _answers(self, after, sent, to, contacts, now) -> List[Dict[str, object]]:
+        """Being answered or ignored. After it speaks, anyone who speaks within ``ANSWER_TICKS`` warms
+        it a little; if nobody does, the person it spoke to (when near enough to have heard) cools it a
+        little. Notes whom it speaks to this tick, the nearest person when it does not know."""
         changes = []
         tick = int(after.tick)
         spoke = bool(getattr(sent, "say", None))
@@ -465,6 +496,9 @@ class Friendship:
         return changes
 
     def _hurt(self, before, after, contacts, now) -> List[Dict[str, object]]:
+        """Hurt: when its pain rose this tick, blame the person the world's events name, or else the
+        nearest person within reach of a bump, push or hit; their hurt grows and its warmth toward them
+        falls with the pain."""
         pain = float(getattr(after.body, "pain", 0.0)) - float(getattr(before.body, "pain", 0.0)) \
             if before is not None else 0.0
         if pain <= 0.05:
@@ -486,6 +520,10 @@ class Friendship:
 
     # ------------------------------------------------------------------ promises
     def _promises(self, after, contacts, now) -> List[Dict[str, object]]:
+        """Hear new promises in what people said, then settle the old ones: a promise to come back is
+        kept when they return after leaving, one to bring something when a new one of that thing is
+        near or held, any other when they are near again; one past its time is broken (unless they
+        never left). Up to 20 open promises are kept."""
         seen_now = [s for s in getattr(after, "seen", []) or [] if not s.reflection]
         for key, contact in contacts.items():
             for match in PROMISES.finditer(contact.spoke or ""):
@@ -532,9 +570,11 @@ class Friendship:
 
     # ------------------------------------------------------------------ telling
     def snapshot(self, limit: int = 12) -> Dict[str, Dict[str, float]]:
+        """The closest bonds' numbers by display name (``Bonds.snapshot``)."""
         return self.bonds.snapshot(self.label, limit)
 
     def forget(self, key: str) -> bool:
+        """Forget everything about ``key``: its name, presence, open promises and bond."""
         self.labels.pop(key, None)
         self.present.pop(key, None)
         self.promises = [p for p in self.promises if p.key != key]

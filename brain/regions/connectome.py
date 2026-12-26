@@ -64,10 +64,12 @@ Pair = Tuple[str, str]
 
 
 def key(source: str, target: str) -> str:
+    """A pathway's name: ``source->target``."""
     return f"{source}->{target}"
 
 
 def unkey(name: str) -> Pair:
+    """The ``(source, target)`` a pathway's name stands for."""
     source, target = name.split("->")
     return source, target
 
@@ -87,6 +89,9 @@ class Pathway(nn.Module):
         self.register_buffer("born", torch.tensor(int(born), dtype=torch.long))
 
     def forward(self, activity: torch.Tensor) -> torch.Tensor:
+        """What the pathway adds to its target, ``(..., target_dim)``, from the source's previous-moment
+        ``activity`` ``(..., source_dim)``: normed, down to its rank, back up. Zero until it has
+        learned."""
         return self.up(self.down(self.norm(activity)))
 
 
@@ -101,10 +106,13 @@ class Schedule:
     adolescence: Tuple[float, float] = (0.35, 0.6)   # where pruning sharpens
 
     def growth(self, age: float) -> int:
+        """How many pathways may form per check at developmental ``age`` (clamped to 0..1)."""
         age = min(max(age, 0.0), 1.0)
         return max(int(round(self.grow_early + (self.grow_late - self.grow_early) * age)), 0)
 
     def prune_floor(self, age: float) -> float:
+        """The contribution below which a mature pathway is pruned at ``age``: the early floor before
+        adolescence, the late one after it, and a linear ramp between."""
         start, end = self.adolescence
         t = min(max((age - start) / max(end - start, 1e-9), 0.0), 1.0)
         return self.prune_floor_early + (self.prune_floor_late - self.prune_floor_early) * t
@@ -112,6 +120,10 @@ class Schedule:
 
 @dataclass
 class Event:
+    """One change to its connections, for the history: a pathway formed, pruned or undone, at which
+    step and age, with the score that decided it (evidence over chance when formed, its
+    contribution otherwise)."""
+
     kind: str                    # "formed" | "pruned" | "undone"
     pathway: str
     step: int
@@ -199,6 +211,7 @@ class Connectome(nn.Module):
         return {name: int(pathway.born) for name, pathway in self.pathways.items()}
 
     def rank_for(self, source: str, target: str) -> int:
+        """The rank of a pathway from ``source`` to ``target``: ``rank``, capped by both widths."""
         return max(1, min(self.rank, self.sources[source], self.targets[target]))
 
     def _new(self, name: str, step: int = 0, dtype: Optional[torch.dtype] = None) -> Pathway:
@@ -208,6 +221,8 @@ class Connectome(nn.Module):
         return pathway.to(device=self.evidence.device, dtype=dtype or torch.get_default_dtype())
 
     def sources_used(self) -> Set[str]:
+        """The sources some formed pathway reads, silenced ones aside: the summaries the next moment
+        needs from this one."""
         return {unkey(name)[0] for name in self.pathways if name not in self._silent}
 
     @contextlib.contextmanager
@@ -438,6 +453,8 @@ class Connectome(nn.Module):
         self.load_statistics(state.get("statistics") or {})
 
     def describe(self, limit: int = 12) -> str:
+        """Its connections as text: each formed pathway with when it formed and what it contributes, the
+        three most promising candidates, and the last ``limit`` events."""
         lines = [f"Connections it formed: {len(self.pathways)} of at most {self.max_pathways}"]
         for name in self.pathways:
             lines.append(f"  {name:32s} since step {self.born.get(name, 0):>7,}  "
@@ -530,6 +547,10 @@ def senses_of(cfg) -> Tuple[bool, bool]:
 
 
 def source_dims(cfg) -> Dict[str, int]:
+    """The width of each region's per-moment summary a pathway can read from, for the brain ``cfg``
+    describes: the senses it has, reading, the workspace, memory, narrative, prediction, the self,
+    its choice (with the value) and its drives (with the change), and a body's scene when it has
+    one."""
     width = cfg.model_dim
     sees, hears = senses_of(cfg)
     dims = {"vision": width, "hearing": width, "reading": width, "workspace": width,
@@ -549,6 +570,10 @@ def _embodied(cfg) -> bool:                                             # embodi
 
 
 def target_dims(cfg) -> Dict[str, int]:
+    """The width of each input a pathway can add to, for the brain ``cfg`` describes: the senses'
+    top-down context (when it has a sense), the thalamic relay, the hippocampus, cerebellum, basal
+    ganglia, hypothalamus, the self, the state language production speaks from, and a body's motor
+    cortex when it has one."""
     width, memory = cfg.model_dim, cfg.memory_dim
     sees, hears = senses_of(cfg)
     dims = {"senses": width, "thalamus": width, "hippocampus": width, "cerebellum": memory,
@@ -614,9 +639,13 @@ class Probe:
 
     @property
     def gathering(self) -> bool:
+        """Whether this step gathers evidence: it was asked to, and gradients are being computed."""
         return self.evidence and torch.is_grad_enabled()
 
     def moment(self, previous: Optional[Dict[str, torch.Tensor]]) -> Optional[Dict[str, torch.Tensor]]:
+        """Open this moment's slot when it gathers evidence and there was a previous moment: the previous
+        moment's sources (detached) are paired with the dict the target gradients will be written
+        into, which is returned. None otherwise."""
         if not self.gathering or not previous:
             return None
         errors: Dict[str, torch.Tensor] = {}
@@ -624,6 +653,9 @@ class Probe:
         return errors
 
     def tap(self, errors: Dict[str, torch.Tensor], name: str, x: torch.Tensor) -> torch.Tensor:
+        """``x`` as a view whose gradient, in the backward pass, is added into ``errors[name]`` (summed
+        over tokens for a token set, so it matches a per-moment source). The value is unchanged; an
+        ``x`` without a gradient is returned as it is."""
         if not x.requires_grad:
             return x
         x = x.view_as(x)
@@ -677,6 +709,8 @@ class Wiring:
         return Wiring(connectome, previous, probe, brain.training)
 
     def wants(self, target: str) -> bool:
+        """Whether ``target``'s input must pass through ``into``: a pathway adds to it, or its gradient
+        is being gathered."""
         return target in self.added or self.errors is not None
 
     def into(self, target: str, x: Optional[torch.Tensor]) -> Optional[torch.Tensor]:

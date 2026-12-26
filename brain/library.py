@@ -24,6 +24,8 @@ READABLE = {".txt", ".text", ".md", ".rst", ".json", ".csv", ".py"}
 
 @dataclass
 class Document:
+    """One readable file in the library: where it is, its name there, its size, and how far it has read."""
+
     path: Path
     name: str
     size: int
@@ -31,6 +33,7 @@ class Document:
 
     @property
     def finished(self) -> bool:
+        """Whether it has read the whole file."""
         return self.offset >= self.size
 
 
@@ -131,6 +134,8 @@ class Library:
         return iter(self.documents.values())
 
     def summary(self, limit: int = 10) -> Dict[str, object]:
+        """The library at a glance: its root, how many documents it holds and has finished, and the
+        ``limit`` that have paid out the most learning progress."""
         ranked = self.curiosity.ranking([d.name for d in self.documents.values()])[:limit]
         return {
             "root": str(self.root),

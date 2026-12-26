@@ -37,6 +37,9 @@ def model_id(name: str) -> str:
 
 @dataclass(frozen=True)
 class TeacherChoice:
+    """A teacher recommended for a machine: the model, the quantization to load it at, roughly how many
+    GB it occupies once loaded, and why it was chosen."""
+
     name: str
     quantize: str          # none | 4bit | 8bit
     resident_gb: float     # estimate; the loader measures the real figure
@@ -103,6 +106,7 @@ def choose_teacher(preset: Optional[str], flag: Optional[str] = "auto") -> Optio
 
 
 def describe(choice: Optional[TeacherChoice]) -> str:
+    """A choice in one line for the person starting the run (or that there is no teacher)."""
     if choice is None:
         return "no teacher — language is learned from the corpus alone"
     size = f", ~{choice.resident_gb:g} GB" if choice.resident_gb else ""

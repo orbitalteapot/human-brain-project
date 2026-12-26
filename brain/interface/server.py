@@ -167,6 +167,7 @@ class Broadcast:
         return pending
 
     def publish(self, frame: Dict[str, Any]) -> None:
+        """Make ``frame`` the latest and wake every browser waiting for a new one."""
         self.frame = frame
         self.version += 1
         for waiter in self._waiters:
@@ -175,6 +176,8 @@ class Broadcast:
         self._waiters.clear()
 
     async def wait(self, seen: int, timeout: float = 20.0) -> tuple:
+        """``(version, frame)`` as soon as there is a frame newer than version ``seen``, or after
+        ``timeout`` seconds whether or not there is (so the event stream can send a keep-alive)."""
         if self.version != seen:
             return self.version, self.frame
         loop = asyncio.get_running_loop()
@@ -626,6 +629,7 @@ def _decode_sound(message: Dict[str, Any]):
 
 
 def serve(app, host: str = "127.0.0.1", port: int = 8080) -> None:
+    """Serve ``app`` with uvicorn on ``host``:``port`` until the process is stopped."""
     import uvicorn
 
     print(f"Interface: http://{host}:{port}  (it asks for the owner's page token)")

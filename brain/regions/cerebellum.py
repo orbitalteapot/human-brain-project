@@ -23,6 +23,10 @@ from ..config import Config
 
 
 class Cerebellum(nn.Module):
+    """Forward models: the next workspace state from the memory state, and the object slots'
+    dynamics a few windows ahead. Its prediction error is what curiosity and event segmentation
+    are built on."""
+
     def __init__(self, cfg: Config):
         super().__init__()
         self.cfg = cfg
@@ -63,6 +67,8 @@ class Cerebellum(nn.Module):
         return memory
 
     def predict_next_passive(self, memory: torch.Tensor) -> torch.Tensor:
+        """The predicted next workspace state ``(batch, model_dim)`` from ``memory`` ``(batch,
+        memory_dim)``, through the residual forward-model blocks and the world-model head."""
         return self.passive_world_model(self._deliberate(memory))
 
     def predict_slots(self, slots: torch.Tensor, steps: int = 1) -> torch.Tensor:

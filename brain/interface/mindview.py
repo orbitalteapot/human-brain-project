@@ -113,6 +113,7 @@ def regions_of(brain) -> Dict[str, Dict[str, object]]:
 
 
 def edges_of(brain) -> List[List[str]]:
+    """The map's edges for ``brain``: the embodied ones too only when it has a body."""
     if getattr(brain, "motor_cortex", None) is None:
         return EDGES
     return EDGES + EMBODIED_EDGES
@@ -157,6 +158,8 @@ class RegionProbe:
         return hook
 
     def snapshot(self) -> Dict[str, float]:
+        """Each measured region's latest activity, scaled to 0..1 by its own decaying peak. Regions
+        nothing has measured yet are left out."""
         out: Dict[str, float] = {}
         for name, value in self._raw.items():
             peak = max(self._peak.get(name, 1e-6) * self._smoothing, value, 1e-6)
@@ -165,6 +168,7 @@ class RegionProbe:
         return out
 
     def remove(self) -> None:
+        """Take every hook off the brain."""
         for handle in self._handles:
             handle.remove()
         self._handles.clear()
@@ -188,6 +192,9 @@ class MindView:
 
     # -------------------------------------------------------------- pieces
     def _self(self) -> Optional[Dict[str, object]]:
+        """The self panel: its interoceptive state (valence, arousal, confidence and each channel), its
+        mood and appraisal from the affect core, and the trails of affect and confidence, which grow by
+        one point per new step. None before it has observed itself."""
         session = self.session
         observation = getattr(session, "self_observation", None) if session else None
         if not observation:
@@ -221,6 +228,9 @@ class MindView:
         return out
 
     def _choosing(self) -> Optional[Dict[str, object]]:
+        """The choosing panel: the policy's last distribution, the last dozen decisions with how each
+        changed its confidence, what each instrument is worth to it, its goal, its advisors and
+        consultants, and what it is thinking. None without a Mind."""
         mind = self.mind
         if mind is None:
             return None
@@ -250,6 +260,7 @@ class MindView:
         }
 
     def _tools(self) -> Optional[Dict[str, object]]:
+        """The tools waiting for the owner's approval and those approved, by name. None without a Mind."""
         mind = self.mind
         if mind is None:
             return None
@@ -264,6 +275,8 @@ class MindView:
         }
 
     def _memory(self) -> Optional[Dict[str, object]]:
+        """The memory panel: how many episodes it holds, the eight most recent (newest first), the last
+        turns of dialogue, and its age. None without a session."""
         session = self.session
         if session is None:
             return None
@@ -318,6 +331,8 @@ class MindView:
         return status if isinstance(status, dict) else {"devices": status}
 
     def _body(self) -> Optional[Dict[str, object]]:
+        """Its body schema's snapshot: the Mind's own body, or else one kept up to date from the
+        coordinator's ``status.json``. None when there is neither."""
         body = getattr(self.mind, "body", None) if self.mind is not None else None
         if body is None:
             status = self._status_file()
@@ -332,6 +347,9 @@ class MindView:
         return body.snapshot()
 
     def _devices(self) -> Optional[Dict[str, object]]:
+        """The devices enrolled with the coordinator, as its ``status.json`` lists them: whether each is
+        connected or revoked, what work it takes and is doing, how much it finished or failed, and its
+        GPU. None when there is no status file."""
         status = self._status_file()
         if status is None:
             return None
@@ -356,6 +374,9 @@ class MindView:
 
     # ------------------------------------------------------------ snapshot
     def snapshot(self) -> Dict[str, object]:
+        """Everything the ``/mind`` page draws, read now: the region map (with the regions it was made
+        without marked absent), each region's activity, the connections it formed, and the self,
+        choosing, tools, memory, devices and body panels. A panel with nothing behind it is None."""
         regions = self.probe.snapshot() if self.probe is not None else {}
         # Regions this brain was made without are absent, which the page draws as such
         # — not as idle, and not as "not running now".
@@ -382,5 +403,6 @@ class MindView:
         }
 
     def close(self) -> None:
+        """Take the region probe's hooks off the brain."""
         if self.probe is not None:
             self.probe.remove()

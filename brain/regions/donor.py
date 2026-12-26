@@ -80,11 +80,14 @@ class DonorError(ValueError):
 
 # ------------------------------------------------------------------- the donor
 def donor_name(cfg) -> str:
+    """The donor model ``cfg.language_init`` names (``donor:<model>``), or the empty string when the
+    brain grows its own language."""
     spec = (getattr(cfg, "language_init", "") or "").strip()
     return spec[len(PREFIX):].strip() if spec.startswith(PREFIX) else ""
 
 
 def enabled(cfg) -> bool:
+    """Whether ``cfg`` asks for its language to be inherited from a donor."""
     return bool(donor_name(cfg))
 
 
@@ -118,6 +121,7 @@ def locate(name: str, download: bool = False) -> Path:
 
 
 def read_config(name: str) -> Dict[str, object]:
+    """The donor's ``config.json``, parsed. Raises ``DonorError`` when the donor has none."""
     path = locate(name) / "config.json"
     if not path.exists():
         raise DonorError(f"{name} has no config.json")
@@ -207,9 +211,11 @@ class Plan:
 
     @property
     def depth(self) -> int:
+        """How many layers the donor has."""
         return len(self.layer_types)
 
     def kinds(self, layers: Sequence[int]) -> List[str]:
+        """The kind of each donor layer in ``layers``, in order."""
         return [self.layer_types[i] for i in layers]
 
 
@@ -387,9 +393,14 @@ class DonorWeights:
             raise DonorError(f"no token embedding in {self.folder}'s weights")
 
     def has(self, name: str, text: bool = True) -> bool:
+        """Whether the donor's weights hold ``name`` (under its text model's prefix unless ``text`` is
+        False)."""
         return ((self.prefix + name) if text else name) in self.weight_map
 
     def get(self, name: str, text: bool = True) -> torch.Tensor:
+        """The donor's tensor ``name`` (under its text model's prefix unless ``text`` is False), read from
+        its safetensors file, which stays open for the next read. Raises ``DonorError`` when it has
+        none."""
         key = (self.prefix + name) if text else name
         file = self.weight_map.get(key)
         if file is None:
@@ -421,6 +432,7 @@ _FULL.update({"attention.q_norm.weight": "self_attn.q_norm.weight",
 
 
 def layer_names(kind: str) -> Dict[str, str]:
+    """Brain parameter name to donor tensor name (relative to the layer), for a block of ``kind``."""
     return {**_COMMON, **(_LINEAR if kind == "linear_attention" else _FULL)}
 
 

@@ -66,6 +66,7 @@ class FrameMemo:
 
     @staticmethod
     def key(frame: torch.Tensor) -> bytes:
+        """A frame's identity: a hash of all of its bytes, and its dtype."""
         data = frame.detach().cpu().contiguous().reshape(-1).view(torch.uint8)
         return hashlib.blake2b(memoryview(data.numpy()), digest_size=16).digest() + \
             str(frame.dtype).encode()
@@ -126,11 +127,13 @@ class LocalFeatures:
         self.memo = FrameMemo()
 
     def encoder(self, modality: str):
+        """The frozen encoder for ``modality``, built here the first time it is asked for."""
         if modality not in self.encoders:
             self.encoders[modality] = frozen.build_encoder(self.specs[modality], self.device)
         return self.encoders[modality]
 
     def available(self, modality: str) -> bool:
+        """Whether this machine can encode ``modality`` (it has a spec for it)."""
         return modality in self.specs
 
     def respecify(self, specs: Dict[str, dict], cfg=None) -> List[str]:
@@ -147,6 +150,9 @@ class LocalFeatures:
 
     def encode(self, modality: str, raw: torch.Tensor, long: bool = False,
                wait: bool = False) -> Optional[Dict[str, torch.Tensor]]:
+        """Raw input's features, encoded here and returned on ``raw``'s device: hearing of any length
+        window by window with ``long``, a vision window through the frame memo, anything else as the
+        encoder gives it. ``wait`` is accepted for ``HostFeatures``' interface and changes nothing."""
         encoder = self.encoder(modality)
         if modality == frozen.HEARING and long:
             out = encoder.long(raw.reshape(-1, raw.shape[-1]))
@@ -175,15 +181,20 @@ class LocalFeatures:
         return out
 
     def submit(self, batch: dict):
+        """Nothing: there is no prefetch here, so ``media`` encodes a batch when it is asked."""
         return None              # nothing to prefetch: encoded when collected
 
     def collect(self, ticket) -> Features:
+        """Never valid here: ``submit`` hands out no tickets."""
         raise RuntimeError("LocalFeatures has no tickets")
 
     def digests(self) -> Dict[str, str]:
+        """The fingerprint of each encoder built so far, by sense."""
         return {name: encoder.digest() for name, encoder in self.encoders.items()}
 
     def expect(self, digests: Dict[str, str], log: Callable[[str], None] = print) -> None:
+        """Check this machine's encoders against the fingerprints a checkpoint's senses were trained
+        with, and log any that differ (they are still used)."""
         for name, digest in (digests or {}).items():
             if not digest or name not in self.specs:
                 continue
@@ -193,6 +204,7 @@ class LocalFeatures:
                     f"with ({digest}): its senses would see another world.")
 
     def describe(self) -> str:
+        """Where its encoders run, in one line."""
         return describe_choice(True, False)
 
 
@@ -211,9 +223,11 @@ class HostFeatures:
 
     @property
     def specs(self) -> Dict[str, dict]:
+        """The encoder specs the hosts are asked to serve."""
         return self.pool.specs
 
     def available(self, modality: str) -> bool:
+        """Whether a connected host serves ``modality`` now."""
         return self.pool.serving(modality)
 
     def respecify(self, specs: Dict[str, dict], cfg=None) -> List[str]:
@@ -249,9 +263,12 @@ class HostFeatures:
             self.paused = None
 
     def submit(self, batch: dict):
+        """Ask the hosts for a media batch's features ahead of time; returns the ticket ``collect`` takes."""
         return self.pool.submit(batch)
 
     def collect(self, ticket) -> Features:
+        """The features a ticket asked for. When they are slow to arrive, training says it is paused and
+        waits for as long as it takes, and says when it resumes."""
         try:
             out = self.pool.collect(ticket, timeout=self.pause_after)
         except TimeoutError:
@@ -261,6 +278,7 @@ class HostFeatures:
         return out
 
     def media(self, batch: dict) -> Features:
+        """A media batch's features from the hosts, waited for."""
         return self.collect(self.submit(batch))
 
     def encode(self, modality: str, raw: torch.Tensor, long: bool = False,
@@ -284,6 +302,9 @@ class HostFeatures:
         return {k: v.to(raw.device) for k, v in out.items()}
 
     def _ask(self, modality: str, tensor: torch.Tensor, wait: bool):
+        """Raw input's features from a host. Without ``wait`` it gives up after 30 seconds (or at once
+        when no host serves the sense) and returns None; with ``wait`` it pauses training until a
+        host answers."""
         if not wait:
             try:
                 return self.pool.raw(modality, tensor, wait=False, timeout=30.0)
@@ -298,6 +319,7 @@ class HostFeatures:
         return out
 
     def digests(self) -> Dict[str, str]:
+        """The fingerprints the hosts' encoders are held to, by sense."""
         return dict(self.pool.reference)
 
     def expect(self, digests: Dict[str, str], log: Callable[[str], None] = print) -> None:
@@ -315,13 +337,16 @@ class HostFeatures:
                 self.pool.reference.setdefault(name, digest)
 
     def describe(self) -> str:
+        """Where its encoders run, in one line."""
         return describe_choice(bool(getattr(self.pool, "local_device", None)), True)
 
     def lines(self) -> List[str]:
+        """The pool's state as lines for a person to read: each host and what it serves."""
         return self.pool.describe()
 
 
 def to_device(features: Optional[Features], device, dtype) -> Optional[Features]:
+    """Every feature tensor moved to ``device`` and cast to ``dtype``; None stays None."""
     if features is None:
         return None
     return {modality: {name: value.to(device=device, dtype=dtype, non_blocking=True)

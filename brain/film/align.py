@@ -50,6 +50,11 @@ class ScenePair:
 
 @dataclass
 class AlignSettings:
+    """How alignment training samples a film and trains the projector: frames per second and their size,
+    the optimizer's learning rate, weight decay, warm-up and gradient clip, the batch size, the
+    longest target text in tokens, the fewest spoken words a scene needs to be a training pair, how
+    many frames are encoded at once, and the most frames taken from one scene."""
+
     fps: float = 0.5
     frame_size: int = 224
     learning_rate: float = 1e-4
@@ -155,6 +160,8 @@ class ProjectorTrainer:
         return total / counted
 
     def step(self, batch: Sequence[ScenePair]) -> float:
+        """One optimizer step on ``batch``: the projector alone is trained (the core and the vision tower
+        are frozen), at the warm-up learning rate, with its gradient clipped. Returns the loss."""
         self.projector.train()
         loss = self.loss_for(batch)
         self.optimizer.zero_grad(set_to_none=True)
@@ -191,6 +198,8 @@ class ProjectorTrainer:
         return history
 
     def save(self, path: Union[str, Path]) -> None:
+        """Write the projector's weights and step count to ``path``, through a temporary file so an
+        interrupted save leaves the old one whole."""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_suffix(path.suffix + ".tmp")
@@ -200,6 +209,7 @@ class ProjectorTrainer:
         temporary.replace(path)
 
     def load(self, path: Union[str, Path]) -> None:
+        """Restore the projector's weights and step count from a file ``save`` wrote."""
         payload = torch.load(path, map_location=self.core.device, weights_only=False)
         self.projector.load_state_dict(payload["projector"])
         self.steps = int(payload.get("steps", 0))

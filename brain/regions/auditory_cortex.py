@@ -92,6 +92,11 @@ class AuditoryCortex(nn.Module):
         mask_input: bool = True,
         modulation: Optional[torch.Tensor] = None,
     ) -> Dict[str, torch.Tensor]:
+        """Hear ``waveform`` ``(batch, samples)``. The log-mel is (optionally) masked, subsampled and
+        encoded into ``frames`` ``(batch, positions, dim)``, which the top-down ``modulation`` scales;
+        attention pooling gives one ``latent`` ``(batch, dim)``. ``lengths`` (samples per row) marks the
+        padded positions in ``padding_mask``. With ``mask_input`` it also rebuilds the hidden mel
+        (``mel_reconstruction``, with ``mel_mask``), which is how it learns to hear."""
         mel = self.front_end(waveform).to(self.subsample[0].weight.dtype)
         observed, mel_mask = (self._mask(mel) if mask_input else (mel, None))
 
@@ -104,6 +109,8 @@ class AuditoryCortex(nn.Module):
 
         padding_mask = None
         if lengths is not None:
+            # Samples to mel frames (``center=True`` gives n // hop + 1), then to encoder
+            # positions, rounding up: a position that saw any real frame is real.
             valid = torch.arange(tokens.shape[1], device=tokens.device)
             padding_mask = valid.unsqueeze(0) >= (
                 (lengths // self.cfg.mel_hop + 1 + self.SUBSAMPLE - 1) // self.SUBSAMPLE

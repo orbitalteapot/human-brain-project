@@ -175,6 +175,8 @@ class Brain(nn.Module):
 
     # ------------------------------------------------------------------ memory
     def initial_memory(self, batch_size: int, device: torch.device) -> torch.Tensor:
+        """The hippocampus's empty working memory for ``batch_size`` lives: the state a first moment
+        starts from."""
         return self.hippocampus.initial_memory(batch_size, device)
 
     # ------------------------------------------------------------------- think

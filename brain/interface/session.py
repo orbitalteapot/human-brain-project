@@ -517,6 +517,9 @@ class InteractionSession:
             self.life.save()
 
     def summary(self) -> Dict[str, object]:
+        """The session at a glance: steps taken, age, episodes and entities remembered, turns and event
+        boundaries so far, its settings, the ear in use, its modalities and, when it runs on its own,
+        the autonomy loop's state."""
         return {
             "steps": self.state.steps,
             "age_years": round(self.state.age_years, 4),

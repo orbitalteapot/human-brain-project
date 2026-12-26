@@ -31,6 +31,9 @@ GATES = ("vision", "audio", "grounding", "hearing", "reading", "dialogue", "teac
 
 @dataclass(frozen=True)
 class Stage:
+    """One developmental stage: its name, the age (in simulated years) it starts at, its corpus diet
+    (relative weights per corpus) and what happens in it."""
+
     name: str
     start_years: float
     diet: Dict[str, float]
@@ -104,10 +107,12 @@ class Curriculum:
 
     @property
     def age_fraction(self) -> float:
+        """How far through its configured lifespan it is, from 0 at birth to 1."""
         return min(self.age_years / max(self.cfg.years, 1e-9), 1.0)
 
     @property
     def finished(self) -> bool:
+        """Whether it has consumed all the experience its lifespan is worth."""
         return self.experience_seconds >= self.cfg.target_experience_seconds
 
     # ------------------------------------------------------------------- gates
@@ -133,6 +138,7 @@ class Curriculum:
         return (age - start) / (full - start)
 
     def gates(self) -> Dict[str, float]:
+        """Every objective's gate weight at the current age, by name."""
         return {name: self.gate(name) for name in GATES}
 
     def is_open(self, name: str, epsilon: float = 1e-6) -> bool:
@@ -142,8 +148,10 @@ class Curriculum:
     # ------------------------------------------------------------------ stages
     @property
     def stage(self) -> Stage:
+        """The latest stage whose start age it has reached."""
         age = self.age_years
         current = STAGES[0]
+        # STAGES is in order of start age, so the last one reached is the current one.
         for candidate in STAGES:
             if age >= candidate.start_years:
                 current = candidate
@@ -164,9 +172,11 @@ class Curriculum:
 
     # ------------------------------------------------------------- persistence
     def state(self) -> Dict[str, float]:
+        """The experience consumed, which is all its age depends on, for saving."""
         return {"experience_seconds": self.experience_seconds}
 
     def load_state(self, state: Dict[str, float]) -> None:
+        """Restore the experience consumed (0 when ``state`` has none)."""
         self.experience_seconds = float(state.get("experience_seconds", 0.0))
 
     def summary(self) -> Dict[str, object]:

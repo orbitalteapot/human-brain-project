@@ -266,6 +266,8 @@ class AffectCore(nn.Module):
 
     @staticmethod
     def to_affect(outputs: Dict[str, torch.Tensor], row: int = 0) -> Affect:
+        """Row ``row`` of the affect core's ``outputs`` as an ``Affect``: valence, arousal and the four
+        appraisals."""
         appraisal = outputs["appraisal"][row]
         return Affect(
             valence=float(outputs["valence"][row]),

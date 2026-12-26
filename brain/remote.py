@@ -180,6 +180,9 @@ class _Remote:
         return "using it again."
 
     def _refused(self, error: Exception) -> None:
+        """A request ended in an error. A vocabulary mismatch is said once and stops every later
+        request this run (retrying could not make the vocabularies agree); anything else counts as an
+        outage."""
         from .distributed.models import MISMATCH
 
         if MISMATCH in str(error):
@@ -196,6 +199,9 @@ class _Remote:
     # -------------------------------------------------------------- requests
     def _submit(self, kind: str, params: dict, body: bytes, decode: Callable
                 ) -> concurrent.futures.Future:
+        """Send a task of ``kind`` to the coordinator; returns a future of its decoded answer. The future
+        holds None at once when the vocabularies were found not to match, when no capable device is
+        connected, or when the task could not be submitted."""
         if self.mismatch is not None:
             return _finished(None)
         if not self._capable(kind):
@@ -307,25 +313,30 @@ class RemoteModel(_Remote):
     # ----------------------------------------------------------------- naming
     @property
     def name(self) -> str:
+        """``remote:<device>:<model>``, as the owner names it."""
         return f"remote:{self.device_name}:{self.model}"
 
     @property
     def quantization(self) -> str:
+        """The quantization the device reports it loaded, or the one asked for until it says."""
         return str(self.reported.get("quantization") or f"{self.quantize} (asked)")
 
     def describe(self) -> str:
+        """Where the model runs and what the device says it loaded, in one line."""
         where = self.served_by or (
             "any device hosting it" if self.device_name == "auto" else self.device_name)
         what = self.reported.get("describe") or "not loaded there yet"
         return f"remote on {where}: {what}"
 
     def parameters(self):
+        """No parameters: nothing of the model lives in this process."""
         return iter(())                            # nothing of it lives here
 
     def _capability_params(self) -> dict:
         return {"model": self.model, "device": self.placement}
 
     def capable(self, kind: str) -> List[str]:
+        """The connected devices that can take a task of ``kind`` for this model now."""
         return self._capable(kind)
 
     def wait(self, future: Optional[concurrent.futures.Future]):
@@ -356,6 +367,8 @@ class RemoteModel(_Remote):
     def request_text(self, input_ids: torch.Tensor, max_new_tokens: int = 128,
                      greedy: bool = False, temperature: float = 0.7, top_p: float = 0.9
                      ) -> concurrent.futures.Future:
+        """Ask a device to continue ``input_ids``; returns a future of the generated texts (or of None,
+        as ``_submit`` says)."""
         from .distributed.models import pack_generate_request, unpack_texts
 
         params, body = pack_generate_request(
@@ -384,6 +397,8 @@ class RemoteTeacherCore(RemoteModel):
 
     @classmethod
     def from_spec(cls, spec, **options) -> "RemoteTeacherCore":
+        """The remote teacher a ``TeacherSpec`` names (``remote:<device|auto>:<model>``), placed on the
+        device's GPU or CPU as the spec's ``device`` asks."""
         device, model = split_remote(spec.name)
         requested = str(getattr(spec, "device", "auto") or "auto")
         placement = ("gpu" if requested.startswith(("cuda", "gpu"))
@@ -398,6 +413,7 @@ class RemoteTeacherCore(RemoteModel):
         return "distillation resumes."
 
     def forward(self, **_):
+        """Never valid: a remote teacher sends top-k targets (``request``), not logits."""
         raise RuntimeError("a remote teacher sends top-k targets, not logits")
 
     def request(self, tokens: torch.Tensor, k: int, temperature: float, subvocab=None
@@ -440,6 +456,7 @@ _AUX = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,31}")
 
 
 def aux_spec(device: str, aux: str) -> str:
+    """How an aux brain is named on the command line: ``remote:<device>:aux:<NAME>``."""
     return f"remote:{device}:{AUX_PREFIX}{aux}"
 
 
@@ -491,13 +508,16 @@ class RemoteAuxBrain(_Remote):
 
     @property
     def advisor_name(self) -> str:
+        """The name the self's advisors keep its standing under: its ``name``."""
         return self.name
 
     @property
     def spec(self) -> str:
+        """Its command-line spec, ``remote:<device>:aux:<NAME>``."""
         return aux_spec(self.device_name, self.aux)
 
     def describe(self) -> str:
+        """Which aux brain on which device, and the model it reports, in one line."""
         model = self.reported.get("model") or "model not reported yet"
         return f"aux brain {self.aux} on {self.device_name}: {model}"
 
@@ -650,6 +670,9 @@ class Nerves:
         return self._coordinator is not None
 
     def refresh(self) -> list:
+        """Update the body from the coordinator's status now, log what changed, and return those events.
+        Nothing happens without a coordinator, or when its status cannot be read (the body stays as it
+        was)."""
         if self._coordinator is None:
             return []
         try:
@@ -667,6 +690,8 @@ class Nerves:
             self.refresh()
 
     def start(self) -> "Nerves":
+        """Start refreshing the body every ``interval`` seconds on a daemon thread (once; only with a
+        coordinator)."""
         if self._coordinator is not None and self._thread is None:
             self._thread = threading.Thread(target=self._run, name="body-nerves",
                                             daemon=True)
@@ -674,6 +699,7 @@ class Nerves:
         return self
 
     def stop(self) -> None:
+        """Stop the refreshing thread, waiting up to two seconds for it."""
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=2)

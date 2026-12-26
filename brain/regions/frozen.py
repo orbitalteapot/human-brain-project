@@ -104,6 +104,10 @@ def _digest(module: torch.nn.Module) -> str:
 
 
 class _Frozen:
+    """A frozen pretrained encoder as a host serves it: built from a spec, fingerprinted, never
+    trained and never copied. Subclasses say what their ``features`` are; calling the encoder
+    returns them on the CPU."""
+
     name = ""
     modality = ""
     raw_only = False             # serves raw input only, never a corpus window (speaker)
@@ -129,9 +133,12 @@ class _Frozen:
 
     @property
     def parameters(self) -> int:
+        """How many parameters the encoder has."""
         return sum(p.numel() for p in self.model.parameters())
 
     def digest(self) -> str:
+        """The fingerprint of its weights (and, for vision, its geometry): what the coordinator checks a
+        host's encoder against."""
         return self._fingerprint
 
     def features(self, windows: torch.Tensor) -> Dict[str, torch.Tensor]:
@@ -194,6 +201,7 @@ class VisionEncoder(_Frozen):
         return int(round(positions ** 0.5))
 
     def describe(self) -> str:
+        """Its geometry in one line: frame size, patch grid, position table and pooling."""
         grid = self.image_size // self.patch
         return (f"{self.image_size} px, {grid}x{grid} patches (position table {self.table_side}x"
                 f"{self.table_side}{', interpolated' if self.table_side != grid else ''}) pooled "
@@ -201,6 +209,9 @@ class VisionEncoder(_Frozen):
 
     @torch.inference_mode()
     def features(self, video: torch.Tensor) -> Dict[str, torch.Tensor]:
+        """``video`` ``(N, T, 3, H, W)`` in [0, 1] to ``patches`` ``(N, T, P, D)`` (pooled to the scene
+        grid) and ``cls`` ``(N, T, D)``, in fp16 on the encoder's device. Frames go through in chunks
+        of ``chunk``; each frame's features do not depend on the chunk."""
         batch, frames = video.shape[:2]
         flat = video.reshape(batch * frames, *video.shape[2:])
         parts = [self._frames(flat[i:i + self.chunk]) for i in range(0, flat.shape[0], self.chunk)]
@@ -238,6 +249,9 @@ class VisionEncoder(_Frozen):
 
     @classmethod
     def build(cls, spec: dict, device="cpu") -> "VisionEncoder":
+        """The DINOv2 a spec names, from the local model cache only, or a randomly initialized stand-in
+        built from the spec's config with its own seed (the global random stream is left as it was).
+        fp16 on a GPU, fp32 on the CPU."""
         from transformers import Dinov2Config, Dinov2Model
 
         dtype = torch.float16 if torch.device(device).type == "cuda" else torch.float32
@@ -280,7 +294,11 @@ class HearingEncoder(_Frozen):
 
     @torch.inference_mode()
     def features(self, audio: torch.Tensor) -> Dict[str, torch.Tensor]:
+        """``audio`` ``(N, S)`` at 16 kHz to ``frames`` ``(N, F, D)`` in fp16: Whisper's log-mel, padded or
+        cut to the encoder's positions, through the encoder, average-pooled ``pool`` times."""
         mel = self.log_mel(audio.reshape(-1, audio.shape[-1]))
+        # Whisper's second convolution halves the mel frames, so its positions take twice
+        # as many frames: the window is padded or cut to exactly that.
         wanted = 2 * int(self.model.config.max_source_positions)
         if mel.shape[-1] < wanted:
             mel = F.pad(mel, (0, wanted - mel.shape[-1]))
@@ -293,6 +311,7 @@ class HearingEncoder(_Frozen):
 
     @property
     def window_samples(self) -> int:
+        """Samples in one window at 16 kHz."""
         return int(round(float(self.spec.get("window_seconds", 2.0)) * 16_000))
 
     def long(self, audio: torch.Tensor) -> Dict[str, torch.Tensor]:
@@ -307,10 +326,14 @@ class HearingEncoder(_Frozen):
         return {"frames": frames.reshape(audio.shape[0], count * frames.shape[1], -1)}
 
     def raw(self, audio: torch.Tensor) -> Dict[str, torch.Tensor]:
+        """Raw audio of any length, heard window by window as ``long`` does."""
         return self.long(audio)
 
     @classmethod
     def build(cls, spec: dict, device="cpu", window_seconds: float = 2.0) -> "HearingEncoder":
+        """Whisper's encoder as a spec names it (from the local model cache only), or a randomly
+        initialized stand-in, with its position table cut to one window's positions (50 a second) so
+        a window is not padded to Whisper's thirty seconds. fp16 on a GPU, fp32 on the CPU."""
         from transformers import WhisperConfig
         from transformers.models.whisper.modeling_whisper import WhisperEncoder
 
@@ -374,6 +397,9 @@ class SpeakerEncoder(_Frozen):
 
     @torch.inference_mode()
     def features(self, audio: torch.Tensor) -> Dict[str, torch.Tensor]:
+        """One unit-length speaker embedding ``(N, D)`` in fp32 for each utterance in ``audio`` ``(N, S)``
+        at 16 kHz, cut to ``max_seconds`` (and, where the model's own feature extractor does so,
+        normalized to zero mean and unit variance first)."""
         audio = audio.reshape(-1, audio.shape[-1]).float()[:, : self.max_samples]
         if self.normalize:   # the checkpoint's own feature extractor: zero mean, unit variance
             audio = (audio - audio.mean(-1, keepdim=True)) / (audio.std(-1, keepdim=True) + 1e-7)
@@ -382,6 +408,9 @@ class SpeakerEncoder(_Frozen):
 
     @classmethod
     def build(cls, spec: dict, device="cpu") -> "SpeakerEncoder":
+        """The speaker model a spec names, from this machine's cache only (``SpeakerNotFetched`` when it
+        was never fetched), taking its normalization from the cached feature extractor where there is
+        one; or a randomly initialized stand-in. fp16 on a GPU, fp32 on the CPU."""
         from transformers import WavLMConfig, WavLMForXVector
 
         dtype = torch.float16 if torch.device(device).type == "cuda" else torch.float32
@@ -463,6 +492,7 @@ KINDS = {"dinov2": VisionEncoder, "whisper": HearingEncoder,
 
 
 def build_encoder(spec: dict, device="cpu") -> _Frozen:
+    """The frozen encoder ``spec`` describes, on ``device``. Raises ``ValueError`` for an unknown kind."""
     kind = spec.get("kind")
     if kind not in KINDS:
         raise ValueError(f"unknown encoder kind {kind!r}; expected one of {sorted(KINDS)}")
@@ -470,6 +500,7 @@ def build_encoder(spec: dict, device="cpu") -> _Frozen:
 
 
 def key(spec: dict) -> str:
+    """A spec as a canonical string, so two specs can be compared and used as a key."""
     return json.dumps(spec, sort_keys=True)
 
 
@@ -555,6 +586,7 @@ def feature_bytes(spec: dict, cfg) -> int:
 
 
 def spec_parameters(spec: dict) -> Optional[int]:
+    """The parameter count of the pretrained model ``spec`` names; None for a stand-in or an unknown one."""
     if spec.get("name") in PRETRAINED:
         return PRETRAINED[spec["name"]]["parameters"]
     return None
@@ -588,6 +620,7 @@ def frames_per_window(spec: dict) -> int:
 
 
 def samples_per_frame(spec: dict, sample_rate: int = 16_000) -> float:
+    """Audio samples each of hearing's positions covers."""
     return float(spec.get("window_seconds", 2.0)) * sample_rate / frames_per_window(spec)
 
 

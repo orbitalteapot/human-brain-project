@@ -231,4 +231,5 @@ GATE_GB = 16.0
 
 
 def spark_headroom_gb() -> float:
+    """What the Spark keeps for everything but the life's tensors, in GB (``SPARK_HEADROOM`` summed)."""
     return sum(gb for gb, _ in SPARK_HEADROOM.values())

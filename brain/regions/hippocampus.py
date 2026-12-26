@@ -32,6 +32,11 @@ from ..config import Config
 
 
 class Hippocampus(nn.Module):
+    """Episodic memory on two timescales: a GRU trace carrying the last few seconds from moment to
+    moment, and content-addressed recall from the store of past episodes, which comes back as
+    workspace tokens. It also writes each episode's summary to the store and reads the senses and
+    words back out of the trace for the memory objectives."""
+
     def __init__(self, cfg: Config):
         super().__init__()
         self.cfg = cfg
@@ -75,9 +80,12 @@ class Hippocampus(nn.Module):
         return nn.Sequential(nn.Linear(memory_dim, dim), nn.GELU(), nn.Linear(dim, dim))
 
     def initial_memory(self, batch_size: int, device: torch.device) -> torch.Tensor:
+        """An empty trace, ``(batch_size, memory_dim)`` zeros: the state before a first moment."""
         return torch.zeros(batch_size, self.cfg.memory_dim, device=device)
 
     def forward(self, workspace_latent: torch.Tensor, memory: torch.Tensor) -> torch.Tensor:
+        """The next trace ``(batch, memory_dim)`` from this moment's ``workspace_latent`` ``(batch,
+        model_dim)`` and the previous trace ``memory``, in ``memory``'s dtype."""
         # GRUCell has no autocast kernel and is numerically touchy in low precision, so
         # the trainer keeps this cell in fp32 while the rest of the brain is bf16. The
         # inputs follow the cell's OWN dtype rather than a hardcoded .float(): if some

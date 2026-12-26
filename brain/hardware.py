@@ -56,6 +56,7 @@ class Machine:
 
     @property
     def is_gpu(self) -> bool:
+        """Whether there is an accelerator to train on (it has memory of its own to report)."""
         return self.total_gb > 0.0
 
     @property
@@ -79,6 +80,7 @@ class Machine:
         return max(self.total_gb - self.reserve_gb, 0.0)
 
     def describe(self) -> str:
+        """The machine in one line: its name, memory, bandwidth, CUDA capability and CPU architecture."""
         if not self.is_gpu:
             return f"CPU only ({self.architecture}, {self.cores} cores)"
         parts = [f"{self.name}", f"{self.total_gb:.0f} GB"]
@@ -398,9 +400,11 @@ class _SizeOnly:
         self.max_tokens = max_tokens
 
     def encode(self, *args, **kwargs):          # pragma: no cover - never called in sizing
+        """Never called: sizing a brain reads only the tokenizer's size."""
         raise RuntimeError("a size-only tokenizer encodes nothing")
 
     def decode(self, *args, **kwargs) -> str:   # what a measured step may write down
+        """The empty string, for a measured step that writes something down."""
         return ""
 
 
@@ -808,10 +812,15 @@ class TensorPeak:
         self._ops = 0
 
     def _count(self, out) -> None:
+        """Count the storages of one operator's outputs that are new, and raise the peak (and the
+        forward peak, outside the backward pass) when what is alive now exceeds it. Storages nothing
+        refers to any more are swept out every 16 operators, and before a new peak is believed."""
         from torch.multiprocessing.reductions import StorageWeakRef
         from torch.utils._pytree import tree_leaves
 
         self._ops += 1
+        # Sweeping walks every live storage, so it runs every 16 operators rather than every
+        # one; a new peak is believed only after a sweep has removed the dead.
         if self._ops % 16 == 0:
             self._sweep()
         for tensor in tree_leaves(out):

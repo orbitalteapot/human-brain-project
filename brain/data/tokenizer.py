@@ -185,4 +185,5 @@ class _Adapter:
         return self._inner.encode(text, add_eos=add_eos)
 
     def decode(self, ids) -> str:
+        """The text for a sequence of ids, as the wrapped tokenizer decodes it."""
         return self._inner.decode(ids)

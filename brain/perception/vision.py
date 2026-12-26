@@ -29,14 +29,21 @@ import torch.nn.functional as F
 
 
 class VisionEncoder(Protocol):
+    """What the projector needs of a vision encoder: its output width, its image size and ``encode``."""
+
     output_dim: int
     image_size: int
 
-    def encode(self, frames: torch.Tensor) -> torch.Tensor: ...
+    def encode(self, frames: torch.Tensor) -> torch.Tensor:
+        """Feature tokens ``(batch, N, D)`` for ``frames`` ``(batch, 3, H, W)``."""
+        ...
 
 
 @dataclass
 class VisionSpec:
+    """Which vision encoder to build: ``scratch`` (the brain's own visual cortex) or ``open`` (the
+    pretrained tower ``name``), the image size and the device."""
+
     kind: str = "scratch"           # scratch | open
     name: str = "google/siglip-base-patch16-224"
     image_size: int = 224
@@ -62,6 +69,8 @@ class OpenVision(nn.Module):
 
     @classmethod
     def load(cls, spec: VisionSpec) -> "OpenVision":
+        """The pretrained image tower ``spec`` names, from the local model cache only, with its text
+        tower (for SigLIP or CLIP) left behind and the processor's input size and normalization."""
         from transformers import AutoConfig, AutoImageProcessor, AutoModel
 
         from ..hub import cached
@@ -120,6 +129,8 @@ class ScratchVision(nn.Module):
 
 
 def build_vision(spec: VisionSpec, cfg=None) -> nn.Module:
+    """The vision encoder ``spec`` asks for. The scratch encoder is a ``VisualCortex`` and needs the
+    brain's ``cfg``."""
     if spec.kind == "open":
         return OpenVision.load(spec)
     if cfg is None:

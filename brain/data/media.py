@@ -340,6 +340,10 @@ class MediaWindowDataset(IterableDataset):
     def _collate(
         self, windows: List[Dict[str, object]], path: Path, stream: str, chunk: int
     ) -> Dict[str, object]:
+        """Stack one sample's consecutive windows into tensors: ``video`` ``(S, ...)`` and ``audio``
+        ``(S, samples)`` as decoded, ``text`` ``(S, text_tokens)``, a blank ``sensors`` row each, which
+        windows had sound and words, the experience they add up to, how far through the file they end,
+        and which stream and chunk of a viewing they are."""
         return {
             "video": torch.from_numpy(np.stack([w["video"] for w in windows])),
             "audio": torch.from_numpy(np.stack([w["audio"] for w in windows])),
