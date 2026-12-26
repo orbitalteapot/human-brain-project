@@ -850,8 +850,8 @@ def analyse(result: Dict[str, Any]) -> Dict[str, Any]:
                 specific.append(name)
         own = [n for n in specific if key in probes[n]["homes"]]
         elsewhere = [n for n in specific if key not in probes[n]["homes"]]
-        verdict = ("own job" if own else "a job the table puts elsewhere" if elsewhere
-                   else "global deficit" if len(hits) >= max(3, len(measurable) // 2)
+        verdict = ("global deficit" if len(hits) >= max(3, (len(measurable) + 1) // 2)
+                   else "own job" if own else "a job the table puts elsewhere" if elsewhere
                    else "unspecific deficit" if hits else "no deficit")
         out["parts"][key] = {"verdict": verdict, "own": own, "elsewhere": elsewhere, "hits": hits,
                              "homes_of": [n for n, p in probes.items() if key in p["homes"]]}
@@ -861,7 +861,8 @@ def analyse(result: Dict[str, Any]) -> Dict[str, Any]:
             out["smeared"][name] = costing
     # Double dissociations between parts that each have a specific deficit: A costs J and spares
     # K, B costs K and spares J (a part whose deficit is global is no half of one).
-    specific = {k: v["own"] + v["elsewhere"] for k, v in out["parts"].items() if v["own"] or v["elsewhere"]}
+    specific = {k: v["own"] + v["elsewhere"] for k, v in out["parts"].items()
+                if v["verdict"] in ("own job", "a job the table puts elsewhere")}
     keys = list(specific)
     for i, a in enumerate(keys):
         for b in keys[i + 1:]:

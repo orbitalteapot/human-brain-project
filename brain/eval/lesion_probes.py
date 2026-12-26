@@ -717,7 +717,8 @@ def _with_apple(observation, bearing: float, distance: float):
 
 def probe_drive(bench: Bench) -> Dict[str, Any]:
     """Hunger steering its aim: the same scene with an apple in view, hungry and fed; how much
-    more of its aim goes to the apple when it is hungry."""
+    more of its aim goes to the apple when it is hungry (given that it aims at something:
+    "nothing" left out, as in ``act``)."""
     bench.need_body()
     scenes = bench.scenes(bench.items, offset=4)
     rng = np.random.default_rng(bench.seed + 7)
@@ -730,6 +731,7 @@ def probe_drive(bench: Bench) -> Dict[str, Any]:
     def aim_at_food(group):
         out = bench.think(bench.inputs(group))
         logits = bench.brain.motor_cortex(out)["target_logits"].float()
+        logits[:, 0] = -1e4                       # which thing, given that it aims at one
         p = logits.softmax(-1)
         food = torch.zeros_like(p)
         for row, scene in enumerate(group):
@@ -738,7 +740,8 @@ def probe_drive(bench: Bench) -> Dict[str, Any]:
                     food[row, 2 + index] = 1.0
         return (p * food).sum(-1)
     values = bench.cached("drive", lambda: aim_at_food(hungry) - aim_at_food(fed))
-    return _score(values, 0.0, unit="probability", note="P(aim at food | hungry) - P(aim at food | fed)")
+    return _score(values, 0.0, unit="probability",
+                  note="P(aim at food | hungry) - P(aim at food | fed), among the things it could aim at")
 
 
 def probe_act(bench: Bench) -> Dict[str, Any]:
