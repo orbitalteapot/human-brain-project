@@ -729,7 +729,7 @@ def _sessions_in_window(infos: Dict[str, Dict[str, Any]], session_rows: List[Dic
 def _begin_row(root: Path, info: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """A session's ``session.begin`` row, found by its seq on the day it began."""
     seq, started = info.get("first_seq"), info.get("started")
-    if started is None:
+    if started is None or seq is None:
         return None
     for path in day_files(root):
         if path.stem not in (utc_day(float(started)), utc_day(float(started) + 5)):
@@ -742,8 +742,7 @@ def _begin_row(root: Path, info: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                     row = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                if (seq is not None and row.get("seq") == seq) or \
-                        (seq is None and _in_session(row, [info["id"]])):
+                if row.get("seq") == seq:
                     return row
     return None
 
@@ -757,47 +756,18 @@ def _participants(value: Any) -> Tuple[str, str, int]:
     return ";".join(names), ";".join(roles), len(names)
 
 
-def _bounds(session_rows: List[Dict[str, Any]], infos: Dict[str, Dict[str, Any]],
-            events: pd.DataFrame) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+def _bounds(session_rows: List[Dict[str, Any]]) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
     """Each session's own ``session.begin`` and ``session.end`` rows. A begin or end row
-    carries every session open at that moment, so it is matched by the seq the session
-    file names; without a file, a session's begin is the first row carrying its id, and
-    a ``session.end`` row is its end only if no later row carries its id (a session
-    still open when another one ends is not ended by it)."""
+    carries every session open at that moment, so it is matched by the session it names
+    (its data's ``id``), with or without a session file."""
     begins: Dict[str, Dict[str, Any]] = {}
     ends: Dict[str, Dict[str, Any]] = {}
-    for row in session_rows:                       # rows that name their session: settled
+    for row in session_rows:
         named = (row.get("data") or {}).get("id")
         if named and row.get("kind") == "session.begin":
             begins.setdefault(named, row)
         elif named and row.get("kind") == "session.end":
             ends.setdefault(named, row)
-    for row in session_rows:                       # records written before rows named it
-        if (row.get("data") or {}).get("id"):
-            continue
-        value = row.get("session")
-        for sid in (value if isinstance(value, list) else [value]):
-            if not sid:
-                continue
-            info = infos.get(sid)
-            if row.get("kind") == "session.begin":
-                wanted = (info or {}).get("first_seq")
-                if sid not in begins and wanted in (None, row.get("seq")):
-                    begins[sid] = row
-            elif info is not None:
-                if info.get("last_seq") is not None and info["last_seq"] == row.get("seq"):
-                    ends[sid] = row
-    for row in (r for r in session_rows if r.get("kind") == "session.end"):
-        value = row.get("session")
-        carried = [sid for sid in (value if isinstance(value, list) else [value]) if sid and sid not in infos]
-        if not carried or any(r is row for r in ends.values()):
-            continue
-        if not events.empty:                      # still carried by a later row: it did not end here
-            carried = [sid for sid in carried
-                       if not len(events[(events["seq"] > row["seq"]) & in_sessions(events, sid)])]
-        carried = [sid for sid in carried if sid not in ends]
-        if carried:                               # one end row ends one session: the latest begun
-            ends[max(carried, key=lambda sid: begins.get(sid, {}).get("seq", -1))] = row
     return begins, ends
 
 
@@ -806,7 +776,7 @@ def _sessions(root: Path, ids: Sequence[str], infos: Dict[str, Dict[str, Any]],
     """One row per session. What the chain says wins: the session files are not
     chained, and a forgotten participant stays forgotten even where a file still
     names them."""
-    begins, ends = _bounds(session_rows, infos, events)
+    begins, ends = _bounds(session_rows)
     counts = (events["sessions"].fillna("").astype(str).str.split(";").explode().value_counts().to_dict()
               if not events.empty else {})
     records = []

@@ -150,7 +150,9 @@ class ModelHost:
         self._loader = loader or load_model
         self._models: "OrderedDict[Tuple[str, str, str], Hosted]" = OrderedDict()
         self._lock = threading.Lock()
-        self._loading: Dict[Tuple[str, str, str], threading.Lock] = {}
+        #: Per model being asked for: its gate (one load at a time) and how many asks hold
+        #: or wait on it. Dropped when the last of them is done, loaded or failed.
+        self._loading: Dict[Tuple[str, str, str], list] = {}
         self.loads = 0
 
     def __contains__(self, key) -> bool:
@@ -167,27 +169,35 @@ class ModelHost:
         tasks that want a model not yet held wait for one load (a lock per key, taken
         outside the cache's lock so other models stay usable meanwhile); the least
         recently used is dropped once more than ``capacity`` are held. A load that fails
-        raises ``TaskError`` and leaves nothing cached."""
+        raises ``TaskError`` and leaves nothing cached; the next ask waiting on it (or one
+        arriving meanwhile, which waits on the same gate) loads once. The gate goes when
+        no ask holds or waits on it."""
         key = (name, quantize, device)
         with self._lock:
             found = self._models.get(key)
             if found is not None:
                 self._models.move_to_end(key)
                 return found
-            gate = self._loading.setdefault(key, threading.Lock())
-        with gate:
+            gate = self._loading.setdefault(key, [threading.Lock(), 0])
+            gate[1] += 1
+        try:
+            with gate[0]:
+                with self._lock:
+                    found = self._models.get(key)
+                    if found is not None:
+                        return found
+                hosted = self._loader(name, quantize, device)
+                with self._lock:
+                    self._models[key] = hosted
+                    self.loads += 1
+                    while len(self._models) > self.capacity:
+                        self._models.popitem(last=False)
+                return hosted
+        finally:
             with self._lock:
-                found = self._models.get(key)
-                if found is not None:
-                    return found
-            hosted = self._loader(name, quantize, device)
-            with self._lock:
-                self._models[key] = hosted
-                self.loads += 1
-                while len(self._models) > self.capacity:
-                    self._models.popitem(last=False)
-                self._loading.pop(key, None)
-            return hosted
+                gate[1] -= 1
+                if gate[1] == 0 and self._loading.get(key) is gate:
+                    del self._loading[key]
 
 
 # --------------------------------------------------------------- wire format

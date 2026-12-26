@@ -1,0 +1,414 @@
+"""./hbp fit: which brain fits the machines there are (brain/growth/fit.py, docs/hardware.md).
+
+No GPU and no Docker: the machines are simulated as ./hbp sees them (what nvidia-smi and
+/proc/meminfo say, what an enrolled machine reported, what the owner describes with --with),
+and the sizes are counted on the meta device, as the life's container counts them. Held here:
+
+* the owner's real machines (a DGX Spark, a 32 GB and a 16 GB GPU PC, two GTX 1080s): the
+  life and its core on the Spark, the teacher and the world on the PCs, the 1080s as
+  helpers, inference only; spark-max the largest that fits;
+* "what if": one 16 GB card alone (nothing that understands language fits, said plainly),
+  one 32 GB card alone, two Sparks (a core shard, a larger grown brain), a rented H100 (a
+  training trip);
+* a living brain that grew into a second Spark and lost it: it trains part of itself a night,
+  and nothing offers to make it smaller;
+* --apply writes only what it says, and nothing without a yes; --json is stable;
+* the night's budget on a machine the owner describes is the one the night measures;
+* what runs on the host (./hbp) imports no torch.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from brain.growth import budget as B
+from brain.growth import fit
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_hbp import _run, hbp  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+NOW = 1_800_000_000.0
+
+#: The owner's machines as ./hbp finds them: the Spark here (nvidia-smi says [N/A] for its
+#: unified memory), and four enrolled PCs as they last reported.
+SPARK = {"host": "spark", "cores": 20, "memory_gib": 119.7,
+         "gpus": [{"name": "NVIDIA GB10", "memory_gib": 119.7, "unified": True, "capability": "12.1"}]}
+PCS = {
+    "pc32": {"memory_gib": 64.0, "cores": 16,
+             "gpus": [{"name": "NVIDIA GeForce RTX 5090", "memory_gib": 31.8, "capability": "12.0"}]},
+    "pc16": {"memory_gib": 32.0, "cores": 12,
+             "gpus": [{"name": "NVIDIA GeForce RTX 5080", "memory_gib": 15.9, "capability": "12.0"}]},
+    "gtx1080-a": {"memory_gib": 16.0, "cores": 8,
+                  "gpus": [{"name": "NVIDIA GeForce GTX 1080", "memory_gib": 8.0, "capability": "6.1"}]},
+    "gtx1080-b": {"memory_gib": 16.0, "cores": 8,
+                  "gpus": [{"name": "NVIDIA GeForce GTX 1080", "memory_gib": 8.0, "capability": "6.1"}]},
+}
+
+
+def real_set():
+    """The Spark here and the four PCs, each as it reported an hour ago."""
+    here = fit.from_resources("spark", SPARK, source="here")
+    enrolled = [fit.from_resources(name, res, source="enrolled", reported=NOW - 3600, online=True)
+                for name, res in PCS.items()]
+    return here, enrolled
+
+
+def answer(adds=(), removes=(), checkpoint=None, optimizer="8bit", enrolled_too=()):
+    """What ./hbp fit answers for the real set (and ``enrolled_too``) with these changes:
+    (machines, placement, sizes)."""
+    here, enrolled = real_set()
+    machines = fit.inventory(here, enrolled + list(enrolled_too), adds, removes)
+    placement = fit.place(machines)
+    request = json.loads(json.dumps(fit.request(machines, placement, optimizer=optimizer)))   # as sent
+    return machines, placement, fit.sizes(request, checkpoint=checkpoint)
+
+
+def rows(sizes):
+    return {r["preset"]: r for r in sizes["rows"]}
+
+
+@pytest.fixture(scope="module")
+def owners():
+    """The owner's real set, counted once (the first count measures every preset's FLOPs)."""
+    return answer()
+
+
+# ------------------------------------------------------------------ the machines
+def test_specs_name_the_machines_the_owner_means():
+    spark = fit.parse_spec("spark")
+    assert spark.kind == "spark" and spark.memory == 128e9 and spark.capability == (12, 1)
+    card = fit.parse_spec("gpu:32gb")
+    assert card.kind == "gpu" and card.device == 32 * 2**30 and card.capability is None and card.name == "gpu-32gb"
+    assert fit.parse_spec("gpu:32gb:8.9").capability == (8, 9)
+    old = fit.parse_spec("1080")
+    assert old.helper_only() and old.capability == (6, 1) and old.plan() == "8gb-pascal"
+    assert "Turing" in old.can("teacher") and "Ampere" in old.can("core") and not old.can("senses")
+    rented = fit.parse_spec("cloud:h100-80gb")
+    assert rented.kind == "cloud" and rented.capability == (9, 0) and rented.name == "cloud-h100-80gb"
+    assert fit.parse_spec("cpu:64gb").kind == "cpu"
+    named = fit.parse_spec("worldpc=5080")
+    assert named.name == "worldpc" and named.capability == (12, 0)
+    assert fit.parse_spec("spark", taken=["spark"]).name == "spark-2"
+    for bad in ("tpu:v5", "gpu", "gpu:lots", "gpu:32gb:fast", "spark:2", "cpu:big"):
+        with pytest.raises(ValueError, match="--with"):
+            fit.parse_spec(bad)
+
+
+def test_with_and_without_change_the_machines_and_an_unknown_name_is_said():
+    here, enrolled = real_set()
+    names = [m.name for m in fit.inventory(here, enrolled, ["spark"], ["gtx1080-b"])]
+    assert names == ["spark", "pc32", "pc16", "gtx1080-a", "spark-2"]
+    assert [m.name for m in fit.inventory(here, enrolled, ["gpu:16gb"], ["all"])] == ["gpu-16gb"]
+    assert "spark" not in [m.name for m in fit.inventory(here, enrolled, [], ["this"])]
+    with pytest.raises(ValueError, match="no such machine.*these are: spark, pc32"):
+        fit.inventory(here, enrolled, [], ["gpu-pc"])
+    # A machine that never reported is listed and not counted; --with NAME=SPEC describes it.
+    absent = fit.Machine(name="worldpc", kind="gpu", memory=0.0, source="enrolled", counted=False,
+                         why="it has not reported what it has")
+    listed = fit.inventory(here, enrolled + [absent])
+    assert not next(m for m in listed if m.name == "worldpc").counted
+    assert fit.report_words(listed[-1]).startswith("absent")
+    described = fit.inventory(here, enrolled + [absent], ["worldpc=5080"])
+    assert next(m for m in described if m.name == "worldpc").counted
+
+
+def test_each_report_says_how_old_it_is():
+    here, enrolled = real_set()
+    assert fit.report_words(here, NOW) == "this machine, now"
+    assert fit.report_words(enrolled[0], NOW) == "reported 60 min ago"
+    gone = dataclasses.replace(enrolled[0], online=False, reported=NOW - 3 * 86400)
+    assert fit.report_words(gone, NOW) == "not reporting now (last report 3 days ago)"
+    assert fit.report_words(fit.parse_spec("spark"), NOW) == "as you describe it (--with)"
+    assert "--card 32gb" in fit.report_words(fit.from_card_plan("pc32", "32gb"), NOW)
+
+
+# ------------------------------------------------------------------ the owner's real set
+def test_the_owners_machines_give_spark_max_with_the_1080s_as_helpers(owners):
+    machines, placement, sizes = owners
+    assert placement.core == "spark" and not placement.trip and not placement.shards
+    roles = placement.roles
+    assert roles["spark"] == ["life"]
+    assert "teacher" in roles["pc32"] and "world" in roles["pc16"]
+    # The 1080s: one helper role each, inference only; never the teacher, the life or a core shard.
+    assert roles["gtx1080-a"] == ["senses"] and roles["gtx1080-b"] == ["asr"]
+    assert all(placement.loads[name]["fits"] for name in ("pc32", "pc16", "gtx1080-a", "gtx1080-b"))
+    assert placement.loads["gtx1080-a"]["plan"] == "8gb-pascal"
+    assert not placement.on_core and not placement.unplaced and placement.phones == ["people"]
+    table = rows(sizes)
+    assert sizes["largest"] == "spark-max"
+    assert table["spark-max"]["fits"] and table["spark-max"]["night"]["mode"] == "whole"
+    assert table["spark-max"]["language"] and table["spark-donor"]["language"] and not table["32gb"]["language"]
+    # spark-max fits whole with little to spare at night: recommended, and the roomier one named.
+    assert sizes["language_fits"] and sizes["recommended"] == "spark-max" and not sizes["recommended_roomy"]
+    assert sizes["roomier"] == "spark-donor" and table["spark-donor"]["headroom"]
+    assert sizes["grown"]["from"] == "spark-max" and sizes["grown"]["trainable"] >= table["spark-max"]["trainable"]
+    assert "-chat" not in " ".join(table) and "cpu" not in table           # the twins and the plumbing preset
+    text = "\n".join(fit.result_lines({"machines": [m.as_dict() for m in machines],
+                                       "placement": placement.as_dict(), "sizes": sizes}, NOW))
+    assert "gtx1080-a  the senses' frozen encoders" in text and "inference only" in text
+    assert "largest that fits" in text and "yes: Qwen3.5-4B-Base's layers" in text
+    assert "no: grown from nothing" in text
+
+
+def test_without_the_8bit_optimizer_spark_max_no_longer_trains_whole_and_spark_donor_does(owners):
+    _, _, sizes = answer(optimizer="plain")
+    table = rows(sizes)
+    assert table["spark-max"]["lives"] and not table["spark-max"]["fits"]
+    assert table["spark-max"]["night"]["mode"] in ("partial", "rest")
+    assert "spark alone holds" in table["spark-max"]["night"]["reason"]
+    assert table["spark-donor"]["fits"] and sizes["largest"] != "spark-max"
+    assert table["spark-max"]["optimizer"] == "AdamW (fp32 state)"
+
+
+# ------------------------------------------------------------------ what if
+def test_one_16gb_card_alone_holds_nothing_that_understands_language(owners):
+    machines, placement, sizes = answer(["gpu:16gb:12.0"], ["all"])
+    assert placement.core == "gpu-16gb"
+    # Everything else shares its card: the world, the senses, the recogniser, the teacher.
+    assert set(placement.on_core) == {"teacher", "world", "senses", "asr"}
+    assert not sizes["language_fits"]
+    assert not any(r["fits"] for r in sizes["rows"] if r["language"])
+    assert sizes["smallest_language"]["preset"] == "spark-donor"
+    text = "\n".join(fit.verdict_lines({"sizes": sizes}))
+    assert "Nothing that understands language fits these machines" in text
+    assert "that takes a donor model's layers" in text and "spark-donor" in text
+
+
+def test_one_32gb_card_alone(owners):
+    machines, placement, sizes = answer(["pc=gpu:32gb:12.0"], ["all"])
+    assert placement.core == "pc" and "world" in placement.on_core
+    table = rows(sizes)
+    assert not sizes["language_fits"]
+    assert sizes["largest"] and not table[sizes["largest"]]["language"]
+    assert table[sizes["largest"]]["trainable"] > table["6gb"]["trainable"]
+    assert not table["spark-donor"]["fits"] and not table["spark-max"]["lives"]
+    # More card than the 16 GB one: a larger size fits.
+    _, _, small = answer(["gpu:16gb:12.0"], ["all"])
+    fitting = [r["trainable"] for r in small["rows"] if r["fits"]]
+    assert table[sizes["largest"]]["trainable"] > max(fitting, default=0)
+
+
+def test_two_sparks_train_across_their_cable_and_grow_further(owners):
+    _, alone, one = owners
+    machines, placement, sizes = answer(["spark"])
+    assert placement.shards == ["spark-2"] and placement.roles["spark-2"] == ["shard"]
+    max_row = rows(sizes)["spark-max"]
+    assert max_row["fits"] and max_row["night"]["mode"] == "across"
+    assert sizes["recommended"] == "spark-max"                     # room to spare across the two
+    assert sizes["grown"]["trainable"] > one["grown"]["trainable"]
+
+
+def test_a_rented_h100_is_a_training_trip(owners):
+    machines, placement, sizes = answer(["cloud:h100-80gb"])
+    assert placement.trip and placement.core == "cloud-h100-80gb"
+    assert placement.roles["cloud-h100-80gb"] == ["trip"] and placement.roles["spark"] == []
+    assert any("./hbp trip out" in note for note in placement.notes)
+    table = rows(sizes)
+    assert table["spark-max"]["fits"] and table["spark-max"]["night"]["mode"] == "whole"
+    assert sizes["largest"] == "spark-max"
+
+
+def test_cards_that_cannot_train_leave_no_core():
+    placement = fit.place([fit.parse_spec("1080"), fit.parse_spec("gpu-2=1080")])
+    assert placement.core is None and "Ampere" in placement.why
+    request = fit.request([], placement)
+    assert fit.sizes(request)["rows"] == []
+    # A machine without a GPU runs the plumbing preset; what needs a GPU is said, not placed.
+    plumbing = fit.place([fit.parse_spec("office=cpu:64gb")])
+    assert plumbing.core == "office" and not plumbing.on_core
+    assert set(plumbing.unplaced) == {"teacher", "senses", "asr"}
+
+
+# ------------------------------------------------------------------ a living brain
+@pytest.fixture()
+def grown_brain(tmp_path):
+    """A spark-max life that grew into a second Spark: 24 workspace layers, a checkpoint and its
+    config sidecar (nothing else is read), and the rotation of its partial nights at layer 5."""
+    from brain.config import write_config_sidecar
+
+    path = tmp_path / "life.pt"
+    path.write_bytes(b"")
+    write_config_sidecar(dataclasses.replace(fit.new_life("spark-max"), transformer_layers=24), path)
+    path.with_name(path.name + ".rotation.json").write_text(json.dumps({"next": 5, "total": 24}))
+    return path
+
+
+def test_a_brain_too_big_after_a_machine_goes_trains_less_and_is_never_shrunk(owners, grown_brain):
+    second = fit.from_resources("spark-2", SPARK, source="enrolled", reported=NOW, online=True)
+    _, _, both = answer(checkpoint=grown_brain, enrolled_too=[second])
+    assert both["brain"]["night"]["mode"] == "across" and both["brain"]["layers"] == 24
+    _, _, alone = answer([], ["spark-2"], checkpoint=grown_brain, enrolled_too=[second])
+    brain = alone["brain"]
+    assert brain["trainable"] == both["brain"]["trainable"] and brain["layers"] == 24   # whole
+    assert brain["lives"]
+    night = brain["night"]
+    assert night["mode"] == "partial" and night["layers"][0] == 5                       # where it stood
+    assert 0 < len(night["layers"]) < 24 and night["every"] == -(-24 // len(night["layers"]))
+    assert brain["grow"] is None                                    # growth waits
+    text = "\n".join(fit.brain_lines(brain))
+    assert "never cut down" in text and "every layer trains once in" in text
+    assert "growth waits" in text
+    for word in ("shrink", "smaller", "prune", "fewer layers"):
+        assert word not in text.lower(), word
+    assert not any(word in json.dumps(brain).lower() for word in ("shrink", "smaller"))
+
+
+# ------------------------------------------------------------------ ./hbp fit
+def _counted(monkeypatch):
+    """./hbp's counting, in this process (the containers' command, without them)."""
+    monkeypatch.setattr(hbp, "fit_count", lambda cfg, home, docker, request, checkpoint="":
+                        (fit.sizes(json.loads(json.dumps(request))), ""))
+    monkeypatch.setattr(hbp, "machine_resources", lambda: dict(SPARK))
+
+
+def _spark_settings(tmp_path, monkeypatch, preset="spark-donor"):
+    _run(tmp_path, monkeypatch, "setup", "spark", "--yes", "--owner-name", "Kari", "--world", "pc16",
+         "--no-build", "--cpu", "--owner-uid", "1000", "--preset", preset)
+    stamp = "2027-01-15T10:00:00"
+    hbp.save_machines(tmp_path / "hbp", {name: {"roles": [], "reported": dict(res, at=stamp)}
+                                         for name, res in PCS.items()})
+
+
+def test_hbp_fit_reads_the_enrolled_machines_and_says_what_fits(tmp_path, monkeypatch, capsys, owners):
+    _counted(monkeypatch)
+    _spark_settings(tmp_path, monkeypatch)
+    capsys.readouterr()
+    code, ran = _run(tmp_path, monkeypatch, "fit")
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "Machines:" in out and "reported" in out and "pc32" in out
+    assert "Where each part runs:" in out and "gtx1080-b" in out
+    assert "Brain sizes on spark" in out and "spark-max" in out and "largest that fits" in out
+    assert "./hbp fit --apply would set (spark-max): spark.preset spark-donor -> spark-max" in out
+    assert "on gtx1080-a: ./hbp setup gpu --serves spark-max --hosts features" in out
+    assert all(c[:3] == ["docker", "network", "ls"] for c in ran)   # nothing else asked of Docker
+    # The world PC named in the settings is pc16, enrolled: not listed twice.
+    assert out.count("\n  pc16 ") == 2
+
+
+def test_apply_writes_only_what_it_says_and_nothing_without_a_yes(tmp_path, monkeypatch, capsys, owners):
+    _counted(monkeypatch)
+    _spark_settings(tmp_path, monkeypatch)
+    before = json.loads((tmp_path / "hbp" / "hbp.json").read_text())
+    capsys.readouterr()
+    _run(tmp_path, monkeypatch, "fit", "--apply", "--preset", "spark-max")           # no terminal, no --yes
+    assert json.loads((tmp_path / "hbp" / "hbp.json").read_text()) == before
+    assert "Nothing changed" in capsys.readouterr().out
+    code, _ = _run(tmp_path, monkeypatch, "fit", "--apply", "--preset", "spark-max", "--yes", "--json")
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    assert code == 0 and result["apply"]["applied"]
+    assert result["apply"]["changes"] == [{"setting": "spark.preset", "from": "spark-donor", "to": "spark-max",
+                                           "why": "the brain a new life is made as (./hbp setup spark --preset)"}]
+    assert "spark.preset: spark-donor -> spark-max" in captured.err
+    after = json.loads((tmp_path / "hbp" / "hbp.json").read_text())
+    changed = {(section, key) for section in after if isinstance(after[section], dict)
+               for key in after[section] if after[section][key] != before.get(section, {}).get(key)}
+    changed |= {(section, None) for section in after if not isinstance(after[section], dict)
+                and after[section] != before.get(section)}
+    assert changed == {("spark", "preset")}
+    # What the other machines would run is said, never run.
+    assert any(c.startswith("on gtx1080-a: ./hbp setup gpu --serves spark-max --hosts features")
+               for c in result["apply"]["commands"])
+    with pytest.raises(SystemExit, match="--preset nonsense"):
+        _run(tmp_path, monkeypatch, "fit", "--apply", "--preset", "nonsense")
+    # A "what if" without this machine (or a trip) changes nothing of this machine's settings.
+    for what_if in (["--without", "all", "--with", "gpu:32gb:12.0"], ["--with", "cloud:h100-80gb"]):
+        _run(tmp_path, monkeypatch, "fit", "--apply", "--yes", "--json", *what_if)
+        result = json.loads(capsys.readouterr().out)
+        assert not result["apply"]["changes"] and not result["apply"]["applied"]
+        assert json.loads((tmp_path / "hbp" / "hbp.json").read_text()) == after
+
+
+def test_apply_never_changes_a_living_brains_size(tmp_path, monkeypatch, capsys, owners, grown_brain):
+    _counted(monkeypatch)
+    monkeypatch.setattr(hbp, "fit_count", lambda cfg, home, docker, request, checkpoint="":
+                        (fit.sizes(json.loads(json.dumps(request)), checkpoint=grown_brain), ""))
+    _spark_settings(tmp_path, monkeypatch)
+    before = (tmp_path / "hbp" / "hbp.json").read_text()
+    capsys.readouterr()
+    code, _ = _run(tmp_path, monkeypatch, "fit", "--apply", "--yes")
+    out = capsys.readouterr().out
+    assert code == 0 and (tmp_path / "hbp" / "hbp.json").read_text() == before
+    assert "The living brain" in out and "keeps its size" in out and "never cut down" in out
+
+
+def test_json_is_stable(tmp_path, monkeypatch, capsys, owners):
+    _counted(monkeypatch)
+    _spark_settings(tmp_path, monkeypatch)
+    capsys.readouterr()
+    _run(tmp_path, monkeypatch, "fit", "--json", "--with", "spark")
+    first = capsys.readouterr().out
+    _run(tmp_path, monkeypatch, "fit", "--json", "--with", "spark")
+    assert capsys.readouterr().out == first
+    result = json.loads(first)
+    assert result["schema"] == fit.SCHEMA == "hbp-fit/1"
+    assert set(result) == {"schema", "machines", "placement", "sizes", "sizes_why", "apply"}
+    assert set(result["apply"]) == {"preset", "changes", "commands", "applied"}
+    assert {"rows", "largest", "recommended", "grown", "brain", "language_fits",
+            "smallest_language"} <= set(result["sizes"])
+    row = result["sizes"]["rows"][0]
+    assert {"preset", "trainable", "language", "donor", "day_gb", "night_gb", "fits", "lives",
+            "headroom", "night"} <= set(row)
+    assert {"mode", "layers", "total", "reason", "every"} <= set(row["night"])
+    assert first == json.dumps(result, indent=2, sort_keys=True) + "\n"
+
+
+def test_status_keeps_what_each_machine_reported_for_fit(tmp_path, monkeypatch):
+    home = tmp_path / "hbp"
+    hbp.save_machines(home, {"pc32": {"roles": ["teacher"]}, "phone": {"roles": ["aux"]}})
+    rows = [{"name": "pc32", "connected": True, "capabilities": {
+        "cpu_cores": 16, "memory": {"total": 64 * 2**30},
+        "gpus": [{"kind": "cuda", "name": "RTX 5090", "memory": 32 * 2**30, "compute_capability": "12.0"}]}},
+            {"name": "stranger", "connected": True, "capabilities": {"gpus": []}}]
+    listed = hbp.remember_reports(home, rows, now=NOW)
+    saved = listed["pc32"]["reported"]
+    assert saved["gpus"][0]["capability"] == "12.0" and saved["gpus"][0]["memory_gib"] == pytest.approx(32)
+    assert "stranger" not in listed and "reported" not in listed["phone"]
+    cfg = hbp.defaults()
+    cfg["roles"] = ["spark"]
+    machines = {m.name: m for m in hbp.fit_enrolled(cfg, home, None, fit)}
+    assert machines["pc32"].counted and machines["pc32"].capability == (12, 0)
+    assert machines["pc32"].reported == pytest.approx(NOW)
+    assert not machines["phone"].counted and "has not reported" in machines["phone"].why
+
+
+# ------------------------------------------------------------------ the budget and the host
+def test_a_planned_machine_is_budgeted_as_the_night_measures_it(monkeypatch, tmp_path):
+    cfg = fit.new_life("16gb")
+    card = {"name": "a card", "total": 32 * 2**30, "free": None, "unified": False, "gpu": True}
+    monkeypatch.setattr(B, "device_memory", lambda device: dict(card))
+    measured = B.measure_config(cfg, "cpu", life_copy=True, optimizer="AdamW8bit")
+    planned = B.measure_config(cfg, memory=B.planned_memory("a card", card["total"], gpu=True, unified=False),
+                               life_copy=True, optimizer="AdamW8bit")
+    assert planned.for_state == pytest.approx(measured.for_state) and planned.state == pytest.approx(measured.state)
+    # A planned card is a card even where this process runs among the Spark's containers.
+    sign = tmp_path / "life.env"
+    sign.write_text("")
+    monkeypatch.setattr(B, "CONTAINER_SIGN", sign)
+    assert B.on_the_spark({"gpu": True, "unified": False})
+    planned_card = B.planned_memory("a card", 32 * 2**30, gpu=True, unified=False, neighbours={"the world": 6e9})
+    assert not B.on_the_spark(planned_card)
+    assert B.neighbours(planned_card) == {"the world": 6e9}
+    assert B.on_the_spark(B.planned_memory("spark", 128e9, gpu=True, unified=True))
+
+
+def test_what_runs_on_the_host_imports_no_torch():
+    block = "import sys\nfor name in ('torch', 'numpy', 'tokenizers', 'transformers'):\n    sys.modules[name] = None\n"
+    code = block + (
+        "from brain.growth import fit\n"
+        "here = fit.parse_spec('spark')\n"
+        "machines = fit.inventory(here, [fit.parse_spec('pc32=5090'), fit.parse_spec('1080')], ['spark'])\n"
+        "placement = fit.place(machines)\n"
+        "print('\\n'.join(fit.placement_lines(machines, placement)))\n"
+        "print(fit.dumps(fit.request(machines, placement)))\n")
+    done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr
+    assert "the teacher" in done.stdout and '"core"' in done.stdout

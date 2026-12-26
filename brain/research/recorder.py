@@ -1445,12 +1445,13 @@ class RemoteRecord:
 
     def call(self, op: str, **arguments) -> Any:
         """One request to the writer; its result, or the writer's refusal raised. A write
-        the writer checks (``ANSWERED_OPS``) carries a new random id."""
+        the writer checks (``ANSWERED_OPS``) carries an id: the caller's (``request``: one
+        request that may reach the writer by more than one road), else a new random one."""
         with self._lock:
             if self.closed:
                 raise RuntimeError("the research record is closed")
             request = {"op": op, **arguments}
-            if op in ANSWERED_OPS:
+            if op in ANSWERED_OPS and not request.get("request"):
                 request["request"] = secrets.token_hex(16)
             return self._send(request)
 
@@ -1491,13 +1492,16 @@ class RemoteRecord:
 
     # -------------------------------------------------------------- ResearchRecord's interface
     def event(self, kind: str, data: Optional[Dict[str, Any]] = None, who: str = "",
-              tick: Optional[int] = None, t: Optional[float] = None) -> Dict[str, Any]:
+              tick: Optional[int] = None, t: Optional[float] = None,
+              request: Optional[str] = None) -> Dict[str, Any]:
         """Write a row through the writer; the row. The writer gives each row its time, so
-        ``t`` is refused."""
+        ``t`` is refused. ``request``: the caller's id for it (32 hexadecimal digits), which
+        the writer answers once only."""
         if t is not None:
             raise ValueError("the record's writer gives each row its time")
+        extra = {"request": str(request)} if request else {}
         return self.call("event", kind=str(kind), data=_clean(data or {}), who=str(who or ""),
-                         tick=None if tick is None else int(tick))
+                         tick=None if tick is None else int(tick), **extra)
 
     def mark(self, label: str, note: str = "", who: str = "") -> Dict[str, Any]:
         """Write a marker through the writer; the row."""

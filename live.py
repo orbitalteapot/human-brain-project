@@ -31,7 +31,6 @@ import argparse
 import signal
 from pathlib import Path
 
-import torch
 
 from brain import Brain
 from brain.agency.build import build_mind, save_mind
@@ -101,7 +100,8 @@ def main() -> None:
     model = Brain(cfg).to(device=device, dtype=cfg.torch_dtype)
     life = None                        # what conversation carries from training (continuity)
     if args.checkpoint.exists():
-        payload = torch.load(args.checkpoint, map_location=device, weights_only=False)
+        from brain.checkpoint import load_payload    # any optimizer backend's brain
+        payload = load_payload(args.checkpoint, map_location=device)
         if "model" in payload:
             # Grown senses under a borrowed brain (or the reverse): the core is kept and
             # the senses' replacement is said plainly.

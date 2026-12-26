@@ -1145,7 +1145,7 @@ def safety(theme: str) -> str:
             "carry the code a change is for, its test output and the weakness, sanitised, within the owner's "
             "budget, every exchange recorded. The research record is written only by its writer, which has no "
             "network; every row is chained by hash to the one before and the chain is anchored daily on another "
-            "machine. Visitors consent first (consent text v2 says what is kept); a visitor who withdraws is "
+            "machine. Visitors consent first (the consent text says what is kept); a visitor who withdraws is "
             "forgotten: their words and name become [forgotten], and only a salted fingerprint of their name is "
             "kept, to turn them away by name. A change the being makes to its own code passes the gate; it cannot "
             "change the gate, how it is measured, the record or the keys.")
@@ -1179,7 +1179,7 @@ def safety(theme: str) -> str:
     s.line(678, yc + 64, 720, yc + 64, arrow=True)
     s.text(699, yc + 56, "files", size=12, fill=s["ink2"], anchor="middle")
     y2 = 444
-    s.box(24, y2, 440, 92, "magenta", "Visitors consent first", ["the consent text (v2) says what is kept: words, and only",
+    s.box(24, y2, 440, 92, "magenta", "Visitors consent first", ["the consent text says what is kept: words, and only",
                                                               "with consent their voice and face; tick what you agree to"])
     s.box(496, y2, 440, 92, "magenta", "Withdraw, and be forgotten", ["your words and name become [forgotten]; a salted",
                                                                        "fingerprint of your name is kept, only to turn you",

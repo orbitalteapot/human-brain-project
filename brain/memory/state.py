@@ -26,9 +26,8 @@ what it lived, under ``memory/``, which a fork copies whole (``brain/research/fo
 forgetting a person reads and rewrites every ``*.state`` through this class and leaves
 ``memory/episodes/`` out of its sweep of other files (``brain/research/governance.py``), so
 their turns are removed once, by speaker. A state saved under another name (the night's
-``.learnable`` copy, which that pass does not read) keeps its turns inside the file, as
-before, where the sweep redacts them. A state file from before keeps its turns inside it
-too; it loads as it did, and its first save as ``*.state`` writes them out.
+``.learnable`` copy, which that pass does not read) keeps its turns inside the file, where
+the sweep redacts them.
 """
 
 from __future__ import annotations
@@ -308,14 +307,14 @@ class MindState:
     @classmethod
     def load(cls, path: Union[str, Path], device: Union[str, torch.device] = "cpu") -> "MindState":
         """A state as ``save`` wrote it, its tensors on ``device``: turns kept in their own file
-        are read from it (only as many as the state file counts), and turns kept inside an older
-        state file are read from there."""
+        are read from it (only as many as the state file counts), and turns kept inside the state
+        file (one saved under another name than ``*.state``) are read from there."""
         payload = torch.load(path, map_location="cpu", weights_only=False)
         kept = payload.get("transcript_file")
         saved = None
         if isinstance(kept, dict):
             transcript, saved = cls._read_turns(Path(path), kept)
-        else:                       # a state file from before: its turns are inside it
+        else:                       # saved under another name: its turns are inside it
             transcript = [Turn(**t) for t in payload.get("transcript", [])]
         state = cls(
             memory=payload.get("memory"),

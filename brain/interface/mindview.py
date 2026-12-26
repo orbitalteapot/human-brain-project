@@ -21,6 +21,8 @@ from collections import deque
 from pathlib import Path
 from typing import Deque, Dict, List, Optional
 
+import torch
+
 # Where each region sits on the map, roughly as information flows: senses on the left,
 # the workspace and memory in the middle, the self and choosing on the right. The edges
 # are the connections between these regions that the brain map traces in a moment of a
@@ -120,6 +122,27 @@ def edges_of(brain) -> List[List[str]]:
 # <<< embodiment
 
 
+def _activity(value: object) -> Optional[torch.Tensor]:
+    """A hook output's mean magnitude as a 0-dim float32 tensor on its own device (tensor,
+    dict — its ``latent`` when it has one — or list, averaged over the tensors in it), or
+    None when it holds no tensor. Never read here: that is what would sync the device."""
+    if torch.is_tensor(value):
+        if not value.is_floating_point() and not value.is_complex():
+            value = value.float()
+        return value.detach().float().abs().mean() if value.numel() else None
+    if isinstance(value, dict):
+        if "latent" in value:
+            return _activity(value["latent"])
+        value = list(value.values())
+    if isinstance(value, (list, tuple)):
+        parts = [part for part in (_activity(v) for v in value) if part is not None]
+        if not parts:
+            return None
+        device = parts[0].device
+        return torch.stack([part.to(device) for part in parts]).mean()
+    return None
+
+
 class RegionProbe:
     """Activity of each region, measured where its work actually runs.
 
@@ -136,10 +159,10 @@ class RegionProbe:
     """
 
     def __init__(self, brain, regions=REGIONS, smoothing: float = 0.98):
-        from ..instrumentation import _mean_abs
-
-        self._mean_abs = _mean_abs
-        self._raw: Dict[str, float] = {}
+        # What each hook kept: a tensor on the device that ran the region, not a number —
+        # reading it would sync the device after every module of every moment. The
+        # snapshot a frame asks for reads them all at once.
+        self._raw: Dict[str, torch.Tensor] = {}
         self._peak: Dict[str, float] = {}
         self._smoothing = smoothing
         self._handles = []
@@ -152,16 +175,26 @@ class RegionProbe:
 
     def _hook(self, name: str):
         def hook(_module, _inputs, output) -> None:
-            value = self._mean_abs(output)
-            if value == value:                    # NaN guard
+            value = _activity(output)
+            if value is not None:
                 self._raw[name] = value
         return hook
 
     def snapshot(self) -> Dict[str, float]:
         """Each measured region's latest activity, scaled to 0..1 by its own decaying peak. Regions
-        nothing has measured yet are left out."""
+        nothing has measured yet are left out (so is one whose last reading was NaN). The readings
+        are taken off their devices here, one transfer per device."""
+        names = list(self._raw)
+        values: Dict[str, float] = {}
+        for device in {self._raw[n].device for n in names}:
+            here = [n for n in names if self._raw[n].device == device]
+            for name, value in zip(here, torch.stack([self._raw[n] for n in here]).tolist()):
+                values[name] = value
         out: Dict[str, float] = {}
-        for name, value in self._raw.items():
+        for name in names:
+            value = values[name]
+            if value != value:                    # NaN guard
+                continue
             peak = max(self._peak.get(name, 1e-6) * self._smoothing, value, 1e-6)
             self._peak[name] = peak
             out[name] = min(value / peak, 1.0)

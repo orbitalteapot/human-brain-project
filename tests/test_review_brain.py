@@ -720,3 +720,176 @@ def test_footage_added_after_the_index_is_found(tmp_path, video_file):
     from brain.data.corpus_index import cached_paths
 
     assert cached_paths(root) is not None and len(cached_paths(root)) == 3
+
+
+# ------------------------------------------------- sound that arrives after its window
+def test_sound_demuxed_after_its_window_closed_is_heard_in_its_own_window(monkeypatch):
+    """A container interleaves its streams loosely: an audio frame can come out of the
+    demuxer after video frames of the next window. Every frame went to whichever window
+    was open when it arrived, so the last half-second of a window's sound was heard at the
+    start of the next one (and the window lost it). Frames are placed by their own time."""
+    import fractions
+    from types import SimpleNamespace
+
+    import av
+    import numpy as np
+
+    from brain.data import media
+
+    cfg = dataclasses.replace(Config(), image_size=32, sample_rate=16_000)
+    base = fractions.Fraction(1, 10)
+
+    def picture(tenths):
+        frame = av.VideoFrame.from_ndarray(np.full((32, 32, 3), 99, np.uint8), format="rgb24")
+        frame.pts, frame.time_base = tenths, base
+        return frame
+
+    def sound(tenths, level):
+        frame = av.AudioFrame.from_ndarray(np.full((1, 8000), level, np.float32),
+                                           format="fltp", layout="mono")
+        frame.sample_rate, frame.pts, frame.time_base = 16_000, tenths, base
+        return frame
+
+    # Half-second sound frames, each its own level; window 0 is 0-2 s, window 1 2-4 s.
+    order = [picture(0), sound(0, 0.1), picture(5), sound(5, 0.2), picture(10), sound(10, 0.3),
+             picture(15), picture(20), picture(25),
+             sound(15, 0.4),                               # window 0's last, demuxed late
+             sound(20, 0.5), picture(30), sound(25, 0.6), picture(35), sound(30, 0.7),
+             sound(35, 0.8)]
+    video = SimpleNamespace(width=32, height=32, thread_type=None)
+    container = SimpleNamespace(
+        streams=SimpleNamespace(audio=[object()], video=[video]), duration=4 * av.time_base,
+        decode=lambda *streams: iter(order), close=lambda: None)
+    monkeypatch.setattr(av, "open", lambda *args, **kwargs: container)
+    windows = list(media.decode_media_windows(Path("film.mp4"), cfg))
+    assert [w["start"] for w in windows] == [0.0, 2.0]
+    first, second = windows[0]["audio"], windows[1]["audio"]
+    quarter = cfg.sample_rate // 2                                   # half a second
+    assert [float(first[i * quarter]) for i in range(4)] == pytest.approx([0.1, 0.2, 0.3, 0.4])
+    assert [float(second[i * quarter]) for i in range(4)] == pytest.approx([0.5, 0.6, 0.7, 0.8])
+
+
+# ------------------------------------------------------- the mind view's region probe
+def test_the_region_probe_does_not_sync_in_its_hooks(tiny, tmp_path, monkeypatch):
+    """The mind view's probe reduced every hooked module's output to a Python float in the
+    hook itself (``.item()``): on a GPU, a device sync after every region and child module
+    of every moment, conversation and night alike. The hooks keep the reduction on the
+    device, and the snapshot a frame asks for reads them all at once."""
+    import sys
+
+    from brain.interface import InteractionSession
+    from brain.interface.mindview import RegionProbe, regions_of
+    from brain.memory import EpisodicStore, MindState
+
+    session = InteractionSession(
+        Brain(tiny), tiny, torch.device("cpu"), state=MindState(),
+        episodic=EpisodicStore(tiny.model_dim, 64), ear_backend="learned",
+        state_path=tmp_path / "mind.state")
+    probe = RegionProbe(session.model, regions=regions_of(session.model))
+    synced = []
+    for name in ("item", "tolist", "__float__"):
+        real = getattr(torch.Tensor, name)
+
+        def counting(self, *args, _real=real, _name=name, **kwargs):
+            caller = sys._getframe(1).f_code.co_filename
+            if caller.endswith(("mindview.py", "instrumentation.py")):
+                synced.append(_name)
+            return _real(self, *args, **kwargs)
+
+        monkeypatch.setattr(torch.Tensor, name, counting)
+    session.perceive("the cat jumped")
+    assert synced == []                                       # nothing during the moment
+    activity = probe.snapshot()
+    assert len(synced) <= 1                                   # one read for the frame
+    assert activity and all(0.0 <= value <= 1.0 for value in activity.values())
+    assert {"prefrontal_cortex", "hippocampus", "self_system"} <= set(activity)
+    probe.remove()
+
+
+# ----------------------------------------- every entry point opens another backend's brain
+def _written_with_an_absent_backend(tmp_path, monkeypatch) -> Path:
+    """A brain checkpoint whose Adam moments are an optimizer backend's tensor subclass,
+    written by another process, with that backend absent from this one (as torchao is on a
+    machine without it)."""
+    import os
+    import subprocess
+    import sys
+
+    from brain import checkpoint
+
+    package = tmp_path / "site" / "absent8bit"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("")
+    (package / "subclass_8bit.py").write_text(_ABSENT_BACKEND)
+    script = tmp_path / "save.py"
+    script.write_text(_SAVE_WITH_BACKEND)
+    path = tmp_path / "brain.pt"
+    subprocess.run([sys.executable, str(script), str(path)], check=True,
+                   env={**os.environ, "PYTHONPATH": str(tmp_path / "site")})
+    monkeypatch.setattr(checkpoint, "OPTIONAL_STATE_PACKAGES",
+                        checkpoint.OPTIONAL_STATE_PACKAGES + ("absent8bit.",))
+    return path
+
+
+def _script(name: str):
+    """A script of the repository (its root, or ``scripts/``), imported by path."""
+    import importlib.util
+
+    root = Path(__file__).resolve().parents[1]
+    path = next(p for p in (root / f"{name}.py", root / "scripts" / f"{name}.py") if p.exists())
+    spec = importlib.util.spec_from_file_location(f"_entry_{name}", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_every_entry_point_opens_a_brain_another_backend_wrote(tmp_path, monkeypatch):
+    """The trainer could open a brain whose moments torchao wrote on a machine without it
+    (``checkpoint.load_payload``), but every other way in still called ``torch.load``: a
+    conversation (talk, chat, live, life in a world), the self-check, a trip's check that
+    the checkpoint loads, a fork, merging brains, changing its body, measuring it. Each now
+    goes through ``load_payload``; those a test can drive are driven here."""
+    import torch
+
+    from brain.research.fork import _slim_checkpoint
+    from brain.trip import checkpoint_loads
+
+    path = _written_with_an_absent_backend(tmp_path, monkeypatch)
+    loads, said = checkpoint_loads(path)
+    assert loads, said                                        # a trip's check
+    assert _script("selfcheck").load_state(path)["steps"] == 3          # the self-check
+    assert _script("merge_brains").load_state(path)["weight"].shape == (8, 64)
+    forked = tmp_path / "fork.pt"
+    assert "optimizer" in _slim_checkpoint(path, forked)                 # a fork, slimmed
+    assert torch.load(forked, weights_only=False)["model"]["weight"].shape == (8, 64)
+
+
+def test_brain_checkpoints_are_opened_with_load_payload_everywhere():
+    """No code of the repository opens a brain checkpoint with ``torch.load`` itself: each
+    file that still calls it reads something that is not one, named here with what it is."""
+    import re
+
+    root = Path(__file__).resolve().parents[1]
+    not_a_brain = {
+        "brain/checkpoint.py": "load_payload itself",
+        "brain/agency/mind.py": "the Mind's policy file (its own torch AdamW state)",
+        "brain/agency/sleep.py": "a night's undo point (model and target weights only)",
+        "brain/film/align.py": "the vision projector",
+        "brain/film/memory.py": "a film's memory",
+        "brain/growth/cli.py": "the episodic store",
+        "brain/growth/fit.py": "the episodic store",
+        "brain/memory/entities.py": "the entity store",
+        "brain/memory/episodic.py": "the episodic store",
+        "brain/memory/state.py": "the mind state",
+        "brain/regionparallel/pipeline.py": "tensors on the wire (weights_only)",
+        "brain/regionparallel/wire.py": "tensors on the wire (weights_only)",
+        "brain/research/governance.py": "files redacted as plain tensors (weights_only)",
+        "watch.py": "the vision projector",
+    }
+    calls = re.compile(r"\btorch\.load\(")
+    found = set()
+    for path in list(root.glob("*.py")) + list((root / "brain").rglob("*.py")) \
+            + list((root / "scripts").glob("*.py")):
+        if calls.search(path.read_text(encoding="utf-8", errors="replace")):
+            found.add(path.relative_to(root).as_posix())
+    assert found <= set(not_a_brain), sorted(found - set(not_a_brain))

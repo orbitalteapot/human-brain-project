@@ -3,7 +3,7 @@
 The life owns the record's writer lock, so a protocol run against it (``--live``) and the
 battery run on a fork of its newest checkpoint (``brain/research/protocol.py``) write
 their rows through the life's research API: ``POST /api/research/rows`` with
-``{"kind", "data", "who", "tick"}`` (``docs/research/contract.md`` §3). ``accept`` is what
+``{"kind", "data", "who", "tick", "request"}`` (``docs/research/contract.md`` §3). ``accept`` is what
 that endpoint does with a body: only the kinds a protocol writes are taken, each checked
 for its required field, and written with the record's own ``event``. Everything else the
 API already has its own call for (sessions, markers, notes), or is the life's own to
@@ -14,7 +14,12 @@ Standard library only, so the page server can import it cheaply.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict
+
+#: A row's request id (``request``): one delivery that may reach the record by more than one
+#: road (``targets.Deliverer``) is written once (``record.ResearchRecord.event``).
+REQUEST_ID = re.compile(r"[0-9a-f]{32}")
 
 #: Kinds the API takes from a protocol or the battery, and the field each must carry.
 KINDS: Dict[str, str] = {
@@ -50,4 +55,8 @@ def accept(record, body: Dict[str, Any]) -> Dict[str, Any]:
     tick = body.get("tick")
     if tick is not None and not isinstance(tick, int):
         raise RowRefused("tick must be an integer or absent")
-    return record.event(kind, data, who=str(body.get("who") or ""), tick=tick)
+    request = body.get("request")
+    if request is not None and not (isinstance(request, str) and REQUEST_ID.fullmatch(request)):
+        raise RowRefused("request must be an id of 32 hexadecimal digits, or absent")
+    extra = {"request": request} if request else {}
+    return record.event(kind, data, who=str(body.get("who") or ""), tick=tick, **extra)

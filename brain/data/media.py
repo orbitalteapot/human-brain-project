@@ -32,6 +32,10 @@ TRANSCRIPT_SUFFIXES = (".transcript.jsonl", ".jsonl")
 #: The longest gap in a file's timestamps lived as black and silence; a longer jump is a
 #: broken timestamp, and filling it would be hours of nothing.
 MAX_GAP_SECONDS = 600.0
+#: Windows a window stays open behind the newest frame decoded: a container interleaves
+#: its streams loosely, and a frame demuxed after the next window began is still placed
+#: in its own (up to this many windows late; later still, in the earliest one open).
+LATE_WINDOWS = 1
 
 
 def find_media(root: Union[str, Path]) -> List[Path]:
@@ -249,11 +253,12 @@ def _decode(path: Union[str, Path], cfg: Config, accelerator,
 
         streams = ([video_stream] if video_stream is not None else []) \
             + ([audio_stream] if audio_stream is not None else [])
-        window_index = 0
-        frames: List[np.ndarray] = []
-        chunks: List[np.ndarray] = []
+        # Frames and sound by the window their own timestamps put them in, each window
+        # emitted once the decoder is ``LATE_WINDOWS`` past it.
+        buckets: Dict[int, Tuple[List[np.ndarray], List[np.ndarray]]] = {}
+        state = {"next": 0, "newest": -1}
 
-        def flush(index: int) -> Dict[str, object]:
+        def flush(index: int, frames, chunks) -> Dict[str, object]:
             start = index * span
             audio, present = _fit_audio(chunks, cfg.audio_samples)
             text = _text_for_window(segments, start, start + span)
@@ -269,23 +274,31 @@ def _decode(path: Union[str, Path], cfg: Config, accelerator,
                 "progress": min(start / duration, 1.0) if duration > 0 else 0.0,
             }
 
+        def emit(limit: int) -> Iterator[Dict[str, object]]:
+            """Every window before ``limit`` not yet emitted, in order. A window nothing fell in
+            is a gap — silence and black, true of the source, so emitted too — unless the gap
+            runs past ``MAX_GAP_SECONDS`` (a broken timestamp, not a pause: skipped)."""
+            while state["next"] < limit:
+                index = state["next"]
+                if index in buckets:
+                    yield flush(index, *buckets.pop(index))
+                    state["next"] = index + 1
+                    continue
+                upcoming = min((k for k in buckets if k > index), default=limit)
+                if (upcoming - index) * span > MAX_GAP_SECONDS:
+                    state["next"] = upcoming
+                    continue
+                yield flush(index, [], [])
+                state["next"] = index + 1
+
         for frame in container.decode(*streams):
             timestamp = float(frame.pts * frame.time_base) if frame.pts is not None else None
             if timestamp is None:
                 continue
-
-            index = int(timestamp // span)
-            if index > window_index:
-                # Emit every window we passed; a gap means silence/black, which is
-                # true of the source and should not be skipped over. (A jump longer than
-                # MAX_GAP_SECONDS is a broken timestamp, not a pause: not filled.)
-                yield flush(window_index)
-                frames, chunks = [], []
-                if (index - window_index - 1) * span <= MAX_GAP_SECONDS:
-                    for skipped in range(window_index + 1, index):
-                        yield flush(skipped)
-                window_index = index
-
+            # Its own window, by its own time; one already emitted (a frame later than
+            # LATE_WINDOWS) goes to the earliest window still open.
+            index = max(int(timestamp // span), state["next"])
+            frames, chunks = buckets.setdefault(index, ([], []))
             if isinstance(frame, av.VideoFrame) and not keep_frames:
                 frames.append(None)
             elif isinstance(frame, av.VideoFrame):
@@ -296,9 +309,11 @@ def _decode(path: Union[str, Path], cfg: Config, accelerator,
             elif resampler is not None:
                 for resampled in resampler.resample(frame):
                     chunks.append(resampled.to_ndarray().reshape(-1))
+            state["newest"] = max(state["newest"], index)
+            yield from emit(state["newest"] - LATE_WINDOWS)
 
-        if frames or chunks:
-            yield flush(window_index)
+        if buckets:
+            yield from emit(max(buckets) + 1)
     finally:
         container.close()
 

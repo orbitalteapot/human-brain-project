@@ -26,7 +26,6 @@ os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 import argparse
 from pathlib import Path
 
-import torch
 
 from brain import Brain
 from brain.agency.build import build_mind, save_mind
@@ -86,7 +85,8 @@ def main() -> None:
     model = Brain(cfg).to(device=device, dtype=cfg.torch_dtype)
     life = None                        # what conversation carries from training (continuity)
     if args.checkpoint.exists():
-        payload = torch.load(args.checkpoint, map_location=device, weights_only=False)
+        from brain.checkpoint import load_payload    # any optimizer backend's brain
+        payload = load_payload(args.checkpoint, map_location=device)
         loaded, _, _ = load_compatible(model, payload.get("model", payload))
         life = Life.from_checkpoint(payload, cfg, device, model=model)  # continuity
         print(f"Loaded {loaded} tensors from {args.checkpoint} (step {payload.get('steps', '?')}).")

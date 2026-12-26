@@ -400,7 +400,7 @@ def test_own_assets_registers_the_owners_files(tmp_path):
 
 def test_own_assets_copies_a_folder_in_place_of_what_was_there(tmp_path):
     """What ./hbp fetch does on the world PC: the owner's folder into the world's assets
-    volume, in place of what an earlier run (or an earlier version's downloads) left there."""
+    volume, in place of what an earlier run left there."""
     sys.path.insert(0, str(PROJECT))
     try:
         import own_assets
@@ -410,11 +410,10 @@ def test_own_assets_copies_a_folder_in_place_of_what_was_there(tmp_path):
     (mine / "materials" / "wall_panel").mkdir(parents=True)
     (mine / "materials" / "wall_panel" / "albedo.jpg").write_bytes(b"\xff\xd8\xff")
     (mine / "README.md").write_text("not copied")
-    (volume / "hdri").mkdir(parents=True)
-    (volume / "hdri" / "night.hdr").write_bytes(b"old")
+    (volume / "sky").mkdir(parents=True)
+    (volume / "sky" / "night.jpg").write_bytes(b"old")
     (volume / "materials" / "roof").mkdir(parents=True)
     (volume / "materials" / "roof" / "albedo.jpg").write_bytes(b"old")
-    (volume / "LICENSES.md").write_text("old")
     assert own_assets.main(["--from", str(mine), "--dir", str(volume)]) == 0
     assert sorted(p.name for p in volume.iterdir()) == ["manifest.json", "materials"]
     manifest = json.loads((volume / "manifest.json").read_text())

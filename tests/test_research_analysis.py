@@ -282,12 +282,12 @@ def test_response_latency_and_turns_on_known_data(tmp_path):
 
 
 def _heard_from(root: Path) -> None:
-    """Heard lines from every source, a recognised one the host was unsure of, and rows
-    written before heard rows said where they came from."""
+    """Heard lines from every source, a recognised one the host was unsure of, and a row
+    whose world did not say where it came from."""
     with rec.ResearchRecord(root, clock=Clock(), provenance_of={"commit": "test"}) as record:
         sid = record.begin("voices", participants=[{"name": "Anna", "role": "researcher"}])
     rows = [
-        (10, "heard", {"text": "hello", "speaker": "Anna"}, "Anna"),                                # an old row
+        (10, "heard", {"text": "hello", "speaker": "Anna"}, "Anna"),                                # no source given
         (12, "said", {"text": "hello Anna", "to": "Anna", "kind": "reply", "confidence": 0.2}, "entity"),
         (20, "heard", {"text": "is the kettle on?", "speaker": "Anna", "source": "speech", "confidence": 0.82},
          "Anna"),
@@ -336,9 +336,9 @@ def test_heard_lines_can_be_filtered_by_source_and_confidence(tmp_path):
     assert an.latency(kept)["answered"].sum() == 3
 
 
-def test_old_rows_without_a_source_still_analyse(tmp_path):
-    """A record written before heard rows had ``source`` and ``confidence`` loads, its
-    measures run, a filter leaves its lines alone, and its export and report work."""
+def test_rows_without_a_source_still_analyse(tmp_path):
+    """Heard rows without ``source`` and ``confidence`` (a world that did not give them) load,
+    their measures run, a filter leaves their lines alone, and the export and report work."""
     root = tmp_path / "research"
     data = _conversation(root)
     assert set(data.utterances["source"]) == {""} and data.utterances["confidence"].isna().all()
@@ -584,8 +584,8 @@ def test_the_participants_consent_column_says_their_consent(life, tmp_path):
     assert all(f'scope="col">{name}</th>' in path.read_text() for name in header)
     from brain.research.participants import CONSENT_VERSION
 
-    agreed = rp._consent({"role": "researcher", "consent": {"text_version": "2"}})   # Anna's, in the registry
-    assert agreed.startswith("version 2")
+    agreed = rp._consent({"role": "researcher", "consent": {"text_version": "1"}})   # Anna's, in the registry
+    assert agreed == "version 1"
     assert shown[True]["Anna"][2:4] == ["researcher", agreed]
     assert shown[True]["Marit"][2:4] == ["household", "not needed"]
     assert shown[False]["R01"][3] == agreed and shown[False]["H01"][3] == "not needed"
@@ -593,7 +593,7 @@ def test_the_participants_consent_column_says_their_consent(life, tmp_path):
     assert rp._consent({"role": "guest", "consent": {"text_version": CONSENT_VERSION}}) == f"version {CONSENT_VERSION}"
     assert rp._consent({"role": "guest", "consent": {"text_version": "0"}, "withdrawn": None}) \
         == f"version 0 (out of date: version {CONSENT_VERSION} now)"
-    assert rp._consent({"role": "guest", "consent": {"text_version": "2"}, "withdrawn": "2027-02-01"}) \
+    assert rp._consent({"role": "guest", "consent": {"text_version": "1"}, "withdrawn": "2027-02-01"}) \
         == "withdrawn 2027-02-01"
     assert rp._consent({}) == ""
 

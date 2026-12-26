@@ -671,9 +671,9 @@ def test_a_live_run_pushes_conversation_onto_the_cpu(tmp_path):
 
     from brain.runlock import active, choose_device
 
-    (tmp_path / ".training.lock").write_text(
+    (tmp_path / ".training.cuda0.lock").write_text(
         _json.dumps({"pid": _os.getpid(), "started": _time.time(), "stage": "lifecycle",
-                     "port": 8080, "checkpoint": "x"})
+                     "port": 8080, "checkpoint": "x", "device": "cuda:0"})
     )
     assert active(tmp_path) is not None
     device, lock = choose_device("auto", tmp_path)
@@ -688,8 +688,8 @@ def test_an_explicit_device_overrides_the_fallback(tmp_path):
 
     from brain.runlock import choose_device
 
-    (tmp_path / ".training.lock").write_text(
-        _json.dumps({"pid": _os.getpid(), "started": _time.time()})
+    (tmp_path / ".training.cuda0.lock").write_text(
+        _json.dumps({"pid": _os.getpid(), "started": _time.time(), "device": "cuda:0"})
     )
     device, lock = choose_device("cuda", tmp_path)
     assert device == "cuda" and lock is not None
@@ -702,8 +702,8 @@ def test_a_stale_lock_is_cleaned_up_not_obeyed(tmp_path):
 
     from brain.runlock import active
 
-    lock = tmp_path / ".training.lock"
-    lock.write_text(_json.dumps({"pid": 999_999, "started": _time.time()}))
+    lock = tmp_path / ".training.cuda0.lock"
+    lock.write_text(_json.dumps({"pid": 999_999, "started": _time.time(), "device": "cuda:0"}))
     assert active(tmp_path) is None
     assert not lock.exists()
 
@@ -717,7 +717,7 @@ def test_no_lock_means_the_gpu_is_free(tmp_path):
 def test_acquire_and_release_round_trip(tmp_path):
     from brain.runlock import acquire, active, release
 
-    acquire(tmp_path, stage="reading", port=8080)
+    acquire(tmp_path, stage="reading", port=8080, device="cuda:0")
     held = active(tmp_path)
     assert held is not None and held.stage == "reading" and held.port == 8080
     release(tmp_path)
@@ -907,14 +907,6 @@ def test_the_cpu_is_the_fallback_only_when_every_card_is_busy(tmp_path, monkeypa
     device, lock = runlock.choose_device("auto", tmp_path)
     assert device == "cpu" and lock is not None
     assert "Every GPU is busy" in runlock.explain(lock, device)
-
-
-def test_a_legacy_lock_still_counts_against_the_first_card(tmp_path):
-    """A lock written before locks knew about devices meant cuda:0."""
-    from brain.runlock import held_devices
-
-    _write_lock(tmp_path / ".training.lock", device="")
-    assert set(held_devices(tmp_path)) == {"cuda:0"}
 
 
 def test_a_stale_per_device_lock_is_cleaned_up(tmp_path):

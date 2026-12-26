@@ -67,7 +67,6 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, Optional, Sequence
 
-import torch
 
 
 # ------------------------------------------------------------------ worlds
@@ -463,7 +462,8 @@ class Living:
         # <<< research
         model = Brain(cfg).to(device=device, dtype=cfg.torch_dtype)
         if args.checkpoint.exists():
-            payload = torch.load(args.checkpoint, map_location=device, weights_only=False)
+            from brain.checkpoint import load_payload    # any optimizer backend's brain
+            payload = load_payload(args.checkpoint, map_location=device)
             loaded, _, missing = load_compatible(model, payload.get("model", payload))
             print(f"Loaded {loaded} tensors from {args.checkpoint} ({len(missing)} new).")
         model.eval()

@@ -33,6 +33,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from brain import Brain, Config  # noqa: E402
+from brain.checkpoint import load_payload  # noqa: E402
 from brain.config import read_config_sidecar, write_config_sidecar  # noqa: E402
 
 # Which regions each module trainer is the authority on. Hearing owns the auditory
@@ -48,7 +49,7 @@ OWNERSHIP = [
 def load_state(path: Path) -> dict:
     """The model's weights in a checkpoint (its ``model`` entry, or the whole file when it is bare
     weights)."""
-    payload = torch.load(path, map_location="cpu", weights_only=False)
+    payload = load_payload(path, map_location="cpu")
     return payload.get("model", payload)
 
 
@@ -92,7 +93,7 @@ def merge_into(base: Path, present, out: Path) -> None:
     replaced."""
     if not base.exists():
         raise SystemExit(f"No brain to merge into at {base}")
-    payload = torch.load(base, map_location="cpu", weights_only=False)
+    payload = load_payload(base, map_location="cpu")
     bare = "model" not in payload
     model = payload if bare else payload["model"]
     cfg = read_config_sidecar(base)

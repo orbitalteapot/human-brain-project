@@ -249,13 +249,10 @@ def test_the_battery_log_is_json_with_null_where_a_number_is_not_finite(tmp_path
     assert row["held_out"]["families"]["who_said"]["p"] is None
 
 
-def test_selfcheck_reads_the_battery_log_old_and_new(tmp_path):
+def test_selfcheck_reads_the_battery_log(tmp_path):
     from brain.eval.selfother import write_result
 
-    old = tmp_path / "old.selfother.jsonl"               # as the log was written before: bare NaN
-    old.write_text(json.dumps(_with_nan()) + "\n", encoding="utf-8")
-    new = write_result(tmp_path / "new.selfother.jsonl", _with_nan())
-    for log in (old, new):
-        shown = "\n".join(P.practice_lines(tmp_path / "none.practice.jsonl", log))
-        assert "who_said" in shown and "60.0%" in shown and "p=–" in shown
-        assert "AUROC – (shuffled 0.500; observer –) · Brier –" in shown
+    log = write_result(tmp_path / "new.selfother.jsonl", _with_nan())
+    shown = "\n".join(P.practice_lines(tmp_path / "none.practice.jsonl", log))
+    assert "who_said" in shown and "60.0%" in shown and "p=–" in shown
+    assert "AUROC – (shuffled 0.500; observer –) · Brier –" in shown

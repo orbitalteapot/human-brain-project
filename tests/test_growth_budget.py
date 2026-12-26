@@ -48,8 +48,11 @@ def test_the_trainer_says_which_optimizer_it_built(trainer):
     assert trainer.optimizer_name
     budget = measure(trainer)
     assert budget.optimizer == trainer.optimizer_name
+    # The slow target's share counted on the brain itself, not the 71% a grown brain averages.
+    mirrored = sum(p.numel() for p in trainer.target.parameters())
     assert budget.bytes_per_parameter == pytest.approx(
-        B.bytes_per_parameter(trainer.optimizer_name, trainer.cfg.param_dtype))
+        B.bytes_per_parameter(trainer.optimizer_name, trainer.cfg.param_dtype,
+                              mirrored / sum(p.numel() for p in trainer._trainable)))
     assert budget.trainable == sum(p.numel() for p in trainer._trainable)
 
 
@@ -84,13 +87,16 @@ def test_the_budget_is_the_device_less_what_stays_and_a_headroom(trainer, monkey
     capped = measure(trainer, cap_gb=0.001)
     assert capped.for_state == pytest.approx(1e6)
     assert measure(trainer, cap_gb=1e6).for_state == pytest.approx(budget.for_state)
-    # A discrete card: a gigabyte of headroom, and the undo snapshots stay in memory.
+    # A discrete card: a gigabyte of headroom; the episodic stores and the undo snapshots are
+    # in the host's memory (the stores are made on the CPU, sleep.py copies a snapshot off
+    # the card), so they cost the card nothing and are said in the notes.
     monkeypatch.setattr(B, "device_memory", lambda device: {
         "name": "a 32 GB card", "total": 32 * 2**30, "free": 30e9, "unified": False, "gpu": True})
     card = measure(trainer)
     assert card.headroom == pytest.approx(2**30) and not card.neighbours and card.slack == 0.0
-    assert any("snapshots" in name for name in card.resident)
+    assert not any("snapshots" in name or "episodic" in name for name in card.resident)
     assert any("activations" in name for name in card.resident)
+    assert any("undo snapshots" in note and "host's memory" in note for note in card.notes)
 
 
 def test_new_hardware_raises_the_budget_by_itself(trainer, monkeypatch):

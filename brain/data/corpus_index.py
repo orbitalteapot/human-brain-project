@@ -59,7 +59,8 @@ class CorpusIndex:
     incomplete: int = 0          # files whose duration could not be read
     #: Every folder under the root walked, with its modification time (ns) then, and the
     #: root's own entries (``_top``: the index file is written there, which changes the
-    #: root's time): what ``current`` checks. None for an index from before they were kept.
+    #: root's time): what ``current`` checks. None while the index is partial (saved part-way
+    #: through ``build``, to be resumed): such an index is never current.
     folders: Optional[Dict[str, int]] = None
     top: Optional[str] = None
 

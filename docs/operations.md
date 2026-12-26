@@ -39,7 +39,7 @@ The everyday ones:
 ./hbp owner python -m brain.research.welfare --root /srv/hbp/research alerts -n 20
 ./hbp changes                                 # its changes to its code; ./hbp changes show|approve|undo ID
 ./hbp as-life git -C /srv/hbp/life/human-brain-project --no-pager log --oneline -10
-./hbp participants add Anna --role researcher --consent-version 3 --date 2027-01-05 --recorded words,voice,face,movement
+./hbp participants add Anna --role researcher --consent-version 1 --date 2027-01-05 --recorded words,voice,face,movement
 ./hbp participants handover R01 ~/hbp-handover   # their join token and the research token, owner-only
 ./hbp visitors                                # the visitors file, out to ~/.config/hbp/visitors.json
 ./hbp visit worldpc                           # on your PC: the visit client, with your own join token
@@ -483,7 +483,7 @@ text and what they agreed may be recorded.
 
 ```bash
 sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m brain.research.participants --root /srv/hbp/research \
-    add Anna --role researcher --consent-version 3 --date 2027-01-05 --recorded words,voice,face,movement
+    add Anna --role researcher --consent-version 1 --date 2027-01-05 --recorded words,voice,face,movement
 ```
 
 - The name is the name they will visit under (`--name` in the visit client). It is
@@ -659,28 +659,16 @@ back. Copy the visitors file to the world PC again.
 
 ### When the consent text changes
 
-When `docs/research/consent.md` gets a new version (version 2, December 2026, says that a
-salted digest of a withdrawn person's name is kept), everyone who agreed to an older one
-reads it and agrees again before their next session; until then a session that names them
-is refused, saying why, and `participants list` marks their consent `(old)`. Record it, as
-the record's account, keeping their pseudonym and token:
+The consent text is version 1 (`CONSENT_VERSION` in `brain/research/participants.py`). When
+`docs/research/consent.md` gets a new version, change `CONSENT_VERSION` and `AGREEABLE` with it
+(a test keeps the text and the code in step). Everyone who agreed to an older one then reads it
+and agrees again before their next session; until then a session that names them is refused,
+saying why, and `participants list` marks their consent `(old)`. Record it, as the record's
+account, keeping their pseudonym and token (`N` is the new version):
 
 ```bash
 sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m brain.research.participants --root /srv/hbp/research \
-    consent R01 --consent-version 3
-```
-
-Version 3 (December 2026) adds one thing, training trips ([trips.md](trips.md)), and asks
-nobody to agree again: someone who agreed to version 2 takes part as before, `participants
-list` marks them `(no trips)`, and on a trip their voice prints and face views stay at home
-(`./hbp trip out` lists them). When they have read version 3 and agreed, record it as above
-(`--consent-version 3`).
-
-A withdrawal made before names were kept this way left no digest: their name would be
-taken for a stranger's. Add it, as the record's account, and copy the visitors file:
-
-```bash
-sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m brain.research.participants --root /srv/hbp/research refuse NAME
+    consent R01 --consent-version N
 ```
 
 ## 7. Protocols for researchers: forks and live runs on the Spark

@@ -736,3 +736,58 @@ def test_falling_snow_and_flames_move_by_ticks_under_lockstep():
     assert out["process"] == out["physics"]
     assert out["asked_process"] == 0.2 and out["asked_process2"] == 0.4      # two ticks a frame: both asked for
     assert len(out["process2"]) == 5
+
+
+@needs_godot
+def test_the_visit_client_sends_its_join_token_to_the_home_network_only(tmp_path):
+    """The visit client's own socket to its world is pinned as the other named hosts are: the
+    world's name resolved once, every address it has on the home network, the socket to that
+    address. A name that resolves to an internet address is refused before anything is
+    opened (the join token goes with the join, once the socket is open); one that resolves
+    home is connected at that address. Godot's WebSocketPeer resolved the name itself, with
+    no check at all: --visit at an internet address sent the join token there."""
+    import threading
+
+    seen = []
+    listener = socket.create_server(("127.0.0.1", 0))
+    port = listener.getsockname()[1]
+
+    def accept():
+        conn, _ = listener.accept()
+        conn.settimeout(5)
+        data = b""
+        try:
+            while b"\r\n\r\n" not in data:
+                piece = conn.recv(4096)
+                if not piece:
+                    break
+                data += piece
+        except OSError:
+            pass
+        seen.append(data)
+        conn.close()
+
+    threading.Thread(target=accept, daemon=True).start()
+    try:
+        done = subprocess.run([GODOT, "--headless", "--path", str(PROJECT), "--script", str(CHECKS), "--",
+                               "visitpin", str(port)], capture_output=True, text=True, timeout=120)
+    finally:
+        listener.close()
+    said = done.stdout + done.stderr
+    assert "SCRIPT ERROR" not in said, said[-3000:]
+    line = next((x for x in done.stdout.split("\n") if x.startswith("CHECKS ")), None)
+    assert line is not None, said[-3000:]
+    out = json.loads(line[len("CHECKS "):])
+    assert out["away"] == out["closed"]                                   # nothing opened
+    assert "not connecting to ws://worldpc" in out["log"] and "203.0.113.7, not on the home network" in out["log"]
+    assert seen and seen[0].startswith(b"GET /ws") and f"Host: 127.0.0.1:{port}".encode() in seen[0]
+
+    token = tmp_path / "join.token"
+    token.write_text("t" * 40 + "\n")
+    token.chmod(0o600)
+    visit = subprocess.run([GODOT, "--headless", "--path", str(PROJECT), "--", "--visit", "203.0.113.9:8800",
+                            "--name", "Owner", "--join-token-file", str(token), "--quit-after", "3"],
+                           capture_output=True, text=True, timeout=120)
+    printed = visit.stdout + visit.stderr
+    assert "not connecting to ws://203.0.113.9:8800/ws: 203.0.113.9 is not on the home network" in printed, printed[-3000:]
+    assert "connecting to ws://203.0.113.9:8800/ws ..." not in printed

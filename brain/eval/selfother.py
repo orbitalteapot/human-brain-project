@@ -287,7 +287,7 @@ def run_selfother(mind, material: Optional[Material] = None, *, per_structure: i
 # ----------------------------------------------------------------- reporting
 def _f(value: object, spec: str) -> str:
     """A number as ``spec`` formats it, or ``–`` when there is none: the log writes a value
-    that is not finite as ``null`` (``write_result``), and older logs hold ``NaN``."""
+    that is not finite as ``null`` (``write_result``)."""
     if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
         return format(value, spec)
     return "–"

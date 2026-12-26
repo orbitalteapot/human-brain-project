@@ -508,19 +508,33 @@ class ForkLife:
 
     def close(self) -> None:
         """Stop any perturbation and close the forked life, its capture's hooks (the record
-        is the target's to close), a served world's admin connection and its films' library."""
-        self.stop_perturbation("the run ended")
+        is the target's to close), a served world's admin connection and its films' library:
+        each whatever the one before raised (a perturbation that cannot be stopped must not
+        leave the world's connection or the film's decoder open), the first error raised
+        again once all are done. The life's own close may fail as its world is gone already;
+        that is not an error."""
+        failed: List[BaseException] = []
+
+        def attempt(work: Callable[[], Any]) -> None:
+            try:
+                work()
+            except BaseException as error:  # noqa: BLE001 — every part is closed; the first is raised
+                failed.append(error)
+
+        attempt(lambda: self.stop_perturbation("the run ended"))
         try:
             self.living.close()
         except Exception:  # noqa: BLE001 — a fork's world may be gone already
             pass
         if self.captures:                          # its region hooks go; the record is the target's
-            self.living.research.close()
+            attempt(self.living.research.close)
         if self.admin is not None:
-            self.admin.close()
+            attempt(self.admin.close)
         library = getattr(self, "library", None)
         if library is not None:                    # a film's decoder: threads and a file
-            library.close()
+            attempt(library.close)
+        if failed:
+            raise failed[0]
 
 
 def fork_house(checkpoint: Path, house: Optional[Dict[str, Any]] = None, seed: int = 0,
@@ -1402,7 +1416,8 @@ def live_target(args) -> LiveTarget:
 # ------------------------------------------------------------------ development over time
 class Deliverer:
     """Measure rows into the LIVE record: through the life's research API when it answers,
-    else directly into its record when no one holds it (the life is not running)."""
+    else directly into its record when no one holds it (the life is not running), each
+    exactly once (``__call__``)."""
 
     def __init__(self, life: str, token: str, record: Path, log=print):
         self.life, self.token, self.record, self.log = life, token, Path(record), log
@@ -1417,11 +1432,18 @@ class Deliverer:
                 raise SystemExit(str(error)) from None
 
     def __call__(self, kind: str, data: Dict[str, Any]) -> None:
+        """Deliver one row, exactly once: it carries one id on every road it takes (the
+        life's API, then the record directly), and the record writes an id once
+        (``record.ResearchRecord.event``): a life that wrote it and did not answer (a
+        timeout) is not given a second copy by the road round it."""
+        import secrets
+
         from .client import ResearchAPIError
 
+        request = secrets.token_hex(16)
         if self.client is not None:
             try:
-                self.client.row(kind, data)
+                self.client.row(kind, data, request=request)
                 self.delivered.append(f"{data.get('name')} via the life's API")
                 return
             except ResearchAPIError as error:
@@ -1432,7 +1454,7 @@ class Deliverer:
 
         try:
             with open_writer(self.record) as record:     # the writer process's, when there is one
-                record.event(kind, data)
+                record.event(kind, data, request=request)
         except RecordLocked:
             raise StepFailed(f"the life holds {self.record} but its API did not answer: the measure "
                              f"stays in the experiment's record only") from None

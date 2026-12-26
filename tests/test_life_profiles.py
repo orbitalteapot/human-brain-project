@@ -224,20 +224,18 @@ def _cfg(*roles, **spark):
     return cfg
 
 
-def test_the_sandbox_is_on_by_default_on_the_spark_and_an_older_off_was_only_the_old_default(tmp_path):
+def test_the_sandbox_is_on_by_default_on_the_spark_and_the_owners_off_stays_off(tmp_path):
     overlay = hbp.DEPLOY / "compose.selfchange.yaml"
     assert overlay in hbp.compose_files(_cfg("spark")) and overlay in hbp.compose_files(_cfg("all"))
     assert overlay not in hbp.compose_files(_cfg("world")) and overlay not in hbp.compose_files(_cfg("gpu"))
     assert overlay not in hbp.compose_files(_cfg("spark", self_change_sandbox=False))
     home = tmp_path / "hbp"
     home.mkdir()
-    old = hbp.defaults()
-    old.update(version=1, roles=["spark"])
-    old["spark"]["self_change_sandbox"] = False                    # what version 1 saved by default
-    (home / "hbp.json").write_text(json.dumps(old))
-    assert hbp.load(home)["spark"]["self_change_sandbox"] is True
-    old.update(version=2)                                          # an owner's own "off" stays off
-    (home / "hbp.json").write_text(json.dumps(old))
+    settings = hbp.defaults()
+    settings.update(roles=["spark"])
+    assert settings["spark"]["self_change_sandbox"] is True
+    settings["spark"]["self_change_sandbox"] = False               # an owner's own "off" stays off
+    (home / "hbp.json").write_text(json.dumps(settings))
     assert hbp.load(home)["spark"]["self_change_sandbox"] is False
 
 

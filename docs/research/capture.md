@@ -206,7 +206,7 @@ microphone; a robot body's words are `speech`, from its own recogniser (ROS 2
 in `world/asr_host.py`; the page's borrowed ear gives the same, its learned ear the mean
 probability of the symbols it chose; none from a robot's recogniser); **+** `ear` (the
 page's microphone only: `whisper` or `learned`, which ear heard it). A row the world gave
-neither has neither, as rows written before them. A fork's rows hold the same, with a
+neither has neither. A fork's rows hold the same, with a
 record of its own or without (`targets.ForkLife`).
 
 **`said`** — `text`, `kind`, `to`:

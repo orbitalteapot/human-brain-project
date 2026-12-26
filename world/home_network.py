@@ -88,9 +88,6 @@ def private_address(host: Optional[str]) -> bool:
     return any(address in network for network in HOME_RANGES if network.version == address.version)
 
 
-#: The same test by its older name (``world/people_minds.py``).
-home_address = private_address
-
 #: Ranges that are never home for a server's clients, whatever ``HOME_RANGES`` says:
 #: Docker's own networks in containers (./hbp writes them).
 NOT_HOME_ENV = "HBP_NOT_HOME"

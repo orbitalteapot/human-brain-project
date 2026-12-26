@@ -18,7 +18,8 @@ and scripts/): each test fails without its fix.
 * a life restarted in a container, where it gets the same process id as the life before it,
   sweeps that life's day frames (``brain/embodiment/life.py``: ``sweep_day_frames``);
 * the activity chooser keeps its newest choices, not every one its life made
-  (``ActivityChooser.choices``);
+  (``ActivityChooser.choices``), and counts the words it meets within a bound
+  (``ActivityChooser.vocabulary``);
 * the toolbox keeps the newest results of its calls, not every one its life made
   (``ToolBox.history``), and a save of its tools cut short keeps the approvals it had
   (``ToolBox.save_authored``);
@@ -26,6 +27,8 @@ and scripts/): each test fails without its fix.
 * its computer counts the words it meets within a bound (``Computer.vocabulary``);
 * an unreadable record of how it improves itself is kept aside and said, with any change to
   its code that was waiting to be measured (``improve.load_improver``);
+* the ordinary corpus practice and improve read never holds the journal, where no link can be
+  made too (``practice.corpus_without``: a hard link, else a copy, said);
 * the sleep marks what it consolidated at the end of a whole passage, never inside one a turn
   is still appending (``sleep.passage_end``);
 * rows practised by day are each taken into the correctness record once, after a redaction
@@ -35,6 +38,8 @@ and scripts/): each test fails without its fix.
   protected one nor one outside its repository (``Mind._change_own_code``);
 * a transcription stopped mid-video leaves no sidecar to be skipped as done (``transcribe.py``);
 * training saves its last checkpoint while it still holds the run lock (``train.py``);
+* a measurement run stopped while writing its resume state resumes
+  (``scripts/measure_awareness_at_scale.py``);
 * a life whose save fails as it stops still leaves the world and closes its memory and its
   record (``live_in_world.save_and_close``, for ``live_in_world.py`` and ``run_life.py``), and
   every store is saved when one fails, the failures raised (``memory.state.save_each``).
@@ -484,6 +489,28 @@ def test_the_chooser_keeps_its_newest_choices_not_every_one_its_life_made():
     assert chooser.state()["choices"] == chooser.choices
 
 
+def test_the_chooser_counts_the_words_it_meets_within_a_bound():
+    """How much of what it reads is new is judged against every word the chooser has met:
+    every distinct word of every film, book and page was counted, kept and saved for as long
+    as it lived."""
+    from brain.embodiment.activities import ActivityChooser
+    from world.api import Media
+
+    chooser = ActivityChooser(seed=0)
+    for _ in range(50):
+        chooser.error(Media(source="book", title="Moomins", item="b1", text="zebra"), [])
+    for n in range(30_000):                                        # 30,000 different words
+        word = "word" + "".join(chr(97 + n // 26 ** k % 26) for k in range(4))
+        chooser.error(Media(source="book", title="Moomins", item="b1", text=word), [])
+    page = Media(source="book", title="Moomins", item="b1", text="quokka")
+    assert chooser.error(page, []) == 1.0                          # a word never met: all new
+    assert len(chooser.vocabulary) <= 20_000, "every word it ever met"
+    assert chooser.vocabulary["zebra"] == 50 and chooser.vocabulary["quokka"] == 1
+    again = ActivityChooser(seed=0)
+    again.load_state(chooser.state())
+    assert again.vocabulary == chooser.vocabulary
+
+
 # ------------------------------------------------------------------ the toolbox
 def test_the_toolbox_keeps_the_newest_results_not_every_one_its_life_made(tmp_path):
     from brain.agency.tools import ToolBox
@@ -605,7 +632,7 @@ def test_rows_practised_by_day_are_each_taken_in_once_after_a_redaction_mid_log(
 
     class Record:
         def __init__(self):
-            self.rows = []
+            self.rows, self.taken = [], {}
 
         def record(self, confidence, correct):
             self.rows.append((confidence, correct))
@@ -672,6 +699,36 @@ def test_rows_practised_by_day_are_not_lost_when_the_morning_saves_nothing(tmp_p
     kept = CorrectnessLog()
     kept.load_state(morning_saved_nothing.state())                # saved this time
     assert ingest_live(log, kept) == 0 and len(kept) == 3
+
+
+def test_the_ordinary_corpus_never_holds_the_journal_where_no_link_can_be_made(tmp_path, text_dir,
+                                                                             monkeypatch, capsys):
+    """Practice and improve read "ordinary" text without the journal (their told family
+    trains on its questions verbatim): a directory of links to the corpus but the journal.
+    Where no link could be made, the whole corpus was used instead, journal and all, without
+    a word."""
+    import os
+    import shutil
+
+    from brain.agency import practice as P
+    from brain.data.text import find_text
+
+    corpus = tmp_path / "text"
+    shutil.copytree(text_dir, corpus)
+    journal = corpus / "learned" / "journal.txt"
+    journal.parent.mkdir()
+    journal.write_text("What is a zebra?\nA striped horse.\n\n", encoding="utf-8")
+
+    def refuse(*args, **kwargs):
+        raise OSError(1, "Operation not permitted")
+
+    monkeypatch.setattr(Path, "symlink_to", refuse)
+    monkeypatch.setattr(os, "link", refuse)
+    with P.corpus_without(corpus, [journal]) as ordinary:
+        found = find_text(ordinary)
+        assert found and all("zebra" not in p.read_text(encoding="utf-8") for p in found)
+        assert len(found) == len(find_text(corpus)) - 1
+    assert "copy" in capsys.readouterr().out
 
 
 # ------------------------------------------------------------------ changing its code
@@ -855,6 +912,40 @@ def test_training_saves_its_last_checkpoint_while_it_still_holds_the_run_lock(tm
                                       "--max-steps", "1", "--workers", "0", "--batch-size", "1"])
     train.main()
     assert held == [True] and training_on(checkpoint) is None and checkpoint.exists()
+
+
+def test_a_measurement_run_stopped_while_writing_its_state_resumes(tmp_path, monkeypatch):
+    """scripts/measure_awareness_at_scale.py wrote its resume state in place: a crash while
+    writing it left half a file, which the next start could not read, so an hours-long run
+    could not resume."""
+    import importlib.util
+    import json
+
+    import torch
+
+    spec = importlib.util.spec_from_file_location(
+        "measure_awareness_at_scale", Path(__file__).resolve().parents[1] / "scripts" / "measure_awareness_at_scale.py")
+    scale = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(scale)
+    torch.set_num_threads(1)
+    data = scale.write_data(tmp_path / "data", film_seconds=7)
+    cfg = scale.config("tiny", learning_rate=1e-3, warmup=2)
+    scale.train(cfg, data, steps=4, seed=0, out=tmp_path, checkpoint_every=2, until=2, log=lambda *a: None)
+    write = Path.write_text
+
+    def cut(self, data, *args, **kwargs):
+        if self.name.startswith("seed-0.state.json"):
+            write(self, data[: len(data) // 2], *args, **kwargs)
+            raise OSError(28, "No space left on device")
+        return write(self, data, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", cut)
+    with pytest.raises(OSError):
+        scale.train(cfg, data, steps=4, seed=0, out=tmp_path, checkpoint_every=2, log=lambda *a: None)
+    monkeypatch.undo()
+    assert json.loads((tmp_path / "seed-0.state.json").read_text())["steps"] == 2
+    trainer = scale.train(cfg, data, steps=4, seed=0, out=tmp_path, checkpoint_every=2, log=lambda *a: None)
+    assert trainer.steps == 4
 
 
 # ------------------------------------------------------------------ stopping
