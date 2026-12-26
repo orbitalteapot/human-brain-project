@@ -52,6 +52,12 @@ def _json_of(done: subprocess.CompletedProcess) -> Dict[str, object]:
     return {"ok": False, "why": (done.stderr or done.stdout or "no answer").strip()[-400:]}
 
 
+#: The containers a move never stops where the part leaves: the door, whose stream carries the agents'
+#: link to the console's manager (``commands.door_stream``), the move's own way to its destination.
+#: It holds nothing of the life; ``./hbp up`` keeps it from starting once the life has moved away.
+KEPT = ("door",)
+
+
 def _services(H, cfg: dict, role: str) -> List[str]:
     """The part's containers that this machine's settings run."""
     profiles = set(H.role_profiles(cfg))
@@ -81,15 +87,16 @@ class DockerSource(MV.Source):
         return ""
 
     def stop(self, role: str) -> None:
-        """``docker compose stop`` its containers (the life saves as it stops: SIGINT, two minutes)."""
-        services = _services(self.H, self.cfg, role)
+        """``docker compose stop`` its containers (the life saves as it stops: SIGINT, two minutes), but
+        the door (``KEPT``): the move's own link to the destination's agent comes in through it."""
+        services = [s for s in _services(self.H, self.cfg, role) if s not in KEPT]
         if services:
             subprocess.run([*self.H.compose(self.cfg, self.home, self.H.role_profiles(self.cfg)), "stop", *services],
                            capture_output=True, text=True, timeout=900)
 
     def start(self, role: str) -> None:
-        """``docker compose start`` its containers again."""
-        services = _services(self.H, self.cfg, role)
+        """``docker compose start`` its containers again (those ``stop`` stopped)."""
+        services = [s for s in _services(self.H, self.cfg, role) if s not in KEPT]
         if services:
             subprocess.run([*self.H.compose(self.cfg, self.home, self.H.role_profiles(self.cfg)), "start", *services],
                            capture_output=True, text=True, timeout=900)

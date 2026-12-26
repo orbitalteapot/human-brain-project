@@ -110,3 +110,44 @@ def test_fit_measure_apply_never_puts_the_brains_day_card_on_the_worlds(tmp_path
     assert plan["brain"]["mode"] == "offload" and plan["brain"]["card"] != world["card"], plan
     out = capsys.readouterr().out
     assert "the world's" in out
+
+
+# ------------------------------------------------------------------ moving the life to another machine
+class _Compose:
+    """``./hbp`` as brain/console/volumes.py uses it (``H``), its compose commands recorded, not run."""
+
+    def __init__(self, profiles=("spark", "gate", "advisor", "world", "gpu", "gateway")):
+        self.profiles = list(profiles)
+
+    def compose(self, cfg, home, profiles):
+        return ["docker", "compose", "--project-name", cfg["project"]]
+
+    def role_profiles(self, cfg):
+        return list(self.profiles)
+
+
+def test_a_move_of_the_life_keeps_the_door_that_carries_its_own_link(tmp_path, monkeypatch):
+    """``./hbp move brain MACHINE``: every step after the pause is asked of the destination's agent over
+    its link, which reaches the console's manager through the door (the door's stream on agent.PORT to
+    the manager on the host's loopback: ``commands.door_stream``). The source's ``stop`` stopped every
+    container of the brain's (``placement.SERVICES``), the door among them: the link dropped with it, the
+    next step found the agent "not connected", and the life started again where it was. No move of the
+    life from the main machine could get past its pause. The door stays up while the life moves (it holds
+    nothing of the life; ``./hbp up`` there keeps it from starting once the life has moved away)."""
+    from brain.console import agent as AG
+    from brain.console import commands, volumes
+
+    assert f":{AG.PORT};" in commands.door_stream("0.0.0.0", "") and f"127.0.0.1:{AG.DOOR}" in \
+        commands.door_stream("0.0.0.0", "")                     # the agents' link comes in through the door
+    ran = []
+    monkeypatch.setattr(volumes.subprocess, "run", lambda command, **kw: ran.append(list(command)) or
+                        volumes.subprocess.CompletedProcess(command, 0, "", ""))
+    source = volumes.DockerSource(_Compose(), {"project": "hbp", "owner": {"uid": 1000, "gid": 1000}}, tmp_path,
+                                  lambda step, data: "")
+    source.stop("brain")
+    stopped = [w for c in ran if "stop" in c for w in c[c.index("stop") + 1:]]
+    assert "life" in stopped and "writer" in stopped
+    assert "door" not in stopped, stopped
+    source.start("brain")
+    started = [w for c in ran if "start" in c for w in c[c.index("start") + 1:]]
+    assert "life" in started and "door" not in started
