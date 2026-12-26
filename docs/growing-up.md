@@ -19,18 +19,22 @@ senses are upgraded without forgetting faces. The open questions for the owner a
   every step and every night, and judges a step against what an *ordinary night* changes, as
   measured on the being's own nights. A step past that is undone, the owner is told, and a row
   goes to the research record.
-- **The residual width (`model_dim`) is the one dimension with no path today**, so a
-  `small-donor` life cannot reach `spark-donor`'s width (2,048) or `spark-max`'s (2,560).
-  Widening it function-preservingly is the next step (below, "The residual width").
+- **The residual width (`model_dim`) now grows too** (`./hbp grow --width N`, `--to PRESET`):
+  every region, the self cortex, the lexicon, the stores, the optimizer's moments, the slow target
+  and the offload units, checked through `Brain.moment` to compute what it did (below, "The
+  residual width"). A `small-donor` life can reach `spark-donor`'s width (2,048) and `spark-max`'s
+  (2,560). Two dimensions of those presets still have no path: the hippocampus's recurrent width
+  (`memory_dim`) and spark-max's DeltaNet value heads.
 - **A bigger donor's knowledge cannot be grafted** without replacing the being; it reaches it by
   **distillation** from a larger teacher of the same vocabulary family at night and on trips. The
-  teacher is now chosen by the memory the hardware gives it, up to Qwen3.5-27B, and the home
-  advisor (Qwen3.5-35B-A3B under llama.cpp) **can** teach at night, through its hidden states:
-  measured to give llama.cpp's own distribution.
-- **Upgraded eyes keep its faces.** Every face view it keeps is made again from the archived frame
-  it was seen in, and a bridge fitted on its own frames carries the new encoder's features to what
-  its visual pathway expects (`./hbp grow --senses`). **Voice prints cannot be made again**: no
-  sound is kept. That is a decision for the owner.
+  teacher is chosen by the memory the hardware gives it, up to Qwen3.5-27B, and the home advisor
+  (Qwen3.5-35B-A3B under llama.cpp) **teaches at night by default**, on whatever is free (a card
+  first), never slowing the night's training past a limit `./hbp fit --measure` sets.
+- **Upgraded senses keep its people.** Every face view it keeps is made again from the archived
+  frame it was seen in, or from a robot camera's crop kept by consent, and a bridge fitted on its
+  own frames carries the new encoder's features to what its visual pathway expects. **Voice prints
+  are made again** from short clips of voices kept by consent (version 2 of the consent text).
+  `./hbp grow --senses` does both.
 
 ## The audit
 
@@ -40,29 +44,29 @@ remembers, and what is missing. "Grows today" means a function-preserving operat
 
 | Dimension | small-donor | spark-donor | spark-max | Path that keeps it | Missing |
 |---|---|---|---|---|---|
-| **Residual width** `model_dim`, every region | 1,024 | 2,048 | 2,560 | none | function-preserving widening of every region, the self cortex, the lexicon and the stores (below) |
+| **Residual width** `model_dim`, every region | 1,024 | 2,048 | 2,560 | `./hbp grow --width N` (`brain/growth/width.py`): every region, the self cortex, the lexicon and the stores, `Brain.moment` checked (below) | — |
 | Workspace depth | 12 | 16 | 16 | `deepen`: a copy of the last layer with its output projections at zero | — |
 | Workspace feed-forward width | 3,584 (the donor's) | 6,144 | 9,216 | `widen`: new units copy an existing unit's inputs, their outputs start at zero; Adam's moments carried | to 4x the block's default; the donor's own widths are reachable |
 | Self cortex depth and width | 12 | 16 | 16 | `deepen_self`, `widen_self` (the rewiring) | — |
-| Attention heads (full attention) | 8, 2 KV | 8, 2 KV | 16, 4 KV | none | heads added with zero output weights; not needed to reach spark-donor (same heads), needed for spark-max |
+| Attention heads (full attention) | 8, 2 KV | 8, 2 KV | 16, 4 KV | grown with the width at the same head size, key/value heads in proportion, each old query head on its old key/value head; the new heads' values start at zero | the donor's hybrid layers keep their heads (their head size is the donor's) |
 | Gated DeltaNet heads | 16 K, 16 V | 16 K, 16 V | 16 K, 32 V | none | value heads added with zero output weights and their own decay; spark-max only |
 | **Language knowledge** (donor size) | 0.8B's layers | 2B's | 4B's | cannot be grafted onto a living brain: the layers *are* its language and its self | distillation from a larger teacher of the family (below) |
 | Vocabulary | the family's chat vocabulary (`hf:Qwen/Qwen3.5-9B`), 248,077 tokens + its `<|vision|>` | the same | the same | **one vocabulary for life**: read on huggingface.co, every Qwen3.5 repository's `vocab.json` and `merges.txt` are the same files; every chat model's `tokenizer.json` is one file | the lexicon's *width* follows `model_dim` (below). -Base models lack 4 added tokens (`<think>`, `</think>`, `<tool_response>`, `</tool_response>`), so the strict check refuses a -Base teacher for a chat-vocabulary brain |
 | Episodic capacity | 250,000 | 1,000,000 | 500,000 | `grow_memory`: every episode kept and found as before | — |
-| Episode vectors' width | `model_dim` | | | the ring and its archive hold `model_dim` vectors; recall is by cosine, so zero-padded vectors are found exactly as before | padding the ring, its archive segments and the life memory's per-width vector folder (`recollection.EpisodeVectors`, `d<dim>/`: a new width starts an empty folder today) |
+| Episode vectors' width | `model_dim` | | | zero-padded with the width: the ring widens on its first wider write, the archive and the life memory's older folders are searched padded; recall is by cosine, so they are found exactly as before | — |
 | Memory GRU width `memory_dim` | 1,408 | 2,816 | 3,456 | none | the hippocampus's recurrent state widened (new units start at zero; the GRU's candidate rows at zero keep them there) |
-| Narrative (the trainer's `NarrativeCortex`: GRU and a LayerNorm at `model_dim`) | | | | kept in the checkpoint as it is | widened with the residual width (the LayerNorm needs care, below) |
+| Narrative (the trainer's `NarrativeCortex`: GRU and a LayerNorm at `model_dim`) | | | | widened with the width, its LayerNorm on its born channels (`nn.GrownLayerNorm`) | — |
 | People: who they are, their words, their views | | | | independent of the brain's weights; kept by every growth step | — |
-| People: each person's token in the brain's space (`PeopleMemory.vectors`, `model_dim`) | | | | reaches the workspace as a memory token | zero-padding at widening; **a token of another width is silently not used today** (`recollection.workspace` checks `vector.size == dim`) |
-| Face views (`face:<fingerprint>`) | DINOv2-B's space | | DINOv2-L's | **made again** from the archived frames (`./hbp grow --senses`, below) | views seen through a robot's sharper camera (not archived) stay in the old space |
-| Voice prints (`speaker:<fingerprint>`) | WavLM base-plus-sv | | | none: the sound is not kept | the owner's decision (open questions) |
+| People: each person's token in the brain's space (`PeopleMemory.vectors`, `model_dim`) | | | | zero-padded with the width; a narrower token is padded where it is read | — |
+| Face views (`face:<fingerprint>`) | DINOv2-B's space | | DINOv2-L's | **made again** from the archived frames, and from a robot camera's crops kept by consent (`./hbp grow --senses`, below) | a robot camera's view of someone who did not agree to crops stays in the old space |
+| Voice prints (`speaker:<fingerprint>`) | WavLM base-plus-sv | | | **made again** from short clips of voices kept by consent (`memory/clips.py`) | someone without clips keeps the old print and is enrolled again by speaking |
 | The self-model, its autobiography | | | | a file of its own, versioned; every step adds a `growth` episode and keeps the rest in order (checked) | — |
 | Its name | | | | `<checkpoint>.identity.json`, untouched by growth (checked) | — |
-| Optimizer state | 8-bit or plain AdamW | | | `widen` carries plain AdamW's moments (new entries: zero first moment, the copied unit's second); 8-bit moments of a widened tensor restart, and say so | width growth must extend every tensor's moments the same way |
-| EMA target | | | | grows identically with every op (`deepen`, `widen`, `sharpen`, the self's) | widened with the residual width |
-| Offload units (`brain/offload.py`) | an old card computes the heaviest layers | | | `_offload_follows` re-places them after every growth and undo | re-placed after widening |
+| Optimizer state | 8-bit or plain AdamW | | | `widen` carries plain AdamW's moments (new entries: zero first moment, the copied unit's second); 8-bit moments of a widened tensor restart, and say so; the width's growth keeps every moment in place (new entries: zero first moment, the tensor's mean second) | — |
+| EMA target | | | | grows identically with every op (`deepen`, `widen`, `sharpen`, the self's, the width) | — |
+| Offload units (`brain/offload.py`) | an old card computes the heaviest layers | | | `_offload_follows` re-places them after every growth and undo, the width's too | — |
 | Region-parallel placement, core shards | | Spark + shards | | `deepen`/`widen` grow on the shard that holds the layers; `recut` moves whole layers | width growth across shards is not planned: widen on one machine, then cut again |
-| Checkpoints | sidecar config records every grown shape | | | `transformer_layers`, `workspace_ffn_hidden`, the self cortex's, `vision_grid`, now `vision_bridge` | the width history (for the norms' compensated epsilon) |
+| Checkpoints | sidecar config records every grown shape | | | `transformer_layers`, `workspace_ffn_hidden`, the self cortex's, `vision_grid`, `vision_bridge`, and for the width `model_dim_born` and `width_norms` (a rebuilt brain computes what the grown one did) | — |
 | Moving machines (`./hbp move`, trips) | | | | the same bytes; the battery's `snapshot`/`check` compares the being before and after (another device computes in other kernels) | — |
 
 ### What the measurements found along the way
@@ -70,8 +74,9 @@ remembers, and what is missing. "Grows today" means a function-preserving operat
 - **The teacher table had the 9B at ~5.5-6.3 GB in 4-bit.** Counted from its published config,
   Qwen3.5-9B's untied 248,320-row embedding and output layer are 2.03B parameters that
   bitsandbytes leaves in bf16: ~7.6 GB of weights in 4-bit, ~10.6 GB with one request's working
-  memory (`brain/teachers.py`, `resident_gb`). `brain/machines.py` still plans the 12 GB card with
-  0.7 bytes a parameter; on that card the 9B is about 1.3 GB tighter than planned.
+  memory (`brain/teachers.py`, `resident_gb`). `brain/machines.py` now plans with that figure, and
+  a card's teacher is whichever of the family really fits beside what else it serves, with the
+  card's headroom kept (`card_teacher`): the owner's decision.
 - **Qwen3.5-27B has no -Base repository**: only the chat model. Every chat model of the family
   shares the brain's vocabulary exactly, so that is the teacher to use.
 
@@ -90,14 +95,18 @@ function-preserving, and is judged by the continuity battery against its own ord
    and the nights distil from it. With `./hbp grow --senses spark-max` its eyes become DINOv2-L:
    a bridge carries its visual pathway across, its face views are made again. *Keeps*: its
    language (distillation adds the teacher's knowledge to its own; it does not replace its layers),
-   the people it knows (by face in the new space, by voice in the old one).
+   the people it knows (by face in the new space; by voice in a new speaker model's, made from the
+   clips kept by consent, or the old one until they speak to it).
 4. **A DGX Spark** (`./hbp move` the life there; the battery's `snapshot` before and `check` after):
-   then `./hbp grow --to spark-donor` plans width 1,024 -> 2,048, the feed-forward to the 2B's 6,144,
-   the self cortex and the workspace to 16 layers, memory to a million episodes, over nights within
-   the budget. The heads stay (the 2B has the 0.8B's). *Keeps*: everything above, its widened
-   channels starting silent; the knowledge of the 2B comes by distillation, not inheritance.
-5. **`spark-max`**: width 2,048 -> 2,560, full-attention heads 8 -> 16 (KV 2 -> 4), DeltaNet value
-   heads 16 -> 32, the teacher Qwen3.5-27B on the 32 GB GPU PC, DINOv2-L.
+   then `./hbp grow --to spark-donor` plans width 1,024 -> 2,048 first, then memory to a million
+   episodes and the self cortex and the workspace to 16 layers, one step a night within the budget,
+   each judged by the battery. Its grown attention keeps its head size and doubles its heads; the
+   donor's hybrid layers keep theirs. *Keeps*: everything above, its widened channels starting
+   silent; the knowledge of the 2B comes by distillation, not inheritance. Not reached yet: the
+   2B's feed-forward width (6,144: the nights' own growth widens it a step at a time, `widen`) and
+   the hippocampus's recurrent width (`memory_dim`, no path yet).
+5. **`spark-max`**: width 2,048 -> 2,560 (`./hbp grow --to spark-max`), the teacher Qwen3.5-27B
+   on the 32 GB GPU PC, DINOv2-L. DeltaNet value heads 16 -> 32 have no path yet.
 6. **Beyond**: core shards (`./hbp add --roles core`) take workspace layers; rented GPUs take its
    training stretches with a teacher of their own (below); a width of 4,096 (the 9B's) is the same
    operation again.
@@ -129,7 +138,8 @@ the brain's buffers, the self-monitor's scales and the random stream put back):
 **Thresholds are measured, not guessed.** Every night is measured as it begins and as it ends
 (`night.py`, `live_in_world.py`). A night in which nothing grew, moved or changed its senses is
 ordinary; a measure's threshold is twice the most any of the last 14 ordinary nights changed it,
-never under 1e-4. Until three ordinary nights are measured there are no thresholds, and growth
+never under 1e-4. Twice is the owner's default; it is an owner's setting (`continuity_margin` in
+the spark settings, `HBP_CONTINUITY_MARGIN` for the life). Until three ordinary nights are measured there are no thresholds, and growth
 waits ("its continuity is judged against ordinary nights, and 1 of the 3 needed are measured").
 
 **Where it runs**: before and after each owner's growth step (`brain/growth/owner.py`: undone at
@@ -229,9 +239,42 @@ measured:
   positions a second, ~100,000 an hour**, with 8-9 of its 12 cores busy, beside the night's own
   training. A second server on the same GGUF maps the same file (no second copy of its 21 GB in
   RAM); the head costs 1 GB of RAM in fp16 where the night trains.
-- **Verdict: sound, and costly.** It is implemented and tested; it is not switched on: a second
-  llama.cpp service in `deploy/compose.yaml` and how much of the night's CPU it may take are the
-  owner's choice (open questions). The GPU PC's teacher, where there is one, is cheaper.
+- **Verdict: sound, and costly on a CPU.** The owner decided: *use what's free, but always a GPU
+  when one is available; a flexible system.* So it is on by default, as below.
+
+**The night teacher** (`brain/night_teacher.py`). Where tonight's teacher is, in the owner's
+order, chosen by `./hbp fit` and shown there (under the machine that runs it) and in the console's
+Machines section:
+
+1. the **teacher host** on a card (a GPU PC's), where fit placed one;
+2. else the **advisor's model on a card of the advisor's machine** with room for its layers beside
+   what it holds by day and never a card the night's own training takes (llama.cpp with
+   `--cpu-moe`: 3.3 GB of a card, its experts in RAM, mapped from the same file as the advisor's);
+3. else the **advisor's model on that machine's CPU**, with the advisor's threads (half the cores).
+
+It runs as the `night-teacher` service (`deploy/compose.yaml`: a second llama.cpp server on the
+advisor's GGUF, `--embeddings --pooling none`, pinned image, no tools, on the advisor's own
+network) where the plan places it; `./hbp up` starts it and tells the life where it is
+(`HBP_NIGHT_TEACHER`). Nothing on a trip (the trip has its own teacher). **The owner overrides
+it**: `./hbp place night-teacher MACHINE[:CARD]` (beside the advisor) or `off`, or the console's
+action of the same name.
+
+**It never slows the night's own training past a limit.** Every training step is timed, its wait
+for the teacher included. Steps the teacher did not touch give each kind of step its baseline (at
+the start of the night, whenever it is idle, and three probe steps every 200 it taught); what the
+steps it touched took over that baseline is its cost. It is asked for the next batch only while
+its cost is within the limit of the night's training time so far, one request at a time. The
+limit is `./hbp fit --measure`'s: a tenth, never under twice the spread of a reading step's own
+time there (`speed.tune_teacher_limit`); the owner may set it (`night_teacher_limit`). Simulated
+(`tests/test_night_teacher.py`): a teacher that costs 2% of a step is asked at 98% of the steps;
+one that costs twice a step, answering three steps later, at 2%, its cost held at the limit; one
+that costs a fifth of a step, at 18%. Each night's report (the research record, the console's
+Nights section) says how often it was asked, how often the limit held it back, and what it cost.
+
+**On the owner's machines** (`owner=cpu:128gb+1080+1070`, the laptop's 2060), `./hbp fit` places
+it on the PC's CPU, 6 threads: the 1080 trains, the 1070 is the night's too (the world rests), and
+no card of the PC has 3.3 GB free. The laptop's 2060 is idle at night but holds the senses' models
+(3.9 of 5.8 GB), and the life reaches model servers only on its own machine (open questions).
 
 ## Upgraded senses without forgetting faces and voices
 
@@ -245,7 +288,10 @@ life stopped):
   (the crop must give back the very view kept, cosine at least 0.95: the H.264 copy is 41-44 dB),
   and seen through the new encoder. The old space's views stay until all are made again, so
   nobody is forgotten in between; the face threshold is calibrated again on the new views.
-  Views seen through a robot's sharper camera than its eye (not archived) stay in the old space.
+  Views seen through a robot's sharper camera than its eye are not archived: for the owner, and
+  anyone who ticked it under version 2 of the consent text, a small crop of the face (at most 224
+  px, the newest 16) is kept beside the people memory (`memory/clips.py`) and the view is made
+  again from it; anyone else's stays in the old space until seen again.
 - **A bridge carries its visual pathway across**: a frozen linear map from the new encoder's
   features (patch and class tokens) to the old one's, fitted by ridge least squares on paired
   features of its own archived frames, its error measured on held-out frames. It is part of the
@@ -253,44 +299,75 @@ life stopped):
   slow target too; a brain without one is exactly as it was. Two encoders are not one, so the
   switch is near, not exact: the continuity battery judges it, and past an ordinary night's change
   it is undone (the old encoder keeps serving, and the bridge is fitted on more frames).
-- **Voices.** The sound it heard is not kept (docs/data.md), so a new speaker model starts with no
-  prints: its people are recognised by their old prints while the old speaker model serves, and
-  are enrolled again in the new one by speaking (`scripts/enrol_owner.py` for the owner, meetings
-  for others). Whisper large-v3 has turbo's encoder shape (32 layers, 1,280 wide), so a change of
-  hearing is a bridge as for sight, but with no sound kept it is fitted only on what it hears from
-  then on.
+- **Voices are made again from clips kept by consent.** The owner decided: short clips of the
+  voices of enrolled people who agreed (`memory/clips.py`: 4 s at 16 kHz, the newest 8 a person,
+  from enrolment and from visits, a clip at most every 10 minutes and only of a voice surely
+  theirs) are kept, so a new speaker model's prints are made from them (`switch_voices`, under the
+  battery like every switch). The owner's are kept by the owner's decision; a researcher's or
+  guest's only by their tick in version 2 of the consent text, which adds the two boxes (voice
+  clips, face crops). Version 1 promised that a changed text is read and agreed to again, so
+  version 1 participants agree again before their next session (`participants consent`). A
+  withdrawal deletes the clips with the rest of the person; a trip holds them back for anyone held
+  back; the nightly backup keeps them. Anyone without clips is recognised by the old print while
+  the old model serves and enrolled again by speaking. Whisper large-v3 has turbo's encoder shape
+  (32 layers, 1,280 wide), so a change of hearing is a bridge as for sight, fitted on what it hears
+  from then on.
 
 ## The residual width
 
-*(In progress: function-preserving widening of every region, the self cortex, the lexicon, the
-stores and the optimizer, `./hbp grow --width N` and `--to PRESET`.)*
+`./hbp grow --width N` (`--plan` first), or `./hbp grow --to PRESET`, whose first step it is
+(`brain/growth/width.py`; taken with the life stopped, under the continuity battery like every
+owner's step, and undone past it).
 
-What exactness needs, worked out for the code as it is: new channels start at zero and every
-module that writes into a residual stream gets zero rows for them, every module that reads it
-gets new columns of small random weights (so the new channels can begin to matter: zero rows and
-zero columns together would leave them dead for ever). An **RMSNorm** over a zero-padded vector
-divides by sqrt(D/D') times the old RMS: its gain times sqrt(D/D') and its epsilon times D/D'
-compute exactly what they did. A **LayerNorm** cannot be compensated by its gain alone: its mean
-over the wider vector is D/D' of the old one, which shifts every centred value by an amount that
-depends on the input. Its statistics must stay those of the channels it had (a weight per
-channel, one for the old and zero for the new, opened to the new ones over the nights under the
-battery), which is exact at the step.
+**What makes it exact.** New channels start at zero and every map that writes the width gets zero
+rows for them; every map that reads it gets new columns of small random weights (a tenth of its
+own spread), so the new channels can begin to matter (zero rows and zero columns together would
+leave them dead for ever). Widths laid out as blocks (stacked q/k/v, a GRU's three gates, a map
+split in two, the concatenations of the self regions) grow block by block. Attention keeps its
+head size and gains heads, key/value heads in proportion and every old query head on its old
+key/value head; the new heads' value rows are random and the output projection's new columns
+zero, so they add nothing until trained. An **RMSNorm** over the zero-padded vector has its gain
+times sqrt(D/W) and its epsilon times D/W. A **LayerNorm** cannot be compensated by its gain (its
+mean moves with the input), so it keeps its statistics on the channels it was born with
+(`nn.GrownLayerNorm`). Whatever was computed from the width keeps the width it was born at
+(`config.born_width`): attention scales, the slots' scale, positional tables (zero-padded), the
+cerebellum's mean surprise, the temporoparietal and motor scales. The config records it all
+(`model_dim_born`, `width_norms`), so a brain rebuilt from the checkpoint computes what the grown
+one did.
+
+**What grows with it**: the slow target, the optimizer's moments (in place; new entries a zero
+first moment and the tensor's mean second), the trainer's narrative cortex, the episodic stores
+(zero-padded: cosine recall finds what it found), the people memory's tokens, the offload units.
+Undo narrows every tensor back and restores what was compensated.
+
+**It checks itself before it is kept**: `Brain.moment` on probe moments before and after (every
+region's outputs, the self's, memory's, speech's, action's), each output equal on its old
+channels and zero on the new. "Equal" is measured against the brain's own rounding: a widened
+norm sums over more (zero) terms, so float32 rounds differently; the outputs may move by ten
+times what one ulp of the norms' gains moves them. On the test suite's tiny brain one ulp moves
+its logits ~4.1e-4 and the widening moved them ~4.5e-4.
+
+**Measured** (`tests/test_growing_up_wider.py`): the tiny map brain with every region, borrowed
+senses, a body, the donor's hybrid layers and the self cortex, widened 256 -> 384: no difference
+through `Brain.moment` on real moments, the brain rebuilt from its config identical, the trainer
+widened, trained, its new channels learning, and the undo exact. On the battery the width is a
+function-preserving step like `deepen`.
+
+**Not covered yet**: the hippocampus's recurrent width (`memory_dim`) and the donor's hybrid
+layers' heads (their head size is the donor's), so spark-max's DeltaNet value heads (16 -> 32) and
+the presets' `memory_dim` are not reached by growth.
 
 ## Open questions for the owner
 
-1. **Raw voice clips, with consent?** Voice prints cannot be made again without sound. Keeping a
-   few short clips of each enrolled person (the owner, the household, researchers who consent),
-   about a minute each, would let a new speaker model's prints be made from them, as faces are
-   from frames. This keeps their voices as sound; it needs their consent, and the trip's holding
-   back of biometrics would hold the clips back too. Keep them, or re-enrol by speaking when the
-   speaker model changes?
-2. **The advisor as a night teacher**: run a second llama.cpp server on the advisor's GGUF at night
-   (`--embeddings --pooling none`), taking 8-9 of the PC's 12 cores beside the night's training for
-   ~100,000 positions an hour? Or only while the GPU PC's teacher is away?
-3. **The 12 GB card's teacher**: the 9B in 4-bit is ~10.6 GB with its working memory, ~1.3 GB more
-   than `brain/machines.py` plans. Keep the 9B there (with less beside it), or the 4B?
-4. **Faces seen through a robot's camera** (sharper than its eye's archived frame) are not in the
-   archive: keep their crops (small images of faces) so they too can be made again, or let them
-   stay in the old space until seen again?
-5. **The thresholds' margin** is twice the worst of the last 14 ordinary nights. Stricter (1.5x) or
-   looser (3x)?
+1. **The hippocampus's width and spark-max's DeltaNet heads** have no growth path. Both can be
+   made function-preserving the same way (new units silent, read by small random columns); they
+   are the next growth operations if the being is to have every dimension of spark-max.
+2. **A GPU for the advisor's model at night.** On the owner's machines no card of the PC is free at
+   night (the 1080 and the 1070 both train), and the laptop's 2060 holds the senses' models (3.9 of
+   5.8 GB). Two ways to give it a card: unload the senses' encoders at bedtime (they are idle at
+   night) so the 2060 has room for a teacher; and reach a model server on another machine, which
+   the life's network does not allow today (the advisor's network has the life and itself alone).
+   The first is the smaller change; the second needs a decision on the house's network.
+3. **Version 1 participants agree again** before their next session (version 2 of the consent text
+   adds voice clips and face crops, ticked apart). Nobody is registered yet if the being is born
+   tomorrow; otherwise each needs `participants consent NAME --consent-version 2`.
