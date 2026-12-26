@@ -84,7 +84,6 @@ import argparse
 import sys
 from pathlib import Path
 
-import torch
 
 from brain import Brain
 from brain.agency.build import build_mind, save_mind, tool_command
@@ -192,7 +191,8 @@ def main(argv=None, read=input) -> None:
     loaded_steps = None                # what /sleep checks the checkpoint against
     trained_life = None                # what conversation carries from training (continuity)
     if args.checkpoint.exists():
-        payload = torch.load(args.checkpoint, map_location=device, weights_only=False)
+        from brain.checkpoint import load_payload    # any optimizer backend's brain
+        payload = load_payload(args.checkpoint, map_location=device)
         loaded, _, _ = load_compatible(brain, payload.get("model", payload))
         trained_life = Life.from_checkpoint(payload, cfg, device, model=brain)  # continuity
         loaded_steps = payload.get("steps")
