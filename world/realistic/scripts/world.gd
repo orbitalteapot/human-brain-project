@@ -746,7 +746,8 @@ func step(count: int = 1) -> void:
 ## the house, and walks are planned anew); people decide; each body's action is applied;
 ## needs, lamps and fire (``_live``); the house's own sounds; the activities; sound and
 ## speech travel to every listener (``_deliver``); people look; then gestures end, figures
-## and things are synced, and the sky moves on. ``ticked`` is emitted last, for the
+## and things are synced (under lockstep posed, held and flickering as this tick has them at
+## once, for the views of it), and the sky moves on. ``ticked`` is emitted last, for the
 ## snapshots and the network server.
 func _step() -> void:
 	tick += 1
@@ -787,6 +788,13 @@ func _step() -> void:
 			a.body.advance(C.TICK_SECONDS)
 	for t in things.values():
 		_update_thing_visual(t)
+	if lockstep:
+		# This tick's views are drawn in the frame it happens in, whichever callback ticked it
+		# (the network server's _process, after this node's _physics_process): what bodies hold
+		# goes to their hands and the fire flickers at the tick's time now, not at the next
+		# physics frame (the figures pose themselves in advance()).
+		_hold_things()
+		builder.flicker(tick * C.TICK_SECONDS)
 	update_sky()
 	if tick % 25 == 0:
 		builder.set_season(season_view())        # snow in the garden, the tree, the flag (visual)

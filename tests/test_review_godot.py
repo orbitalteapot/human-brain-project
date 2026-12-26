@@ -11,13 +11,16 @@ from __future__ import annotations
 import base64
 import json
 import os
+import shutil
 import socket
 import struct
+import subprocess
 import time
+from pathlib import Path
 
 import pytest
 
-from test_realistic_world import GODOT, GodotWorld
+from test_realistic_world import GODOT, PROJECT, GodotWorld
 
 needs_godot = pytest.mark.skipif(GODOT is None, reason="no Godot 4.3+ binary (set GODOT_BIN or run get_godot.py)")
 
@@ -285,3 +288,31 @@ def test_a_message_with_numbers_and_flags_of_the_wrong_kind_raises_no_script_err
         out = world.output()
         world.close()
     assert "SCRIPT ERROR" not in out, out[-3000:]
+
+
+CHECKS = Path(__file__).with_name("godot_review_checks.gd")
+
+
+@needs_godot
+@pytest.mark.skipif(shutil.which("xvfb-run") is None, reason="drawing needs xvfb-run")
+def test_a_lockstep_tick_is_drawn_as_it_is_whichever_callback_ticked_it():
+    """Under lockstep a being's view of a tick is drawn in the frame the tick happens in.
+    The network server ticks in its _process (most ticks: it no longer waits for a physics
+    frame) or its _physics_process, both after the world's own callbacks of that frame:
+    what bodies hold was put in their hands, and the figures were posed, only in the next
+    frame's callbacks, so a view showed the cup a step behind the hand that held it and a
+    head turned where the gaze was a tick before (by a tick or more, as frames fell)."""
+    done = subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 640x480x24", GODOT, "--path", str(PROJECT),
+                           "--rendering-driver", "opengl3", "--script", str(CHECKS), "--", "drawn"],
+                          capture_output=True, text=True, timeout=300)
+    said = done.stdout + done.stderr
+    assert "SCRIPT ERROR" not in said, said[-4000:]
+    line = next((x for x in done.stdout.splitlines() if x.startswith("CHECKS ")), None)
+    assert line is not None, said[-4000:]
+    out = json.loads(line[len("CHECKS "):])
+    assert out["holding"] == "cup"
+    for when in ("process", "physics"):
+        drawn = out[when]
+        assert drawn["walked"] > 0.2, (when, drawn)
+        assert drawn["cup_from_hand"] < 0.01, (when, drawn)
+        assert drawn["neck"] == pytest.approx(drawn["neck_wanted"], abs=1e-3), (when, drawn)

@@ -388,12 +388,15 @@ func set_marks(list: Array) -> void:
 
 
 # ----------------------------------------------------------------------- animation --
-## Each frame: moves the figure toward where it should be (eased in the visit client; under
-## lockstep, ``by_ticks``, it shows the tick's pose and position whatever the frame rate),
-## poses it, and drives the owner's figure from the mannequin.
+## Each frame: the figure as it is now (``_show``); under lockstep, ``by_ticks``, time moves
+## in advance() and a frame only shows the tick's pose and position, whatever the frame rate.
 func _process(delta: float) -> void:
-	if by_ticks:
-		delta = 0.0                    # time moves in advance(); a frame only shows the pose
+	_show(0.0 if by_ticks else delta)
+
+
+## Moves the figure toward where it should be (eased in the visit client; at once by_ticks),
+## poses it, and drives the owner's figure from the mannequin.
+func _show(delta: float) -> void:
 	_time += delta
 	if smooth_motion:
 		var k = 1.0 if by_ticks else clampf(delta * 10.0, 0.0, 1.0)
@@ -404,11 +407,15 @@ func _process(delta: float) -> void:
 		_rig.drive(j)
 
 
-## One tick of the figure's own time (by_ticks): its breath, its stride.
+## One tick of the figure's own time (by_ticks): its breath, its stride; and the figure posed
+## for it at once. A lockstep world often ticks in the network server's _process, after the
+## figures' own this frame, and a view of the tick is drawn in that frame: posed only in the
+## next frame's _process, it showed the tick before (its gaze, its stride, its posture).
 func advance(seconds: float) -> void:
 	_time += seconds
 	if posture == "standing" and speed > 0.05:
 		_phase += seconds * speed / (0.75 * height) * PI
+	_show(0.0)
 
 
 ## Poses the mannequin for its posture: standing (breathing, and walking with a stride that
