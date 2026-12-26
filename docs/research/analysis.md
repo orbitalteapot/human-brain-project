@@ -281,7 +281,9 @@ The **session report** contains:
 - The header: title, id, protocol, times, whether it was live and whether it is
   learned from at night, with badges for the chain's verdict and for pseudonymisation.
 - Headline numbers.
-- Participants, with their lines, exchanges and latencies.
+- Participants, with their registry role, their consent (the version of the consent text
+  they agreed to, or when they withdrew; "not needed" for the owner and the household),
+  and their lines, exchanges and latencies.
 - A timeline: people's words coloured by speaker, films, its words and thoughts,
   actions, scenarios and welfare rules. The markers are numbered dashed lines.
 - The transcript, with the markers between the lines. Its last column says how each
