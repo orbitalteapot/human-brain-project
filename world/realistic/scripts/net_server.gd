@@ -54,7 +54,7 @@
 #             <- {"type": "perception", "observation": {...}, "person": {...}}  every few ticks, and
 #                at once when someone speaks to them
 #             -> {"type": "goal", "goal": {"do": ...}, "say"} | {"type": "say", "text", "reply_to"} |
-#                {"type": "release"}    (a dropped connection releases too: back to the routine)
+#                {"type": "release"}    (a "leave" or a dropped connection releases too: back to the routine)
 #   admin     "household": the household as this world loaded it, and its people now.
 #   admin     "household_mode": household modes for experiments (world/household_control.py,
 #             docs/research/household.md): {"type": "household_mode", "id", "token", "mode":
@@ -745,7 +745,11 @@ func _handle(s, m: Dictionary) -> void:
 				_transcribe(s.name, s.audio_buffer, s.audio_rate)
 			s.audio_buffer = PackedByteArray()
 		"leave":
-			if s.name != "":
+			if s.kind == "host" and s.name != "":
+				var who: String = s.name
+				s.name = ""
+				_release(who)                    # a runner's person goes back to the routine
+			elif s.name != "":
 				world.leave(s.name)
 			s.name = ""
 			s.ws.close(1000, "left")

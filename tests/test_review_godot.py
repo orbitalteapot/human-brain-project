@@ -101,3 +101,18 @@ def test_a_runner_that_hosts_another_releases_the_first(people_world):
         assert _answer(runner, {"type": "host", "name": "Nora", "token": world.token}, ("hosted",))["type"] == "hosted"
         assert _hosted(world, "Nora") and not _hosted(world, "Marit")
         runner.send(json.dumps({"type": "release"}))
+
+
+@needs_godot
+def test_a_runner_that_leaves_releases_its_person(people_world):
+    """A person-runner that says "leave" (as any client does when it closes) gives its
+    person back to the routine, as a dropped connection does; the reference world does."""
+    world = people_world
+    with _ws(world.url) as runner:
+        assert _answer(runner, {"type": "host", "name": "Nora", "token": world.token}, ("hosted",))["type"] == "hosted"
+        assert _hosted(world, "Nora")
+        runner.send(json.dumps({"type": "leave"}))
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and _hosted(world, "Nora"):
+            time.sleep(0.2)
+    assert not _hosted(world, "Nora")
