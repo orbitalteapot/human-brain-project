@@ -396,7 +396,10 @@ HISTORY_ENV = "HBP_CHECKPOINT_HISTORY"
 HISTORY_DEFAULT = "7,52,all"
 #: The history beside a checkpoint: ``<folder>/history/<checkpoint's name>/``.
 HISTORY_DIR = "history"
+#: An entry's name: when it was saved, in UTC (``Z``: in order across a change of clocks, where the
+#: local time of the autumn night's repeated hour is not); an entry named before has local time.
 _STAMP = "%Y-%m-%dT%H-%M-%S"
+_UTC = "Z"
 
 #: The newest save of each of the last ``days`` days, ``weeks`` ISO weeks and ``months`` months
 #: (None: every one) that have a save.
@@ -426,19 +429,31 @@ def history_folder(path: Union[str, Path]) -> Path:
     return path.parent / HISTORY_DIR / path.name
 
 
-def _when(entry: Path) -> Optional[dt.datetime]:
-    """The time a history entry's name says it was saved (None: not one of its names)."""
+def _utc(entry: Path) -> Optional[dt.datetime]:
+    """When a history entry's name says it was saved, in UTC (a name without ``Z``, written before
+    names were in UTC, is local time); None: not one of its names."""
+    stem = entry.name.split(".", 1)[0]
     try:
-        return dt.datetime.strptime(entry.name.split(".", 1)[0][:19], _STAMP)
+        when = dt.datetime.strptime(stem[:19], _STAMP)
     except ValueError:
         return None
+    if stem[19:] == _UTC:
+        return when.replace(tzinfo=dt.timezone.utc)
+    return when.astimezone(dt.timezone.utc)
+
+
+def _when(entry: Path) -> Optional[dt.datetime]:
+    """The local time a history entry was saved (naive; None: not one of its names): the night
+    and day it belongs to for the policy."""
+    when = _utc(entry)
+    return None if when is None else when.astimezone().replace(tzinfo=None)
 
 
 def _order(entry: Path) -> Tuple[dt.datetime, int]:
-    """A history entry's place in time: when it was saved, then its number among those saved in
-    the same second (``<when>.<n>.pt``)."""
+    """A history entry's place in time: when it was saved (UTC), then its number among those
+    saved in the same second (``<when>.<n>.pt``)."""
     middle = entry.name.split(".")[1:-1]
-    return _when(entry), int(middle[0]) if middle and middle[0].isdigit() else 0
+    return _utc(entry), int(middle[0]) if middle and middle[0].isdigit() else 0
 
 
 def history(path: Union[str, Path]) -> List[Path]:
@@ -458,7 +473,7 @@ def keep_in_history(path: Union[str, Path], source: Optional[Union[str, Path]] =
     source = Path(source) if source is not None else path
     folder = history_folder(path)
     folder.mkdir(parents=True, exist_ok=True)
-    stamp = dt.datetime.fromtimestamp(source.stat().st_mtime).strftime(_STAMP)
+    stamp = dt.datetime.fromtimestamp(source.stat().st_mtime, dt.timezone.utc).strftime(_STAMP) + _UTC
     same = [p for p in folder.glob(f"{stamp}*.pt") if _when(p) is not None]
     for found in same:
         if found.stat().st_ino == source.stat().st_ino:

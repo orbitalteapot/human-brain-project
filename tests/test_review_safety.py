@@ -598,3 +598,39 @@ def test_a_reader_of_the_episodic_store_never_deletes_and_its_writer_loses_no_ep
     again = EpisodicStore.load(path)
     texts = [r[3]["text"] for r in again.archive.rows()] + [e.text for e in again.episodes if e is not None]
     assert sorted(texts) == ["m0", "m1", "m2", "m3", "m6"], texts   # m3 kept; none twice
+
+
+# ------------------------------------------------------------------ the low ones
+@pytest.fixture
+def oslo(monkeypatch):
+    """This process's local time as the house's (Europe/Oslo), and back after."""
+    import time
+
+    monkeypatch.setenv("TZ", "Europe/Oslo")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_the_checkpoint_history_keeps_the_newer_of_two_saves_in_the_autumn_nights_repeated_hour(tmp_path, oslo):
+    """The history's names said local time: on the night the clocks go back, 02:30 (summer time)
+    comes before 02:10 (winter time), yet sorted after it. The newer save was taken for the older,
+    and the policy (the newest of each day) deleted it. Names are in UTC now."""
+    import datetime as dt
+    import os as os_
+
+    from brain import checkpoint
+
+    path = tmp_path / "life.pt"
+    first = dt.datetime(2027, 10, 31, 0, 30, tzinfo=dt.timezone.utc)      # 02:30 CEST
+    second = dt.datetime(2027, 10, 31, 1, 10, tzinfo=dt.timezone.utc)     # 02:10 CET, 40 minutes later
+    for when, steps in ((first, 1), (second, 2)):
+        save = tmp_path / f"save{steps}.pt"
+        torch.save({"model": {"w": torch.ones(1)}, "steps": steps}, save)
+        os_.utime(save, (when.timestamp(), when.timestamp()))
+        checkpoint.keep_in_history(path, save)
+    newest = checkpoint.history(path)[0]
+    assert torch.load(newest, weights_only=False)["steps"] == 2, newest.name
+    checkpoint.prune_history(path, (7, 52, None))
+    assert [torch.load(p, weights_only=False)["steps"] for p in checkpoint.history(path)] == [2]
