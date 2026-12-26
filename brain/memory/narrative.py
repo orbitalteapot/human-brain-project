@@ -46,10 +46,13 @@ class NarrativeCortex(nn.Module):
         and hoping the weights are fp32 too is what broke: the trainer casts the whole
         module to bf16, so a hardcoded ``.float()`` here produced an fp32 input meeting
         bf16 weights inside the kernel, which fails outright. Reading the dtype off the
-        cell cannot be wrong, whatever a caller does to it.
+        cell cannot be wrong, whatever a caller does to it. Autocast is switched off around
+        the cell, or its dtype would not matter: on CUDA ``gru_cell`` is autocast to bf16,
+        and on any device its matrix products are.
         """
         dtype = self.cell.weight_hh.dtype
-        return self.cell(event.to(dtype), state.to(dtype)).to(state.dtype)
+        with torch.autocast(device_type=event.device.type, enabled=False):
+            return self.cell(event.to(dtype), state.to(dtype)).to(state.dtype)
 
     def forward(self, events: torch.Tensor, state: Optional[torch.Tensor] = None) -> Dict[str, torch.Tensor]:
         """Run a whole sequence of events, ``[B, E, D]``.

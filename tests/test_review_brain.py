@@ -612,3 +612,18 @@ def test_the_library_does_not_read_a_link_swapped_in_after_the_scan(tmp_path):
     chunk = library.read(document)
     assert chunk is None or "private" not in chunk["text"]
     assert "book.txt" not in library.documents
+
+
+def test_the_narrative_recurs_in_float32_inside_autocast(tiny):
+    """The narrative cortex's cell is floated for the same reason as the hippocampus' (a
+    bf16 recurrence loses the small updates that carry a slow timescale), and inside a media
+    step's autocast it ran in bf16 all the same."""
+    from brain.memory.narrative import NarrativeCortex
+
+    torch.manual_seed(0)
+    cortex = NarrativeCortex(tiny)
+    event, state = torch.randn(4, tiny.model_dim), torch.randn(4, tiny.model_dim)
+    expected = cortex.step(event, state)
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        inside = cortex.step(event, state)
+    assert inside.dtype == torch.float32 and torch.equal(inside, expected)
