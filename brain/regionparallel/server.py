@@ -32,13 +32,15 @@ class RegionServer:
     """The coordinator's region port (the module docstring): accepts region hosts,
     keeps one session per device, and drops a revoked one. ``silence`` is how long a
     host may say nothing before its session counts as lost; ``hello_timeout`` bounds
-    the handshake and the ``region_hello``. One thread accepts and one per new
-    connection does the handshake; ``_cond`` guards ``sessions`` and wakes those
-    waiting for a host."""
+    the handshake and the ``region_hello``, and ``max_handshakes`` how many are in
+    progress at once (a connection past it is closed at once, as the task coordinator
+    sheds them). One thread accepts and one per new connection does the handshake;
+    ``_cond`` guards ``sessions`` and wakes those waiting for a host."""
 
     def __init__(self, registry, *, host: str = "0.0.0.0", port: int = DEFAULT_REGION_PORT,
                  silence: float = 30.0, hello_timeout: float = 10.0,
-                 max_body: int = DEFAULT_MAX_BODY, log: Callable[[str], None] = print):
+                 max_body: int = DEFAULT_MAX_BODY, max_handshakes: int = 64,
+                 log: Callable[[str], None] = print):
         require_psk()
         self.registry = registry
         self.host = host
@@ -50,6 +52,7 @@ class RegionServer:
         self.sessions: Dict[str, HostSession] = {}
         self.refused = 0
         self._cond = threading.Condition()
+        self._handshakes = threading.BoundedSemaphore(max_handshakes)
         self._stop = threading.Event()
         self._server: Optional[socket.socket] = None
         self._threads: List[threading.Thread] = []
@@ -95,8 +98,9 @@ class RegionServer:
 
     # ----------------------------------------------------------------- accepting
     def _accept_loop(self) -> None:
-        """The accept thread: hand each connection to a handshake thread, and between
-        accepts (every half second at least) drop sessions whose device was revoked."""
+        """The accept thread: hand each connection to a handshake thread (closing it at once
+        when ``max_handshakes`` are already in progress), and between accepts (every half
+        second at least) drop sessions whose device was revoked."""
         while not self._stop.is_set():
             self._drop_revoked()
             try:
@@ -108,6 +112,9 @@ class RegionServer:
                     return
                 time.sleep(0.1)
                 continue
+            if not self._handshakes.acquire(blocking=False):
+                raw.close()              # too many half-open connections: shed load
+                continue
             threading.Thread(target=self._handle, args=(raw,), daemon=True,
                              name="region-handshake").start()
 
@@ -115,27 +122,31 @@ class RegionServer:
         """A connection's handshake thread: TLS-PSK as an enrolled, unrevoked device,
         then a ``region_hello`` from that same device in this protocol's version, within
         ``hello_timeout``; anything else is closed (and counted in ``refused``). A new
-        session replaces the device's old one, whose connection is closed."""
+        session replaces the device's old one, whose connection is closed. Its handshake
+        slot is given back however it ends."""
         try:
-            connection, identity = accept(raw, self.registry.key_for,
-                                          timeout=self.hello_timeout, max_body=self.max_body)
-        except (OSError, ssl.SSLError):
-            with self._cond:
-                self.refused += 1
-            return
-        try:
-            header, _ = connection.recv(timeout=self.hello_timeout)
-        except (OSError, ProtocolError, ValueError):
-            connection.close()
-            return
-        device = self.registry.get(identity)
-        if (header.get("type") != "region_hello" or header.get("device") != identity
-                or device is None or device.revoked or header.get("version") != PROTOCOL):
-            connection.close()
-            with self._cond:
-                self.refused += 1
-            return
-        session = HostSession(connection, device, header, silence=self.silence, log=self.log)
+            try:
+                connection, identity = accept(raw, self.registry.key_for,
+                                              timeout=self.hello_timeout, max_body=self.max_body)
+            except (OSError, ssl.SSLError):
+                with self._cond:
+                    self.refused += 1
+                return
+            try:
+                header, _ = connection.recv(timeout=self.hello_timeout)
+            except (OSError, ProtocolError, ValueError):
+                connection.close()
+                return
+            device = self.registry.get(identity)
+            if (header.get("type") != "region_hello" or header.get("device") != identity
+                    or device is None or device.revoked or header.get("version") != PROTOCOL):
+                connection.close()
+                with self._cond:
+                    self.refused += 1
+                return
+            session = HostSession(connection, device, header, silence=self.silence, log=self.log)
+        finally:
+            self._handshakes.release()
         with self._cond:
             old = self.sessions.get(device.name)
             self.sessions[device.name] = session

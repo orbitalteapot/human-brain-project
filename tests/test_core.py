@@ -191,3 +191,17 @@ def test_pooling_ignores_padding():
     alone = core.encode_text(["short"])
     together = core.encode_text(["short", "a considerably longer piece of text here"])
     assert torch.allclose(alone[0], together[0], atol=1e-4)
+
+
+def test_several_new_tokens_after_a_cache_match_a_full_forward(core, cfg):
+    """A prefix cached, then the rest fed several tokens at once (no padding mask): each
+    new token sees the whole cache and the new tokens up to itself, as in one full pass.
+    ``is_causal`` alone aligns its mask top-left and would hide most of the cache."""
+    ids = torch.randint(0, cfg.vocab_size, (2, 12))
+    full, _ = core(input_ids=ids)
+
+    _, cache = core(input_ids=ids[:, :5], use_cache=True)
+    chunk, cache = core(input_ids=ids[:, 5:9], past_key_values=cache, use_cache=True)
+    rest, _ = core(input_ids=ids[:, 9:], past_key_values=cache, use_cache=True)
+    assert torch.allclose(full[:, 5:9], chunk, atol=1e-4)
+    assert torch.allclose(full[:, 9:], rest, atol=1e-4)
