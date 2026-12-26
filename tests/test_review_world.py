@@ -774,3 +774,24 @@ def test_a_fast_walk_to_something_does_not_pass_through_a_closed_door():
     obs = world.act("Ada", Action())
     assert agent.x < 5.0, f"walked through the closed door to x = {agent.x:.2f}"
     assert any("door is closed" in e for e in obs.events)
+
+
+def test_a_detection_off_the_axis_is_placed_at_its_true_elevation():
+    """A real detector gives a box; ``locate`` took the elevation as the box's vertical angle
+    in the image (``atan(ty)``), which is the true elevation only on the image's middle
+    column. The worlds' elevation (and ``to_map``'s) is the angle above the plane through
+    the eye: off to the side the robot put a thing too high or too low (6 degrees at 40
+    degrees aside, 25 below), and the being met another geometry than in the worlds."""
+    import math
+
+    from world.robot.driver import CameraFrame, Detection
+    from world.robot.perception import locate
+
+    frame = CameraFrame(hfov=math.radians(90.0), vfov=math.radians(90.0))
+    bearing, elevation = math.radians(40.0), math.radians(-25.0)
+    tx, ty = math.tan(bearing), math.tan(elevation) / math.cos(bearing)     # where it is in the image
+    cx, cy = (1.0 - tx / math.tan(frame.hfov / 2)) / 2.0, (1.0 - ty / math.tan(frame.vfov / 2)) / 2.0
+    found = locate(Detection("cup", box=(cx - 0.01, cy - 0.01, cx + 0.01, cy + 0.01), distance=2.0), frame)
+    assert found is not None
+    assert abs(found[0] - bearing) < 1e-6
+    assert abs(found[1] - elevation) < 1e-6, f"{math.degrees(found[1]):.2f} degrees, not -25"

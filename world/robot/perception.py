@@ -111,7 +111,9 @@ class _Blind(Detector):
 # ------------------------------------------------------------------ geometry
 def locate(detection: Detection, frame: Optional[CameraFrame]) -> Optional[Tuple[float, float, float]]:
     """Bearing, elevation, distance of a detection relative to the camera's axis, or
-    None if it cannot be placed (no direction, or no distance and no depth there)."""
+    None if it cannot be placed (no direction, or no distance and no depth there). The
+    elevation is the worlds': the angle above the plane through the eye, which off the
+    image's middle column is not the box's vertical angle in the image."""
     bearing, elevation, distance = detection.bearing, detection.elevation, detection.distance
     if bearing is None or elevation is None:
         if detection.box is None or frame is None:
@@ -119,7 +121,7 @@ def locate(detection: Detection, frame: Optional[CameraFrame]) -> Optional[Tuple
         left, top, right, bottom = detection.box
         tx = math.tan(frame.hfov / 2.0) * (1.0 - (left + right))          # +: left of centre
         ty = math.tan(frame.vfov / 2.0) * (1.0 - (top + bottom))          # +: above centre
-        bearing, elevation = math.atan(tx), math.atan(ty)
+        bearing, elevation = math.atan(tx), math.atan2(ty, math.sqrt(1.0 + tx * tx))
         if distance is None:
             depth = _box_depth(frame, detection.box)
             if depth is None:
