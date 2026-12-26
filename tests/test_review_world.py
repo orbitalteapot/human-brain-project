@@ -270,3 +270,34 @@ def test_a_norwegian_phone_number_does_not_leave_the_house():
     for kept in ("the 2024-12-24 weather", "on 24.12.2024", "on 24/12/2024", "the 20241224 edition",
                  "10 000 000 people", "in 1999"):
         assert not sanitiser.clean(kept).changed, kept
+
+
+# ------------------------------------------------------------------ the library
+def test_the_library_does_not_follow_a_link_out_of_its_folder(tmp_path):
+    """``Library.scan`` says links are not followed, and a linked folder is not, but a linked
+    file was: a link in the library folder (a NAS others can write to, say) to a file
+    elsewhere on the world PC was listed as a book and served whole to the home network
+    (``/library/file/<id>``)."""
+    from world.library import Library, router
+
+    root = tmp_path / "library"
+    root.mkdir()
+    (root / "a book.txt").write_text("Once upon a time.\n")
+    secret = tmp_path / "secret.txt"
+    secret.write_text("the owner's private notes\n")
+    (root / "notes.txt").symlink_to(secret)
+    library = Library(root)
+    assert [item.title for item in library.items.values()] == ["a book"]
+
+    from fastapi import FastAPI
+
+    app = FastAPI()
+    app.include_router(router(library))
+    client = TestClient(app)
+    for item_id in library.items:
+        assert b"private" not in client.get(f"/file/{item_id}").content
+    book = next(iter(library.items.values()))
+    book.path.unlink()
+    book.path.symlink_to(secret)                       # a file made a link after the scan
+    answer = client.get(f"/file/{book.id}")
+    assert answer.status_code == 404 and b"private" not in answer.content
