@@ -27,7 +27,7 @@ from ..data.tokenizer import tokenizer_for
 from ..memory.episodic import familiarity
 from ..memory.recollection import on_heard, on_said                       # life memory
 from ..memory import EntityStore, EpisodicStore, EventSegmenter, MindState
-from ..periphery.ear import build_ear
+from ..periphery.ear import _resample, build_ear
 from .continuity import Continuity, Life                         # continuity
 
 
@@ -139,11 +139,17 @@ class InteractionSession:
         self.frames.append(np.ascontiguousarray(frame.transpose(2, 0, 1), dtype=np.float32))
 
     def listen(self, chunk: np.ndarray, sample_rate: int) -> None:
-        """Accept a microphone chunk (mono float32). Made without hearing, it has no
-        microphone: the sound is not taken."""
+        """Accept a microphone chunk (mono float32) recorded at ``sample_rate``. It is kept
+        at the brain's own rate (``cfg.sample_rate``), which is how the moment's audio and
+        both ears read it: a chunk at another rate is resampled first, or it would be heard
+        slowed down or sped up. Made without hearing, it has no microphone: the sound is
+        not taken."""
         if not self.hears:
             return
-        self.audio.append(chunk.astype(np.float32))
+        chunk = np.asarray(chunk, dtype=np.float32).reshape(-1)
+        if int(sample_rate) != self.cfg.sample_rate:
+            chunk = _resample(chunk, int(sample_rate), self.cfg.sample_rate)
+        self.audio.append(chunk)
 
     def _video_tensor(self) -> torch.Tensor:
         size, count = self.cfg.image_size, self.cfg.video_frames

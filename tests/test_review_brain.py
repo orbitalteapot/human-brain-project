@@ -80,3 +80,31 @@ def test_self_losses_score_confidence_only_on_labelled_rows(tiny):
     nothing, quiet = system.losses(observation, correct=correct, actual_error=1.0 - correct,
                                    labelled=torch.zeros(3, dtype=torch.bool))
     assert "self_confidence" not in quiet
+
+
+# ----------------------------------------------------------------- the microphone's rate
+def test_sound_at_another_rate_is_heard_at_its_own_speed(tiny, tmp_path):
+    """``InteractionSession.listen(chunk, sample_rate)`` kept the samples and dropped the
+    rate, and everything after it (the moment's audio, both ears) read them as
+    ``cfg.sample_rate``: a second of 48 kHz sound from the page (which sends its audio
+    context's rate, 8-48 kHz accepted) was heard as three seconds, an octave and a half
+    low. It is taken at the brain's rate, as ``live_in_world.py`` already hands it over."""
+    import numpy as np
+
+    from brain.interface import InteractionSession
+    from brain.memory import EpisodicStore, MindState
+
+    session = InteractionSession(
+        Brain(tiny), tiny, torch.device("cpu"), state=MindState(),
+        episodic=EpisodicStore(tiny.model_dim, 64), ear_backend="learned",
+        state_path=tmp_path / "mind.state")
+    second = np.sin(2 * np.pi * 440 * np.arange(48_000) / 48_000).astype(np.float32)
+    session.listen(second, 48_000)
+    heard = np.concatenate(list(session.audio))
+    assert heard.size == tiny.sample_rate                    # one second, at its rate
+    # The tone is still 440 Hz once it is read at the brain's rate.
+    spectrum = np.abs(np.fft.rfft(heard))
+    peak = np.fft.rfftfreq(heard.size, 1.0 / tiny.sample_rate)[int(spectrum.argmax())]
+    assert abs(peak - 440) < 5
+    session.listen(second[:16_000], tiny.sample_rate)        # at its own rate: as it is
+    assert np.concatenate(list(session.audio)).size == 2 * tiny.sample_rate
