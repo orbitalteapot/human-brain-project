@@ -167,7 +167,8 @@ Server options (after `--`):
 | `--port 8800`, `--bind ADDR` | where it listens (WebSocket; any path, the reference uses `/ws`) |
 | `--clock real` (default) / `sim` | `real`: the world's time of day is the house's clock, Oslo's (`world/locale.json`: its zone and summer time, whatever zone this PC keeps; night is the being's real night); `sim`: from `--start HH:MM` on `--day N` |
 | `--date YYYY-MM-DD` | a simulated clock's first date: the world lives Oslo's year from it (its sun, cold, snow, showers and flag days; `docs/world.md`, "The year where the house is"), the house keeps Norway's calendar and the household its days (`docs/people.md`, "Their days in Norway"). A real clock always has a date, Oslo's today; a simulated one without `--date` keeps no calendar and the reference day |
-| `--pace realtime` (default) / `lockstep` | `realtime`: a tick every 0.2 s (`--speed X` faster); `lockstep`: a tick as soon as every connected being has acted |
+| `--pace realtime` (default) / `lockstep` | `realtime`: a tick every 0.2 s (`--speed X` faster); `lockstep`: a tick as soon as every connected being has acted (see "Lockstep" below) |
+| `--lockstep-patience SECONDS` | how long lockstep waits for a connected being that does not act while the others have (30; `0`: for ever); then the world goes on without it, which does nothing in the ticks until it acts again, as a slow being in real time (`python -m world.server` takes the same) |
 | `--quality low\|medium\|high\|ultra` | `high`: SDFGI, SSAO, SSIL, reflection probes, 4-split sun shadows; `ultra`: also SSR and volumetric fog |
 | `--sun auto` (default) / `reference` / `solar`, `--latitude L --longitude L` | `auto`: the real sun where the house is when the world has a date (short dark winter days, light summer nights in Oslo), the reference world's day curve when it has none; `reference` always the curve; `solar` always the real sun (a dateless world's day N is day 172 + N of the year). Where: `world/locale.json` unless given |
 | `--hide-reflections` | reflections carry no `reflection` flag and opaque ids, so the being has to tell itself from others |
@@ -474,7 +475,11 @@ python -m world.library pending --root /mnt/nas/library   # films still without 
 
 The world loads the catalogue at start (the owner's books appear on the study shelf),
 fetches a film's dialogue when it is put on, and fetches frames while it plays: one per
-tick at each watcher's eye size, and one at 320 px for the screen mesh. A visit client
+tick at each watcher's eye size (and the next tick's, while the beings think about this
+one), and one at 320 px for the screen mesh. Under lockstep the world waits for them, so
+the library's speed never changes what a being perceives: each line is heard in the tick
+it begins, the first one even in the tick the film was put on, and each observation's
+frame is the film at that tick (see "Lockstep"). A visit client
 on another PC is told where the library is when it joins (a loopback address is taken
 to mean the world PC); `--library URL` on the visit client overrides that.
 
@@ -518,12 +523,34 @@ Under lockstep the world used to wait for its physics frames (60 a second): the 
 left at the next frame's poll and the being's answer was read at the one after, so a tick
 took at least two frames whatever the brain did. Now the observation is flushed as soon as
 it is built, and the world ticks as soon as every connected being has acted, from its idle
-loop too; things are put down asleep under lockstep, so no step waits on physics. The
+loop too; things are held still under lockstep, so no step waits on physics. The
 world's own step and the observations cost under 2 ms; with a client that answers at once
 it does about 180 ticks a second, from 30 (`python scripts/bench.py godot`; `--timing N`
 makes the world print what its ticks cost). The headless row was measured again so (two
 runs each, the old and the new code alternately on a shared machine); the rendered rows are
-the earlier measurement, the render being most of them.
+the earlier measurement, the render being most of them. With a film playing in front of
+the being, about 140 ticks a second: each tick waits for that tick's frame from the library
+(asked for a tick ahead, over a threaded request that is back within a frame).
+
+**Lockstep.** Everything a being perceives under lockstep is decided by the world's ticks,
+never by how fast the world PC, the library or the network happened to be, nor by how many
+frames ran between two ticks:
+
+* a tick's observations wait for what the library still sends them: the film's frame at
+  that tick, the dialogue of a film put on in it (its lines said before the observation
+  leaves). A tick waits too while the catalogue, a film's dialogue or a book's pages are
+  on their way;
+* a thing put down is held still where the world put it: only the world's rules move it
+  (a nudge, a kick). A kicked ball rolls in the tick it was kicked, as the reference
+  world's does (up to 1.6 m, stopped by what it meets); by physics it would have rolled
+  as far as the frames between two ticks took it;
+* the people's and visitors' figures move by ticks (each frame shows the pose of the
+  tick), and the fire flickers by the world's time.
+
+What still comes when it comes, in both worlds alike: a person's answer from a language
+model (`docs/people.md`) and a visitor's words through the ASR host. A being that stops
+acting while it stays connected (a client that hung, or a test that failed and left its
+connection open) holds the others only `--lockstep-patience` seconds.
 
 The rendered rows are CPU software rendering sharing four cores with the brain (which is
 why the brain's own time rises too); on the world PC's GPU a 224×224 view takes a few

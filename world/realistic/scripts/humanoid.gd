@@ -31,6 +31,10 @@ var slot = -1                     # view slot: own head hidden from own eyes
 var shape: Dictionary = {}        # API 3: {look, eye_height, shoulder_height, radius, arm_length} (skills.gd)
 var _arm = Vector2.ZERO           # upper arm, forearm (metres)
 var smooth_motion = true          # interpolate the figure (visit client) or snap (server)
+# The server under lockstep: the figure moves by the world's ticks (advance), and each frame
+# shows the pose of the tick, whatever number of frames fell between two ticks, so what a
+# being's eyes see of it is decided by ticks.
+var by_ticks = false
 
 # Pose inputs, set by the world (server) or from the state stream (visit client).
 var posture = "standing"
@@ -351,14 +355,23 @@ func set_marks(list: Array) -> void:
 
 # ----------------------------------------------------------------------- animation --
 func _process(delta: float) -> void:
+	if by_ticks:
+		delta = 0.0                    # time moves in advance(); a frame only shows the pose
 	_time += delta
 	if smooth_motion:
-		var k = clampf(delta * 10.0, 0.0, 1.0)
+		var k = 1.0 if by_ticks else clampf(delta * 10.0, 0.0, 1.0)
 		global_position = global_position.lerp(_target_pos, k)
 		rotation.y = lerp_angle(rotation.y, _target_yaw, k)
 	_animate(delta)
 	if _rig != null:
 		_rig.drive(j)
+
+
+func advance(seconds: float) -> void:
+	# One tick of the figure's own time (by_ticks): its breath, its stride.
+	_time += seconds
+	if posture == "standing" and speed > 0.05:
+		_phase += seconds * speed / (0.75 * height) * PI
 
 
 func _animate(delta: float) -> void:
@@ -369,7 +382,7 @@ func _animate(delta: float) -> void:
 		_phase += delta * speed / (0.75 * h) * PI
 	var swing = sin(_phase) * clampf(speed / 1.4, 0.0, 1.2)
 	var breathe = sin(_time * 1.6) * 0.012
-	var t = clampf(delta * 8.0, 0.0, 1.0)
+	var t = 1.0 if by_ticks else clampf(delta * 8.0, 0.0, 1.0)
 	var pose = {}
 	var visual_basis = Basis()
 	var visual_pos = Vector3.ZERO
@@ -418,7 +431,7 @@ func _animate(delta: float) -> void:
 		eye.scale = eye.scale.lerp(Vector3(1.0, 0.12 if asleep else 1.0, 1.0), t)
 	# Arms: IK towards what a hand is doing, blended in and out.
 	var target = _right_hand_target()
-	_ik_weight = move_toward(_ik_weight, 1.0 if target != null else 0.0, delta * 5.0)
+	_ik_weight = move_toward(_ik_weight, 1.0 if target != null else 0.0, 1.0 if by_ticks else delta * 5.0)
 	if _ik_weight > 0.001 and target != null:
 		_solve_arm("r", target, _ik_weight)
 	if gesture == "wave" and posture != "lying":

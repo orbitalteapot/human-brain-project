@@ -452,12 +452,18 @@ from test_realistic_world import GodotWorld, needs_godot  # noqa: E402
 
 
 @pytest.fixture(scope="module")
-def godot_evening():
+def _evening():
     world = GodotWorld(extra=["--start", "18:00"])
     yield world
     out = world.output()
     world.close()
     assert "SCRIPT ERROR" not in out, out[-4000:]
+
+
+@pytest.fixture
+def godot_evening(_evening, request):
+    yield _evening
+    _evening.after(request.node)          # what the test connected closed; a fresh world after a failure
 
 
 def _godot_in_kitchen(client):

@@ -20,6 +20,7 @@ python -m world.server --port 8800
 #   --clock sim --start 07:00     simulated time instead of the house's clock
 #   --date 2027-01-21             a simulated clock's first date: Oslo's sun, cold, snow, flag days
 #   --pace lockstep               step as soon as every connected being has acted
+#   --lockstep-patience 30        ... but not for ever: one silent so long is left out until it acts
 #   --speed 4                     real-time pacing, four times faster
 #   --hide-reflections            reflections look like any other body
 #   --llm http://host:8000/v1/chat/completions   open talk for the people (optional)
