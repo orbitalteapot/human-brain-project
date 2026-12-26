@@ -154,6 +154,9 @@ PROTECTED: Tuple[str, ...] = (
     "brain/agency/night.py",
     "brain/agency/practice.py",
     "night.py",
+    # Its training trips (docs/trips.md): what of it leaves the house, whose voice and face stay
+    # home by their consent, the checks that it came back whole, and its stretch's clock.
+    "brain/trip.py",
     "system_check.py",
     "deploy/",                    # what starts its life and when its night runs
     "hbp",                        # the owner's one command for the containers (deploy/compose.yaml)
