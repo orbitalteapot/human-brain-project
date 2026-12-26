@@ -1422,7 +1422,8 @@ def _transcripts(stores: Stores, person: _Person, dry_run: bool) -> Dict[str, in
 
 def _episodic(stores: Stores, person: _Person, dry_run: bool) -> Dict[str, int]:
     """Remove every episode that names or quotes them, vector and all, from each episodic
-    store beside the checkpoint (an unpickled file, ``_loadable``); counts."""
+    store beside the checkpoint (an unpickled file, ``_loadable``) and from the episodes it let
+    go of to its archive; counts."""
     counts = {"episodes_removed": 0, "files": 0}
     paths = sorted(stores.folder.glob("*.episodes")) if stores.folder and stores.folder.is_dir() else []
     if not paths:
@@ -1435,12 +1436,10 @@ def _episodic(stores: Stores, person: _Person, dry_run: bool) -> Dict[str, int]:
 
     for path in paths:
         store = EpisodicStore.load(_loadable(path))
-        if dry_run:
-            removed = sum(1 for e in store.episodes if e is not None and drop(e))
-        else:
-            removed = store.forget(drop)
-            if removed:
-                store.save(path)
+        # The ring, and the episodes it let go of to its archive (``<store>.archive/``).
+        removed = store.forget(drop, dry_run=dry_run)
+        if removed and not dry_run:
+            store.save(path)
         if removed:
             counts["episodes_removed"] += removed
             counts["files"] += 1
@@ -1586,6 +1585,8 @@ def _life_handled(stores: Stores) -> Tuple[List[Path], List[Path]]:
         for pattern in ("*.diary.jsonl", "*.diary.md", "*.state", "*.state.learnable", "*.episodes",
                         "*.entities"):
             files += list(stores.folder.glob(pattern))
+        # An episodic store's archive is forgotten through the store (``_episodic``), vector and all.
+        folders += list(stores.folder.glob("*.episodes.archive"))
     return folders, files
 
 
