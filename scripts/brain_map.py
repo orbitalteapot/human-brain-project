@@ -1254,6 +1254,7 @@ def workspace_block(brain, cfg) -> Dict[str, Any]:
     out = {"stack": type(stack).__name__, "count": len(layers), "kinds": [], "tokens": None,
            "sequence": [getattr(layer, "kind", "cortical") for layer in layers],
            "causal": bool(getattr(stack, "causal", False)),
+           "order": brain.prefrontal_cortex.order_name,
            "entry_norm": getattr(stack, "entry", None) is not None}
     seen = set()
     for index, layer in enumerate(layers):

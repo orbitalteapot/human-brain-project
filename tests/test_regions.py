@@ -184,7 +184,8 @@ def test_the_workspace_order_lets_each_stream_see_what_it_should():
     then memory, then the self (how it is, against all of that), then the CLS."""
     from brain.config import WORKSPACE_ORDERS
 
-    cfg = _hybrid("percepts-first")
+    cfg = _hybrid("auto")
+    assert PrefrontalCortex(cfg).order_name == "percepts-first"     # causal: what it is for
     spans, seen = _dependence(cfg)
     assert sorted(spans, key=lambda s: spans[s][0]) == list(WORKSPACE_ORDERS["percepts-first"])
     percepts = ("slots", "audio", "scene", "sensor", "brainstem")
@@ -200,11 +201,14 @@ def test_the_workspace_order_lets_each_stream_see_what_it_should():
     assert all(value > 0.0 for value in seen["cls"].values())
 
 
-def test_the_legacy_order_is_kept_for_a_brain_that_learned_in_it():
+def test_the_legacy_order_is_kept_for_a_brain_that_learned_in_it(small):
     """The order before: the self's tokens saw none of the scene, the relay or the
-    brainstem, and the words none of the scene's things — what the map found."""
+    brainstem, and the words none of the scene's things — what the map found. A grown
+    workspace is bidirectional (every token sees every other in any order), so it keeps
+    the order it always had."""
     from brain.config import WORKSPACE_ORDERS
 
+    assert PrefrontalCortex(small).order_name == "legacy"
     spans, seen = _dependence(_hybrid("legacy"))
     assert sorted(spans, key=lambda s: spans[s][0]) == list(WORKSPACE_ORDERS["legacy"])
     for stream in ("scene", "sensor", "brainstem"):
@@ -293,20 +297,28 @@ def test_a_brain_saved_with_the_narrow_relay_is_widened_and_perceives_as_before(
     from brain.config import write_config_sidecar
     from brain.selfhood.interoception import CHANNELS, InteroceptiveState
 
-    checkpoint = tmp_path / "life.pt"
-    checkpoint.write_bytes(b"")
-    write_config_sidecar(small, checkpoint)
-    sidecar = tmp_path / "life.pt.config.json"
-    data = json.loads(sidecar.read_text())
-    data["sensor_dim"] = 16
-    data.pop("workspace_order")
-    sidecar.write_text(json.dumps(data))
+    def saved_before(cfg, name):
+        checkpoint = tmp_path / name
+        checkpoint.write_bytes(b"")
+        write_config_sidecar(cfg, checkpoint)
+        sidecar = tmp_path / f"{name}.config.json"
+        data = json.loads(sidecar.read_text())
+        data["sensor_dim"] = 16
+        data.pop("workspace_order")
+        sidecar.write_text(json.dumps(data))
+        return checkpoint
 
+    checkpoint = saved_before(small, "life.pt")
     cfg = load_config(checkpoint, [], None)
     said = capsys.readouterr().out
     assert cfg.sensor_dim == len(CHANNELS) and "widened from 16 to all 24" in said
-    assert cfg.workspace_order == "legacy" and "keeps the order it learned in" in said
-    moved = load_config(checkpoint, ["workspace_order=percepts-first"], None)
+    # A grown workspace: the order it had is what ``auto`` gives it anyway — nothing said.
+    assert cfg.workspace_order == "legacy" and "Workspace order" not in said
+    # An inherited (causal) one keeps the order it learned in, and is told so.
+    inherited = saved_before(_hybrid("auto"), "inherited.pt")
+    assert load_config(inherited, [], None).workspace_order == "legacy"
+    assert "keeps the order it learned in" in capsys.readouterr().out
+    moved = load_config(inherited, ["workspace_order=percepts-first"], None)
     assert moved.workspace_order == "percepts-first"
     assert "legacy → percepts-first" in capsys.readouterr().out
 

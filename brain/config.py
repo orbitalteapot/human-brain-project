@@ -51,10 +51,14 @@ PERTURBATION_KINDS = ("noise", "foreign", "amplify")
 #:   everything. Measured on the tiny brain (docs/brain-map.md): the self's tokens now
 #:   depend on the scene, the relay and the brainstem, which they could not before.
 #: * ``legacy`` — the order before (slots, audio, words, memory, self, scene, relay,
-#:   brainstem, CLS): the self saw none of the scene, relay or brainstem, and the words
-#:   none of the scene's things. Kept only for a checkpoint that learned in it.
+#:   brainstem, CLS): in a causal workspace the self saw none of the scene, relay or
+#:   brainstem, and the words none of the scene's things.
 #:
-#: ``scene`` is a body's stream (``brain/embodiment/scene.py``): absent without one.
+#: ``auto`` (``Config.workspace_order``'s default) is ``percepts-first`` for a causal
+#: workspace and ``legacy`` for a grown one. A grown workspace is bidirectional, so every
+#: token sees every other in any order; there the order moves only rotary distances, and
+#: it stays as it was. ``scene`` is a body's stream (``brain/embodiment/scene.py``): absent
+#: without one.
 WORKSPACE_ORDERS = {
     "percepts-first": ("slots", "audio", "scene", "sensor", "brainstem",
                        "text", "memory", "self", "cls"),
@@ -446,8 +450,8 @@ class Config:
                              f"not {sorted(unknown)}")
         if not 0.0 <= self.introspection_strength_min <= self.introspection_strength_max:
             raise ValueError("introspection strengths must satisfy 0 <= min <= max")
-        if self.workspace_order not in WORKSPACE_ORDERS:
-            raise ValueError(f"workspace_order must be one of {sorted(WORKSPACE_ORDERS)}, "
+        if self.workspace_order != "auto" and self.workspace_order not in WORKSPACE_ORDERS:
+            raise ValueError(f"workspace_order must be auto or one of {sorted(WORKSPACE_ORDERS)}, "
                              f"not {self.workspace_order!r}")
 
     @property
@@ -493,14 +497,14 @@ class Config:
     # which imports torch modules; asserted equal by a test so the two cannot drift.
     workspace_self_tokens: int = 5
 
-    # The order the streams enter the workspace's sequence (``WORKSPACE_ORDERS`` below,
+    # The order the streams enter the workspace's sequence (``WORKSPACE_ORDERS`` above,
     # ``PrefrontalCortex``; docs/developmental-brain.md, "The workspace's order"). With an
     # inherited language the workspace is causal — each token reads only those before
-    # it — so the order decides what each stream can see. ``percepts-first`` is every new
-    # brain's; ``legacy`` is the order brains were made with before it, kept for a
-    # checkpoint that learned in it (``config_from_stored``), and
+    # it — so the order decides what each stream can see. ``auto``: ``percepts-first``
+    # for a causal workspace, the order as it was (``legacy``) for a bidirectional one. A
+    # checkpoint saved before this field keeps ``legacy`` (``config_from_stored``);
     # ``--set workspace_order=percepts-first`` moves one (its workspace then relearns).
-    workspace_order: str = "percepts-first"
+    workspace_order: str = "auto"
 
     @property
     def workspace_tokens(self) -> int:
@@ -666,8 +670,8 @@ PRESETS = {
     # meta device: 4.08B trainable with the full 248k vocabulary and the body a life
     # gives it (scene and motor cortices, bonds, the efference model: 0.09B; 3.99B
     # without, 3.61B with a 64k sub: cut), 3.03B of it inherited; ~69 GB of 128 at
-    # batch 10 x 16. The donor's config is
-    # read when the run starts (the width follows it) and the real figures printed.
+    # batch 10 x 16. The donor's config is read when the run starts (the width follows
+    # it) and the real figures printed.
     "spark-donor": {
         "config": {"model_dim": 2048, "memory_dim": 2816, "sequence_length": 16,
                    "episodic_capacity": 1000000, **BORROWED, "transformer_layers": 16,
@@ -829,7 +833,9 @@ def config_from_stored(data: dict, notes: Optional[list] = None) -> Config:
     for name, value in STORED_BEFORE.items():
         if name not in data:
             data[name] = value
-            if notes is not None and name == "workspace_order":
+            # Said only where it changes something: a causal (inherited) workspace. A
+            # grown one is bidirectional and reads ``legacy`` under ``auto`` too.
+            if notes is not None and name == "workspace_order" and data.get("language_init"):
                 notes.append(
                     "Workspace order: this brain was made before the order changed, so its "
                     "workspace keeps the order it learned in (legacy: the self before the "

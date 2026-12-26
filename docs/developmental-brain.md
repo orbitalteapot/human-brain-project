@@ -182,8 +182,9 @@ With an inherited language (`language_init=donor:`, every Spark preset) the work
 the donor's hybrid stack, and that stack is causal. Its Gated DeltaNet layers are a
 recurrence, so they cannot read the future. Its attention layers were trained causal. So
 each of the workspace's tokens reads only the tokens before it, and the order of the
-streams decides what each one can see. The order is
-[`WORKSPACE_ORDERS`](../brain/config.py) (`cfg.workspace_order`):
+streams decides what each one can see. A causal workspace takes its streams in this
+order (`percepts-first` in [`WORKSPACE_ORDERS`](../brain/config.py);
+`cfg.workspace_order` is `auto`):
 
 | | Streams, in order | Why there |
 |---|---|---|
@@ -199,9 +200,9 @@ gradient (how much a stream's outputs depend on another's inputs):
 - **The self's tokens** now depend on the scene, the relay and the brainstem. In the
   order before (slots, audio, words, memory, self, scene, relay, brainstem, CLS) they
   could not depend on any of the three.
-- **The words** attend to the object slots as before. At initialisation that is 39% of
-  their attention in the tiny brain's one attention block. They now also attend to the
-  scene's things (28%), which before they could not reach at all.
+- **The words** still attend to the object slots. Untrained, in the tiny brain's one
+  attention block, that was 38% of their attention before and is 21% now. They now also
+  attend to the scene's things (35%), which before they could not reach at all.
 
 Other considerations:
 
@@ -212,11 +213,14 @@ Other considerations:
 - **Bidirectional attention over the percepts** is possible for the 4 attention layers,
   but not for the 12 DeltaNet layers beside them, and the donor's attention was trained
   causal. So the order is the lever.
-- **Checkpoints.** A brain saved before the order existed keeps the order it learned in
-  (`legacy`, said when it loads). `--set workspace_order=percepts-first` moves it, and
-  its workspace then relearns.
-- **A grown workspace** is bidirectional. The order changes only its relative positions
-  there.
+- **Checkpoints.** An inherited brain saved before the order existed keeps the order it
+  learned in (`legacy`), and is told so when it loads. `--set workspace_order=percepts-first`
+  moves it, and its workspace then relearns.
+- **A grown workspace** is bidirectional, so every token sees every other in any order.
+  `auto` keeps the order it always had (`legacy`). There the order moves only the rotary
+  distances, and the one place it showed was a small body learning to eat. Over 8
+  seeds it learned to eat in 0.7 to 1.0 of trials in the old order, and in 0.3 to 1.0
+  in the new one.
 
 ### Running as one brain
 

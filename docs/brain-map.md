@@ -70,8 +70,9 @@ python scripts/brain_map.py --preset spark-max --out /tmp/map/ --png  # another 
   starts at the identity, and a first moment has no context, so nothing is changed then.
 - **The workspace's sequence.** The workspace reads 98 tokens × 2048. The stack is causal,
   so each token sees only the tokens before it, and the order decides what each stream
-  sees. The order is `percepts-first` (`brain.config.WORKSPACE_ORDERS`; the reasons are in
-  [developmental-brain.md](developmental-brain.md#the-workspaces-order)):
+  sees. A causal workspace takes the order `percepts-first` (`brain.config.WORKSPACE_ORDERS`;
+  the reasons are in [developmental-brain.md](developmental-brain.md#the-workspaces-order)).
+  A grown workspace is bidirectional, so it keeps the order it had:
 
   | Stream | Tokens | Sees |
   |---|---|---|
@@ -79,7 +80,7 @@ python scripts/brain_map.py --preset spark-max --out /tmp/map/ --png  # another 
   | audio, pooled from 25 | 16 | the slots |
   | scene: 16 things, its body, its last action | 18 | the slots and the sounds |
   | relay, brainstem | 1 each | everything it perceives |
-  | words, pooled from 256 | 32 | the objects and things they may name |
+  | words, pooled from 256 | 32 | everything it perceives, the objects and things they name among it |
   | memory: 8 recalled, 3 from its life memory, 1 narrative | 12 | what it perceives, and what was said |
   | self | 5 | all of it |
   | CLS | 1 | everything |
@@ -180,12 +181,14 @@ was fixed. A test holds each fix.
   trained causal. The old order was slots, audio, words, memory, self, scene, relay,
   brainstem, CLS. In it, the self's 5 tokens could not see the scene, the relay or the
   brainstem, and the words could not see the scene's things.
-  - **Fix:** percepts first, then the words, memory, the self and the CLS (the table
-    above).
+  - **Fix:** in a causal workspace, percepts first, then the words, memory, the self and
+    the CLS (the table above). A grown workspace sees everything in any order and keeps
+    its own.
   - **Measured on the tiny brain, by gradient:** the self's tokens now depend on the
     scene, the relay and the brainstem. Before, their dependence on each was exactly 0.
-  - **Attention:** the words put 39% of their attention on the object slots, as before,
-    and 28% on the scene's things, where before they put none.
+  - **Attention, untrained:** in the attention block, the words still attend to the
+    object slots (38% of their attention before, 21% now), and now also to the scene's
+    things (35%, where before they put none).
   - **Checkpoints:** a brain saved in the old order keeps it (`legacy`), and that is said
     when it loads.
   - **Tests:** `tests/test_regions.py`.

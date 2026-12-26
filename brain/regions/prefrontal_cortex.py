@@ -80,9 +80,6 @@ class PrefrontalCortex(nn.Module):
         self.modality_embedding = nn.Parameter(
             torch.randn(len(self.STREAMS), dim) * 0.02
         )
-        # The sequence's order (see WORKSPACE_ORDERS for why): percepts, words, memory,
-        # the self, the CLS — or, for a brain that learned in it, the legacy order.
-        self.order = WORKSPACE_ORDERS[getattr(cfg, "workspace_order", "percepts-first")]
         self.cls = nn.Parameter(torch.zeros(1, 1, dim))
 
         # >>> donor: with inherited language (brain/regions/donor.py) the workspace is
@@ -99,6 +96,14 @@ class PrefrontalCortex(nn.Module):
 
             resize_feedforward(self.workspace, hidden)
         self.norm = nn.LayerNorm(dim)
+        # The sequence's order (``WORKSPACE_ORDERS`` says why): in a causal workspace,
+        # percepts, words, memory, the self, the CLS; in a bidirectional one, where every
+        # token sees every other whatever the order, the order it always had.
+        name = getattr(cfg, "workspace_order", "auto")
+        if name == "auto":
+            name = "percepts-first" if getattr(self.workspace, "causal", False) else "legacy"
+        self.order_name = name
+        self.order = WORKSPACE_ORDERS[name]
 
     def _tagged(self, tokens: torch.Tensor, stream: str) -> torch.Tensor:
         index = self.STREAMS.index(stream)

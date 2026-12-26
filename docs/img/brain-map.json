@@ -37,7 +37,7 @@
   "workspace_text_tokens": 32,
   "workspace_memory_tokens": 8,
   "workspace_self_tokens": 5,
-  "workspace_order": "percepts-first",
+  "workspace_order": "auto",
   "scene_objects": 16,
   "scene_word_tokens": 8,
   "action_dim": 8,
@@ -8171,6 +8171,7 @@
    "full_attention"
   ],
   "causal": true,
+  "order": "percepts-first",
   "entry_norm": true,
   "scene_tokens": 18
  },

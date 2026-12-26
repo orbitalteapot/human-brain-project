@@ -390,8 +390,10 @@ to this process's coordinator, each with what it can do.
   and in an old checkpoint (`brain.checkpoint.migrate_interoception`, run by
   `load_compatible`): an old brain perceives exactly what it did, and the columns learn
   from the first training step. A mind state or training state saved with 16 channels
-  is widened with the neutral values (`interoception.widen`). The thalamic relay keeps
-  its configured width (`sensor_dim` 16) and, as before, reads the first 16 channels.
+  is widened with the neutral values (`interoception.widen`). The thalamic relay reads
+  every channel (`sensor_dim` 24; it used to read the first 16). Its columns past the
+  first 16 start at zero, in a new brain and in an old checkpoint alike, so it relays
+  what it did and learns the rest.
 - **Remembered.** A part joining, leaving, becoming unavailable, returning or being
   revoked is an event; the Mind writes each into the self-model's autobiography as
   `kind="body"`. The live view (`/mind`) draws the body as its own panel: each part's
