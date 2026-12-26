@@ -568,8 +568,9 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
         "HBP_ANCHOR_KEY": cfg["anchors"].get("key") or "",
         "HBP_ANCHOR_FROM": cfg["anchors"].get("from") or "",
         "HBP_ANCHOR_PORT": cfg["anchors"].get("port") or 2222,
-        "HBP_FEATURES_JOIN": gpu.get("features_join") or "",
-        "HBP_TEACHER_JOIN": gpu.get("teacher_join") or "",
+        # The hosts' join codes are files of their own (``write_joins``): only their digests here.
+        "HBP_FEATURES_JOIN_DIGEST": join_digest(gpu.get("features_join")),
+        "HBP_TEACHER_JOIN_DIGEST": join_digest(gpu.get("teacher_join")),
         "HBP_TEACHER_ARGS": gpu.get("teacher_args") or (machines().teacher_args(gpu_card(cfg))
                                                          if gpu.get("card") else ""),
         "HBP_ASR_ARGS": gpu.get("asr_args") or (machines().asr_args(gpu_card(cfg)) if gpu.get("card") else ""),
@@ -609,6 +610,39 @@ def asr_local_only(cfg: dict) -> bool:
     this machine asks ``asr:8300`` on their own network), so nothing on the home network needs its port."""
     return ("world" in roles_of(cfg) and "gpu" in roles_of(cfg) and "asr" in gpu_hosts(cfg)
             and not (cfg["world"].get("asr") or "").strip())
+
+
+#: The join codes ./hbp gives the containers that join the life, each as a file of its own in its own
+#: folder of the settings (``joins/NAME/join``, mounted read-only at /run/hbp-join), by the setting it is.
+JOINS = {"features": "features_join", "teacher": "teacher_join", "core": "core_join"}
+
+
+def join_digest(code: Optional[str]) -> str:
+    """A join code's digest, for compose.env (its container starts again when it changes); "" for none."""
+    import hashlib
+
+    code = (code or "").strip()
+    return hashlib.sha256(code.encode("utf-8")).hexdigest()[:16] if code else ""
+
+
+def write_joins(cfg: dict, home: Path) -> List[Path]:
+    """Each GPU host's join code into its own folder of the settings (``JOINS``), readable by the host's
+    account inside its container (the settings folder itself is the owner's alone); a code no longer set
+    removed. The folders are made either way, so that Docker never makes them (as root)."""
+    written = []
+    folder = home / "joins"
+    folder.mkdir(mode=0o755, exist_ok=True)
+    os.chmod(folder, 0o755)
+    for name, key in JOINS.items():
+        mine = folder / name
+        mine.mkdir(mode=0o755, exist_ok=True)
+        os.chmod(mine, 0o755)
+        code = str((cfg.get("gpu") or {}).get(key) or "").strip()
+        if code:
+            written.append(write_private(mine / "join", code + "\n", 0o644))
+        elif (mine / "join").exists():
+            (mine / "join").unlink()
+    return written
 
 
 def world_args(cfg: dict) -> str:
@@ -989,6 +1023,8 @@ def render(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> List[Path]
     # Each torch or CUDA container's caches, in a folder of its own (CACHE_ROOTS), where it runs:
     # the life's on the Spark, the GPU hosts' and the speech recogniser's on a GPU PC (a core
     # shard's too). None holds a secret: the containers read them.
+    if "gpu" in roles:
+        written += write_joins(cfg, home)          # the hosts' join codes: files, never their environment
     for name, here in (("life", "spark" in roles), ("host", "gpu" in roles or core_shard_here(cfg)),
                        ("asr", "gpu" in roles)):
         if here:
@@ -1331,7 +1367,7 @@ def core_env(cfg: dict) -> Dict[str, object]:
     """HBP_CORE_*: a core shard's settings where one runs here, else the Spark's core link."""
     if core_shard_here(cfg):
         gpu = cfg["gpu"]
-        return {"HBP_CORE_JOIN": gpu["core_join"], "HBP_CORE_SPARK": gpu.get("core_spark") or "",
+        return {"HBP_CORE_JOIN_DIGEST": join_digest(gpu["core_join"]), "HBP_CORE_SPARK": gpu.get("core_spark") or "",
                 "HBP_CORE_LINK": gpu.get("core_link") or "", "HBP_CORE_IFACE": gpu.get("core_iface") or "",
                 "HBP_CORE_ADDRESS": gpu.get("core_address") or ""}
     spark = cfg["spark"]
@@ -2886,19 +2922,40 @@ def cmd_logs(args) -> int:
     return 0
 
 
+def redacted(text: str) -> str:
+    """``text`` with every join code (``brain1.``) and gateway pairing code (``hbpgw1.``) in it replaced by
+    a note of where ./hbp keeps it: what ``./hbp config`` and ``./hbp compose config`` print."""
+    import re
+
+    codes = re.compile(r"(brain1\.|" + re.escape(GATEWAY_CODE_PREFIX) + r")[A-Za-z0-9_=-]{16,}")
+    return codes.sub(lambda m: f"{m.group(1)}<redacted: ./hbp keeps it in ~/.config/hbp>", text or "")
+
+
+def show_config(docker: Docker, command: List[str]) -> int:
+    """``docker compose ... config``, its output printed with every code in it redacted; its exit status."""
+    done = docker.run(command, check=False, capture=True)
+    sys.stdout.write(redacted(done.stdout or ""))
+    if done.stderr:
+        sys.stderr.write(redacted(done.stderr))
+    return done.returncode
+
+
 def cmd_config(args) -> int:
     """./hbp config: compose's whole configuration as these settings make it (with --quiet, only
-    whether it is valid)."""
+    whether it is valid), with every join code redacted."""
     cfg, home, docker = prepared(args)
-    docker.run([*compose(cfg, home, role_profiles(cfg)), "config", *(["--quiet"] if args.quiet else [])])
-    return 0
+    return show_config(docker, [*compose(cfg, home, role_profiles(cfg)), "config", *(["--quiet"] if args.quiet else [])])
 
 
 def cmd_compose(args) -> int:
     """./hbp compose ...: any ``docker compose`` command with this machine's files, settings and
-    profiles (the tools' too); returns its exit status."""
+    profiles (the tools' too); returns its exit status. ``config`` is printed with every join code
+    redacted."""
     cfg, home, docker = prepared(args)
-    return docker.run([*compose(cfg, home, role_profiles(cfg) + ["tools"]), *args.rest], check=False).returncode
+    command = [*compose(cfg, home, role_profiles(cfg) + ["tools"]), *args.rest]
+    if [w for w in args.rest if not w.startswith("-")][:1] == ["config"]:
+        return show_config(docker, command)
+    return docker.run(command, check=False).returncode
 
 
 # ------------------------------------------------------------------ as someone

@@ -654,9 +654,13 @@ services:
     environment:
       TZ: Europe/Oslo
       HOME: /srv/hbp/host
-      HBP_FEATURES_JOIN: ${HBP_FEATURES_JOIN:-}
       HBP_DEVICE: ${HBP_DEVICE:-cuda}
+    # Its join code: a file of its own (./hbp writes it), never in its environment or on its command
+    # line; its digest here, so that a new code starts it again.
+    labels:
+      org.hbp.join: "${HBP_FEATURES_JOIN_DIGEST:-}"
     volumes:
+      - ${HBP_CONFIG}/joins/features:/run/hbp-join:ro
       - host-home:/srv/hbp/host
       - models:/srv/hbp/models:ro
       - ${HBP_MEDIA:-./container/empty}:/srv/hbp/media:ro
@@ -672,9 +676,12 @@ services:
     environment:
       TZ: Europe/Oslo
       HOME: /srv/hbp/host
-      HBP_TEACHER_JOIN: ${HBP_TEACHER_JOIN:-}
       HBP_TEACHER_ARGS: ${HBP_TEACHER_ARGS:-}
+    # Its join code: a file of its own, as the feature host's.
+    labels:
+      org.hbp.join: "${HBP_TEACHER_JOIN_DIGEST:-}"
     volumes:
+      - ${HBP_CONFIG}/joins/teacher:/run/hbp-join:ro
       - host-home:/srv/hbp/host
       - models:/srv/hbp/models:ro
     networks: [world]

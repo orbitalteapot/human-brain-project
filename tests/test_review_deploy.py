@@ -713,3 +713,37 @@ def test_the_owners_tools_in_the_lifes_network_mount_only_the_tokens_they_need(t
                                                                  "world-being-token"]
     owner = [v for v in services["owner"]["volumes"] if v.endswith(":/srv/hbp/owner/.config/hbp:ro")]
     assert owner == [f"{home}:/srv/hbp/owner/.config/hbp:ro"]
+
+
+def test_join_codes_reach_their_hosts_as_files_never_in_an_environment_or_on_a_command_line(tmp_path, monkeypatch,
+                                                                                           capsys):
+    """A join code carries the device's secret and beacon key (its link to the life is TLS with that
+    pre-shared key). The feature host's and the teacher's were in compose.env, in their containers'
+    environment (``docker inspect`` shows it) and on their command line (``entry.sh``: ``--join "$CODE"``,
+    which ``ps`` shows every account on the machine), and ``./hbp compose config`` (the guide's trouble table
+    asks for it) printed them. Each now reaches its host as a file of its own (``~/.config/hbp/joins/NAME``,
+    mounted read-only, the host reading ``--join file:...``), its digest alone in compose.env (so a new code
+    starts the host again), and ./hbp compose config redacts any code it would print."""
+    pytest.importorskip("yaml")
+    import test_wiring
+
+    cfg = _set_up_the_pc(tmp_path, monkeypatch)
+    home = tmp_path / "hbp"
+    code = cfg["gpu"]["features_join"]
+    deployed = test_wiring.render(cfg, home)
+    features = deployed["services"]["features"]
+    assert code not in (home / "compose.env").read_text()
+    assert code not in json.dumps(features["environment"])
+    mount = features["volumes"]["/run/hbp-join"]
+    assert mount["read_only"] and (Path(mount["source"]) / "join").read_text().strip() == code
+    line = test_wiring.entry_command("features", "brain.regionparallel host")
+    assert '--join "file:$JOIN"' in line and "HBP_FEATURES_JOIN" not in line
+    assert "\nJOIN=/run/hbp-join/join\n" in test_wiring.ENTRY
+    from brain.distributed.devices import read_join
+
+    assert read_join(f"file:{Path(mount['source']) / 'join'}") == code
+    monkeypatch.setattr(hbp.Docker, "run", lambda self, command, check=True, input=None, capture=False, cwd=None:
+                        hbp.subprocess.CompletedProcess(command, 0, f"HBP_X: {code}\nok: hbpgw1.{'A' * 40}\n", ""))
+    _run(tmp_path, monkeypatch, "compose", "config")
+    out = capsys.readouterr().out
+    assert code not in out and "hbpgw1.AAAA" not in out and "redacted" in out

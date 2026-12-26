@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import importlib.machinery
 import importlib.util
+import json
 import re
 import shlex
 import sys
@@ -460,17 +461,21 @@ def test_every_machine_is_wired_as_its_capabilities_need(machine, tmp_path, monk
 
     if "gpu" in roles:
         hosts = hbp.gpu_hosts(cfg)
-        for host, join in (("features", "HBP_FEATURES_JOIN"), ("teacher", "HBP_TEACHER_JOIN")):
+        for host in ("features", "teacher"):
             if host in hosts and cfg["gpu"].get(f"{host}_join"):
-                assert services[host]["environment"][join] == cfg["gpu"][f"{host}_join"]
+                # Its join code: a file of its own, read-only, never in its environment.
+                mount = services[host]["volumes"]["/run/hbp-join"]
+                assert mount["read_only"] and Path(mount["source"]) == tmp_path / "hbp" / "joins" / host
+                assert (Path(mount["source"]) / "join").read_text().strip() == cfg["gpu"][f"{host}_join"]
+                assert cfg["gpu"][f"{host}_join"] not in json.dumps(services[host]["environment"])
             else:
                 assert host not in services
         if "teacher" in services:                 # the teacher its card serves, as entry.sh starts it
             plan = hbp.machines().GPU_PCS[hbp.gpu_card(cfg)]
             words = shell_words(entry_command("teacher", "brain.distributed worker"),
-                                services["teacher"]["environment"])
+                                dict(services["teacher"]["environment"], JOIN="/run/hbp-join/join"))
             assert words[words.index("--models") + 1] == plan["teacher"]
-            assert words[words.index("--join") + 1] == cfg["gpu"]["teacher_join"]
+            assert words[words.index("--join") + 1] == "file:/run/hbp-join/join"
 
     # The core across machines: on the core link, and only there.
     if hbp.core_on_spark(cfg):
@@ -504,13 +509,17 @@ def test_every_machine_is_wired_as_its_capabilities_need(machine, tmp_path, monk
             assert "deploy" not in shard
         assert shard["command"] == ["core-shard"] and shard["user"] == f"{provision.HOST}:{provision.HOST}"
         assert shard["volumes"]["/srv/hbp/host"]["source"] == "host-home"
-        assert shard["environment"]["HBP_CORE_JOIN"] == gpu["core_join"]
+        # Its join code: a file of its own, read-only, never in its environment.
+        assert shard["volumes"]["/run/hbp-join"]["read_only"]
+        assert (Path(shard["volumes"]["/run/hbp-join"]["source"]) / "join").read_text().strip() == gpu["core_join"]
+        assert gpu["core_join"] not in json.dumps(shard["environment"])
         # Its process, as entry.sh starts it, parsed by the shard's own parser.
+        join = Path(shard["volumes"]["/run/hbp-join"]["source"]) / "join"
         words = [w for w in shell_words(entry_command("core-shard", "brain.regionparallel shard"),
-                                        shard["environment"]) if w != "$@"]      # (no arguments of its own)
+                                        dict(shard["environment"], JOIN=str(join))) if w != "$@"]
         assert words[:4] == ["python", "-m", "brain.regionparallel", "shard"]
         parsed = _shard_args(words[4:])
-        assert parsed.join == "env:HBP_CORE_JOIN" and parsed.forever
+        assert parsed.join == gpu["core_join"] and parsed.forever
         assert parsed.spark == gpu["core_spark"] and parsed.link == gpu["core_address"]
         assert parsed.core_link == [gpu["core_link"]]
         assert str(parsed.status).startswith("/srv/hbp/host/") and str(parsed.spool).startswith("/srv/hbp/host/")
@@ -745,10 +754,9 @@ def _shard_args(words: List[str]):
     def run_shard(code, spark, link, networks, **kw):
         seen.update(code=code, spark=spark, link=link, networks=networks, **kw)
 
-    with mock.patch("brain.regionparallel.pipeline.run_shard", run_shard), \
-            mock.patch.dict("os.environ", {"HBP_CORE_JOIN": "hbp1.core"}):
+    with mock.patch("brain.regionparallel.pipeline.run_shard", run_shard):
         shard_main.shard(words)
-    return argparse.Namespace(join="env:HBP_CORE_JOIN" if seen["code"] == "hbp1.core" else seen["code"],
+    return argparse.Namespace(join=seen["code"],
                               spark=seen["spark"], link=seen["link"], core_link=list(seen["networks"]),
                               forever=seen["forever"], status=seen["status"], spool=seen["spool"])
 
