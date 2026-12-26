@@ -46,7 +46,7 @@ import shutil
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple, Union
 
 import numpy as np
 
@@ -1138,27 +1138,8 @@ def forget(root: PathLike, names: Iterable[str], record: Optional[ResearchRecord
         counts["bodies"] += len(removed)
         if dry_run:
             continue
-
-        def change(line: Dict[str, Any]) -> Dict[str, Any]:
-            state = line.get("s")
-            if not isinstance(state, dict):
-                return line
-            bodies = state.get("bodies") or {}
-            for key in removed:
-                bodies.pop(key, None)
-            for body in bodies.values():
-                if isinstance(body, dict):
-                    if body.get("at") in removed:
-                        body["at"] = None
-                    if isinstance(body.get("doing"), str):
-                        body["doing"] = redact(body["doing"])
-            for thing in (state.get("things") or {}).values():
-                if isinstance(thing, dict) and thing.get("by") in removed:
-                    thing["by"] = None
-            return line
-
         before = sn.sha256_file(path)
-        after = _rewrite(path, path, change)
+        after = _rewrite(path, path, _without_bodies(removed, redact))
         index = path.parent / sn.INDEX
         entry: Dict[str, Any] = {}
         if index.exists():
@@ -1174,6 +1155,30 @@ def forget(root: PathLike, names: Iterable[str], record: Optional[ResearchRecord
             base.update(file=name, path=str(path), sha256=after["sha256"], bytes=after["bytes"])
             seal(record, [base], supersedes=before, reason="forget")
     return counts
+
+
+def _without_bodies(removed: Set[str], redact: Callable[[str], str]) -> Callable[[Dict[str, Any]], Dict[str, Any]]:
+    """The change ``forget`` makes to each line of a snapshot file: the bodies ``removed`` (by
+    their keys) taken out of its frame, what pointed at them (a gesture at them, a thing they
+    held) cleared, and their names in what others were doing redacted."""
+    def change(line: Dict[str, Any]) -> Dict[str, Any]:
+        state = line.get("s")
+        if not isinstance(state, dict):
+            return line
+        bodies = state.get("bodies") or {}
+        for key in removed:
+            bodies.pop(key, None)
+        for body in bodies.values():
+            if isinstance(body, dict):
+                if body.get("at") in removed:
+                    body["at"] = None
+                if isinstance(body.get("doing"), str):
+                    body["doing"] = redact(body["doing"])
+        for thing in (state.get("things") or {}).values():
+            if isinstance(thing, dict) and thing.get("by") in removed:
+                thing["by"] = None
+        return line
+    return change
 
 
 # ------------------------------------------------------------------ the command

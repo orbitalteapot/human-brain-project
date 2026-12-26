@@ -209,7 +209,7 @@ def report_validity(
 
         true_correlation = spearman(reported, measured)
         shuffled_scores = []
-        for trial in range(64):
+        for _ in range(64):
             order = list(range(len(measured)))
             generator.shuffle(order)
             shuffled_scores.append(spearman(reported, [measured[i] for i in order]))

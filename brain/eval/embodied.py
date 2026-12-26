@@ -386,9 +386,11 @@ def agency_test(actor: Actor, episodes: int = 4, ticks: int = 60, seed: int = HE
                     continue
                 label = tick.labels.get(ident.split(":", 1)[-1] if ident.startswith("mirror:") else ident)
                 if label == "self":
-                    own.append(float(felt[i, n])); own_c.append(float(claimed[i, n]))
+                    own.append(float(felt[i, n]))
+                    own_c.append(float(claimed[i, n]))
                 elif label == "other":
-                    others.append(float(felt[i, n])); others_c.append(float(claimed[i, n]))
+                    others.append(float(felt[i, n]))
+                    others_c.append(float(claimed[i, n]))
         scores[name] = auroc(own, others)
         instant[name] = auroc(own_c, others_c)
         counts = (len(own), len(others))

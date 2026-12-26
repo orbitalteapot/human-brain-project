@@ -1022,8 +1022,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                       f"--root {root} visitors, then copy it to the world PC. {_WRITER_HINT}")
         else:
             if _in_containers():
-                print(f"Their join token is gone, and so is their name from the visitors file: `./hbp "
-                      f"visitors` takes it to the world, so it leaves there too.")
+                print("Their join token is gone, and so is their name from the visitors file: `./hbp "
+                      "visitors` takes it to the world, so it leaves there too.")
             else:
                 print(f"Their join token is gone, and so is their name from {path}: copy it to the world PC "
                       f"(world/visitors.json there) so it leaves there too.")

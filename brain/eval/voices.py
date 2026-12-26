@@ -85,7 +85,7 @@ def utterance(speaker: Speaker, rng: np.random.Generator, seconds: Optional[floa
     bounds = np.sort(rng.uniform(0, frames, syllables - 1)).astype(int)
     vowel_of = np.zeros(frames, dtype=int)
     starts = np.concatenate([[0], bounds])
-    for i, start in enumerate(starts):
+    for start in starts:
         vowel_of[start:] = rng.integers(len(VOWELS))
     targets = VOWELS[vowel_of] * speaker.scale
     kernel = np.ones(9) / 9                                # glide between vowels

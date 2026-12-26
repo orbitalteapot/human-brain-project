@@ -547,9 +547,14 @@ def line_chart(title: str, subtitle: str, x: Sequence[float], series: Sequence[T
                  f'style="display:none"/>')
     parts.extend(f'<circle class="hover-dot" r="4" fill="{slot(k)}" stroke="var(--surface)" stroke-width="2" '
                  f'style="display:none"/>' for k in range(len(ys)))
-    label = (lambda v: f"{v:+.1f} s" if x_kind == "offset" else
-             dt.datetime.fromtimestamp(v, dt.timezone.utc).strftime("%Y-%m-%d") if x_kind == "day" else
-             when(v) + " UTC")
+    def label(v: float) -> str:
+        """How an x value reads in the tooltip and the table view."""
+        if x_kind == "offset":
+            return f"{v:+.1f} s"
+        if x_kind == "day":
+            return dt.datetime.fromtimestamp(v, dt.timezone.utc).strftime("%Y-%m-%d")
+        return when(v) + " UTC"
+
     payload = {"x": [round(frame.x(v), 2) for v in bx], "label": [label(v) for v in bx],
                "left": frame.plot_left, "right": frame.plot_right, "width": width,
                "series": [{"name": name, "color": slot(k),

@@ -173,7 +173,7 @@ def heard_data(heard) -> Tuple[Dict[str, Any], str]:
 # The life's page knows (typed, or its microphone's speech and how sure its ear was); the
 # life, which records the turn where it wraps the Mind, does not: ``reaching`` says it for
 # the turn, ``reached`` reads it.
-_REACHED: "contextvars.ContextVar[Dict[str, Any]]" = contextvars.ContextVar("reached", default={})
+_REACHED: "contextvars.ContextVar[Optional[Dict[str, Any]]]" = contextvars.ContextVar("reached", default=None)
 
 
 @contextlib.contextmanager
@@ -193,7 +193,7 @@ def reaching(source: str, confidence: Optional[float] = None, **more: Any):
 
 def reached() -> Dict[str, Any]:
     """How the words of the turn being taken reached it (``reaching``), or {} when nobody said."""
-    return dict(_REACHED.get())
+    return dict(_REACHED.get() or {})
 
 
 def plain(value: Any) -> Any:

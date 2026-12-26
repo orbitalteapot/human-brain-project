@@ -807,11 +807,10 @@ def _sessions(root: Path, ids: Sequence[str], infos: Dict[str, Dict[str, Any]],
         end = ends.get(sid)
         chained = (begin or {}).get("data") or {}
         source = "chain" if begin is not None else "file"
-        def pick(key: str, default: Any = None) -> Any:
-            if begin is not None:
-                return chained.get(key, default)
-            return info.get(key, default)
-        names, roles, count = _participants(pick("participants", []))
+        # What the session said of itself: its begin row's data when the chain has the row,
+        # else its file.
+        said = chained if begin is not None else info
+        names, roles, count = _participants(said.get("participants", []))
         started = begin["t"] if begin is not None else info.get("started")
         ended = end["t"] if end is not None else info.get("ended")
         reason = ((end or {}).get("data") or {}).get("reason") if end is not None else info.get("end_reason")
@@ -819,9 +818,9 @@ def _sessions(root: Path, ids: Sequence[str], infos: Dict[str, Dict[str, Any]],
         nobody = ended is not None and str(reason or "") in ENDED_BY and not (end or {}).get("who")
         rows_in = int(counts.get(sid, 0))
         records.append({
-            "id": sid, "title": pick("title", ""), "protocol": pick("protocol", ""),
+            "id": sid, "title": said.get("title", ""), "protocol": said.get("protocol", ""),
             "participant_names": names, "participant_roles": roles, "participants": count,
-            "learn": pick("learn", True), "live": pick("live", True), "notes": pick("notes", ""),
+            "learn": said.get("learn", True), "live": said.get("live", True), "notes": said.get("notes", ""),
             "started": started, "ended": ended,
             "duration_s": (float(ended) - float(started)) if ended is not None and started is not None else None,
             "end_reason": reason, "ended_by": str(reason) if nobody else "", "open": ended is None,

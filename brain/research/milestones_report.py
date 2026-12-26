@@ -404,12 +404,15 @@ def milestones_report(data: ResearchData, identified: bool = False, definitions:
     by_id = {r.id: r for r in assessment.milestones}
     charts = [trajectory_chart(t, life, by_id.get(t.milestone), int(definitions.settings["smooth_days"]))
               for t in assessment.trajectories]
+    # Built apart, not inside the f-string below: a quote of the f-string's own kind inside
+    # its braces parses only on Python 3.12 and later, and ./hbp runs on 3.9 and newer.
+    drawn = "".join(charts) if charts else '<p class="empty">No trajectories defined.</p>'
     body.append('<section class="card"><h2>Trajectories</h2><p class="sub">One number per measured day on its age. The '
                 'trend is the mean of the daily values in a centred window; the band its 95% t-interval. Change points '
                 'are found by binary segmentation, each kept only if a permutation test of the best split gives '
                 f'p &lt; {definitions.settings["alpha"]:g} (deeper splits at a stricter level); a level stretch of '
                 f'{definitions.settings["plateau_days"]} days or more is a plateau.</p>'
-                f'<div class="grid2">{"".join(charts) if charts else '<p class="empty">No trajectories defined.</p>'}'
+                f'<div class="grid2">{drawn}'
                 '</div></section>')
     body.append(periods(assessment))
     body.append(_record_card(data))

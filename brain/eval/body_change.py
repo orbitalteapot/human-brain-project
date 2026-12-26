@@ -245,9 +245,9 @@ def drop_and_recovery(rows: Sequence[Dict[str, float]]):
         if worse:
             dropped.append(f"{label}: {b:.3f} -> {a:.3f}")
             if last is not None:
-                l = last[key]
-                back = l >= b if higher else l <= b
-                recovered.append(f"{label}: {a:.3f} -> {l:.3f} after {int(last['step'])} steps "
+                end = last[key]
+                back = end >= b if higher else end <= b
+                recovered.append(f"{label}: {a:.3f} -> {end:.3f} after {int(last['step'])} steps "
                                  f"({'back to or past' if back else 'short of'} {b:.3f})")
     return dropped, recovered
 
