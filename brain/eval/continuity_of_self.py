@@ -615,8 +615,9 @@ class Verdict:
         """The verdict in one sentence for the owner."""
         if self.passed:
             return "it is still itself: every measure within what an ordinary night changes"
-        parts = list(self.lost) + [f"{m} changed {v:.4g} (an ordinary night: at most {t / MARGIN:.4g}; "
-                                   f"threshold {t:.4g})" for m, v, t in self.broken]
+        parts = list(self.lost) + [f"{m} changed {v:.4g}, past its threshold {t:.4g} ({MARGIN:g} times the "
+                                   f"most an ordinary night changed it, never under {FLOOR:g})"
+                                   for m, v, t in self.broken]
         return self.reason or ("it did not stay itself: " + "; ".join(parts))
 
 

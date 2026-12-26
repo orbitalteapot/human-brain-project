@@ -16,7 +16,8 @@ test suite's tiny brain, so the numbers in docs/growing-up.md are measured, not 
    consolidate phase does, its forgetting guard at the night's own 2%);
 4. **steps judged against them** (``guarded``): a layer deeper, a wider feed-forward and a
    larger memory (``brain/growth/ops.py``: function-preserving), then a careless layer (a copy
-   of its first whose output projections were not zeroed: not function-preserving), and a
+   of its first whose output projections were not zeroed: not function-preserving; judged by
+   how much it changes the being, against a night), a move that lost the people memory, and a
    change of its eyes' encoder whose face views were not made again — the last two must be
    undone.
 
@@ -150,6 +151,21 @@ def new_eyes(memory, space: str = "face:base", to: str = "face:large"):
     return Undo()
 
 
+def lost_people(memory):
+    """A move that lost the people memory's file: it knows no one (the battery must undo it)."""
+    held = dict(memory.people), dict(memory.banks)
+    memory.people.clear()
+    memory.banks.clear()
+
+    class Undo:
+        detail = "a move that lost the people it knows"
+
+        def take_back(self):
+            memory.people.update(held[0])
+            memory.banks.update(held[1])
+    return Undo()
+
+
 def run(work: Path, nights: int = 5, infancy: int = 300, relive: int = 24, consolidate: int = 24,
         seed: int = 0, log=print) -> Dict[str, Any]:
     """The whole measurement (the module docstring); its numbers as a dict."""
@@ -218,12 +234,13 @@ def run(work: Path, nights: int = 5, infancy: int = 300, relive: int = 24, conso
         ("widen", lambda: ops.widen(trainer, fold=True)),
         ("memory", lambda: ops.grow_memory(trainer, [store])),
         ("careless layer", lambda: careless_layer(trainer)),
+        ("a move that lost its people", lambda: lost_people(memory)),
         ("new eyes, faces not made again", lambda: new_eyes(memory)),
     ]
     for name, step in steps:
         layers = ops.layer_count(trainer.model)
-        watched = battery.guarded(step, being, log_path, kind="growth" if "eyes" not in name else "senses",
-                                  what=name, say=log)
+        kind = "senses" if "eyes" in name else "move" if "move" in name else "growth"
+        watched = battery.guarded(step, being, log_path, kind=kind, what=name, say=log)
         out["steps"].append({"step": name, "changes": watched.row["drift"]["changes"],
                              "lost": watched.row["drift"]["lost"], "passed": watched.verdict.passed,
                              "undone": watched.undone, "layers_before": layers,
