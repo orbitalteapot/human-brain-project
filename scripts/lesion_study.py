@@ -34,7 +34,7 @@ import os
 import sys
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 ROOT = Path(__file__).resolve().parents[1]
 for extra in (ROOT, ROOT / "scripts", ROOT / "tests"):
@@ -524,7 +524,24 @@ def draw(data: Dict[str, Any], theme: str) -> str:
     findings = data["findings"]["parts"]
     left, top, cell_w, cell_h, verdict_w = 230, 150, 62, 26, 300
     width = int(left + cell_w * len(probes) + verdict_w + 30)
-    height = int(top + cell_h * len(parts) + 150)
+    # Below the matrix: the probes still waiting for their part, those not measured, and the
+    # double dissociations, each wrapped to the picture's width.
+    footer: List[Tuple[str, bool]] = []
+    waiting = data.get("waiting") or {}
+    if waiting:
+        footer += [(line, False) for line in bd.wrap(
+            "Waiting for their part: " + "; ".join(f"{n} ({' / '.join(w['waits_for'][:2])})"
+                                                   for n, w in waiting.items()), width - 48, 11.5)]
+    for name, p in data["probes"].items():
+        if p.get("missing"):
+            footer += [(line, False) for line in bd.wrap(f"{name}: not measured, {p['missing']}", width - 48, 11.5)]
+    dds = data["findings"].get("double_dissociations") or []
+    if dds:
+        footer += [(line, True) for line in bd.wrap(
+            f"Double dissociations ({len(dds)}): " + "; ".join(
+                f"{d['parts'][0]} / {d['parts'][1]} on {d['jobs'][0]} / {d['jobs'][1]}" for d in dds),
+            width - 48, 11.5)]
+    height = int(top + cell_h * len(parts) + 40 + 18 * len(footer) + 20)
     svg = bd.Svg(width, height, theme, "Lesions: which part does which job",
                  "A row per part of the brain's map, a column per probe; each cell the share of the intact "
                  "brain's above-chance score its lesion costs.")
@@ -557,8 +574,10 @@ def draw(data: Dict[str, Any], theme: str) -> str:
             cell = row.get(name) or {}
             deficit = cell.get("deficit")
             home = key in data["probes"][name]["homes"]
+            ink = t["ink"]
             if deficit is None:
-                svg.rect(x + 1, y + 1, cell_w - 2, cell_h - 2, r=3, fill=t["band"], layer="back")
+                svg.rect(x + 1, y + 1, cell_w - 2, cell_h - 2, r=3, fill=t["band"], stroke=t["stroke"],
+                         sw=0.8, layer="back")
                 svg.text(x + cell_w / 2, y + cell_h * 0.66, "—", 10, fill=t["ink2"], anchor="middle")
             else:
                 share = max(0.0, min(1.0, float(deficit)))
@@ -571,7 +590,8 @@ def draw(data: Dict[str, Any], theme: str) -> str:
                 ink = "#ffffff" if share > 0.55 else t["ink"]
                 svg.text(x + cell_w / 2, y + cell_h * 0.66, f"{deficit:.2f}", 10.5, fill=ink, anchor="middle")
             if home:
-                svg.text(x + 6, y + 10, "▲", 7, fill=t["ink"], anchor="middle")
+                svg.text(x + 9, y + cell_h * 0.66, "▲", 8, fill=ink if deficit is not None else t["ink"],
+                         anchor="middle")
         verdict = findings.get(key, {})
         words = verdict.get("verdict", "")
         detail = verdict.get("own") or verdict.get("elsewhere") or verdict.get("hits") or []
@@ -579,20 +599,9 @@ def draw(data: Dict[str, Any], theme: str) -> str:
         svg.text(left + cell_w * len(probes) + 12, y + cell_h * 0.66, bd.fit(text, verdict_w - 10, 11), 11,
                  fill=t["ink2"] if words in ("no deficit",) else t["ink"])
     y = top + cell_h * len(parts) + 30
-    waiting = data.get("waiting") or {}
-    if waiting:
-        svg.text(24, y, "Waiting for their part: " + ", ".join(f"{n} ({' / '.join(w['waits_for'][:2])})"
-                                                              for n, w in waiting.items()), 11.5, fill=t["ink2"])
-        y += 20
-    missing = {n: p["missing"] for n, p in data["probes"].items() if p.get("missing")}
-    for name, why in missing.items():
-        svg.text(24, y, f"{name}: not measured — {why}", 11.5, fill=t["ink2"])
+    for line, ink in footer:
+        svg.text(24, y, line, 11.5, fill=t["ink"] if ink else t["ink2"])
         y += 18
-    dds = data["findings"].get("double_dissociations") or []
-    if dds:
-        svg.text(24, y, "Double dissociations: " + "; ".join(f"{d['parts'][0]}/{d['parts'][1]} on "
-                                                             f"{d['jobs'][0]}/{d['jobs'][1]}" for d in dds[:6]),
-                 11.5)
     return svg.render()
 
 
