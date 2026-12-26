@@ -484,3 +484,22 @@ def test_the_reference_world_and_compose_leave_dockers_networks_out(monkeypatch)
     world_env = compose["services"]["world"]["environment"]
     assert world_env["HBP_NOT_HOME"] == "${HBP_NOT_HOME:-}"
     assert "${HBP_NET_WORLD" in world_env["HBP_HOME_NETS"] and "${HBP_NET_LIFE" in world_env["HBP_HOME_NETS"]
+
+
+ADDRESSES = ["fd::1", "fe8::1", "fc::1", "[fd00::1]", "fd12::1", "fe80::1%eth0", "febf::1", "fec0::1",
+             "::ffff:192.168.1.20", "::ffff:8.8.8.8", "::", "0.0.0.0", "100.64.0.1", "100.128.0.1", "10.1.2.3",
+             "172.31.255.255", "172.32.0.1", "8.8.8.8", "::1", "[::1]", "2001:db8::1"]
+
+
+@needs_godot
+def test_the_godot_home_check_reads_the_address_not_its_text():
+    """minds.gd home_address agrees with world/home_network.py private_address: an IPv6
+    address is tested parsed, not by how its text begins ("fd::1" is 00fd::1 and "fe8::1"
+    0fe8::1, neither unique-local nor link-local; "[fd00::1]" in brackets is home)."""
+    from world.home_network import private_address
+
+    done = subprocess.run([GODOT, "--headless", "--path", str(PROJECT), "--script", str(CHECKS), "--", "peers",
+                           "-", "-", *ADDRESSES], capture_output=True, text=True, timeout=120)
+    line = next((x for x in done.stdout.splitlines() if x.startswith("CHECKS ")), None)
+    assert line is not None, done.stdout[-3000:] + done.stderr[-3000:]
+    assert json.loads(line[len("CHECKS "):])["home"] == {a: private_address(a) for a in ADDRESSES}

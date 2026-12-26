@@ -108,26 +108,27 @@ static func base_of(endpoint_url: String) -> String:
 	return b
 
 
+# The home ranges, and only these: world/home_network.py's HOME_RANGES.
+const HOME_RANGES := ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16",
+	"100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10"]
+static var _home_ranges: Array = []
+
+
 ## A private, loopback, link-local or private-overlay (100.64.0.0/10) address — the same
-## ranges as world/home_network.py.
+## ranges as world/home_network.py, tested on the parsed address (``address_bytes``: in
+## brackets, with a zone, IPv4-mapped), not on how it is written: "fd::1" is 00fd::1, not a
+## unique-local address, and "[fd00::1]" is one.
 static func home_address(address: String) -> bool:
-	var low = address.strip_edges().to_lower()
-	if low.contains(":"):
-		if low == "::1":
+	if _home_ranges.is_empty():
+		for text in HOME_RANGES:
+			_home_ranges.append(parse_range(text))
+	var bytes := address_bytes(address)
+	if bytes.is_empty():
+		return false
+	for r in _home_ranges:
+		if in_range(bytes, r):
 			return true
-		if low.begins_with("::ffff:"):
-			return home_address(low.substr(7))
-		for prefix in ["fe8", "fe9", "fea", "feb", "fc", "fd"]:
-			if low.begins_with(prefix):
-				return true
-		return false
-	var q = low.split(".")
-	if q.size() != 4:
-		return false
-	var a = int(q[0])
-	var b = int(q[1])
-	return a == 10 or a == 127 or (a == 172 and b >= 16 and b <= 31) or (a == 192 and b == 168) \
-		or (a == 169 and b == 254) or (a == 100 and b >= 64 and b <= 127)
+	return false
 
 
 ## An IP address as its bytes, as world/home_network.py's ipaddress reads it: 4 for IPv4, 16
