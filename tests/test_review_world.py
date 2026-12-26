@@ -725,3 +725,30 @@ def test_a_fast_step_does_not_pass_through_a_wall():
     obs = world.act("Ada", Action(forward=1.0))
     assert agent.x < 5.0, f"walked through the wall to x = {agent.x:.2f}"
     assert any("bumped" in e for e in obs.events)
+
+
+def test_the_snapshots_format_says_what_is_written(tmp_path):
+    """The format promised a ``session`` line when a research session begins, which neither
+    world writes: a session's beginning is a new segment whose head lists it. Every kind of
+    line written is described, and the session line as it is."""
+    import re
+
+    from world import snapshots
+    from world.snapshots import SnapshotWriter, lines
+
+    world = World(seed=0, start="12:00", people=False)
+    world.join("Ada")
+    writer = SnapshotWriter(tmp_path, rate=5.0, mode="session", fsync=False).attach(world)
+    writer.begin_session("s-1")
+    world.step(3)
+    sealed = writer.end_session("s-1")
+    writer.close()
+    written = [line for info in sealed for line in lines(tmp_path / info["file"])]
+    doc = snapshots.__doc__
+    for kind in {line["k"] for line in written}:
+        assert f'"k": "{kind}"' in doc, kind
+    session = [line for line in written if line["k"] == "session"]
+    assert session and all(set(line) == {"k", "n", "t", "end"} for line in session)
+    described = re.search(r'\{"k": "session"[^}]*\}', doc).group(0)
+    assert '"begin"' not in described and '"end"' in described, described
+    assert written[0]["k"] == "head" and written[0]["sessions"] == ["s-1"]
