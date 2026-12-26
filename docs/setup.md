@@ -363,8 +363,10 @@ part. The brain (the life) and the world move with everything they keep, `./hbp 
 file's digest, sent over the home network, landed and checked on the new machine (the record's
 chain continuous, nothing missing, the checkpoint and the memories loading), then started there;
 if anything fails it runs where it was, as it was, and the old machine keeps its volumes either
-way. The new machine must be set up for the part first (`./hbp setup spark` or `./hbp setup world`
-there, without `./hbp up`). The agents' link uses TLS with a pre-shared key: a Python 3.13 or
+way. The new machine must be set up for the part first, with its volumes left empty for it
+(`./hbp setup spark --no-build` or `./hbp setup world --no-build` there, then `./hbp build`: not
+`./hbp up`, nor setup without `--no-build`, which fill them, and a move never lands over anything).
+The agents' link uses TLS with a pre-shared key: a Python 3.13 or
 newer on each machine (`python3.13`; `./hbp up` says when there is none).
 
 **To see it without the machines:** `python -m brain.console.demo --set owner` (stand-in machines:

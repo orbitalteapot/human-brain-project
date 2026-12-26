@@ -1,0 +1,438 @@
+"""A review of the deployment (./hbp, deploy/, brain/console/, brain/placement.py) against the first
+deployment's guide (docs/first-deployment.md): the owner's PC (two Pascal cards, 128 GB, one machine for
+every role) and what moves between the house's machines. Each test pins a defect found in review: it
+failed on the code as it was, for the reason its docstring gives.
+
+No Docker, no GPU: ./hbp runs dry (its commands recorded), nvidia-smi and the machine's memory are
+stand-ins, as tests/test_cpu_life.py and tests/test_moves.py do.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_hbp import _run, hbp  # noqa: E402
+
+from brain.growth import fit  # noqa: E402
+
+#: The owner's PC as nvidia-smi says it: a GTX 1080 (card 0) and a GTX 1070 (card 1), both Pascal.
+OWNER_GPUS = [{"name": "NVIDIA GeForce GTX 1080", "memory_gib": 8.0, "unified": False, "capability": "6.1"},
+              {"name": "NVIDIA GeForce GTX 1070", "memory_gib": 8.0, "unified": False, "capability": "6.1"}]
+
+
+def _owner_machine(monkeypatch):
+    """This test's machine is the owner's PC: two Pascal cards, 128 GB, an old 12-core Xeon."""
+    monkeypatch.setattr(hbp, "_nvidia_gpus", lambda: [dict(g) for g in OWNER_GPUS])
+    monkeypatch.setattr(hbp, "machine_resources", lambda: {
+        "host": "owner", "cores": 24, "memory_gib": 128.0, "gpus": [dict(g) for g in OWNER_GPUS], "docker": True,
+        "cpu": fit._cpu_spec("12x2.7avx")})
+    monkeypatch.setattr(hbp.socket, "gethostname", lambda: "owner")
+
+
+def _join_code(address: str = "10.231.1.10:47475") -> str:
+    """A join code as ``python -m brain.distributed pair`` prints one (brain/distributed/devices.py's
+    layout: version, device id, secret and beacon key, the address, a checksum)."""
+    text = address.encode()
+    raw = bytes([1]) + bytes(range(8)) + bytes(64) + bytes([len(text)]) + text
+    raw += hashlib.sha256(raw).digest()[:4]
+    return "brain1." + base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def _set_up_the_pc(tmp_path, monkeypatch):
+    """docs/first-deployment.md, step 1 on the owner's PC: ./hbp setup all with the Pascal cards, then the
+    senses' feature host beside it, joined by the code ./hbp pair gpu-pc printed."""
+    _owner_machine(monkeypatch)
+    code, _ = _run(tmp_path, monkeypatch, "setup", "all", "--gpu", "--preset", "small-donor", "--owner-name", "Kari",
+                   "--address", "owner", "--anchors", "", "--yes", "--no-build", "--owner-uid", "1000")
+    assert code == 0
+    code, _ = _run(tmp_path, monkeypatch, "setup", "all", "--join", _join_code(), "--no-build")
+    assert code == 0
+    cfg = hbp.load(tmp_path / "hbp")
+    cfg["_home"] = str(tmp_path / "hbp")
+    assert "features" in hbp.role_profiles(cfg)          # the feature host runs here, beside the life
+    return cfg
+
+
+# ------------------------------------------------------------------ step 5: ./hbp enrol on one machine
+def test_enrol_on_one_machine_starts_the_feature_host_that_makes_the_voice_print(tmp_path, monkeypatch):
+    """Step 5 (before the life's first moment): "The voice print is made by the senses' speaker model:
+    on the PC's CPU now". The enrolment's speaker model is served by the feature host, which connects
+    to the enrolment's feature port (scripts/enrol_owner.py ``encoder_source``). On one machine that host
+    is a container here (profile features), which nothing has started before the first ./hbp up: ./hbp
+    enrol started only the door, so the enrolment waited its 30 s for a host that never came and
+    enrolled the owner by signature alone, with no voice print. It must start the feature host here too,
+    before the enrolment, and wait for it long enough to connect (its backoff is up to 45 s)."""
+    _set_up_the_pc(tmp_path, monkeypatch)
+    voice = tmp_path / "me.wav"
+    voice.write_bytes(b"RIFF")
+    _, ran = _run(tmp_path, monkeypatch, "enrol", "--voice", str(voice))
+    enrol = next(i for i, c in enumerate(ran) if "scripts/enrol_owner.py" in c)
+    started = [c for c in ran[:enrol] if "up" in c and "-d" in c]
+    assert any("features" in c[c.index("up"):] for c in started), started
+    words = ran[enrol]
+    assert "--feature-wait" in words and float(words[words.index("--feature-wait") + 1]) >= 60
+
+
+# ------------------------------------------------------------------ step 4: ./hbp fit --measure --apply
+def _measured(fastest_card):
+    """What ``fit --measure`` found on the owner's PC: the CPU, then the offload path on each card, the
+    one on ``fastest_card`` a little faster (the 1070 can time faster than the 1080, as when the 1080
+    drives the desktop's display, or its slot is the slower one)."""
+    from brain.growth import speed
+
+    rows = [{"label": "cpu", "card": None, **speed.Speed("cpu", 2.5, 15.0, "measured").as_dict()}]
+    for card in (0, 1):
+        moment = 0.30 if card == fastest_card else 0.34
+        rows.append({"label": f"offload on card {card}", "card": card,
+                     **speed.Speed("offload:cuda:0", moment, 3.0, "measured").as_dict()})
+    return rows
+
+
+def test_fit_measure_apply_never_puts_the_brains_day_card_on_the_worlds(tmp_path, monkeypatch, capsys):
+    """Step 4: ``./hbp fit --measure --apply`` "takes the fastest path". It took the fastest card as the
+    brain's day card even where that card is the world's (card 1, the 1070: fit places the world there,
+    6 of its 8 GB), so by day the brain's offloaded layers and the world's rendering shared one 8 GB card
+    (CUDA out of memory for one of them, as the guide's table says) and the world lost --rest-render. The
+    brain's day card is the fastest card no other part runs on here; a faster one that is another part's
+    is said, not taken."""
+    _set_up_the_pc(tmp_path, monkeypatch)
+    monkeypatch.setattr(hbp, "fit_measure", lambda cfg, docker, preset: _measured(1))
+    monkeypatch.setattr(hbp, "measure_advisor", lambda cfg, docker, advisor: None)
+    code, _ = _run(tmp_path, monkeypatch, "fit", "--measure", "--apply", "--yes")
+    assert code == 0
+    plan = hbp.load_placement(tmp_path / "hbp")
+    world = plan["roles"]["world"]
+    assert world["machine"] == plan["brain"]["machine"] == "owner"
+    assert plan["brain"]["mode"] == "offload" and plan["brain"]["card"] != world["card"], plan
+    out = capsys.readouterr().out
+    assert "the world's" in out
+
+
+# ------------------------------------------------------------------ moving the life to another machine
+class _Compose:
+    """``./hbp`` as brain/console/volumes.py uses it (``H``), its compose commands recorded, not run."""
+
+    def __init__(self, profiles=("spark", "gate", "advisor", "world", "gpu", "gateway")):
+        self.profiles = list(profiles)
+
+    def compose(self, cfg, home, profiles):
+        return ["docker", "compose", "--project-name", cfg["project"]]
+
+    def role_profiles(self, cfg):
+        return list(self.profiles)
+
+
+def test_a_move_of_the_life_keeps_the_door_that_carries_its_own_link(tmp_path, monkeypatch):
+    """``./hbp move brain MACHINE``: every step after the pause is asked of the destination's agent over
+    its link, which reaches the console's manager through the door (the door's stream on agent.PORT to
+    the manager on the host's loopback: ``commands.door_stream``). The source's ``stop`` stopped every
+    container of the brain's (``placement.SERVICES``), the door among them: the link dropped with it, the
+    next step found the agent "not connected", and the life started again where it was. No move of the
+    life from the main machine could get past its pause. The door stays up while the life moves (it holds
+    nothing of the life; ``./hbp up`` there keeps it from starting once the life has moved away)."""
+    from brain.console import agent as AG
+    from brain.console import commands, volumes
+
+    assert f":{AG.PORT};" in commands.door_stream("0.0.0.0", "") and f"127.0.0.1:{AG.DOOR}" in \
+        commands.door_stream("0.0.0.0", "")                     # the agents' link comes in through the door
+    ran = []
+    monkeypatch.setattr(volumes.subprocess, "run", lambda command, **kw: ran.append(list(command)) or
+                        volumes.subprocess.CompletedProcess(command, 0, "", ""))
+    source = volumes.DockerSource(_Compose(), {"project": "hbp", "owner": {"uid": 1000, "gid": 1000}}, tmp_path,
+                                  lambda step, data: "")
+    source.stop("brain")
+    stopped = [w for c in ran if "stop" in c for w in c[c.index("stop") + 1:]]
+    assert "life" in stopped and "writer" in stopped
+    assert "door" not in stopped, stopped
+    source.start("brain")
+    started = [w for c in ran if "start" in c for w in c[c.index("start") + 1:]]
+    assert "life" in started and "door" not in started
+
+
+def _xeon_with(tmp_path, monkeypatch, enrolled):
+    """The owner's PC (the demo's xeon, where the life lives) with ``enrolled`` other machines, as
+    ./hbp place and ./hbp fit list them; its settings saved, nothing run."""
+    import time
+
+    from brain.console.demo import owner_set, spark_set
+
+    machines = {m["name"]: m for m in owner_set(time.time())["fit"]["machines"]}
+    machines.update({m["name"]: m for m in spark_set(time.time())["fit"]["machines"]})
+    cfg = hbp.defaults()
+    cfg.update(roles=["all"], variant="gpu", nets=hbp.choose_nets([]))
+    cfg["owner"].update(name="Kari", uid=1000, gid=1000)
+    cfg["spark"]["address"] = "xeon"
+    hbp.save(cfg, tmp_path / "hbp")
+    monkeypatch.setenv("HBP_HOME", str(tmp_path / "hbp"))
+    monkeypatch.setattr(hbp, "fit_here", lambda f, resources=None: fit.Machine.from_dict(machines["xeon"]))
+    listed = [fit.Machine.from_dict(machines[name]) for name in enrolled]
+    monkeypatch.setattr(hbp, "fit_enrolled", lambda cfg, home, docker, f: list(listed))
+    return listed
+
+
+def test_place_auto_never_moves_the_life_without_its_data(tmp_path, monkeypatch, capsys):
+    """``./hbp place --auto`` (the console's "place every part as ./hbp fit would") wrote fit's placement
+    whole: once a machine fit prefers for the brain is enrolled (a Spark), the plan said the brain is
+    there while its life (its checkpoint, its record, its memories) stayed in this machine's volumes,
+    and ./hbp up here then ran the life with another machine's settings (no offload, no lockstep). The
+    life and the world go to another machine only with their data (./hbp move); a plan that would place
+    either elsewhere is refused, saying so, and nothing is saved."""
+    from brain import placement as P
+
+    _xeon_with(tmp_path, monkeypatch, ["laptop"])
+    assert hbp.main(["--dry-run", "place", "--auto", "--yes", "--no-apply"]) == 0
+    before = P.load(tmp_path / "hbp", strict=True)
+    assert before["brain"]["machine"] == "xeon"
+    _xeon_with(tmp_path, monkeypatch, ["laptop", "spark"])
+    capsys.readouterr()
+    with pytest.raises(SystemExit, match="hbp move brain"):
+        hbp.main(["--dry-run", "place", "--auto", "--yes", "--no-apply"])
+    assert P.load(tmp_path / "hbp", strict=True) == before
+
+
+def test_fit_apply_never_moves_the_life_without_its_data(tmp_path, monkeypatch, capsys):
+    """``./hbp fit --apply`` (the console's "set the size a new brain is born with") wrote fit's placement
+    whole as well: with a Spark enrolled it put the brain there (and the world on another machine) in the
+    plan, without their data. As ``place --auto``: nothing is written, and it says ./hbp move."""
+    from brain import placement as P
+
+    _xeon_with(tmp_path, monkeypatch, ["laptop"])
+    monkeypatch.setattr(hbp, "fit_count", lambda *a, **k: (None, "not counted here"))
+    assert hbp.main(["--dry-run", "place", "--auto", "--yes", "--no-apply"]) == 0
+    before = P.load(tmp_path / "hbp", strict=True)
+    _xeon_with(tmp_path, monkeypatch, ["laptop", "spark"])
+    capsys.readouterr()
+    assert hbp.main(["--dry-run", "fit", "--apply", "--yes"]) == 0
+    assert P.load(tmp_path / "hbp", strict=True) == before
+    assert "./hbp move brain" in capsys.readouterr().out
+
+
+def test_a_moves_destination_is_told_to_set_up_without_filling_the_volumes_it_must_find_empty(tmp_path, monkeypatch):
+    """A move lands only in empty volumes there (``DockerLanding.check``: "never overwritten"), and told an
+    owner whose machine was not set up for the part to run "./hbp setup ROLE here first, without ./hbp up".
+    But ./hbp setup provisions (its tokens, the life's clone of the code, the world's tokens into the
+    volumes), so following the advice filled the very volumes the move then refused: no move of the life
+    or the world to a new machine could land. The advice is setup with --no-build and ./hbp build, neither
+    of which provisions."""
+    from brain.console import volumes
+
+    _, ran = _run(tmp_path, monkeypatch, "setup", "world", "--yes", "--owner-uid", "1000", "--cpu")
+    assert any("provision-world" in c for c in ran)             # ./hbp setup fills the world's volumes
+    _, ran = _run(tmp_path, monkeypatch, "setup", "world", "--yes", "--owner-uid", "1000", "--cpu", "--no-build")
+    _, built = _run(tmp_path, monkeypatch, "build")
+    assert not any("provision" in " ".join(c) for c in ran + built)   # these leave them empty
+
+    class H:
+        """./hbp on a machine set up for nothing the move needs."""
+
+        @staticmethod
+        def load(home):
+            return {"project": "hbp", "roles": ["gpu"]}
+
+        @staticmethod
+        def roles_of(cfg):
+            return list(cfg["roles"])
+
+    said = volumes.DockerLanding(H, tmp_path).check({"role": "world", "volumes": ["world-home"]})
+    assert not said["ok"] and "--no-build" in said["why"] and "./hbp build" in said["why"], said
+
+
+def test_a_moved_life_starts_on_its_new_machine_as_the_move_places_it_and_a_failed_one_is_put_back(tmp_path,
+                                                                                                    monkeypatch):
+    """The move's ``start`` step there ran ``./hbp up`` with that machine's copy of the plan as it was,
+    which still placed the brain on the old machine (the main machine saves the new plan only once the
+    move is done): the life started there without its placement (no --compute offload on its card, no
+    lockstep), on a card older than Ampere as a resident brain, and the move failed or ran it wrongly.
+    The move now gives the destination the plan it moves to: ./hbp up there places the life on its card,
+    in its mode; and a move that fails after that puts the destination's plan back as it was, so a
+    later ./hbp up there never starts the copy it kept."""
+    from brain import placement as P
+    from brain.console import move as MV
+    from brain.console import volumes
+
+    home = tmp_path / "laptop"
+    (home / "agent").mkdir(parents=True)
+    (home / "agent" / "agent.json").write_text(json.dumps({"name": "laptop"}))     # ./hbp agent join's
+    old = {"brain": {"machine": "xeon", "mode": "offload", "card": "0"}, "roles": {}, "shards": [], "pace": "lockstep"}
+    P.save(home, old, by="the main machine, through its agent")
+    new = P.assign(old, "brain", {"name": "laptop", "cards": [{"name": "GeForce RTX 2060", "memory": 6 * 2 ** 30,
+                                                                "capability": "7.5"}]}, 0, "offload")
+    seen = []
+
+    def run(command, **kw):
+        if command[-1:] == ["up"]:
+            seen.append(P.load(home))
+        return volumes.subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(volumes.subprocess, "run", run)
+
+    class H:
+        """./hbp on the destination (nothing of it runs here)."""
+
+        REPO = tmp_path
+
+        @staticmethod
+        def load(where):
+            return {"project": "hbp", "roles": ["spark"]}
+
+        @staticmethod
+        def role_profiles(cfg):
+            return ["spark"]
+
+        @staticmethod
+        def compose(cfg, where, profiles):
+            return ["docker", "compose"]
+
+    landing = volumes.DockerLanding(H, home)
+    assert landing.step("start", {"role": "brain", "card": 0, "mode": "offload", "head": {}, "plan": new})["ok"]
+    assert seen and seen[-1]["brain"]["machine"] == "laptop" and seen[-1]["brain"]["mode"] == "offload"
+    assert landing.step("discard", {"volumes": list(MV.VOLUMES["brain"])})["ok"]          # the move failed after
+    assert P.load(home)["brain"]["machine"] == "xeon"
+
+    # The engine gives the destination that plan with its start step.
+    import test_moves
+
+    a, b, _ = test_moves._pair(tmp_path / "pair")
+    there = test_moves.FakeDestination(b)
+    asked = []
+    real = there.ask
+    there.ask = lambda step, data, body=b"": asked.append((step, data)) or real(step, data, body)
+    moving = MV.Move("m", "brain", "laptop", 0, "offload")
+    moving.plan = new
+    MV.run(moving, test_moves.FakeSource(a), there, tmp_path / "pack", say=lambda text: None, sleep=lambda s: None)
+    assert moving.state == "done"
+    assert next(data for step, data in asked if step == "start").get("plan") == new
+
+
+# ------------------------------------------------------------------ step 3: ./hbp check on the owner's PC
+def test_check_judges_the_pcs_cards_by_what_the_plan_puts_on_each(tmp_path, monkeypatch):
+    """Step 3: "./hbp check: every row green, or a fix under each red". On the owner's PC ./hbp check
+    counted the feature host, the speech recogniser and the world all on one 8 GB card ("GPU plan
+    (8gb-pascal): features, asr and the world: ~17.7 GB estimated of 7.2 usable ... ./hbp setup gpu
+    --card 12gb"): red, though the placement plan runs the first two on the CPU and the world alone on
+    card 1; and its fix (the 12 GB plan runs the main image, which has no Pascal code) is one setup
+    refuses. Each card is judged by the parts the plan puts on it, the CPU's by none."""
+    cfg = _set_up_the_pc(tmp_path, monkeypatch)
+    monkeypatch.setattr(hbp, "card_memory_gb", lambda: 8.0)
+    report = hbp.Report()
+    hbp.check_card(cfg, report)
+    rows = {name: (state, detail) for name, state, detail in report.rows}
+    plans = {name: row for name, row in rows.items() if name.startswith("GPU plan")}
+    assert plans and all(state == "ok" for state, _ in plans.values()), rows
+    assert any("the world" in detail and "features" not in detail for _, detail in plans.values()), plans
+    assert not any("features" in detail or "asr" in detail for state, detail in rows.values()
+                   if "runs" in detail), rows                     # nothing claims they run on its card
+
+
+# ------------------------------------------------------------------ never lose the life by a command meant for elsewhere
+@pytest.mark.parametrize("step", [["clear"], ["leave", "--out", "back"],
+                                  ["arrive", "--pack", "pack", "--host", "me@gpu"]])
+def test_the_rented_machines_steps_of_a_trip_never_run_at_home(tmp_path, monkeypatch, step):
+    """``./hbp trip clear`` (and leave, arrive) are the rented machine's side of a trip, which ./hbp trip
+    home runs there over ssh, but nothing kept them from running here: at home ``clear`` ran ``docker
+    compose down --volumes`` and removed the life's home, its record and the models, without a question
+    (the owner's first rule: never lose data unless we want to); ``leave`` stopped the life and emptied
+    the folder --out names; ``arrive`` wrote a pack's settings over the owner's. They run only where the
+    settings are a trip's (hbp.json's "trip", which ./hbp trip out sends: ``trip_settings``)."""
+    _owner_machine(monkeypatch)
+    _run(tmp_path, monkeypatch, "setup", "all", "--gpu", "--preset", "small-donor", "--owner-name", "Kari",
+         "--address", "owner", "--anchors", "", "--yes", "--no-build", "--owner-uid", "1000")
+    settings = (tmp_path / "hbp" / "hbp.json").read_text()
+    pack = tmp_path / "pack" / "settings"                        # a pack beside the settings, as there
+    pack.mkdir(parents=True)
+    (pack / "hbp.json").write_text(json.dumps(hbp.trip_settings(hbp.load(tmp_path / "hbp"))))
+    monkeypatch.setenv("HBP_HOME", str(tmp_path / "hbp"))
+    ran = []
+    real = hbp.Docker.__init__
+    monkeypatch.setattr(hbp.Docker, "__init__", lambda self, dry=False, verbose=False:
+                        real(self, dry=True, verbose=False) or ran.append(self))
+    with pytest.raises(SystemExit, match="rented machine"):
+        hbp.main(["trip", *step])
+    assert not [c for docker in ran for c in docker.ran if "down" in c or "rm" in c or "stop" in c]
+    assert (tmp_path / "hbp" / "hbp.json").read_text() == settings
+    # There (its settings are the trip's), the same step runs.
+    there = tmp_path / "there" / "settings"
+    there.mkdir(parents=True)
+    (there / "hbp.json").write_text(json.dumps(hbp.trip_settings(hbp.load(tmp_path / "hbp"))))
+    monkeypatch.setenv("HBP_HOME", str(there))
+    code, ran = _run_here(monkeypatch, "--dry-run", "trip", "clear")
+    assert code == 0 and any("--volumes" in c for c in ran)
+
+
+def _run_here(monkeypatch, *argv):
+    """./hbp with HBP_HOME as it is set, every docker command recorded and none run."""
+    ran = []
+    real = hbp.Docker.__init__
+
+    def recording(self, dry=False, verbose=False):
+        real(self, dry=True, verbose=False)
+        ran.append(self)
+
+    monkeypatch.setattr(hbp.Docker, "__init__", recording)
+    return hbp.main(list(argv)), [command for docker in ran for command in docker.ran]
+
+
+# ------------------------------------------------------------------ the door's rules reach the door
+def test_a_change_of_the_doors_rules_makes_up_start_the_door_again(tmp_path, monkeypatch):
+    """The door (nginx) reads door.conf through a bind mount of the one file, and ./hbp writes it anew
+    (a new file moved into place), so a running door keeps the rules it started with; ``docker compose
+    up -d`` starts it again only when its configuration changes, which the file's content is not part
+    of. Rules added later never reached it: ``./hbp backup --schedule nightly`` adds the backup's relay
+    (its only way out), ./hbp up started the backup's clock, and every night's backup found no relay;
+    the same for an anchors' machine named later. The door's configuration now carries its rules'
+    digest, so ./hbp up starts it again with them whenever they change, and only then."""
+    pytest.importorskip("yaml")
+    import test_wiring
+
+    _owner_machine(monkeypatch)
+    _run(tmp_path, monkeypatch, "setup", "all", "--gpu", "--preset", "small-donor", "--owner-name", "Kari",
+         "--address", "owner", "--anchors", "", "--yes", "--no-build", "--owner-uid", "1000")
+    home = tmp_path / "hbp"
+
+    def door():
+        cfg = hbp.load(home)
+        cfg["_home"] = str(home)
+        return test_wiring.render(cfg, home)["services"]["door"]
+
+    before = door()
+    assert door() == before                                         # nothing changed: nothing to start again
+    cfg = hbp.load(home)
+    cfg["backup"]["to"] = "kari@nas:/backups/hbp"
+    hbp.save(cfg, home)
+    after = door()
+    assert "47423" in (home / "door.conf").read_text()               # the backup's relay, in the rules
+    assert after != before, "the door's configuration is the same: docker compose up leaves it running as it was"
+
+
+def test_the_nightly_backup_holds_every_volume_of_the_life_that_a_backup_keeps(tmp_path, monkeypatch):
+    """The nightly backup (the backup service, brain/backup.py) copies what is mounted under its
+    sources; ./hbp backup DIR, ./hbp restore and a move of the life all keep the self-change gate's state
+    (``selfchange-state``: its record of the changes to the life's code, what waits for you, what was
+    undone) as part of the life, but the backup service never mounted it: a lost disk lost it with every
+    nightly backup intact. Every volume ./hbp backup keeps for the life is in the nightly backup."""
+    pytest.importorskip("yaml")
+    import test_wiring
+
+    _owner_machine(monkeypatch)
+    _run(tmp_path, monkeypatch, "setup", "all", "--gpu", "--preset", "small-donor", "--owner-name", "Kari",
+         "--address", "owner", "--anchors", "", "--yes", "--no-build", "--owner-uid", "1000")
+    home = tmp_path / "hbp"
+    cfg = hbp.load(home)
+    cfg["backup"]["to"] = "kari@nas:/backups/hbp"
+    hbp.save(cfg, home)
+    cfg = hbp.load(home)
+    cfg["_home"] = str(home)
+    backup = test_wiring.render(cfg, home)["services"]["backup"]
+    sources = {mount["source"] for where, mount in backup["volumes"].items()
+               if where.startswith("/srv/hbp/backup-sources/") and mount["read_only"]}
+    from brain.console import move as MV
+
+    assert set(hbp.BACKUP_VOLUMES["spark"]) <= sources, sorted(set(hbp.BACKUP_VOLUMES["spark"]) - sources)
+    assert set(MV.VOLUMES["brain"]) <= sources

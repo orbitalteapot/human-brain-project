@@ -52,6 +52,12 @@ def _json_of(done: subprocess.CompletedProcess) -> Dict[str, object]:
     return {"ok": False, "why": (done.stderr or done.stdout or "no answer").strip()[-400:]}
 
 
+#: The containers a move never stops where the part leaves: the door, whose stream carries the agents'
+#: link to the console's manager (``commands.door_stream``), the move's own way to its destination.
+#: It holds nothing of the life; ``./hbp up`` keeps it from starting once the life has moved away.
+KEPT = ("door",)
+
+
 def _services(H, cfg: dict, role: str) -> List[str]:
     """The part's containers that this machine's settings run."""
     profiles = set(H.role_profiles(cfg))
@@ -81,15 +87,16 @@ class DockerSource(MV.Source):
         return ""
 
     def stop(self, role: str) -> None:
-        """``docker compose stop`` its containers (the life saves as it stops: SIGINT, two minutes)."""
-        services = _services(self.H, self.cfg, role)
+        """``docker compose stop`` its containers (the life saves as it stops: SIGINT, two minutes), but
+        the door (``KEPT``): the move's own link to the destination's agent comes in through it."""
+        services = [s for s in _services(self.H, self.cfg, role) if s not in KEPT]
         if services:
             subprocess.run([*self.H.compose(self.cfg, self.home, self.H.role_profiles(self.cfg)), "stop", *services],
                            capture_output=True, text=True, timeout=900)
 
     def start(self, role: str) -> None:
-        """``docker compose start`` its containers again."""
-        services = _services(self.H, self.cfg, role)
+        """``docker compose start`` its containers again (those ``stop`` stopped)."""
+        services = [s for s in _services(self.H, self.cfg, role) if s not in KEPT]
         if services:
             subprocess.run([*self.H.compose(self.cfg, self.home, self.H.role_profiles(self.cfg)), "start", *services],
                            capture_output=True, text=True, timeout=900)
@@ -119,6 +126,10 @@ class DockerSource(MV.Source):
     def record(self, step: str, data: Dict[str, object]) -> str:
         """The move's step into the record, as the owner's (``record.py`` through ``./hbp owner``)."""
         return self._record(step, data)
+
+
+#: Where the destination keeps its plan as it was before a move's start (``DockerLanding.start``).
+PLAN_BEFORE = "plan-before.json"
 
 
 class DockerLanding:
@@ -160,8 +171,11 @@ class DockerLanding:
         role = str(data.get("role"))
         need = {"brain": "spark", "world": "world"}.get(role)
         if need is None or need not in self.H.roles_of(cfg):
-            return {"ok": False, "why": f"this machine is not set up for the {role} (./hbp setup {need} here first, "
-                                        f"without ./hbp up)"}
+            # Set up without provisioning: ./hbp setup (without --no-build) and ./hbp up fill the part's
+            # volumes with their own tokens and clone, and a move lands only in empty ones.
+            return {"ok": False, "why": f"this machine is not set up for the {role} (./hbp setup {need} --no-build "
+                                        f"here first, then ./hbp build: not ./hbp up, nor setup without --no-build, "
+                                        f"which fill the volumes the move must find empty)"}
         held = [v for v in data.get("volumes") or [] if not self._empty(cfg, self._volume(cfg, str(v)))]
         if held:
             return {"ok": False, "why": f"it holds a {role} already ({', '.join(held)}): never overwritten"}
@@ -231,7 +245,21 @@ class DockerLanding:
         return {"ok": True}
 
     def start(self, data: Dict[str, object]) -> Dict[str, object]:
-        """``./hbp up`` here: the part starts from its own volumes."""
+        """``./hbp up`` here: the part starts from its own volumes, as the move places it (``data["plan"]``,
+        the plan with the part here, kept as this machine's copy; the copy it had is set aside, for
+        ``discard`` to put back should the move fail after)."""
+        plan = data.get("plan")
+        if plan:
+            cfg = self._cfg()
+            names = P.names_here((cfg.get("spark") or {}).get("address") or "", self.home)
+            if not isinstance(plan, dict) or P.check(plan) or str(data.get("role")) not in P.placed_here(plan, names):
+                return {"ok": False, "why": "the plan the move sent does not place it here: not started"}
+            before = self.home / "move" / PLAN_BEFORE
+            if not before.exists():
+                from .agent import _private
+
+                _private(before, json.dumps(P.load(self.home)).encode())
+            P.save(self.home, plan, by=f"./hbp move {data.get('role')}, on its way here")
         done = subprocess.run([sys.executable, str(self.H.REPO / "hbp"), "up"], capture_output=True, text=True,
                               stdin=subprocess.DEVNULL, timeout=3600, env=dict(os.environ, HBP_HOME=str(self.home)))
         if done.returncode != 0:
@@ -255,14 +283,24 @@ class DockerLanding:
 
     def discard(self, data: Dict[str, object]) -> Dict[str, object]:
         """The staging volumes and the tars removed (copies: the part's own volumes are untouched where it
-        left). After a failed start, the part stopped here first; its volumes here are kept."""
+        left). After a failed start, the part stopped here first and this machine's plan put back as it
+        was before the move (``start`` set it aside), so no later ``./hbp up`` here starts the copy it
+        kept; its volumes here are kept. After a move that is done (``staging_only``), the plan stays."""
         cfg = self._cfg()
+        before = self.home / "move" / PLAN_BEFORE
         if not data.get("staging_only"):
             role = "brain" if any(v in MV.VOLUMES["brain"] for v in data.get("volumes") or []) else "world"
             services = _services(self.H, cfg, role)
             if services:
                 subprocess.run([*self.H.compose(cfg, self.home, self.H.role_profiles(cfg)), "stop", *services],
                                capture_output=True, text=True, timeout=900)
+            if before.exists():
+                kept = json.loads(before.read_text() or "{}")
+                if kept:
+                    P.save(self.home, kept, by=str(kept.get("by") or "put back after a move that failed"))
+                else:
+                    P.path(self.home).unlink(missing_ok=True)
+        before.unlink(missing_ok=True)
         for volume in data.get("volumes") or []:
             subprocess.run(["docker", "volume", "rm", "-f", self._volume(cfg, str(volume), True)], capture_output=True)
         shutil.rmtree(self.incoming, ignore_errors=True)

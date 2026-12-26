@@ -955,12 +955,22 @@ OWNER_FILES = {
 
 
 def render(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> List[Path]:
-    """Write every file compose reads from the settings (idempotent)."""
+    """Write every file compose reads from the settings (idempotent), compose.env with the digest of the
+    door's rules (``HBP_DOOR_RULES``: a change of them starts the door again at the next up)."""
+    import hashlib
+
     cfg["_home"] = str(home)                   # where compose.cards.yaml is (compose_files)
     home.mkdir(parents=True, exist_ok=True)
     os.chmod(home, 0o700)
-    written = [write_private(home / "compose.env", env_file(compose_env(cfg, home, docker_nets)))]
     roles = roles_of(cfg)
+    door = door_conf(cfg, docker_nets) if "spark" in roles else ""
+    values = compose_env(cfg, home, docker_nets)
+    if door:
+        # The door's rules' digest, in its configuration (compose.yaml, service door): a running door keeps
+        # the door.conf it started with (one file's bind mount, and the file is written anew), so a change
+        # of its rules must change its configuration for docker compose up to start it again with them.
+        values["HBP_DOOR_RULES"] = hashlib.sha256(door.encode("utf-8")).hexdigest()[:16]
+    written = [write_private(home / "compose.env", env_file(values))]
     # Each torch or CUDA container's caches, in a folder of its own (CACHE_ROOTS), where it runs:
     # the life's on the Spark, the GPU hosts' and the speech recogniser's on a GPU PC (a core
     # shard's too). None holds a secret: the containers read them.
@@ -972,7 +982,7 @@ def render(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> List[Path]
         # Readable by the containers that mount them (they hold no secret): the life reads
         # life.env (its settings), the door door.conf.
         written.append(write_private(home / "life.env", env_file(life_env(cfg)), 0o644))
-        written.append(write_private(home / "door.conf", door_conf(cfg, docker_nets), 0o644))
+        written.append(write_private(home / "door.conf", door, 0o644))
     overlay = cards_overlay(cfg)          # placement.json's cards for this machine's parts
     if overlay is not None:
         # JSON is YAML: compose reads it as it reads the others.
@@ -3209,19 +3219,40 @@ def measure_advisor(cfg: Optional[dict], docker: Optional["Docker"], advisor: di
     return measured
 
 
-def measured_lines(measured: Sequence[dict]) -> List[str]:
+def fastest_measured(measured: Sequence[dict], taken: Iterable[str] = ()) -> Optional[dict]:
+    """The fastest path --measure timed that the brain may take by day: the CPU, or a card no other
+    part runs on here (``taken``: the cards the placement gives another part on this machine, the
+    world's among them, which the brain shares only by night). None when none ran."""
+    taken = {str(card) for card in taken}
+    return min((m for m in measured if "moment" in m and (m.get("card") is None or str(m["card"]) not in taken)),
+               key=lambda m: m["moment"], default=None)
+
+
+def taken_cards(result: dict) -> Dict[str, List[str]]:
+    """This machine's cards (as nvidia-smi numbers them) that fit's placement gives parts other than
+    the brain (the world's card), each with those parts: never the brain's by day."""
+    here = next((m["name"] for m in result.get("machines") or [] if m.get("source") == "here"), "")
+    cards = ((result.get("placement") or {}).get("cards") or {}).get(here) or {}
+    out = {str(index): [part for part in parts or [] if part != "brain"] for index, parts in cards.items()}
+    return {index: parts for index, parts in out.items() if parts}
+
+
+def measured_lines(measured: Sequence[dict], taken: Optional[Dict[str, List[str]]] = None) -> List[str]:
     """--measure's answers for the owner: each path's seconds a moment (against the 0.2 s a tick has)
-    and windows a night, or why it did not run; the fastest marked."""
-    ok = [m for m in measured if "moment" in m]
-    fastest = min(ok, key=lambda m: m["moment"], default=None)
+    and windows a night, or why it did not run; the fastest the brain may take by day marked (a card
+    in ``taken`` runs other parts here, ``taken_cards``, and is said so)."""
+    taken = {str(card): parts for card, parts in (taken or {}).items()}
+    fastest = fastest_measured(measured, taken)
     out = ["", "Measured here (random weights, the real size):"]
     for m in measured:
         if "moment" not in m:
             out.append(f"  {m['label']}: did not run: {m.get('error')}")
             continue
         world = "real time" if m["real_time"] else f"the world {m['slowdown']:.0f}x slower than real time (lockstep)"
+        others = taken.get(str(m.get("card"))) if m.get("card") is not None else None
         out.append(f"  {m['label']}: {m['moment']:.2f} s a moment ({world}); {m['night_window']:.1f} s a night window, "
-                   f"{m['night_windows']:,} windows a night" + ("   <- fastest" if m is fastest else ""))
+                   f"{m['night_windows']:,} windows a night" + ("   <- fastest" if m is fastest else "")
+                   + (f"   (the {', '.join(others)}'s card here: the brain's only by night)" if others else ""))
         tuning = m.get("tuning") or {}
         if tuning:
             night, infancy = tuning.get("night") or {}, tuning.get("infancy") or {}
@@ -3268,7 +3299,9 @@ def cmd_fit(args) -> int:
     if getattr(args, "measure", False):
         brain = chosen or (cfg or defaults())["spark"].get("preset") or "spark-donor"
         result["measured"] = fit_measure(cfg, docker, brain)
-        fastest = min((m for m in result["measured"] if "moment" in m), key=lambda m: m["moment"], default=None)
+        # The fastest path the brain may take by day: never a card the placement gives another part here
+        # (the world's), which the brain shares only while every being sleeps.
+        fastest = fastest_measured(result["measured"], taken_cards(result))
         if fastest is not None and fastest.get("tuning"):
             result["tuning"] = fastest["tuning"]           # the night's rows and the infancy's beings there
         advisor = result["placement"].get("advisor") or {}
@@ -3290,7 +3323,7 @@ def cmd_fit(args) -> int:
         for line in fit.result_lines(result):
             print(line)
         if result.get("measured"):
-            for line in measured_lines(result["measured"]):
+            for line in measured_lines(result["measured"], taken_cards(result)):
                 print(line)
     if args.apply:
         result["apply"]["applied"] = fit_apply(cfg, home, result, chosen, args)
@@ -3363,6 +3396,11 @@ def fit_apply(cfg: Optional[dict], home: Path, result: dict, chosen: str, args) 
         placing = placement_from_fit(result, chosen or cfg["spark"].get("preset") or "", getattr(args, "path", ""))
         if _plan_core(placing) == _plan_core(cfg.get("placement") or {}):
             placing = None
+        elsewhere = placement_module().stateful_moves(cfg.get("placement") or {}, placing) if placing else []
+        if elsewhere:
+            # The life and the world go to another machine only with their data (./hbp move).
+            say(f"\n--apply: nothing written: {placement_module().move_words(elsewhere)}.")
+            return False
     if not plan["changes"] and placing is None:
         say("\n--apply: nothing to change in this machine's settings.")
         for command in plan["commands"]:
@@ -4386,9 +4424,16 @@ def withdraw(cfg: dict, home: Path, docker: Docker, words: List[str]) -> int:
     return code
 
 
+#: How long an enrolment waits for a feature host started beside it on one machine, in seconds: the
+#: host's retries back off to 45 s apart (brain/regionparallel/host.py), so the enrolment's default
+#: 30 s can pass between two of them.
+ENROL_FEATURE_WAIT = 120
+
+
 def cmd_enrol(args) -> int:
     """Enrol a voice, and a face from photos, into the life's people memory, as the life, with
-    the life stopped."""
+    the life stopped. The feature host that serves the speaker model (and the vision encoder) is
+    reached through the door; on one machine it runs here, and is started for the enrolment."""
     cfg, home, docker = prepared(args)
     if not args.voice and not args.face:
         raise SystemExit("./hbp enrol --voice ME.WAV (10-30 s of the person speaking), --face PHOTO "
@@ -4407,8 +4452,12 @@ def cmd_enrol(args) -> int:
     # The voice print is made by the speaker model on the GPU PC's feature host, and a face's
     # views by its vision encoder, which reach the enrolment (in the life's place on its
     # network, port 47476) only through the door: before the first ./hbp up nothing else would
-    # have started it.
-    docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--no-deps", "door"], check=False)
+    # have started it. On one machine the feature host is a container here (profile features),
+    # which nothing has started before the first ./hbp up either: it is started too, and the
+    # enrolment waits for it to connect (its retries back off to 45 s apart).
+    here = "features" in role_profiles(cfg)
+    docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--no-deps", "door",
+                *(["features"] if here else [])], check=False)
     with tempfile.TemporaryDirectory(prefix="hbp-enrol-") as folder:
         os.chmod(folder, 0o755)
         given: List[str] = []
@@ -4430,7 +4479,8 @@ def cmd_enrol(args) -> int:
         if not name:
             raise SystemExit("whose voice? ./hbp enrol --name NAME ...")
         life = [*compose(cfg, home, role_profiles(cfg)), "run", "--rm", "--no-deps", "-T", "-v", f"{folder}:/in:ro",
-                "life", "as-life", "python", "scripts/enrol_owner.py", "--name", name, *given]
+                "life", "as-life", "python", "scripts/enrol_owner.py", "--name", name, *given,
+                *(["--feature-wait", str(ENROL_FEATURE_WAIT)] if here else [])]
         if args.role == "owner":
             life += ["--avatar", cfg["owner"].get("avatar") or "Owner"]
             code = docker.run(life, check=False).returncode
@@ -5798,12 +5848,45 @@ def trip_poll(args) -> int:
     return 0
 
 
+#: The rented machine's side of a trip, which ./hbp trip out and home run there over ssh: at home they
+#: would stop the life, empty a folder, write a pack's settings over the owner's, or delete its volumes.
+RENTED_STEPS = ("arrive", "leave", "clear")
+
+
+def rented_problem(action: str, pack: str = "pack") -> str:
+    """Why this machine is not a trip's rented machine, "" when it is: its settings are the ones ./hbp
+    trip out sent there (hbp.json's ``trip``, ``trip_settings``); for ``arrive`` before any are kept,
+    the pack's are. Never the owner's own machine, whose settings have no ``trip``."""
+    try:
+        mine = json.loads((hbp_home() / "hbp.json").read_text())
+    except FileNotFoundError:
+        mine = None
+    except (OSError, ValueError):
+        mine = {}
+    if mine is None and action == "arrive":
+        try:
+            mine = json.loads((trip_local(pack) / "settings" / "hbp.json").read_text())
+        except (OSError, ValueError):
+            mine = {}
+    if isinstance(mine, dict) and mine.get("trip"):
+        return ""
+    return (f"./hbp trip {action} is the rented machine's side of a trip (./hbp trip out and home run it there, "
+            f"over ssh, in the trip's own folder): not here, where it would "
+            + {"clear": "delete the life's own volumes", "leave": "stop the life and empty a folder",
+               "arrive": "write a pack's settings over yours"}[action]
+            + f". Nothing was done ({hbp_home() / 'hbp.json'} is not a trip's).")
+
+
 def cmd_trip(args) -> int:
     """./hbp trip out|home|status: the life on a rented machine for a while (docs/trips.md). arrive,
     leave, clear and poll are the rented machine's side, which ./hbp trip runs there over ssh: with
     --detach a step of its own (``trip_detach``), with --status-file keeping how it ended."""
     step = {"out": trip_out, "home": trip_home, "status": trip_status, "arrive": trip_arrive,
             "leave": trip_leave, "clear": trip_clear, "poll": trip_poll}[args.action]
+    if args.action in RENTED_STEPS:
+        problem = rented_problem(args.action, getattr(args, "pack", "") or "pack")
+        if problem:
+            raise SystemExit(problem)
     if args.detach:
         if not args.run:
             raise SystemExit("--detach needs --run ID (./hbp trip out and home give one)")
@@ -7347,24 +7430,57 @@ def card_memory_gb() -> Optional[float]:
 def check_card(cfg: dict, report: "Report") -> None:
     """Whether the GPU hosts this machine runs fit its card, by brain/machines.py's plan
     (estimates: the hosts print what they really hold when they load); and, where nvidia-smi says
-    the card's compute capability, whether the image and the hosts run on that architecture."""
+    the card's compute capability, whether the image and the hosts run on that architecture. Where
+    the placement plan pins this machine's parts (``card_pins``), each card is judged by the parts
+    it puts on that card, and a part it runs on the CPU by none."""
     plan = machines()
     card = gpu_card(cfg)
     world = "world" in roles_of(cfg)
     hosts = gpu_hosts(cfg)
     if not hosts and not world:          # a core shard alone: its night measures its card itself
         return
-    largest = largest_gpu({"gpus": [g for g in _nvidia_gpus() if not g.get("unified")]})
+    gpus = [g for g in _nvidia_gpus() if not g.get("unified")]
+    largest = largest_gpu({"gpus": gpus})
     capability = plan.parse_capability(largest.get("capability"))
+    pins = card_pins(cfg)
+    if pins:
+        # The placement plan says which card each part is on here, or the CPU: each card is judged by
+        # its own parts (the brain's, on the offload path, takes what is free and is not counted).
+        on: Dict[str, List[str]] = {}
+        for host in hosts:
+            where = str(pins.get(host, "0"))
+            if where != "cpu":
+                on.setdefault(where, []).append(host)
+        world_card = str(pins.get("world", "cpu")) if world else "cpu"
+        if world_card != "cpu":
+            on.setdefault(world_card, [])
+        hosts = [h for parts in on.values() for h in parts]
     if capability is not None:
         image = plan.GPU_PCS[card].get("image", "gpu")
         why = [w for w in [plan.refusal(h, capability) for h in hosts] if w]
         if not plan.runs(image, capability):
             why.insert(0, f"hbp:{image_tag(cfg)} has no code for it")
-        runs = f": runs hbp:{image_tag(cfg)} and {', '.join(hosts) or 'the world'}"
+        world_here = world if not pins else world_card != "cpu"
+        runs = f": runs hbp:{image_tag(cfg)} and {', '.join(hosts) or ('the world' if world_here else 'no GPU host')}"
         report.add(f"GPU architecture ({card})", not why,
                    f"{largest.get('name', 'GPU')}: {plan.describe_card(capability)}"
                    + (f"; {'; '.join(why)}" if why else runs))
+    if pins:
+        for index, parts in sorted(on.items()):
+            gpu = gpus[int(index)] if index.isdigit() and int(index) < len(gpus) else {}
+            have = float(gpu["memory_gib"]) * 2 ** 30 / 1e9 if gpu.get("memory_gib") else card_memory_gb()
+            here_world = index == world_card
+            fits, need, usable = plan.card_fits(card, parts, here_world, memory_gb=have)
+            what = ", ".join(parts) + (" and " if parts and here_world else "") + ("the world" if here_world else "")
+            report.add(f"GPU plan (card {index}, {card})", fits if have else None,
+                       f"{what}: ~{need:.1f} GB estimated" + (f" of {usable:.1f} usable ({have:.1f} GB card, "
+                                                              f"{plan.CARD_HEADROOM:.0%} kept free)" if have else "")
+                       + ("" if fits or not have else "; too much for this card: ./hbp place puts a part on another "
+                                                      "card or the CPU"))
+        if not on:
+            report.add(f"GPU plan ({card})", True, "no GPU host and no world on a card here (the placement plan: "
+                                                   "on its CPU)")
+        return
     have = card_memory_gb()
     fits, need, usable = plan.card_fits(card, hosts, world, memory_gb=have)
     what = ", ".join(hosts) + (" and the world" if world else "")

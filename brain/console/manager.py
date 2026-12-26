@@ -577,17 +577,17 @@ class Moves:
             if target is None:
                 raise A.Refused(f"no machine called {machine}")
             plan = views.plan_of(status)
-            P.assign({k: v for k, v in plan.items() if k != "saved"}, role, target, card, mode)   # the cards allow it
+            saved = {k: v for k, v in plan.items() if k != "saved"}
+            planned = P.assign(saved, role, target, card, mode)                  # the cards allow it
             H = hbp_module()
             cfg = H.load(self.home)
             source = volumes.DockerSource(H, cfg, self.home, self.backend.record_row)
-            move = MV.Move(MV.new_id(role, machine), role, machine, card, mode)
+            move = MV.Move(MV.new_id(role, machine), role, machine, card, mode, plan=planned)
             self.log.write("move", id=move.id, role=role, to=machine, card=card)
             MV.run(move, source, AgentDestination(self.door, machine), self.home / "move" / move.id, say=say)
             self.log.write("moved", id=move.id, state=move.state, last=move.steps[-1]["words"] if move.steps else "")
             if move.state == "done":
-                saved = {k: v for k, v in plan.items() if k != "saved"}
-                P.save(self.home, P.assign(saved, role, target, card, mode), by=f"./hbp move {role}")
+                P.save(self.home, planned, by=f"./hbp move {role}")
                 volumes.mark_moved(self.home, role, machine, move.id)
                 note = volumes.moving_note(role, machine)
                 if note:

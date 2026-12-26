@@ -249,6 +249,11 @@ def place(H, args) -> int:
         if plan.get("shards"):
             print(f"  shards   {', '.join(plan['shards'])}")
         return 0
+    # The life and the world go to another machine only with their data (./hbp move), never by a plan
+    # written over them: fit's placement (--auto) may prefer another machine for either.
+    elsewhere = P.stateful_moves(saved, new)
+    if elsewhere:
+        raise SystemExit(f"Nothing placed: {P.move_words(elsewhere)}.")
     moved = P.changes(saved, new)
     if not moved:
         print("Nothing changes: the plan is already so." if saved else "")

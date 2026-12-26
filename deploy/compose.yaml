@@ -267,6 +267,11 @@ services:
     tmpfs: ["/tmp:size=64m"]
     logging: *logging
     command: ["nginx", "-c", "/etc/hbp/door.conf", "-g", "daemon off;"]
+    # Its rules' digest (./hbp writes it): a running door keeps the door.conf it started with (this one
+    # file's mount, and ./hbp writes the file anew), so a change of its rules changes this, and docker
+    # compose up starts the door again with them (a backup's or an anchors' relay added later).
+    labels:
+      org.hbp.door-rules: "${HBP_DOOR_RULES:-}"
     volumes:
       - ${HBP_CONFIG}/door.conf:/etc/hbp/door.conf:ro
     healthcheck:
@@ -479,8 +484,8 @@ services:
 
   backup:
     # The nightly backup (brain/backup.py, docs/data.md): by the house's clock, after the night,
-    # everything ./hbp backup covers (the life's home, the record and its home, the gateway's
-    # state and settings, the owner's settings) to the home machine the owner chose (./hbp backup
+    # everything ./hbp backup covers (the life's home, the self-change gate's state, the record and its
+    # home, the gateway's state and settings, the owner's settings) to the home machine the owner chose (./hbp backup
     # --schedule nightly --to USER@HOST:PATH), over ssh through the door's relay: its own internal
     # network, whose one way out is that machine's ssh port. Root, to read every account's files,
     # with every volume mounted read-only; it writes only its folder in the owner's settings
@@ -505,6 +510,9 @@ services:
       HBP_RECORD_SOCKET: /run/hbp-record/record.sock
     volumes:
       - life-home:/srv/hbp/backup-sources/life-home:ro
+      # The self-change gate's state (its record of the changes to the life's code): part of the life,
+      # as ./hbp backup DIR, ./hbp restore and a move keep it.
+      - selfchange-state:/srv/hbp/backup-sources/selfchange-state:ro
       - record:/srv/hbp/backup-sources/record:ro
       - record-home:/srv/hbp/backup-sources/record-home:ro
       - web-state:/srv/hbp/backup-sources/web-state:ro

@@ -724,6 +724,7 @@ def test_the_rented_machines_long_steps_run_detached_with_their_status_kept(tmp_
     cfg["roles"] = ["spark"]
     cfg["owner"].update(name="Kari", uid=1000, gid=1000)
     cfg["nets"] = hbp.choose_nets([])
+    cfg["trip"] = {"from": "the Spark", "host": "spark"}           # the settings ./hbp trip out sent there
     hbp.save(cfg, home)
     monkeypatch.setenv("HBP_HOME", str(home))
     assert hbp.main(["--dry-run", "trip", "clear", "--detach", "--run", "r1"]) == 0
