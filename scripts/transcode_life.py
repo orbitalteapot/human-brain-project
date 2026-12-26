@@ -577,7 +577,7 @@ def main(argv: Optional[Sequence[str]] = None, *, coordinator=None) -> int:
     try:
         made = parse_modalities(args.modalities)
     except ValueError as error:
-        raise SystemExit(f"--modalities: {error}")
+        raise SystemExit(f"--modalities: {error}") from None
     if "vision" not in made and "hearing" not in made:
         raise SystemExit("Made with text alone, the brain reads no footage: there is "
                          "nothing to transcode.")

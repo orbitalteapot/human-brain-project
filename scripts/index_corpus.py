@@ -66,7 +66,7 @@ def report(index: CorpusIndex, window_seconds: float, windows_per_step: int) -> 
         print(f"    at {rate:3.1f} steps/s: {steps/rate/86400:,.0f} days per pass")
 
     # The repo's own measured figure for 1080p CPU decode.
-    print(f"\n  decode, 3.6 windows/s per CPU worker at 1080p:")
+    print("\n  decode, 3.6 windows/s per CPU worker at 1080p:")
     for workers in (8, 20):
         print(f"    {workers:2d} workers: {windows/(workers*3.6)/86400:,.0f} days per pass")
     print(

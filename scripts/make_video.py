@@ -233,7 +233,7 @@ def visit_shot(shots: Path) -> None:
                     break
             except OSError:
                 if time.monotonic() > deadline or server.poll() is not None:
-                    raise SystemExit(f"the world did not start: see {folder / 'world.log'}")
+                    raise SystemExit(f"the world did not start: see {folder / 'world.log'}") from None
                 time.sleep(0.5)
         world = RealisticWorld(f"ws://127.0.0.1:{port}/ws", view_size=0, timeout=600, admin_token=token)
         being = "Nova"
@@ -911,8 +911,8 @@ def assemble() -> None:
         files.append((path, seg))
         sheet.append((seg, seg.draw(min(seg.peek, seg.duration - 0.05))))
     # cross-faded, a longer fade between scenes
-    inputs, filters, last, offset = [], [], "[0:v]", 0.0
-    for k, (path, seg) in enumerate(files):
+    inputs, filters = [], []
+    for k, (path, _) in enumerate(files):
         inputs += ["-i", str(path)]
         filters.append(f"[{k}:v]settb=AVTB,fps={FPS},format=yuv420p[s{k}]")
     # Each piece starts ``fade`` seconds before the film so far ends: ``offset`` is that end.

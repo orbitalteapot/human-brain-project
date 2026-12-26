@@ -96,7 +96,7 @@ def _orchestrate_activations(argv: Sequence[str]) -> int:
     for vocab, width, length in plan:
         done = subprocess.run([sys.executable, __file__, *passed, "--point",
                                f"{vocab},{width},{length}"], capture_output=True, text=True, env=env)
-        line = next((l for l in done.stdout.splitlines() if l.startswith("POINT ")), None)
+        line = next((said for said in done.stdout.splitlines() if said.startswith("POINT ")), None)
         if line is None:
             print(f"the point {vocab},{width},{length} was not measured:\n{done.stderr[-2000:]}")
             return 1
@@ -152,6 +152,8 @@ if __name__ == "__main__" and "--activations" in sys.argv[1:] \
         and not {"--point", "--estimate"} & set(sys.argv[1:]):
     sys.exit(_orchestrate_activations(sys.argv[1:]))
 
+# Imported only past the early exit above, on purpose (hence E402): the process that
+# orchestrates ``--activations`` never loads torch, so it holds no memory of its own.
 import torch  # noqa: E402
 
 from brain import Brain, Config  # noqa: E402
@@ -159,9 +161,9 @@ from brain.cli import load_config  # noqa: E402
 from brain.config import PRESETS  # noqa: E402
 from brain.curriculum import Curriculum  # noqa: E402
 from brain.data.tokenizer import tokenizer_for  # noqa: E402
-from brain.teachers import model_id
 from brain.hardware import probe as probe_machine, teacher_tokenizer_problem  # noqa: E402
 from brain.teacher import LanguageTeacher, TeacherSpec  # noqa: E402
+from brain.teachers import model_id  # noqa: E402
 from brain.training import LifespanTrainer  # noqa: E402
 
 # The order the steps are run and measured in; see ``exercise``.
@@ -828,7 +830,7 @@ def main() -> None:
     if cfg.senses == "pretrained" and _modalities.senses(cfg):
         from brain.regions.sources import describe_choice
 
-        print(f"senses: borrowed — frozen encoders on "
+        print("senses: borrowed — frozen encoders on "
               + describe_choice(args.encode_on_coordinator, not args.encode_on_coordinator))
 
     teacher, cost = None, None

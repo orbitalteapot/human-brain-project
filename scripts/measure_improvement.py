@@ -128,7 +128,7 @@ def main() -> int:
     targets, summaries = [], []
     started = time.monotonic()
     for night in range(args.nights):
-        for name, brain in (("treated", treated), ("twin", twin)):
+        for brain in (treated, twin):
             P.practice_night(brain, journal, corpus, minutes=args.practice_minutes, eval_windows=args.eval_windows,
                              seed=args.seed + night, max_steps=args.max_steps,
                              config=P.PracticeConfig(items=args.practice_items))

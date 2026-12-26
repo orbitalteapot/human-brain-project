@@ -156,8 +156,8 @@ def main(argv=None) -> int:
     state_row = sizes.get("state", 0) / max(kinds.get("state", 1), 1)
     per_tick = {k: sizes[k] / ticks for k in sizes if k in ("heard", "said", "action", "world")}
     hour = sum(per_tick.values()) * 5 * 3600 + state_row * 3600
-    print(f"  rows per tick: " + ", ".join(f"{k} {kinds[k] / ticks:.2f}" for k in sorted(per_tick)))
-    print(f"  bytes per tick: " + ", ".join(f"{k} {v:.0f}" for k, v in sorted(per_tick.items()))
+    print("  rows per tick: " + ", ".join(f"{k} {kinds[k] / ticks:.2f}" for k in sorted(per_tick)))
+    print("  bytes per tick: " + ", ".join(f"{k} {v:.0f}" for k, v in sorted(per_tick.items()))
           + f"; a state row {state_row:.0f}")
     print(f"  an hour of real-time life (5 ticks/s, state 1 Hz): {hour / 1e6:.1f} MB "
           f"({hour * 24 / 1e9:.2f} GB a day)")

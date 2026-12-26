@@ -190,7 +190,7 @@ def wait_for(port: int, server: subprocess.Popen, log: Path, seconds: float = 12
                 return
         except OSError:
             if time.monotonic() > deadline or server.poll() is not None:
-                raise SystemExit("the world did not start: see " + str(log))
+                raise SystemExit("the world did not start: see " + str(log)) from None
             time.sleep(0.3)
 
 

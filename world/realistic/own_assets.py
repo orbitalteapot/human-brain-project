@@ -124,7 +124,7 @@ def copy_from(source: Path, root: Path) -> None:
         if not (source / name).is_dir():
             continue
         shutil.copytree(source / name, root / name, symlinks=False)
-        for here, dirs, files in os.walk(root / name):
+        for here, _, files in os.walk(root / name):
             os.chmod(here, 0o755)
             for file in files:
                 os.chmod(os.path.join(here, file), 0o644)

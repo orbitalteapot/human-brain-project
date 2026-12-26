@@ -277,7 +277,7 @@ def read_gltf_nodes(path: Path) -> Dict[str, Node]:
     else:
         doc = json.loads(raw.decode("utf-8"))
     buffers = []
-    for i, buf in enumerate(doc.get("buffers", [])):
+    for buf in doc.get("buffers", []):
         uri = buf.get("uri")
         if uri is None:
             buffers.append(blob)
