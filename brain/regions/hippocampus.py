@@ -109,7 +109,8 @@ class Hippocampus(nn.Module):
         """Retrieve ``top_k`` episodes from ``store`` [N, D]; ``[B, top_k, D]``.
 
         Returns zero tokens when the store is empty or ``top_k`` is zero, so early
-        training — when nothing has been remembered yet — needs no special casing.
+        training — when nothing has been remembered yet — needs no special casing; with
+        fewer episodes than ``top_k``, the tokens past them are zero too.
 
         Two passes, because the output only ever depends on the selected episodes. The
         search scores the query against every episode with no gradient and keeps the
@@ -148,9 +149,13 @@ class Hippocampus(nn.Module):
         weights = (scores / max(self.retrieval_temperature, 1e-4)).softmax(dim=-1)
         retrieved = retrieved * weights.unsqueeze(-1).to(retrieved.dtype) * take
 
+        tokens = self.retrieval_norm(self.retrieval_project(retrieved))
         if take < top_k:
-            retrieved = torch.cat([retrieved, empty[:, take:]], dim=1)
-        return self.retrieval_norm(self.retrieval_project(retrieved))
+            # Fewer episodes than tokens: the rest are zero, as with an empty store. Put
+            # through the projection and norm they would be one constant token for every
+            # moment, a memory nobody lived.
+            tokens = torch.cat([tokens, empty[:, take:].to(tokens.dtype)], dim=1)
+        return tokens
 
     @torch.no_grad()
     def _search(

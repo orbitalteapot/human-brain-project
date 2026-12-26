@@ -414,6 +414,12 @@ class Friendship:
         if self.baseline is None:
             self.baseline = felt
         changes: List[Dict[str, object]] = []
+        if self.last_decay is None or now - self.last_decay >= 60.0:
+            # Before this tick's contact: the time since each bond was last in contact (or
+            # last decayed) is time apart, and a person here now was apart until now — a
+            # life that resumes after a stop decays the stop for them too.
+            self.bonds.decay(now)
+            self.last_decay = now
         contacts = self.contacts(after)
         for key, contact in contacts.items():
             bond = self.bond(key, now)
@@ -427,9 +433,6 @@ class Friendship:
         changes += self._answers(after, sent, to, contacts, now)
         changes += self._hurt(before, after, contacts, now)
         changes += self._promises(after, contacts, now)
-        if self.last_decay is None or now - self.last_decay >= 60.0:
-            self.bonds.decay(now)
-            self.last_decay = now
         if changes:
             self.events = (self.events + changes)[-50:]
         return changes

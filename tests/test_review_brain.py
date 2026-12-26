@@ -6,6 +6,7 @@ Tiny brains on the CPU, as the rest of the suite builds them.
 from __future__ import annotations
 
 import dataclasses
+from pathlib import Path
 
 import pytest
 import torch
@@ -325,3 +326,397 @@ def test_the_memory_trace_recurs_in_float32_inside_autocast(tiny):
     with torch.autocast("cpu", dtype=torch.bfloat16):
         inside = hippocampus(latent, memory)
     assert inside.dtype == torch.float32 and torch.equal(inside, expected)
+
+
+# ------------------------------------------------------------------------- salience
+def test_salience_learns_what_was_felt_strongly_both_ways(tiny):
+    """Salience is trained to read how strongly the moment was felt, as measured (the
+    affect anchor's targets: unexpectedness and how much better or worse than expected),
+    so its head is pushed up where that was strong and down where it was weak. It used to
+    take its only gradient from multiplying the recall loss, which can only push it down."""
+    system = Brain(tiny).self_system
+    head = system.affect.salience_head[0]
+    memory = torch.randn(4, tiny.memory_dim)
+    observation = system.observe(memory, surprise=torch.zeros(4), evidence=torch.rand(4, 4))
+    signs = []
+    for felt in (1.0, 0.0):
+        observation["affect_targets"] = {"valence": torch.full((4,), 0.0),
+                                         "arousal": torch.full((4,), felt)}
+        head.bias.grad = None
+        total, metrics = system.losses(observation)
+        total.backward(retain_graph=True)
+        assert "self_salience" in metrics
+        signs.append(float(head.bias.grad.sum()))
+    assert signs[0] < 0.0 < signs[1]           # strongly felt: up; not felt: down
+
+
+def test_recall_no_longer_trains_salience_down(tiny, video_file):
+    """With its own objective switched off, salience takes no gradient from a media step:
+    weighting the recall loss by it no longer teaches it to shrink."""
+    torch.manual_seed(0)
+    trainer = LifespanTrainer(Brain(tiny), tiny, torch.device("cpu"), total_steps=10,
+                              curriculum=Curriculum(tiny))
+    trainer.model.self_system.weights.salience = 0.0
+    batch = next(iter(DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=2),
+                                 batch_size=2)))
+    trainer.step("media", batch)
+    grad = trainer.model.self_system.affect.salience_head[0].weight.grad
+    assert grad is None or float(grad.abs().max()) == 0.0
+
+
+def test_salience_raises_or_lowers_the_chance_an_episode_is_written(tiny):
+    """Two moments equally surprising: the one felt strongly is written, the one barely
+    felt is not, and what is kept carries how strongly it was felt."""
+    trainer = LifespanTrainer(Brain(tiny), tiny, torch.device("cpu"), total_steps=10,
+                              curriculum=Curriculum(tiny))
+    states = [{"memory": torch.randn(2, tiny.memory_dim)} for _ in range(3)]
+    surprise = torch.tensor([[1.0, 1.0, 0.0], [1.0, 1.0, 0.0]])
+    observations = [{"salience": torch.tensor([0.9, 0.1]), "state": None} for _ in range(3)]
+    trainer._remember_self = lambda observations: None
+    batch = {"text": torch.zeros(2, 3, tiny.text_tokens, dtype=torch.long), "path": ["a", "b"]}
+    trainer._write_episodes(states, surprise, batch, observations)
+    sources = [e.source for e in trainer.episodic.episodes if e is not None]
+    assert sources and set(sources) == {"a"}
+    assert all(abs(e.salience - 1.8) < 1e-6 for e in trainer.episodic.episodes if e is not None)
+
+
+def test_a_conversation_writes_what_it_felt_strongly(tiny, tmp_path):
+    """In conversation too: the moment's salience scales the surprise the segmenter
+    judges, and the strength the episode is kept with."""
+    from brain.interface import InteractionSession
+    from brain.memory import EpisodicStore, MindState
+
+    session = InteractionSession(
+        Brain(tiny), tiny, torch.device("cpu"), state=MindState(),
+        episodic=EpisodicStore(tiny.model_dim, 64), ear_backend="learned",
+        state_path=tmp_path / "mind.state")
+    with torch.no_grad():                       # it feels everything strongly
+        session.model.self_system.affect.salience_head[0].bias.fill_(20.0)
+    judged = []
+    session.segmenter.observe = lambda value: judged.append(value) or True
+    session.perceive("the cat jumped")
+    session.perceive("then it slept")
+    assert judged[-1] == pytest.approx(2.0 * session.last_surprise)
+    kept = [e for e in session.episodic.episodes if e is not None]
+    assert kept and kept[-1].salience == pytest.approx(2.0 * session.last_surprise)
+
+
+# ------------------------------------------------------------- contrastive negatives
+def _cross_entropy(logits):
+    import torch.nn.functional as F
+
+    return F.cross_entropy(logits, torch.arange(logits.shape[0]))
+
+
+def test_each_direction_contrasts_against_the_other_sides_bank():
+    """Sight is told from the sound it goes with against other sounds, and sound from its
+    sight against other sights: the bank of past sounds is the negatives for a sight, and
+    a bank of past sights for a sound. Both directions used to draw on one bank, so a
+    sound was contrasted against other sounds."""
+    import torch.nn.functional as F
+
+    from brain.losses import contrastive_loss
+
+    torch.manual_seed(0)
+    a, b = F.normalize(torch.randn(4, 16), dim=-1), F.normalize(torch.randn(4, 16), dim=-1)
+    past_b, past_a = F.normalize(torch.randn(32, 16), dim=-1), F.normalize(torch.randn(32, 16), dim=-1)
+    t = 0.1
+    expected = 0.5 * (_cross_entropy(a @ torch.cat([b, past_b]).T / t)
+                      + _cross_entropy(b @ torch.cat([a, past_a]).T / t))
+    assert float(contrastive_loss(a, b, t, past_b, queue_a=past_a)) == pytest.approx(float(expected), rel=1e-5)
+    only_b = 0.5 * (_cross_entropy(a @ torch.cat([b, past_b]).T / t) + _cross_entropy(b @ a.T / t))
+    assert float(contrastive_loss(a, b, t, past_b)) == pytest.approx(float(only_b), rel=1e-5)
+
+
+def test_a_duplicate_of_the_positive_is_not_a_negative():
+    """A line said again (the same transcript in two rows, or one still in the bank from
+    an earlier step) is the positive's double: counted as a negative it can never be beaten,
+    and the loss pushes apart two copies of one thing."""
+    import torch.nn.functional as F
+
+    from brain.losses import contrastive_loss
+
+    torch.manual_seed(0)
+    x = F.normalize(torch.randn(3, 16), dim=-1)
+    a = b = x
+    clean = float(contrastive_loss(a, b, 0.05))
+    assert float(contrastive_loss(a, b, 0.05, b.clone(), queue_a=a.clone())) == pytest.approx(clean, abs=1e-5)
+    twice = torch.cat([x[:1], x])                       # row 0 and row 1 say the same
+    assert float(contrastive_loss(twice, twice, 0.05)) == pytest.approx(clean, abs=1e-4)
+
+
+def test_the_trainer_keeps_a_bank_for_each_side(tiny, video_file):
+    trainer = LifespanTrainer(Brain(tiny), tiny, torch.device("cpu"), total_steps=10,
+                              curriculum=Curriculum(tiny))
+    trainer.curriculum.experience_seconds = tiny.target_experience_seconds
+    batch = next(iter(DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=2),
+                                 batch_size=2)))
+    batch["text_present"][:] = True
+    batch["audio_present"][:] = True
+    trainer.step("media", batch)
+    for bank in (trainer.audiovisual_queue, trainer.grounding_queue):
+        assert int(bank.a.filled) > 0 and int(bank.b.filled) > 0
+
+
+# ------------------------------------------------------------ rotary positions' precision
+def test_rotary_frequencies_stay_float32_in_a_bf16_brain(tiny):
+    """The rotary frequency tables were buffers, cast to bf16 with the rest of the brain:
+    their 8-bit mantissa put a position-1024 angle up to ~0.45 rad off, so the same weights
+    saw other positions under bf16 than under fp32. They stay float32 whatever the cast."""
+    from brain.core.model import CoreConfig, RotaryEmbedding
+    from brain.nn import Rotary
+
+    exact = Rotary(64)
+    cast = Rotary(64).to(torch.bfloat16)
+    assert cast.inverse_frequency.dtype == torch.float32
+    for got, want in zip(cast(1024, torch.device("cpu"), torch.float32),
+                         exact(1024, torch.device("cpu"), torch.float32)):
+        assert torch.equal(got, want)
+    core = RotaryEmbedding(CoreConfig(dim=256, n_layers=1, n_heads=4, n_kv_heads=2)).to(torch.bfloat16)
+    assert core.inverse_frequency.dtype == torch.float32
+    brain = Brain(tiny).to(torch.bfloat16)
+    tables = [m for m in brain.modules() if isinstance(m, Rotary)]
+    assert tables and all(m.inverse_frequency.dtype == torch.float32 for m in tables)
+
+
+# --------------------------------------------------------------------------- drives
+def test_drives_carry_every_windows_regulation(tiny, video_file):
+    """The hypothalamus moves the drives each window; the next step must begin where the
+    last window left them (it began from the step's start plus the last window's change
+    alone), and the world model's target for a window is computed under the drives that
+    window was perceived under (it used the step's final drives for every window)."""
+    torch.manual_seed(0)
+    trainer = LifespanTrainer(Brain(tiny), tiny, torch.device("cpu"), total_steps=10,
+                              curriculum=Curriculum(tiny))
+    perceived, targeted = [], []
+    encode, target = trainer.model.encode, trainer._target_workspace
+
+    def watching_encode(*args, **kwargs):
+        out = encode(*args, **kwargs)
+        perceived.append((kwargs["drives"].detach().float().clone(),
+                          out["drive_delta"].detach().float().clone()))
+        return out
+
+    def watching_target(*args, **kwargs):
+        targeted.append(kwargs["drives"].detach().float().clone())
+        return target(*args, **kwargs)
+
+    trainer.model.encode = watching_encode
+    trainer._target_workspace = watching_target
+    batch = next(iter(DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=3),
+                                 batch_size=2)))
+    trainer.step("media", batch)
+    drives = perceived[0][0]
+    for seen, delta in perceived:
+        assert torch.allclose(seen, drives, atol=1e-6)
+        drives = (drives + 0.01 * delta).clamp(0.0, 1.0)
+    assert torch.allclose(trainer.drives.float(), drives, atol=1e-6)
+    for window, used in enumerate(targeted, start=1):
+        assert torch.allclose(used, perceived[window][0], atol=1e-6)
+
+
+# ------------------------------------------------------------- a step the scaler skips
+def test_a_step_the_loss_scaler_skips_moves_nothing(tiny):
+    """With fp16 loss scaling, an overflowing step is skipped by the scaler: the weights
+    do not move. The schedule, the slow copy and the step count moved anyway, so the
+    learning rate and the EMA ran ahead of the training that actually happened."""
+    trainer = LifespanTrainer(Brain(tiny), tiny, torch.device("cpu"), total_steps=10,
+                              curriculum=Curriculum(tiny))
+    trainer.scaler = torch.amp.GradScaler("cpu", enabled=True)
+    weight = trainer._trainable[0]
+    slow = {k: v.clone() for k, v in trainer.target.state_dict().items()}
+    before = (trainer.steps, trainer.scheduler.last_epoch, weight.detach().clone())
+    overflowing = (weight.float() * 1e38).sum() * 1e38            # inf: the scaler skips
+    trainer._optimize(overflowing)
+    assert torch.equal(weight.detach(), before[2])
+    assert (trainer.steps, trainer.scheduler.last_epoch) == before[:2]
+    assert all(torch.equal(v, slow[k]) for k, v in trainer.target.state_dict().items())
+    ordinary = sum(p.float().pow(2).sum() for p in trainer._trainable[:3])
+    trainer._optimize(ordinary)                                   # a good step still counts
+    assert (trainer.steps, trainer.scheduler.last_epoch) == (before[0] + 1, before[1] + 1)
+
+
+# ------------------------------------------------------------------ cerebellum rollout
+def test_the_cerebellum_has_no_imagined_rollout_that_nothing_calls(tiny):
+    """``Cerebellum.rollout`` ("used when choosing what to attend to") had no caller, fed
+    a predicted *workspace* back in as a *memory* state, and failed outright for a brain
+    whose memory is narrower than its workspace. It is gone rather than kept as a claim."""
+    from brain.regions.cerebellum import Cerebellum
+
+    narrow = dataclasses.replace(tiny, model_dim=64, memory_dim=48)
+    cerebellum = Cerebellum(narrow)
+    assert not hasattr(cerebellum, "rollout"), "it raised: " + str(
+        pytest.raises(RuntimeError, cerebellum.rollout, torch.randn(2, 48), 2).value)[:60]
+
+
+# ------------------------------------------------------------- recall with few memories
+def test_recall_pads_with_nothing_when_it_has_fewer_memories(tiny):
+    """With an empty store recall gives zero tokens, "so early training needs no special
+    casing". With fewer episodes than ``top_k`` the missing ones went through the projection
+    and norm too and came back as a constant non-zero token, the same for every moment —
+    something remembered that nobody lived. They are zero, as with an empty store."""
+    from brain.regions.hippocampus import Hippocampus
+
+    torch.manual_seed(0)
+    hippocampus = Hippocampus(tiny)
+    query = torch.randn(3, tiny.model_dim)
+    assert torch.equal(hippocampus.recall(query, None, 4), torch.zeros(3, 4, tiny.model_dim))
+    store = torch.randn(2, tiny.model_dim)
+    recalled = hippocampus.recall(query, store, 4)
+    assert recalled.shape == (3, 4, tiny.model_dim)
+    assert recalled[:, :2].abs().sum() > 0
+    assert torch.equal(recalled[:, 2:], torch.zeros(3, 2, tiny.model_dim))
+
+
+# ------------------------------------------------------------------- noise or boredom
+def test_flat_noise_is_noise_and_not_boredom():
+    """``bored_with`` ("nothing left to learn here, because it is already understood") was
+    True for any stream whose error had stopped moving — television static included — and
+    ``is_noise`` was True for any flat stream with an error above zero, a mastered one
+    included. Understood now means low against something: the error it began with (it
+    came down) or the typical error of its other streams (it was easy from the start)."""
+    import math
+
+    from brain.curiosity import Curiosity
+
+    curiosity = Curiosity(warmup_visits=3)
+    for _ in range(60):
+        curiosity.observe("static", 5.0)
+    assert curiosity.is_noise("static") and not curiosity.bored_with("static")
+    for step in range(1500):                              # learned, then nothing left
+        curiosity.observe("lesson", 5.0 * math.exp(-step / 6))
+    assert curiosity.bored_with("lesson") and not curiosity.is_noise("lesson")
+    for _ in range(60):                                   # easy from the start
+        curiosity.observe("wall", 0.001)
+    assert curiosity.bored_with("wall") and not curiosity.is_noise("wall")
+    revived = Curiosity(warmup_visits=3)
+    revived.load_state(curiosity.state())
+    assert revived.bored_with("lesson") and not revived.bored_with("static")
+
+
+# ----------------------------------------------------------------- library symlinks
+def test_the_library_does_not_read_a_link_swapped_in_after_the_scan(tmp_path):
+    """The library checks at its scan that every document is inside its root, symlinks
+    followed. A file replaced by a link to somewhere else after the scan was then read
+    through the link: what it read was whatever the link pointed at."""
+    from brain.library import Library
+
+    root = tmp_path / "library"
+    root.mkdir()
+    (root / "book.txt").write_text("a story worth reading")
+    secret = tmp_path / "secret.txt"
+    secret.write_text("the owner's private notes")
+    library = Library(root)
+    document = library.documents["book.txt"]
+    (root / "book.txt").unlink()
+    (root / "book.txt").symlink_to(secret)
+    chunk = library.read(document)
+    assert chunk is None or "private" not in chunk["text"]
+    assert "book.txt" not in library.documents
+
+
+def test_the_narrative_recurs_in_float32_inside_autocast(tiny):
+    """The narrative cortex's cell is floated for the same reason as the hippocampus' (a
+    bf16 recurrence loses the small updates that carry a slow timescale), and inside a media
+    step's autocast it ran in bf16 all the same."""
+    from brain.memory.narrative import NarrativeCortex
+
+    torch.manual_seed(0)
+    cortex = NarrativeCortex(tiny)
+    event, state = torch.randn(4, tiny.model_dim), torch.randn(4, tiny.model_dim)
+    expected = cortex.step(event, state)
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        inside = cortex.step(event, state)
+    assert inside.dtype == torch.float32 and torch.equal(inside, expected)
+
+
+# ------------------------------------------------------------------ a gap in a film
+def test_a_gap_in_a_film_is_lived_as_black_and_silence(tmp_path):
+    """"A gap means silence/black, which is true of the source and should not be skipped
+    over" — but only the window that had just ended was emitted, and every window inside the
+    gap was skipped: a film with eight seconds missing in the middle came out as two windows
+    two seconds apart in "consecutive" experience, and its lived time was a third of it."""
+    import fractions
+
+    import av
+    import numpy as np
+
+    from brain.data.media import decode_media_windows
+
+    path = tmp_path / "gap.mp4"
+    container = av.open(str(path), mode="w")
+    stream = container.add_stream("libx264", rate=10)
+    stream.width, stream.height, stream.pix_fmt = 64, 64, "yuv420p"
+    stream.time_base = fractions.Fraction(1, 10)
+    for t in list(range(0, 20)) + list(range(100, 120)):     # 0-2 s, then 10-12 s
+        frame = av.VideoFrame.from_ndarray(np.full((64, 64, 3), 200, np.uint8), format="rgb24")
+        frame.pts, frame.time_base = t, stream.time_base
+        for packet in stream.encode(frame):
+            container.mux(packet)
+    for packet in stream.encode():
+        container.mux(packet)
+    container.close()
+
+    cfg = dataclasses.replace(Config(), image_size=32)
+    windows = list(decode_media_windows(path, cfg))
+    assert [w["start"] for w in windows] == [0.0, 2.0, 4.0, 6.0, 8.0, 10.0]
+    for gap in windows[1:5]:
+        assert float(np.abs(gap["video"]).max()) == 0.0 and not gap["audio_present"]
+    assert float(windows[0]["video"].max()) > 0.0 and float(windows[-1]["video"].max()) > 0.0
+
+
+# ------------------------------------------------------------- speech too long to spell
+def test_an_utterance_whose_transcript_would_be_cut_is_skipped(tmp_path, tiny):
+    """CTC is given the utterance's transcript spelled in at most ``SPELLING_BYTES`` bytes.
+    An over-long *audio* was skipped ("cropping the audio while keeping the full transcript
+    would hand CTC an impossible alignment"), but an over-long *transcript* was cut and
+    kept with all of its audio: CTC was taught that the speech past the cut says nothing."""
+    import wave
+
+    import numpy as np
+
+    from brain.data.speech import SPELLING_BYTES, SpeechCorpusDataset
+
+    folder = tmp_path / "speech"
+    folder.mkdir()
+    for name, text in (("short", "a short line"), ("long", "word " * 80)):
+        with wave.open(str(folder / f"{name}.wav"), "wb") as handle:
+            handle.setnchannels(1)
+            handle.setsampwidth(2)
+            handle.setframerate(tiny.sample_rate)
+            tone = 0.3 * np.sin(np.arange(tiny.sample_rate * 3) * 0.05)
+            handle.writeframes((tone * 32767).astype(np.int16).tobytes())
+        (folder / f"{name}.txt").write_text(text)
+    assert len(("word " * 80).strip().encode()) > SPELLING_BYTES
+    dataset = SpeechCorpusDataset(folder, tiny, repeat=False)
+    samples = {Path(s["path"]).stem: s for s in dataset}
+    assert set(samples) == {"short"}
+    assert int(samples["short"]["ctc_length"]) == len("a short line")
+
+
+# ----------------------------------------------------------- footage added after indexing
+def test_footage_added_after_the_index_is_found(tmp_path, video_file):
+    """The loaders read the corpus index instead of walking the tree, and nothing refreshed
+    it: footage added after ``index_corpus.py`` ran — a recorded life grows every day — was
+    never found by training. The index knows its folders' modification times, and a change
+    sends the loaders back to walking (as they did with no index) until it is rebuilt."""
+    import shutil
+
+    from brain.data.corpus_index import build
+    from brain.data.media import find_media
+
+    root = tmp_path / "life"
+    (root / "day1").mkdir(parents=True)
+    shutil.copy(video_file, root / "day1" / "morning.mp4")
+    build(root)
+    assert find_media(root) == [root / "day1" / "morning.mp4"]
+    shutil.copy(video_file, root / "day1" / "evening.mp4")         # same folder
+    (root / "day2").mkdir()
+    shutil.copy(video_file, root / "day2" / "morning.mp4")         # a new folder
+    assert set(find_media(root)) == {root / "day1" / "morning.mp4",
+                                     root / "day1" / "evening.mp4",
+                                     root / "day2" / "morning.mp4"}
+    build(root)                                                   # indexed again: cached
+    from brain.data.corpus_index import cached_paths
+
+    assert cached_paths(root) is not None and len(cached_paths(root)) == 3

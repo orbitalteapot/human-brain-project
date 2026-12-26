@@ -112,7 +112,11 @@ into whatever memory the Spark has, measured every night (`./hbp grow`,
   `ssl.HAS_PSK` is false, the worker refuses to run. There is never an unencrypted
   fallback.
 - **Revocation** marks the device revoked; the coordinator's PSK callback then refuses
-  it.
+  it. It also rotates the beacon key every join code carries, so a revoked or leaked code
+  cannot sign beacons the other workers believe. The coordinator signs its beacon with
+  the new key and gives it to every remaining connected device over its own session; a
+  device that was off gets it when it next connects (by its code's address or
+  `--coordinator`, neither of which needs the beacon).
 
 ## Discovery
 
@@ -120,7 +124,7 @@ Workers connect **out** to the coordinator, so a phone behind NAT or a firewall 
 They find it, including after its address changes, by listening for the coordinator's
 UDP broadcast beacon (port 47474, every 5 s). A beacon carries the address, a
 timestamp and a nonce, and is authenticated with an HMAC under the beacon key from the
-join code. Beacons that are stale, replayed, or unauthenticated are ignored.
+join code (or the newer one the coordinator gave the device after a revocation). Beacons that are stale, replayed, or unauthenticated are ignored.
 `--coordinator host:port` skips discovery where broadcast is blocked, as it often is on
 Wi-Fi. The coordinator learns of a worker when it connects, and never probes addresses.
 

@@ -37,7 +37,9 @@ from typing import Callable, Dict, Optional, Tuple
 import torch
 import torch.nn as nn
 
-from .affect import AffectCore, affect_anchor_loss, appraisal_forecast_loss, prosody_loss
+from .affect import (
+    AffectCore, affect_anchor_loss, appraisal_forecast_loss, prosody_loss, salience_loss,
+)
 from .agency import AgencyModel, agency_loss, realized_control
 from .interoception import (
     CHANNEL_INDEX,
@@ -71,6 +73,8 @@ class SelfWeights:
     appraisal_forecast: float = 0.05
     agency: float = 0.10
     affect_anchor: float = 0.05
+    # Salience against how strongly the moment was felt (``affect.salience_loss``).
+    salience: float = 0.05
     # The sense that its processing was disturbed. Unlike the others it is meant to
     # shape the representation a little — its loss reaches the core so the core comes
     # to hold that something was off — so it is weighted like confidence, not lower.
@@ -424,6 +428,9 @@ class SelfSystem(nn.Module):
             value = affect_anchor_loss(observation["affect"], targets)
             total = total + self.weights.affect_anchor * value
             metrics["self_affect_anchor"] = float(value.detach())
+            value = salience_loss(observation["affect"], targets)
+            total = total + self.weights.salience * value
+            metrics["self_salience"] = float(value.detach())
 
         introspection = observation.get("introspection")
         if introspection is not None and perturbed is not None:

@@ -479,6 +479,52 @@ def test_worker_finds_the_coordinator_by_its_beacon(cluster_factory, tokenizer_f
         == "laptop"
 
 
+def test_revoking_rotates_the_beacon_key_for_the_devices_that_remain(cluster_factory):
+    """Every join code carries the one beacon key, and revoking a device left it valid: a
+    revoked or leaked code could still sign beacons every worker believed, pointing them
+    all at an address that is not the coordinator. Revoking rotates it; the devices that
+    remain are given the new key over their own authenticated sessions (one that was off
+    at the time, at its next connection), and the coordinator's beacon is signed with it."""
+    from brain.distributed.discovery import BeaconListener, BeaconVerifier, make_beacon
+
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    probe.bind(("127.0.0.1", 0))
+    beacon_port = probe.getsockname()[1]
+    probe.close()
+    cluster = cluster_factory(beacon=True, beacon_port=beacon_port, beacon_interval=0.1,
+                              beacon_targets=[("127.0.0.1", beacon_port)])
+    stays = cluster.add("pc", beacon_port=beacon_port + 1)
+    leaves = cluster.add("old-phone", beacon_port=beacon_port + 1)
+    _, offline_code = cluster.pair("laptop")             # paired, not running yet
+    old = leaves.join.beacon_key
+    assert stays.join.beacon_key == old
+
+    Registry(cluster.registry.path).revoke("old-phone")  # as `revoke` from the CLI
+    new = cluster.registry.beacon_key
+    assert new != old
+    assert wait_for(lambda: stays.join.beacon_key == new)
+    assert leaves.join.beacon_key == old                  # the revoked device is not told
+    # What the revoked code can sign is no longer believed.
+    assert BeaconVerifier(stays.join.beacon_key).check(make_beacon(old, 47475), "10.0.0.9") is None
+    # The coordinator's own beacon is signed with the new key.
+    with BeaconListener(new, beacon_port) as listener:
+        assert listener.wait(5) == ("127.0.0.1", cluster.coordinator.port)
+    with BeaconListener(old, beacon_port) as listener:
+        assert listener.wait(1.0) is None
+    # A device that was off is given the key when it next connects (found by its code's
+    # address or --coordinator, which never needed the beacon).
+    laptop = Worker(offline_code, coordinator=cluster.coordinator.address,
+                    workdir=cluster.registry.path.parent / "w-laptop", heartbeat=0.3,
+                    gpu_probe=False, power=lambda: {"present": False},
+                    limits=Limits(max_cpu=1.0))
+    cluster.workers.append(laptop)
+    laptop.start()
+    assert wait_for(lambda: laptop.join.beacon_key == new)
+    # Revoking twice keeps the first revocation, and the key with it.
+    Registry(cluster.registry.path).revoke("old-phone")
+    assert cluster.registry.beacon_key == new
+
+
 # ------------------------------------------------------------------------ CLI
 def test_cli_pair_worker_and_revoke(tmp_path, tokenizer_file):
     devices = tmp_path / "brain" / "devices.json"

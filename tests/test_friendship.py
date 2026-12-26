@@ -545,3 +545,18 @@ def test_the_presets_inherit_language_from_the_plain_donor():
     chat = apply_preset(Config(), "spark-donor-chat")
     assert chat.language_init == "donor:Qwen/Qwen3.5-2B"
     assert apply_preset(Config(), "spark-donor").model_dim == chat.model_dim == 2048
+
+
+def test_a_long_absence_fades_a_bond_even_when_they_are_there_at_its_return():
+    """Bonds fade without contact. A life that stopped (a restart, bonds kept on disk on the
+    wall clock) and resumed with the person present marked them in contact before decaying,
+    so the whole absence was skipped for exactly the people who were there when it came
+    back. A warmth half-life away, it is half as warm."""
+    clock = [0.0]
+    friendship = Friendship()
+    friendship.clock = lambda: clock[0]
+    friendship.bonds.meet("Marit", now=0.0).warmth = 0.8
+    clock[0] = 60 * 86400.0                                   # WARMTH_HALF_LIFE later
+    friendship.lived(moment(1, people=[("Marit", 1.0)]), moment(2, people=[("Marit", 1.0)]),
+                     Action(), valence=0.0)
+    assert friendship.bonds.get("Marit").warmth == pytest.approx(0.4, rel=0.01)

@@ -43,7 +43,7 @@ from .hardware import optimizer_state_bytes
 from .data.tokenizer import ByteTokenizer, tokenizer_for
 from .ema import EmaTarget
 from .losses import (
-    NegativeQueue,
+    PairedQueue,
     bits_per_byte,
     effective_rank,
     masked_contrastive_loss,
@@ -62,6 +62,7 @@ from .memory.episodic import familiarity
 from .teacher import LanguageTeacher, TeacherSpec, reading_losses
 from .memory import EpisodicStore, NarrativeCortex, batch_boundaries
 from .selfhood import CorrectnessLog, SelfModel, SelfNarrator
+from .selfhood.affect import salience_weight
 from .optim import build_optimizer, parameter_groups
 from .schedule import warmup_cosine
 
@@ -241,11 +242,12 @@ class LifespanTrainer:
         # audio-visual alignment needs both senses, word-to-object grounding needs sight.
         # (At full width each bank is negative_queue_size x model_dim floats that a brain
         # made without those senses would hold and never read.)
+        # Two banks each (``PairedQueue``): each direction contrasts against the other side.
         self.audiovisual_queue = (
-            NegativeQueue(cfg.model_dim, cfg.negative_queue_size).to(device)
+            PairedQueue(cfg.model_dim, cfg.negative_queue_size).to(device)
             if self.sees and self.hears else None)
         self.grounding_queue = (
-            NegativeQueue(cfg.model_dim, cfg.negative_queue_size).to(device)
+            PairedQueue(cfg.model_dim, cfg.negative_queue_size).to(device)
             if self.sees else None)
 
         groups = parameter_groups(self.model, cfg.weight_decay)
@@ -514,8 +516,14 @@ class LifespanTrainer:
         # and means nothing.
         self.scaler.unscale_(self.optimizer)
         norm = torch.nn.utils.clip_grad_norm_(self._trainable, self.cfg.grad_clip)
+        scale = self.scaler.get_scale() if self.scaler.is_enabled() else None
         self.scaler.step(self.optimizer)
         self.scaler.update()
+        if scale is not None and self.scaler.get_scale() < scale:
+            # fp16 loss scaling found the gradients overflowed and skipped the step (and
+            # lowered its scale): nothing was learned, so the schedule, the slow copy and
+            # the count of steps stay where they are.
+            return float(norm)
         self.scheduler.step()
         self.target.update(self.model)
         self.steps += 1
@@ -1103,6 +1111,9 @@ class LifespanTrainer:
         # <<< connectome
         # Which (row, window) had a stream disturbed on its way into the workspace.
         disturbed = torch.zeros(batch_size, length, dtype=torch.bool)
+        # The drives each window is perceived under (regulated window by window below): the
+        # world model's target for a window is computed under that window's own.
+        window_drives = []
 
         def accumulate(name: str, value: torch.Tensor) -> None:
             totals[name] = totals.get(name, 0.0) + value
@@ -1121,6 +1132,7 @@ class LifespanTrainer:
                 planting = self._planting(batch_size, index)
                 planted_in = (planting.planted_in(self.model.prefrontal_cortex)
                               if planting is not None else nullcontext())
+                window_drives.append(drives.detach())
                 with planted_in:
                     current = perceive(
                         video=None if video is None else video[:, index].to(dtype),
@@ -1254,7 +1266,8 @@ class LifespanTrainer:
                             self.model.association.audio_projector(current["audio"]),
                             audio_present[:, index],
                             self.cfg.contrastive_temperature,
-                            self.audiovisual_queue.negatives(),
+                            self.audiovisual_queue.b.negatives(),       # past sounds
+                            self.audiovisual_queue.a.negatives(),       # past sights
                         ),
                     )
 
@@ -1280,7 +1293,12 @@ class LifespanTrainer:
                     current["text"],
                     _without(text_present[:, index], unseen),
                 ))
-                accumulate("memory_recall", sum(recalled) / float(len(recalled)))
+                # Affect's memory outlet: what it felt strongly about, it should be able to
+                # recall, so this window's recall counts as strongly as it was felt (neutral
+                # salience: as configured). A weight, not a path: salience is trained by its
+                # own label, since a weight on a positive loss would only learn to shrink.
+                felt = salience_weight(observation["salience"]).mean().clamp(0.5, 2.0)
+                accumulate("memory_recall", felt * sum(recalled) / float(len(recalled)))
 
                 if grounding_gate > 0.0 and self.sees:   # words to objects: needs sight
                     grounded = self.model.association.ground_words_to_objects(
@@ -1293,7 +1311,8 @@ class LifespanTrainer:
                             self.model.association.text_projector(current["text"]),
                             text_present[:, index],
                             self.cfg.contrastive_temperature,
-                            self.grounding_queue.negatives(),
+                            self.grounding_queue.b.negatives(),         # past utterances
+                            self.grounding_queue.a.negatives(),         # past groundings
                         ),
                     )
                 if grounding_gate > 0.0:
@@ -1315,7 +1334,7 @@ class LifespanTrainer:
                     text=text[:, index + 1],
                     sensors=sensors[:, index + 1].to(dtype),
                     telemetry=telemetry.to(dtype),
-                    drives=drives.to(dtype),
+                    drives=window_drives[index + 1].to(dtype),
                     age_fraction=age.to(dtype),
                     language_gate=torch.full((batch_size, 1), perceive_text, device=self.device, dtype=dtype),
                     features=sources.window(features, index + 1),
@@ -1360,16 +1379,6 @@ class LifespanTrainer:
                 "narrative",
                 self.narrative.next_event_loss(events, result=narrative_result),
             )
-
-            # Affect's memory outlet, applied before the objective is summed. What it
-            # felt strongly about, it should be able to recall — so salience weights the
-            # recall objective rather than merely deciding what gets written, which is a
-            # no_grad decision and could never train the head.
-            if self_observations:
-                salience = torch.stack(
-                    [o["salience"].mean() for o in self_observations]
-                ).mean().clamp(0.25, 2.0)
-                totals["memory_recall"] = totals["memory_recall"] * salience
 
             workspaces = torch.stack([state["workspace"] for state in states], dim=1)
             variance, covariance = variance_covariance(workspaces.reshape(-1, self.cfg.model_dim))
@@ -1443,14 +1452,22 @@ class LifespanTrainer:
         connectomics.end(self, probe)    # connectome: the step's evidence
 
         with torch.no_grad():
+            # Both sides of the last window's pairs, those that were there to pair (a
+            # silent row's sound, or an empty line, would only fill a bank with copies).
+            association = getattr(self.model, "association", None)
             if self.sees and self.hears:
+                heard = audio_present[:, -1]
                 self.audiovisual_queue.enqueue(
-                    self.model.association.audio_projector(states[-1]["audio"])
-                )
+                    association.video_projector(states[-1]["video"][heard]),
+                    association.audio_projector(states[-1]["audio"][heard]))
             if grounding_gate > 0.0 and self.sees:
+                said = text_present[:, -1]
+                last = states[-1]
+                grounded = association.ground_words_to_objects(
+                    last["slots_mean"], last["text_tokens"], last["text_padding"])
                 self.grounding_queue.enqueue(
-                    self.model.association.text_projector(states[-1]["text"])
-                )
+                    association.object_projector(grounded["grounded_utterance"][said]),
+                    association.text_projector(last["text"][said]))
             self._write_episodes(states, surprise, batch, self_observations, disturbed)
             # Learning progress on this stream: how fast the world model's error is
             # falling here. Rewarding the derivative rather than the error is what
@@ -1462,9 +1479,9 @@ class LifespanTrainer:
             self._last_self_state = self_state.detach().cpu()
             self._last_surprise = float(surprise[:, :-1].mean()) if surprise.shape[1] > 1 else 0.0
             self._remember_streams(batch, memory, narrative, length)
-            self.drives = (
-                self.drives + 0.01 * states[-1]["drive_delta"].detach().float()
-            ).clamp(0.0, 1.0)
+            # Where the last window's regulation left them: every window's change, as the
+            # windows of this step were perceived (not only the last one's).
+            self.drives = drives.detach().float()
             # Flatten batch and sequence together before measuring spread. Taking the
             # standard deviation across the batch axis alone yields NaN at batch size 1
             # (Bessel's correction divides by n-1), which would silently blind the one
@@ -1639,7 +1656,16 @@ class LifespanTrainer:
             return
         if observations:
             self._remember_self(observations)
-        boundaries = batch_boundaries(surprise, self.cfg.event_boundary_percentile)
+        # Affect's memory outlet: how strongly each moment was felt raises or lowers the
+        # chance it closes an episode, and how strongly the episode is kept (``prune``
+        # keeps the most salient). Neutral salience leaves surprise alone to decide.
+        felt = torch.ones_like(surprise, dtype=torch.float32)
+        if observations and len(observations) == surprise.shape[1] \
+                and all(o.get("salience") is not None for o in observations):
+            felt = torch.stack([salience_weight(o["salience"]).reshape(-1).to(surprise.device)
+                                for o in observations], dim=1)
+        weighted = surprise.float() * felt
+        boundaries = batch_boundaries(weighted, self.cfg.event_boundary_percentile)
         paths = batch.get("path")
         for row, column in boundaries.nonzero(as_tuple=False).tolist():
             if disturbed is not None and bool(disturbed[row, column]):
@@ -1649,7 +1675,7 @@ class LifespanTrainer:
             self.episodic.write(
                 summary,
                 text=text,
-                salience=float(surprise[row, column]),
+                salience=float(weighted[row, column]),
                 age_years=self.curriculum.age_years,
                 source=paths[row] if isinstance(paths, (list, tuple)) else "media",
                 # Keyed separately so "have I seen this before" is answerable from

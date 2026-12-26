@@ -29,6 +29,10 @@ SUPPORTED = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
 # Preferred first; transcribe.py writes the former.
 TRANSCRIPT_SUFFIXES = (".transcript.jsonl", ".jsonl")
 
+#: The longest gap in a file's timestamps lived as black and silence; a longer jump is a
+#: broken timestamp, and filling it would be hours of nothing.
+MAX_GAP_SECONDS = 600.0
+
 
 def find_media(root: Union[str, Path]) -> List[Path]:
     """Every supported media file under ``root``, recursively, in stable order.
@@ -273,9 +277,13 @@ def _decode(path: Union[str, Path], cfg: Config, accelerator,
             index = int(timestamp // span)
             if index > window_index:
                 # Emit every window we passed; a gap means silence/black, which is
-                # true of the source and should not be skipped over.
+                # true of the source and should not be skipped over. (A jump longer than
+                # MAX_GAP_SECONDS is a broken timestamp, not a pause: not filled.)
                 yield flush(window_index)
                 frames, chunks = [], []
+                if (index - window_index - 1) * span <= MAX_GAP_SECONDS:
+                    for skipped in range(window_index + 1, index):
+                        yield flush(skipped)
                 window_index = index
 
             if isinstance(frame, av.VideoFrame) and not keep_frames:

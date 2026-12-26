@@ -9,7 +9,10 @@ its beacon, and that is all it sends unprompted. Every connection must complete 
 TLS-PSK handshake under an enrolled, unrevoked device's secret, then say ``hello`` as
 that same device. ``revoke`` (here or from the CLI in another process — the registry
 file is re-read when it changes) refuses new handshakes at once and drops a live
-connection within one scheduler tick.
+connection within one scheduler tick. It also rotates the beacon key: the beacon is
+signed with the new one from the next tick, and every remaining connected device is sent
+it (``beacon_key``) over its own session; each device that connects is sent the current
+one, so a device that was off when the key changed has it from its next connection.
 
 **Leases.** A task is leased to one worker that can run it — its kinds, capabilities and
 owner's limits, its availability right now, and a free slot. The lease lives as long as
@@ -293,6 +296,8 @@ class Coordinator:
         self._cancels: List[Tuple[str, List[str]]] = []      # sent after a scheduling pass
         #: When each device was last leased, or last returned, a model task.
         self._model_last: Dict[str, float] = {}
+        #: The beacon key the beacon is signed with and the devices were last sent.
+        self._beacon_key: Optional[bytes] = None
         #: The last few hundred scheduling events, for the owner and for debugging:
         #: (time, event, device, task, detail).
         self.events: "collections.deque" = collections.deque(maxlen=500)
@@ -318,9 +323,10 @@ class Coordinator:
             thread = threading.Thread(target=target, name=name, daemon=True)
             thread.start()
             self._threads.append(thread)
+        self._beacon_key = self.registry.beacon_key
         if self.beacon_enabled:
             self._beacon = BeaconBroadcaster(
-                self.registry.beacon_key, self.port, port=self.beacon_port,
+                self._beacon_key, self.port, port=self.beacon_port,
                 interval=self.beacon_interval, host=self.advertise_host,
                 targets=self.beacon_targets).start()
         return self
@@ -420,6 +426,7 @@ class Coordinator:
         reason first, so the worker stops instead of reconnecting)."""
         device = self.registry.revoke(name_or_id)
         self._drop_revoked()
+        self._rotate_beacon()
         return device
 
     # ---------------------------------------------------------------- accepting
@@ -488,6 +495,7 @@ class Coordinator:
             stats["address"] = connection.peer
         if old is not None:
             self._drop(old, "replaced by a new connection")
+        self._send_beacon_key(session, self._beacon_key or self.registry.beacon_key)
         self._wake.set()
         self._read(session)
 
@@ -720,6 +728,29 @@ class Coordinator:
         self._flush()
         self._wake.set()
 
+    def _send_beacon_key(self, session: _Session, key: bytes) -> None:
+        """Give one connected device the current beacon key, over its own session."""
+        try:
+            session.connection.send("beacon_key", key=key.hex())
+        except (OSError, ValueError):
+            pass                       # the connection is going; its next one gets it
+
+    def _rotate_beacon(self) -> None:
+        """When the registry's beacon key changed (a revocation rotates it, here or from
+        the CLI in another process), sign the beacon with the new key and send it to
+        every connected device that is not revoked."""
+        key = self.registry.beacon_key
+        if key == self._beacon_key:
+            return
+        self._beacon_key = key
+        if self._beacon is not None:
+            self._beacon.key = key
+        with self._lock:
+            sessions = [s for s in self.sessions.values()
+                        if not self.registry.is_revoked(s.device.id)]
+        for session in sessions:
+            self._send_beacon_key(session, key)
+
     def _drop_revoked(self) -> None:
         with self._lock:
             revoked = [s for s in self.sessions.values()
@@ -746,6 +777,7 @@ class Coordinator:
             now = time.monotonic()
             try:
                 self._drop_revoked()
+                self._rotate_beacon()
                 self._expire(now)
                 self._prune_cancelled()
                 self._stragglers(now)

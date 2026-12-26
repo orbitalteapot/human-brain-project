@@ -100,6 +100,18 @@ class Rotary(nn.Module):
         self._cos: Optional[torch.Tensor] = None
         self._sin: Optional[torch.Tensor] = None
 
+    def _apply(self, fn, recurse: bool = True):
+        """Move with the module, but keep the frequencies float32: cast to bf16 with the
+        brain, their 8-bit mantissa would put a far position's angle a large fraction of a
+        radian off, and the same weights would see other positions in another precision.
+        The table held before the cast is restored on the device the cast left it on."""
+        original = self._buffers.get("inverse_frequency")
+        super()._apply(fn, recurse)
+        moved = self._buffers.get("inverse_frequency")
+        if original is not None and moved is not None and moved.dtype != torch.float32:
+            self._buffers["inverse_frequency"] = original.to(device=moved.device, dtype=torch.float32)
+        return self
+
     def forward(
         self, length: int, device: torch.device, dtype: torch.dtype
     ) -> Tuple[torch.Tensor, torch.Tensor]:

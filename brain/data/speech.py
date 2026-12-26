@@ -170,7 +170,8 @@ class SpeechCorpusDataset(IterableDataset):
     def _sample(self, utterance: Utterance) -> Optional[Dict[str, object]]:
         """One training sample from an utterance: its waveform, its transcript in the language path's
         tokens and spelled as bytes for CTC, and their lengths. None when the audio is shorter than
-        ``min_seconds`` or longer than ``max_seconds``, or the transcript encodes to nothing."""
+        ``min_seconds`` or longer than ``max_seconds``, the transcript encodes to nothing, or its
+        spelling is longer than ``SPELLING_BYTES``."""
         audio = decode_audio_file(utterance.audio, self.cfg.sample_rate)
         # Over-long utterances are skipped rather than cropped: cropping the audio
         # while keeping the full transcript would hand CTC an impossible alignment.
@@ -183,6 +184,10 @@ class SpeechCorpusDataset(IterableDataset):
             return None
         # CTC learns characters whatever the language path's vocabulary is; see
         # AuditoryCortex.ctc_head. Identical to ``tokens`` under the byte tokenizer.
+        # Skipped, like an over-long audio, when its spelling would be cut: CTC would be
+        # handed all of the sound and only part of what is said in it.
+        if len(utterance.text.encode("utf-8")) > SPELLING_BYTES:
+            return None
         spelled = self._spelling.encode(utterance.text)
         spelled_length = int((spelled != ByteTokenizer.PAD).sum())
 
