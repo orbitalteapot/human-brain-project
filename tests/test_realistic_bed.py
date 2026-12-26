@@ -12,8 +12,12 @@ where each figure's meshes are; skipped without a Godot 4.3+ binary (``GODOT_BIN
 from __future__ import annotations
 
 import json
+import math
+import shutil
 import subprocess
 from pathlib import Path
+
+import pytest
 
 from test_realistic_world import GODOT, PROJECT, needs_godot
 
@@ -71,3 +75,50 @@ def test_the_lying_figure_is_centred_where_it_lies_in_the_code():
 
 def test_godot_is_found_or_the_figure_tests_say_why_they_skip():
     assert GODOT is None or Path(GODOT).name
+
+
+def _checks(*args, render: bool = False) -> dict:
+    command = [GODOT, "--path", str(PROJECT), "--script", str(CHECKS), "--", *map(str, args)]
+    if render:
+        command = ["xvfb-run", "-a", "-s", "-screen 0 1280x720x24", GODOT, "--path", str(PROJECT),
+                   "--rendering-driver", "opengl3", "--script", str(CHECKS), "--", *map(str, args)]
+    else:
+        command.insert(1, "--headless")
+    done = subprocess.run(command, capture_output=True, text=True, timeout=600)
+    said = done.stdout + done.stderr
+    assert "SCRIPT ERROR" not in said, said[-4000:]
+    line = next((x for x in done.stdout.splitlines() if x.startswith("CHECKS ")), None)
+    assert line is not None, said[-4000:]
+    return json.loads(line[len("CHECKS "):])
+
+
+def _near(a, b, within: float) -> bool:
+    return all(abs(x - y) <= within for x, y in zip(a[:2], b[:2]))
+
+
+@needs_godot
+def test_a_lying_bodys_eyes_and_face_are_at_its_head_on_the_pillow():
+    """The world kept a lying body's eyes at the bed's middle, ~0.8 m from where its head is
+    drawn: what it saw, and where its face was in another's view, came from there. Now its
+    eyes (``eye_point``) are at the drawn head, for a person and a being alike, and a face turned
+    up is seen by someone above it, at the head."""
+    found = _checks("eyes")
+    assert _near(found["marit_eyes"], found["marit_head"], 0.12), found
+    assert _near(found["kit_eyes"], found["kit_head"], 0.12), found
+    assert abs(found["marit_eyes"][0] - found["marit_at"][0]) > 0.6          # not the bed's middle
+    face = found["face"]
+    assert face and 0.35 < (face[0] + face[2]) / 2 < 0.65 and 0.35 < (face[1] + face[3]) / 2 < 0.65, face
+    # Lying, it looks from its head back along its body, toward its feet.
+    turned = (found["kit_eye_yaw"] - found["kit_heading"]) % (2 * 3.141592653589793)
+    assert abs(turned - 3.141592653589793) < 1e-3
+
+
+@needs_godot
+@pytest.mark.skipif(shutil.which("xvfb-run") is None, reason="needs xvfb-run")
+def test_a_lying_beings_own_camera_is_at_its_head(tmp_path):
+    found = _checks("eye_camera", tmp_path / "view.png", render=True)
+    assert _near(found["camera"], found["head"], 0.12), found
+    assert abs(found["camera"][0] - found["at"][0]) > 0.5                     # not the sofa's middle
+    looks, heading = found["looks"], found["heading"]
+    assert looks[0] * math.cos(heading) + looks[1] * math.sin(heading) < -0.9    # toward its feet
+    assert found["saved"] and (tmp_path / "view.png").stat().st_size > 1000

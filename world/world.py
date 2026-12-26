@@ -82,6 +82,10 @@ AUDIO_KEEP = 32
 
 #: A head's radius (metres), as the eyes draw it (``world/eyes.py``): the face's box.
 HEAD_RADIUS = 0.11
+#: Lying or fallen, a body is laid along its heading with its middle where it lies, head first
+#: (the realistic world's figure, ``humanoid.gd`` ``LYING_MIDDLE``): its eyes are this share of
+#: its height along its heading from there, at its head on the pillow, not at its middle.
+LYING_HEAD = 0.42
 
 
 def face_box(other, facing: float, eye: Tuple[float, float, float], yaw: float, pitch: float,
@@ -89,19 +93,24 @@ def face_box(other, facing: float, eye: Tuple[float, float, float], yaw: float, 
     """Where ``other``'s face is in the view from ``eye`` looking along ``yaw`` with gaze
     ``pitch``: ``[left, top, right, bottom]`` as fractions of the square view, projected
     exactly as ``world/eyes.py`` draws the head (columns by the bearing's tangent, rows
-    sheared by the pitch). Empty when there is no face to see: turned away (``facing``
-    90 degrees or more), lying or fallen (the head is drawn as the body then), or not in
-    front of the eye."""
-    if abs(facing) >= math.pi / 2.0 or other.posture in ("lying", "fallen"):
-        return []
+    sheared by the pitch), at its head (``Agent.eye_point``: on the pillow when it lies).
+    Empty when there is no face to see: turned away (``facing`` 90 degrees or more), lying
+    or fallen with the eye not above its face (a face turned up is seen from above), or not
+    in front of the eye."""
     ex, ey, ez = eye
-    relative = (math.atan2(other.y - ey, other.x - ex) - yaw + math.pi) % TAU - math.pi
-    perp = math.hypot(other.x - ex, other.y - ey) * math.cos(relative)
+    hx, hy, hz = other.eye_point
+    if other.posture in ("lying", "fallen"):
+        if ez < hz + 0.3:                             # a face turned up is seen from above
+            return []
+    elif abs(facing) >= math.pi / 2.0:
+        return []
+    relative = (math.atan2(hy - ey, hx - ex) - yaw + math.pi) % TAU - math.pi
+    perp = math.hypot(hx - ex, hy - ey) * math.cos(relative)
     if perp < 0.1 or abs(relative) >= math.pi / 2.0:
         return []
     focal = 0.5 / math.tan(fov / 2.0)                 # in view widths
     column = 0.5 - focal * math.tan(relative)
-    row = 0.5 + focal * math.tan(pitch) - focal * (other.eye_z + 0.02 - ez) / perp
+    row = 0.5 + focal * math.tan(pitch) - focal * (hz + 0.02 - ez) / perp
     radius = HEAD_RADIUS * focal / perp
     box = [column - radius, row - radius, column + radius, row + radius]
     if box[2] <= 0.0 or box[0] >= 1.0 or box[3] <= 0.0 or box[1] >= 1.0:
@@ -249,12 +258,29 @@ class Agent:
             return self._seat_z + 0.15
         return 0.2                                   # fallen
 
+    @property
+    def eye_point(self) -> Tuple[float, float, float]:
+        """Where its eyes are: above where it stands or sits; lying or fallen, at its head,
+        ``LYING_HEAD`` of its height along its heading from where it lies."""
+        if self.posture in ("lying", "fallen"):
+            along = LYING_HEAD * self.height
+            return (self.x + along * math.cos(self.heading), self.y + along * math.sin(self.heading), self.eye_z)
+        return (self.x, self.y, self.eye_z)
+
+    @property
+    def eye_yaw(self) -> float:
+        """Where its eyes look, across: its heading turned by its gaze; lying or fallen, from its
+        head back along its body toward its feet (as a room is seen from a pillow), turned by
+        its gaze."""
+        lying = self.posture in ("lying", "fallen")
+        return self.heading + (math.pi if lying else 0.0) + self.gaze_yaw
+
     def points(self) -> List[Tuple[float, float, float]]:
         """Where its head and its trunk are: what an eye has to reach to see it."""
         eye = self.eye_z
         if self.posture in ("lying", "fallen"):
             low = self._seat_z + 0.12
-            return [(self.x, self.y, eye), (self.x, self.y, low)]
+            return [self.eye_point, (self.x, self.y, low)]
         return [(self.x, self.y, eye), (self.x, self.y, self._seat_z + 0.55 * (eye - self._seat_z))]
 
     def hand(self, side: int = 0) -> Tuple[float, float, float]:
@@ -2265,9 +2291,9 @@ class World(WorldClient):
         if observer.asleep or not observer.present:
             return []
         vfov = fov if vfov is None else vfov
-        ex, ey, ez = observer.x, observer.y, observer.eye_z
+        ex, ey, ez = observer.eye_point                 # at its head, lying too
         eye = (ex, ey, ez)
-        yaw = observer.heading + observer.gaze_yaw
+        yaw = observer.eye_yaw
         pitch = observer.gaze_pitch
         half_h, half_v = fov / 2.0, vfov / 2.0
         targets = self._targets(observer)

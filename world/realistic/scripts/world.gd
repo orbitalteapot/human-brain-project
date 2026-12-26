@@ -2697,12 +2697,18 @@ const HEAD_RADIUS := 0.11        # a head, for its face's box in a view (world/w
 
 ## Where other's face is in the square view from eye, looking along yaw with gaze pitch:
 ## [left, top, right, bottom] as fractions of the view's side (API 3, Seen.face). This world's
-## camera turns with the gaze (a pinhole), so the head's centre is projected through it; [] when
-## there is no face to see: turned away, lying or fallen, or not in front of the eye.
+## camera turns with the gaze (a pinhole), so the head's centre is projected through it, at its
+## head (eye_point: on the pillow when it lies); [] when there is no face to see: turned away,
+## lying or fallen with the eye not above its face (a face turned up is seen from above), or not
+## in front of the eye.
 static func face_box(other, facing: float, eye: Vector3, yaw: float, pitch: float, fov: float) -> Array:
-	if absf(facing) >= PI / 2.0 or other.posture == "lying" or other.posture == "fallen":
+	var head: Vector3 = other.eye_point()
+	if other.posture == "lying" or other.posture == "fallen":
+		if eye.z < head.z + 0.3:
+			return []
+	elif absf(facing) >= PI / 2.0:
 		return []
-	var d := Vector3(other.x - eye.x, other.y - eye.y, other.eye_z() + 0.02 - eye.z)
+	var d := Vector3(head.x - eye.x, head.y - eye.y, head.z + 0.02 - eye.z)
 	var forward := Vector3(cos(yaw) * cos(pitch), sin(yaw) * cos(pitch), sin(pitch))
 	var left := Vector3(-sin(yaw), cos(yaw), 0.0)
 	var up := forward.cross(left)
@@ -2734,10 +2740,11 @@ func perceive(observer, fov: float = C.FIELD_OF_VIEW, vfov: float = -1.0, with_m
 		return []
 	if vfov < 0.0:
 		vfov = fov
-	var ex: float = observer.x
-	var ey: float = observer.y
-	var ez: float = observer.eye_z()
-	var yaw: float = observer.heading + observer.gaze_yaw
+	var eye_at: Vector3 = observer.eye_point()          # at its head, lying too
+	var ex: float = eye_at.x
+	var ey: float = eye_at.y
+	var ez: float = eye_at.z
+	var yaw: float = observer.eye_yaw()
 	var pitch: float = observer.gaze_pitch
 	var half_h = fov * 0.5
 	var half_v = vfov * 0.5
@@ -2989,7 +2996,14 @@ func prepare_view(a) -> bool:
 	if a.eyes == null or a.view_size <= 0 or a.asleep:
 		return false
 	var body = a.body
-	a.eyes.aim(body.eye_transform(a.gaze_yaw, a.gaze_pitch, a.eye_z() - a.base_z()))
+	if a.posture == "lying" or a.posture == "fallen":
+		# Lying, its eyes are at its head, looking from there back along its body (eye_point,
+		# eye_yaw), as perceive has them.
+		var at: Vector3 = a.eye_point()
+		a.eyes.aim(Transform3D(Basis.from_euler(Vector3(a.gaze_pitch, C.heading_to_yaw(a.eye_yaw()), 0.0)),
+			C.p2g(at.x, at.y, at.z)))
+	else:
+		a.eyes.aim(body.eye_transform(a.gaze_yaw, a.gaze_pitch, a.eye_z() - a.base_z()))
 	a.eyes.sense(tick, a.heading + a.gaze_yaw, a.gaze_pitch)     # API 3: motion blur
 	a.eyes.request()
 	return true

@@ -20,6 +20,10 @@ const VERBS := ["none", "grab", "drop", "put", "open", "close", "eat", "drink", 
 
 # The senses (same meanings and values as the reference world).
 const FIELD_OF_VIEW := deg_to_rad(90.0)
+# Lying or fallen, a body lies along its heading with its middle where it lies, head first
+# (humanoid.gd LYING_MIDDLE): its eyes are this share of its height along its heading from
+# there, at its head on the pillow (the reference world's LYING_HEAD).
+const LYING_HEAD := 0.42
 const PERSON_FIELD_OF_VIEW := deg_to_rad(180.0)
 const PERSON_VERTICAL_VIEW := deg_to_rad(140.0)
 const MAX_SIGHT := 25.0
