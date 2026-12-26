@@ -400,8 +400,6 @@ uid(s) [996] (the life) and [30033] (the owner)"), `hbp-coordinator`, `hbp-life`
   PCs, the visit client's `--research http://spark:8080` and the owner's browser could not
   have reached it. **Fixed** (a0dd363): `--host 0.0.0.0` in both `life.env` examples and in
   setup.md; the page itself still refuses every peer off the home network (probed below).
-  **On a Spark set up before this, add it to `LIFE_ARGS` in `/etc/hbp/life.env`**:
-  `accounts.sh` never rewrites an existing one.
 * The life grew up (one accelerated day, 54 s), moved into the Godot world over the
   network ("living in real time"), recorded through the writer, and its computer reached
   the gateway's socket.

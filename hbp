@@ -164,25 +164,10 @@ def defaults() -> dict:
     }
 
 
-#: 2: the self-change gate's sandbox in the life's container is on by default (the narrow
-#: exception: deploy/compose.selfchange.yaml); a version-1 file's "off" was only the old default.
-#: 3: its computer's gateway is a role of its own (gateway); a Spark set up before ran it, and
-#: keeps it until ./hbp setup spark --gateway ADDRESS moves it to another PC.
-SETTINGS_VERSION = 3
-
-
-def migrate(given: dict) -> dict:
-    """Settings an earlier ./hbp wrote, brought up to this one's (setup says what they are)."""
-    version = int(given.get("version") or 1)
-    if version < 2 and isinstance(given.get("spark"), dict) \
-            and given["spark"].get("self_change_sandbox") is False:
-        given["spark"]["self_change_sandbox"] = True
-    roles = given.get("roles")
-    if version < 3 and isinstance(roles, list) and "spark" in roles and "gateway" not in roles \
-            and not (given.get("spark") or {}).get("gateway"):
-        roles.append("gateway")
-    given["version"] = SETTINGS_VERSION
-    return given
+#: The version of hbp.json's layout this ./hbp writes. A setting added later keeps its default
+#: under an older file (``merge``); a change that needs an older file read differently raises
+#: this and brings such a file up to date in ``load``.
+SETTINGS_VERSION = 1
 
 
 def merge(base: dict, given: dict) -> dict:
@@ -198,7 +183,7 @@ def merge(base: dict, given: dict) -> dict:
 
 
 def load(home: Optional[Path] = None, required: bool = True) -> dict:
-    """The settings in ``home``'s hbp.json, migrated to this version and laid over ``defaults``.
+    """The settings in ``home``'s hbp.json, laid over ``defaults``.
     Without the file: the defaults when ``required`` is false, else ./hbp stops and says to run
     ./hbp setup first."""
     home = home or hbp_home()
@@ -207,7 +192,7 @@ def load(home: Optional[Path] = None, required: bool = True) -> dict:
         if required:
             raise SystemExit(f"No settings in {home}: run ./hbp setup ROLE first (docs/setup.md).")
         return defaults()
-    return merge(defaults(), migrate(json.loads(path.read_text())))
+    return merge(defaults(), json.loads(path.read_text()))
 
 
 def save(cfg: dict, home: Optional[Path] = None) -> Path:

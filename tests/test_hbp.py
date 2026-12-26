@@ -1686,10 +1686,9 @@ def test_pairing_the_spark_and_the_gateway_pc(tmp_path, monkeypatch, capsys):
     assert join not in capsys.readouterr().out
 
 
-def test_an_older_spark_keeps_its_gateway_until_the_owner_moves_it(tmp_path, monkeypatch, capsys):
+def test_a_spark_that_runs_its_gateway_keeps_it_until_the_owner_moves_it(tmp_path, monkeypatch, capsys):
     home = tmp_path / "hbp"
-    cfg = _cfg("spark")
-    cfg["version"] = 2
+    cfg = _cfg("spark", "gateway")
     del cfg["nets"]["relay"]
     hbp.save(cfg, home)
     again = hbp.load(home)
