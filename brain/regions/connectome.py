@@ -480,7 +480,7 @@ SOURCE_REGIONS: Dict[str, str] = {
     "memory": "hippocampus",            # memory's readout
     "narrative": "hippocampus",         # the slow timescale (held beside memory)
     "prediction": "cerebellum",         # what it expects next
-    "self": "self_system",              # its own state, as the workspace perceives it
+    "self": "insula",                   # its own state, as the workspace perceives it
     "choice": "basal_ganglia",          # action logits and value
     "drives": "hypothalamus",           # the drive change and the progress it expects
     # >>> embodiment (a brain made with ``scene`` only)
@@ -496,7 +496,7 @@ TARGET_REGIONS: Dict[str, Tuple[str, ...]] = {
     "cerebellum": ("cerebellum",),                   # what prediction runs on
     "basal_ganglia": ("basal_ganglia",),             # what choosing runs on
     "hypothalamus": ("hypothalamus",),               # what regulation runs on
-    "self": ("self_system",),                        # its state's tokens in the workspace
+    "self": ("insula",),                             # its state's tokens in the workspace
     "production": ("language_production",),          # the state it speaks from
     "motor": ("motor_cortex",),                       # embodiment: the state it acts from
 }

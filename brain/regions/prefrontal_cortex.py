@@ -124,6 +124,7 @@ class PrefrontalCortex(nn.Module):
         text_padding: Optional[torch.Tensor] = None,
         extra_tokens: Optional[torch.Tensor] = None,                # embodiment
         extra_padding: Optional[torch.Tensor] = None,               # embodiment
+        modulate=None,                                              # anatomy
     ) -> Dict[str, torch.Tensor]:
         """``slots`` [B,K,D] · ``audio_frames`` [B,Ta,D] · ``text_tokens`` [B,Tt,D].
 
@@ -138,7 +139,11 @@ class PrefrontalCortex(nn.Module):
         The streams are concatenated in ``self.order`` (``cfg.workspace_order``), and
         ``spans`` says where each one is: ``{stream: (start, stop)}`` over the returned
         ``tokens``. Whatever reads one stream's tokens back out of the workspace (the
-        motor cortex reads the scene's) reads them by span, never by position."""
+        motor cortex reads the scene's) reads them by span, never by position.
+
+        ``modulate(tokens, spans)`` (anatomy, ``Brain.encode``): the neuromodulators' and the
+        anterior cingulate's gain on the sequence before the stack reads it — noradrenaline's
+        per stream, the cingulate's control per channel. None: the sequence as it is."""
         batch = text_tokens.shape[0]
         dtype = (slots if slots is not None else
                  audio_frames if audio_frames is not None else sensor).dtype
@@ -168,6 +173,8 @@ class PrefrontalCortex(nn.Module):
                 spans[name] = (at, at + streams[name].shape[1])
                 at += streams[name].shape[1]
         tokens = torch.cat(parts, dim=1)
+        if modulate is not None:                                    # anatomy
+            tokens = modulate(tokens, spans)
         # >>> embodiment
         padding = None
         if "scene" in spans and extra_padding is not None:

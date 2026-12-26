@@ -264,6 +264,17 @@ class Config:
     # default (8/3 of model_dim, rounded up to 256). Set only by growth (brain/growth/ops.py),
     # which widens it without changing what the brain computes, so a grown brain rebuilds.
     workspace_ffn_hidden: int = 0
+    # The self's own cortex (``brain/regions/self_cortex.py``, docs/brain-anatomy.md): a deep
+    # stack of its own beside the workspace — the association cortex the default-mode and
+    # salience networks sit in — that reads the self-relevant streams and writes back into
+    # the workspace's self tokens, the basal ganglia's choice and speech's prefix. Its depth
+    # is sized at a human proportion of the brain's cortex: as deep as the workspace (-1,
+    # resolved when the brain is built and kept, so a workspace grown later leaves it be).
+    self_cortex_layers: int = -1
+    # Its feed-forward width (0: the block's own), set only by growth, as the workspace's.
+    self_cortex_ffn_hidden: int = 0
+    # The workspace's tokens it reads, pooled by learned queries to this many.
+    self_cortex_pool: int = 16
     frame_encoder_layers: int = 8        # per-frame visual cortex
     temporal_encoder_layers: int = 3     # visual temporal integration
     auditory_layers: int = 7             # auditory cortex (hearing)
@@ -698,7 +709,8 @@ PRESETS = {
                    "episodic_capacity": 1000000, **BORROWED, "transformer_layers": 16,
                    "text_encoder_layers": 4, "temporal_encoder_layers": 2,
                    "borrowed_hearing_layers": 3, "cerebellum_layers": 2,
-                   "narrative_layers": 4, "language_init": "donor:Qwen/Qwen3.5-2B-Base"},
+                   "narrative_layers": 4, "self_cortex_layers": 16,
+                   "language_init": "donor:Qwen/Qwen3.5-2B-Base"},
         "batch_size": 10,
         "note": "4.08B trainable with its body (3.03B inherited from Qwen3.5-2B-Base, the plain model: "
                 "speech its 24 layers, reading 4, the workspace 16; the self grown) · senses "
@@ -712,7 +724,8 @@ PRESETS = {
                    "episodic_capacity": 1000000, **BORROWED, "transformer_layers": 16,
                    "text_encoder_layers": 4, "temporal_encoder_layers": 2,
                    "borrowed_hearing_layers": 3, "cerebellum_layers": 2,
-                   "narrative_layers": 4, "language_init": "donor:Qwen/Qwen3.5-2B"},
+                   "narrative_layers": 4, "self_cortex_layers": 16,
+                   "language_init": "donor:Qwen/Qwen3.5-2B"},
         "batch_size": 10,
         "note": "as spark-donor, inheriting from the chat model Qwen3.5-2B (assistant-tuned)",
     },
@@ -737,7 +750,8 @@ PRESETS = {
                    "vision_encoder": "facebook/dinov2-large", "transformer_layers": 16,
                    "text_encoder_layers": 4, "temporal_encoder_layers": 2,
                    "borrowed_hearing_layers": 3, "cerebellum_layers": 2,
-                   "narrative_layers": 4, "language_init": "donor:Qwen/Qwen3.5-4B-Base"},
+                   "narrative_layers": 4, "self_cortex_layers": 16,
+                   "language_init": "donor:Qwen/Qwen3.5-4B-Base"},
         "batch_size": 6,
         "note": "8.06B trainable (inherited from Qwen3.5-4B-Base, the plain model: speech its 32 "
                 "layers, reading 4, the workspace 16; the self grown) · senses above frozen "
@@ -751,7 +765,8 @@ PRESETS = {
                    "vision_encoder": "facebook/dinov2-large", "transformer_layers": 16,
                    "text_encoder_layers": 4, "temporal_encoder_layers": 2,
                    "borrowed_hearing_layers": 3, "cerebellum_layers": 2,
-                   "narrative_layers": 4, "language_init": "donor:Qwen/Qwen3.5-4B"},
+                   "narrative_layers": 4, "self_cortex_layers": 16,
+                   "language_init": "donor:Qwen/Qwen3.5-4B"},
         "batch_size": 6,
         "note": "as spark-max, inheriting from the chat model Qwen3.5-4B (assistant-tuned)",
     },
@@ -770,7 +785,8 @@ PRESETS = {
                    "episodic_capacity": 250000, **BORROWED, "transformer_layers": 12,
                    "text_encoder_layers": 4, "temporal_encoder_layers": 2,
                    "borrowed_hearing_layers": 3, "cerebellum_layers": 1,
-                   "narrative_layers": 2, "language_init": "donor:Qwen/Qwen3.5-0.8B-Base"},
+                   "narrative_layers": 2, "self_cortex_layers": 12,
+                   "language_init": "donor:Qwen/Qwen3.5-0.8B-Base"},
         "batch_size": 4,
         "note": "~1.3B trainable with its body (inherited from Qwen3.5-0.8B-Base, the plain model: speech "
                 "its 24 layers, reading 4, the workspace 12; the self grown) · senses above frozen "
@@ -781,7 +797,8 @@ PRESETS = {
                    "episodic_capacity": 250000, **BORROWED, "transformer_layers": 12,
                    "text_encoder_layers": 4, "temporal_encoder_layers": 2,
                    "borrowed_hearing_layers": 3, "cerebellum_layers": 1,
-                   "narrative_layers": 2, "language_init": "donor:Qwen/Qwen3.5-0.8B"},
+                   "narrative_layers": 2, "self_cortex_layers": 12,
+                   "language_init": "donor:Qwen/Qwen3.5-0.8B"},
         "batch_size": 4,
         "note": "as small-donor, inheriting from the chat model Qwen3.5-0.8B (assistant-tuned)",
     },
@@ -869,12 +886,24 @@ def config_from_stored(data: dict, notes: Optional[list] = None) -> Config:
     * the thalamic relay is widened to every interoceptive channel (``sensor_dim``): the
       checkpoint's relay weight is carried with zero columns for the channels it did
       not read (``checkpoint.migrate_interoception``), so it computes what it did and
-      learns to read the rest.
+      learns to read the rest;
+    * a life from before the self cortex gains one as deep as its workspace
+      (``self_cortex_layers``), at its identity start.
     """
     fields = {f.name for f in dataclasses.fields(Config)}
     data = {k: v for k, v in dict(data).items() if k in fields}
     from .selfhood.interoception import CHANNELS
 
+    if "self_cortex_layers" not in data:
+        # A life from before the self had a cortex of its own gains one as deep as its
+        # workspace, at its identity start: everything it adds starts at zero, so the life
+        # computes what it did until it learns (docs/brain-anatomy.md).
+        data["self_cortex_layers"] = int(data.get("transformer_layers", Config.transformer_layers))
+        if notes is not None:
+            notes.append(
+                f"Self cortex: a cortex of its own for the self, {data['self_cortex_layers']} layers "
+                f"(as deep as its workspace), added at its identity start: what it adds to the "
+                f"workspace, choosing and speech starts at zero and is learned.")
     width = int(data.get("sensor_dim", len(CHANNELS)))
     if width < len(CHANNELS):
         data["sensor_dim"] = len(CHANNELS)

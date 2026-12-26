@@ -77,6 +77,14 @@ class Cerebellum(nn.Module):
             raise ValueError(f"steps must be in 1..{self.horizon}")
         return self.slot_dynamics[steps - 1](slots)
 
+    def predictor_parameters(self) -> list:
+        """The predictor of the next moment — the residual blocks and the world-model head —
+        and nothing else: the group a small step by day trains from its prediction error
+        (``Brain.day_learning_groups``). The slot dynamics and a body's efference model are
+        not in it."""
+        return [p for module in (self.forward_model, self.passive_world_model)
+                for p in module.parameters()]
+
     def surprise(self, predicted: torch.Tensor, actual: torch.Tensor) -> torch.Tensor:
         """Per-sample prediction error — the signal curiosity and segmentation read."""
         return (predicted.float() - actual.float()).pow(2).mean(dim=-1)

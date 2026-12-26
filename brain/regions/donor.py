@@ -19,7 +19,11 @@ or frozen — from the first step they are the being's own and train like everyt
   above the shared lexicon, so words arrive already contextualised;
 * **the workspace** (``prefrontal_cortex``) — ``transformer_layers`` of the donor's
   layers, evenly spaced from the first to the last, so the global workspace starts as a
-  reasoning network whose inputs are the other regions' outputs.
+  reasoning network whose inputs are the other regions' outputs;
+* **the self cortex** (``self_cortex``, docs/brain-anatomy.md) — ``self_cortex_layers`` of
+  the donor's layers, chosen as the workspace's are, so the self's own association cortex
+  starts out understanding words and concepts rather than as noise. A life that predates
+  it takes them from its own workspace instead (``checkpoint.seed_self_cortex``).
 
 **Why evenly spaced.** The workspace reads tokens no language model has seen — object
 slots, sounds, memories, interoception — so what it needs from the donor is not a
@@ -210,6 +214,7 @@ class Plan:
     tie: bool
     workspace: List[int] = field(default_factory=list)    # donor layer per workspace layer
     reading: List[int] = field(default_factory=list)      # donor layers reading takes
+    self_cortex: List[int] = field(default_factory=list)  # donor layer per self-cortex layer
 
     @property
     def depth(self) -> int:
@@ -229,7 +234,28 @@ def record(cfg, arch: Optional[Dict[str, object]] = None) -> str:
     arch["name"] = donor_name(cfg)
     arch["workspace"] = evenly_spaced(depth, int(cfg.transformer_layers))
     arch["reading"] = list(range(min(int(cfg.text_encoder_layers), depth)))
+    arch["self"] = evenly_spaced(depth, self_cortex_depth(cfg))
     return json.dumps(arch, sort_keys=True)
+
+
+def self_cortex_depth(cfg) -> int:
+    """The self cortex's depth (``cfg.self_cortex_layers``), resolved and kept the first time:
+    -1 means as deep as the workspace is then (the human proportion, docs/brain-anatomy.md),
+    and is written back so a workspace grown later does not move it."""
+    layers = int(getattr(cfg, "self_cortex_layers", -1))
+    if layers < 0:
+        layers = int(cfg.transformer_layers)
+        try:
+            cfg.self_cortex_layers = layers
+        except (AttributeError, dataclasses.FrozenInstanceError):   # a frozen config: computed each time
+            pass
+    return layers
+
+
+def _grown_plan(recorded: List[int], count: int, depth: int) -> List[int]:
+    """A stack's donor layers when it has ``count`` layers and ``recorded`` were planned: a
+    layer grown since is a copy of the last, so it repeats the last layer's type."""
+    return recorded[:count] + [recorded[-1] if recorded else depth - 1] * max(count - len(recorded), 0)
 
 
 def plan(cfg) -> Plan:
@@ -253,12 +279,22 @@ def plan(cfg) -> Plan:
     # A workspace grown (or shrunk) since the plan was recorded: a grown layer is a copy
     # of the last, so it repeats the last layer's type.
     count = int(cfg.transformer_layers)
-    workspace = recorded[:count] + [recorded[-1] if recorded else len(types) - 1] * max(
-        count - len(recorded), 0)
+    workspace = _grown_plan(recorded, count, len(types))
     reading = list(range(min(int(cfg.text_encoder_layers), len(types))))
+    # The self cortex's plan, recorded the first time a brain has one (a life from before it
+    # records it as it gains one), so its layers keep their kinds when it grows.
+    depth = self_cortex_depth(cfg)
+    if "self" not in data:
+        data["self"] = evenly_spaced(len(types), depth)
+        try:
+            cfg.donor_shape = json.dumps(data, sort_keys=True)
+        except (AttributeError, dataclasses.FrozenInstanceError):
+            pass
+    self_cortex = _grown_plan(list(data["self"]), depth, len(types))
     return Plan(name=str(data.get("name") or donor_name(cfg)), shape=shape,
                 layer_types=types, vocab_size=int(data.get("vocab_size", 0)),
-                tie=bool(data.get("tie", False)), workspace=workspace, reading=reading)
+                tie=bool(data.get("tie", False)), workspace=workspace, reading=reading,
+                self_cortex=self_cortex)
 
 
 def resolve(cfg, log: Callable[[str], None] = print):
@@ -285,15 +321,16 @@ def resolve(cfg, log: Callable[[str], None] = print):
 
 # ---------------------------------------------------------------- the regions
 def stack_for(cfg, part: str):
-    """A region's inherited stack (``reading`` or ``workspace``), or None for a brain
-    that grows its language. Built with the donor's block types; ``graft`` fills it."""
+    """A region's inherited stack (``reading``, ``workspace`` or ``self``: the self cortex),
+    or None for a brain that grows its language. Built with the donor's block types;
+    ``graft`` fills it."""
     if not enabled(cfg):
         return None
     from ..nn import HybridStack
 
     layout = plan(cfg)
-    layers = layout.reading if part == "reading" else layout.workspace
-    return HybridStack(layout.shape, layout.kinds(layers), entry=(part == "workspace"),
+    layers = {"reading": layout.reading, "self": layout.self_cortex}.get(part, layout.workspace)
+    return HybridStack(layout.shape, layout.kinds(layers), entry=(part != "reading"),
                        gradient_checkpointing=bool(getattr(cfg, "gradient_checkpointing", False)))
 
 
@@ -560,12 +597,18 @@ def graft(model, cfg, log: Callable[[str], None] = print) -> Dict[str, object]:
     for index, block in zip(layout.workspace, workspace.layers):
         count += copy_layer(block, weights, index)
     inherited["workspace_layers"] = list(layout.workspace[: len(workspace.layers)])
+    selfish = getattr(getattr(model, "self_cortex", None), "stack", None)
+    if selfish is not None and hasattr(selfish, "layers"):
+        for index, block in zip(layout.self_cortex, selfish.layers):
+            count += copy_layer(block, weights, index)
+    inherited["self_cortex_layers"] = list(layout.self_cortex[: len(getattr(selfish, "layers", []))])
 
     # What the brain's own inputs to these stacks are scaled to: the donor's embeddings.
     scale = _rms(embedding)
     speaking.prefix_norm.weight.fill_(scale)
-    if getattr(workspace, "entry", None) is not None:
-        workspace.entry.weight.fill_(scale)
+    for stack in (workspace, selfish):
+        if getattr(stack, "entry", None) is not None:
+            stack.entry.weight.fill_(scale)
     inherited["entry_scale"] = scale
     inherited["parameters"] = count + int(chosen.sum()) * table.shape[1]
     trainable = sum(p.numel() for p in {id(q): q for q in model.parameters()}.values()
@@ -573,9 +616,11 @@ def graft(model, cfg, log: Callable[[str], None] = print) -> Dict[str, object]:
     log(f"Language: inherited from {layout.name} — {inherited['lexicon_rows']:,} lexicon "
         f"rows ({how}); speech takes all {inherited['speech_layers']} of its layers and its "
         f"head, reading its first {inherited['reading_layers']}, the workspace layers "
-        f"{inherited['workspace_layers']}: {_size(inherited['parameters'])} of "
+        f"{inherited['workspace_layers']}, the self cortex layers "
+        f"{inherited['self_cortex_layers']}: {_size(inherited['parameters'])} of "
         f"{_size(trainable)} trainable. All of it trainable — the being's own from "
-        f"here; the self, memory, choosing, drives and feelings are grown.")
+        f"here; the self's regions around its cortex, memory, choosing, drives and feelings "
+        f"are grown.")
     return inherited
 
 

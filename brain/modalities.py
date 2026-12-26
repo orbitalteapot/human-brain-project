@@ -155,7 +155,8 @@ def modalities_of(payload: dict) -> Tuple[str, ...]:
 
 
 #: Core regions whose sense-serving parts are named by their submodule in messages.
-_BY_PART = ("self_system.", "hippocampus.", "thalamus.", "cerebellum.", "prefrontal_cortex.")
+_BY_PART = ("insula.", "amygdala.", "anterior_cingulate.", "parietal.", "hippocampus.", "thalamus.",
+            "cerebellum.", "prefrontal_cortex.")
 
 
 def _regions_of(keys: Iterable[str]) -> Dict[str, int]:
@@ -230,7 +231,8 @@ def change_modalities(payload: dict, cfg, model_keys: Iterable[str],
 
 #: Tensors with one row per stream entering the workspace (after a leading "nothing"
 #: row): the introspective head's output layer.
-STREAM_ROWS = ("self_system.introspection.head.2.weight", "self_system.introspection.head.2.bias")
+STREAM_ROWS = ("anterior_cingulate.introspection.head.2.weight",
+               "anterior_cingulate.introspection.head.2.bias")
 
 
 def remap_stream_rows(state: dict, was: Sequence[str], now: Sequence[str]) -> List[str]:

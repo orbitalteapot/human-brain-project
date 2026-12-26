@@ -219,7 +219,9 @@ class AffectCore(nn.Module):
             self.gain_head = nn.Linear(outlet, model_dim)
             nn.init.zeros_(self.gain_head.weight)
             nn.init.zeros_(self.gain_head.bias)
-        # Causal outlet 3: exploration temperature for action selection.
+        # Causal outlet 3: exploration temperature for action selection. Drawn here, where it
+        # always was; in a brain it is the locus coeruleus's (``regions/neuromodulators.py``),
+        # which takes it with its weights: exploration is noradrenaline's job.
         self.temperature_head = nn.Sequential(nn.Linear(outlet, 1), nn.Softplus())
 
     def forward(
@@ -241,9 +243,12 @@ class AffectCore(nn.Module):
             "arousal": arousal,
             "appraisal_forecast": self.appraisal_forecast(hidden),
             "salience": self.salience_head(felt).squeeze(-1),
-            # Centred on 1.0: neutral affect leaves action selection exactly as it was.
-            "temperature": 1.0 + self.temperature_head(felt).squeeze(-1) - 0.6931472,
+            # What the outlets read: the locus coeruleus reads it for the temperature.
+            "felt": felt,
         }
+        if hasattr(self, "temperature_head"):
+            # Centred on 1.0: neutral affect leaves action selection exactly as it was.
+            out["temperature"] = 1.0 + self.temperature_head(felt).squeeze(-1) - 0.6931472
         if hasattr(self, "prosody_head"):
             out["prosody"] = self.prosody_head(hidden)
         if hasattr(self, "gain_head"):
