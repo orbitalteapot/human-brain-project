@@ -185,6 +185,9 @@ class Scene:
     after: Any = None
 
 
+#: The resting mood of each life's person, low to cheerful: the moods ``empathy`` reads span the
+#: range it is scored over (with everyone a little content there was nothing to tell apart).
+TEMPERAMENTS = (-0.7, 0.5, -0.3, 0.1, 0.7, -0.5, 0.3, -0.1)
 #: How each life's body starts: hungry, tired, cold, or well (the caregiver goes for what it needs).
 NEEDS_AT_START = ({"energy": 0.3}, {"rest": 0.2}, {"warmth": 0.1}, {"energy": 0.45, "rest": 0.5})
 #: What it reads, for ``read``, ``speak`` and ``monitor``: things it heard and read in its
@@ -289,7 +292,8 @@ class Bench:
             torch.manual_seed(self.seed)
             for index in range(self.count):
                 world = FakeWorld(seed=1000 + self.seed * 97 + index, render=self.sees, social=True,
-                                  chatter=0.3, person_moves=0.2, hunger_rate=0.004)
+                                  chatter=0.3, person_moves=0.2, hunger_rate=0.004,
+                                  temperament=TEMPERAMENTS[index % len(TEMPERAMENTS)])
                 being = Being("kit", world, perceiver=Perceiver(self.cfg.scene_objects))
                 being.join()
                 # Each life starts with a need the caregiver answers (food, bed, the heater), so
