@@ -12,7 +12,7 @@ never acts, and never speaks for it.
 | its file | `Qwen3.5-35B-A3B-Q4_K_M.gguf`, ~21 GB, made once by `./hbp fetch` from the maker's own safetensors with llama.cpp's own converter and quantizer |
 | the runtime | llama.cpp release `b13719`, its official images `ghcr.io/ggml-org/llama.cpp:server-b13719` (and `full-b13719` for making the file), each pinned by digest |
 | where | the PC's CPU (6 of its 12 cores), its RAM (~22.4 GB by day); the cards are the brain's and the world's |
-| how fast | ~14 tokens/s, ~16 s for a typical answer (an estimate: `./hbp fit --measure` times it) |
+| how fast | ~14 tokens/s, ~15 s for a typical answer (an estimate: `./hbp fit --measure` times it) |
 | code | [brain/agency/advisor.py](../brain/agency/advisor.py) (the being's side), [brain/machines.py](../brain/machines.py) (`ADVISOR*`: the model, its size, the runtime's pins), [brain/growth/speed.py](../brain/growth/speed.py) (`advisor_speed`), [brain/growth/fit.py](../brain/growth/fit.py) (`advisor_place`), [scripts/advisor_model.py](../scripts/advisor_model.py) (making its file), `deploy/compose.yaml` (service `advisor`) |
 
 ## Why it is controlled by the brain, and how that is held
@@ -102,18 +102,19 @@ reads every active weight once a token: 2.95B × 4.88 bits = 1.8 GB. Two bounds,
 
 * *arithmetic*: llama.cpp's own kernels timed on this repository's Xeon with its CPU code held to
   AVX (its `ivybridge` variant, built from its source: no AVX2, no FMA, to stand for the owner's
-  Xeon), one thread, `test-backend-ops perf`: 45.6 GFLOP/s a thread for Q4_K and 30.8 for Q6_K
-  one token at a time, 59.5 and 56.4 reading 512 at once; scaled to the PC's 2.7 GHz and 6
-  threads (the threads beyond the first at 80%): ~28 tokens/s;
+  Xeon), one thread, `test-backend-ops perf`: 50.0 GFLOP/s a thread for Q4_K and 31.7 for Q6_K
+  one token at a time, 70.7 and 60.6 reading 512 at once (the best of five runs; with the
+  machine shared they were up to a third slower); scaled to the PC's 2.7 GHz and 6 threads (the
+  threads beyond the first at 80%): ~30 tokens/s;
 * *memory*: an Ivy Bridge-EP's four DDR3 channels reach ~40 GB/s, of which the advisor gets ~65%
   beside the brain (estimates: nothing of the PC was measured): **~14 tokens/s**.
 
-A typical consultation, 200 tokens read (~41 tokens/s) and 160 written: **~16 s**. On an AVX2
+A typical consultation, 200 tokens read (~47 tokens/s) and 160 written: **~15 s**. On an AVX2
 Xeon of the same cores and clock, ~20 tokens/s and ~10 s. Every figure is an estimate until
 `./hbp fit --measure` runs llama-bench on the PC itself (it replaces them; below).
 
 **Why the mixture of experts, not the dense 27B.** Qwen3.5-27B knows about as much, but all its
-25.6B parameters work on every token: 16.4 GB read a token, ~1.7 tokens/s on the PC, ~2.3
+25.6B parameters work on every token: 16.4 GB read a token, ~1.7 tokens/s on the PC, ~2.2
 minutes a typical answer: nine times slower. A mixture of experts is what makes a model of this
 knowledge usable on a CPU.
 
@@ -189,7 +190,7 @@ them, so it runs on the PC's Xeon.
   life** (asked from inside the life's container, on its network). Its model loads for a minute or
   two after it starts.
 * `./hbp fit` shows it under the PC: `the advisor: Qwen3.5-35B-A3B (Q4_K_M) on its CPU, 6 threads,
-  22.4 GB of RAM; ~14 tokens/s, ~16 s a typical answer (estimated)`.
+  22.4 GB of RAM; ~14 tokens/s, ~15 s a typical answer (estimated)`.
 * `./hbp fit --measure` also times it, once its model is made: llama.cpp's own `llama-bench` in its
   `full` image (no network, the model read-only, the plan's threads), reading a 200-token question
   and writing 64 tokens, twice; the measured figures replace the estimate (`(measured)`).

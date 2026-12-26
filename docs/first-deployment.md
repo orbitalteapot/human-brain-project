@@ -45,7 +45,7 @@ server), which the being may consult when its own policy chooses to. It is sent 
 question the being composed, has no tools and cannot act; its answer comes later, as words the
 being hears marked as the advisor's, never said for it ([advisor.md](advisor.md)). A mixture of
 experts: ~35B parameters of knowledge, ~3B working on each token, so the old Xeon answers at
-**~14 tokens/s, ~16 s a typical answer** (an estimate until step 4 measures it), with 6 of its 12
+**~14 tokens/s, ~15 s a typical answer** (an estimate until step 4 measures it), with 6 of its 12
 cores and **~22 GB of RAM**. The world never waits for it.
 
 ## What to expect: speed, language, memory

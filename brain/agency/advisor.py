@@ -120,8 +120,8 @@ class LlamaServer:
                                      + (" (still loading its model)" if error.code == 503 else "")) from None
         except (urllib.error.URLError, OSError, ValueError) as error:
             reason = getattr(error, "reason", error)
-            if isinstance(reason, (TimeoutError,)) or "timed out" in str(reason):
-                raise AdvisorUnavailable(f"it did not answer within {timeout or self.timeout:.0f} s") from None
+            if isinstance(reason, TimeoutError) or "timed out" in str(reason):
+                raise AdvisorUnavailable(f"it did not answer within {timeout or self.timeout:g} s") from None
             raise AdvisorUnavailable(f"its server could not be reached ({reason})") from None
         if len(raw) > MAX_RESPONSE_BYTES:
             raise AdvisorUnavailable("its answer was too long to read")

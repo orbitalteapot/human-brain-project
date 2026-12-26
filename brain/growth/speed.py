@@ -687,14 +687,14 @@ def learning(speed: Optional[Speed], kind: str) -> Optional[Dict[str, object]]:
 #: kernels held to AVX and F16C, the code its ``ivybridge`` variant runs: no AVX2, no FMA, to
 #: stand for an old Xeon), one thread, a 4,096 x 14,336 weight. GFLOP/s of the weight types a
 #: Q4_K_M model is made of: ``gemv``, one token (generating an answer); ``gemm``, 512 tokens at
-#: once (reading a question). The best of three runs each: the machine was shared, and the
-#: others were slower by up to a third.
+#: once (reading a question). The best of five runs each, the last two with the machine quiet:
+#: shared with other work it was slower by up to a third.
 ADVISOR_KERNELS: Dict[str, object] = {
     "how": "llama.cpp b13721's test-backend-ops, MUL_MAT held to AVX (its ivybridge variant), 1 thread, "
            "on this repository's Xeon",
     "ghz": 3.3, "flops_per_cycle": 16,
-    "gemv": {"q4_K": 45.6, "q6_K": 30.8},
-    "gemm": {"q4_K": 59.5, "q6_K": 56.4},
+    "gemv": {"q4_K": 50.0, "q6_K": 31.7},
+    "gemm": {"q4_K": 70.7, "q6_K": 60.6},
 }
 #: Share of a Q4_K_M model's active weights llama.cpp quantizes to Q6_K rather than Q4_K (its
 #: quantizer's rule: the attention values, the down projections of the first and last eighth of

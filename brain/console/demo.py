@@ -129,8 +129,8 @@ def owner_set(now: float) -> Dict[str, object]:
                  # Its advisor on the CPU beside the brain (docs/advisor.md), as fit places it.
                  "advisor": {"machine": "xeon", "card": "cpu", "model": "Qwen/Qwen3.5-35B-A3B", "quant": "Q4_K_M",
                              "threads": 6, "ram_gb": 22.4, "card_gb": 0.0,
-                             "speed": {"tokens_per_second": 14.5, "prompt_tokens_per_second": 40.6,
-                                       "answer_seconds": 16.0, "threads": 6, "how": "estimated"}},
+                             "speed": {"tokens_per_second": 14.5, "prompt_tokens_per_second": 46.7,
+                                       "answer_seconds": 15.3, "threads": 6, "how": "estimated"}},
                  "unplaced": {"teacher": "no card here of Turing or newer holds it (~10 GB): the brain learns without "
                                          "distillation at home, and with it on a training trip (./hbp trip)"},
                  "loads": {}, "phones": [], "notes": [], "why": ""}
