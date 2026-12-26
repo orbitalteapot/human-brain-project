@@ -92,6 +92,22 @@ def _stamp(master: torch.Tensor) -> tuple:
     return master._version, master.data_ptr(), tuple(master.shape), master.dtype
 
 
+def _into_grad(ctx) -> bool:
+    """Whether the backward pass running ``ctx`` (a ``_Ship``'s node) adds its master's gradient to
+    the master's ``.grad`` (``.backward()``, with or without ``inputs``): only then may the gradient
+    wait on the card for the pass's end (``Offload.keep``). ``torch.autograd.grad`` asking for the
+    master answers with the gradient this node returns and leaves ``.grad`` alone, as the night's
+    steps on a growth's trial units and on its pathways rely on (``connectome_training``): a
+    gradient kept back would be missing from the answer and land in ``.grad``."""
+    node = ctx.next_functions[0][0]                    # the master's AccumulateGrad
+    if node is None:
+        return False
+    try:
+        return bool(torch._C._will_engine_execute_node(node))
+    except RuntimeError:                               # autograd.grad() asking for this very master
+        return False
+
+
 class _Ship(torch.autograd.Function):
     """A host master's copy on the card, tied to it for gradients: forward hands back the
     copy already made; backward keeps the gradient on the card for the whole backward pass
@@ -109,10 +125,11 @@ class _Ship(torch.autograd.Function):
 
     @staticmethod
     def backward(ctx, grad: torch.Tensor):
-        """The gradient kept on the card until the backward pass ends (``Offload.keep``), or
-        moved to the master's device and dtype now; none for the copy or the sink."""
+        """The gradient kept on the card until the backward pass ends (``Offload.keep``), when
+        this pass adds it to the master's ``.grad`` (``_into_grad``), or moved to the master's
+        device and dtype now; none for the copy or the sink."""
         sink, master = ctx.sink, ctx.master
-        if sink is not None and sink.keep(master, grad):
+        if sink is not None and _into_grad(ctx) and sink.keep(master, grad):
             return None, None, None
         device, dtype = ctx.home
         if sink is not None:

@@ -70,3 +70,24 @@ def test_a_layer_widened_after_it_reached_the_card_computes_and_learns_at_its_ne
         theirs(x)[0].square().sum().backward()
         for (name, a), b in zip(theirs.named_parameters(), ours.parameters()):
             assert b.grad is not None and b.grad.shape == b.shape and torch.allclose(a.grad, b.grad), name
+
+
+def test_autograd_grad_on_an_offloaded_layer_answers_with_its_gradient_and_leaves_grad_alone():
+    # The night trains a growth's trial units and its pathways with torch.autograd.grad
+    # (connectome_training.moments_step): kept on the card for .grad, the answer was None.
+    plain, moved, cfg = brain_pair()
+    offload.Offload("cpu", stream_dtype=None).attach(moved)
+    state, tokens = torch.randn(1, 64), torch.randint(1, 200, (1, 16))
+    answers = []
+    for model in (plain, moved):
+        weights = list(_speech_layer(model).ffn.parameters())
+        loss = model.language_logits(state, tokens).square().mean()
+        answers.append(torch.autograd.grad(loss, weights, allow_unused=True))
+        assert all(w.grad is None for w in weights)
+    assert all(a is not None and torch.equal(a, b) for a, b in zip(*answers))
+    # .backward(inputs=...) still adds to .grad, as the plain path does.
+    for model in (plain, moved):
+        weights = list(_speech_layer(model).ffn.parameters())
+        model.language_logits(state, tokens).square().mean().backward(inputs=weights)
+    for a, b in zip(_speech_layer(plain).ffn.parameters(), _speech_layer(moved).ffn.parameters()):
+        assert b.grad is not None and torch.equal(a.grad, b.grad)
