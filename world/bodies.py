@@ -355,9 +355,16 @@ def body_path(name: str) -> Path:
     return HERE / f"{name}.json"
 
 
+#: The largest body file read (the shipped ones are a few kilobytes).
+MAX_BODY_FILE = 1 << 20
+
+
 def load_body(name: Union[str, BodySpec, None] = None) -> BodySpec:
     """The body called ``name`` (default ``human_adult``), checked. Raises ValueError for
-    an unknown body or one whose file does not make sense."""
+    an unknown body or one whose file does not make sense. A being names its body in its
+    join, so the name may come from a client: only a regular file of at most
+    ``MAX_BODY_FILE`` bytes holding a JSON object is read (never a pipe or a device, which
+    would be read for ever)."""
     if isinstance(name, BodySpec):
         return name
     name = str(name or DEFAULT_BODY)
@@ -367,8 +374,15 @@ def load_body(name: Union[str, BodySpec, None] = None) -> BodySpec:
     if not path.exists():
         raise ValueError(f"no body called {name!r} (one of {', '.join(available_bodies())}, "
                          f"or a path to a body file)")
-    data = json.loads(path.read_text(encoding="utf-8"))
-    spec = BodySpec.from_dict(data, str(path))
+    if not path.is_file() or path.stat().st_size > MAX_BODY_FILE:
+        raise ValueError(f"{path} is not a body file (a JSON file of at most {MAX_BODY_FILE} bytes)")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("not a JSON object")
+        spec = BodySpec.from_dict(data, str(path))
+    except (ValueError, TypeError, UnicodeDecodeError) as error:
+        raise ValueError(f"the body file {path} does not make sense: {error}") from None
     problems = spec.validate()
     if problems:
         raise ValueError(f"the body file {path} does not make sense: " + "; ".join(problems))

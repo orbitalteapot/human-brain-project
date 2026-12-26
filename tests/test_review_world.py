@@ -320,3 +320,45 @@ def test_an_action_with_a_field_from_a_newer_api_is_taken():
         ws.send_json({"type": "act", "action": {"forward": 1.0, "grip": 0.5}})
         message = ws.receive_json()
         assert message["type"] == "observation" and message["observation"]["tick"] > tick
+
+
+# ------------------------------------------------------------------ a being's body file
+def test_a_body_asked_for_at_a_join_is_read_only_from_a_body_file(tmp_path):
+    """A being names the body it joins in, and a name may be a path, read by the world as it
+    is: a path to a pipe (or ``/dev/zero``) was read until it ended (for ever, or until
+    memory ran out), inside the server's lock, so one join from the being's token stopped the
+    world; and a file of JSON that is not an object raised a TypeError the server does not
+    answer. A body file is now a regular JSON file of sane size, or a ValueError."""
+    import os
+    import threading
+
+    from world.bodies import load_body
+
+    fifo = tmp_path / "pipe.json"
+    os.mkfifo(fifo)
+    outcome = []
+
+    def load() -> None:
+        try:
+            load_body(str(fifo))
+        except ValueError as error:
+            outcome.append(error)
+
+    reader = threading.Thread(target=load, daemon=True)
+    reader.start()
+    reader.join(2.0)
+    blocked = reader.is_alive()
+    if blocked:                                        # still reading the pipe: let it go
+        with open(fifo, "w"):
+            pass
+        reader.join(2.0)
+    assert not blocked and outcome, "the body was read from a pipe"
+    listed = tmp_path / "list.json"
+    listed.write_text("[1, 2]")
+    with pytest.raises(ValueError):
+        load_body(str(listed))
+    huge = tmp_path / "huge.json"
+    huge.write_text("{" + " " * (2 << 20) + "}")
+    with pytest.raises(ValueError):
+        load_body(str(huge))
+    assert load_body("optimus_like").name == "optimus_like"
