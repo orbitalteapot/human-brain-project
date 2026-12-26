@@ -309,3 +309,23 @@ def test_a_moved_life_starts_on_its_new_machine_as_the_move_places_it_and_a_fail
     MV.run(moving, test_moves.FakeSource(a), there, tmp_path / "pack", say=lambda text: None, sleep=lambda s: None)
     assert moving.state == "done"
     assert next(data for step, data in asked if step == "start").get("plan") == new
+
+
+# ------------------------------------------------------------------ step 3: ./hbp check on the owner's PC
+def test_check_judges_the_pcs_cards_by_what_the_plan_puts_on_each(tmp_path, monkeypatch):
+    """Step 3: "./hbp check: every row green, or a fix under each red". On the owner's PC ./hbp check
+    counted the feature host, the speech recogniser and the world all on one 8 GB card ("GPU plan
+    (8gb-pascal): features, asr and the world: ~17.7 GB estimated of 7.2 usable ... ./hbp setup gpu
+    --card 12gb"): red, though the placement plan runs the first two on the CPU and the world alone on
+    card 1; and its fix (the 12 GB plan runs the main image, which has no Pascal code) is one setup
+    refuses. Each card is judged by the parts the plan puts on it, the CPU's by none."""
+    cfg = _set_up_the_pc(tmp_path, monkeypatch)
+    monkeypatch.setattr(hbp, "card_memory_gb", lambda: 8.0)
+    report = hbp.Report()
+    hbp.check_card(cfg, report)
+    rows = {name: (state, detail) for name, state, detail in report.rows}
+    plans = {name: row for name, row in rows.items() if name.startswith("GPU plan")}
+    assert plans and all(state == "ok" for state, _ in plans.values()), rows
+    assert any("the world" in detail and "features" not in detail for _, detail in plans.values()), plans
+    assert not any("features" in detail or "asr" in detail for state, detail in rows.values()
+                   if "runs" in detail), rows                     # nothing claims they run on its card

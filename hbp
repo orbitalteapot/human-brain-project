@@ -7387,24 +7387,57 @@ def card_memory_gb() -> Optional[float]:
 def check_card(cfg: dict, report: "Report") -> None:
     """Whether the GPU hosts this machine runs fit its card, by brain/machines.py's plan
     (estimates: the hosts print what they really hold when they load); and, where nvidia-smi says
-    the card's compute capability, whether the image and the hosts run on that architecture."""
+    the card's compute capability, whether the image and the hosts run on that architecture. Where
+    the placement plan pins this machine's parts (``card_pins``), each card is judged by the parts
+    it puts on that card, and a part it runs on the CPU by none."""
     plan = machines()
     card = gpu_card(cfg)
     world = "world" in roles_of(cfg)
     hosts = gpu_hosts(cfg)
     if not hosts and not world:          # a core shard alone: its night measures its card itself
         return
-    largest = largest_gpu({"gpus": [g for g in _nvidia_gpus() if not g.get("unified")]})
+    gpus = [g for g in _nvidia_gpus() if not g.get("unified")]
+    largest = largest_gpu({"gpus": gpus})
     capability = plan.parse_capability(largest.get("capability"))
+    pins = card_pins(cfg)
+    if pins:
+        # The placement plan says which card each part is on here, or the CPU: each card is judged by
+        # its own parts (the brain's, on the offload path, takes what is free and is not counted).
+        on: Dict[str, List[str]] = {}
+        for host in hosts:
+            where = str(pins.get(host, "0"))
+            if where != "cpu":
+                on.setdefault(where, []).append(host)
+        world_card = str(pins.get("world", "cpu")) if world else "cpu"
+        if world_card != "cpu":
+            on.setdefault(world_card, [])
+        hosts = [h for parts in on.values() for h in parts]
     if capability is not None:
         image = plan.GPU_PCS[card].get("image", "gpu")
         why = [w for w in [plan.refusal(h, capability) for h in hosts] if w]
         if not plan.runs(image, capability):
             why.insert(0, f"hbp:{image_tag(cfg)} has no code for it")
-        runs = f": runs hbp:{image_tag(cfg)} and {', '.join(hosts) or 'the world'}"
+        world_here = world if not pins else world_card != "cpu"
+        runs = f": runs hbp:{image_tag(cfg)} and {', '.join(hosts) or ('the world' if world_here else 'no GPU host')}"
         report.add(f"GPU architecture ({card})", not why,
                    f"{largest.get('name', 'GPU')}: {plan.describe_card(capability)}"
                    + (f"; {'; '.join(why)}" if why else runs))
+    if pins:
+        for index, parts in sorted(on.items()):
+            gpu = gpus[int(index)] if index.isdigit() and int(index) < len(gpus) else {}
+            have = float(gpu["memory_gib"]) * 2 ** 30 / 1e9 if gpu.get("memory_gib") else card_memory_gb()
+            here_world = index == world_card
+            fits, need, usable = plan.card_fits(card, parts, here_world, memory_gb=have)
+            what = ", ".join(parts) + (" and " if parts and here_world else "") + ("the world" if here_world else "")
+            report.add(f"GPU plan (card {index}, {card})", fits if have else None,
+                       f"{what}: ~{need:.1f} GB estimated" + (f" of {usable:.1f} usable ({have:.1f} GB card, "
+                                                              f"{plan.CARD_HEADROOM:.0%} kept free)" if have else "")
+                       + ("" if fits or not have else "; too much for this card: ./hbp place puts a part on another "
+                                                      "card or the CPU"))
+        if not on:
+            report.add(f"GPU plan ({card})", True, "no GPU host and no world on a card here (the placement plan: "
+                                                   "on its CPU)")
+        return
     have = card_memory_gb()
     fits, need, usable = plan.card_fits(card, hosts, world, memory_gb=have)
     what = ", ".join(hosts) + (" and the world" if world else "")
