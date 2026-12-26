@@ -432,3 +432,12 @@ def test_a_core_shard_alone_has_no_gpu_plan_row(monkeypatch):
     report = hbp.Report()
     hbp.check_card(cfg, report)
     assert report.rows == []
+
+
+
+def test_status_does_not_call_a_core_shard_not_connected():
+    """A core shard waits at the Spark's core door, never at the coordinator: ./hbp status said
+    "shard1  not connected" above the core section that showed its stage."""
+    line, = [l for l in hbp.machines_lines([{"name": "shard1", "connected": False, "revoked": False}],
+                                            {"shard1": {"roles": ["core"]}}) if "shard1" in l]
+    assert "not connected" not in line and "on the core link" in line

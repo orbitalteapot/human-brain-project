@@ -2657,6 +2657,8 @@ def machines_lines(rows: Sequence[dict], machines: dict) -> List[str]:
             if "teacher_targets" in (row.get("kinds") or []):
                 roles.append("teacher")
         state = ("revoked" if row.get("revoked") else "connected" if row.get("connected")
+                 # a core shard never connects to the coordinator: it waits at the core door
+                 else "on the core link" if roles == ["core"]
                  else "not connected" if name in named else "paired, not seen yet")
         lines.append(f"  {name:17s} {state:22s} {gives(row, roles)}")
     if len(lines) == 2:
