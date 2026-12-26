@@ -1,0 +1,9549 @@
+{
+ "about": "The brain's map, measured from the code by scripts/brain_map.py: built on the meta device, its forward pass traced; nothing drawn by hand.",
+ "preset": "spark-donor",
+ "notes": [
+  "vocabulary hf:Qwen/Qwen3.5-9B counted at 248,320 tokens (its files are not here)",
+  "donor Qwen/Qwen3.5-2B-Base: its shape as recalled (DONOR_SHAPES; the run reads its config.json)"
+ ],
+ "config": {
+  "modalities": [
+   "text",
+   "hearing",
+   "vision",
+   "scene"
+  ],
+  "senses": "pretrained",
+  "vision_encoder": "facebook/dinov2-base",
+  "hearing_encoder": "openai/whisper-large-v3-turbo",
+  "image_size": 224,
+  "vision_pool": 2,
+  "hearing_pool": 4,
+  "video_frames": 8,
+  "num_object_slots": 12,
+  "identity_dim": 128,
+  "model_dim": 2048,
+  "memory_dim": 2816,
+  "transformer_heads": 16,
+  "transformer_layers": 16,
+  "text_encoder_layers": 4,
+  "temporal_encoder_layers": 2,
+  "borrowed_hearing_layers": 3,
+  "cerebellum_layers": 2,
+  "cerebellum_expansion": 4,
+  "narrative_layers": 4,
+  "text_tokens": 256,
+  "workspace_audio_tokens": 16,
+  "workspace_text_tokens": 32,
+  "workspace_memory_tokens": 8,
+  "workspace_self_tokens": 5,
+  "scene_objects": 16,
+  "scene_word_tokens": 8,
+  "action_dim": 8,
+  "drive_dim": 3,
+  "sensor_dim": 16,
+  "telemetry_dim": 8,
+  "episodic_capacity": 1000000,
+  "tokenizer": "hf:Qwen/Qwen3.5-9B",
+  "language_init": "donor:Qwen/Qwen3.5-2B-Base",
+  "connectome_rank": 64,
+  "connectome_max_pathways": 32,
+  "window_seconds": 2.0,
+  "sample_rate": 16000,
+  "mel_bins": 80,
+  "ctc_upsample": 4,
+  "workspace_tokens": 76,
+  "donor": {
+   "name": "Qwen/Qwen3.5-2B-Base",
+   "depth": 24,
+   "workspace_layers": [
+    0,
+    2,
+    3,
+    5,
+    6,
+    8,
+    9,
+    11,
+    12,
+    14,
+    15,
+    17,
+    18,
+    20,
+    21,
+    23
+   ],
+   "reading_layers": [
+    0,
+    1,
+    2,
+    3
+   ],
+   "shape": {
+    "attention_bias": false,
+    "conv_kernel": 4,
+    "eps": 1e-06,
+    "head_dim": 256,
+    "heads": 8,
+    "hidden": 2048,
+    "intermediate": 6144,
+    "kv_heads": 2,
+    "linear_k_dim": 128,
+    "linear_k_heads": 16,
+    "linear_v_dim": 128,
+    "linear_v_heads": 16,
+    "rope_theta": 10000000.0,
+    "rotary_dim": 64
+   },
+   "vocab_size": 248320,
+   "tie": true
+  },
+  "vocab_size": 248320
+ },
+ "totals": {
+  "parameters": 4079648997,
+  "trainable": 4079648997,
+  "grown": 1053437509,
+  "inherited": 3026211488,
+  "frozen_in_brain": 0,
+  "frozen_off_spark": 822700000,
+  "teacher": 9000000000
+ },
+ "regions": [
+  {
+   "name": "visual_cortex",
+   "class": "BorrowedVisualCortex",
+   "source": "brain/regions/borrowed.py",
+   "title": "Visual cortex",
+   "area": "occipital lobe, ventral stream",
+   "band": "senses",
+   "does": "groups frozen DINOv2 patch features into object slots",
+   "uncatalogued": false,
+   "parameters": 172310401,
+   "grown": 172310401,
+   "inherited": 0,
+   "frozen": 0,
+   "trainable": 172310401,
+   "status": "grown",
+   "where": "Spark",
+   "stacks": [
+    {
+     "path": "integrate",
+     "type": "CorticalEncoder",
+     "count": 2,
+     "parameters": 90185728,
+     "causal": false,
+     "line": "2 \u00d7 block \u00b7 d 2048 \u00b7 16 heads / 4 KV \u00d7 128 \u00b7 FFN 5632 SwiGLU",
+     "distinct_blocks": [
+      {
+       "index": 0,
+       "type": "CorticalBlock",
+       "kind": "grouped-query attention",
+       "width": 2048,
+       "heads": 16,
+       "kv_heads": 4,
+       "head_dim": 128,
+       "ffn": 5632,
+       "ffn_type": "SwiGLU",
+       "norm": "RMSNorm",
+       "positions": "none in the block (2-D or 1-D sines added by the caller)",
+       "matrices": [
+        {
+         "name": "attention_norm.weight",
+         "shape": [
+          2048
+         ],
+         "parameters": 2048
+        },
+        {
+         "name": "attention.q_proj.weight",
+         "shape": [
+          2048,
+          2048
+         ],
+         "parameters": 4194304
+        },
+        {
+         "name": "attention.k_proj.weight",
+         "shape": [
+          512,
+          2048
+         ],
+         "parameters": 1048576
+        },
+        {
+         "name": "attention.v_proj.weight",
+         "shape": [
+          512,
+          2048
+         ],
+         "parameters": 1048576
+        },
+        {
+         "name": "attention.o_proj.weight",
+         "shape": [
+          2048,
+          2048
+         ],
+         "parameters": 4194304
+        },
+        {
+         "name": "ffn_norm.weight",
+         "shape": [
+          2048
+         ],
+         "parameters": 2048
+        },
+        {
+         "name": "ffn.gate_proj.weight",
+         "shape": [
+          5632,
+          2048
+         ],
+         "parameters": 11534336
+        },
+        {
+         "name": "ffn.up_proj.weight",
+         "shape": [
+          5632,
+          2048
+         ],
+         "parameters": 11534336
+        },
+        {
+         "name": "ffn.down_proj.weight",
+         "shape": [
+          2048,
+          5632
+         ],
+         "parameters": 11534336
+        }
+       ],
+       "parameters": 45092864,
+       "repeats": 2
+      }
+     ],
+     "status": "grown"
+    }
+   ],
+   "matrices": [
+    {
+     "name": "scene_cls",
+     "shape": [
+      1,
+      1,
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "scene_position",
+     "shape": [
+      1,
+      9,
+      2048
+     ],
+     "parameters": 18432,
+     "status": "grown"
+    },
+    {
+     "name": "patch_in.0.weight",
+     "shape": [
+      768
+     ],
+     "parameters": 768,
+     "status": "grown"
+    },
+    {
+     "name": "patch_in.0.bias",
+     "shape": [
+      768
+     ],
+     "parameters": 768,
+     "status": "grown"
+    },
+    {
+     "name": "patch_in.1.weight",
+     "shape": [
+      2048,
+      768
+     ],
+     "parameters": 1572864,
+     "status": "grown"
+    },
+    {
+     "name": "patch_in.1.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "cls_in.0.weight",
+     "shape": [
+      768
+     ],
+     "parameters": 768,
+     "status": "grown"
+    },
+    {
+     "name": "cls_in.0.bias",
+     "shape": [
+      768
+     ],
+     "parameters": 768,
+     "status": "grown"
+    },
+    {
+     "name": "cls_in.1.weight",
+     "shape": [
+      2048,
+      768
+     ],
+     "parameters": 1572864,
+     "status": "grown"
+    },
+    {
+     "name": "cls_in.1.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "grouping.slot_mu",
+     "shape": [
+      1,
+      1,
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "grouping.slot_log_sigma",
+     "shape": [
+      1,
+      1,
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "grouping.input_norm.weight",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "grouping.input_norm.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "grouping.slot_norm.weight",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "grouping.slot_norm.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "grouping.mlp_norm.weight",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "grouping.mlp_norm.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "grouping.to_q.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "grouping.to_k.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "grouping.to_v.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "grouping.gru.weight_ih",
+     "shape": [
+      6144,
+      2048
+     ],
+     "parameters": 12582912,
+     "status": "grown"
+    },
+    {
+     "name": "grouping.gru.weight_hh",
+     "shape": [
+      6144,
+      2048
+     ],
+     "parameters": 12582912,
+     "status": "grown"
+    },
+    {
+     "name": "grouping.gru.bias_ih",
+     "shape": [
+      6144
+     ],
+     "parameters": 6144,
+     "status": "grown"
+    },
+    {
+     "name": "grouping.gru.bias_hh",
+     "shape": [
+      6144
+     ],
+     "parameters": 6144,
+     "status": "grown"
+    },
+    {
+     "name": "grouping.mlp.0.weight",
+     "shape": [
+      4096,
+      2048
+     ],
+     "parameters": 8388608,
+     "status": "grown"
+    },
+    {
+     "name": "grouping.mlp.0.bias",
+     "shape": [
+      4096
+     ],
+     "parameters": 4096,
+     "status": "grown"
+    },
+    {
+     "name": "grouping.mlp.2.weight",
+     "shape": [
+      2048,
+      4096
+     ],
+     "parameters": 8388608,
+     "status": "grown"
+    },
+    {
+     "name": "grouping.mlp.2.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "feature_decoder.0.weight",
+     "shape": [
+      4096,
+      4096
+     ],
+     "parameters": 16777216,
+     "status": "grown"
+    },
+    {
+     "name": "feature_decoder.0.bias",
+     "shape": [
+      4096
+     ],
+     "parameters": 4096,
+     "status": "grown"
+    },
+    {
+     "name": "feature_decoder.2.weight",
+     "shape": [
+      769,
+      4096
+     ],
+     "parameters": 3149824,
+     "status": "grown"
+    },
+    {
+     "name": "feature_decoder.2.bias",
+     "shape": [
+      769
+     ],
+     "parameters": 769,
+     "status": "grown"
+    },
+    {
+     "name": "recognition.0.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "recognition.0.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "recognition.2.weight",
+     "shape": [
+      128,
+      2048
+     ],
+     "parameters": 262144,
+     "status": "grown"
+    },
+    {
+     "name": "recognition.2.bias",
+     "shape": [
+      128
+     ],
+     "parameters": 128,
+     "status": "grown"
+    }
+   ],
+   "parts": [
+    {
+     "path": "patch_in",
+     "type": "Sequential",
+     "describe": "LayerNorm, Linear 768 \u2192 2048",
+     "parameters": 1576448,
+     "status": "grown"
+    },
+    {
+     "path": "cls_in",
+     "type": "Sequential",
+     "describe": "LayerNorm, Linear 768 \u2192 2048",
+     "parameters": 1576448,
+     "status": "grown"
+    },
+    {
+     "path": "grouping",
+     "type": "SlotAttention",
+     "describe": "slot attention: 12 slots, 3 iterations",
+     "parameters": 54560768,
+     "status": "grown"
+    },
+    {
+     "path": "feature_decoder",
+     "type": "Sequential",
+     "describe": "MLP 4096 \u2192 4096 \u2192 769",
+     "parameters": 19931905,
+     "status": "grown"
+    },
+    {
+     "path": "recognition",
+     "type": "Sequential",
+     "describe": "MLP 2048 \u2192 2048 \u2192 128",
+     "parameters": 4458624,
+     "status": "grown"
+    },
+    {
+     "path": "integrate",
+     "type": "CorticalEncoder",
+     "describe": "2 \u00d7 block \u00b7 d 2048 \u00b7 16 heads / 4 KV \u00d7 128 \u00b7 FFN 5632 SwiGLU",
+     "parameters": 90185728,
+     "status": "grown"
+    },
+    {
+     "path": "scene_cls",
+     "type": "Parameter",
+     "shape": [
+      1,
+      1,
+      2048
+     ],
+     "describe": "1 \u00d7 1 \u00d7 2048",
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "path": "scene_position",
+     "type": "Parameter",
+     "shape": [
+      1,
+      9,
+      2048
+     ],
+     "describe": "1 \u00d7 9 \u00d7 2048",
+     "parameters": 18432,
+     "status": "grown"
+    }
+   ]
+  },
+  {
+   "name": "auditory_cortex",
+   "class": "BorrowedAuditoryCortex",
+   "source": "brain/regions/borrowed.py",
+   "title": "Auditory cortex",
+   "area": "temporal lobe",
+   "band": "senses",
+   "does": "a small transformer over frozen Whisper positions; spells by CTC",
+   "uncatalogued": false,
+   "parameters": 159427332,
+   "grown": 159427332,
+   "inherited": 0,
+   "frozen": 0,
+   "trainable": 159427332,
+   "status": "grown",
+   "where": "Spark",
+   "stacks": [
+    {
+     "path": "stack",
+     "type": "CorticalEncoder",
+     "count": 3,
+     "parameters": 135278592,
+     "causal": false,
+     "line": "3 \u00d7 block \u00b7 d 2048 \u00b7 16 heads / 4 KV \u00d7 128 \u00b7 FFN 5632 SwiGLU",
+     "distinct_blocks": [
+      {
+       "index": 0,
+       "type": "CorticalBlock",
+       "kind": "grouped-query attention",
+       "width": 2048,
+       "heads": 16,
+       "kv_heads": 4,
+       "head_dim": 128,
+       "ffn": 5632,
+       "ffn_type": "SwiGLU",
+       "norm": "RMSNorm",
+       "positions": "rotary, \u03b8 10,000",
+       "matrices": [
+        {
+         "name": "attention_norm.weight",
+         "shape": [
+          2048
+         ],
+         "parameters": 2048
+        },
+        {
+         "name": "attention.q_proj.weight",
+         "shape": [
+          2048,
+          2048
+         ],
+         "parameters": 4194304
+        },
+        {
+         "name": "attention.k_proj.weight",
+         "shape": [
+          512,
+          2048
+         ],
+         "parameters": 1048576
+        },
+        {
+         "name": "attention.v_proj.weight",
+         "shape": [
+          512,
+          2048
+         ],
+         "parameters": 1048576
+        },
+        {
+         "name": "attention.o_proj.weight",
+         "shape": [
+          2048,
+          2048
+         ],
+         "parameters": 4194304
+        },
+        {
+         "name": "ffn_norm.weight",
+         "shape": [
+          2048
+         ],
+         "parameters": 2048
+        },
+        {
+         "name": "ffn.gate_proj.weight",
+         "shape": [
+          5632,
+          2048
+         ],
+         "parameters": 11534336
+        },
+        {
+         "name": "ffn.up_proj.weight",
+         "shape": [
+          5632,
+          2048
+         ],
+         "parameters": 11534336
+        },
+        {
+         "name": "ffn.down_proj.weight",
+         "shape": [
+          2048,
+          5632
+         ],
+         "parameters": 11534336
+        }
+       ],
+       "parameters": 45092864,
+       "repeats": 3
+      }
+     ],
+     "status": "grown"
+    }
+   ],
+   "matrices": [
+    {
+     "name": "feature_mask",
+     "shape": [
+      1,
+      1,
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "summary_query",
+     "shape": [
+      1,
+      1,
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "feature_in.0.weight",
+     "shape": [
+      1280
+     ],
+     "parameters": 1280,
+     "status": "grown"
+    },
+    {
+     "name": "feature_in.0.bias",
+     "shape": [
+      1280
+     ],
+     "parameters": 1280,
+     "status": "grown"
+    },
+    {
+     "name": "feature_in.1.weight",
+     "shape": [
+      2048,
+      1280
+     ],
+     "parameters": 2621440,
+     "status": "grown"
+    },
+    {
+     "name": "feature_in.1.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "out_norm.weight",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "out_norm.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "predict_features.weight",
+     "shape": [
+      1280,
+      2048
+     ],
+     "parameters": 2621440,
+     "status": "grown"
+    },
+    {
+     "name": "predict_features.bias",
+     "shape": [
+      1280
+     ],
+     "parameters": 1280,
+     "status": "grown"
+    },
+    {
+     "name": "spelling.weight",
+     "shape": [
+      1028,
+      2048
+     ],
+     "parameters": 2105344,
+     "status": "grown"
+    },
+    {
+     "name": "spelling.bias",
+     "shape": [
+      1028
+     ],
+     "parameters": 1028,
+     "status": "grown"
+    },
+    {
+     "name": "summary.in_proj_weight",
+     "shape": [
+      6144,
+      2048
+     ],
+     "parameters": 12582912,
+     "status": "grown"
+    },
+    {
+     "name": "summary.in_proj_bias",
+     "shape": [
+      6144
+     ],
+     "parameters": 6144,
+     "status": "grown"
+    },
+    {
+     "name": "summary.out_proj.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "summary.out_proj.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    }
+   ],
+   "parts": [
+    {
+     "path": "front_end",
+     "type": "AudioFrontEnd",
+     "describe": "AudioFrontEnd",
+     "parameters": 0,
+     "status": "empty"
+    },
+    {
+     "path": "feature_in",
+     "type": "Sequential",
+     "describe": "LayerNorm, Linear 1280 \u2192 2048",
+     "parameters": 2626048,
+     "status": "grown"
+    },
+    {
+     "path": "stack",
+     "type": "CorticalEncoder",
+     "describe": "3 \u00d7 block \u00b7 d 2048 \u00b7 16 heads / 4 KV \u00d7 128 \u00b7 FFN 5632 SwiGLU",
+     "parameters": 135278592,
+     "status": "grown"
+    },
+    {
+     "path": "out_norm",
+     "type": "LayerNorm",
+     "describe": "LayerNorm 2048",
+     "parameters": 4096,
+     "status": "grown"
+    },
+    {
+     "path": "predict_features",
+     "type": "Linear",
+     "describe": "Linear 2048 \u2192 1280",
+     "parameters": 2622720,
+     "status": "grown"
+    },
+    {
+     "path": "spelling",
+     "type": "Linear",
+     "describe": "Linear 2048 \u2192 1028",
+     "parameters": 2106372,
+     "status": "grown"
+    },
+    {
+     "path": "summary",
+     "type": "MultiheadAttention",
+     "describe": "attention d 2048, 16 heads",
+     "parameters": 16785408,
+     "status": "grown"
+    },
+    {
+     "path": "feature_mask",
+     "type": "Parameter",
+     "shape": [
+      1,
+      1,
+      2048
+     ],
+     "describe": "1 \u00d7 1 \u00d7 2048",
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "path": "summary_query",
+     "type": "Parameter",
+     "shape": [
+      1,
+      1,
+      2048
+     ],
+     "describe": "1 \u00d7 1 \u00d7 2048",
+     "parameters": 2048,
+     "status": "grown"
+    }
+   ]
+  },
+  {
+   "name": "language_cortex",
+   "class": "LanguageCortex",
+   "source": "brain/regions/language_cortex.py",
+   "title": "Reading",
+   "area": "Wernicke's area",
+   "band": "senses",
+   "does": "the donor's first layers above the shared lexicon",
+   "uncatalogued": false,
+   "parameters": 228881376,
+   "grown": 4096,
+   "inherited": 228877280,
+   "frozen": 0,
+   "trainable": 228881376,
+   "status": "mixed",
+   "where": "Spark",
+   "stacks": [
+    {
+     "path": "transformer",
+     "type": "HybridStack",
+     "count": 4,
+     "parameters": 228877280,
+     "causal": true,
+     "entry_norm": false,
+     "line": "4 \u00d7 hybrid block \u00b7 d 2048 \u00b7 3 DeltaNet (16 k / 16 v heads) \u00b7 1 attention (8 heads / 2 KV \u00d7 256) \u00b7 FFN 6144 SwiGLU",
+     "distinct_blocks": [
+      {
+       "index": 0,
+       "type": "HybridBlock",
+       "width": 2048,
+       "ffn": 6144,
+       "ffn_type": "SwiGLU",
+       "norm": "RMSNorm (1 + w)",
+       "kind": "Gated DeltaNet (linear attention)",
+       "k_heads": 16,
+       "v_heads": 16,
+       "k_dim": 128,
+       "v_dim": 128,
+       "conv": 4,
+       "positions": "none: causal recurrence",
+       "matrices": [
+        {
+         "name": "attention_norm.weight",
+         "shape": [
+          2048
+         ],
+         "parameters": 2048
+        },
+        {
+         "name": "attention.dt_bias",
+         "shape": [
+          16
+         ],
+         "parameters": 16
+        },
+        {
+         "name": "attention.A_log",
+         "shape": [
+          16
+         ],
+         "parameters": 16
+        },
+        {
+         "name": "attention.in_proj_qkv.weight",
+         "shape": [
+          6144,
+          2048
+         ],
+         "parameters": 12582912
+        },
+        {
+         "name": "attention.in_proj_z.weight",
+         "shape": [
+          2048,
+          2048
+         ],
+         "parameters": 4194304
+        },
+        {
+         "name": "attention.in_proj_b.weight",
+         "shape": [
+          16,
+          2048
+         ],
+         "parameters": 32768
+        },
+        {
+         "name": "attention.in_proj_a.weight",
+         "shape": [
+          16,
+          2048
+         ],
+         "parameters": 32768
+        },
+        {
+         "name": "attention.conv1d.weight",
+         "shape": [
+          6144,
+          1,
+          4
+         ],
+         "parameters": 24576
+        },
+        {
+         "name": "attention.norm.weight",
+         "shape": [
+          128
+         ],
+         "parameters": 128
+        },
+        {
+         "name": "attention.o_proj.weight",
+         "shape": [
+          2048,
+          2048
+         ],
+         "parameters": 4194304
+        },
+        {
+         "name": "ffn_norm.weight",
+         "shape": [
+          2048
+         ],
+         "parameters": 2048
+        },
+        {
+         "name": "ffn.gate_proj.weight",
+         "shape": [
+          6144,
+          2048
+         ],
+         "parameters": 12582912
+        },
+        {
+         "name": "ffn.up_proj.weight",
+         "shape": [
+          6144,
+          2048
+         ],
+         "parameters": 12582912
+        },
+        {
+         "name": "ffn.down_proj.weight",
+         "shape": [
+          2048,
+          6144
+         ],
+         "parameters": 12582912
+        }
+       ],
+       "parameters": 58814624,
+       "repeats": 3
+      },
+      {
+       "index": 3,
+       "type": "HybridBlock",
+       "width": 2048,
+       "ffn": 6144,
+       "ffn_type": "SwiGLU",
+       "norm": "RMSNorm (1 + w)",
+       "kind": "gated full attention",
+       "heads": 8,
+       "kv_heads": 2,
+       "head_dim": 256,
+       "positions": "rotary on 64 of 256 per head, \u03b8 10,000,000",
+       "matrices": [
+        {
+         "name": "attention_norm.weight",
+         "shape": [
+          2048
+         ],
+         "parameters": 2048
+        },
+        {
+         "name": "attention.q_proj.weight",
+         "shape": [
+          4096,
+          2048
+         ],
+         "parameters": 8388608
+        },
+        {
+         "name": "attention.k_proj.weight",
+         "shape": [
+          512,
+          2048
+         ],
+         "parameters": 1048576
+        },
+        {
+         "name": "attention.v_proj.weight",
+         "shape": [
+          512,
+          2048
+         ],
+         "parameters": 1048576
+        },
+        {
+         "name": "attention.o_proj.weight",
+         "shape": [
+          2048,
+          2048
+         ],
+         "parameters": 4194304
+        },
+        {
+         "name": "attention.q_norm.weight",
+         "shape": [
+          256
+         ],
+         "parameters": 256
+        },
+        {
+         "name": "attention.k_norm.weight",
+         "shape": [
+          256
+         ],
+         "parameters": 256
+        },
+        {
+         "name": "ffn_norm.weight",
+         "shape": [
+          2048
+         ],
+         "parameters": 2048
+        },
+        {
+         "name": "ffn.gate_proj.weight",
+         "shape": [
+          6144,
+          2048
+         ],
+         "parameters": 12582912
+        },
+        {
+         "name": "ffn.up_proj.weight",
+         "shape": [
+          6144,
+          2048
+         ],
+         "parameters": 12582912
+        },
+        {
+         "name": "ffn.down_proj.weight",
+         "shape": [
+          2048,
+          6144
+         ],
+         "parameters": 12582912
+        }
+       ],
+       "parameters": 52433408,
+       "repeats": 1
+      }
+     ],
+     "status": "inherited"
+    }
+   ],
+   "matrices": [
+    {
+     "name": "embedding.weight",
+     "shape": [
+      248320,
+      2048
+     ],
+     "parameters": 508559360,
+     "status": "inherited",
+     "shared": "the shared lexicon: language_cortex, language_production"
+    },
+    {
+     "name": "norm.weight",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "norm.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    }
+   ],
+   "parts": [
+    {
+     "path": "embedding",
+     "type": "Embedding",
+     "describe": "Embedding 248,320 \u00d7 2048",
+     "parameters": 0,
+     "status": "empty",
+     "shared_parameters": 508559360
+    },
+    {
+     "path": "transformer",
+     "type": "HybridStack",
+     "describe": "4 \u00d7 hybrid block \u00b7 d 2048 \u00b7 3 DeltaNet (16 k / 16 v heads) \u00b7 1 attention (8 heads / 2 KV \u00d7 256) \u00b7 FFN 6144 SwiGLU",
+     "parameters": 228877280,
+     "status": "inherited"
+    },
+    {
+     "path": "norm",
+     "type": "LayerNorm",
+     "describe": "LayerNorm 2048",
+     "parameters": 4096,
+     "status": "grown"
+    }
+   ]
+  },
+  {
+   "name": "language_production",
+   "class": "GraftedSpeech",
+   "source": "brain/regions/donor.py",
+   "title": "Speaking",
+   "area": "Broca's area",
+   "band": "output",
+   "does": "the donor's whole decoder, attending the workspace",
+   "uncatalogued": false,
+   "parameters": 1890468160,
+   "grown": 8643072,
+   "inherited": 1881825088,
+   "frozen": 0,
+   "trainable": 1890468160,
+   "status": "mixed",
+   "where": "Spark",
+   "stacks": [
+    {
+     "path": "blocks",
+     "type": "HybridStack",
+     "count": 24,
+     "parameters": 1373263680,
+     "causal": true,
+     "entry_norm": false,
+     "line": "24 \u00d7 hybrid block \u00b7 d 2048 \u00b7 18 DeltaNet (16 k / 16 v heads) \u00b7 6 attention (8 heads / 2 KV \u00d7 256) \u00b7 FFN 6144 SwiGLU",
+     "distinct_blocks": [
+      {
+       "index": 0,
+       "type": "HybridBlock",
+       "width": 2048,
+       "ffn": 6144,
+       "ffn_type": "SwiGLU",
+       "norm": "RMSNorm (1 + w)",
+       "kind": "Gated DeltaNet (linear attention)",
+       "k_heads": 16,
+       "v_heads": 16,
+       "k_dim": 128,
+       "v_dim": 128,
+       "conv": 4,
+       "positions": "none: causal recurrence",
+       "matrices": [
+        {
+         "name": "attention_norm.weight",
+         "shape": [
+          2048
+         ],
+         "parameters": 2048
+        },
+        {
+         "name": "attention.dt_bias",
+         "shape": [
+          16
+         ],
+         "parameters": 16
+        },
+        {
+         "name": "attention.A_log",
+         "shape": [
+          16
+         ],
+         "parameters": 16
+        },
+        {
+         "name": "attention.in_proj_qkv.weight",
+         "shape": [
+          6144,
+          2048
+         ],
+         "parameters": 12582912
+        },
+        {
+         "name": "attention.in_proj_z.weight",
+         "shape": [
+          2048,
+          2048
+         ],
+         "parameters": 4194304
+        },
+        {
+         "name": "attention.in_proj_b.weight",
+         "shape": [
+          16,
+          2048
+         ],
+         "parameters": 32768
+        },
+        {
+         "name": "attention.in_proj_a.weight",
+         "shape": [
+          16,
+          2048
+         ],
+         "parameters": 32768
+        },
+        {
+         "name": "attention.conv1d.weight",
+         "shape": [
+          6144,
+          1,
+          4
+         ],
+         "parameters": 24576
+        },
+        {
+         "name": "attention.norm.weight",
+         "shape": [
+          128
+         ],
+         "parameters": 128
+        },
+        {
+         "name": "attention.o_proj.weight",
+         "shape": [
+          2048,
+          2048
+         ],
+         "parameters": 4194304
+        },
+        {
+         "name": "ffn_norm.weight",
+         "shape": [
+          2048
+         ],
+         "parameters": 2048
+        },
+        {
+         "name": "ffn.gate_proj.weight",
+         "shape": [
+          6144,
+          2048
+         ],
+         "parameters": 12582912
+        },
+        {
+         "name": "ffn.up_proj.weight",
+         "shape": [
+          6144,
+          2048
+         ],
+         "parameters": 12582912
+        },
+        {
+         "name": "ffn.down_proj.weight",
+         "shape": [
+          2048,
+          6144
+         ],
+         "parameters": 12582912
+        }
+       ],
+       "parameters": 58814624,
+       "repeats": 18
+      },
+      {
+       "index": 3,
+       "type": "HybridBlock",
+       "width": 2048,
+       "ffn": 6144,
+       "ffn_type": "SwiGLU",
+       "norm": "RMSNorm (1 + w)",
+       "kind": "gated full attention",
+       "heads": 8,
+       "kv_heads": 2,
+       "head_dim": 256,
+       "positions": "rotary on 64 of 256 per head, \u03b8 10,000,000",
+       "matrices": [
+        {
+         "name": "attention_norm.weight",
+         "shape": [
+          2048
+         ],
+         "parameters": 2048
+        },
+        {
+         "name": "attention.q_proj.weight",
+         "shape": [
+          4096,
+          2048
+         ],
+         "parameters": 8388608
+        },
+        {
+         "name": "attention.k_proj.weight",
+         "shape": [
+          512,
+          2048
+         ],
+         "parameters": 1048576
+        },
+        {
+         "name": "attention.v_proj.weight",
+         "shape": [
+          512,
+          2048
+         ],
+         "parameters": 1048576
+        },
+        {
+         "name": "attention.o_proj.weight",
+         "shape": [
+          2048,
+          2048
+         ],
+         "parameters": 4194304
+        },
+        {
+         "name": "attention.q_norm.weight",
+         "shape": [
+          256
+         ],
+         "parameters": 256
+        },
+        {
+         "name": "attention.k_norm.weight",
+         "shape": [
+          256
+         ],
+         "parameters": 256
+        },
+        {
+         "name": "ffn_norm.weight",
+         "shape": [
+          2048
+         ],
+         "parameters": 2048
+        },
+        {
+         "name": "ffn.gate_proj.weight",
+         "shape": [
+          6144,
+          2048
+         ],
+         "parameters": 12582912
+        },
+        {
+         "name": "ffn.up_proj.weight",
+         "shape": [
+          6144,
+          2048
+         ],
+         "parameters": 12582912
+        },
+        {
+         "name": "ffn.down_proj.weight",
+         "shape": [
+          2048,
+          6144
+         ],
+         "parameters": 12582912
+        }
+       ],
+       "parameters": 52433408,
+       "repeats": 6
+      }
+     ],
+     "status": "inherited"
+    }
+   ],
+   "matrices": [
+    {
+     "name": "embedding.weight",
+     "shape": [
+      248320,
+      2048
+     ],
+     "parameters": 508559360,
+     "status": "inherited",
+     "shared": "the shared lexicon: language_cortex, language_production"
+    },
+    {
+     "name": "state_proj.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "state_proj.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "context_proj.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "context_proj.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "prefix_norm.weight",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "norm.weight",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "inherited"
+    },
+    {
+     "name": "head.weight",
+     "shape": [
+      248320,
+      2048
+     ],
+     "parameters": 508559360,
+     "status": "inherited",
+     "shared": "the shared lexicon: language_cortex, language_production"
+    },
+    {
+     "name": "head.bias",
+     "shape": [
+      248320
+     ],
+     "parameters": 248320,
+     "status": "grown"
+    }
+   ],
+   "parts": [
+    {
+     "path": "embedding",
+     "type": "Embedding",
+     "describe": "Embedding 248,320 \u00d7 2048",
+     "parameters": 508559360,
+     "status": "inherited"
+    },
+    {
+     "path": "state_proj",
+     "type": "Linear",
+     "describe": "Linear 2048 \u2192 2048",
+     "parameters": 4196352,
+     "status": "grown"
+    },
+    {
+     "path": "context_proj",
+     "type": "Linear",
+     "describe": "Linear 2048 \u2192 2048",
+     "parameters": 4196352,
+     "status": "grown"
+    },
+    {
+     "path": "prefix_norm",
+     "type": "RMSNorm",
+     "describe": "RMSNorm 2048",
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "path": "blocks",
+     "type": "HybridStack",
+     "describe": "24 \u00d7 hybrid block \u00b7 d 2048 \u00b7 18 DeltaNet (16 k / 16 v heads) \u00b7 6 attention (8 heads / 2 KV \u00d7 256) \u00b7 FFN 6144 SwiGLU",
+     "parameters": 1373263680,
+     "status": "inherited"
+    },
+    {
+     "path": "norm",
+     "type": "ZeroCenteredRMSNorm",
+     "describe": "ZeroCenteredRMSNorm 2048",
+     "parameters": 2048,
+     "status": "inherited"
+    },
+    {
+     "path": "head",
+     "type": "Linear",
+     "describe": "Linear 2048 \u2192 248320",
+     "parameters": 248320,
+     "status": "grown",
+     "tied_parameters": 508559360
+    }
+   ]
+  },
+  {
+   "name": "thalamus",
+   "class": "Thalamus",
+   "source": "brain/regions/thalamus.py",
+   "title": "Thalamus",
+   "area": "thalamus",
+   "band": "relay",
+   "does": "relays interoception; top-down gain on the senses' tokens",
+   "uncatalogued": false,
+   "parameters": 25217024,
+   "grown": 25217024,
+   "inherited": 0,
+   "frozen": 0,
+   "trainable": 25217024,
+   "status": "grown",
+   "where": "Spark",
+   "stacks": [],
+   "matrices": [
+    {
+     "name": "relay.0.weight",
+     "shape": [
+      2048,
+      16
+     ],
+     "parameters": 32768,
+     "status": "grown"
+    },
+    {
+     "name": "relay.0.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "relay.2.weight",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "relay.2.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "vision_gain.project.0.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "vision_gain.project.0.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "vision_gain.project.2.weight",
+     "shape": [
+      4096,
+      2048
+     ],
+     "parameters": 8388608,
+     "status": "grown"
+    },
+    {
+     "name": "vision_gain.project.2.bias",
+     "shape": [
+      4096
+     ],
+     "parameters": 4096,
+     "status": "grown"
+    },
+    {
+     "name": "hearing_gain.project.0.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "hearing_gain.project.0.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "hearing_gain.project.2.weight",
+     "shape": [
+      4096,
+      2048
+     ],
+     "parameters": 8388608,
+     "status": "grown"
+    },
+    {
+     "name": "hearing_gain.project.2.bias",
+     "shape": [
+      4096
+     ],
+     "parameters": 4096,
+     "status": "grown"
+    }
+   ],
+   "parts": [
+    {
+     "path": "relay",
+     "type": "Sequential",
+     "describe": "Linear 16 \u2192 2048",
+     "parameters": 38912,
+     "status": "grown"
+    },
+    {
+     "path": "vision_gain",
+     "type": "TopDownModulation",
+     "describe": "MLP 2048 \u2192 2048 \u2192 4096 (gain, shift)",
+     "parameters": 12589056,
+     "status": "grown"
+    },
+    {
+     "path": "hearing_gain",
+     "type": "TopDownModulation",
+     "describe": "MLP 2048 \u2192 2048 \u2192 4096 (gain, shift)",
+     "parameters": 12589056,
+     "status": "grown"
+    }
+   ]
+  },
+  {
+   "name": "brainstem",
+   "class": "Brainstem",
+   "source": "brain/regions/brainstem.py",
+   "title": "Brainstem",
+   "area": "brainstem",
+   "band": "relay",
+   "does": "telemetry, drives and age as one token",
+   "uncatalogued": false,
+   "parameters": 30720,
+   "grown": 30720,
+   "inherited": 0,
+   "frozen": 0,
+   "trainable": 30720,
+   "status": "grown",
+   "where": "Spark",
+   "stacks": [],
+   "matrices": [
+    {
+     "name": "network.0.weight",
+     "shape": [
+      2048,
+      12
+     ],
+     "parameters": 24576,
+     "status": "grown"
+    },
+    {
+     "name": "network.0.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "network.2.weight",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "network.2.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    }
+   ],
+   "parts": [
+    {
+     "path": "network",
+     "type": "Sequential",
+     "describe": "Linear 12 \u2192 2048",
+     "parameters": 30720,
+     "status": "grown"
+    }
+   ]
+  },
+  {
+   "name": "prefrontal_cortex",
+   "class": "PrefrontalCortex",
+   "source": "brain/regions/prefrontal_cortex.py",
+   "title": "Workspace",
+   "area": "prefrontal cortex",
+   "band": "workspace",
+   "does": "attends over every stream as tokens; CLS is the readout",
+   "uncatalogued": false,
+   "parameters": 949211008,
+   "grown": 33701888,
+   "inherited": 915509120,
+   "frozen": 0,
+   "trainable": 949211008,
+   "status": "mixed",
+   "where": "Spark",
+   "stacks": [
+    {
+     "path": "workspace",
+     "type": "HybridStack",
+     "count": 16,
+     "parameters": 915511168,
+     "causal": true,
+     "entry_norm": true,
+     "line": "16 \u00d7 hybrid block \u00b7 d 2048 \u00b7 12 DeltaNet (16 k / 16 v heads) \u00b7 4 attention (8 heads / 2 KV \u00d7 256) \u00b7 FFN 6144 SwiGLU",
+     "distinct_blocks": [
+      {
+       "index": 0,
+       "type": "HybridBlock",
+       "width": 2048,
+       "ffn": 6144,
+       "ffn_type": "SwiGLU",
+       "norm": "RMSNorm (1 + w)",
+       "kind": "Gated DeltaNet (linear attention)",
+       "k_heads": 16,
+       "v_heads": 16,
+       "k_dim": 128,
+       "v_dim": 128,
+       "conv": 4,
+       "positions": "none: causal recurrence",
+       "matrices": [
+        {
+         "name": "attention_norm.weight",
+         "shape": [
+          2048
+         ],
+         "parameters": 2048
+        },
+        {
+         "name": "attention.dt_bias",
+         "shape": [
+          16
+         ],
+         "parameters": 16
+        },
+        {
+         "name": "attention.A_log",
+         "shape": [
+          16
+         ],
+         "parameters": 16
+        },
+        {
+         "name": "attention.in_proj_qkv.weight",
+         "shape": [
+          6144,
+          2048
+         ],
+         "parameters": 12582912
+        },
+        {
+         "name": "attention.in_proj_z.weight",
+         "shape": [
+          2048,
+          2048
+         ],
+         "parameters": 4194304
+        },
+        {
+         "name": "attention.in_proj_b.weight",
+         "shape": [
+          16,
+          2048
+         ],
+         "parameters": 32768
+        },
+        {
+         "name": "attention.in_proj_a.weight",
+         "shape": [
+          16,
+          2048
+         ],
+         "parameters": 32768
+        },
+        {
+         "name": "attention.conv1d.weight",
+         "shape": [
+          6144,
+          1,
+          4
+         ],
+         "parameters": 24576
+        },
+        {
+         "name": "attention.norm.weight",
+         "shape": [
+          128
+         ],
+         "parameters": 128
+        },
+        {
+         "name": "attention.o_proj.weight",
+         "shape": [
+          2048,
+          2048
+         ],
+         "parameters": 4194304
+        },
+        {
+         "name": "ffn_norm.weight",
+         "shape": [
+          2048
+         ],
+         "parameters": 2048
+        },
+        {
+         "name": "ffn.gate_proj.weight",
+         "shape": [
+          6144,
+          2048
+         ],
+         "parameters": 12582912
+        },
+        {
+         "name": "ffn.up_proj.weight",
+         "shape": [
+          6144,
+          2048
+         ],
+         "parameters": 12582912
+        },
+        {
+         "name": "ffn.down_proj.weight",
+         "shape": [
+          2048,
+          6144
+         ],
+         "parameters": 12582912
+        }
+       ],
+       "parameters": 58814624,
+       "repeats": 12
+      },
+      {
+       "index": 2,
+       "type": "HybridBlock",
+       "width": 2048,
+       "ffn": 6144,
+       "ffn_type": "SwiGLU",
+       "norm": "RMSNorm (1 + w)",
+       "kind": "gated full attention",
+       "heads": 8,
+       "kv_heads": 2,
+       "head_dim": 256,
+       "positions": "rotary on 64 of 256 per head, \u03b8 10,000,000",
+       "matrices": [
+        {
+         "name": "attention_norm.weight",
+         "shape": [
+          2048
+         ],
+         "parameters": 2048
+        },
+        {
+         "name": "attention.q_proj.weight",
+         "shape": [
+          4096,
+          2048
+         ],
+         "parameters": 8388608
+        },
+        {
+         "name": "attention.k_proj.weight",
+         "shape": [
+          512,
+          2048
+         ],
+         "parameters": 1048576
+        },
+        {
+         "name": "attention.v_proj.weight",
+         "shape": [
+          512,
+          2048
+         ],
+         "parameters": 1048576
+        },
+        {
+         "name": "attention.o_proj.weight",
+         "shape": [
+          2048,
+          2048
+         ],
+         "parameters": 4194304
+        },
+        {
+         "name": "attention.q_norm.weight",
+         "shape": [
+          256
+         ],
+         "parameters": 256
+        },
+        {
+         "name": "attention.k_norm.weight",
+         "shape": [
+          256
+         ],
+         "parameters": 256
+        },
+        {
+         "name": "ffn_norm.weight",
+         "shape": [
+          2048
+         ],
+         "parameters": 2048
+        },
+        {
+         "name": "ffn.gate_proj.weight",
+         "shape": [
+          6144,
+          2048
+         ],
+         "parameters": 12582912
+        },
+        {
+         "name": "ffn.up_proj.weight",
+         "shape": [
+          6144,
+          2048
+         ],
+         "parameters": 12582912
+        },
+        {
+         "name": "ffn.down_proj.weight",
+         "shape": [
+          2048,
+          6144
+         ],
+         "parameters": 12582912
+        }
+       ],
+       "parameters": 52433408,
+       "repeats": 4
+      }
+     ],
+     "status": "mixed"
+    }
+   ],
+   "matrices": [
+    {
+     "name": "modality_embedding",
+     "shape": [
+      8,
+      2048
+     ],
+     "parameters": 16384,
+     "status": "grown"
+    },
+    {
+     "name": "cls",
+     "shape": [
+      1,
+      1,
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "audio_pool.queries",
+     "shape": [
+      1,
+      16,
+      2048
+     ],
+     "parameters": 32768,
+     "status": "grown"
+    },
+    {
+     "name": "audio_pool.attention.in_proj_weight",
+     "shape": [
+      6144,
+      2048
+     ],
+     "parameters": 12582912,
+     "status": "grown"
+    },
+    {
+     "name": "audio_pool.attention.in_proj_bias",
+     "shape": [
+      6144
+     ],
+     "parameters": 6144,
+     "status": "grown"
+    },
+    {
+     "name": "audio_pool.attention.out_proj.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "audio_pool.attention.out_proj.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "audio_pool.norm.weight",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "audio_pool.norm.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "text_pool.queries",
+     "shape": [
+      1,
+      32,
+      2048
+     ],
+     "parameters": 65536,
+     "status": "grown"
+    },
+    {
+     "name": "text_pool.attention.in_proj_weight",
+     "shape": [
+      6144,
+      2048
+     ],
+     "parameters": 12582912,
+     "status": "grown"
+    },
+    {
+     "name": "text_pool.attention.in_proj_bias",
+     "shape": [
+      6144
+     ],
+     "parameters": 6144,
+     "status": "grown"
+    },
+    {
+     "name": "text_pool.attention.out_proj.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "text_pool.attention.out_proj.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "text_pool.norm.weight",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "text_pool.norm.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "norm.weight",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "norm.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    }
+   ],
+   "parts": [
+    {
+     "path": "audio_pool",
+     "type": "PerceiverPool",
+     "describe": "16 learned queries \u00d7 2048, cross-attention 16 heads",
+     "parameters": 16822272,
+     "status": "grown"
+    },
+    {
+     "path": "text_pool",
+     "type": "PerceiverPool",
+     "describe": "32 learned queries \u00d7 2048, cross-attention 16 heads",
+     "parameters": 16855040,
+     "status": "grown"
+    },
+    {
+     "path": "workspace",
+     "type": "HybridStack",
+     "describe": "16 \u00d7 hybrid block \u00b7 d 2048 \u00b7 12 DeltaNet (16 k / 16 v heads) \u00b7 4 attention (8 heads / 2 KV \u00d7 256) \u00b7 FFN 6144 SwiGLU",
+     "parameters": 915511168,
+     "status": "mixed"
+    },
+    {
+     "path": "norm",
+     "type": "LayerNorm",
+     "describe": "LayerNorm 2048",
+     "parameters": 4096,
+     "status": "grown"
+    },
+    {
+     "path": "modality_embedding",
+     "type": "Parameter",
+     "shape": [
+      8,
+      2048
+     ],
+     "describe": "8 \u00d7 2048",
+     "parameters": 16384,
+     "status": "grown"
+    },
+    {
+     "path": "cls",
+     "type": "Parameter",
+     "shape": [
+      1,
+      1,
+      2048
+     ],
+     "describe": "1 \u00d7 1 \u00d7 2048",
+     "parameters": 2048,
+     "status": "grown"
+    }
+   ]
+  },
+  {
+   "name": "hippocampus",
+   "class": "Hippocampus",
+   "source": "brain/regions/hippocampus.py",
+   "title": "Memory",
+   "area": "hippocampus",
+   "band": "self",
+   "does": "GRU trace; recalls episodes from the store",
+   "uncatalogued": false,
+   "parameters": 95136256,
+   "grown": 95136256,
+   "inherited": 0,
+   "frozen": 0,
+   "trainable": 95136256,
+   "status": "grown",
+   "where": "Spark",
+   "stacks": [],
+   "matrices": [
+    {
+     "name": "memory_cell.weight_ih",
+     "shape": [
+      8448,
+      2048
+     ],
+     "parameters": 17301504,
+     "status": "grown"
+    },
+    {
+     "name": "memory_cell.weight_hh",
+     "shape": [
+      8448,
+      2816
+     ],
+     "parameters": 23789568,
+     "status": "grown"
+    },
+    {
+     "name": "memory_cell.bias_ih",
+     "shape": [
+      8448
+     ],
+     "parameters": 8448,
+     "status": "grown"
+    },
+    {
+     "name": "memory_cell.bias_hh",
+     "shape": [
+      8448
+     ],
+     "parameters": 8448,
+     "status": "grown"
+    },
+    {
+     "name": "memory_to_latent.weight",
+     "shape": [
+      2048,
+      2816
+     ],
+     "parameters": 5767168,
+     "status": "grown"
+    },
+    {
+     "name": "memory_to_latent.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "reconstruct_video_latent.0.weight",
+     "shape": [
+      2048,
+      2816
+     ],
+     "parameters": 5767168,
+     "status": "grown"
+    },
+    {
+     "name": "reconstruct_video_latent.0.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "reconstruct_video_latent.2.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "reconstruct_video_latent.2.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "reconstruct_audio.0.weight",
+     "shape": [
+      2048,
+      2816
+     ],
+     "parameters": 5767168,
+     "status": "grown"
+    },
+    {
+     "name": "reconstruct_audio.0.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "reconstruct_audio.2.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "reconstruct_audio.2.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "reconstruct_text.0.weight",
+     "shape": [
+      2048,
+      2816
+     ],
+     "parameters": 5767168,
+     "status": "grown"
+    },
+    {
+     "name": "reconstruct_text.0.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "reconstruct_text.2.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "reconstruct_text.2.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "retrieval_query.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "retrieval_query.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "retrieval_project.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "retrieval_project.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "retrieval_norm.weight",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "retrieval_norm.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "episode_encoder.0.weight",
+     "shape": [
+      2048,
+      2816
+     ],
+     "parameters": 5767168,
+     "status": "grown"
+    },
+    {
+     "name": "episode_encoder.0.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "episode_encoder.2.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "episode_encoder.2.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    }
+   ],
+   "parts": [
+    {
+     "path": "memory_cell",
+     "type": "GRUCell",
+     "describe": "GRU cell 2048 \u2192 2816",
+     "parameters": 41107968,
+     "status": "grown"
+    },
+    {
+     "path": "memory_to_latent",
+     "type": "Linear",
+     "describe": "Linear 2816 \u2192 2048",
+     "parameters": 5769216,
+     "status": "grown"
+    },
+    {
+     "path": "reconstruct_video_latent",
+     "type": "Sequential",
+     "describe": "MLP 2816 \u2192 2048 \u2192 2048",
+     "parameters": 9965568,
+     "status": "grown"
+    },
+    {
+     "path": "reconstruct_audio",
+     "type": "Sequential",
+     "describe": "MLP 2816 \u2192 2048 \u2192 2048",
+     "parameters": 9965568,
+     "status": "grown"
+    },
+    {
+     "path": "reconstruct_text",
+     "type": "Sequential",
+     "describe": "MLP 2816 \u2192 2048 \u2192 2048",
+     "parameters": 9965568,
+     "status": "grown"
+    },
+    {
+     "path": "retrieval_query",
+     "type": "Linear",
+     "describe": "Linear 2048 \u2192 2048",
+     "parameters": 4196352,
+     "status": "grown"
+    },
+    {
+     "path": "retrieval_project",
+     "type": "Linear",
+     "describe": "Linear 2048 \u2192 2048",
+     "parameters": 4196352,
+     "status": "grown"
+    },
+    {
+     "path": "retrieval_norm",
+     "type": "LayerNorm",
+     "describe": "LayerNorm 2048",
+     "parameters": 4096,
+     "status": "grown"
+    },
+    {
+     "path": "episode_encoder",
+     "type": "Sequential",
+     "describe": "MLP 2816 \u2192 2048 \u2192 2048",
+     "parameters": 9965568,
+     "status": "grown"
+    }
+   ]
+  },
+  {
+   "name": "basal_ganglia",
+   "class": "BasalGanglia",
+   "source": "brain/regions/basal_ganglia.py",
+   "title": "Choosing",
+   "area": "basal ganglia",
+   "band": "choosing",
+   "does": "the policy over its eight actions, and their value",
+   "uncatalogued": false,
+   "parameters": 5961481,
+   "grown": 5961481,
+   "inherited": 0,
+   "frozen": 0,
+   "trainable": 5961481,
+   "status": "grown",
+   "where": "Spark",
+   "stacks": [],
+   "matrices": [
+    {
+     "name": "action_head.0.weight",
+     "shape": [
+      1408,
+      2816
+     ],
+     "parameters": 3964928,
+     "status": "grown"
+    },
+    {
+     "name": "action_head.0.bias",
+     "shape": [
+      1408
+     ],
+     "parameters": 1408,
+     "status": "grown"
+    },
+    {
+     "name": "action_head.2.weight",
+     "shape": [
+      8,
+      1408
+     ],
+     "parameters": 11264,
+     "status": "grown"
+    },
+    {
+     "name": "action_head.2.bias",
+     "shape": [
+      8
+     ],
+     "parameters": 8,
+     "status": "grown"
+    },
+    {
+     "name": "value_head.0.weight",
+     "shape": [
+      704,
+      2816
+     ],
+     "parameters": 1982464,
+     "status": "grown"
+    },
+    {
+     "name": "value_head.0.bias",
+     "shape": [
+      704
+     ],
+     "parameters": 704,
+     "status": "grown"
+    },
+    {
+     "name": "value_head.2.weight",
+     "shape": [
+      1,
+      704
+     ],
+     "parameters": 704,
+     "status": "grown"
+    },
+    {
+     "name": "value_head.2.bias",
+     "shape": [
+      1
+     ],
+     "parameters": 1,
+     "status": "grown"
+    }
+   ],
+   "parts": [
+    {
+     "path": "action_head",
+     "type": "Sequential",
+     "describe": "MLP 2816 \u2192 1408 \u2192 8",
+     "parameters": 3977608,
+     "status": "grown"
+    },
+    {
+     "path": "value_head",
+     "type": "Sequential",
+     "describe": "MLP 2816 \u2192 704 \u2192 1",
+     "parameters": 1983873,
+     "status": "grown"
+    }
+   ]
+  },
+  {
+   "name": "hypothalamus",
+   "class": "Hypothalamus",
+   "source": "brain/regions/hypothalamus.py",
+   "title": "Drives",
+   "area": "hypothalamus",
+   "band": "self",
+   "does": "curiosity, boredom and sleep pressure",
+   "uncatalogued": false,
+   "parameters": 361092,
+   "grown": 361092,
+   "inherited": 0,
+   "frozen": 0,
+   "trainable": 361092,
+   "status": "grown",
+   "where": "Spark",
+   "stacks": [],
+   "matrices": [
+    {
+     "name": "trunk.0.weight",
+     "shape": [
+      128,
+      2816
+     ],
+     "parameters": 360448,
+     "status": "grown"
+    },
+    {
+     "name": "trunk.0.bias",
+     "shape": [
+      128
+     ],
+     "parameters": 128,
+     "status": "grown"
+    },
+    {
+     "name": "drive_delta_head.0.weight",
+     "shape": [
+      3,
+      128
+     ],
+     "parameters": 384,
+     "status": "grown"
+    },
+    {
+     "name": "drive_delta_head.0.bias",
+     "shape": [
+      3
+     ],
+     "parameters": 3,
+     "status": "grown"
+    },
+    {
+     "name": "progress_head.weight",
+     "shape": [
+      1,
+      128
+     ],
+     "parameters": 128,
+     "status": "grown"
+    },
+    {
+     "name": "progress_head.bias",
+     "shape": [
+      1
+     ],
+     "parameters": 1,
+     "status": "grown"
+    }
+   ],
+   "parts": [
+    {
+     "path": "trunk",
+     "type": "Sequential",
+     "describe": "Linear 2816 \u2192 128",
+     "parameters": 360576,
+     "status": "grown"
+    },
+    {
+     "path": "drive_delta_head",
+     "type": "Sequential",
+     "describe": "Linear 128 \u2192 3",
+     "parameters": 387,
+     "status": "grown"
+    },
+    {
+     "path": "progress_head",
+     "type": "Linear",
+     "describe": "Linear 128 \u2192 1",
+     "parameters": 129,
+     "status": "grown"
+    }
+   ]
+  },
+  {
+   "name": "self_system",
+   "class": "SelfSystem",
+   "source": "brain/selfhood/system.py",
+   "title": "Self",
+   "area": "insula (loosely), amygdala; metacognition",
+   "band": "self",
+   "does": "interoception as 5 tokens; affect, confidence, agency, introspection",
+   "uncatalogued": false,
+   "parameters": 30180631,
+   "grown": 30180631,
+   "inherited": 0,
+   "frozen": 0,
+   "trainable": 30180631,
+   "status": "grown",
+   "where": "Spark",
+   "stacks": [],
+   "matrices": [
+    {
+     "name": "encoder.token_embedding",
+     "shape": [
+      5,
+      2048
+     ],
+     "parameters": 10240,
+     "status": "grown"
+    },
+    {
+     "name": "encoder.projections.certainty.0.weight",
+     "shape": [
+      2048,
+      3
+     ],
+     "parameters": 6144,
+     "status": "grown"
+    },
+    {
+     "name": "encoder.projections.certainty.0.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "encoder.projections.certainty.2.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "encoder.projections.certainty.2.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "encoder.projections.novelty.0.weight",
+     "shape": [
+      2048,
+      4
+     ],
+     "parameters": 8192,
+     "status": "grown"
+    },
+    {
+     "name": "encoder.projections.novelty.0.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "encoder.projections.novelty.2.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "encoder.projections.novelty.2.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "encoder.projections.progress.0.weight",
+     "shape": [
+      2048,
+      4
+     ],
+     "parameters": 8192,
+     "status": "grown"
+    },
+    {
+     "name": "encoder.projections.progress.0.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "encoder.projections.progress.2.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "encoder.projections.progress.2.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "encoder.projections.affect.0.weight",
+     "shape": [
+      2048,
+      3
+     ],
+     "parameters": 6144,
+     "status": "grown"
+    },
+    {
+     "name": "encoder.projections.affect.0.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "encoder.projections.affect.2.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "encoder.projections.affect.2.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "encoder.projections.condition.0.weight",
+     "shape": [
+      2048,
+      10
+     ],
+     "parameters": 20480,
+     "status": "grown"
+    },
+    {
+     "name": "encoder.projections.condition.0.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "encoder.projections.condition.2.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "encoder.projections.condition.2.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "encoder.norm.weight",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "encoder.norm.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "affect.trunk.0.weight",
+     "shape": [
+      512,
+      2820
+     ],
+     "parameters": 1443840,
+     "status": "grown"
+    },
+    {
+     "name": "affect.trunk.0.bias",
+     "shape": [
+      512
+     ],
+     "parameters": 512,
+     "status": "grown"
+    },
+    {
+     "name": "affect.trunk.2.weight",
+     "shape": [
+      512,
+      512
+     ],
+     "parameters": 262144,
+     "status": "grown"
+    },
+    {
+     "name": "affect.trunk.2.bias",
+     "shape": [
+      512
+     ],
+     "parameters": 512,
+     "status": "grown"
+    },
+    {
+     "name": "affect.valence_head.0.weight",
+     "shape": [
+      1,
+      512
+     ],
+     "parameters": 512,
+     "status": "grown"
+    },
+    {
+     "name": "affect.valence_head.0.bias",
+     "shape": [
+      1
+     ],
+     "parameters": 1,
+     "status": "grown"
+    },
+    {
+     "name": "affect.arousal_head.0.weight",
+     "shape": [
+      1,
+      512
+     ],
+     "parameters": 512,
+     "status": "grown"
+    },
+    {
+     "name": "affect.arousal_head.0.bias",
+     "shape": [
+      1
+     ],
+     "parameters": 1,
+     "status": "grown"
+    },
+    {
+     "name": "affect.prosody_head.weight",
+     "shape": [
+      4,
+      512
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "affect.prosody_head.bias",
+     "shape": [
+      4
+     ],
+     "parameters": 4,
+     "status": "grown"
+    },
+    {
+     "name": "affect.appraisal_forecast.weight",
+     "shape": [
+      4,
+      512
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "affect.appraisal_forecast.bias",
+     "shape": [
+      4
+     ],
+     "parameters": 4,
+     "status": "grown"
+    },
+    {
+     "name": "affect.salience_head.0.weight",
+     "shape": [
+      1,
+      514
+     ],
+     "parameters": 514,
+     "status": "grown"
+    },
+    {
+     "name": "affect.salience_head.0.bias",
+     "shape": [
+      1
+     ],
+     "parameters": 1,
+     "status": "grown"
+    },
+    {
+     "name": "affect.gain_head.weight",
+     "shape": [
+      2048,
+      514
+     ],
+     "parameters": 1052672,
+     "status": "grown"
+    },
+    {
+     "name": "affect.gain_head.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "affect.temperature_head.0.weight",
+     "shape": [
+      1,
+      514
+     ],
+     "parameters": 514,
+     "status": "grown"
+    },
+    {
+     "name": "affect.temperature_head.0.bias",
+     "shape": [
+      1
+     ],
+     "parameters": 1,
+     "status": "grown"
+    },
+    {
+     "name": "metacognition.head.0.weight",
+     "shape": [
+      256,
+      2822
+     ],
+     "parameters": 722432,
+     "status": "grown"
+    },
+    {
+     "name": "metacognition.head.0.bias",
+     "shape": [
+      256
+     ],
+     "parameters": 256,
+     "status": "grown"
+    },
+    {
+     "name": "metacognition.head.2.weight",
+     "shape": [
+      128,
+      256
+     ],
+     "parameters": 32768,
+     "status": "grown"
+    },
+    {
+     "name": "metacognition.head.2.bias",
+     "shape": [
+      128
+     ],
+     "parameters": 128,
+     "status": "grown"
+    },
+    {
+     "name": "metacognition.head.4.weight",
+     "shape": [
+      1,
+      128
+     ],
+     "parameters": 128,
+     "status": "grown"
+    },
+    {
+     "name": "metacognition.head.4.bias",
+     "shape": [
+      1
+     ],
+     "parameters": 1,
+     "status": "grown"
+    },
+    {
+     "name": "metacognition.error_head.0.weight",
+     "shape": [
+      128,
+      2822
+     ],
+     "parameters": 361216,
+     "status": "grown"
+    },
+    {
+     "name": "metacognition.error_head.0.bias",
+     "shape": [
+      128
+     ],
+     "parameters": 128,
+     "status": "grown"
+    },
+    {
+     "name": "metacognition.error_head.2.weight",
+     "shape": [
+      1,
+      128
+     ],
+     "parameters": 128,
+     "status": "grown"
+    },
+    {
+     "name": "metacognition.error_head.2.bias",
+     "shape": [
+      1
+     ],
+     "parameters": 1,
+     "status": "grown"
+    },
+    {
+     "name": "agency.action_embedding.weight",
+     "shape": [
+      9,
+      2816
+     ],
+     "parameters": 25344,
+     "status": "grown"
+    },
+    {
+     "name": "agency.forward_model.0.weight",
+     "shape": [
+      512,
+      5632
+     ],
+     "parameters": 2883584,
+     "status": "grown"
+    },
+    {
+     "name": "agency.forward_model.0.bias",
+     "shape": [
+      512
+     ],
+     "parameters": 512,
+     "status": "grown"
+    },
+    {
+     "name": "agency.forward_model.2.weight",
+     "shape": [
+      512,
+      512
+     ],
+     "parameters": 262144,
+     "status": "grown"
+    },
+    {
+     "name": "agency.forward_model.2.bias",
+     "shape": [
+      512
+     ],
+     "parameters": 512,
+     "status": "grown"
+    },
+    {
+     "name": "agency.forward_model.4.weight",
+     "shape": [
+      2816,
+      512
+     ],
+     "parameters": 1441792,
+     "status": "grown"
+    },
+    {
+     "name": "agency.forward_model.4.bias",
+     "shape": [
+      2816
+     ],
+     "parameters": 2816,
+     "status": "grown"
+    },
+    {
+     "name": "introspection.head.0.weight",
+     "shape": [
+      128,
+      4864
+     ],
+     "parameters": 622592,
+     "status": "grown"
+    },
+    {
+     "name": "introspection.head.0.bias",
+     "shape": [
+      128
+     ],
+     "parameters": 128,
+     "status": "grown"
+    },
+    {
+     "name": "introspection.head.2.weight",
+     "shape": [
+      5,
+      128
+     ],
+     "parameters": 640,
+     "status": "grown"
+    },
+    {
+     "name": "introspection.head.2.bias",
+     "shape": [
+      5
+     ],
+     "parameters": 5,
+     "status": "grown"
+    }
+   ],
+   "parts": [
+    {
+     "path": "encoder",
+     "type": "InteroceptiveEncoder",
+     "describe": "InteroceptiveEncoder (projections, norm, dropout)",
+     "parameters": 21055488,
+     "status": "grown"
+    },
+    {
+     "path": "affect",
+     "type": "AffectCore",
+     "describe": "AffectCore (trunk, valence_head, arousal_head, prosody_head, \u2026)",
+     "parameters": 2767888,
+     "status": "grown"
+    },
+    {
+     "path": "metacognition",
+     "type": "Metacognition",
+     "describe": "Metacognition (head, error_head)",
+     "parameters": 1117186,
+     "status": "grown"
+    },
+    {
+     "path": "agency",
+     "type": "AgencyModel",
+     "describe": "AgencyModel (action_embedding, forward_model)",
+     "parameters": 4616704,
+     "status": "grown"
+    },
+    {
+     "path": "introspection",
+     "type": "Introspection",
+     "describe": "Introspection (standardise, head)",
+     "parameters": 623365,
+     "status": "grown"
+    }
+   ]
+  },
+  {
+   "name": "cerebellum",
+   "class": "Cerebellum",
+   "source": "brain/regions/cerebellum.py",
+   "title": "Prediction",
+   "area": "cerebellum",
+   "band": "self",
+   "does": "predicts the next workspace; its error is surprise",
+   "uncatalogued": false,
+   "parameters": 208482551,
+   "grown": 208482551,
+   "inherited": 0,
+   "frozen": 0,
+   "trainable": 208482551,
+   "status": "grown",
+   "where": "Spark",
+   "stacks": [],
+   "matrices": [
+    {
+     "name": "forward_model.0.0.weight",
+     "shape": [
+      2816
+     ],
+     "parameters": 2816,
+     "status": "grown"
+    },
+    {
+     "name": "forward_model.0.0.bias",
+     "shape": [
+      2816
+     ],
+     "parameters": 2816,
+     "status": "grown"
+    },
+    {
+     "name": "forward_model.0.1.weight",
+     "shape": [
+      11264,
+      2816
+     ],
+     "parameters": 31719424,
+     "status": "grown"
+    },
+    {
+     "name": "forward_model.0.1.bias",
+     "shape": [
+      11264
+     ],
+     "parameters": 11264,
+     "status": "grown"
+    },
+    {
+     "name": "forward_model.0.3.weight",
+     "shape": [
+      2816,
+      11264
+     ],
+     "parameters": 31719424,
+     "status": "grown"
+    },
+    {
+     "name": "forward_model.0.3.bias",
+     "shape": [
+      2816
+     ],
+     "parameters": 2816,
+     "status": "grown"
+    },
+    {
+     "name": "forward_model.1.0.weight",
+     "shape": [
+      2816
+     ],
+     "parameters": 2816,
+     "status": "grown"
+    },
+    {
+     "name": "forward_model.1.0.bias",
+     "shape": [
+      2816
+     ],
+     "parameters": 2816,
+     "status": "grown"
+    },
+    {
+     "name": "forward_model.1.1.weight",
+     "shape": [
+      11264,
+      2816
+     ],
+     "parameters": 31719424,
+     "status": "grown"
+    },
+    {
+     "name": "forward_model.1.1.bias",
+     "shape": [
+      11264
+     ],
+     "parameters": 11264,
+     "status": "grown"
+    },
+    {
+     "name": "forward_model.1.3.weight",
+     "shape": [
+      2816,
+      11264
+     ],
+     "parameters": 31719424,
+     "status": "grown"
+    },
+    {
+     "name": "forward_model.1.3.bias",
+     "shape": [
+      2816
+     ],
+     "parameters": 2816,
+     "status": "grown"
+    },
+    {
+     "name": "passive_world_model.0.weight",
+     "shape": [
+      2816,
+      2816
+     ],
+     "parameters": 7929856,
+     "status": "grown"
+    },
+    {
+     "name": "passive_world_model.0.bias",
+     "shape": [
+      2816
+     ],
+     "parameters": 2816,
+     "status": "grown"
+    },
+    {
+     "name": "passive_world_model.2.weight",
+     "shape": [
+      2048,
+      2816
+     ],
+     "parameters": 5767168,
+     "status": "grown"
+    },
+    {
+     "name": "passive_world_model.2.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "slot_dynamics.0.0.weight",
+     "shape": [
+      4096,
+      2048
+     ],
+     "parameters": 8388608,
+     "status": "grown"
+    },
+    {
+     "name": "slot_dynamics.0.0.bias",
+     "shape": [
+      4096
+     ],
+     "parameters": 4096,
+     "status": "grown"
+    },
+    {
+     "name": "slot_dynamics.0.2.weight",
+     "shape": [
+      2048,
+      4096
+     ],
+     "parameters": 8388608,
+     "status": "grown"
+    },
+    {
+     "name": "slot_dynamics.0.2.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "slot_dynamics.1.0.weight",
+     "shape": [
+      4096,
+      2048
+     ],
+     "parameters": 8388608,
+     "status": "grown"
+    },
+    {
+     "name": "slot_dynamics.1.0.bias",
+     "shape": [
+      4096
+     ],
+     "parameters": 4096,
+     "status": "grown"
+    },
+    {
+     "name": "slot_dynamics.1.2.weight",
+     "shape": [
+      2048,
+      4096
+     ],
+     "parameters": 8388608,
+     "status": "grown"
+    },
+    {
+     "name": "slot_dynamics.1.2.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "efference.null",
+     "shape": [
+      2816
+     ],
+     "parameters": 2816,
+     "status": "grown"
+    },
+    {
+     "name": "efference.copy.weight",
+     "shape": [
+      2816,
+      33
+     ],
+     "parameters": 92928,
+     "status": "grown"
+    },
+    {
+     "name": "efference.copy.bias",
+     "shape": [
+      2816
+     ],
+     "parameters": 2816,
+     "status": "grown"
+    },
+    {
+     "name": "efference.context.weight",
+     "shape": [
+      2048,
+      2816
+     ],
+     "parameters": 5767168,
+     "status": "grown"
+    },
+    {
+     "name": "efference.context.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "efference.thing.0.weight",
+     "shape": [
+      2048,
+      6912
+     ],
+     "parameters": 14155776,
+     "status": "grown"
+    },
+    {
+     "name": "efference.thing.0.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "efference.thing.2.weight",
+     "shape": [
+      16,
+      2048
+     ],
+     "parameters": 32768,
+     "status": "grown"
+    },
+    {
+     "name": "efference.thing.2.bias",
+     "shape": [
+      16
+     ],
+     "parameters": 16,
+     "status": "grown"
+    },
+    {
+     "name": "efference.body.0.weight",
+     "shape": [
+      2048,
+      6912
+     ],
+     "parameters": 14155776,
+     "status": "grown"
+    },
+    {
+     "name": "efference.body.0.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "efference.body.2.weight",
+     "shape": [
+      17,
+      2048
+     ],
+     "parameters": 34816,
+     "status": "grown"
+    },
+    {
+     "name": "efference.body.2.bias",
+     "shape": [
+      17
+     ],
+     "parameters": 17,
+     "status": "grown"
+    },
+    {
+     "name": "efference.build.weight",
+     "shape": [
+      2048,
+      22
+     ],
+     "parameters": 45056,
+     "status": "grown"
+    },
+    {
+     "name": "efference.gain.weight",
+     "shape": [
+      33,
+      22
+     ],
+     "parameters": 726,
+     "status": "grown"
+    }
+   ],
+   "parts": [
+    {
+     "path": "forward_model",
+     "type": "ModuleList",
+     "describe": "2 \u00d7 (LayerNorm, MLP 2816 \u2192 11264 \u2192 2816)",
+     "parameters": 126917120,
+     "status": "grown"
+    },
+    {
+     "path": "passive_world_model",
+     "type": "Sequential",
+     "describe": "MLP 2816 \u2192 2816 \u2192 2048",
+     "parameters": 13701888,
+     "status": "grown"
+    },
+    {
+     "path": "slot_dynamics",
+     "type": "ModuleList",
+     "describe": "2 \u00d7 (MLP 2048 \u2192 4096 \u2192 2048)",
+     "parameters": 33566720,
+     "status": "grown"
+    },
+    {
+     "path": "efference",
+     "type": "EfferenceModel",
+     "describe": "EfferenceModel (copy, context, thing, body, \u2026)",
+     "parameters": 34296823,
+     "status": "grown"
+    }
+   ]
+  },
+  {
+   "name": "association",
+   "class": "AssociationCortex",
+   "source": "brain/regions/association_cortex.py",
+   "title": "Association",
+   "area": "association cortex",
+   "band": "self",
+   "does": "which word is about which object",
+   "uncatalogued": false,
+   "parameters": 20981760,
+   "grown": 20981760,
+   "inherited": 0,
+   "frozen": 0,
+   "trainable": 20981760,
+   "status": "grown",
+   "where": "Spark",
+   "stacks": [],
+   "matrices": [
+    {
+     "name": "video_projector.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "video_projector.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "audio_projector.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "audio_projector.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "text_projector.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "text_projector.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "object_projector.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "object_projector.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "word_query.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "word_query.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    }
+   ],
+   "parts": [
+    {
+     "path": "video_projector",
+     "type": "Linear",
+     "describe": "Linear 2048 \u2192 2048",
+     "parameters": 4196352,
+     "status": "grown"
+    },
+    {
+     "path": "audio_projector",
+     "type": "Linear",
+     "describe": "Linear 2048 \u2192 2048",
+     "parameters": 4196352,
+     "status": "grown"
+    },
+    {
+     "path": "text_projector",
+     "type": "Linear",
+     "describe": "Linear 2048 \u2192 2048",
+     "parameters": 4196352,
+     "status": "grown"
+    },
+    {
+     "path": "object_projector",
+     "type": "Linear",
+     "describe": "Linear 2048 \u2192 2048",
+     "parameters": 4196352,
+     "status": "grown"
+    },
+    {
+     "path": "word_query",
+     "type": "Linear",
+     "describe": "Linear 2048 \u2192 2048",
+     "parameters": 4196352,
+     "status": "grown"
+    }
+   ]
+  },
+  {
+   "name": "inquiry",
+   "class": "InquiryCortex",
+   "source": "brain/regions/inquiry.py",
+   "title": "Inquiry",
+   "area": "no single area: asking",
+   "band": "choosing",
+   "does": "turns the most uncertain slot into a question",
+   "uncatalogued": false,
+   "parameters": 17843201,
+   "grown": 17843201,
+   "inherited": 0,
+   "frozen": 0,
+   "trainable": 17843201,
+   "status": "grown",
+   "where": "Spark",
+   "stacks": [],
+   "matrices": [
+    {
+     "name": "kind_embedding",
+     "shape": [
+      3,
+      2048
+     ],
+     "parameters": 6144,
+     "status": "grown"
+    },
+    {
+     "name": "entity_proj.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "entity_proj.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "fuse.0.weight",
+     "shape": [
+      2048,
+      4096
+     ],
+     "parameters": 8388608,
+     "status": "grown"
+    },
+    {
+     "name": "fuse.0.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "fuse.2.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "fuse.2.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "fuse.3.weight",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "fuse.3.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "worth_head.0.weight",
+     "shape": [
+      512,
+      2048
+     ],
+     "parameters": 1048576,
+     "status": "grown"
+    },
+    {
+     "name": "worth_head.0.bias",
+     "shape": [
+      512
+     ],
+     "parameters": 512,
+     "status": "grown"
+    },
+    {
+     "name": "worth_head.2.weight",
+     "shape": [
+      1,
+      512
+     ],
+     "parameters": 512,
+     "status": "grown"
+    },
+    {
+     "name": "worth_head.2.bias",
+     "shape": [
+      1
+     ],
+     "parameters": 1,
+     "status": "grown"
+    }
+   ],
+   "parts": [
+    {
+     "path": "entity_proj",
+     "type": "Linear",
+     "describe": "Linear 2048 \u2192 2048",
+     "parameters": 4196352,
+     "status": "grown"
+    },
+    {
+     "path": "fuse",
+     "type": "Sequential",
+     "describe": "MLP 4096 \u2192 2048 \u2192 2048",
+     "parameters": 12591104,
+     "status": "grown"
+    },
+    {
+     "path": "worth_head",
+     "type": "Sequential",
+     "describe": "MLP 2048 \u2192 512 \u2192 1",
+     "parameters": 1049601,
+     "status": "grown"
+    },
+    {
+     "path": "kind_embedding",
+     "type": "Parameter",
+     "shape": [
+      3,
+      2048
+     ],
+     "describe": "3 \u00d7 2048",
+     "parameters": 6144,
+     "status": "grown"
+    }
+   ]
+  },
+  {
+   "name": "scene_cortex",
+   "class": "SceneCortex",
+   "source": "brain/embodiment/scene.py",
+   "title": "Scene cortex",
+   "area": "no single area: what a body perceives",
+   "band": "senses",
+   "does": "each thing, voice, sound and its own body as a token",
+   "uncatalogued": false,
+   "parameters": 17018880,
+   "grown": 17018880,
+   "inherited": 0,
+   "frozen": 0,
+   "trainable": 17018880,
+   "status": "grown",
+   "where": "Spark",
+   "stacks": [],
+   "matrices": [
+    {
+     "name": "type_embedding",
+     "shape": [
+      4,
+      2048
+     ],
+     "parameters": 8192,
+     "status": "grown"
+    },
+    {
+     "name": "own_embedding",
+     "shape": [
+      2,
+      2048
+     ],
+     "parameters": 4096,
+     "status": "grown"
+    },
+    {
+     "name": "features.0.weight",
+     "shape": [
+      2048,
+      31
+     ],
+     "parameters": 63488,
+     "status": "grown"
+    },
+    {
+     "name": "features.0.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "features.2.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "features.2.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "name_projection.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "name_projection.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "proprioception.0.weight",
+     "shape": [
+      2048,
+      17
+     ],
+     "parameters": 34816,
+     "status": "grown"
+    },
+    {
+     "name": "proprioception.0.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "proprioception.2.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "proprioception.2.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "efference.0.weight",
+     "shape": [
+      2048,
+      33
+     ],
+     "parameters": 67584,
+     "status": "grown"
+    },
+    {
+     "name": "efference.0.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "efference.2.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "efference.2.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "norm.weight",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "norm.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "build.weight",
+     "shape": [
+      2048,
+      22
+     ],
+     "parameters": 45056,
+     "status": "grown"
+    }
+   ],
+   "parts": [
+    {
+     "path": "features",
+     "type": "Sequential",
+     "describe": "MLP 31 \u2192 2048 \u2192 2048",
+     "parameters": 4261888,
+     "status": "grown"
+    },
+    {
+     "path": "name_projection",
+     "type": "Linear",
+     "describe": "Linear 2048 \u2192 2048",
+     "parameters": 4196352,
+     "status": "grown"
+    },
+    {
+     "path": "proprioception",
+     "type": "Sequential",
+     "describe": "MLP 17 \u2192 2048 \u2192 2048",
+     "parameters": 4233216,
+     "status": "grown"
+    },
+    {
+     "path": "efference",
+     "type": "Sequential",
+     "describe": "MLP 33 \u2192 2048 \u2192 2048",
+     "parameters": 4265984,
+     "status": "grown"
+    },
+    {
+     "path": "norm",
+     "type": "LayerNorm",
+     "describe": "LayerNorm 2048",
+     "parameters": 4096,
+     "status": "grown"
+    },
+    {
+     "path": "build",
+     "type": "BodyInput",
+     "describe": "body descriptor 22 \u2192 2048 (zero at first)",
+     "parameters": 45056,
+     "status": "grown"
+    },
+    {
+     "path": "type_embedding",
+     "type": "Parameter",
+     "shape": [
+      4,
+      2048
+     ],
+     "describe": "4 \u00d7 2048",
+     "parameters": 8192,
+     "status": "grown"
+    },
+    {
+     "path": "own_embedding",
+     "type": "Parameter",
+     "shape": [
+      2,
+      2048
+     ],
+     "describe": "2 \u00d7 2048",
+     "parameters": 4096,
+     "status": "grown"
+    }
+   ]
+  },
+  {
+   "name": "motor_cortex",
+   "class": "MotorCortex",
+   "source": "brain/regions/motor_cortex.py",
+   "title": "Motor cortex",
+   "area": "motor cortex",
+   "band": "output",
+   "does": "aims at a thing, moves, acts, decides to speak",
+   "uncatalogued": false,
+   "parameters": 31578147,
+   "grown": 31578147,
+   "inherited": 0,
+   "frozen": 0,
+   "trainable": 31578147,
+   "status": "grown",
+   "where": "Spark",
+   "stacks": [],
+   "matrices": [
+    {
+     "name": "nothing",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "log_std",
+     "shape": [
+      5
+     ],
+     "parameters": 5,
+     "status": "grown"
+    },
+    {
+     "name": "state.0.weight",
+     "shape": [
+      2048,
+      4096
+     ],
+     "parameters": 8388608,
+     "status": "grown"
+    },
+    {
+     "name": "state.0.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "state.2.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "state.2.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "query.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "query.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "key.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "key.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "value.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "value.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "locomotion.weight",
+     "shape": [
+      5,
+      2048
+     ],
+     "parameters": 10240,
+     "status": "grown"
+    },
+    {
+     "name": "locomotion.bias",
+     "shape": [
+      5
+     ],
+     "parameters": 5,
+     "status": "grown"
+    },
+    {
+     "name": "verb.0.weight",
+     "shape": [
+      2048,
+      2048
+     ],
+     "parameters": 4194304,
+     "status": "grown"
+    },
+    {
+     "name": "verb.0.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "verb.2.weight",
+     "shape": [
+      23,
+      2048
+     ],
+     "parameters": 47104,
+     "status": "grown"
+    },
+    {
+     "name": "verb.2.bias",
+     "shape": [
+      23
+     ],
+     "parameters": 23,
+     "status": "grown"
+    },
+    {
+     "name": "speak.weight",
+     "shape": [
+      1,
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "speak.bias",
+     "shape": [
+      1
+     ],
+     "parameters": 1,
+     "status": "grown"
+    },
+    {
+     "name": "critic.0.weight",
+     "shape": [
+      1024,
+      2048
+     ],
+     "parameters": 2097152,
+     "status": "grown"
+    },
+    {
+     "name": "critic.0.bias",
+     "shape": [
+      1024
+     ],
+     "parameters": 1024,
+     "status": "grown"
+    },
+    {
+     "name": "critic.2.weight",
+     "shape": [
+      1,
+      1024
+     ],
+     "parameters": 1024,
+     "status": "grown"
+    },
+    {
+     "name": "critic.2.bias",
+     "shape": [
+      1
+     ],
+     "parameters": 1,
+     "status": "grown"
+    },
+    {
+     "name": "build.weight",
+     "shape": [
+      2048,
+      22
+     ],
+     "parameters": 45056,
+     "status": "grown"
+    }
+   ],
+   "parts": [
+    {
+     "path": "state",
+     "type": "Sequential",
+     "describe": "MLP 4096 \u2192 2048 \u2192 2048",
+     "parameters": 12587008,
+     "status": "grown"
+    },
+    {
+     "path": "query",
+     "type": "Linear",
+     "describe": "Linear 2048 \u2192 2048",
+     "parameters": 4196352,
+     "status": "grown"
+    },
+    {
+     "path": "key",
+     "type": "Linear",
+     "describe": "Linear 2048 \u2192 2048",
+     "parameters": 4196352,
+     "status": "grown"
+    },
+    {
+     "path": "value",
+     "type": "Linear",
+     "describe": "Linear 2048 \u2192 2048",
+     "parameters": 4196352,
+     "status": "grown"
+    },
+    {
+     "path": "locomotion",
+     "type": "Linear",
+     "describe": "Linear 2048 \u2192 5",
+     "parameters": 10245,
+     "status": "grown"
+    },
+    {
+     "path": "verb",
+     "type": "Sequential",
+     "describe": "MLP 2048 \u2192 2048 \u2192 23",
+     "parameters": 4243479,
+     "status": "grown"
+    },
+    {
+     "path": "speak",
+     "type": "Linear",
+     "describe": "Linear 2048 \u2192 1",
+     "parameters": 2049,
+     "status": "grown"
+    },
+    {
+     "path": "critic",
+     "type": "Sequential",
+     "describe": "MLP 2048 \u2192 1024 \u2192 1",
+     "parameters": 2099201,
+     "status": "grown"
+    },
+    {
+     "path": "build",
+     "type": "BodyInput",
+     "describe": "body descriptor 22 \u2192 2048 (zero at first)",
+     "parameters": 45056,
+     "status": "grown"
+    },
+    {
+     "path": "nothing",
+     "type": "Parameter",
+     "shape": [
+      2048
+     ],
+     "describe": "2048",
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "path": "log_std",
+     "type": "Parameter",
+     "shape": [
+      5
+     ],
+     "describe": "5",
+     "parameters": 5,
+     "status": "grown"
+    }
+   ]
+  },
+  {
+   "name": "connectome",
+   "class": "Connectome",
+   "source": "brain/regions/connectome.py",
+   "title": "Connectome",
+   "area": "long-range white matter",
+   "band": "night",
+   "does": "pathways formed and pruned at night",
+   "uncatalogued": false,
+   "parameters": 0,
+   "grown": 0,
+   "inherited": 0,
+   "frozen": 0,
+   "trainable": 0,
+   "status": "empty",
+   "where": "Spark (formed at night)",
+   "stacks": [],
+   "matrices": [],
+   "parts": [
+    {
+     "path": "pathways",
+     "type": "ModuleDict",
+     "describe": "empty",
+     "parameters": 0,
+     "status": "empty"
+    }
+   ]
+  },
+  {
+   "name": "social",
+   "class": "SocialCortex",
+   "source": "brain/selfhood/empathy.py",
+   "title": "Bonds",
+   "area": "no single area: its bonds with people",
+   "band": "senses",
+   "does": "adds each person's bond to their token; reads how they feel",
+   "uncatalogued": false,
+   "parameters": 4221953,
+   "grown": 4221953,
+   "inherited": 0,
+   "frozen": 0,
+   "trainable": 4221953,
+   "status": "grown",
+   "where": "Spark",
+   "stacks": [],
+   "matrices": [
+    {
+     "name": "bond",
+     "shape": [
+      6,
+      2048
+     ],
+     "parameters": 12288,
+     "status": "grown"
+    },
+    {
+     "name": "feeling.0.weight",
+     "shape": [
+      1024,
+      4105
+     ],
+     "parameters": 4203520,
+     "status": "grown"
+    },
+    {
+     "name": "feeling.0.bias",
+     "shape": [
+      1024
+     ],
+     "parameters": 1024,
+     "status": "grown"
+    },
+    {
+     "name": "feeling.2.weight",
+     "shape": [
+      1,
+      1024
+     ],
+     "parameters": 1024,
+     "status": "grown"
+    },
+    {
+     "name": "feeling.2.bias",
+     "shape": [
+      1
+     ],
+     "parameters": 1,
+     "status": "grown"
+    },
+    {
+     "name": "norm.weight",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "norm.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    }
+   ],
+   "parts": [
+    {
+     "path": "feeling",
+     "type": "Sequential",
+     "describe": "MLP 4105 \u2192 1024 \u2192 1",
+     "parameters": 4205569,
+     "status": "grown"
+    },
+    {
+     "path": "norm",
+     "type": "LayerNorm",
+     "describe": "LayerNorm 2048",
+     "parameters": 4096,
+     "status": "grown"
+    },
+    {
+     "path": "bond",
+     "type": "Parameter",
+     "shape": [
+      6,
+      2048
+     ],
+     "describe": "6 \u00d7 2048",
+     "parameters": 12288,
+     "status": "grown"
+    }
+   ]
+  },
+  {
+   "name": "narrative",
+   "class": "NarrativeCortex",
+   "source": "brain/memory/narrative.py",
+   "title": "Narrative",
+   "area": "slow timescale (event by event)",
+   "band": "self",
+   "does": "a recurrence over events: where it is in a longer arc",
+   "uncatalogued": false,
+   "parameters": 222337024,
+   "grown": 222337024,
+   "inherited": 0,
+   "frozen": 0,
+   "trainable": 222337024,
+   "status": "grown",
+   "where": "Spark",
+   "stacks": [
+    {
+     "path": "context",
+     "type": "CorticalEncoder",
+     "count": 4,
+     "parameters": 180371456,
+     "causal": false,
+     "line": "4 \u00d7 block \u00b7 d 2048 \u00b7 16 heads / 4 KV \u00d7 128 \u00b7 FFN 5632 SwiGLU",
+     "distinct_blocks": [
+      {
+       "index": 0,
+       "type": "CorticalBlock",
+       "kind": "grouped-query attention",
+       "width": 2048,
+       "heads": 16,
+       "kv_heads": 4,
+       "head_dim": 128,
+       "ffn": 5632,
+       "ffn_type": "SwiGLU",
+       "norm": "RMSNorm",
+       "positions": "rotary, \u03b8 10,000",
+       "matrices": [
+        {
+         "name": "attention_norm.weight",
+         "shape": [
+          2048
+         ],
+         "parameters": 2048
+        },
+        {
+         "name": "attention.q_proj.weight",
+         "shape": [
+          2048,
+          2048
+         ],
+         "parameters": 4194304
+        },
+        {
+         "name": "attention.k_proj.weight",
+         "shape": [
+          512,
+          2048
+         ],
+         "parameters": 1048576
+        },
+        {
+         "name": "attention.v_proj.weight",
+         "shape": [
+          512,
+          2048
+         ],
+         "parameters": 1048576
+        },
+        {
+         "name": "attention.o_proj.weight",
+         "shape": [
+          2048,
+          2048
+         ],
+         "parameters": 4194304
+        },
+        {
+         "name": "ffn_norm.weight",
+         "shape": [
+          2048
+         ],
+         "parameters": 2048
+        },
+        {
+         "name": "ffn.gate_proj.weight",
+         "shape": [
+          5632,
+          2048
+         ],
+         "parameters": 11534336
+        },
+        {
+         "name": "ffn.up_proj.weight",
+         "shape": [
+          5632,
+          2048
+         ],
+         "parameters": 11534336
+        },
+        {
+         "name": "ffn.down_proj.weight",
+         "shape": [
+          2048,
+          5632
+         ],
+         "parameters": 11534336
+        }
+       ],
+       "parameters": 45092864,
+       "repeats": 4
+      }
+     ],
+     "status": "grown"
+    }
+   ],
+   "matrices": [
+    {
+     "name": "cell.weight_ih",
+     "shape": [
+      6144,
+      2048
+     ],
+     "parameters": 12582912,
+     "status": "grown"
+    },
+    {
+     "name": "cell.weight_hh",
+     "shape": [
+      6144,
+      2048
+     ],
+     "parameters": 12582912,
+     "status": "grown"
+    },
+    {
+     "name": "cell.bias_ih",
+     "shape": [
+      6144
+     ],
+     "parameters": 6144,
+     "status": "grown"
+    },
+    {
+     "name": "cell.bias_hh",
+     "shape": [
+      6144
+     ],
+     "parameters": 6144,
+     "status": "grown"
+    },
+    {
+     "name": "predict.0.weight",
+     "shape": [
+      4096,
+      2048
+     ],
+     "parameters": 8388608,
+     "status": "grown"
+    },
+    {
+     "name": "predict.0.bias",
+     "shape": [
+      4096
+     ],
+     "parameters": 4096,
+     "status": "grown"
+    },
+    {
+     "name": "predict.2.weight",
+     "shape": [
+      2048,
+      4096
+     ],
+     "parameters": 8388608,
+     "status": "grown"
+    },
+    {
+     "name": "predict.2.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "norm.weight",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
+     "name": "norm.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    }
+   ],
+   "parts": [
+    {
+     "path": "cell",
+     "type": "GRUCell",
+     "describe": "GRU cell 2048 \u2192 2048",
+     "parameters": 25178112,
+     "status": "grown"
+    },
+    {
+     "path": "context",
+     "type": "CorticalEncoder",
+     "describe": "4 \u00d7 block \u00b7 d 2048 \u00b7 16 heads / 4 KV \u00d7 128 \u00b7 FFN 5632 SwiGLU",
+     "parameters": 180371456,
+     "status": "grown"
+    },
+    {
+     "path": "predict",
+     "type": "Sequential",
+     "describe": "MLP 2048 \u2192 4096 \u2192 2048",
+     "parameters": 16783360,
+     "status": "grown"
+    },
+    {
+     "path": "norm",
+     "type": "LayerNorm",
+     "describe": "LayerNorm 2048",
+     "parameters": 4096,
+     "status": "grown"
+    }
+   ]
+  }
+ ],
+ "nodes": {
+  "camera": {
+   "title": "Its eyes",
+   "kind": "world",
+   "does": "8 frames a window, as the world renders them"
+  },
+  "microphone": {
+   "title": "Its ears",
+   "kind": "world",
+   "does": "a 2 s window of sound"
+  },
+  "world": {
+   "title": "Its world",
+   "kind": "world",
+   "does": "what it sees of things, voices, sounds; its body; what it did"
+  },
+  "text": {
+   "title": "Words",
+   "kind": "world",
+   "does": "what it reads, or heard said"
+  },
+  "dinov2": {
+   "title": "DINOv2",
+   "kind": "frozen",
+   "does": "frozen vision encoder, on a GPU PC"
+  },
+  "whisper": {
+   "title": "Whisper encoder",
+   "kind": "frozen",
+   "does": "frozen hearing encoder, on a GPU PC"
+  },
+  "lexicon": {
+   "title": "Shared lexicon",
+   "kind": "matrix",
+   "does": "one table: reading, writing (the tied head) and the scene's words"
+  },
+  "life_memory": {
+   "title": "Life memory",
+   "kind": "store",
+   "does": "the person it is with and moments it recalls (recollection.py)"
+  },
+  "episodic_store": {
+   "title": "Episodic store",
+   "kind": "store",
+   "does": "episode vectors written at event boundaries"
+  },
+  "event_segmenter": {
+   "title": "Event boundaries",
+   "kind": "process",
+   "does": "surprise above its own 85th percentile closes an episode"
+  },
+  "curiosity": {
+   "title": "Curiosity",
+   "kind": "process",
+   "does": "learning progress: how fast surprise is falling"
+  },
+  "action": {
+   "title": "The action sent",
+   "kind": "process",
+   "does": "its motor choice as sent: the efference copy the world and the cerebellum get"
+  },
+  "body_state": {
+   "title": "Its measured state",
+   "kind": "world",
+   "does": "telemetry, drives, age, the reading of its own state"
+  }
+ },
+ "off_spark": [
+  {
+   "name": "dinov2",
+   "title": "facebook/dinov2-base",
+   "kind": "frozen",
+   "role": "the vision encoder",
+   "parameters": 86600000,
+   "where": "GPU PC (12 GB)",
+   "feature_width": 768,
+   "tokens": 64,
+   "grid": [
+    8,
+    8
+   ],
+   "image_size": 224,
+   "pool": 2
+  },
+  {
+   "name": "whisper",
+   "title": "openai/whisper-large-v3-turbo",
+   "kind": "frozen",
+   "role": "the hearing encoder",
+   "parameters": 635000000,
+   "where": "GPU PC (12 GB)",
+   "feature_width": 1280,
+   "tokens": 25,
+   "grid": null,
+   "image_size": null,
+   "pool": 4
+  },
+  {
+   "name": "speaker",
+   "title": "microsoft/wavlm-base-plus-sv",
+   "kind": "frozen",
+   "role": "voice prints for the people memory (not a sense)",
+   "parameters": 101100000,
+   "where": "GPU PC (12 GB)",
+   "feature_width": 512
+  },
+  {
+   "name": "teacher",
+   "title": "Qwen/Qwen3.5-9B",
+   "kind": "frozen",
+   "role": "distils language in training (its top-k tokens); not an action",
+   "parameters": 9000000000.0,
+   "where": "GPU PC (12 GB)",
+   "quantize": "4bit"
+  },
+  {
+   "name": "advisers",
+   "title": "Advisers",
+   "kind": "instrument",
+   "action": "consult",
+   "role": "borrowed models asked a question; one of the eight actions (brain/agency/mind.py, Advisors)",
+   "where": "enrolled devices: small models on phones and PCs, a larger one on a GPU PC",
+   "action_index": 2
+  },
+  {
+   "name": "tools",
+   "title": "Tools",
+   "kind": "instrument",
+   "action": "use_tool",
+   "role": "declared tools and ones it wrote, run contained (brain/agency/tools.py)",
+   "where": "the Spark, in a sandbox",
+   "action_index": 3
+  },
+  {
+   "name": "computer",
+   "title": "Its computer",
+   "kind": "instrument",
+   "action": "use_tool",
+   "role": "look_up / open_page at its desk, through the read-only web gateway (brain/agency/computer.py)",
+   "where": "the gateway PC",
+   "action_index": 3
+  },
+  {
+   "name": "code_writer",
+   "title": "Code writer",
+   "kind": "instrument",
+   "action": "improve (night)",
+   "role": "the owner's Claude model writes a code change the night chose; the gate tests it (world/code_writer.py)",
+   "where": "the gateway PC, at night only"
+  }
+ ],
+ "connections": [
+  {
+   "from": "camera",
+   "to": "dinov2",
+   "via": "dinov2",
+   "arg": "video",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    8,
+    3,
+    224,
+    224
+   ],
+   "shapes": {
+    "1": [
+     8,
+     3,
+     224,
+     224
+    ],
+    "2": [
+     8,
+     3,
+     224,
+     224
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "microphone",
+   "to": "whisper",
+   "via": "whisper",
+   "arg": "audio",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    32000
+   ],
+   "shapes": {
+    "1": [
+     32000
+    ],
+    "2": [
+     32000
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "dinov2",
+   "to": "visual_cortex",
+   "via": "BorrowedVisualCortex.forward",
+   "arg": "features.patches",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    8,
+    64,
+    768
+   ],
+   "shapes": {
+    "1": [
+     8,
+     64,
+     768
+    ],
+    "2": [
+     8,
+     64,
+     768
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "dinov2",
+   "to": "visual_cortex",
+   "via": "BorrowedVisualCortex.forward",
+   "arg": "features.cls",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    8,
+    768
+   ],
+   "shapes": {
+    "1": [
+     8,
+     768
+    ],
+    "2": [
+     8,
+     768
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "microphone",
+   "to": "auditory_cortex",
+   "via": "BorrowedAuditoryCortex.forward",
+   "arg": "waveform",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    32000
+   ],
+   "shapes": {
+    "1": [
+     32000
+    ],
+    "2": [
+     32000
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "whisper",
+   "to": "auditory_cortex",
+   "via": "BorrowedAuditoryCortex.forward",
+   "arg": "features.frames",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    25,
+    1280
+   ],
+   "shapes": {
+    "1": [
+     25,
+     1280
+    ],
+    "2": [
+     25,
+     1280
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "text",
+   "to": "language_cortex",
+   "via": "LanguageCortex.forward",
+   "arg": "tokens",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    256
+   ],
+   "shapes": {
+    "1": [
+     256
+    ],
+    "2": [
+     256
+    ]
+   },
+   "batched": true,
+   "dtype": "int64",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "language_cortex",
+   "to": "lexicon",
+   "via": "Embedding (embedding)",
+   "arg": "input",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    256
+   ],
+   "shapes": {
+    "1": [
+     256
+    ],
+    "2": [
+     256
+    ]
+   },
+   "batched": true,
+   "dtype": "int64",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "lexicon",
+   "to": "language_cortex",
+   "via": "Embedding (embedding)",
+   "arg": "\u2192 out",
+   "delayed": false,
+   "return": true,
+   "shape": [
+    256,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     256,
+     2048
+    ],
+    "2": [
+     256,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "scene_cortex",
+   "via": "SceneCortex.forward",
+   "arg": "world.words",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16,
+    8
+   ],
+   "shapes": {
+    "1": [
+     16,
+     8
+    ],
+    "2": [
+     16,
+     8
+    ]
+   },
+   "batched": true,
+   "dtype": "int64",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "scene_cortex",
+   "to": "lexicon",
+   "via": "Embedding (embedding)",
+   "arg": "input",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16,
+    8
+   ],
+   "shapes": {
+    "1": [
+     16,
+     8
+    ],
+    "2": [
+     16,
+     8
+    ]
+   },
+   "batched": true,
+   "dtype": "int64",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "lexicon",
+   "to": "scene_cortex",
+   "via": "Embedding (embedding)",
+   "arg": "\u2192 out",
+   "delayed": false,
+   "return": true,
+   "shape": [
+    16,
+    8,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     16,
+     8,
+     2048
+    ],
+    "2": [
+     16,
+     8,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "scene_cortex",
+   "via": "SceneCortex.forward",
+   "arg": "world.names",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16,
+    8
+   ],
+   "shapes": {
+    "1": [
+     16,
+     8
+    ],
+    "2": [
+     16,
+     8
+    ]
+   },
+   "batched": true,
+   "dtype": "int64",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "scene_cortex",
+   "via": "SceneCortex.forward",
+   "arg": "world.features",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16,
+    31
+   ],
+   "shapes": {
+    "1": [
+     16,
+     31
+    ],
+    "2": [
+     16,
+     31
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "scene_cortex",
+   "via": "SceneCortex.forward",
+   "arg": "world.types",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16
+   ],
+   "shapes": {
+    "1": [
+     16
+    ],
+    "2": [
+     16
+    ]
+   },
+   "batched": true,
+   "dtype": "int64",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "scene_cortex",
+   "via": "SceneCortex.forward",
+   "arg": "world.build",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    22
+   ],
+   "shapes": {
+    "1": [
+     22
+    ],
+    "2": [
+     22
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "scene_cortex",
+   "via": "SceneCortex.forward",
+   "arg": "world.body",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    17
+   ],
+   "shapes": {
+    "1": [
+     17
+    ],
+    "2": [
+     17
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "scene_cortex",
+   "via": "SceneCortex.forward",
+   "arg": "world.efference",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    33
+   ],
+   "shapes": {
+    "1": [
+     33
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1
+   ]
+  },
+  {
+   "from": "world",
+   "to": "scene_cortex",
+   "via": "SceneCortex.forward",
+   "arg": "world.mask",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16
+   ],
+   "shapes": {
+    "1": [
+     16
+    ],
+    "2": [
+     16
+    ]
+   },
+   "batched": true,
+   "dtype": "bool",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "social",
+   "via": "SocialCortex.bond_tokens",
+   "arg": "bonds",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16,
+    6
+   ],
+   "shapes": {
+    "1": [
+     16,
+     6
+    ],
+    "2": [
+     16,
+     6
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "body_state",
+   "to": "thalamus",
+   "via": "Thalamus.forward",
+   "arg": "sensors",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    24
+   ],
+   "shapes": {
+    "1": [
+     24
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1
+   ]
+  },
+  {
+   "from": "world",
+   "to": "thalamus",
+   "via": "Thalamus.forward",
+   "arg": "sensors",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    24
+   ],
+   "shapes": {
+    "1": [
+     24
+    ],
+    "2": [
+     24
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "body_state",
+   "to": "brainstem",
+   "via": "Brainstem.forward",
+   "arg": "telemetry",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    8
+   ],
+   "shapes": {
+    "1": [
+     8
+    ],
+    "2": [
+     8
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "body_state",
+   "to": "brainstem",
+   "via": "Brainstem.forward",
+   "arg": "drives",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    3
+   ],
+   "shapes": {
+    "1": [
+     3
+    ],
+    "2": [
+     3
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "brainstem",
+   "via": "Brainstem.forward",
+   "arg": "drives",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    3
+   ],
+   "shapes": {
+    "1": [
+     3
+    ],
+    "2": [
+     3
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "body_state",
+   "to": "brainstem",
+   "via": "Brainstem.forward",
+   "arg": "age_fraction",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    1
+   ],
+   "shapes": {
+    "1": [
+     1
+    ],
+    "2": [
+     1
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "episodic_store",
+   "to": "hippocampus",
+   "via": "Hippocampus.recall",
+   "arg": "store",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    1000000,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     1000000,
+     2048
+    ]
+   },
+   "batched": false,
+   "dtype": "float32",
+   "moments": [
+    1
+   ]
+  },
+  {
+   "from": "life_memory",
+   "to": "hippocampus",
+   "via": "Linear (retrieval_project)",
+   "arg": "input",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    3,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     3,
+     2048
+    ],
+    "2": [
+     3,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "body_state",
+   "to": "self_system",
+   "via": "SelfSystem.tokens",
+   "arg": "state",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    24
+   ],
+   "shapes": {
+    "1": [
+     24
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1
+   ]
+  },
+  {
+   "from": "world",
+   "to": "self_system",
+   "via": "SelfSystem.tokens",
+   "arg": "state",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    24
+   ],
+   "shapes": {
+    "1": [
+     24
+    ],
+    "2": [
+     24
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "visual_cortex",
+   "to": "prefrontal_cortex",
+   "via": "PrefrontalCortex.forward",
+   "arg": "slots",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    12,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     12,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1
+   ]
+  },
+  {
+   "from": "auditory_cortex",
+   "to": "prefrontal_cortex",
+   "via": "PrefrontalCortex.forward",
+   "arg": "audio_frames",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    25,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     25,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1
+   ]
+  },
+  {
+   "from": "body_state",
+   "to": "prefrontal_cortex",
+   "via": "PrefrontalCortex.forward",
+   "arg": "text_tokens",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    256,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     256,
+     2048
+    ],
+    "2": [
+     256,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "language_cortex",
+   "to": "prefrontal_cortex",
+   "via": "PrefrontalCortex.forward",
+   "arg": "text_tokens",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    256,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     256,
+     2048
+    ],
+    "2": [
+     256,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "thalamus",
+   "to": "prefrontal_cortex",
+   "via": "PrefrontalCortex.forward",
+   "arg": "sensor",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "1": [
+     2048
+    ],
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "brainstem",
+   "to": "prefrontal_cortex",
+   "via": "PrefrontalCortex.forward",
+   "arg": "brainstem",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "1": [
+     2048
+    ],
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "prefrontal_cortex",
+   "via": "PrefrontalCortex.forward",
+   "arg": "memory_tokens",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    12,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     11,
+     2048
+    ],
+    "2": [
+     12,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "self_system",
+   "to": "prefrontal_cortex",
+   "via": "PrefrontalCortex.forward",
+   "arg": "self_tokens",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    5,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     5,
+     2048
+    ],
+    "2": [
+     5,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "language_cortex",
+   "to": "prefrontal_cortex",
+   "via": "PrefrontalCortex.forward",
+   "arg": "text_padding",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    256
+   ],
+   "shapes": {
+    "1": [
+     256
+    ],
+    "2": [
+     256
+    ]
+   },
+   "batched": true,
+   "dtype": "bool",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "scene_cortex",
+   "to": "prefrontal_cortex",
+   "via": "PrefrontalCortex.forward",
+   "arg": "extra_tokens",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    18,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     18,
+     2048
+    ],
+    "2": [
+     18,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "social",
+   "to": "prefrontal_cortex",
+   "via": "PrefrontalCortex.forward",
+   "arg": "extra_tokens",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    18,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     18,
+     2048
+    ],
+    "2": [
+     18,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "scene_cortex",
+   "to": "prefrontal_cortex",
+   "via": "PrefrontalCortex.forward",
+   "arg": "extra_padding",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    18
+   ],
+   "shapes": {
+    "1": [
+     18
+    ],
+    "2": [
+     18
+    ]
+   },
+   "batched": true,
+   "dtype": "bool",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "prefrontal_cortex",
+   "to": "hippocampus",
+   "via": "Hippocampus.forward",
+   "arg": "workspace_latent",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "1": [
+     2048
+    ],
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "basal_ganglia",
+   "via": "BasalGanglia.forward",
+   "arg": "memory",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2816
+   ],
+   "shapes": {
+    "1": [
+     2816
+    ],
+    "2": [
+     2816
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "hypothalamus",
+   "via": "Hypothalamus.regulate",
+   "arg": "memory",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2816
+   ],
+   "shapes": {
+    "1": [
+     2816
+    ],
+    "2": [
+     2816
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "lexicon",
+   "via": "Embedding (embedding)",
+   "arg": "input",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16,
+    32
+   ],
+   "shapes": {
+    "1": [
+     16,
+     32
+    ],
+    "2": [
+     16,
+     32
+    ]
+   },
+   "batched": true,
+   "dtype": "int64",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "prefrontal_cortex",
+   "to": "social",
+   "via": "SocialCortex.read",
+   "arg": "tokens",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     16,
+     2048
+    ],
+    "2": [
+     16,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "lexicon",
+   "to": "social",
+   "via": "SocialCortex.read",
+   "arg": "words",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     16,
+     2048
+    ],
+    "2": [
+     16,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "social",
+   "via": "SocialCortex.read",
+   "arg": "words",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     16,
+     2048
+    ],
+    "2": [
+     16,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "social",
+   "via": "SocialCortex.read",
+   "arg": "cues",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16,
+    9
+   ],
+   "shapes": {
+    "1": [
+     16,
+     9
+    ],
+    "2": [
+     16,
+     9
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "cerebellum",
+   "via": "Cerebellum.predict_next_passive",
+   "arg": "memory",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2816
+   ],
+   "shapes": {
+    "1": [
+     2816
+    ],
+    "2": [
+     2816
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "visual_cortex",
+   "to": "association",
+   "via": "AssociationCortex.ground_words_to_objects",
+   "arg": "object_slots",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    8,
+    12,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     8,
+     12,
+     2048
+    ],
+    "2": [
+     8,
+     12,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "language_cortex",
+   "to": "association",
+   "via": "AssociationCortex.ground_words_to_objects",
+   "arg": "text_tokens",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    256,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     256,
+     2048
+    ],
+    "2": [
+     256,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "language_cortex",
+   "to": "association",
+   "via": "AssociationCortex.ground_words_to_objects",
+   "arg": "text_padding",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    256
+   ],
+   "shapes": {
+    "1": [
+     256
+    ],
+    "2": [
+     256
+    ]
+   },
+   "batched": true,
+   "dtype": "bool",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "basal_ganglia",
+   "via": "BasalGanglia.policy",
+   "arg": "memory",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2816
+   ],
+   "shapes": {
+    "1": [
+     2816
+    ],
+    "2": [
+     2816
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "self_system",
+   "via": "SelfSystem.observe",
+   "arg": "memory",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2816
+   ],
+   "shapes": {
+    "1": [
+     2816
+    ],
+    "2": [
+     2816
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "basal_ganglia",
+   "to": "self_system",
+   "via": "SelfSystem.observe",
+   "arg": "action",
+   "delayed": false,
+   "return": false,
+   "shape": [],
+   "shapes": {
+    "1": [],
+    "2": []
+   },
+   "batched": true,
+   "dtype": "int64",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "prefrontal_cortex",
+   "to": "self_system",
+   "via": "SelfSystem.observe",
+   "arg": "workspace",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "1": [
+     2048
+    ],
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "inquiry",
+   "via": "InquiryCortex.forward",
+   "arg": "state",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "1": [
+     2048
+    ],
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "visual_cortex",
+   "to": "inquiry",
+   "via": "InquiryCortex.forward",
+   "arg": "entity",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "1": [
+     2048
+    ],
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "language_production",
+   "via": "GraftedSpeech.forward",
+   "arg": "state",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "1": [
+     2048
+    ],
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "text",
+   "to": "language_production",
+   "via": "GraftedSpeech.forward",
+   "arg": "tokens",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    256
+   ],
+   "shapes": {
+    "1": [
+     256
+    ],
+    "2": [
+     256
+    ]
+   },
+   "batched": true,
+   "dtype": "int64",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "prefrontal_cortex",
+   "to": "language_production",
+   "via": "GraftedSpeech.forward",
+   "arg": "context",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    98,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     97,
+     2048
+    ],
+    "2": [
+     98,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "language_production",
+   "to": "lexicon",
+   "via": "Embedding (embedding)",
+   "arg": "input",
+   "delayed": false,
+   "return": false,
+   "shape": [],
+   "shapes": {
+    "1": [],
+    "2": []
+   },
+   "batched": true,
+   "dtype": "int64",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "lexicon",
+   "to": "language_production",
+   "via": "Embedding (embedding)",
+   "arg": "\u2192 out",
+   "delayed": false,
+   "return": true,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "1": [
+     2048
+    ],
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "motor_cortex",
+   "via": "MotorCortex.act",
+   "arg": "outputs.memory_latent",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "1": [
+     2048
+    ],
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "prefrontal_cortex",
+   "to": "motor_cortex",
+   "via": "MotorCortex.act",
+   "arg": "outputs.workspace",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "1": [
+     2048
+    ],
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "prefrontal_cortex",
+   "to": "motor_cortex",
+   "via": "MotorCortex.act",
+   "arg": "outputs.scene_things",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     16,
+     2048
+    ],
+    "2": [
+     16,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "motor_cortex",
+   "via": "MotorCortex.act",
+   "arg": "outputs.scene_build",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    22
+   ],
+   "shapes": {
+    "1": [
+     22
+    ],
+    "2": [
+     22
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "prefrontal_cortex",
+   "to": "motor_cortex",
+   "via": "MotorCortex.act",
+   "arg": "outputs.scene_body",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "1": [
+     2048
+    ],
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "scene_cortex",
+   "to": "motor_cortex",
+   "via": "MotorCortex.act",
+   "arg": "outputs.scene_thing_mask",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16
+   ],
+   "shapes": {
+    "1": [
+     16
+    ],
+    "2": [
+     16
+    ]
+   },
+   "batched": true,
+   "dtype": "bool",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "motor_cortex",
+   "to": "action",
+   "via": "action",
+   "arg": "choice.raw",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    5
+   ],
+   "shapes": {
+    "1": [
+     5
+    ],
+    "2": [
+     5
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "motor_cortex",
+   "to": "action",
+   "via": "action",
+   "arg": "choice.verb",
+   "delayed": false,
+   "return": false,
+   "shape": [],
+   "shapes": {
+    "1": [],
+    "2": []
+   },
+   "batched": true,
+   "dtype": "int64",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "motor_cortex",
+   "to": "action",
+   "via": "action",
+   "arg": "choice.target",
+   "delayed": false,
+   "return": false,
+   "shape": [],
+   "shapes": {
+    "1": [],
+    "2": []
+   },
+   "batched": true,
+   "dtype": "int64",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "motor_cortex",
+   "to": "action",
+   "via": "action",
+   "arg": "choice.speak",
+   "delayed": false,
+   "return": false,
+   "shape": [],
+   "shapes": {
+    "1": [],
+    "2": []
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "scene_cortex",
+   "to": "cerebellum",
+   "via": "EfferenceModel (efference)",
+   "arg": "things",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     16,
+     2048
+    ],
+    "2": [
+     16,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "social",
+   "to": "cerebellum",
+   "via": "EfferenceModel (efference)",
+   "arg": "things",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    16,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     16,
+     2048
+    ],
+    "2": [
+     16,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "scene_cortex",
+   "to": "cerebellum",
+   "via": "EfferenceModel (efference)",
+   "arg": "body",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "1": [
+     2048
+    ],
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "cerebellum",
+   "via": "EfferenceModel (efference)",
+   "arg": "memory",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2816
+   ],
+   "shapes": {
+    "1": [
+     2816
+    ],
+    "2": [
+     2816
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "action",
+   "to": "cerebellum",
+   "via": "EfferenceModel (efference)",
+   "arg": "action",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    33
+   ],
+   "shapes": {
+    "1": [
+     33
+    ],
+    "2": [
+     33
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "world",
+   "to": "cerebellum",
+   "via": "EfferenceModel (efference)",
+   "arg": "build",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    22
+   ],
+   "shapes": {
+    "1": [
+     22
+    ],
+    "2": [
+     22
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "language_production",
+   "via": "GraftedSpeech.generate",
+   "arg": "state",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "1": [
+     2048
+    ],
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "prefrontal_cortex",
+   "to": "language_production",
+   "via": "GraftedSpeech.generate",
+   "arg": "context",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    98,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     97,
+     2048
+    ],
+    "2": [
+     98,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "episodic_store",
+   "via": "episodic_store",
+   "arg": "episode",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "1": [
+     2048
+    ],
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "visual_cortex",
+   "to": "episodic_store",
+   "via": "episodic_store",
+   "arg": "visual",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    128
+   ],
+   "shapes": {
+    "1": [
+     128
+    ],
+    "2": [
+     128
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "event_segmenter",
+   "to": "episodic_store",
+   "via": "episodic_store",
+   "arg": "boundary",
+   "delayed": false,
+   "return": false,
+   "shape": [],
+   "shapes": {
+    "1": [],
+    "2": []
+   },
+   "batched": true,
+   "dtype": "bool",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "narrative",
+   "via": "NarrativeCortex.forward",
+   "arg": "events",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    1,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     1,
+     2048
+    ],
+    "2": [
+     1,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "hippocampus",
+   "via": "Linear (memory_to_latent)",
+   "arg": "input",
+   "delayed": true,
+   "return": false,
+   "shape": [
+    2816
+   ],
+   "shapes": {
+    "2": [
+     2816
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "thalamus",
+   "via": "Thalamus.attend",
+   "arg": "context",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "narrative",
+   "to": "thalamus",
+   "via": "Thalamus.attend",
+   "arg": "context",
+   "delayed": true,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "self_system",
+   "to": "thalamus",
+   "via": "Thalamus.attend",
+   "arg": "context",
+   "delayed": true,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "visual_cortex",
+   "to": "thalamus",
+   "via": "Thalamus.attend",
+   "arg": "seen.slots_last",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    12,
+    2048
+   ],
+   "shapes": {
+    "2": [
+     12,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "auditory_cortex",
+   "to": "thalamus",
+   "via": "Thalamus.attend",
+   "arg": "heard.frames",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    25,
+    2048
+   ],
+   "shapes": {
+    "2": [
+     25,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "action",
+   "to": "scene_cortex",
+   "via": "SceneCortex.forward",
+   "arg": "world.efference",
+   "delayed": true,
+   "return": false,
+   "shape": [
+    33
+   ],
+   "shapes": {
+    "2": [
+     33
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "self_system",
+   "to": "thalamus",
+   "via": "Thalamus.forward",
+   "arg": "sensors",
+   "delayed": true,
+   "return": false,
+   "shape": [
+    24
+   ],
+   "shapes": {
+    "2": [
+     24
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "hypothalamus",
+   "to": "brainstem",
+   "via": "Brainstem.forward",
+   "arg": "drives",
+   "delayed": true,
+   "return": false,
+   "shape": [
+    3
+   ],
+   "shapes": {
+    "2": [
+     3
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "episodic_store",
+   "to": "hippocampus",
+   "via": "Hippocampus.recall",
+   "arg": "store",
+   "delayed": true,
+   "return": false,
+   "shape": [
+    1000000,
+    2048
+   ],
+   "shapes": {
+    "2": [
+     1000000,
+     2048
+    ]
+   },
+   "batched": false,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "self_system",
+   "to": "self_system",
+   "via": "SelfSystem.tokens",
+   "arg": "state",
+   "delayed": true,
+   "return": false,
+   "shape": [
+    24
+   ],
+   "shapes": {
+    "2": [
+     24
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "thalamus",
+   "to": "prefrontal_cortex",
+   "via": "PrefrontalCortex.forward",
+   "arg": "slots",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    12,
+    2048
+   ],
+   "shapes": {
+    "2": [
+     12,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "thalamus",
+   "to": "prefrontal_cortex",
+   "via": "PrefrontalCortex.forward",
+   "arg": "audio_frames",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    25,
+    2048
+   ],
+   "shapes": {
+    "2": [
+     25,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "narrative",
+   "to": "prefrontal_cortex",
+   "via": "PrefrontalCortex.forward",
+   "arg": "memory_tokens",
+   "delayed": true,
+   "return": false,
+   "shape": [
+    12,
+    2048
+   ],
+   "shapes": {
+    "2": [
+     12,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "hippocampus",
+   "via": "Hippocampus.forward",
+   "arg": "memory",
+   "delayed": true,
+   "return": false,
+   "shape": [
+    2816
+   ],
+   "shapes": {
+    "2": [
+     2816
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "cerebellum",
+   "to": "cerebellum",
+   "via": "Cerebellum.surprise",
+   "arg": "predicted",
+   "delayed": true,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "prefrontal_cortex",
+   "to": "cerebellum",
+   "via": "Cerebellum.surprise",
+   "arg": "actual",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "cerebellum",
+   "to": "self_system",
+   "via": "SelfSystem.observe",
+   "arg": "surprise",
+   "delayed": false,
+   "return": false,
+   "shape": [],
+   "shapes": {
+    "2": []
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "cerebellum",
+   "to": "event_segmenter",
+   "via": "event_segmenter",
+   "arg": "surprise",
+   "delayed": false,
+   "return": false,
+   "shape": [],
+   "shapes": {
+    "2": []
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "cerebellum",
+   "to": "curiosity",
+   "via": "curiosity",
+   "arg": "surprise",
+   "delayed": false,
+   "return": false,
+   "shape": [],
+   "shapes": {
+    "2": []
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "episodic_store",
+   "to": "episodic_store",
+   "via": "episodic_store",
+   "arg": "store",
+   "delayed": true,
+   "return": false,
+   "shape": [
+    1000000,
+    2048
+   ],
+   "shapes": {
+    "2": [
+     1000000,
+     2048
+    ]
+   },
+   "batched": false,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "narrative",
+   "to": "narrative",
+   "via": "NarrativeCortex.forward",
+   "arg": "state",
+   "delayed": true,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  }
+ ],
+ "workspace_block": {
+  "stack": "HybridStack",
+  "count": 16,
+  "kinds": [
+   {
+    "kind": "Gated DeltaNet (linear attention)",
+    "first_index": 0,
+    "repeats": 12,
+    "type": "HybridBlock",
+    "width": 2048,
+    "ffn": 6144,
+    "ffn_type": "SwiGLU",
+    "norm": "RMSNorm (1 + w)",
+    "k_heads": 16,
+    "v_heads": 16,
+    "k_dim": 128,
+    "v_dim": 128,
+    "conv": 4,
+    "positions": "none: causal recurrence",
+    "matrices": [
+     {
+      "name": "attention_norm.weight",
+      "shape": [
+       2048
+      ],
+      "parameters": 2048
+     },
+     {
+      "name": "attention.dt_bias",
+      "shape": [
+       16
+      ],
+      "parameters": 16
+     },
+     {
+      "name": "attention.A_log",
+      "shape": [
+       16
+      ],
+      "parameters": 16
+     },
+     {
+      "name": "attention.in_proj_qkv.weight",
+      "shape": [
+       6144,
+       2048
+      ],
+      "parameters": 12582912
+     },
+     {
+      "name": "attention.in_proj_z.weight",
+      "shape": [
+       2048,
+       2048
+      ],
+      "parameters": 4194304
+     },
+     {
+      "name": "attention.in_proj_b.weight",
+      "shape": [
+       16,
+       2048
+      ],
+      "parameters": 32768
+     },
+     {
+      "name": "attention.in_proj_a.weight",
+      "shape": [
+       16,
+       2048
+      ],
+      "parameters": 32768
+     },
+     {
+      "name": "attention.conv1d.weight",
+      "shape": [
+       6144,
+       1,
+       4
+      ],
+      "parameters": 24576
+     },
+     {
+      "name": "attention.norm.weight",
+      "shape": [
+       128
+      ],
+      "parameters": 128
+     },
+     {
+      "name": "attention.o_proj.weight",
+      "shape": [
+       2048,
+       2048
+      ],
+      "parameters": 4194304
+     },
+     {
+      "name": "ffn_norm.weight",
+      "shape": [
+       2048
+      ],
+      "parameters": 2048
+     },
+     {
+      "name": "ffn.gate_proj.weight",
+      "shape": [
+       6144,
+       2048
+      ],
+      "parameters": 12582912
+     },
+     {
+      "name": "ffn.up_proj.weight",
+      "shape": [
+       6144,
+       2048
+      ],
+      "parameters": 12582912
+     },
+     {
+      "name": "ffn.down_proj.weight",
+      "shape": [
+       2048,
+       6144
+      ],
+      "parameters": 12582912
+     }
+    ],
+    "parameters": 58814624
+   },
+   {
+    "kind": "gated full attention",
+    "first_index": 2,
+    "repeats": 4,
+    "type": "HybridBlock",
+    "width": 2048,
+    "ffn": 6144,
+    "ffn_type": "SwiGLU",
+    "norm": "RMSNorm (1 + w)",
+    "heads": 8,
+    "kv_heads": 2,
+    "head_dim": 256,
+    "positions": "rotary on 64 of 256 per head, \u03b8 10,000,000",
+    "matrices": [
+     {
+      "name": "attention_norm.weight",
+      "shape": [
+       2048
+      ],
+      "parameters": 2048
+     },
+     {
+      "name": "attention.q_proj.weight",
+      "shape": [
+       4096,
+       2048
+      ],
+      "parameters": 8388608
+     },
+     {
+      "name": "attention.k_proj.weight",
+      "shape": [
+       512,
+       2048
+      ],
+      "parameters": 1048576
+     },
+     {
+      "name": "attention.v_proj.weight",
+      "shape": [
+       512,
+       2048
+      ],
+      "parameters": 1048576
+     },
+     {
+      "name": "attention.o_proj.weight",
+      "shape": [
+       2048,
+       2048
+      ],
+      "parameters": 4194304
+     },
+     {
+      "name": "attention.q_norm.weight",
+      "shape": [
+       256
+      ],
+      "parameters": 256
+     },
+     {
+      "name": "attention.k_norm.weight",
+      "shape": [
+       256
+      ],
+      "parameters": 256
+     },
+     {
+      "name": "ffn_norm.weight",
+      "shape": [
+       2048
+      ],
+      "parameters": 2048
+     },
+     {
+      "name": "ffn.gate_proj.weight",
+      "shape": [
+       6144,
+       2048
+      ],
+      "parameters": 12582912
+     },
+     {
+      "name": "ffn.up_proj.weight",
+      "shape": [
+       6144,
+       2048
+      ],
+      "parameters": 12582912
+     },
+     {
+      "name": "ffn.down_proj.weight",
+      "shape": [
+       2048,
+       6144
+      ],
+      "parameters": 12582912
+     }
+    ],
+    "parameters": 52433408
+   }
+  ],
+  "tokens": 76,
+  "sequence": [
+   "linear_attention",
+   "linear_attention",
+   "full_attention",
+   "linear_attention",
+   "linear_attention",
+   "linear_attention",
+   "linear_attention",
+   "full_attention",
+   "linear_attention",
+   "linear_attention",
+   "full_attention",
+   "linear_attention",
+   "linear_attention",
+   "linear_attention",
+   "linear_attention",
+   "full_attention"
+  ],
+  "causal": true,
+  "entry_norm": true,
+  "scene_tokens": 18
+ },
+ "connectome": {
+  "enabled": true,
+  "rank": 64,
+  "max_pathways": 32,
+  "sources": {
+   "vision": {
+    "dim": 2048,
+    "region": "visual_cortex"
+   },
+   "hearing": {
+    "dim": 2048,
+    "region": "auditory_cortex"
+   },
+   "reading": {
+    "dim": 2048,
+    "region": "language_cortex"
+   },
+   "workspace": {
+    "dim": 2048,
+    "region": "prefrontal_cortex"
+   },
+   "memory": {
+    "dim": 2048,
+    "region": "hippocampus"
+   },
+   "narrative": {
+    "dim": 2048,
+    "region": "hippocampus"
+   },
+   "prediction": {
+    "dim": 2048,
+    "region": "cerebellum"
+   },
+   "self": {
+    "dim": 2048,
+    "region": "self_system"
+   },
+   "choice": {
+    "dim": 9,
+    "region": "basal_ganglia"
+   },
+   "drives": {
+    "dim": 4,
+    "region": "hypothalamus"
+   },
+   "scene": {
+    "dim": 2048,
+    "region": "scene_cortex"
+   },
+   "body": {
+    "dim": 2048,
+    "region": "motor_cortex"
+   }
+  },
+  "targets": {
+   "senses": {
+    "dim": 2048,
+    "regions": [
+     "visual_cortex",
+     "auditory_cortex"
+    ]
+   },
+   "thalamus": {
+    "dim": 2048,
+    "regions": [
+     "thalamus"
+    ]
+   },
+   "hippocampus": {
+    "dim": 2048,
+    "regions": [
+     "hippocampus"
+    ]
+   },
+   "cerebellum": {
+    "dim": 2816,
+    "regions": [
+     "cerebellum"
+    ]
+   },
+   "basal_ganglia": {
+    "dim": 2816,
+    "regions": [
+     "basal_ganglia"
+    ]
+   },
+   "hypothalamus": {
+    "dim": 2816,
+    "regions": [
+     "hypothalamus"
+    ]
+   },
+   "self": {
+    "dim": 2048,
+    "regions": [
+     "self_system"
+    ]
+   },
+   "production": {
+    "dim": 2048,
+    "regions": [
+     "language_production"
+    ]
+   },
+   "motor": {
+    "dim": 2048,
+    "regions": [
+     "motor_cortex"
+    ]
+   }
+  },
+  "anatomy": [
+   [
+    "body",
+    "cerebellum"
+   ],
+   [
+    "body",
+    "motor"
+   ],
+   [
+    "body",
+    "thalamus"
+   ],
+   [
+    "choice",
+    "basal_ganglia"
+   ],
+   [
+    "choice",
+    "self"
+   ],
+   [
+    "drives",
+    "hypothalamus"
+   ],
+   [
+    "drives",
+    "self"
+   ],
+   [
+    "hearing",
+    "senses"
+   ],
+   [
+    "hearing",
+    "thalamus"
+   ],
+   [
+    "memory",
+    "basal_ganglia"
+   ],
+   [
+    "memory",
+    "cerebellum"
+   ],
+   [
+    "memory",
+    "hippocampus"
+   ],
+   [
+    "memory",
+    "hypothalamus"
+   ],
+   [
+    "memory",
+    "motor"
+   ],
+   [
+    "memory",
+    "production"
+   ],
+   [
+    "memory",
+    "senses"
+   ],
+   [
+    "narrative",
+    "hippocampus"
+   ],
+   [
+    "narrative",
+    "production"
+   ],
+   [
+    "narrative",
+    "senses"
+   ],
+   [
+    "prediction",
+    "cerebellum"
+   ],
+   [
+    "prediction",
+    "self"
+   ],
+   [
+    "reading",
+    "thalamus"
+   ],
+   [
+    "scene",
+    "motor"
+   ],
+   [
+    "scene",
+    "thalamus"
+   ],
+   [
+    "self",
+    "basal_ganglia"
+   ],
+   [
+    "self",
+    "self"
+   ],
+   [
+    "self",
+    "senses"
+   ],
+   [
+    "self",
+    "thalamus"
+   ],
+   [
+    "vision",
+    "senses"
+   ],
+   [
+    "vision",
+    "thalamus"
+   ],
+   [
+    "workspace",
+    "basal_ganglia"
+   ],
+   [
+    "workspace",
+    "cerebellum"
+   ],
+   [
+    "workspace",
+    "hippocampus"
+   ],
+   [
+    "workspace",
+    "motor"
+   ],
+   [
+    "workspace",
+    "production"
+   ],
+   [
+    "workspace",
+    "self"
+   ]
+  ],
+  "candidates": [
+   "vision->hippocampus",
+   "vision->cerebellum",
+   "vision->basal_ganglia",
+   "vision->hypothalamus",
+   "vision->self",
+   "vision->production",
+   "vision->motor",
+   "hearing->hippocampus",
+   "hearing->cerebellum",
+   "hearing->basal_ganglia",
+   "hearing->hypothalamus",
+   "hearing->self",
+   "hearing->production",
+   "hearing->motor",
+   "reading->senses",
+   "reading->hippocampus",
+   "reading->cerebellum",
+   "reading->basal_ganglia",
+   "reading->hypothalamus",
+   "reading->self",
+   "reading->production",
+   "reading->motor",
+   "workspace->senses",
+   "workspace->thalamus",
+   "workspace->hypothalamus",
+   "memory->thalamus",
+   "memory->self",
+   "narrative->thalamus",
+   "narrative->cerebellum",
+   "narrative->basal_ganglia",
+   "narrative->hypothalamus",
+   "narrative->self",
+   "narrative->motor",
+   "prediction->senses",
+   "prediction->thalamus",
+   "prediction->hippocampus",
+   "prediction->basal_ganglia",
+   "prediction->hypothalamus",
+   "prediction->production",
+   "prediction->motor",
+   "self->hippocampus",
+   "self->cerebellum",
+   "self->hypothalamus",
+   "self->production",
+   "self->motor",
+   "choice->senses",
+   "choice->thalamus",
+   "choice->hippocampus",
+   "choice->cerebellum",
+   "choice->hypothalamus",
+   "choice->production",
+   "choice->motor",
+   "drives->senses",
+   "drives->thalamus",
+   "drives->hippocampus",
+   "drives->cerebellum",
+   "drives->basal_ganglia",
+   "drives->production",
+   "drives->motor",
+   "scene->senses",
+   "scene->hippocampus",
+   "scene->cerebellum",
+   "scene->basal_ganglia",
+   "scene->hypothalamus",
+   "scene->self",
+   "scene->production",
+   "body->senses",
+   "body->hippocampus",
+   "body->basal_ganglia",
+   "body->hypothalamus",
+   "body->self",
+   "body->production"
+  ],
+  "pathway_parameters": {
+   "vision->hippocampus": 266240,
+   "vision->cerebellum": 315392,
+   "vision->basal_ganglia": 315392,
+   "vision->hypothalamus": 315392,
+   "vision->self": 266240,
+   "vision->production": 266240,
+   "vision->motor": 266240,
+   "hearing->hippocampus": 266240,
+   "hearing->cerebellum": 315392,
+   "hearing->basal_ganglia": 315392,
+   "hearing->hypothalamus": 315392,
+   "hearing->self": 266240,
+   "hearing->production": 266240,
+   "hearing->motor": 266240,
+   "reading->senses": 266240,
+   "reading->hippocampus": 266240,
+   "reading->cerebellum": 315392,
+   "reading->basal_ganglia": 315392,
+   "reading->hypothalamus": 315392,
+   "reading->self": 266240,
+   "reading->production": 266240,
+   "reading->motor": 266240,
+   "workspace->senses": 266240,
+   "workspace->thalamus": 266240,
+   "workspace->hypothalamus": 315392,
+   "memory->thalamus": 266240,
+   "memory->self": 266240,
+   "narrative->thalamus": 266240,
+   "narrative->cerebellum": 315392,
+   "narrative->basal_ganglia": 315392,
+   "narrative->hypothalamus": 315392,
+   "narrative->self": 266240,
+   "narrative->motor": 266240,
+   "prediction->senses": 266240,
+   "prediction->thalamus": 266240,
+   "prediction->hippocampus": 266240,
+   "prediction->basal_ganglia": 315392,
+   "prediction->hypothalamus": 315392,
+   "prediction->production": 266240,
+   "prediction->motor": 266240,
+   "self->hippocampus": 266240,
+   "self->cerebellum": 315392,
+   "self->hypothalamus": 315392,
+   "self->production": 266240,
+   "self->motor": 266240,
+   "choice->senses": 18531,
+   "choice->thalamus": 18531,
+   "choice->hippocampus": 18531,
+   "choice->cerebellum": 25443,
+   "choice->hypothalamus": 25443,
+   "choice->production": 18531,
+   "choice->motor": 18531,
+   "drives->senses": 8216,
+   "drives->thalamus": 8216,
+   "drives->hippocampus": 8216,
+   "drives->cerebellum": 11288,
+   "drives->basal_ganglia": 11288,
+   "drives->production": 8216,
+   "drives->motor": 8216,
+   "scene->senses": 266240,
+   "scene->hippocampus": 266240,
+   "scene->cerebellum": 315392,
+   "scene->basal_ganglia": 315392,
+   "scene->hypothalamus": 315392,
+   "scene->self": 266240,
+   "scene->production": 266240,
+   "body->senses": 266240,
+   "body->hippocampus": 266240,
+   "body->basal_ganglia": 315392,
+   "body->hypothalamus": 315392,
+   "body->self": 266240,
+   "body->production": 266240
+  },
+  "largest_pathway": 315392,
+  "formed_at_birth": 0,
+  "pathway": {
+   "example": "vision->hippocampus",
+   "matrices": [
+    {
+     "name": "norm.weight",
+     "shape": [
+      2048
+     ]
+    },
+    {
+     "name": "norm.bias",
+     "shape": [
+      2048
+     ]
+    },
+    {
+     "name": "down.weight",
+     "shape": [
+      64,
+      2048
+     ]
+    },
+    {
+     "name": "up.weight",
+     "shape": [
+      2048,
+      64
+     ]
+    }
+   ],
+   "parameters": 266240,
+   "how": "LayerNorm(source) \u2192 down [rank \u00d7 source] \u2192 up [target \u00d7 rank], up starts at zero (born silent); last moment's source, added to the target's input"
+  },
+  "when": "at night (01:00-05:00), where the day's gradient evidence is several times above chance; pruned when it never comes to matter (brain/connectome_training.py)"
+ },
+ "actions": [
+  "attend",
+  "ask",
+  "consult",
+  "use_tool",
+  "read",
+  "replay",
+  "report",
+  "think"
+ ],
+ "verbs": [
+  "none",
+  "grab",
+  "drop",
+  "put",
+  "open",
+  "close",
+  "eat",
+  "drink",
+  "sit",
+  "lie",
+  "stand",
+  "sleep",
+  "wake",
+  "point",
+  "wave",
+  "touch",
+  "watch",
+  "read",
+  "play",
+  "listen",
+  "cook",
+  "go_to",
+  "stop"
+ ],
+ "locomotion": [
+  "forward",
+  "strafe",
+  "turn",
+  "look_yaw",
+  "look_pitch"
+ ],
+ "outputs": [
+  {
+   "region": "dinov2",
+   "via": "dinov2",
+   "outputs": {
+    "patches": [
+     8,
+     64,
+     768
+    ],
+    "cls": [
+     8,
+     768
+    ]
+   }
+  },
+  {
+   "region": "whisper",
+   "via": "whisper",
+   "outputs": {
+    "frames": [
+     25,
+     1280
+    ]
+   }
+  },
+  {
+   "region": "visual_cortex",
+   "via": "BorrowedVisualCortex.forward",
+   "outputs": {
+    "latent": [
+     2048
+    ],
+    "slots": [
+     8,
+     12,
+     2048
+    ],
+    "patch_attention": [
+     8,
+     12,
+     64
+    ],
+    "identity": [
+     8,
+     12,
+     128
+    ],
+    "reconstruction": [
+     2,
+     64,
+     768
+    ],
+    "decoder_masks": [
+     2,
+     12,
+     64
+    ],
+    "decoded_frames": [
+     2
+    ],
+    "feature_target": [
+     2,
+     64,
+     768
+    ]
+   }
+  },
+  {
+   "region": "auditory_cortex",
+   "via": "BorrowedAuditoryCortex.forward",
+   "outputs": {
+    "frames": [
+     25,
+     2048
+    ],
+    "latent": [
+     2048
+    ],
+    "mel": [
+     161,
+     80
+    ],
+    "feature_reconstruction": [
+     25,
+     1280
+    ],
+    "feature_mask": [
+     25
+    ]
+   }
+  },
+  {
+   "region": "thalamus",
+   "via": "Thalamus.attend",
+   "outputs": {
+    "[0].slots_last": [
+     12,
+     2048
+    ],
+    "[1].frames": [
+     25,
+     2048
+    ]
+   }
+  },
+  {
+   "region": "language_cortex",
+   "via": "LanguageCortex.forward",
+   "outputs": {
+    "tokens": [
+     256,
+     2048
+    ],
+    "latent": [
+     2048
+    ],
+    "padding_mask": [
+     256
+    ],
+    "empty": []
+   }
+  },
+  {
+   "region": "scene_cortex",
+   "via": "SceneCortex.forward",
+   "outputs": {
+    "tokens": [
+     16,
+     2048
+    ],
+    "things": [
+     16
+    ],
+    "body": [
+     2048
+    ],
+    "efference": [
+     2048
+    ],
+    "workspace": [
+     18,
+     2048
+    ],
+    "padding": [
+     18
+    ],
+    "latent": [
+     2048
+    ]
+   }
+  },
+  {
+   "region": "social",
+   "via": "SocialCortex.bond_tokens",
+   "outputs": {
+    "out": [
+     16,
+     2048
+    ]
+   }
+  },
+  {
+   "region": "thalamus",
+   "via": "Thalamus.forward",
+   "outputs": {
+    "out": [
+     2048
+    ]
+   }
+  },
+  {
+   "region": "brainstem",
+   "via": "Brainstem.forward",
+   "outputs": {
+    "out": [
+     2048
+    ]
+   }
+  },
+  {
+   "region": "hippocampus",
+   "via": "Hippocampus.initial_memory",
+   "outputs": {
+    "out": [
+     2816
+    ]
+   }
+  },
+  {
+   "region": "hippocampus",
+   "via": "Linear (memory_to_latent)",
+   "outputs": {
+    "out": [
+     2048
+    ]
+   }
+  },
+  {
+   "region": "hippocampus",
+   "via": "Hippocampus.recall",
+   "outputs": {
+    "out": [
+     8,
+     2048
+    ]
+   }
+  },
+  {
+   "region": "hippocampus",
+   "via": "Linear (retrieval_project)",
+   "outputs": {
+    "out": [
+     3,
+     2048
+    ]
+   }
+  },
+  {
+   "region": "hippocampus",
+   "via": "LayerNorm (retrieval_norm)",
+   "outputs": {
+    "out": [
+     3,
+     2048
+    ]
+   }
+  },
+  {
+   "region": "self_system",
+   "via": "SelfSystem.tokens",
+   "outputs": {
+    "out": [
+     5,
+     2048
+    ]
+   }
+  },
+  {
+   "region": "prefrontal_cortex",
+   "via": "PrefrontalCortex.forward",
+   "outputs": {
+    "latent": [
+     2048
+    ],
+    "tokens": [
+     98,
+     2048
+    ]
+   }
+  },
+  {
+   "region": "hippocampus",
+   "via": "Hippocampus.forward",
+   "outputs": {
+    "out": [
+     2816
+    ]
+   }
+  },
+  {
+   "region": "basal_ganglia",
+   "via": "BasalGanglia.forward",
+   "outputs": {
+    "[0]": [
+     8
+    ],
+    "[1]": []
+   }
+  },
+  {
+   "region": "hypothalamus",
+   "via": "Hypothalamus.regulate",
+   "outputs": {
+    "drive_delta": [
+     3
+    ],
+    "expected_progress": []
+   }
+  },
+  {
+   "region": "lexicon",
+   "via": "Embedding (embedding)",
+   "outputs": {
+    "out": [
+     16,
+     32,
+     2048
+    ]
+   }
+  },
+  {
+   "region": "social",
+   "via": "SocialCortex.read",
+   "outputs": {
+    "out": [
+     16
+    ]
+   }
+  },
+  {
+   "region": "cerebellum",
+   "via": "Cerebellum.predict_next_passive",
+   "outputs": {
+    "out": [
+     2048
+    ]
+   }
+  },
+  {
+   "region": "association",
+   "via": "AssociationCortex.ground_words_to_objects",
+   "outputs": {
+    "alignment": [
+     256,
+     12
+    ],
+    "grounded_words": [
+     256,
+     2048
+    ],
+    "grounded_utterance": [
+     2048
+    ],
+    "binding_strength": [
+     256
+    ]
+   }
+  },
+  {
+   "region": "basal_ganglia",
+   "via": "BasalGanglia.policy",
+   "outputs": {
+    "logits": [
+     8
+    ],
+    "value": [],
+    "probabilities": [
+     8
+    ],
+    "choice": []
+   }
+  },
+  {
+   "region": "self_system",
+   "via": "SelfSystem.observe",
+   "outputs": {
+    "tensor": [
+     24
+    ],
+    "affect.valence": [],
+    "affect.arousal": [],
+    "affect.appraisal_forecast": [
+     4
+    ],
+    "affect.salience": [],
+    "affect.temperature": [],
+    "affect.prosody": [
+     4
+    ],
+    "affect.gain": [
+     2048
+    ],
+    "affect.appraisal": [
+     4
+    ],
+    "agency.predicted": [
+     2816
+    ],
+    "agency.counterfactual": [
+     2816
+    ],
+    "agency.control": [],
+    "introspection.logits": [
+     5
+    ],
+    "introspection.perturbed_logit": [],
+    "introspection.stream_logits": [
+     4
+    ],
+    "introspection.disturbance": [],
+    "affect_targets.valence": [],
+    "affect_targets.arousal": [],
+    "salience": [],
+    "gain": [
+     2048
+    ],
+    "temperature": [],
+    "previous_appraisal": [
+     4
+    ]
+   }
+  },
+  {
+   "region": "inquiry",
+   "via": "InquiryCortex.forward",
+   "outputs": {
+    "prompt": [
+     2048
+    ],
+    "worth": []
+   }
+  },
+  {
+   "region": "language_production",
+   "via": "GraftedSpeech.forward",
+   "outputs": {
+    "out": [
+     257,
+     248320
+    ]
+   }
+  },
+  {
+   "region": "motor_cortex",
+   "via": "MotorCortex.act",
+   "outputs": {
+    "choice.raw": [
+     5
+    ],
+    "choice.verb": [],
+    "choice.target": [],
+    "choice.speak": [],
+    "value": [],
+    "distribution.target_logits": [
+     18
+    ],
+    "distribution.target": [],
+    "distribution.mean": [
+     5
+    ],
+    "distribution.log_std": [
+     5
+    ],
+    "distribution.verb_logits": [
+     23
+    ],
+    "distribution.speak_logit": [],
+    "distribution.value": [],
+    "log_prob": []
+   }
+  },
+  {
+   "region": "action",
+   "via": "action",
+   "outputs": {
+    "out": [
+     33
+    ]
+   }
+  },
+  {
+   "region": "cerebellum",
+   "via": "EfferenceModel (efference)",
+   "outputs": {
+    "things": [
+     16,
+     16
+    ],
+    "things_null": [
+     16,
+     16
+    ],
+    "body": [
+     17
+    ],
+    "body_null": [
+     17
+    ],
+    "control": [
+     16
+    ],
+    "body_control": []
+   }
+  },
+  {
+   "region": "language_production",
+   "via": "GraftedSpeech.generate",
+   "outputs": {
+    "out": [
+     2
+    ]
+   }
+  },
+  {
+   "region": "event_segmenter",
+   "via": "event_segmenter",
+   "outputs": {
+    "out": []
+   }
+  },
+  {
+   "region": "curiosity",
+   "via": "curiosity",
+   "outputs": {
+    "out": []
+   }
+  },
+  {
+   "region": "hippocampus",
+   "via": "Hippocampus.summarize",
+   "outputs": {
+    "out": [
+     2048
+    ]
+   }
+  },
+  {
+   "region": "episodic_store",
+   "via": "episodic_store",
+   "outputs": {
+    "out": [
+     1000000,
+     2048
+    ]
+   }
+  },
+  {
+   "region": "narrative",
+   "via": "NarrativeCortex.forward",
+   "outputs": {
+    "state": [
+     2048
+    ],
+    "trace": [
+     1,
+     2048
+    ],
+    "context": [
+     1,
+     2048
+    ],
+    "predicted_next": [
+     1,
+     2048
+    ]
+   }
+  },
+  {
+   "region": "cerebellum",
+   "via": "Cerebellum.surprise",
+   "outputs": {
+    "out": []
+   }
+  }
+ ],
+ "meta_answers": {
+  "a number read as 1": 18,
+  "a yes/no read as no": 14,
+  "the log-mel measured on the CPU from a silent window": 2,
+  "unique() of the decoded frames returned as they are": 2
+ },
+ "check": {
+  "traced_on": "the tiny brain on the CPU, and this preset on the meta device",
+  "same_connections": true,
+  "only_at_full_size": [],
+  "only_in_tiny": [],
+  "tiny_shapes": {
+   "camera->dinov2|dinov2|video|0|0": [
+    4,
+    3,
+    56,
+    56
+   ],
+   "microphone->whisper|whisper|audio|0|0": [
+    32000
+   ],
+   "dinov2->visual_cortex|BorrowedVisualCortex.forward|features.patches|0|0": [
+    4,
+    16,
+    24
+   ],
+   "dinov2->visual_cortex|BorrowedVisualCortex.forward|features.cls|0|0": [
+    4,
+    24
+   ],
+   "microphone->auditory_cortex|BorrowedAuditoryCortex.forward|waveform|0|0": [
+    32000
+   ],
+   "whisper->auditory_cortex|BorrowedAuditoryCortex.forward|features.frames|0|0": [
+    25,
+    20
+   ],
+   "text->language_cortex|LanguageCortex.forward|tokens|0|0": [
+    24
+   ],
+   "language_cortex->lexicon|Embedding (embedding)|input|0|0": [
+    24
+   ],
+   "lexicon->language_cortex|Embedding (embedding)|\u2192 out|0|1": [
+    24,
+    48
+   ],
+   "world->scene_cortex|SceneCortex.forward|world.words|0|0": [
+    9,
+    2
+   ],
+   "scene_cortex->lexicon|Embedding (embedding)|input|0|0": [
+    9,
+    2
+   ],
+   "lexicon->scene_cortex|Embedding (embedding)|\u2192 out|0|1": [
+    9,
+    2,
+    48
+   ],
+   "world->scene_cortex|SceneCortex.forward|world.names|0|0": [
+    9,
+    2
+   ],
+   "world->scene_cortex|SceneCortex.forward|world.features|0|0": [
+    9,
+    31
+   ],
+   "world->scene_cortex|SceneCortex.forward|world.types|0|0": [
+    9
+   ],
+   "world->scene_cortex|SceneCortex.forward|world.build|0|0": [
+    22
+   ],
+   "world->scene_cortex|SceneCortex.forward|world.body|0|0": [
+    17
+   ],
+   "world->scene_cortex|SceneCortex.forward|world.efference|0|0": [
+    33
+   ],
+   "world->scene_cortex|SceneCortex.forward|world.mask|0|0": [
+    9
+   ],
+   "world->social|SocialCortex.bond_tokens|bonds|0|0": [
+    9,
+    6
+   ],
+   "body_state->thalamus|Thalamus.forward|sensors|0|0": [
+    24
+   ],
+   "world->thalamus|Thalamus.forward|sensors|0|0": [
+    24
+   ],
+   "body_state->brainstem|Brainstem.forward|telemetry|0|0": [
+    8
+   ],
+   "body_state->brainstem|Brainstem.forward|drives|0|0": [
+    3
+   ],
+   "world->brainstem|Brainstem.forward|drives|0|0": [
+    3
+   ],
+   "body_state->brainstem|Brainstem.forward|age_fraction|0|0": [
+    1
+   ],
+   "episodic_store->hippocampus|Hippocampus.recall|store|0|0": [
+    64,
+    48
+   ],
+   "life_memory->hippocampus|Linear (retrieval_project)|input|0|0": [
+    3,
+    48
+   ],
+   "body_state->self_system|SelfSystem.tokens|state|0|0": [
+    24
+   ],
+   "world->self_system|SelfSystem.tokens|state|0|0": [
+    24
+   ],
+   "visual_cortex->prefrontal_cortex|PrefrontalCortex.forward|slots|0|0": [
+    7,
+    48
+   ],
+   "auditory_cortex->prefrontal_cortex|PrefrontalCortex.forward|audio_frames|0|0": [
+    25,
+    48
+   ],
+   "body_state->prefrontal_cortex|PrefrontalCortex.forward|text_tokens|0|0": [
+    24,
+    48
+   ],
+   "language_cortex->prefrontal_cortex|PrefrontalCortex.forward|text_tokens|0|0": [
+    24,
+    48
+   ],
+   "thalamus->prefrontal_cortex|PrefrontalCortex.forward|sensor|0|0": [
+    48
+   ],
+   "brainstem->prefrontal_cortex|PrefrontalCortex.forward|brainstem|0|0": [
+    48
+   ],
+   "hippocampus->prefrontal_cortex|PrefrontalCortex.forward|memory_tokens|0|0": [
+    8,
+    48
+   ],
+   "self_system->prefrontal_cortex|PrefrontalCortex.forward|self_tokens|0|0": [
+    5,
+    48
+   ],
+   "language_cortex->prefrontal_cortex|PrefrontalCortex.forward|text_padding|0|0": [
+    24
+   ],
+   "scene_cortex->prefrontal_cortex|PrefrontalCortex.forward|extra_tokens|0|0": [
+    11,
+    48
+   ],
+   "social->prefrontal_cortex|PrefrontalCortex.forward|extra_tokens|0|0": [
+    11,
+    48
+   ],
+   "scene_cortex->prefrontal_cortex|PrefrontalCortex.forward|extra_padding|0|0": [
+    11
+   ],
+   "prefrontal_cortex->hippocampus|Hippocampus.forward|workspace_latent|0|0": [
+    48
+   ],
+   "hippocampus->basal_ganglia|BasalGanglia.forward|memory|0|0": [
+    40
+   ],
+   "hippocampus->hypothalamus|Hypothalamus.regulate|memory|0|0": [
+    40
+   ],
+   "world->lexicon|Embedding (embedding)|input|0|0": [
+    9,
+    32
+   ],
+   "prefrontal_cortex->social|SocialCortex.read|tokens|0|0": [
+    9,
+    48
+   ],
+   "lexicon->social|SocialCortex.read|words|0|0": [
+    9,
+    48
+   ],
+   "world->social|SocialCortex.read|words|0|0": [
+    9,
+    48
+   ],
+   "world->social|SocialCortex.read|cues|0|0": [
+    9,
+    9
+   ],
+   "hippocampus->cerebellum|Cerebellum.predict_next_passive|memory|0|0": [
+    40
+   ],
+   "visual_cortex->association|AssociationCortex.ground_words_to_objects|object_slots|0|0": [
+    4,
+    7,
+    48
+   ],
+   "language_cortex->association|AssociationCortex.ground_words_to_objects|text_tokens|0|0": [
+    24,
+    48
+   ],
+   "language_cortex->association|AssociationCortex.ground_words_to_objects|text_padding|0|0": [
+    24
+   ],
+   "hippocampus->basal_ganglia|BasalGanglia.policy|memory|0|0": [
+    40
+   ],
+   "hippocampus->self_system|SelfSystem.observe|memory|0|0": [
+    40
+   ],
+   "basal_ganglia->self_system|SelfSystem.observe|action|0|0": [],
+   "prefrontal_cortex->self_system|SelfSystem.observe|workspace|0|0": [
+    48
+   ],
+   "hippocampus->inquiry|InquiryCortex.forward|state|0|0": [
+    48
+   ],
+   "visual_cortex->inquiry|InquiryCortex.forward|entity|0|0": [
+    48
+   ],
+   "hippocampus->language_production|GraftedSpeech.forward|state|0|0": [
+    48
+   ],
+   "text->language_production|GraftedSpeech.forward|tokens|0|0": [
+    24
+   ],
+   "prefrontal_cortex->language_production|GraftedSpeech.forward|context|0|0": [
+    45,
+    48
+   ],
+   "language_production->lexicon|Embedding (embedding)|input|0|0": [],
+   "lexicon->language_production|Embedding (embedding)|\u2192 out|0|1": [
+    48
+   ],
+   "hippocampus->motor_cortex|MotorCortex.act|outputs.memory_latent|0|0": [
+    48
+   ],
+   "prefrontal_cortex->motor_cortex|MotorCortex.act|outputs.workspace|0|0": [
+    48
+   ],
+   "prefrontal_cortex->motor_cortex|MotorCortex.act|outputs.scene_things|0|0": [
+    9,
+    48
+   ],
+   "world->motor_cortex|MotorCortex.act|outputs.scene_build|0|0": [
+    22
+   ],
+   "prefrontal_cortex->motor_cortex|MotorCortex.act|outputs.scene_body|0|0": [
+    48
+   ],
+   "scene_cortex->motor_cortex|MotorCortex.act|outputs.scene_thing_mask|0|0": [
+    9
+   ],
+   "motor_cortex->action|action|choice.raw|0|0": [
+    5
+   ],
+   "motor_cortex->action|action|choice.verb|0|0": [],
+   "motor_cortex->action|action|choice.target|0|0": [],
+   "motor_cortex->action|action|choice.speak|0|0": [],
+   "scene_cortex->cerebellum|EfferenceModel (efference)|things|0|0": [
+    9,
+    48
+   ],
+   "social->cerebellum|EfferenceModel (efference)|things|0|0": [
+    9,
+    48
+   ],
+   "scene_cortex->cerebellum|EfferenceModel (efference)|body|0|0": [
+    48
+   ],
+   "hippocampus->cerebellum|EfferenceModel (efference)|memory|0|0": [
+    40
+   ],
+   "action->cerebellum|EfferenceModel (efference)|action|0|0": [
+    33
+   ],
+   "world->cerebellum|EfferenceModel (efference)|build|0|0": [
+    22
+   ],
+   "hippocampus->language_production|GraftedSpeech.generate|state|0|0": [
+    48
+   ],
+   "prefrontal_cortex->language_production|GraftedSpeech.generate|context|0|0": [
+    45,
+    48
+   ],
+   "hippocampus->episodic_store|episodic_store|episode|0|0": [
+    48
+   ],
+   "visual_cortex->episodic_store|episodic_store|visual|0|0": [
+    10
+   ],
+   "event_segmenter->episodic_store|episodic_store|boundary|0|0": [],
+   "hippocampus->narrative|NarrativeCortex.forward|events|0|0": [
+    1,
+    48
+   ],
+   "hippocampus->hippocampus|Linear (memory_to_latent)|input|1|0": [
+    40
+   ],
+   "hippocampus->thalamus|Thalamus.attend|context|0|0": [
+    48
+   ],
+   "narrative->thalamus|Thalamus.attend|context|1|0": [
+    48
+   ],
+   "self_system->thalamus|Thalamus.attend|context|1|0": [
+    48
+   ],
+   "visual_cortex->thalamus|Thalamus.attend|seen.slots_last|0|0": [
+    7,
+    48
+   ],
+   "auditory_cortex->thalamus|Thalamus.attend|heard.frames|0|0": [
+    25,
+    48
+   ],
+   "action->scene_cortex|SceneCortex.forward|world.efference|1|0": [
+    33
+   ],
+   "self_system->thalamus|Thalamus.forward|sensors|1|0": [
+    24
+   ],
+   "hypothalamus->brainstem|Brainstem.forward|drives|1|0": [
+    3
+   ],
+   "episodic_store->hippocampus|Hippocampus.recall|store|1|0": [
+    64,
+    48
+   ],
+   "self_system->self_system|SelfSystem.tokens|state|1|0": [
+    24
+   ],
+   "thalamus->prefrontal_cortex|PrefrontalCortex.forward|slots|0|0": [
+    7,
+    48
+   ],
+   "thalamus->prefrontal_cortex|PrefrontalCortex.forward|audio_frames|0|0": [
+    25,
+    48
+   ],
+   "narrative->prefrontal_cortex|PrefrontalCortex.forward|memory_tokens|1|0": [
+    8,
+    48
+   ],
+   "hippocampus->hippocampus|Hippocampus.forward|memory|1|0": [
+    40
+   ],
+   "cerebellum->cerebellum|Cerebellum.surprise|predicted|1|0": [
+    48
+   ],
+   "prefrontal_cortex->cerebellum|Cerebellum.surprise|actual|0|0": [
+    48
+   ],
+   "cerebellum->self_system|SelfSystem.observe|surprise|0|0": [],
+   "cerebellum->event_segmenter|event_segmenter|surprise|0|0": [],
+   "cerebellum->curiosity|curiosity|surprise|0|0": [],
+   "episodic_store->episodic_store|episodic_store|store|1|0": [
+    64,
+    48
+   ],
+   "narrative->narrative|NarrativeCortex.forward|state|1|0": [
+    48
+   ]
+  }
+ }
+}

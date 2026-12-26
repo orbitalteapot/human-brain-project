@@ -16,6 +16,7 @@
   "tests/test_body_senses_replay.py": 7.87,
   "tests/test_body_skills.py": 13.52,
   "tests/test_borrowed_senses.py": 13.4,
+  "tests/test_brain_map.py": 9.0,
   "tests/test_build_talk.py": 0.49,
   "tests/test_ci_shards.py": 1.42,
   "tests/test_code_writer.py": 36.0,
