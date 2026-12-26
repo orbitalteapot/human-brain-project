@@ -22,6 +22,8 @@ and scripts/): each test fails without its fix.
   (``ToolBox.save_authored``);
 * an unreadable record of how it improves itself is kept aside and said, with any change to
   its code that was waiting to be measured (``improve.load_improver``);
+* rows practised by day are each taken into the correctness record once, after a redaction
+  mid-log too (``practice.ingest_live``: a line marker, not a byte offset);
 * the ``change`` action reads and offers its voice only files it may change, never a
   protected one nor one outside its repository (``Mind._change_own_code``);
 * a life whose save fails as it stops still leaves the world and closes its memory and its
@@ -463,6 +465,41 @@ def test_an_unreadable_record_of_improving_itself_is_kept_aside_and_said(tmp_pat
     I.save_improver(improver, checkpoint)
     assert aside.exists() and I.load_improver(checkpoint).awaiting is None
     assert capsys.readouterr().out == ""
+
+
+def test_rows_practised_by_day_are_each_taken_in_once_after_a_redaction_mid_log(tmp_path):
+    """How far the night had taken in the practice log was a byte offset; forgetting a person
+    rewrites the log's lines in place (their name redacted), so the offset fell inside a later
+    row (skipped) or before rows already taken (counted twice). And a row still being written
+    when it read the log was passed over for good."""
+    import json
+
+    from brain.agency.practice import ingest_live
+
+    class Record:
+        def __init__(self):
+            self.rows = []
+
+        def record(self, confidence, correct):
+            self.rows.append((confidence, correct))
+
+    log = tmp_path / "life.pt.practice.jsonl"
+
+    def rows(*numbers):
+        return "".join(json.dumps({"where": "live", "held_out": False, "confidence": n / 10,
+                                   "correct": 1.0, "heard": f"Marit Johansen asked question {n}"}) + "\n"
+                       for n in numbers)
+
+    record = Record()
+    log.write_text(rows(1, 2, 3), encoding="utf-8")
+    assert ingest_live(log, record) == 3
+    log.write_text(log.read_text() + rows(4, 5) + rows(6)[:-20], encoding="utf-8")   # 6: half written
+    text = log.read_text(encoding="utf-8")
+    log.write_text(text.replace("Marit Johansen", "[forgotten]"), encoding="utf-8")   # forgetting Marit
+    assert ingest_live(log, record) == 2
+    log.write_text(log.read_text().rsplit("\n", 1)[0] + "\n" + rows(6), encoding="utf-8")   # 6 finished
+    assert ingest_live(log, record) == 1
+    assert [c for c, _ in record.rows] == [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
 
 
 # ------------------------------------------------------------------ changing its code

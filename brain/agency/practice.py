@@ -1392,26 +1392,39 @@ def train_metacognition(trainer, outcomes: Sequence[Outcome], steps: int = 40,
 
 
 def ingest_live(path: Union[str, Path], correctness) -> int:
-    """Rows practised while talking, not yet in the correctness record, put there."""
+    """Rows practised while talking, not yet in the correctness record, put there. Returns how
+    many.
+
+    How far it has taken the log in is kept beside it (``<log>.ingested``) as complete
+    *lines*, not bytes: forgetting a person rewrites the log's lines in place
+    (``brain/research/governance.py``: their name and words redacted), which moves every byte
+    after them but no line, so a byte offset then fell inside a row (skipped) or before rows
+    already taken (counted twice). A line still being written (no newline yet) is left for
+    the next time, not passed over. A marker from before (``offset``) is read as the lines
+    before that byte; one past the end of the log (a log replaced) takes in nothing new."""
     path = Path(path)
     marker = path.with_suffix(path.suffix + ".ingested")
     if not path.exists() or correctness is None:
         return 0
+    data = path.read_bytes()
+    lines = data[: data.rfind(b"\n") + 1].split(b"\n")[:-1]          # complete lines only
     try:
-        offset = int(json.loads(marker.read_text())["offset"])
+        kept = json.loads(marker.read_text())
+        done = int(kept["lines"]) if "lines" in kept else data[: int(kept["offset"])].count(b"\n")
     except (OSError, ValueError, KeyError, TypeError):
-        offset = 0
-    raw = path.read_bytes()
+        done = 0
     count = 0
-    for line in raw[offset:].decode("utf-8", errors="replace").splitlines():
+    for line in lines[min(done, len(lines)):]:
         try:
-            row = json.loads(line)
+            row = json.loads(line.decode("utf-8", errors="replace"))
         except ValueError:
             continue
-        if row.get("where") == "live" and not row.get("held_out"):
+        if isinstance(row, dict) and row.get("where") == "live" and not row.get("held_out"):
             correctness.record(float(row["confidence"]), float(row["correct"]))
             count += 1
-    marker.write_text(json.dumps({"offset": len(raw), "updated": time.time()}))
+    temporary = marker.with_name(marker.name + ".tmp")
+    temporary.write_text(json.dumps({"lines": len(lines), "updated": time.time()}))
+    temporary.replace(marker)
     return count
 
 
