@@ -130,6 +130,12 @@ class InteractionSession:
         self.last_surprise = 0.0
         # What it does when nobody prompts it (brain/autonomy: live.py --autonomous), or None.
         self.autonomy = None
+        # >>> day learning: the cerebellum's predictor and the striatum's critic learning from
+        # each moment's errors (brain/day_learning.py); None: nothing in it learns by day. The
+        # life attaches one (``live_in_world.py``) and gives it the time its ticks have to spare
+        # (``DayLearner.paced``); unpaced, it steps here whenever a step is due.
+        self.day = None
+        # <<< day learning
 
     # ------------------------------------------------------------------ senses
     def see(self, frame: np.ndarray) -> None:
@@ -314,6 +320,13 @@ class InteractionSession:
         )
         self.self_observation = outputs["observation"]
         self.state.interoception = self.self_observation["tensor"].detach().cpu()
+        # >>> day learning: this moment's prediction error and dopamine's error, kept to learn
+        # from (brain/day_learning.py); a step when one is due, unless the life paces it
+        if self.day is not None:
+            self.day.observe(outputs)
+            if not self.day.paced:
+                self.day.work()
+        # <<< day learning
         # >>> continuity: narrative chunk, regulated drives, gain, the monitor's scales
         self.continuity.after(self.state, self.model, outputs, self.self_observation, carried)
         # <<< continuity
