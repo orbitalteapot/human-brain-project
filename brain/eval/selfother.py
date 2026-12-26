@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import math
+import numbers
 import random
 import time
 from pathlib import Path
@@ -284,13 +285,21 @@ def run_selfother(mind, material: Optional[Material] = None, *, per_structure: i
 
 
 # ----------------------------------------------------------------- reporting
+def _f(value: object, spec: str) -> str:
+    """A number as ``spec`` formats it, or ``–`` when there is none: the log writes a value
+    that is not finite as ``null`` (``write_result``), and older logs hold ``NaN``."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+        return format(value, spec)
+    return "–"
+
+
 def _row(label: str, entry: Dict[str, object]) -> str:
     if entry.get("verdict") == INSUFFICIENT:
         return f"  {label:16s} {INSUFFICIENT} (n={entry.get('n', 0)})"
-    line = (f"  {label:16s} {entry['accuracy']:6.1%} vs chance {entry['chance']:.0%} "
-            f"(p={entry['p']:.3f}, n={entry['n']})")
+    line = (f"  {label:16s} {_f(entry['accuracy'], '6.1%')} vs chance {_f(entry['chance'], '.0%')} "
+            f"(p={_f(entry['p'], '.3f')}, n={entry['n']})")
     if "permuted" in entry:
-        line += f"; options shuffled {entry['permuted']['accuracy']:.1%}"
+        line += f"; options shuffled {_f(entry['permuted']['accuracy'], '.1%')}"
     if "belief_verdict" in entry:
         return line + (f" — {entry['verdict']} (pooled: {entry['pooled_verdict']}; the verdict "
                        f"needs false AND true belief above chance in every structure)")
@@ -308,10 +317,10 @@ def section_lines(result: Dict[str, object], title: str) -> List[str]:
             parts = []
             for key in ("false", "true", "false_permuted", "true_permuted"):
                 if key in fb and fb[key].get("verdict") != INSUFFICIENT:
-                    parts.append(f"{key.replace('_', ' ')} {fb[key]['accuracy']:.0%}")
+                    parts.append(f"{key.replace('_', ' ')} {_f(fb[key]['accuracy'], '.0%')}")
             where = fb.get("false", {}).get("answers_where_it_was")
             lines.append(f"      {structure:20s} {' · '.join(parts) or 'too few'}"
-                         + (f" · says 'where it was' {where:.0%} on false belief" if where is not None else "")
+                         + (f" · says 'where it was' {_f(where, '.0%')} on false belief" if where is not None else "")
                          + f" — {fb['verdict']}")
     conf = result.get("confidence")
     if conf:
@@ -324,9 +333,9 @@ def section_lines(result: Dict[str, object], title: str) -> List[str]:
 def _prediction_line(label: str, entry: Dict[str, object]) -> str:
     if entry.get("verdict") == INSUFFICIENT:
         return f"  {label:16s} {INSUFFICIENT}: {entry.get('missing', '')}"
-    controls = ", ".join(f"{k} {v['auroc']:.3f}" for k, v in entry.get("controls", {}).items())
-    return (f"  {label:16s} AUROC {entry['auroc']:.3f} (shuffled {entry['shuffled']:.3f}; "
-            f"{controls}) · Brier {entry['brier']:.3f} — {entry['verdict']}")
+    controls = ", ".join(f"{k} {_f(v['auroc'], '.3f')}" for k, v in entry.get("controls", {}).items())
+    return (f"  {label:16s} AUROC {_f(entry['auroc'], '.3f')} (shuffled {_f(entry['shuffled'], '.3f')}; "
+            f"{controls}) · Brier {_f(entry['brier'], '.3f')} — {entry['verdict']}")
 
 
 def selfother_lines(result: Dict[str, object], trained: bool = True) -> List[str]:
@@ -344,16 +353,32 @@ def selfother_lines(result: Dict[str, object], trained: bool = True) -> List[str
 
 
 def write_result(path: Union[str, Path], result: Dict[str, object]) -> Path:
-    """Append ``result`` to the JSON-lines file at ``path`` (made if missing); the path."""
+    """Append ``result`` to the JSON-lines file at ``path`` (made if missing); the path.
+    A number that is not finite (an AUROC or Brier score of NaN) is written as ``null``:
+    JSON has no NaN, and ``allow_nan=False`` refuses to write one."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(result, default=_plain) + "\n")
+        handle.write(json.dumps(_finite(result), default=_plain, allow_nan=False) + "\n")
     return path
 
 
+def _finite(value):
+    """``value`` with every float in it that is not finite as ``None``. Done before dumping:
+    ``json.dumps`` writes Python's floats itself and never asks ``default`` about them."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {key: _finite(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_finite(item) for item in value]
+    return value
+
+
 def _plain(value):
-    if isinstance(value, float) and not math.isfinite(value):
+    """What JSON cannot hold as it is, as text; a number of another kind (numpy's) that is
+    not finite as ``None``."""
+    if isinstance(value, numbers.Real) and not math.isfinite(float(value)):
         return None
     return str(value)
 
