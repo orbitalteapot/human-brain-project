@@ -20,7 +20,7 @@ import torch
 
 from synthetic_library import LINES, write_library
 from world import Action, World
-from world.api import TICK_SECONDS, VERBS, Observation
+from world.api import TICK_SECONDS, VERBS, Media, Observation
 from world.library import Library, paginate, parse_subtitles, private_address
 
 SOFA_FRONT = (2.8, 2.2, math.pi / 2)        # standing before the sofa, facing it
