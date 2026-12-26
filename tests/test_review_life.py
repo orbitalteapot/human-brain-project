@@ -10,7 +10,8 @@ and scripts/): each test fails without its fix.
   (none changes the width they are kept by: checked, nothing to carry across); and its diary
   and recollections keep the house's clock, as its night does (``diary.house_wall``);
 * its life memory keeps the last line of what it did lately, not of every page it ever read
-  (``LifeMemory._media``);
+  (``LifeMemory._media``), and what it keeps of each thing it saw is bounded where a world
+  never gives an id twice (``LifeMemory._things``, ``Perceiver._measured``);
 * someone who says, or is said to be, a person it knows (its owner above all) is taken for
   them only when what it perceives of them agrees, and nothing of theirs joins that person
   otherwise (``PeopleMemory``: ``identify``, ``perceive``, ``introduce``);
@@ -402,6 +403,34 @@ def test_its_moments_summaries_are_found_after_every_way_the_brain_grows(tmp_pat
         assert int(trainer.cfg.model_dim) == width and summary(1).size == width
         found = life._episode_store(int(trainer.cfg.model_dim)).get(7)
         assert found is not None and float(abs(found - kept.astype("float16")).max()) == 0.0
+    finally:
+        life.close()
+
+
+def test_what_it_keeps_of_each_thing_it_saw_is_bounded_where_ids_are_never_reused(tmp_path, monkeypatch):
+    """A robot's tracker names a thing anew when it sees it again after a while (an id is never
+    given twice): the perceiver's last measured distance and the life memory's last place of
+    every thing it ever saw were kept for as long as it lived."""
+    import numpy as np
+
+    import world.sensors
+    from brain.embodiment import senses
+    from brain.memory.recollection import LifeMemory
+    from world.api import Body, Observation, Seen
+
+    monkeypatch.setattr(senses, "depth_image", lambda obs: np.ones((64, 64), np.float32))
+    monkeypatch.setattr(senses, "measured_distance", lambda *args: 2.0)
+    monkeypatch.setattr(world.sensors, "lens_of", lambda *args: None)
+    perceiver = senses.Perceiver()
+    life = LifeMemory(tmp_path / "memory", block=256, lists=16)
+    try:
+        for n in range(2000):
+            cup = Seen(id=f"cup-{n}", kind="cup", distance=1.0, state={"on": "table"})
+            obs = Observation(agent="Kit", tick=n, clock=10.0, day=0, seen=[cup], body=Body())
+            perceiver._measure(obs)
+            life.observe(obs)
+        assert len(perceiver._measured) <= 512 and "cup-1999" in perceiver._measured
+        assert len(life._things) <= 512 and "cup-1999" in life._things
     finally:
         life.close()
 

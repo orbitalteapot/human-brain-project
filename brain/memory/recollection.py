@@ -111,6 +111,10 @@ FEEL_EVERY = 300.0               # seconds between rows of how it feels, at most
 #: Seconds within which a line the world brought and the turn that answers it, or its own
 #: words said by a turn and heard back from the world, are one line, kept once.
 SAME_LINE = 30.0
+#: Things whose last place it keeps, to write a row only when one moves: past this many the
+#: newest half (a robot's tracker names a thing anew when it is seen again after a while, so
+#: every thing it ever saw was kept for as long as it lived).
+THINGS_KEPT = 512
 #: What a turn puts before words the speech host was unsure of (``live_in_world.py``, so it
 #: can ask again). Kept once, as the words heard, their row marked ``unclear``.
 UNCLEAR = "(unclear) "
@@ -723,7 +727,10 @@ class LifeMemory:
                 continue
             key = item.id
             if self._things.get(key) != (where, self.place):
+                self._things.pop(key, None)                          # the newest last
                 self._things[key] = (where, self.place)
+                if len(self._things) > THINGS_KEPT:
+                    self._things = dict(list(self._things.items())[-(THINGS_KEPT // 2):])
                 self.write({"t": now, "k": "scene", "thing": item.kind, "tid": item.id,
                             "where": where, "text": f"the {item.kind} was {where}"})
 
