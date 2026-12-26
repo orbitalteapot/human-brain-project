@@ -87,7 +87,7 @@ def test_the_cpu_is_read_and_bf16_only_where_it_computes_in_it():
     offloaded = compute.adapt(dataclasses.replace(cfg, param_dtype="bf16"), "offload", new)
     assert offloaded.param_dtype == "fp32" and offloaded.use_8bit_optimizer is False     # fp32 masters
     assert compute.adapt(cfg, "auto") is cfg
-    assert compute.parse("offload") == {"path": "offload", "device": "cuda:0"}
+    assert compute.parse("offload") == {"path": "offload", "device": "cuda:0", "devices": ["cuda:0"]}
     assert compute.parse("offload:cuda:1")["device"] == "cuda:1" and compute.parse("cpu")["device"] == "cpu"
     with pytest.raises(ValueError):
         compute.parse("gpu")
@@ -175,6 +175,27 @@ def test_a_night_steps_gradients_cross_once_a_step(capsys):
           f"{counted[True].grad_bytes_home:,} ({saved:.0%} less)")
 
 
+def test_two_cards_take_contiguous_runs_of_layers_and_compute_what_one_does():
+    plain, moved, cfg = brain_pair()
+    units = offload.units_of(moved)
+    units = [u for u in units if isinstance(u, torch.nn.Linear)] + [u for u in units if not isinstance(u, torch.nn.Linear)]
+    sizes = [offload.unit_bytes(u) for u in units]         # the head first: resident on the first card
+    budget = [sum(sizes[:3]), sum(sizes[3:6])]             # the head and two layers; three layers
+    two = offload.Offload(["cpu", "cpu"], budget=budget, stream_dtype=None).attach(moved)
+    order = [two.units[id(u)] for u in units]
+    assert [(e.card, e.resident) for e in order] == [(0, True)] * 3 + [(1, True)] * 3 + [(1, False)] * 5
+    assert "cpu: 3 layers resident" in two.describe() and "3 layers resident" in two.describe().split(";")[1]
+    state, tokens = torch.randn(1, 64), torch.randint(1, 200, (1, 16))
+    with torch.no_grad():
+        assert torch.equal(plain.language_logits(state, tokens), moved.language_logits(state, tokens))
+    two.retarget(["cpu"], [moved])                         # by day: one card again
+    assert {e.card for e in two.units.values()} == {0} and len(two.devices) == 1
+    with torch.no_grad():
+        assert torch.equal(plain.language_logits(state, tokens), moved.language_logits(state, tokens))
+    assert compute.parse("offload:cuda:0,cuda:1")["devices"] == ["cuda:0", "cuda:1"]
+    assert compute.cards_of(compute.parse("offload:cuda:0,cuda:1"), every_card=False) == ["cuda:0"]
+
+
 def test_streaming_in_bf16_is_the_weights_rounded_to_bf16():
     plain, moved, cfg = brain_pair(tie=False)
     offload.Offload("cpu", budget=0).attach(moved)                                    # bf16 by default
@@ -209,7 +230,7 @@ def _living(tmp_path, cfg, *extra):
     return live_in_world.Living(args, live_in_world.embodied_config(args), torch.device("cpu"))
 
 
-@pytest.mark.parametrize("path", ["cpu", "offload:cpu"])
+@pytest.mark.parametrize("path", ["cpu", "offload:cpu", "offload:cpu,cpu"])
 def test_a_life_lives_its_day_and_its_night_in_ram(tmp_path, path):
     cfg = donor_cfg(param_dtype="bf16")
     living = _living(tmp_path, cfg, "--compute", path)
@@ -227,6 +248,7 @@ def test_a_life_lives_its_day_and_its_night_in_ram(tmp_path, path):
         assert "summary" in result
         if living.offload is not None:                                # by night the trainer's layers first
             assert any(id(u) in living.offload.units for u in offload.units_of(living.trainer.model))
+            assert len(living.offload.devices) == path.count(",") + 1  # every card by night
     finally:
         living.close()
 
@@ -265,6 +287,7 @@ def test_fit_puts_the_brain_in_ram_and_each_part_on_its_card():
     placement = fit.place([owner, laptop])
     assert placement.core == "owner" and placement.path == "offload" and placement.brain_card == "owner:0"
     assert placement.cards["owner"] == {"0": ["brain"], "1": ["world"]}
+    assert placement.brain_night == ["owner:0", "owner:1"]                 # the world's card too, by night
     assert placement.cards["laptop"] == {"0": ["senses"]}
     assert set(placement.cpu_roles["owner"]) == {"asr", "people"} and set(placement.unplaced) == {"teacher"}
     lines = "\n".join(fit.placement_lines([owner, laptop], placement))
@@ -330,7 +353,7 @@ def test_setup_all_on_the_owners_machine_pins_each_part_to_its_card(tmp_path, mo
     assert code == 0
     home = tmp_path / "hbp"
     plan = json.loads((home / "placement.json").read_text())
-    assert plan["brain"] == {"machine": "owner", "mode": "offload", "card": "0", "image": "pascal"}
+    assert plan["brain"] == {"machine": "owner", "mode": "offload", "card": "0", "cards": ["0", "1"], "image": "pascal"}
     assert plan["roles"]["world"]["card"] == "1" and plan["roles"]["senses"]["card"] == "cpu"
     assert plan["pace"] == "lockstep" and plan["roles"]["teacher"] is None and plan["preset"] == "small-donor"
     assert "it lives in this machine's RAM (offload" in capsys.readouterr().out
@@ -345,13 +368,14 @@ def test_setup_all_on_the_owners_machine_pins_each_part_to_its_card(tmp_path, mo
     def card(name):
         return services[name]["deploy"]["resources"]["reservations"]["devices"][0]["device_ids"]
 
-    assert card("life") == ["0"] and card("world") == ["1"]                    # one card each
+    assert card("life") == ["0", "1"] and card("world") == ["1"]               # the 1070 the brain's by night
+    assert services["life"]["environment"]["CUDA_DEVICE_ORDER"] == "PCI_BUS_ID"
     assert "graphics" in services["world"]["deploy"]["resources"]["reservations"]["devices"][0]["capabilities"]
     assert services["life"]["image"] == "hbp:pascal"
     life = (home / "life.env").read_text()
-    assert "--compute offload:cuda:0" in life and "--lockstep" in life and "--preset small-donor" in life
+    assert "--compute offload:cuda:0,cuda:1" in life and "--lockstep" in life and "--preset small-donor" in life
     env = (home / "compose.env").read_text()
-    assert "--pace lockstep" in env and "--quality medium" in env
+    assert "--pace lockstep" in env and "--quality medium" in env and "--rest-render" in env
     assert hbp.images_for(cfg)[:2] == ["hbp:pascal", "hbp-world:pascal"]
 
 

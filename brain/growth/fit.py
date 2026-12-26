@@ -504,6 +504,9 @@ class Placement:
     #: ``cpu`` or ``trip``; and on the offload path the card that computes its heaviest layers.
     path: str = ""
     brain_card: str = ""
+    #: The cards of the core's machine the brain takes too while every being sleeps (its nights,
+    #: its infancy): those that hold only the world, which then draws nothing (``--rest-render``).
+    brain_night: List[str] = field(default_factory=list)
     #: Each machine's cards by index (as nvidia-smi numbers them) and the parts on each; and the
     #: parts each machine runs on its CPU, no card taking them (a machine that holds the brain
     #: in RAM: brain/compute.py).
@@ -722,6 +725,13 @@ def _place_host(core: Machine, counted: Sequence[Machine], out: Placement) -> Pl
         out.roles[core.name].append(role)
         out.on_core.append(role)
     out.roles[core.name].append("gateway")
+    if brain is not None:
+        out.brain_night = [out.brain_card] + [f"{core.name}:{i}" for i, parts in
+                                              sorted((out.cards.get(core.name) or {}).items())
+                                              if parts == ["world"]]
+        if len(out.brain_night) > 1:
+            out.notes.append("by night and in its infancy (every being asleep, the world drawing nothing) the brain "
+                             "takes the world's card too: its layers split across both (brain/offload.py)")
     for machine in counted:
         if machine is not core and not out.roles.get(machine.name):
             out.roles[machine.name] = []

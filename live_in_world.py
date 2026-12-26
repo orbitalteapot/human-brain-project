@@ -477,7 +477,8 @@ class Living:
         # The offload path (brain/offload.py): its heaviest layers computed on a card.
         from brain import compute
 
-        self.offload = compute.offload_for(compute.parse(getattr(args, "compute", "auto")))
+        self.compute = compute.parse(getattr(args, "compute", "auto"))
+        self.offload = compute.offload_for(self.compute)                 # by day its first card
         if self.offload is not None:
             self.offload.attach(model)
             print(f"[compute] {self.offload.describe()}")
@@ -1551,15 +1552,19 @@ class Living:
             self.timing["world_seconds"] += time.perf_counter() - began
 
     def _offload_to(self, model) -> None:
-        """On the offload path, ``model``'s layers resident on the card first (the night's
-        trainer by night, the living brain by day), the other's streamed; else nothing."""
+        """On the offload path, ``model``'s layers resident on its cards first, the other's
+        streamed: by night the night's trainer on every card the life was given (the world draws
+        nothing while it sleeps: --rest-render), by day the living brain on the first; else
+        nothing."""
         offload = getattr(self, "offload", None)
         if offload is None:
             return
-        offload.detach()
-        offload.attach(model)
-        if model is not self.model:
-            offload.attach(self.model)
+        from brain import compute
+
+        night = model is not self.model
+        offload.retarget(compute.cards_of(self.compute, every_card=night),
+                         [model, self.model] if night else [model])
+        print(f"[compute] {'by night' if night else 'by day'}: {offload.describe()}")
 
     def _timed(self, began: float, world_before: float) -> None:
         spent = time.perf_counter() - began

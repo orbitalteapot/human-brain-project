@@ -118,19 +118,21 @@ def cpu_dtype(info: Optional[Dict[str, object]] = None) -> str:
     return "bf16" if info.get("bf16") else "fp32"
 
 
-def parse(path: str) -> Dict[str, str]:
-    """``--compute``'s value as ``{"path", "device"}``: ``auto`` (the device decides, as
-    before), ``cpu``, ``offload`` (the first card) or ``offload:cuda:N``; ValueError for any
-    other."""
+def parse(path: str) -> Dict[str, object]:
+    """``--compute``'s value as ``{"path", "device", "devices"}``: ``auto`` (the device decides,
+    as before), ``cpu``, ``offload`` (the first card), ``offload:cuda:N``, or several cards
+    ``offload:cuda:0,cuda:1`` (by day the first; by night and in its infancy, while the world
+    draws nothing, all of them: ``Offload.retarget``); ValueError for any other."""
     path = (path or "auto").strip().lower()
     if path in ("auto", "cpu"):
-        return {"path": path, "device": "cpu" if path == "cpu" else ""}
+        return {"path": path, "device": "cpu" if path == "cpu" else "", "devices": []}
     if path == "offload" or path.startswith("offload:"):
-        device = path.partition(":")[2] or "cuda:0"
-        if not re.fullmatch(r"cuda(:\d+)?|cpu", device):
-            raise ValueError(f"--compute {path}: offload:cuda:N (the card's index)")
-        return {"path": "offload", "device": device}
-    raise ValueError(f"--compute {path}: one of auto, cpu, offload, offload:cuda:N")
+        devices = [d.strip() for d in (path.partition(":")[2] or "cuda:0").split(",") if d.strip()]
+        for device in devices:
+            if not re.fullmatch(r"cuda(:\d+)?|cpu", device):
+                raise ValueError(f"--compute {path}: offload:cuda:N[,cuda:M] (the cards' indices)")
+        return {"path": "offload", "device": devices[0], "devices": devices}
+    raise ValueError(f"--compute {path}: one of auto, cpu, offload, offload:cuda:N[,cuda:M]")
 
 
 def adapt(cfg, path: str, info: Optional[Dict[str, object]] = None):
@@ -146,25 +148,37 @@ def adapt(cfg, path: str, info: Optional[Dict[str, object]] = None):
     return cfg
 
 
-def offload_for(path: Dict[str, str], log=print):
-    """The ``brain.offload.Offload`` a life on the offload path uses (None on any other, or
-    when its card is not there: then it runs on the CPU, and says so)."""
+def offload_for(path: Dict[str, object], every_card: bool = False, log=print):
+    """The ``brain.offload.Offload`` a life on the offload path uses: its first card (by day), or
+    ``every_card`` it was given (by night, and in its infancy). None on any other path, or when
+    no card is seen (then it runs on the CPU, and says so); a card that is not there is left out."""
     if path.get("path") != "offload":
         return None
     import torch
 
     from .offload import Offload
 
-    device = torch.device(path["device"])
-    if device.type == "cuda" and not torch.cuda.is_available():
-        log(f"[compute] offload to {device}: no card is seen here; the brain computes on the CPU alone")
+    devices = [torch.device(d) for d in (path.get("devices") or [path["device"]])]
+    if any(d.type == "cuda" for d in devices) and not torch.cuda.is_available():
+        log(f"[compute] offload to {', '.join(map(str, devices))}: no card is seen here; the brain computes on "
+            f"the CPU alone")
         return None
-    return Offload(device)
+    seen = [d for d in devices if d.type != "cuda" or (d.index or 0) < torch.cuda.device_count()]
+    if len(seen) < len(devices):
+        log(f"[compute] offload: {len(devices) - len(seen)} of its cards not seen here; it uses the others")
+    return Offload(seen if every_card else seen[:1]) if seen else None
+
+
+def cards_of(path: Dict[str, object], every_card: bool) -> List[str]:
+    """The cards an offload path uses by day (the first) or by night and in its infancy (all)."""
+    devices = list(path.get("devices") or ([path["device"]] if path.get("device") else []))
+    return devices if every_card else devices[:1]
 
 
 def life_args(path: str, device: str = "") -> List[str]:
     """The life's options for a path (``./hbp``'s life.env): ``--device cpu`` and ``--compute``
-    on the CPU and offload paths; nothing on a Spark or a card (``--device auto`` decides)."""
+    on the CPU and offload paths (``device``: its card, or its cards joined by commas); nothing
+    on a Spark or a card (``--device auto`` decides)."""
     if path == "cpu":
         return ["--device", "cpu", "--compute", "cpu"]
     if path == "offload":

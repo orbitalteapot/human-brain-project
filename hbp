@@ -620,6 +620,10 @@ def world_args(cfg: dict) -> str:
     entry = (plan.get("roles") or {}).get("world") or {}
     if entry.get("card") not in (None, "cpu") and placed_here(cfg).get("world"):
         words += ["--quality", "medium"]        # what a card of 8 GB holds (brain/machines.py WORLD_GB)
+        brain = plan.get("brain") or {}
+        card = str(entry["card"])
+        if brain.get("machine") == entry.get("machine") and card in brain_cards(brain) and card != str(brain.get("card")):
+            words += ["--rest-render"]          # its card is the brain's while every being sleeps
     if world.get("args"):
         words += shlex.split(world["args"])
     return " ".join(words)
@@ -666,7 +670,15 @@ def life_env(cfg: dict) -> Dict[str, object]:
     if mode:
         # The brain in this machine's RAM (placement.json): on the CPU, or its heaviest layers on its
         # pinned card (inside the life's container its only GPU, cuda:0); its world waits for it.
-        words += ["--device", "cpu", "--compute", "cpu" if mode == "cpu" else "offload:cuda:0"]
+        if mode == "cpu":
+            words += ["--device", "cpu", "--compute", "cpu"]
+        else:
+            # Inside its container its cards are cuda:0, cuda:1 ... by index; its day card first.
+            brain = placed_here(cfg).get("brain") or {}
+            cards = brain_cards(brain)
+            day = str(brain.get("card", cards[0] if cards else "0"))
+            inside = [f"cuda:{cards.index(c)}" for c in [day] + [c for c in cards if c != day] if c in cards]
+            words += ["--device", "cpu", "--compute", "offload:" + ",".join(inside or ["cuda:0"])]
     if (cfg.get("placement") or {}).get("pace") == "lockstep":
         words += ["--lockstep"]
     if spark.get("life_args"):
@@ -1596,8 +1608,16 @@ def card_pins(cfg: dict) -> Dict[str, str]:
         service = PLACED.get(part)
         if not service or service == "gateway" or (part == "brain" and entry.get("mode") != "offload"):
             continue
-        out[service] = str(entry.get("card", "cpu"))
+        out[service] = ",".join(brain_cards(entry)) if part == "brain" else str(entry.get("card", "cpu"))
     return out
+
+
+def brain_cards(entry: dict) -> List[str]:
+    """The cards the plan gives the brain on the offload path (``cards``, by night and in its
+    infancy; else its one ``card``), as nvidia-smi numbers them, in order: by index, as the life's
+    container sees them (its CUDA counts them in PCI order)."""
+    cards = [str(c) for c in (entry.get("cards") or [entry.get("card", "0")]) if str(c) != "cpu"]
+    return sorted(dict.fromkeys(cards), key=lambda c: int(c) if c.isdigit() else 0)
 
 
 def helper_tag(cfg: dict) -> str:
@@ -1627,12 +1647,13 @@ def cards_overlay(cfg: dict) -> Optional[dict]:
         capabilities = (["gpu", "graphics", "compute", "utility", "display"] if service == "world"
                         else ["gpu", "compute", "utility"])
         entry: dict = {"deploy": {"resources": {"reservations": {"devices": [
-            {"driver": "nvidia", "device_ids": [card], "capabilities": capabilities}]}}}}
+            {"driver": "nvidia", "device_ids": card.split(","), "capabilities": capabilities}]}}}}
         if service in ("features", "asr", "teacher"):
             entry["image"] = f"hbp:{helper}"
             entry["environment"] = {"HBP_DEVICE": "cuda"}
         if service == "life":
-            entry["environment"] = {"NVIDIA_DRIVER_CAPABILITIES": "compute,utility"}
+            # Its cards in PCI order inside, as nvidia-smi numbers them outside (not fastest first).
+            entry["environment"] = {"NVIDIA_DRIVER_CAPABILITIES": "compute,utility", "CUDA_DEVICE_ORDER": "PCI_BUS_ID"}
         services[service] = entry
     return {"services": services}
 
@@ -1650,6 +1671,9 @@ def placement_from_fit(result: dict, chosen: str, mode: str = "") -> dict:
     brain: dict = {"machine": core, "mode": {"spark": "resident", "card": "resident"}.get(path, path)}
     if path == "offload" and placement.get("brain_card"):
         brain["card"] = placement["brain_card"].rsplit(":", 1)[1]
+        night = [c.rsplit(":", 1)[1] for c in placement.get("brain_night") or [] if c.startswith(f"{core}:")]
+        if len(night) > 1:
+            brain["cards"] = night            # by night and in its infancy: the world's card too
     elif path == "cpu":
         brain["card"] = "cpu"
 
