@@ -362,7 +362,7 @@ def test_the_world_takes_its_library_from_the_home_network_only():
     finally:
         out = world.output()
         world.close()
-    assert "203.0.113.5:8700 is not on the home network" in out, out[-3000:]
+    assert "203.0.113.5 is not on the home network" in out, out[-3000:]
     assert "SCRIPT ERROR" not in out, out[-3000:]
 
 
@@ -503,3 +503,54 @@ def test_the_godot_home_check_reads_the_address_not_its_text():
     line = next((x for x in done.stdout.splitlines() if x.startswith("CHECKS ")), None)
     assert line is not None, done.stdout[-3000:] + done.stderr[-3000:]
     assert json.loads(line[len("CHECKS "):])["home"] == {a: private_address(a) for a in ADDRESSES}
+
+
+@needs_godot
+def test_named_hosts_are_resolved_once_and_their_address_used():
+    """The library, the ASR host, a person's model and the research API are named by the
+    owner (http://localhost:PORT here): the name is resolved once, every address it has is
+    checked against the home network, and the requests go to that address with the name in
+    their Host header. Godot's HTTP client resolved a name of four letters or more again for
+    every request, after the check: a name made to resolve to a home address for the check
+    and to an internet one after (DNS rebinding) would have taken the calls (the research
+    token, the owner's voice) off the home network. The stand-in sees the name in Host."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    hosts = []
+
+    class Standin(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 - the http.server name
+            hosts.append((self.path, self.headers.get("Host")))
+            body = json.dumps({"items": [], "sessions": []}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Standin)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        done = subprocess.run([GODOT, "--headless", "--path", str(PROJECT), "--script", str(CHECKS), "--", "pinned",
+                               str(port)], capture_output=True, text=True, timeout=120)
+    finally:
+        server.shutdown()
+        server.server_close()
+    said = done.stdout + done.stderr
+    assert "SCRIPT ERROR" not in said, said[-3000:]
+    line = next((x for x in done.stdout.splitlines() if x.startswith("CHECKS ")), None)
+    assert line is not None, said[-3000:]
+    out = json.loads(line[len("CHECKS "):])
+    host = [f"Host: localhost:{port}"]
+    assert out["library"] == [f"http://127.0.0.1:{port}", host]
+    assert out["asr"] == [f"http://127.0.0.1:{port}/v1", host, "on"]
+    assert out["mind"] == [f"http://127.0.0.1:{port}/v1", host]
+    assert out["research"] == [f"http://127.0.0.1:{port}", host, True]
+    assert "203.0.113.7, not on the home network" in out["rebinding"]
+    assert out["home"] == ["https://192.168.1.20:8700/x", ["Host: library.example:8700"], "library.example", ""]
+    assert ("/catalogue", f"localhost:{port}") in hosts and ("/api/research/sessions", f"localhost:{port}") in hosts

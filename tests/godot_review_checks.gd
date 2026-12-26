@@ -12,6 +12,11 @@
 #            _physics_process
 #   peers NOT_HOME OWN ADDRESS...   (headless will do) minds.gd home_peer for each address,
 #            with HBP_NOT_HOME and HBP_HOME_NETS as given ("-" for none), and home_address
+#   pinned PORT   (headless will do) where the library, the ASR host, a person's model and
+#            the research API send their requests when named http://localhost:PORT (a name,
+#            resolved once to 127.0.0.1): the URL each request goes to and its Host header;
+#            and address.gd for_home with a stand-in resolver (a rebinding name: one address
+#            on the home network, one on the internet)
 extends SceneTree
 
 const WorldScript = preload("res://scripts/world.gd")
@@ -58,6 +63,8 @@ func _main() -> void:
 			out = await _drawn()
 		"peers":
 			out = _peers(argv.slice(1))
+		"pinned":
+			out = await _pinned(int(argv[1]))
 		_:
 			out = {"error": "no mode %s" % argv[0]}
 	print("CHECKS " + JSON.stringify(out))
@@ -137,3 +144,59 @@ func _peers(args: PackedStringArray) -> Dictionary:
 		peer[address] = Minds.home_peer(address, not_home, own)
 		home[address] = Minds.home_address(address)
 	return {"peer": peer, "home": home}
+
+
+## The visit client, as far as the research side asks it: its name, its talk log, its options.
+class FakeVisit:
+	extends Node
+	var my_name := "Anna"
+	var args := {}
+	var media_view = null
+	var said: Array = []
+
+	## The talk log: kept.
+	func _log(text: String) -> void:
+		said.append(text)
+
+
+## A person, as far as minds.gd endpoint_for asks: their name and their card.
+class FakePerson:
+	extends RefCounted
+	var agent := {"name": "Marit"}
+	var character := {}
+
+
+## Each caller's request target for a name (localhost) on PORT, and for_home's verdicts with
+## a stand-in resolver.
+func _pinned(port: int) -> Dictionary:
+	var base := "http://localhost:%d" % port
+	var out := {}
+	var lib = load("res://scripts/library.gd").new()
+	root.add_child(lib)
+	lib.setup(base)
+	out["library"] = [lib.url, Array(lib._target.get("headers", PackedStringArray()))]
+	var net = load("res://scripts/net_server.gd").new()       # not in the tree: it would drive a world
+	net.use_asr(base + "/v1")
+	out["asr"] = [str(net.asr_target.get("url", "")), Array(net.asr_target.get("headers", PackedStringArray())), net.asr_state]
+	net.free()
+	var mind = Minds.make({"mind": base + "/v1"})
+	root.add_child(mind)
+	var person := FakePerson.new()
+	var e: Dictionary = mind.endpoint_for(person)
+	out["mind"] = [str(e.get("url", "")), Array(e.get("target", {}).get("headers", PackedStringArray()))]
+	var visit := FakeVisit.new()
+	root.add_child(visit)
+	var research = load("res://scripts/visit_research.gd").new()
+	visit.add_child(research)
+	research.setup(visit, {"research": base, "research_token": "t".repeat(40)})
+	out["research"] = [str(research._target.get("url", "")), Array(research._target.get("headers", PackedStringArray())),
+		research.on]
+	var Address = load("res://scripts/address.gd")
+	var rebinding := func(_name: String) -> Array: return ["192.168.1.20", "203.0.113.7"]
+	var home := func(_name: String) -> Array: return ["192.168.1.20"]
+	out["rebinding"] = Address.for_home("http://library.example:8700", rebinding)["error"]
+	var pinned: Dictionary = Address.for_home("https://library.example:8700/x", home)
+	out["home"] = [pinned["url"], Array(pinned["headers"]), pinned["tls_name"], pinned["error"]]
+	for _i in 30:
+		await process_frame                    # the catalogue and the sessions asked for, answered
+	return out

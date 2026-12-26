@@ -27,6 +27,7 @@ extends Node
 
 const C = preload("res://scripts/consts.gd")
 const Days = preload("res://scripts/household_days.gd")
+const Address = preload("res://scripts/address.gd")
 
 # Words that follow "I'm", "call me" or "my name is" without being a name: "I'm not sure",
 # "I'm fine", "I'm back", "call me later". The soak heard "Nice to meet you, Not." 1,490 times
@@ -64,6 +65,7 @@ var checked: Dictionary = {}           # endpoint base -> seconds when last prob
 var refused: Dictionary = {}           # endpoint bases outside the home network (said once)
 var _ready_replies: Dictionary = {}   # person agent id -> [text]
 var _pending: Dictionary = {}         # person agent id -> count
+var _pins: Dictionary = {}            # endpoint base -> where its requests go (address.gd for_home), resolved once
 
 
 ## The world's mind node from the command line's options: "llm" when --mind is an http URL
@@ -263,27 +265,6 @@ static func home_peer(address: String, not_home: Array = [], own: Array = []) ->
 	return true
 
 
-## Isolated: the being's world never reaches the internet. An endpoint must be a home
-## address, or a name that resolves only to home addresses.
-static func home_network(base: String) -> bool:
-	var host = base.get_slice("://", 1).get_slice("/", 0)
-	if host.begins_with("["):
-		host = host.get_slice("]", 0).trim_prefix("[")
-	elif host.count(":") == 1:
-		host = host.get_slice(":", 0)
-	if host == "":
-		return false
-	if host.is_valid_ip_address():
-		return home_address(host)
-	var found = IP.resolve_hostname_addresses(host)
-	if found.is_empty():
-		return false
-	for address in found:
-		if not home_address(address):
-			return false
-	return true
-
-
 ## How the people's models are used when they only talk: the household file's "minds".
 func load_settings() -> void:
 	var People = load("res://scripts/people.gd")
@@ -298,8 +279,12 @@ func load_settings() -> void:
 ## The person's own "mind" on their card in the household file; else --mind. {} means
 ## templates.
 ##
-## {"base", "model", "key_env"} otherwise. An endpoint off the home network is refused (said
-## once) and the person talks with templates.
+## {"base", "url", "target", "model", "key_env"} otherwise: ``target`` is where its requests
+## go (address.gd for_home: its name resolved once and every address checked, the requests
+## to that address with the name in their Host header, never to whatever the name resolves
+## to later), ``url`` its base there. An endpoint off the home network (or whose name does
+## not resolve, tried again next time) is refused (said once) and the person talks with
+## templates.
 func endpoint_for(person) -> Dictionary:
 	var name_: String = person.agent.name
 	var spec: Dictionary = {}
@@ -311,13 +296,18 @@ func endpoint_for(person) -> Dictionary:
 	if not base_of(str(spec.get("url", ""))).begins_with("http"):
 		return {}
 	var b = base_of(str(spec["url"]))
-	if not home_network(b):
-		if not refused.has(b):
-			refused[b] = true
-			print("  %s talks with templates: %s is not on the home network (the world never reaches the internet)" % [
-				name_, b])
-		return {}
-	return {"base": b, "model": str(spec.get("model", model)), "key_env": str(spec.get("key_env", key_env))}
+	var target: Dictionary = _pins.get(b, {})
+	if target.is_empty():
+		target = Address.for_home(b)
+		if str(target["error"]) != "":
+			if not refused.has(b):
+				refused[b] = true
+				print("  %s talks with templates: %s is not on the home network (the world never reaches the internet; %s)" % [
+					name_, b, target["error"]])
+			return {}
+		_pins[b] = target
+	return {"base": b, "url": str(target["url"]).trim_suffix("/"), "target": target,
+		"model": str(spec.get("model", model)), "key_env": str(spec.get("key_env", key_env))}
 
 
 ## Probe every configured endpoint once the world has its people (and its household file).
@@ -348,10 +338,11 @@ func probe(endpoint: Dictionary, who: String = "") -> void:
 	var http = HTTPRequest.new()
 	http.timeout = minf(timeout, 5.0)
 	add_child(http)
-	var headers = []
+	var headers = Array(endpoint["target"].get("headers", PackedStringArray()))
 	var kv: String = endpoint.get("key_env", "")
 	if kv != "" and OS.has_environment(kv):
 		headers.append("Authorization: Bearer " + OS.get_environment(kv))
+	Address.prepare(http, endpoint["target"])
 	http.request_completed.connect(func(result: int, code: int, _h, _data: PackedByteArray):
 		var ok = result == HTTPRequest.RESULT_SUCCESS and code >= 200 and code < 300
 		var was = reachable.get(b, null)
@@ -363,7 +354,7 @@ func probe(endpoint: Dictionary, who: String = "") -> void:
 				print("  %s talks with templates: %s does not answer (tried again in %d s)" % [
 					who if who != "" else "a person", b, int(retry_seconds)])
 		http.queue_free())
-	if http.request(b + "/models", headers, HTTPClient.METHOD_GET) != OK:
+	if http.request(str(endpoint["url"]) + "/models", PackedStringArray(headers), HTTPClient.METHOD_GET) != OK:
 		reachable[b] = false
 		http.queue_free()
 
@@ -389,7 +380,7 @@ func reply(person, speaker, text: String) -> String:
 	if not e.is_empty():
 		var b: String = e["base"]
 		if bool(reachable.get(b, false)):
-			_ask_llm(person, speaker, text, b, e["model"], str(e["key_env"]))
+			_ask_llm(person, speaker, text, e)
 			return ""
 		if Time.get_ticks_msec() / 1000.0 - float(checked.get(b, -1e9)) >= retry_seconds:
 			probe(e, person.agent.name)              # not answering: templates, and try again later
@@ -603,9 +594,13 @@ func _facts(person) -> String:
 ## answer comes in a later frame and is queued for ``poll``, guarded (a line claiming to be
 ## human, or revealing a model, is replaced) and cut to 300 characters. On failure or an
 ## empty answer the template's reply is queued instead, and the endpoint is marked
-## unreachable until it is probed again. ``key_var`` names the environment variable holding
-## the endpoint's key: the person's card's own ``key_env``, else --mind-key-env.
-func _ask_llm(person, speaker, text: String, endpoint: String, model_name: String, key_var: String) -> void:
+## unreachable until it is probed again. ``endpoint`` is ``endpoint_for``'s: the request goes
+## to its pinned address (on the home network, checked when it was resolved); its
+## ``key_env`` names the environment variable holding the endpoint's key (the person's
+## card's own, else --mind-key-env).
+func _ask_llm(person, speaker, text: String, endpoint: Dictionary) -> void:
+	var base: String = endpoint["base"]
+	var key_var := str(endpoint["key_env"])
 	var world = person.world
 	var me = person.agent
 	var who: String = speaker.name if me.known.has(speaker.id) else "someone you don't know yet"
@@ -618,20 +613,17 @@ func _ask_llm(person, speaker, text: String, endpoint: String, model_name: Strin
 	for line in person.history.slice(maxi(0, person.history.size() - 8)):
 		messages.append({"role": "assistant" if line[0] == me.name else "user", "content": "%s: %s" % [line[0], line[1]] if line[0] != me.name else str(line[1])})
 	messages.append({"role": "user", "content": "%s: %s" % [who, text]})
-	var body = JSON.stringify({"model": model_name, "messages": messages, "max_tokens": max_tokens, "temperature": 0.7})
+	var body = JSON.stringify({"model": endpoint["model"], "messages": messages, "max_tokens": max_tokens, "temperature": 0.7})
 	var headers = ["Content-Type: application/json"]
+	headers.append_array(Array(endpoint["target"].get("headers", PackedStringArray())))
 	if key_var != "" and OS.has_environment(key_var):       # the endpoint's own key, as the probe sends
 		headers.append("Authorization: Bearer " + OS.get_environment(key_var))
 	var http = HTTPRequest.new()
 	http.timeout = timeout
 	add_child(http)
+	Address.prepare(http, endpoint["target"])
 	var fallback = answer(person, speaker, text)
 	var id: String = me.id
-	if not home_network(endpoint):
-		push_warning("refused %s's model endpoint %s: not on the home network" % [me.name, endpoint])
-		_ready_replies.get_or_add(id, []).append(fallback)
-		http.queue_free()
-		return
 	_pending[id] = int(_pending.get(id, 0)) + 1
 	http.request_completed.connect(func(result: int, code: int, _h, data: PackedByteArray):
 		var said = ""
@@ -643,12 +635,12 @@ func _ask_llm(person, speaker, text: String, endpoint: String, model_name: Strin
 					said = said.substr(me.name.length() + 1).strip_edges()
 		if said == "":
 			said = fallback
-			reachable[endpoint] = false            # it failed: templates until it answers again
+			reachable[base] = false                # it failed: templates until it answers again
 		said = People.guard(said, me.name)[0]
 		_ready_replies.get_or_add(id, []).append(said.left(300))
 		_pending[id] = int(_pending.get(id, 1)) - 1
 		http.queue_free())
-	var err = http.request(endpoint + "/chat/completions", headers, HTTPClient.METHOD_POST, body)
+	var err = http.request(str(endpoint["url"]) + "/chat/completions", PackedStringArray(headers), HTTPClient.METHOD_POST, body)
 	if err != OK:
 		_ready_replies.get_or_add(id, []).append(fallback)
 		http.queue_free()

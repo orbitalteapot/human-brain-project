@@ -84,10 +84,10 @@ extends Node
 const C = preload("res://scripts/consts.gd")
 const Scenarios = preload("res://scripts/scenarios.gd")
 const People = preload("res://scripts/people.gd")
-const Minds = preload("res://scripts/minds.gd")
 const House = preload("res://scripts/house.gd")
 const NetGate = preload("res://scripts/net_gate.gd")
 const NetJoin = preload("res://scripts/net_join.gd")
+const Address = preload("res://scripts/address.gd")
 const MAX_FAILURES := 5
 const MAX_SESSIONS := 32
 # A connection the world closed is dropped this long after, answered or not: Godot's
@@ -105,6 +105,7 @@ var admin_token = ""
 var admin_token_file = ""
 var asr_url = ""
 var asr_state = "off"             # off | on | refused (told to admin "hello")
+var asr_target: Dictionary = {}   # where its requests go: address.gd for_home's
 var _acc = 0.0
 var _capture_queue: Array = []
 var _status: Label
@@ -213,14 +214,7 @@ func start(the_world, options: Dictionary) -> bool:
 		"may join as 'guest N'" if join.allow_guests else "are not let in (--allow-guests)"])
 	if not gate.start():
 		return false                         # why is said (net_gate.gd)
-	asr_url = str(options.get("asr", "")).trim_suffix("/")
-	if asr_url != "" and not (asr_url.begins_with("http") and Minds.home_network(asr_url)):
-		print("No ASR: %s is not on the home network (the world never reaches the internet); visitors' voices are heard as sound only" % asr_url)
-		asr_url = ""
-		asr_state = "refused"
-	elif asr_url != "":
-		asr_state = "on"
-		print("Visitors' speech becomes words through %s/audio/transcriptions" % asr_url)
+	use_asr(str(options.get("asr", "")))
 	var bind = str(options.get("bind", "*"))
 	var err = server.listen(port, bind)
 	if err != OK:
@@ -237,6 +231,30 @@ func start(the_world, options: Dictionary) -> bool:
 		_status.add_theme_font_size_override("font_size", 14)
 		layer.add_child(_status)
 	return true
+
+
+## The ASR host the owner's voice goes to (--asr), if it may be used: an http address on the
+## home network, its name resolved once here and every address it has checked (address.gd
+## for_home); the requests go to that address with the name in their Host header, never to
+## whatever the name resolves to later. Otherwise visitors' voices are heard as sound only
+## (``asr_state`` "refused"; "off" with none given).
+func use_asr(url: String) -> void:
+	asr_url = url.strip_edges().trim_suffix("/")
+	asr_target = {}
+	asr_state = "off"
+	if asr_url == "":
+		return
+	var target: Dictionary = Address.for_home(asr_url) if asr_url.begins_with("http") \
+		else {"error": "not an http address"}
+	if str(target["error"]) != "":
+		print("No ASR: %s is not on the home network (the world never reaches the internet; %s); visitors' voices are heard as sound only" % [
+			asr_url, target["error"]])
+		asr_url = ""
+		asr_state = "refused"
+		return
+	asr_target = target
+	asr_state = "on"
+	print("Visitors' speech becomes words through %s/audio/transcriptions" % asr_url)
 
 
 ## The admin token when none was given: the one in the owner's token file if there is
@@ -1149,6 +1167,7 @@ func _transcribe_next(speaker: String) -> void:
 	var http = HTTPRequest.new()
 	http.timeout = 30.0
 	add_child(http)
+	Address.prepare(http, asr_target)
 	http.request_completed.connect(func(result: int, code: int, _h, data: PackedByteArray):
 		if result == HTTPRequest.RESULT_SUCCESS and code >= 200 and code < 300:
 			var parsed = JSON.parse_string(data.get_string_from_utf8())
@@ -1166,7 +1185,9 @@ func _transcribe_next(speaker: String) -> void:
 			print("ASR: %s did not answer (result %d, HTTP %d): %s was heard as sound only" % [asr_url, result, code, speaker])
 		http.queue_free()
 		_transcribe_next(speaker))
-	var err := http.request_raw(asr_url + "/audio/transcriptions", ["Content-Type: multipart/form-data; boundary=" + boundary],
+	var headers := PackedStringArray(["Content-Type: multipart/form-data; boundary=" + boundary])
+	headers.append_array(asr_target.get("headers", PackedStringArray()))
+	var err := http.request_raw(str(asr_target.get("url", asr_url)).trim_suffix("/") + "/audio/transcriptions", headers,
 		HTTPClient.METHOD_POST, body)
 	if err != OK:
 		print("ASR: cannot ask %s (error %d): %s was heard as sound only" % [asr_url, err, speaker])

@@ -35,19 +35,22 @@ var _target: Dictionary = {}      # address.gd's for_http: the Host header a sho
 ## goes by its address, address.gd) and asks for the catalogue. ``loaded`` is emitted when
 ## the answer comes, or the request fails: ``loaded_ok`` is set either way, with no items
 ## after a failure. With no address there is no library and nothing is asked; an address off
-## the home network (minds.gd home_network, as for an ASR host or a person's model) is
-## refused, said, and there is none either: the being's world never reaches the internet.
+## the home network (address.gd for_home: a name resolved once, every address it has checked,
+## as for an ASR host or a person's model) is refused, said, and there is none either: the
+## being's world never reaches the internet.
 func setup(base_url: String) -> void:
 	url = base_url.strip_edges().trim_suffix("/")
 	if url != "" and not url.contains("://"):
 		url = "http://" + url
-	if url != "" and not load("res://scripts/minds.gd").home_network(url):
-		print("library: %s is not on the home network (the world never reaches the internet): no library" % url)
-		url = ""
 	if url != "":
-		# A host Godot's HTTP client takes: a short name ("pc") by its address (address.gd).
-		_target = Address.for_http(url)
-		if str(_target["error"]) == "":
+		# Its address, resolved once and checked (address.gd for_home): the calls go there, with
+		# the name in their Host header, never to whatever the name resolves to later.
+		_target = Address.for_home(url)
+		if str(_target["error"]) != "":
+			print("library: %s refused: %s (the world never reaches the internet); no library" % [url, _target["error"]])
+			url = ""
+			_target = {}
+		else:
 			url = str(_target["url"]).trim_suffix("/")
 	if url == "":
 		return

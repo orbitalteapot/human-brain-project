@@ -20,7 +20,8 @@
 # Every call is an HTTPRequest: the visit never waits for one. Writes go one at a time,
 # in order (a session begins before its markers). The token is sent only in the
 # Authorization header, to the research address checked against the home network (the
-# ranges of minds.gd home_address), with no redirects; it is never shown or logged.
+# ranges of minds.gd home_address; a name resolved once and its address used from then on:
+# address.gd for_home), with no redirects; it is never shown or logged.
 #
 # The welfare pause: after a welfare rule ended a session for sustained pain or distress,
 # no session may begin until after the entity's next night, and the API answers a begin
@@ -29,7 +30,6 @@
 # tries again (the owner may have lifted it).
 extends Node
 
-const Minds = preload("res://scripts/minds.gd")
 const Address = preload("res://scripts/address.gd")
 
 const POLL_SECONDS := 1.0
@@ -94,18 +94,17 @@ func setup(the_visit, options: Dictionary) -> void:
 	if scheme != "http" and scheme != "https":
 		_refuse("research: %s is not an http address: research mode is off" % base)
 		return
-	if not Minds.home_network(base):
-		_refuse("research: %s is not on the home network: refused, research mode is off" % base)
+	# The name is resolved once, here, every address it has is checked, and the calls go to
+	# that address with the name in their Host header (address.gd for_home): a name made to
+	# resolve elsewhere after the check never takes the token off the home network (and
+	# Godot's HTTP client takes no host shorter than four letters, http://vm:8080, at all).
+	_target = Address.for_home(base)
+	var why := str(_target["error"])
+	if why.contains("not on the home network"):
+		_refuse("research: %s is not on the home network: refused, research mode is off (%s)" % [base, why])
 		return
-	# Godot's HTTP client takes no host shorter than four letters (http://vm:8080): such a
-	# name is resolved once, here, its address checked again, and the calls go there with
-	# the name in their Host header (address.gd).
-	_target = Address.for_http(base)
-	if str(_target["error"]) != "":
-		_refuse("research: %s: %s: research mode is off" % [base, _target["error"]])
-		return
-	if str(_target["address"]) != "" and not Minds.home_address(str(_target["address"])):
-		_refuse("research: %s is not on the home network: refused, research mode is off" % base)
+	if why != "":
+		_refuse("research: %s: %s: research mode is off" % [base, why])
 		return
 	_token = str(options.get("research_token", "")) if options.get("research_token", true) is String else ""
 	if _token == "" and options.has("research_token_file"):
