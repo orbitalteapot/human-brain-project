@@ -445,6 +445,39 @@ def test_a_life_answers_the_line_said_to_it(tmp_path, monkeypatch):
     assert "Anna" in answered and "Marit" not in answered, living.replies
 
 
+
+def test_the_life_keeps_the_names_it_knows_and_the_words_it_met_across_a_restart(tmp_path):
+    """Two more things the life held only in memory: the names its addressee has heard people
+    go by (``names_other``), and the words its computer met, with how often (what it wonders
+    about), with its last look-ups. Saved with the rest of its state, they are back after a
+    restart from the same folders."""
+    import live_in_world
+    import torch
+    from test_embodiment import tiny
+
+    args = SimpleNamespace(
+        world="fake", checkpoint=tmp_path / "brain.pt", state=tmp_path / "world.state",
+        name="Kit", kind="being", window="01:00-05:00", corpora=tmp_path / "corpora",
+        journal=tmp_path / "journal.txt", workspace=tmp_path / "workspace", voice="",
+        consult=[], no_mind=False, fast=True, total_steps=100, seed=0, owner="Owner")
+    cfg = tiny("text,scene")
+    living = live_in_world.Living(args, cfg, torch.device("cpu"))
+    obs = Observation(agent="Kit", tick=1, clock=10.0, day=0,
+                      heard=[Heard("Anna", "the quokka sleeps under the eucalyptus", 0.0, 1.0, 1.0)])
+    living.addressee.choose(obs, name="Kit", owner="Owner")
+    living.computer.observe(obs)
+    assert "anna" in living.addressee.names and living.computer.vocabulary["quokka"] == 1
+    living.save()
+    living.close()
+
+    again = live_in_world.Living(args, cfg, torch.device("cpu"))
+    try:
+        assert "anna" in again.addressee.names
+        assert again.computer.vocabulary["quokka"] == 1 and "eucalyptus" in again.computer.wondering()
+    finally:
+        again.close()
+
+
 # ------------------------------------------------------------- the realistic world --
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_realistic_world import GodotWorld, needs_godot  # noqa: E402
