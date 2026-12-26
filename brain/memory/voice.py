@@ -62,6 +62,9 @@ DIM = 2 * CEPSTRA + 2
 
 
 def _mel_filters(bins: int = MELS, fmin: float = 60.0, fmax: float = 7600.0) -> np.ndarray:
+    """Triangular mel filters, ``[bins, FFT // 2 + 1]``: each rises from the edge below its centre
+    to 1 at the centre and falls to 0 at the edge above, the edges evenly spaced in mels between
+    ``fmin`` and ``fmax``. Built once, into ``_FILTERS``."""
     def mel(hz):
         return 2595.0 * np.log10(1.0 + np.asarray(hz) / 700.0)
 
@@ -83,6 +86,8 @@ _DCT = np.sqrt(2.0 / MELS) * np.cos(
 
 
 def resample(waveform: np.ndarray, rate: int) -> np.ndarray:
+    """A waveform at ``rate`` Hz as a float32 waveform at 16 kHz (``RATE``), by linear
+    interpolation; unchanged when it already is."""
     waveform = np.asarray(waveform, dtype=np.float32).reshape(-1)
     if rate == RATE or waveform.size == 0:
         return waveform

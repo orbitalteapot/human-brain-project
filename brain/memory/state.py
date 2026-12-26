@@ -113,6 +113,8 @@ class _Saved:
     last: Optional["Turn"]
 
     def following(self, transcript: list) -> "_Saved":
+        """The same saved file and counts for ``transcript``: a copy of the state (``copy_state``)
+        whose transcript list is new but holds the same turns."""
         return _Saved(self.state, self.file, transcript, self.turns, self.size, self.last)
 
     def appendable(self, path: Path, transcript: list) -> bool:
@@ -158,14 +160,17 @@ class MindState:
         return self.experience_seconds / (365.2425 * 24 * 3600)
 
     def remember_turn(self, speaker: str, text: str, timestamp: float, age_years: float = 0.0) -> None:
+        """Append one turn of the conversation (blank text is not kept)."""
         text = text.strip()
         if text:
             self.transcript.append(Turn(speaker, text, timestamp, age_years))
 
     def recent_dialogue(self, limit: int = 12) -> List[Turn]:
-        return self.transcript[-limit:]
+        """The last ``limit`` turns of the conversation (none for 0)."""
+        return self.transcript[max(len(self.transcript) - int(limit), 0):]   # not [-limit:]: 0 is all
 
     def to(self, device: Union[str, torch.device]) -> "MindState":
+        """Move every tensor it holds to ``device``, in place; returns itself."""
         device = torch.device(device)
         for name in ("memory", "narrative", "drives", "interoception"):
             tensor = getattr(self, name)
@@ -273,6 +278,9 @@ class MindState:
 
     @classmethod
     def load(cls, path: Union[str, Path], device: Union[str, torch.device] = "cpu") -> "MindState":
+        """A state as ``save`` wrote it, its tensors on ``device``: turns kept in their own file
+        are read from it (only as many as the state file counts), and turns kept inside an older
+        state file are read from there."""
         payload = torch.load(path, map_location="cpu", weights_only=False)
         kept = payload.get("transcript_file")
         saved = None
@@ -303,6 +311,7 @@ class MindState:
     def load_or_new(
         cls, path: Optional[Union[str, Path]], device: Union[str, torch.device] = "cpu"
     ) -> "MindState":
+        """The state saved at ``path``, or a new one when there is none."""
         if path is not None and Path(path).exists():
             return cls.load(path, device)
         return cls()

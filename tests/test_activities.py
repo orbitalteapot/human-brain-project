@@ -591,3 +591,59 @@ def test_the_owners_page_has_the_remote(library):
     assert report["source"] == f"/library/file/{_film(library)}"
     assert "paused" in report["status"]
     assert world.activities.history[0][1:4] == ("Owner", "play", _film(library))
+
+
+def _page(item: str, title: str, page: int, text: str, source: str = "book") -> Observation:
+    """An observation with one page of ``item`` in front of it, as a world gives it."""
+    return Observation(agent="Kit", tick=page, clock=10.0, day=0,
+                       media=[Media(source=source, title=title, item=item, position=float(page),
+                                    duration=5.0, text=text)])
+
+
+def test_the_pages_it_read_are_still_known_after_a_restart(tmp_path):
+    """What it read is kept with what it watched: the books and the pages it read on its
+    computer (known by their address, which is no file name) come back in a fresh mind,
+    each page as it was read; a save from before books were kept still loads."""
+    from brain.embodiment.activities import ActivityMind
+
+    address = "http://127.0.0.1:8080/page?q=clouds and rain"
+    mind = ActivityMind()
+    for number, text in ((1, "The lantern was lit at dusk."), (2, "Wren carried it to the river.")):
+        mind.observe(_page("book-notes", "Notes on Clouds", number, text))
+    mind.observe(_page(address, "Clouds & Rain", 1, "Clouds are made of droplets.", source="computer"))
+    mind.save(tmp_path / "activities")
+
+    fresh = ActivityMind().load(tmp_path / "activities")
+    assert fresh.books.order == ["book-notes", address]
+    assert fresh.books.titles == {"book-notes": "Notes on Clouds", address: "Clouds & Rain"}
+    pages = [(s.start, s.dialogue) for s in fresh.books.books["book-notes"].scenes]
+    assert pages == [(1.0, "The lantern was lit at dusk."), (2.0, "Wren carried it to the river.")]
+    assert fresh.books.books[address].scenes[0].dialogue == "Clouds are made of droplets."
+
+    import shutil
+
+    shutil.rmtree(tmp_path / "activities" / "books")                    # a save from before
+    older = ActivityMind().load(tmp_path / "activities")
+    assert older.books.books == {} and older.books.order == []
+
+
+def test_an_activity_token_says_nothing_of_company_in_a_slot_that_means_its_own():
+    """``own`` on a scene token means its own voice or what its own action did; a thing is
+    never its own. An activity is a thing token, so watching with someone must not set it
+    (it once did: company read as "my own voice" to the scene cortex). The token keeps the
+    width the brain was built with."""
+    from types import SimpleNamespace
+
+    from brain.embodiment.activities import _tokens
+    from brain.embodiment.senses import FEATURES, GEOMETRY
+
+    def token(shared_with):
+        moment = SimpleNamespace(tokens=[])
+        _tokens(moment, [Media(source="screen", title="The River Film", item="film-1", position=3.0,
+                               duration=9.0, shared_with=shared_with)], room=16)
+        return moment.tokens[0]
+
+    alone, together = token([]), token(["Ada"])
+    assert len(alone.features) == len(together.features) == len(FEATURES)
+    assert alone.features[GEOMETRY.index("own")] == together.features[GEOMETRY.index("own")] == 0.0
+    assert alone.features == together.features and alone.kind == together.kind == "film"

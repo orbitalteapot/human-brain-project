@@ -117,7 +117,7 @@ def test_two_records_of_one_person_merge_when_the_name_is_learned():
     memory = PeopleMemory()
     named = memory.perceive({"voice": signature(voices.utterance(low, rng))}, name="Ruth", when=0.0)
     stranger = memory._new(5.0)                          # met unnamed, a split
-    memory._learn(stranger, {"voice": signature(voices.utterance(low, rng))}, "", False)
+    memory._learn(stranger, {"voice": signature(voices.utterance(low, rng))}, "")
     memory.heard(stranger.pid, "Oh, it's Ruth.", when=6.0)
     assert stranger.pid not in memory.people and len(memory) == 1
     assert memory.people[named.person.pid].utterances == 1
@@ -543,3 +543,51 @@ def test_the_battery_beats_its_controls():
     placed = where(things=4, moves=30)
     assert placed["vs_own_observation"] == 1.0
     assert placed["vs_truth"] >= placed["no_memory_vs_truth"]
+
+
+def _unread_parameters(function) -> list:
+    """The parameters ``function`` takes and never reads."""
+    import ast
+    import inspect
+    import textwrap
+
+    tree = ast.parse(textwrap.dedent(inspect.getsource(function))).body[0]
+    taken = [a.arg for a in tree.args.args + tree.args.kwonlyargs if a.arg not in ("self", "cls")]
+    read = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+    return [name for name in taken if name not in read]
+
+
+def test_learning_a_view_takes_only_what_it_uses():
+    """``perceive`` decides whether a view is sure enough to keep (it passes no cues
+    otherwise), so ``_learn`` takes no ``confirmed`` flag it would only ignore; and an
+    unsure match still leaves the record's views as they were."""
+    assert _unread_parameters(PeopleMemory._learn) == []
+    rng, low, high = _speakers()
+    memory = PeopleMemory()
+    ruth = memory.perceive({"voice": signature(voices.utterance(low, rng))}, name="Ruth", when=0.0).person
+    views = len(memory.banks[ruth.pid]["voice"])
+    memory.perceive({"voice": signature(voices.utterance(high, rng))}, when=10.0)   # not sure: someone new
+    assert len(memory.banks[ruth.pid]["voice"]) == views
+
+
+def test_asking_for_none_gives_none(tmp_path):
+    """A limit of 0 asks for no entries ("/diary 0"), not for every one (a ``[-0:]``
+    slice is the whole list)."""
+    from brain.memory import EpisodicStore, MindState
+
+    prefix = tmp_path / "brain.pt"
+    with open(f"{prefix}.diary.jsonl", "w", encoding="utf-8") as handle:
+        for day in ("2026-01-05", "2026-01-06"):
+            handle.write(json.dumps({"date": day, "text": f"The day of {day}."}) + "\n")
+    assert [e["date"] for e in read_diary(prefix, limit=1)] == ["2026-01-06"]
+    assert read_diary(prefix, limit=0) == []
+
+    store = EpisodicStore(dim=4, capacity=8)
+    for i in range(3):
+        store.write(torch.ones(4), text=f"moment {i}", timestamp=float(i))
+    assert [e.text for e in store.recent(1)] == ["moment 2"] and store.recent(0) == []
+
+    state = MindState()
+    for i in range(3):
+        state.remember_turn("Marit", f"line {i}", float(i))
+    assert [t.text for t in state.recent_dialogue(1)] == ["line 2"] and state.recent_dialogue(0) == []

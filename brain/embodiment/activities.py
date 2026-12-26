@@ -45,6 +45,7 @@ is said or written; a brain that passes its own surprise uses that instead.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import random
 import re
@@ -77,12 +78,13 @@ _SUBSCRIBERS: List[Callable[[Dict[str, object]], None]] = []
 
 def subscribe(callback: Callable[[Dict[str, object]], None]) -> None:
     """Hand every episode an activity closes (a film scene, a page read) to ``callback``:
-    ``{"kind", "item", "title", "start", "end", "text", "dialogue", "with"}``."""
+    ``{"kind", "item", "title", "start", "end", "text", "dialogue", "with", "day", "clock"}``."""
     if callback not in _SUBSCRIBERS:
         _SUBSCRIBERS.append(callback)
 
 
 def unsubscribe(callback) -> None:
+    """Stop handing episodes to ``callback`` (nothing if it was not subscribed)."""
     if callback in _SUBSCRIBERS:
         _SUBSCRIBERS.remove(callback)
 
@@ -250,8 +252,8 @@ class FilmDiary:
 
         lines = sorted(viewing.lines)
         if len(viewing.times) < 2:
-            start = min([l[0] for l in lines] + viewing.times)
-            end = max([l[1] for l in lines] + viewing.times)
+            start = min([line[0] for line in lines] + viewing.times)
+            end = max([line[1] for line in lines] + viewing.times)
             return [(start, end, dialogue_between(lines, start, end + 1e-6))]
         features = torch.stack(viewing.thumbs)
         scenes = segment(features, viewing.times, percentile=self.percentile, min_seconds=self.min_seconds,
@@ -322,6 +324,8 @@ class FilmDiary:
 
     # ------------------------------------------------------------- persisting --
     def save(self, folder: Union[str, Path]) -> None:
+        """Close the viewing under way, then write every film's memory and the index under
+        ``folder``."""
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)
         self.finish()
@@ -330,6 +334,8 @@ class FilmDiary:
         (folder / "films.json").write_text(json.dumps({"order": self.order, "titles": self.titles}))
 
     def load(self, folder: Union[str, Path]) -> "FilmDiary":
+        """Read back what ``save`` wrote under ``folder`` (films whose file is gone are left out).
+        Returns itself."""
         from brain.film.memory import FilmMemory
 
         folder = Path(folder)
@@ -346,7 +352,8 @@ class FilmDiary:
 
 
 class ReadingDiary:
-    """Pages read, a page a scene, as ``FilmMemory`` per book (the same QA path)."""
+    """Pages read, a page a scene, as ``FilmMemory`` per book (the same QA path). Kept on
+    disk beside the films (``save``, ``load``), so what it read is not lost on a restart."""
 
     def __init__(self):
         self.books: Dict[str, object] = {}
@@ -356,6 +363,8 @@ class ReadingDiary:
         self._last: Tuple[str, int] = ("", 0)
 
     def observe(self, obs: Observation) -> None:
+        """Keep the page it is reading, once per page: a scene of that book's ``FilmMemory`` (the
+        scenes kept in page order), and an episode handed to every subscriber."""
         from brain.film.memory import FilmMemory, SceneRecord
 
         page = next((m for m in obs.media if m.source in READ and m.item), None)
@@ -388,6 +397,47 @@ class ReadingDiary:
         for callback in list(_SUBSCRIBERS):
             callback(episode)
 
+    # ------------------------------------------------------------- persisting --
+    def save(self, folder: Union[str, Path]) -> None:
+        """Write every book's memory and the index under ``folder``: a file a book, as the
+        films are kept, and ``books.json`` (the order, the titles, and which file holds which
+        book). A file is named by a hash of the book's id, because a page read on its computer
+        is known by its address, which is no file name. The index is replaced whole."""
+        folder = Path(folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        files: Dict[str, str] = {}
+        for item, memory in self.books.items():
+            files[item] = _book_file(item)
+            memory.save(folder / files[item])
+        index = folder / "books.json"
+        temporary = index.with_name(index.name + ".tmp")
+        temporary.write_text(json.dumps({"order": self.order, "titles": self.titles, "files": files}))
+        temporary.replace(index)
+
+    def load(self, folder: Union[str, Path]) -> "ReadingDiary":
+        """Read back what ``save`` wrote under ``folder``; nothing there (a save from before
+        books were kept) leaves it as it is. Books whose file is gone are left out. Returns
+        itself."""
+        from brain.film.memory import FilmMemory
+
+        folder = Path(folder)
+        index = folder / "books.json"
+        if index.exists():
+            data = json.loads(index.read_text())
+            files = dict(data.get("files") or {})
+            self.titles.update(dict(data.get("titles") or {}))
+            for item in data.get("order") or []:
+                path = folder / str(files.get(item) or _book_file(item))
+                if path.exists():
+                    self.books[item] = FilmMemory.load(path)
+            self.order = [i for i in data.get("order") or [] if i in self.books]
+        return self
+
+
+def _book_file(item: str) -> str:
+    """The file a book's memory is kept in: a hash of its id, safe on any file system."""
+    return hashlib.sha256(str(item).encode("utf-8")).hexdigest()[:24] + ".book.pt"
+
 
 # ----------------------------------------------------------------- choosing --
 class ActivityChooser:
@@ -408,9 +458,12 @@ class ActivityChooser:
         self._expect: Dict[str, torch.Tensor] = {}
 
     def stream(self, kind: str, item: str) -> str:
+        """The learning stream's name for one item of one kind (``kind:item``)."""
         return f"{kind}:{item}"
 
     def bored(self, kind: str, item: str) -> bool:
+        """Whether it is bored with an item: ``bored_after`` ticks without progress on it, or
+        nothing left to learn there (``Curiosity.bored_with``)."""
         name = self.stream(kind, item)
         return self.flat.get(name, 0) >= self.bored_after or self.curiosity.bored_with(name, self.floor)
 
@@ -506,10 +559,13 @@ class ActivityChooser:
         self.choices.append((obs.tick, verb, chosen[0], chosen[1], why))
 
     def state(self) -> Dict[str, object]:
+        """What to save: curiosity, the ticks without progress, the last 200 choices, the words
+        met."""
         return {"curiosity": self.curiosity.state(), "flat": dict(self.flat), "choices": self.choices[-200:],
                 "vocabulary": dict(self.vocabulary)}
 
     def load_state(self, state: Dict[str, object]) -> None:
+        """Take back what ``state`` saved."""
         self.curiosity.load_state(state.get("curiosity", {}))
         self.flat = dict(state.get("flat", {}))
         self.choices = [tuple(c) for c in state.get("choices", [])]
@@ -553,17 +609,24 @@ class ActivityMind:
         return " ".join(extra), list(obs.media)
 
     def observe(self, obs: Observation, surprise: Optional[float] = None) -> None:
+        """Hand the observation to both diaries (``surprise``: the brain's, for cutting scenes)."""
         self.films.observe(obs, surprise)
         self.books.observe(obs)
 
     def save(self, folder: Union[str, Path]) -> None:
+        """Write the films it watched, the books (and pages) it read and the chooser's state
+        under ``folder``."""
         folder = Path(folder)
         self.films.save(folder / "films")
+        self.books.save(folder / "books")
         (folder / "chooser.json").write_text(json.dumps(self.chooser.state()))
 
     def load(self, folder: Union[str, Path]) -> "ActivityMind":
+        """Read back what ``save`` wrote under ``folder`` (a save from before books were kept
+        loads its films and chooser). Returns itself."""
         folder = Path(folder)
         self.films.load(folder / "films")
+        self.books.load(folder / "books")
         if (folder / "chooser.json").exists():
             self.chooser.load_state(json.loads((folder / "chooser.json").read_text()))
         return self
@@ -571,6 +634,7 @@ class ActivityMind:
 
 # ------------------------------------------------------- hooks for life.py --
 def mind_of(being) -> ActivityMind:
+    """The being's ``ActivityMind``, made and kept on it the first time it is needed."""
     found = getattr(being, "activity", None)
     if found is None:
         found = ActivityMind()
@@ -601,6 +665,10 @@ def attend(being, moment, cfg, frame: Optional[torch.Tensor]) -> Optional[torch.
 
 
 def _tokens(moment, media: Sequence[Media], room: int) -> None:
+    """Add a scene token to ``moment`` for each activity under way: kind ``film``, ``book``,
+    ``music`` or ``computer``, the title as its name, near, lit while playing, and how far
+    through it is as the elevation. With the moment full (``room`` tokens), it takes the place
+    of the last thing token, the farthest thing seen."""
     from .senses import FEATURES, GEOMETRY, STATE_FLAGS, Token
 
     for m in media:
@@ -608,7 +676,10 @@ def _tokens(moment, media: Sequence[Media], room: int) -> None:
             continue
         features = [0.0] * len(FEATURES)
         features[GEOMETRY.index("nearness")] = 1.0
-        features[GEOMETRY.index("own")] = 1.0 if m.shared_with else 0.0
+        # Who it is doing this with is not written here. ``own`` means its own voice, or what
+        # its own action did, on every other token, and a thing is never its own: company in
+        # that slot read to the scene cortex as "my own voice". Company reaches it as the
+        # people themselves (their tokens and voices) and as the reward for doing it together.
         features[len(GEOMETRY) + STATE_FLAGS.index("lit")] = 1.0 if m.playing else 0.0
         if m.duration:
             features[GEOMETRY.index("elevation")] = float(m.position) / float(m.duration)

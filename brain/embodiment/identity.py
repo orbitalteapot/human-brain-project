@@ -81,6 +81,8 @@ def given_name(text: str) -> Optional[str]:
 
 @dataclass
 class Naming:
+    """One naming: the name, who gave it, when, and how."""
+
     name: str
     given_by: str
     at: float
@@ -99,6 +101,7 @@ class Identity:
     # ------------------------------------------------------------ persistence
     @staticmethod
     def path_for(checkpoint) -> Path:
+        """Where the identity of ``checkpoint`` is kept: ``<checkpoint>.identity.json``."""
         checkpoint = Path(checkpoint)
         return checkpoint.with_name(checkpoint.name + ".identity.json")
 
@@ -123,6 +126,7 @@ class Identity:
         return identity
 
     def save(self) -> None:
+        """Write the identity file (atomically); nothing when it has no path."""
         if self.path is None:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -140,9 +144,11 @@ class Identity:
 
     @property
     def named(self) -> bool:
+        """Whether it has a name."""
         return bool(self.name)
 
     def give(self, name: str, given_by: str, how: str = "said in the world") -> Naming:
+        """Take ``name`` from ``given_by``, record the naming and save. Returns the naming."""
         naming = Naming(name=name, given_by=given_by, at=time.time(), how=how)
         self.name = name
         self.history.append(naming)
@@ -160,6 +166,7 @@ class Identity:
         return name
 
     def describe(self) -> str:
+        """One sentence for its owner: its name and who gave it, or that it has none yet."""
         if not self.name:
             return "It has no name yet (its owner can give it one in the world: \"your name is ...\")."
         last = self.history[-1] if self.history else None

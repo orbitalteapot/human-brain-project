@@ -81,6 +81,8 @@ class Thought:
     time: float = field(default_factory=time.time)
 
     def row(self) -> Dict[str, object]:
+        """The thought as a research-record row (``kind`` inner speech; the question cut to 400
+        characters)."""
         row = asdict(self)
         row["kind"] = "inner speech"
         row["question"] = self.question[:400]
@@ -118,6 +120,8 @@ class ThinkingFormat:
 
     @classmethod
     def for_tokenizer(cls, tokenizer) -> "ThinkingFormat":
+        """The format the tokenizer has tokens for: a chat with think tags, think tags alone, or
+        plain text with a ``(thinking)`` marker."""
         think = cls._single(tokenizer, "<think>") is not None and \
             cls._single(tokenizer, "</think>") is not None
         chat = cls._single(tokenizer, "<|im_start|>") is not None and \
@@ -132,10 +136,12 @@ class ThinkingFormat:
         return cls("plain", "{question}\n(thinking) ", "\n")
 
     def stop_ids(self, tokenizer) -> List[int]:
+        """The ids of the tokens that end a thought (those the tokenizer has as one token)."""
         return [i for i in (self._single(tokenizer, s) for s in self.stops) if i is not None]
 
 
 def format_for(session) -> ThinkingFormat:
+    """The thinking format of the session's speech region (by its tokenizer)."""
     return ThinkingFormat.for_tokenizer(session.tokenizer)
 
 
@@ -269,6 +275,7 @@ def speak_after(session, thought: Thought, *, max_len: int = 120, greedy: bool =
 
 # ------------------------------------------------------------- on a mind
 def config_of(mind) -> ThinkConfig:
+    """The Mind's thinking settings (``think_config``), or the defaults."""
     found = getattr(mind, "think_config", None)
     return found if isinstance(found, ThinkConfig) else ThinkConfig()
 
@@ -286,6 +293,8 @@ def think_now(mind, question: str, where: str = "conversation") -> str:
 
 
 def record(mind, thought: Thought) -> None:
+    """Keep a thought as the Mind's: its current one, among the last ``MAX_THOUGHTS``, and as a
+    ``thoughts`` row queued for the research record."""
     mind.thought = thought
     kept = mind.__dict__.setdefault("thoughts", [])
     kept.append(thought)
@@ -307,6 +316,8 @@ def current(mind) -> Optional[Thought]:
 
 
 def reply_after(mind, thought: Thought) -> str:
+    """What it says after thinking ``thought``: at most the session's ``reply_max_bytes`` (else
+    the config's ``reply_tokens``), sampled unless the owner turned sampling off."""
     settings = getattr(mind.session, "settings", None) or {}
     return speak_after(mind.session, thought,
                        max_len=int(settings.get("reply_max_bytes", config_of(mind).reply_tokens)),

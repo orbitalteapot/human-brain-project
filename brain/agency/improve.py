@@ -97,6 +97,10 @@ DAY_ONLY = ("using_tools", "writing_tools")
 # ------------------------------------------------------------------ settings
 @dataclass
 class ImproveConfig:
+    """How a cycle of improving itself runs: how many items a survey and each means use, what a
+    helper must pass, the forgetting allowed, when a target that does not move is set aside and
+    for how long, and the least time a code change is given."""
+
     n: int = 24                     # items per domain in a survey
     practice_items: int = 60        # questions lived by the practice means
     examples: int = 8               # its own tests of a helper (practised questions)
@@ -115,6 +119,10 @@ class ImproveConfig:
 # ------------------------------------------------------------------ weaknesses
 @dataclass
 class Weakness:
+    """One thing measured about it tonight (or lived by day): its value against chance, on how
+    many items, whether held out, how much it overrates itself there, and whether it can be
+    measured at night at all."""
+
     domain: str
     value: float
     chance: float
@@ -126,10 +134,12 @@ class Weakness:
 
     @property
     def score(self) -> float:
+        """Where it stands on one scale: the share of the way from chance (0) to perfect (1)."""
         return (self.value - self.chance) / max(1.0 - self.chance, 1e-6)
 
     @property
     def kind(self) -> str:
+        """The kind of weakness this is (``kind_of``)."""
         return kind_of(self.domain)
 
 
@@ -141,6 +151,8 @@ def question_family(domain: str) -> str:
 
 
 def kind_of(domain: str) -> str:
+    """The kind of weakness a domain is, which credit is shared across: self-prediction, a tool
+    family, a question family, calibration, conversation, or other."""
     family = M.family_of(domain)
     if domain == M.SELF_PREDICTION:
         return "self_prediction"
@@ -169,6 +181,8 @@ PROBE_ITEMS: Dict[str, int] = {}
 
 def register_probe(domain: str, probe: Callable[..., Optional[M.Score]],
                    means: Sequence[str] = ("tune", "code"), items: Optional[int] = None) -> None:
+    """Add a further measure to every survey: ``probe`` for ``domain``, with the means that can
+    apply to it and, when known, how many items it plans."""
     PROBES[domain] = (probe, tuple(m for m in means if m in MEANS))
     if items is not None:
         PROBE_ITEMS[domain] = int(items)
@@ -220,12 +234,15 @@ def weaknesses(measured: M.Survey, self_model=None, extra: Dict[str, M.Score] = 
 # ------------------------------------------------------------------ what it has learned
 @dataclass
 class Record:
+    """What one means has done for one domain: how often tried, the total outcome, how often kept."""
+
     tries: int = 0
     total: float = 0.0
     kept: int = 0
 
     @property
     def mean(self) -> float:
+        """The mean outcome (0 before it is tried)."""
         return self.total / self.tries if self.tries else 0.0
 
 
@@ -243,6 +260,8 @@ class Improver:
 
     # ---------------------------------------------------------------- target
     def choose_target(self, found: Sequence[Weakness], min_n: int = 6) -> Tuple[Optional[Weakness], str]:
+        """The weakest of what it can measure (on at least ``min_n`` items), skipping what it has
+        set aside unless that is all there is, and the reason, as a sentence."""
         candidates = [w for w in found if w.measurable and w.n >= min_n]
         if not candidates:
             return None, "nothing it can measure has enough items yet"
@@ -267,9 +286,12 @@ class Improver:
 
     # ----------------------------------------------------------------- means
     def record(self, domain: str, means: str) -> Record:
+        """The record of ``means`` on ``domain``, made on first use."""
         return self.records.setdefault(domain, {}).setdefault(means, Record())
 
     def kind_mean(self, kind: str, means: str) -> Tuple[float, int]:
+        """The mean outcome of ``means`` over every domain of ``kind``, and how many tries that
+        is."""
         rows = [r[means] for d, r in self.records.items() if kind_of(d) == kind and means in r]
         tries = sum(r.tries for r in rows)
         return (sum(r.total for r in rows) / tries if tries else 0.0), tries
@@ -291,6 +313,8 @@ class Improver:
             return pick, ("not tried on it yet" + (f"; on other {kind.replace('_', ' ')} weaknesses it "
                                                     f"averaged {mean:+.1%} over {tries}" if tries else ""))
         rng = random.Random(self.seed + self.cycles)
+        # Outcomes are shares of the way to perfect (a cycle moves one by hundredths): at
+        # temperature 1, a means whose mean is 0.05 better is e times as likely.
         scale = max(float(temperature), 0.05) * 0.05
         weights = [math.exp(self.record(domain, m).mean / scale) for m in options]
         pick = rng.choices(options, weights=weights)[0]
@@ -298,6 +322,8 @@ class Improver:
         return pick, f"averaged {entry.mean:+.1%} on it over {entry.tries} tries, kept {entry.kept}"
 
     def credit(self, domain: str, means: str, net: float, kept: bool) -> float:
+        """Credit ``means`` on ``domain`` with a cycle's net gain, never positive when it was not
+        kept (and 0 when not finite). Returns the outcome credited."""
         outcome = float(net) if kept else min(float(net), 0.0)
         if not math.isfinite(outcome):
             outcome = 0.0
@@ -308,6 +334,8 @@ class Improver:
         return outcome
 
     def after_cycle(self, domain: str, kept: bool, config: ImproveConfig) -> None:
+        """Count a night off every target set aside, and set ``domain`` aside when the last
+        ``set_aside_after`` cycles on it all failed."""
         for key in list(self.aside):
             self.aside[key] -= 1
             if self.aside[key] <= 0:
@@ -320,11 +348,14 @@ class Improver:
 
     # ------------------------------------------------------------- persistence
     def state(self) -> Dict[str, object]:
+        """What to save: the records, the last 200 cycles, its helpers, what awaits measuring, and
+        what is set aside."""
         return {"records": {d: {m: asdict(r) for m, r in rs.items()} for d, rs in self.records.items()},
                 "history": self.history[-200:], "helpers": self.helpers, "awaiting": self.awaiting,
                 "aside": self.aside, "cycles": self.cycles, "seed": self.seed}
 
     def load_state(self, state: Dict[str, object]) -> None:
+        """Take back what ``state`` saved."""
         self.records = {d: {m: Record(**r) for m, r in dict(rs).items()}
                         for d, rs in dict(state.get("records") or {}).items()}
         self.history = list(state.get("history") or [])
@@ -336,11 +367,13 @@ class Improver:
 
 
 def improve_path(checkpoint) -> Path:
+    """Where the improver of ``checkpoint`` is kept: ``<checkpoint>.improve.json``."""
     checkpoint = Path(checkpoint)
     return checkpoint.with_name(checkpoint.name + ".improve.json")
 
 
 def load_improver(checkpoint) -> Improver:
+    """The improver kept beside ``checkpoint``; a new one when there is none or it cannot be read."""
     improver = Improver()
     path = improve_path(checkpoint)
     if path.exists():
@@ -352,6 +385,7 @@ def load_improver(checkpoint) -> Improver:
 
 
 def save_improver(improver: Improver, checkpoint) -> Path:
+    """Write the improver beside ``checkpoint`` (atomically). Returns the path."""
     path = improve_path(checkpoint)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
@@ -440,6 +474,7 @@ def is_helper(tool) -> bool:
 
 
 def helpers_of(toolbox) -> List[str]:
+    """The names of the helpers in ``toolbox`` (``is_helper``), sorted."""
     return sorted(name for name, tool in getattr(toolbox, "tools", {}).items() if is_helper(tool))
 
 
@@ -469,6 +504,10 @@ def use_helper(mind, heard: str) -> Optional[str]:
 # ------------------------------------------------------------------ the context of a cycle
 @dataclass
 class Context:
+    """What a cycle works with: the Mind, the trainer and its material, the corpus and journal,
+    held-out text, the self-change gate, the tuner, the settings, and where its logs and life
+    memory are."""
+
     mind: object
     trainer: object = None
     material: P.Material = field(default_factory=P.Material)
@@ -486,10 +525,12 @@ class Context:
 
     @property
     def toolbox(self):
+        """The Mind's toolbox."""
         return self.mind.toolbox
 
     @property
     def voice(self):
+        """The Mind's voice (None without one)."""
         return self.mind.instruments.voice
 
 
@@ -516,6 +557,8 @@ class Lived:
     helper: str = ""
 
     def row(self) -> Dict[str, object]:
+        """The lived question as a record row: its own answer's outcome, the answer given, and
+        whether a helper gave it."""
         return {**self.outcome.row(), "own_correct": self.outcome.correct, "correct": self.correct,
                 "used_tool": self.used_tool, "helper": self.helper}
 
@@ -679,6 +722,9 @@ def _learn(ctx: Context, texts: Sequence[str], minutes: float, plan: Optional[st
 
 
 def means_practice(ctx: Context, improver: Improver, target: str, deadline: float) -> Dict[str, object]:
+    """The ``practice`` means: live questions of the target as turns (with its helpers offered),
+    then learn from them through sleep's guard; for calibration or self-prediction, train its
+    confidence too once the learning is kept. Returns what ran and whether the brain changed."""
     if ctx.trainer is None or ctx.corpus is None:
         return {"ran": False, "detail": "no core to train here"}
     rng = random.Random(f"{ctx.seed}:practice:{target}")
@@ -692,23 +738,26 @@ def means_practice(ctx: Context, improver: Improver, target: str, deadline: floa
     ctx.mind.improve()
     if not lived:
         return {"ran": False, "detail": "no time to practise anything"}
-    texts = [l.outcome.text for l in lived] + [l.outcome.self_text for l in lived]
+    texts = [one.outcome.text for one in lived] + [one.outcome.self_text for one in lived]
     report = _learn(ctx, texts, (deadline - time.monotonic()) / 60.0 * 0.85)
-    detail = f"lived {len(lived)} questions ({sum(l.correct for l in lived) / len(lived):.0%} right)"
+    detail = f"lived {len(lived)} questions ({sum(one.correct for one in lived) / len(lived):.0%} right)"
     if report.get("slept"):
         detail += (f", learned from them {report.get('learned', 0.0):+.3f} nats, forgetting "
                    f"{report.get('forgetting', 0.0):+.2%}" + ("" if report.get("kept") else " — sleep's guard undid it"))
         if report.get("kept") and target in (M.CALIBRATION, M.SELF_PREDICTION):
-            meta = P.train_metacognition(ctx.trainer, [l.outcome for l in lived], deadline=deadline,
+            meta = P.train_metacognition(ctx.trainer, [one.outcome for one in lived], deadline=deadline,
                                          seed=ctx.seed)
             detail += f"; confidence trained ({meta.get('meta_reason', '')})"
     else:
         detail += f", did not learn from them: {report.get('reason', '')}"
     return {"ran": True, "detail": detail, "changed": bool(report.get("kept")),
-            "lived": [l.row() for l in lived]}
+            "lived": [one.row() for one in lived]}
 
 
 def means_tune(ctx: Context, improver: Improver, target: str, deadline: float) -> Dict[str, object]:
+    """The ``tune`` means: the core trained on the target's material (and, for conversation, the
+    journal) with the plan its tuner chooses, growth included, under sleep's guard; the plan is
+    credited with what the round did."""
     if ctx.trainer is None or ctx.corpus is None or ctx.tuner is None:
         return {"ran": False, "detail": "no core or tuner here"}
     rng = random.Random(f"{ctx.seed}:tune:{target}")
@@ -848,6 +897,9 @@ def install_helper(ctx: Context, improver: Improver, applied: Dict[str, object],
 
 def means_code(ctx: Context, improver: Improver, target: str, reason: str, deadline: float,
                measured: Optional[Dict[str, float]] = None) -> Dict[str, object]:
+    """The ``code`` means: a change to its own code for the target, written by the owner's code
+    writer where there is one, else by its voice, and handed to the gate. The gate's test run gets
+    only what is left of the deadline once the change is written."""
     gate, mind = ctx.gate, ctx.mind
     writer = _writer(ctx)
     if gate is None or (mind.instruments.voice is None and writer is None):
@@ -1038,7 +1090,7 @@ def lived_tool_session(ctx: Context, improver: Improver, deadline: float,
         cut.append(f"it lived {len(lived)} of {len(items)} questions with its helpers")
     if lived:
         ctx.mind.improve(minimum=1)
-    rows = [l.row() for l in lived]
+    rows = [one.row() for one in lived]
     if ctx.logs is not None and rows:
         path = Path(f"{ctx.logs}.tooluse.jsonl")
         path.parent.mkdir(parents=True, exist_ok=True)

@@ -114,6 +114,7 @@ class Weights:
     threshold: float = -1.0
 
     def to_dict(self) -> Dict[str, float]:
+        """The weights as a mapping: the form ``from_dict`` reads."""
         return asdict(self)
 
     @classmethod
@@ -139,6 +140,8 @@ class Scored:
     chosen: bool = False
 
     def to_dict(self) -> Dict[str, object]:
+        """The scored line as a mapping, numbers rounded (``explain``: for the record and the
+        page)."""
         return {"speaker": self.speaker, "text": self.text, "score": round(self.score, 4),
                 "cues": {k: round(v, 4) for k, v in self.cues.items()}, "chosen": self.chosen}
 
@@ -190,7 +193,7 @@ class Addressee:
                 best = (key, s)
         # What this moment tells it about who talks to whom (after scoring: a moment's
         # lines are judged against the past, and each other's names, not themselves).
-        for i, line in enumerate(lines):
+        for line in lines:
             called = self._vocatives(line.text, line.speaker)
             for who in called:
                 self._called.append((tick, line.speaker, who))

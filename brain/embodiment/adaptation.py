@@ -63,6 +63,7 @@ PHASES = ("company", "mirror", "hands")
 
 
 def body_specific(name: str) -> bool:
+    """Whether the parameter ``name`` belongs to the body (``BODY_SPECIFIC``)."""
     return name.startswith(BODY_SPECIFIC)
 
 
@@ -268,6 +269,8 @@ class Adaptation:
 
     def run(self, steps: int, every: int = 0,
             each: Optional[Callable[[int], None]] = None) -> List[Dict[str, float]]:
+        """Take ``steps`` steps, calling ``each(steps_so_far)`` every ``every`` steps when given.
+        Returns every step's row so far (``history``)."""
         for _ in range(steps):
             self.step()
             if every and each is not None and self.steps % every == 0:
@@ -305,6 +308,8 @@ def measure(model, cfg, body=None, episodes: int = 4, ticks: int = 60,
 
 
 def describe(label: str, row: Dict[str, float]) -> str:
+    """One line of a measure's row: agency and ownership, each beside its shuffled control and
+    chance."""
     return (f"{label:>22s}  agency AUROC {row['agency_auroc']:.3f} (shuffled "
             f"{row['agency_shuffled']:.3f}, chance 0.5)  ownership ratio "
             f"{row['ownership_ratio']:.2f} (shuffled {row['ownership_shuffled']:.2f}, chance 1.0)"

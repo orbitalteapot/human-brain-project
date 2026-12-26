@@ -23,6 +23,7 @@ from world.api import Action, Observation, WorldClient
 
 
 def available() -> bool:
+    """Whether the reference world can be imported on this machine."""
     try:
         from world import World  # noqa: F401
     except Exception:            # the world is built elsewhere and may not be here
@@ -59,6 +60,7 @@ class Feeding(WorldClient):
         return self.world.body_spec
 
     def join(self, name: str, kind: str = "being") -> Observation:
+        """Join the kitchen as ``name``, hungry, and start the first episode."""
         self.world.join(name, kind)
         self.name = name
         self.world.agent(name).needs.energy = self.energy
@@ -66,6 +68,8 @@ class Feeding(WorldClient):
         return self.world.observe(name)
 
     def act(self, name: str, action: Action) -> Observation:
+        """One tick: a new episode first if the last one ended (it ate, or ran out of ticks), then
+        the energy drain, then the action. Counts what it ate."""
         if self._due or self.ticks >= self.episode:
             self.place()
         needs = self.world.agent(name).needs
@@ -78,13 +82,16 @@ class Feeding(WorldClient):
         return obs
 
     def leave(self, name: str) -> None:
+        """Leave the world."""
         self.world.leave(name)
 
     def observe(self, name: str) -> Observation:
+        """What ``name`` perceives now, without acting."""
         return self.world.observe(name)
 
     # ------------------------------------------------------------- episodes
     def food(self) -> Tuple[float, float]:
+        """Where the apple is, ``(x, y)``; restocked first if it is gone."""
         thing = self.world.things.get(self.FOOD)
         if thing is None:
             self.world.restock()
@@ -100,6 +107,8 @@ class Feeding(WorldClient):
         agent = self.world.agent(self.name)
         if agent.holding:
             self.world.move_thing(agent.holding, "floor", (agent.x, agent.y))
+        # At most 60 draws: the first spot in the kitchen that sees the apple, else the
+        # last one tried in the kitchen.
         for _ in range(60):
             # Not from the east: the apple lies near the table's west end, out of reach
             # from across the table.
@@ -193,6 +202,7 @@ class ReferenceRooms:
 
     # -------------------------------------------------------- learning a body
     def company(self, seed: int):
+        """The kitchen with Ada wandering in it, the being where the agency measure stands."""
         world = self._house(seed, companion=True)
         return world, self._being(world, "self", 7.6, 6.65, 0.0)
 

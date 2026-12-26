@@ -119,11 +119,15 @@ def later_by(when: dt.datetime, minutes: float) -> dt.datetime:
 
 @dataclass(frozen=True)
 class Window:
+    """The night's window, ``HH:MM`` to ``HH:MM`` on the house's clock (01:00-05:00 by default);
+    one that ends before it starts spans midnight."""
+
     start: str = "01:00"
     end: str = "05:00"
 
     @staticmethod
     def parse(text: str) -> "Window":
+        """A window from ``"HH:MM-HH:MM"``. Raises ValueError for anything else."""
         start, _, end = text.partition("-")
         window = Window(start.strip(), end.strip())
         window._times()                      # validates
@@ -137,6 +141,7 @@ class Window:
             raise ValueError(f"a night window is HH:MM-HH:MM, not {self.start}-{self.end}") from error
 
     def contains(self, now: dt.datetime) -> bool:
+        """Whether ``now`` is inside the window (spanning midnight when it ends before it starts)."""
         start, end = self._times()
         t = now.time()
         return start <= t < end if start < end else (t >= start or t < end)
@@ -151,6 +156,7 @@ class Window:
         return close
 
     def opens(self, now: dt.datetime) -> dt.datetime:
+        """When the window next opens after ``now``, in ``now``'s zone."""
         start, _ = self._times()
         opening = dt.datetime.combine(now.date(), start, tzinfo=now.tzinfo)
         if opening <= now:
@@ -176,6 +182,9 @@ class Window:
 
 @dataclass
 class NightReport:
+    """What one night did: its window, when it began and ended, each phase's report, whether
+    anything kept changed the brain, and why it was abandoned, if it was."""
+
     window: str
     began: str
     ended: str = ""
@@ -195,6 +204,8 @@ class NightReport:
         return [str(p["phase"]) for p in self.phases if p.get("cut_short")]
 
     def describe(self) -> str:
+        """The night in lines for the log: when it slept, each phase's minutes and summary (and
+        what was cut short), and whether it was abandoned or left behind."""
         lines = [f"Night {self.window}: slept {self.began} to {self.ended}"]
         for phase in self.phases:
             lines.append(f"  {phase['phase']:11s} {phase.get('minutes', 0):5.1f} min  {phase.get('summary', '')}")
@@ -408,6 +419,8 @@ class NightLedger:
 
     @classmethod
     def beside(cls, checkpoint, log: Callable[[str], None] = print) -> "NightLedger":
+        """The ledger of the being whose checkpoint is ``checkpoint``: ``<checkpoint>`` +
+        ``LEDGER_SUFFIX``."""
         from pathlib import Path
 
         checkpoint = Path(checkpoint)
@@ -415,6 +428,8 @@ class NightLedger:
 
     # ---------------------------------------------------------------- reading
     def read(self) -> Dict[str, object]:
+        """The ledger's one entry, the last night's; empty when there is none or it cannot be
+        read."""
         import json
 
         try:
@@ -485,12 +500,15 @@ class NightLedger:
         return data if self.current is not None and data.get("night") == self.current else None
 
     def began(self, now: dt.datetime, window: Window) -> None:
+        """This process's night begins: a new entry for it, no phase started yet."""
         self.current = night_of(now)
         stamp = now.isoformat(timespec="seconds")
         self._write({"night": self.current, "window": str(window), "state": "began", "began": stamp,
                      "at": stamp, "phases": []})
 
     def phase(self, name: str, now: Optional[dt.datetime] = None) -> None:
+        """A phase of this process's night starts: its name added to the entry (nothing after the
+        night ended)."""
         data = self._mine()
         if data is None or data.get("state") != "began":
             return
@@ -536,6 +554,8 @@ class NightLedger:
 
 # ------------------------------------------------------------------ phases
 def consolidate_phase(trainer, journal, corpus, episodic=None, self_model=None, **options) -> Phase:
+    """The consolidate phase: ``sleep`` on the journal within the phase's minutes, reported by the
+    first line of its description, whether it was kept, and its numbers."""
     from .sleep import describe, sleep
 
     def run(minutes: float) -> Dict[str, object]:
@@ -643,6 +663,7 @@ def connect_phase(trainer, journal, corpus, **options) -> Optional[Phase]:
 
 def wait_for(window: Window, clock: Callable[[], dt.datetime] = house_clock,
              sleep: Callable[[float], None] = time.sleep, log: Callable[[str], None] = print) -> None:
+    """Return at once when the window is open; otherwise say until when, and sleep until it opens."""
     now = clock()
     if window.contains(now):
         return

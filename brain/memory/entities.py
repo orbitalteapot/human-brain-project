@@ -38,9 +38,11 @@ class Entity:
 
     @property
     def known(self) -> bool:
+        """Whether it has been told this one's name."""
         return bool(self.name)
 
     def describe(self) -> str:
+        """A short phrase for it: its name (or "an unnamed thing") and how often it was seen."""
         if self.name:
             return f"{self.name} (seen {self.encounters}x)"
         return f"an unnamed thing (seen {self.encounters}x)"
@@ -186,6 +188,7 @@ class EntityStore:
         return self.name(entity.identifier, name) if entity else None
 
     def by_name(self, name: str) -> Optional[Entity]:
+        """The entity called ``name`` (any letter case), or None."""
         lowered = name.strip().lower()
         for entity in self.entities:
             if entity.name.lower() == lowered:
@@ -193,6 +196,7 @@ class EntityStore:
         return None
 
     def known(self) -> List[Entity]:
+        """Every entity it has a name for."""
         return [e for e in self.entities if e.known]
 
     def forget(self, names) -> int:
@@ -212,6 +216,8 @@ class EntityStore:
 
     # ------------------------------------------------------------- persistence
     def save(self, path: Union[str, Path]) -> None:
+        """Write the store to ``path`` (atomically, through a temporary file): the settings, the
+        exemplar bank of the entities it knows and their records."""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
@@ -233,6 +239,7 @@ class EntityStore:
     def load(
         cls, path: Union[str, Path], device: Union[str, torch.device] = "cpu"
     ) -> "EntityStore":
+        """A store as ``save`` wrote it, its bank on ``device``."""
         payload = torch.load(path, map_location="cpu", weights_only=False)
         store = cls(
             payload["dim"], payload["capacity"], payload["exemplars"],
@@ -246,6 +253,7 @@ class EntityStore:
         return store
 
     def summary(self) -> Dict[str, object]:
+        """Counts for a status line: how many entities, how many named, and who."""
         return {
             "entities": len(self.entities),
             "named": len(self.known()),

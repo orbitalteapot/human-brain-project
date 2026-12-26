@@ -69,6 +69,12 @@ def guide(obs: Observation, night: bool = False, rng: Optional[random.Random] = 
 
 
 def _guide(obs: Observation, night: bool = False, rng: Optional[random.Random] = None) -> Action:
+    """The caregiver's choice before the gaze is settled (``guide`` adds that). Asleep, it lets
+    the body sleep (by day it wakes it once rested, or to be fed when hunger is high). Awake, the
+    most pressing need it can see an answer to wins: bed when tired or at night, food when hungry,
+    warmth when cold; it walks there and, once close and facing it, does the verb. A need with
+    nothing in view sends it searching. With nothing needed it stands up, turns to whoever speaks
+    and says hello, or wanders and looks about (now and then waving at itself in a mirror)."""
     rng = rng or random
     body = obs.body
     need = needs(body)

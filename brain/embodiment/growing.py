@@ -49,6 +49,10 @@ INFANCY_DAYS = 2
 
 @dataclass
 class LifeSchedule:
+    """Where it is in growing up: how many accelerated days it is to live, how many it has lived,
+    the steps done today, its stage and when the days are lived. Kept beside the checkpoint as
+    ``<checkpoint>.life.json``."""
+
     path: Optional[Path] = None
     accelerated_days: int = INFANCY_DAYS   # how many it is to live accelerated
     day_steps: int = 200               # learning steps (stretches x beings) in a day
@@ -60,12 +64,16 @@ class LifeSchedule:
 
     @staticmethod
     def path_for(checkpoint) -> Path:
+        """Where the schedule of ``checkpoint`` is kept: ``<checkpoint>.life.json``."""
         checkpoint = Path(checkpoint)
         return checkpoint.with_name(checkpoint.name + ".life.json")
 
     @classmethod
     def load(cls, checkpoint, accelerated_days: Optional[int] = None,
              day_steps: Optional[int] = None, grow_when: Optional[str] = None) -> "LifeSchedule":
+        """The schedule kept beside ``checkpoint`` (a new one if none), with any of the settings
+        given replacing what was kept. The stage follows from the days: accelerated while days
+        remain, real time after."""
         path = cls.path_for(checkpoint)
         schedule = cls(path=path)
         if path.exists():
@@ -87,6 +95,7 @@ class LifeSchedule:
         return schedule
 
     def save(self) -> None:
+        """Write the schedule file (atomically); nothing when it has no path."""
         if self.path is None:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -97,6 +106,7 @@ class LifeSchedule:
 
     @property
     def growing(self) -> bool:
+        """Whether accelerated days remain to be lived."""
         return self.stage == "accelerated" and self.days_done < self.accelerated_days
 
     def progress(self) -> float:
@@ -118,6 +128,7 @@ class LifeSchedule:
         return MORNING + (EVENING - MORNING) * min(share, 1.0)
 
     def describe(self) -> str:
+        """One line on where it is: which accelerated day and how far into it, or real time."""
         if self.growing:
             return (f"growing up: accelerated day {self.days_done + 1} of "
                     f"{self.accelerated_days} ({self.steps_today}/{self.day_steps} steps; "
@@ -191,6 +202,8 @@ def live_day(life, schedule: LifeSchedule, deadline: Optional[float] = None,
 
 
 def end_of_day(schedule: LifeSchedule, metrics: Dict[str, float], seconds: float) -> None:
+    """Close an accelerated day: note its length and its main measures in the history, count it,
+    and move to real time after the last one. Saved."""
     schedule.history.append({"day": schedule.days_done + 1, "ended": time.time(),
                              "seconds": round(seconds, 1),
                              **{k: round(float(v), 4) for k, v in metrics.items()

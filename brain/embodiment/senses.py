@@ -112,10 +112,13 @@ def drive(body: Body) -> float:
 
 
 def interoception(body: Body) -> List[float]:
+    """How the body is (``INTEROCEPTION``), each clipped to 0..1."""
     return [min(max(float(getattr(body, name)), 0.0), 1.0) for name in INTEROCEPTION]
 
 
 def proprioception(body: Body) -> List[float]:
+    """Where and how its body is (``PROPRIOCEPTION``): posture, speed, holding, touching, gaze,
+    heading, position (in tens of metres, clipped), asleep and a mark felt."""
     posture = [1.0 if body.posture == p else 0.0 for p in POSTURES]
     yaw, pitch = (tuple(body.gaze) + (0.0, 0.0))[:2]
     position = (tuple(body.position) + (0.0, 0.0, 0.0))[:3]
@@ -204,6 +207,7 @@ class Moment:
 
     @property
     def ids(self) -> List[Optional[str]]:
+        """Each token's thing id (None for a token that is not a thing)."""
         return [t.id for t in self.tokens]
 
     def option_of(self, target: Optional[str]) -> int:
@@ -218,6 +222,7 @@ class Moment:
         return 0
 
     def target_of(self, option: int) -> Optional[str]:
+        """The thing (or itself) pointer option ``option`` aims at; None for no target."""
         if option <= 0:
             return None
         if option == 1:
@@ -306,6 +311,7 @@ class Perceiver:
         self.build = build
 
     def reset(self) -> None:
+        """Forget the last observation (a new room, a new episode): every thing is new again."""
         self._last = {}
         self._measured = {}
 
@@ -335,6 +341,10 @@ class Perceiver:
 
     def moment(self, obs: Observation, last_action: Optional[Action] = None,
                last_target_kind: str = "none", agency: float = 0.0) -> Moment:
+        """One observation as a ``Moment``: the things nearest first, with up to three voices,
+        events and sounds each, at most ``max_tokens`` in all; its proprioception, the efference
+        copy of its last action, its needs and drive, and what it heard as text. Remembers the
+        things seen, for the next moment's motion."""
         me = obs.agent
         measured = self._measure(obs)
         voices = [Token("voice", "voice", h.speaker or "someone",
@@ -432,6 +442,8 @@ def change(moment: Moment, following: Observation) -> Tuple[List[List[float]], L
 
 
 def body_change(moment: Moment, following: Observation) -> List[float]:
+    """How its body changed from ``moment`` to ``following``: the difference of the two
+    proprioceptions, scaled by ``BODY_SCALE``."""
     return [k * (a - b) for k, a, b in
             zip(BODY_SCALE, proprioception(following.body), moment.body)]
 

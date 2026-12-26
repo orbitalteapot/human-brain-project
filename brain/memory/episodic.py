@@ -141,6 +141,7 @@ class EpisodicStore:
 
     @property
     def is_empty(self) -> bool:
+        """Whether nothing has been stored yet."""
         return self.count == 0
 
     def write(
@@ -234,8 +235,9 @@ class EpisodicStore:
         }
 
     def recent(self, limit: int = 20) -> List[Episode]:
-        stored = [e for e in self.episodes if e is not None]
-        return sorted(stored, key=lambda e: e.timestamp)[-limit:]
+        """The ``limit`` most recent episodes still held, oldest first (none for 0)."""
+        stored = sorted((e for e in self.episodes if e is not None), key=lambda e: e.timestamp)
+        return stored[max(len(stored) - int(limit), 0):]                 # not [-limit:]: 0 is all
 
     def prune(self, keep: int) -> int:
         """Drop the least salient episodes after consolidation.

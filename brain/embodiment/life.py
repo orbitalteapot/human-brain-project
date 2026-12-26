@@ -82,13 +82,17 @@ class Being:
 
     @property
     def stream(self) -> str:
+        """Its training stream's name: memory is carried between stretches of the same one."""
         return f"world:{self.name}#{self.life}"
 
     def join(self, kind: str = "being") -> Observation:
+        """Join its world, and keep the first observation."""
         self.observation = self.world.join(self.name, kind)
         return self.observation
 
     def perceive(self, cfg) -> Moment:
+        """This moment as it perceives it: the observation featurized from its own body, and the
+        frame its eyes see (a film's frame while it watches one) added to its views."""
         self.perceiver.build = self.build
         moment = self.perceiver.moment(self.observation, self.last_action, self.last_kind,
                                        self.last_agency)
@@ -99,6 +103,8 @@ class Being:
         return moment
 
     def video(self, cfg) -> torch.Tensor:
+        """Its last ``video_frames`` views as ``[T, 3, S, S]``, the newest last; zeros where it
+        has seen fewer."""
         size, count = cfg.image_size, cfg.video_frames
         frames = list(self.views)[-count:]
         out = torch.zeros(count, 3, size, size)
@@ -107,6 +113,8 @@ class Being:
         return out
 
     def send(self, action: Action, kind: str) -> Observation:
+        """Send an action to its world (what to watch, read or listen to filled in when left open)
+        and keep what comes back. Remembers what it sent, and when it last spoke."""
         action = activities.choose(self, action)     # API 2: which film, track or book, if left open
         self.last_action, self.last_kind = action, kind
         if action.say:
@@ -116,6 +124,7 @@ class Being:
 
 
 def target_kind(option: int) -> str:
+    """What a pointer option aims at: ``none`` (0), ``self`` (1) or a ``thing``."""
     return "none" if option <= 0 else ("self" if option == 1 else "thing")
 
 
@@ -269,10 +278,13 @@ class Actor:
         self.previous = None
 
     def reset(self) -> None:
+        """Forget the memory and the connectome's sources carried so far (a new episode)."""
         self.memory, self.previous = None, None
 
     @torch.no_grad()
     def perceive(self, beings: Sequence[Being]) -> Tuple[List[Moment], Dict[str, torch.Tensor]]:
+        """One moment for every being, encoded by the brain with memory carried: the moments and
+        the brain's outputs. Nothing is trained."""
         from ..selfhood import InteroceptiveState
 
         cfg, device = self.cfg, self.device
@@ -574,6 +586,8 @@ class Recorder:
                     tick.video = None
 
     def clear(self) -> None:
+        """Let the day go (after the night relived it): every stretch and its frames, on disk too,
+        and count the day."""
         for index in list(self._spilled):
             self._unspill(index)
         self.stretches, self.open = [], []
@@ -656,11 +670,16 @@ def fading(start: float = 0.8, years: float = 3.0) -> Callable[[float], float]:
     return lambda age: max(start * (1.0 - age / max(years, 1e-9)), 0.0)
 
 
+#: A life's guidance unless it is given one: 0.8 at birth, none at three years. One curve,
+#: shared by every ``Life`` (it keeps nothing).
+GUIDANCE = fading()
+
+
 class Life:
     """Accelerated life for ``trainer``'s brain in ``worlds`` (one being each)."""
 
     def __init__(self, trainer, worlds: Sequence[WorldClient], names: Optional[Sequence[str]] = None,
-                 guidance: Guidance = fading(), seed: int = 0, say_max: int = 24,
+                 guidance: Guidance = GUIDANCE, seed: int = 0, say_max: int = 24,
                  night: Callable[[Observation], bool] = lambda obs: False, body=None):
         """``body``: the body it lives in (``bodies.load``'s argument). A world that does
         not move that body itself is lived in through ``bodied.BodiedWorld``; None: the
@@ -691,6 +710,7 @@ class Life:
 
     # ------------------------------------------------------------------ acting
     def guidance_now(self) -> float:
+        """How often the caregiver's hand guides now, 0..1 (at its age, if guidance fades)."""
         g = self.guidance
         return float(g(self.trainer.curriculum.age_years) if callable(g) else g)
 
@@ -808,8 +828,11 @@ class Life:
         return records
 
     def _collate(self, steps, bootstrap: torch.Tensor, guidance: float) -> Dict[str, object]:
+        """The stretch's ticks as one training batch: each tick's record joined to its world
+        tensors, text and frames, with the critic's ``bootstrap`` and the guidance, and the
+        borrowed senses' features stacked over time when it perceived with them."""
         ticks = [[step["records"][row] for step in steps] for row in range(len(self.beings))]
-        for row, being in enumerate(self.beings):
+        for row in range(len(self.beings)):
             for t, step in enumerate(steps):
                 ticks[row][t].world = {k: v[row] for k, v in step["world"].items()}
                 ticks[row][t].text = step["text"][row]
@@ -837,6 +860,7 @@ class Life:
 
     def run(self, steps: int, log: Optional[Callable[[Dict[str, float]], None]] = None
             ) -> List[Dict[str, float]]:
+        """Take ``steps`` steps, handing each one's metrics to ``log``. Returns them all."""
         history = []
         for _ in range(steps):
             metrics = self.step()

@@ -36,6 +36,7 @@ class NarrativeCortex(nn.Module):
         self.norm = nn.LayerNorm(dim)
 
     def initial_state(self, batch_size: int, device: torch.device) -> torch.Tensor:
+        """The narrative state before any event: zeros, ``[batch_size, model_dim]``."""
         return torch.zeros(batch_size, self.cfg.model_dim, device=device)
 
     def step(self, event: torch.Tensor, state: torch.Tensor) -> torch.Tensor:

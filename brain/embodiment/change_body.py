@@ -460,6 +460,8 @@ def save_changed(changed: dict, target, source=None, journal: Optional[Path] = N
 
 # ------------------------------------------------------------------ command line
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The command line: ``python -m brain.embodiment.change_body --checkpoint ... --to BODY``.
+    Returns the exit status (``run``'s)."""
     parser = argparse.ArgumentParser(
         prog="python -m brain.embodiment.change_body",
         description="Move a being to another body, keeping who it is (docs/body-change.md).")
@@ -487,6 +489,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
 
 def run(args) -> int:
+    """Move the checkpoint's being into the new body and write it: optionally measure agency and
+    body ownership before, adapt for ``--adapt`` steps (measuring along the way with
+    ``--measure``), keep the adapted body-specific weights, save (the old file kept as a
+    generation) and print the continuity checks. Returns 0 when they pass, 2 when they do not, 1
+    when nothing was written."""
     from ..brain import Brain
     from ..checkpoint import load_compatible
     from ..eval import body_change as checks

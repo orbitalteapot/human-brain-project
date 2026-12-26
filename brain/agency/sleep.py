@@ -258,7 +258,7 @@ def _replay_stream(
             reading.pop(turn)
             barren += 1
             if barren > 2 * len(paths) + 8:
-                raise ValueError("no file in the ordinary corpus is a window long")
+                raise ValueError("no file in the ordinary corpus is a window long") from None
             continue
         if _key(window) in exclude:
             skipped += 1
@@ -383,6 +383,10 @@ class _Snapshot:
                        if trainer.scaler.is_enabled() else None)
 
     def restore(self, trainer) -> None:
+        """Put the trainer back as it was when the snapshot was taken: the weights and the
+        target's (from the file, mapped, where it was kept on disk), what it holds on other
+        machines, the step count, the curriculum, the schedule, the learning rates and the loss
+        scaler."""
         if self.file is not None:
             # Mapped, not read: each tensor is copied into its parameter from the file.
             saved = torch.load(self.file, map_location="cpu", weights_only=False, mmap=True)

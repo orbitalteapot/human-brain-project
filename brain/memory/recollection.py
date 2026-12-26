@@ -243,6 +243,8 @@ def parse_time(text: str, now: float) -> Tuple[Optional[float], Optional[float]]
 
 
 def when_text(t: float, now: Optional[float] = None) -> str:
+    """A row's time as people read it ("Mon 03 Mar 2025 14:05"), with how long ago when ``now`` is
+    given."""
     moment = dt.datetime.fromtimestamp(t)
     label = moment.strftime("%a %d %b %Y %H:%M")
     return f"{label} ({ago((now or time.time()) - t)})" if now is not None else label
@@ -350,6 +352,9 @@ class EpisodeVectors:
 
     # ------------------------------------------------------------- writing
     def add(self, row: int, vector: np.ndarray) -> None:
+        """Keep the vector of lifelog row ``row``, appended to the files (the vector first, then
+        its row id). A vector of the wrong width, or a row already kept, is ignored. A row that
+        arrives out of order switches lookups to a dict from then on."""
         vector = np.asarray(vector, dtype=np.float16).reshape(-1)
         row = int(row)
         if vector.size != self.dim or row < 0 or (row <= self._last and self.find(row) is not None):
@@ -406,6 +411,7 @@ class EpisodeVectors:
         return len(slots)
 
     def get(self, row: int) -> Optional[np.ndarray]:
+        """The vector of lifelog row ``row`` (float32), or None if it has none."""
         if row in self._cache:
             return self._cache[row]
         slot = self.find(row)
@@ -432,6 +438,7 @@ class _Slots:
             return False
 
     def get(self, row, default=None):
+        """The place of ``row``'s vector, or ``default``."""
         found = self._vectors.find(int(row))
         return default if found is None else found
 
@@ -495,13 +502,18 @@ class LifeMemory:
 
     # ------------------------------------------------------------- the clock
     def now(self) -> float:
+        """The time now, by its clock."""
         return float(self.clock())
 
     @property
     def writable(self) -> bool:
+        """Whether rows can be written now: the lifelog is open for writing and not paused."""
         return self.log.writable and not self.paused
 
     def write(self, row: Dict[str, object]) -> Optional[int]:
+        """Append one row to the lifelog and return its id (None when not writable). Empty fields
+        are dropped, the time defaults to now, and the place it is in is added unless the row says
+        where someone went."""
         if not self.writable:
             return None
         row = {k: v for k, v in row.items() if v not in (None, "", [], {})}
@@ -538,6 +550,10 @@ class LifeMemory:
 
     def _heard_from(self, recognition: Recognition, text: str, now: float, channel: str = "",
                     extra: Optional[Dict[str, object]] = None) -> Recognition:
+        """Keep an utterance from a recognised (or unknown) speaker: a ``heard`` row with who said
+        it, the channel and who else was present; their record learns what they said; they become
+        the current speaker; and what it remembers about the words is recalled. Returns the
+        recognition, its person refreshed from the people store."""
         person = recognition.person
         pid = person.pid if person is not None else ""
         if pid:
@@ -611,7 +627,7 @@ class LifeMemory:
                 self.people._seen(known, now, self.place)
                 if face:                  # faces: a new view of a face it is following
                     self.people._calibrate(known.pid, face, True)
-                    self.people._learn(known, face, "", confirmed=True, when=now)
+                    self.people._learn(known, face, "", when=now)
             else:
                 recognition = self.people.perceive({"world": appearance(item), **face}, name=item.name,
                                                    track=track, when=now, place=self.place)
@@ -812,6 +828,11 @@ class LifeMemory:
 
     # ------------------------------------------------------------- recall
     def parse(self, text: str, asker: str = "") -> Query:
+        """A question about the past, read into a ``Query``: the time it names, the people it
+        mentions and whose words it asks about (theirs, the asker's, or its own), the place, the
+        thing asked after ("where is the ..."), whether it asks what happened since the asker was
+        last here, the statement form it asks about ("where is home"), and the words left to
+        search for."""
         now = self.now()
         lowered = text.lower()
         t0, t1 = parse_time(text, now)
@@ -846,6 +867,7 @@ class LifeMemory:
                     and w not in ("yesterday", "today", "now", "last", "this", "on", "in", "at")]
             known = [w for w in said for form in (w, w.rstrip("s"))
                      if len(self.log.postings(f"thing:{form}"))]
+            # A plural loses its "s" ("keys" -> "key"); a word whose "s" is its own keeps it.
             query.thing = (known[0] if known else (said[-1] if said else "")).rstrip("s") \
                 if not (known and known[0] in ("glass", "news", "bus")) else known[0]
         query.since_visit = bool(GONE.search(text))
@@ -994,6 +1016,8 @@ class LifeMemory:
 
     # ------------------------------------------------------------- telling
     def describe_row(self, row: Dict[str, object]) -> str:
+        """One row as a line of recollection: when, where, and who said what (a model's answer
+        marked as one)."""
         when = when_text(float(row["t"]))
         where = f", {row['place']}" if row.get("place") else ""
         kind = row.get("k")
@@ -1053,16 +1077,19 @@ class LifeMemory:
 
     # ------------------------------------------------------------- upkeep
     def stats(self) -> Dict[str, object]:
+        """Sizes of the lifelog and the people store, where it is and who is with it."""
         return {"lifelog": self.log.stats(), "people": self.people.summary(),
                 "episode_vectors": self._episodes.count if self._episodes is not None else None,
                 "place": self.place, "present": [self.people.people[p].label
                                                  for p in self.present if p in self.people.people]}
 
     def save(self) -> None:
+        """Write the people store and flush the lifelog to the disk."""
         self.people.save(self.root / "people")
         self.log.flush(sync=True)
 
     def close(self) -> None:
+        """Save (when writable), close the lifelog and let the root be opened again."""
         if self.log.writable:
             self.save()
         self.log.close()

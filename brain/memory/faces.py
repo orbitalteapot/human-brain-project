@@ -67,10 +67,12 @@ def cue_for(fingerprint) -> str:
 
 
 def is_face(cue: str) -> bool:
+    """Whether ``cue`` is a face cue (``face:<fingerprint>``)."""
     return str(cue).startswith(PREFIX)
 
 
 def unit(vector) -> np.ndarray:
+    """``vector`` flattened to float32 and scaled to unit length."""
     vector = np.asarray(vector, dtype=np.float32).reshape(-1)
     return vector / max(float(np.linalg.norm(vector)), 1e-9)
 
@@ -177,6 +179,8 @@ class FaceListener:
         self._holder = holder
 
     def source(self):
+        """The feature source to ask now: the holder itself when it is one, else the ``Brain``'s
+        ``feature_source`` (None when nothing is attached)."""
         holder = self._holder
         if holder is None:
             return None

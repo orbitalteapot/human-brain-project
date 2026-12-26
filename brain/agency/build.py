@@ -166,6 +166,8 @@ def requests_path(checkpoint: Path) -> Path:
 
 
 def load_requests(requests, checkpoint: Path) -> None:
+    """Load what it learned about helping, from beside ``checkpoint``; an unreadable file is
+    reported, and it starts anew."""
     import json
 
     path = requests_path(checkpoint)
@@ -177,6 +179,7 @@ def load_requests(requests, checkpoint: Path) -> None:
 
 
 def save_requests(requests, checkpoint: Path) -> None:
+    """Write what it learned about helping beside ``checkpoint`` (atomically)."""
     import json
     import os
 
@@ -194,6 +197,8 @@ def tuning_path(checkpoint: Path) -> Path:
 
 
 def load_tuner(tuner, checkpoint: Path) -> None:
+    """Load its tuning record from beside ``checkpoint``; an unreadable file is reported, and it
+    starts a new one."""
     import json
 
     path = tuning_path(checkpoint)
@@ -205,6 +210,7 @@ def load_tuner(tuner, checkpoint: Path) -> None:
 
 
 def save_tuner(tuner, checkpoint: Path) -> None:
+    """Write its tuning record beside ``checkpoint`` (atomically)."""
     import json
     import os
 

@@ -46,6 +46,10 @@ from .senses import CHANGE, EFFERENCE, PROPRIOCEPTION
 
 
 class EfferenceModel(nn.Module):
+    """The forward model: from the scene's tokens, the memory and the efference copy, the next
+    change of each thing and of its own body, predicted twice (with the action and with none). See
+    the module docstring."""
+
     def __init__(self, cfg, hidden: Optional[int] = None):
         super().__init__()
         dim, memory = cfg.model_dim, cfg.memory_dim
@@ -66,6 +70,7 @@ class EfferenceModel(nn.Module):
 
     @property
     def dtype(self) -> torch.dtype:
+        """The dtype its parameters are kept in."""
         return self.null.dtype
 
     def _predict(self, things, body, context, intent):

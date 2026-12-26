@@ -136,12 +136,15 @@ class PracticeConfig:
                                  f"its structures are {STRUCTURES[family]}")
 
     def is_held_out(self, family: str, structure: str) -> bool:
+        """Whether a structure of ``family`` is never practised, only measured."""
         return structure in self.held_out.get(family, ())
 
     def training(self, family: str) -> Tuple[str, ...]:
+        """The structures of ``family`` it practises."""
         return tuple(s for s in STRUCTURES[family] if not self.is_held_out(family, s))
 
     def held(self, family: str) -> Tuple[str, ...]:
+        """The structures of ``family`` that are only measured."""
         return tuple(s for s in STRUCTURES[family] if self.is_held_out(family, s))
 
 
@@ -161,10 +164,12 @@ class Item:
 
     @property
     def correct(self) -> str:
+        """The right option's text."""
         return self.options[self.answer]
 
     @property
     def chance(self) -> float:
+        """What guessing would score: one over the number of options."""
         return 1.0 / max(len(self.options), 1)
 
     def heard(self) -> str:
@@ -172,6 +177,7 @@ class Item:
         return f"{self.question}\n({' / '.join(self.options)})"
 
     def lines(self) -> List[str]:
+        """The item as it is heard, line by line: the story, then the question with its options."""
         return list(self.context) + [self.heard()]
 
     def prompt(self) -> str:
@@ -179,6 +185,8 @@ class Item:
         return "\n".join(self.lines()) + "\nAnswer: "
 
     def self_prompt(self, kind: str) -> str:
+        """What a yes/no self-question about this item (``SELF_QUESTIONS[kind]``) is scored as the
+        continuation of."""
         return "\n".join(self.lines()) + f"\n{SELF_QUESTIONS[kind]} (yes / no)\nAnswer: "
 
     def text(self) -> str:
@@ -544,6 +552,8 @@ class Quizmaster:
         self.name = name
 
     def reword(self, question: str) -> str:
+        """The question reworded by the quizmaster's model; the question as it was when the model
+        fails or does not reply with a question."""
         try:
             said = self.instruments.consult(
                 "Reword this question without changing its meaning or adding anything. "
@@ -624,6 +634,9 @@ def false_belief(structure: str, rng: random.Random, belief: Optional[str] = Non
 
 
 def who_said(structure: str, rng: random.Random, material: Material) -> Optional[Item]:
+    """A ``who_said`` item from its conversations: a line someone said (whole, or a fragment of
+    three to five words from inside it for the held-out structure), and who of you, me or a third
+    said it. None when no line is long enough."""
     least = 6 if structure == "fragment" else 2
     pool = [u for u in material.utterances() if len(u[0].split()) >= least]
     if not pool:
@@ -644,6 +657,9 @@ def who_said(structure: str, rng: random.Random, material: Material) -> Optional
 
 
 def source(structure: str, rng: random.Random, material: Material) -> Optional[Item]:
+    """A ``source`` item: how it knows a statement it holds (told by someone, told by you, read,
+    seen), or, for ``unknown``, a made-up statement it cannot know. None when it holds no
+    statement of that kind."""
     names = material.names()
     known = material.statements()
     if structure == "unknown":
@@ -668,6 +684,10 @@ def source(structure: str, rng: random.Random, material: Material) -> Optional[I
 
 
 def told(structure: str, rng: random.Random, material: Material) -> Optional[Item]:
+    """A ``told`` item from the questions it asked and the answers it was told: the question with
+    the right answer among two others (sometimes reworded by the quizmaster), or, held out, the
+    answer and which question it answers. The ``who_told`` and ``what_told`` structures are
+    ``told_unasked``'s. None with fewer than two facts."""
     if structure in ("who_told", "what_told"):
         return told_unasked(structure, rng, material)
     facts = material.facts()
@@ -721,6 +741,9 @@ _WORD = re.compile(r"^[A-Za-z][A-Za-z'-]{2,}$")
 
 
 def reading(structure: str, rng: random.Random, material: Material) -> Optional[Item]:
+    """A ``reading`` item from a passage of its corpus: a word blanked out, with up to three other
+    words of the passage as options (``cloze``), or, held out, which of three five-word runs comes
+    next where the passage is cut (``continuation``)."""
     if not material.passages:
         return None
     passage = rng.choice(material.passages)
@@ -924,6 +947,9 @@ class SessionSnapshot:
         }
 
     def restore(self) -> None:
+        """Put back everything perceiving changed since the snapshot: the brain's buffers, the
+        mind state, the predicted next moment, curiosity, segmentation, the self-monitor, and the
+        session's last outputs."""
         s, brain, it = self.session, self.session.model, self.items
         with torch.no_grad():
             for name, b in brain.named_buffers():
@@ -1013,6 +1039,8 @@ class Outcome:
     # <<< think
 
     def row(self) -> Dict[str, object]:
+        """The outcome as a record row: every field but the tensors and the training texts, with
+        the time."""
         row = {f.name: getattr(self, f.name) for f in fields(self)
                if f.name not in ("memory", "evidence", "text", "self_text", "prompt")}
         row["actions"] = list(self.actions)

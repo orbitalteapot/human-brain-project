@@ -102,6 +102,7 @@ def words(text: str) -> List[str]:
 
 
 def content_words(text: str) -> List[str]:
+    """The words of ``text`` without the common ones (``STOPWORDS``)."""
     return [w for w in words(text) if w not in STOPWORDS]
 
 
@@ -169,6 +170,10 @@ class HashEmbedder:
         return h % self.dim, (weight if (h >> 40) & 1 else -weight)
 
     def _word(self, word: str) -> Tuple[np.ndarray, np.ndarray]:
+        """One word's hashed features, ``(indexes, values)``: the word itself (weighted 0.15 if it
+        is a common word, else 1) and, for an uncommon word, its letter triples (``<word>``
+        padded), each weighted 0.6 / sqrt(their count) so that a long word's triples weigh no
+        more together than a short word's. Cached for up to 200,000 words."""
         cached = self._cache.get(word)
         if cached is not None:
             return cached
@@ -204,6 +209,7 @@ class HashEmbedder:
         return vector / norm if norm > 0 else vector
 
     def batch(self, texts: Sequence[str]) -> np.ndarray:
+        """``[len(texts), dim]`` vectors, one per text."""
         if not texts:
             return np.zeros((0, self.dim), dtype=np.float32)
         return np.stack([self(t) for t in texts])
@@ -383,6 +389,9 @@ class LifeLog:
         self._load_tail()
 
     def _map_sealed(self) -> None:
+        """Map the sealed blocks' files read-only: row ends, times, vectors, the coarse index's
+        list offsets and int8 codes, and each block's word index; the cache of term
+        frequencies starts again. Called on open and again whenever the sealed blocks change."""
         rows = self.sealed * self.block
         self._ends = (np.memmap(self._paths["ends.u64"], dtype=np.uint64, mode="r", shape=(rows,))
                       if rows else np.zeros(0, dtype=np.uint64))
@@ -438,6 +447,7 @@ class LifeLog:
 
     @property
     def last_time(self) -> float:
+        """The time of the newest row (``-inf`` when the log is empty)."""
         if self._tail_times:
             return self._tail_times[-1]
         return float(self._times[-1]) if len(self._times) else float("-inf")
@@ -497,7 +507,7 @@ class LifeLog:
         rows = len(lines)
         if self.count % self.block or rows % self.block:
             raise ValueError("extend_raw takes whole blocks onto a block boundary")
-        lengths = np.fromiter((len(l) for l in lines), dtype=np.uint64, count=rows)
+        lengths = np.fromiter((len(line) for line in lines), dtype=np.uint64, count=rows)
         base = np.uint64(int(self._ends[-1]) if len(self._ends) else 0)
         ends = base + np.cumsum(lengths, dtype=np.uint64)
         self._handles["rows.jsonl"].write(b"".join(lines))
@@ -615,12 +625,15 @@ class LifeLog:
         return rows
 
     def flush(self, sync: bool = False) -> None:
+        """Push every open file's buffer to the operating system (``sync``: to the disk)."""
         for handle in self._handles.values():
             handle.flush()
             if sync:
                 os.fsync(handle.fileno())
 
     def close(self) -> None:
+        """Flush (to the disk when writing), close the files and give up the writer's lock, if
+        held. The log can no longer be written after it."""
         self.flush(sync=self.writable)
         for handle in self._handles.values():
             handle.close()
@@ -642,6 +655,7 @@ class LifeLog:
         return self._tail_ends[i - sealed_rows]
 
     def time(self, i: int) -> float:
+        """The time of row ``i``."""
         sealed_rows = self.sealed * self.block
         return float(self._times[i]) if i < sealed_rows else self._tail_times[i - sealed_rows]
 
@@ -663,6 +677,7 @@ class LifeLog:
                 yield row
 
     def rows(self, ids: Iterable[int]) -> List[Dict[str, object]]:
+        """The rows with these ids, in the order given, each with its id."""
         return [self.row(int(i)) for i in ids]
 
     def vector(self, ids: np.ndarray) -> np.ndarray:
@@ -712,6 +727,8 @@ class LifeLog:
         return np.concatenate(parts) if parts else np.zeros(0, dtype=np.int64)
 
     def frequency(self, term: str) -> int:
+        """How many rows a term occurs in: counted once, then kept up to date as rows are
+        appended."""
         h = term_hash(term)
         if h not in self._df:
             total = 0
@@ -799,6 +816,9 @@ class LifeLog:
         return best[:k]
 
     def _score(self, query: np.ndarray, ids: np.ndarray, k: int) -> List[Tuple[int, float]]:
+        """The ``k`` rows of ``ids`` nearest to ``query`` (a unit vector) by exact cosine, best
+        first and newer first among equals. Read in chunks of 262,144 rows so a long span never
+        holds all its vectors at once."""
         if ids is None or not len(ids) or k <= 0:
             return []
         best: List[Tuple[int, float]] = []
@@ -939,9 +959,11 @@ class LifeLog:
             _atomic_text(self.root / "meta.json", json.dumps(self.meta, indent=1))
 
     def disk_bytes(self) -> int:
+        """Bytes the log's files take on disk."""
         return sum(p.stat().st_size for p in self.root.rglob("*") if p.is_file())
 
     def stats(self) -> Dict[str, object]:
+        """Sizes and settings, for a status line."""
         return {"rows": self.count, "sealed_blocks": self.sealed,
                 "tail_rows": self.count - self.sealed * self.block,
                 "dim": self.dim, "lists": self.lists, "block": self.block,
