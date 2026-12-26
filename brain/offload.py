@@ -45,6 +45,7 @@ guarded. What was measured where: ``brain/growth/speed.py``, docs/first-deployme
 from __future__ import annotations
 
 import threading
+import types
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Sequence
 
@@ -277,16 +278,24 @@ class Offload:
 
     def _wrap(self, unit: nn.Module, resident: bool, card: int = 0) -> None:
         """Install the wrapper on one unit, as an instance attribute (its class is untouched), to
-        compute on card ``card`` of the list."""
+        compute on card ``card`` of the list. The wrapper is a method bound to the unit, so a
+        copy of it (``copy.deepcopy``: growth's new workspace layer is a copy of the last one,
+        ``ops.identity_block``) gets one bound to the copy, which is not attached and computes
+        itself as its class does, on the CPU, until ``attach`` takes it; a wrapper that knew only
+        the unit it was made for would have the copy compute that unit, and send it the
+        copy's gradients."""
         entry = _Unit(module=unit, forward=unit.forward, resident=resident, device=self.devices[card], card=card)
         self.units[id(unit)] = entry
         offload = self
 
-        def forward(*args, **kwargs):
-            """The unit, computed on the card (``Offload.run``)."""
-            return offload.run(entry, args, kwargs)
+        def forward(module, *args, **kwargs):
+            """The unit, computed on the card (``Offload.run``); a copy of it, as its class computes it."""
+            mine = offload.units.get(id(module))
+            if mine is None or mine.module is not module:
+                return type(module).forward(module, *args, **kwargs)
+            return offload.run(mine, args, kwargs)
 
-        unit.forward = forward
+        unit.forward = types.MethodType(forward, unit)
 
     # ---------------------------------------------------------------- running
     @staticmethod
