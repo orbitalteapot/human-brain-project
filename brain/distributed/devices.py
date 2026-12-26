@@ -15,7 +15,11 @@ A join code carries everything a worker needs and nothing else::
 compact enough to copy from one terminal to another, with a 4-byte checksum so a
 truncated paste is caught as a typo instead of failing later as a refused handshake.
 Anyone holding the code can act as that device until it is revoked, so treat it like a
-password; ``revoke NAME`` makes a leaked one worthless.
+password; ``revoke NAME`` makes a leaked one worthless. Revoking also rotates the beacon
+key, which every code carries: a revoked or leaked code could otherwise still sign
+beacons every worker believes, and point them all somewhere that is not the coordinator.
+The devices that remain are given the new key by the coordinator over their own
+authenticated sessions (a device that was off, when it next connects).
 """
 
 from __future__ import annotations
@@ -319,7 +323,9 @@ class Registry:
     def revoke(self, name_or_id: str) -> Device:
         """Revoke a device by name or id, and return its record. A running coordinator
         reads the file again and refuses its next handshake; ``KeyError`` when there is
-        no such device. Revoking twice keeps the first time."""
+        no such device. The beacon key is rotated with it, since the revoked device's
+        join code carries the old one (the coordinator gives the new one to the devices
+        that remain). Revoking twice keeps the first time, and its key."""
         device = self.get(name_or_id)
         if device is None:
             raise KeyError(f"no device named {name_or_id!r}")
@@ -328,6 +334,7 @@ class Registry:
             if not record.get("revoked"):
                 record["revoked"] = True
                 record["revoked_at"] = time.time()
+                data["beacon_key"] = secrets.token_hex(SECRET_BYTES)
         return Device(**record)
 
     def key_for(self, identity: Optional[str]) -> Optional[bytes]:

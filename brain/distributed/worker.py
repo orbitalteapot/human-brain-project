@@ -287,6 +287,8 @@ class Worker:
                 event = self.running.get(str(header.get("id")))
                 if event is not None:
                     event.set()
+            elif kind == "beacon_key":
+                self._adopt_beacon_key(header.get("key"))
             elif kind == "bye":
                 self.last_reason = str(header.get("reason") or "")
                 if header.get("reason") == "revoked":
@@ -294,6 +296,23 @@ class Worker:
                     self._stop.set()
                 return
             # heartbeats need no answer: receiving them is the point
+
+    def _adopt_beacon_key(self, key) -> None:
+        """Believe beacons signed with ``key`` (hex, from the coordinator over this
+        authenticated session) from now on: the key is rotated when a device is revoked.
+        The listener is made again with it the next time the coordinator is looked for.
+        Anything that is not a 32-byte key is ignored."""
+        try:
+            raw = bytes.fromhex(str(key))
+        except ValueError:
+            return
+        if len(raw) != len(self.join.beacon_key) or raw == self.join.beacon_key:
+            return
+        self.join = dataclasses.replace(self.join, beacon_key=raw)
+        listener, self._listener = self._listener, None
+        if listener is not None:
+            listener.close()
+        self.log("the coordinator gave this device a new beacon key")
 
     def _heartbeats(self, connection: Connection) -> None:
         """The heartbeat thread: every ``heartbeat`` seconds, tell the coordinator which

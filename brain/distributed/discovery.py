@@ -7,7 +7,8 @@ The coordinator broadcasts a small datagram every few seconds (port 47474 by def
 
 An empty ``host`` means "the address this datagram came from", which is what keeps a
 worker following a coordinator whose DHCP lease changed. A worker accepts a beacon only
-if its MAC verifies under the beacon key from its join code, it is no more than
+if its MAC verifies under the beacon key from its join code (or the newer one the
+coordinator gave it when a revocation rotated the key), it is no more than
 ``MAX_AGE`` seconds old (or from the future), and its nonce has not been seen before.
 Anything else is dropped without an answer: a listener never sends.
 
