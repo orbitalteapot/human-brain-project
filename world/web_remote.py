@@ -258,8 +258,9 @@ class RemoteGateway(Gateway):
         results on the owner's blocklist left out. Returns the result as the gateway gives it,
         audited here; a refusal (nothing to search for, a gateway PC that does not answer or
         refuses) is a result too."""
-        asked = " ".join(str(query or "").split())[:MAX_QUERY]
-        cleaned = self.sanitiser.clean(asked)
+        # Cleaned whole, then cut: a cut first could leave half a phone number too short to be seen.
+        cleaned = self.sanitiser.clean(" ".join(str(query or "").split()))
+        cleaned.text = cleaned.text[:MAX_QUERY]
         result: Dict[str, Any] = {"op": "search", "query": cleaned.text, "sanitised": cleaned.changed,
                                   "removed": cleaned.removed, "results": [], "count": 0,
                                   "safe_search": self.config["safe_search"], "refused": False}
@@ -287,10 +288,10 @@ class RemoteGateway(Gateway):
         tell itself (the scheme, a name or password in it, its port, the blocklist, a literal
         home address); a page a redirect brought from a blocked site is refused after the fact
         and its text not kept. Returns the result, audited here."""
-        asked = str(url or "").strip()[:MAX_URL]
+        asked = str(url or "").strip()                      # cleaned whole; too long is refused (_check)
         given_scheme = "://" in asked
         cleaned = self.sanitiser.clean_url(asked if given_scheme or not asked else "https://" + asked)
-        result: Dict[str, Any] = {"op": "open", "requested": cleaned.text, "url": cleaned.text,
+        result: Dict[str, Any] = {"op": "open", "requested": cleaned.text[:MAX_URL], "url": cleaned.text[:MAX_URL],
                                   "sanitised": cleaned.changed, "removed": cleaned.removed, "refused": False}
         try:
             if not asked:

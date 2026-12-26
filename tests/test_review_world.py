@@ -634,3 +634,21 @@ def test_the_library_reads_no_subtitles_through_a_link_and_takes_no_other_sites_
     client = TestClient(create_app(library))
     assert client.get("/catalogue").status_code == 200
     assert client.get("/catalogue", headers={"Origin": "http://elsewhere.example"}).status_code == 403
+
+
+def test_a_look_up_is_cleaned_whole_before_it_is_cut_or_split():
+    """The gateway cut a search to 400 characters before cleaning it, so a phone number at the
+    cut lost the digits that made it one and the rest left the house; and an address's path
+    was cleaned segment by segment, so a number written across its slashes was never seen."""
+    from world.web_gateway import MAX_QUERY, Gateway
+    from world.web_privacy import Sanitiser
+
+    gateway = Gateway({"searxng": "", "blocklist": []})
+    query = "c" * (MAX_QUERY - 12) + " call 912 34 567 tonight"     # the cut falls after "912 34"
+    result = gateway.search(query)
+    assert "912" not in result["query"] and result["removed"].get("phones") == 1
+    assert len(result["query"]) <= MAX_QUERY
+    url = Sanitiser().clean_url("https://example.org/call/912/34/567/now?x=1")
+    assert "912" not in url.text and "/now" in url.text and url.removed == {"phones": 1}
+    kept = Sanitiser().clean_url("https://example.org/a%2Fb/c")
+    assert kept.text == "https://example.org/a%2Fb/c"

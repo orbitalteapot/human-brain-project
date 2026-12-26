@@ -916,8 +916,9 @@ class Gateway:
     def search(self, query: str, page: int = 1, who: str = "") -> Dict[str, Any]:
         """A search through the house's SearXNG, safe search on; a result dict (refusals
         included, ``refused``/``reason``)."""
-        asked = " ".join(str(query or "").split())[:MAX_QUERY]
-        cleaned = self.sanitiser.clean(asked)
+        # Cleaned whole, then cut: a cut first could leave half a phone number too short to be seen.
+        cleaned = self.sanitiser.clean(" ".join(str(query or "").split()))
+        cleaned.text = cleaned.text[:MAX_QUERY]
         result: Dict[str, Any] = {"op": "search", "query": cleaned.text, "sanitised": cleaned.changed,
                                   "removed": cleaned.removed, "results": [], "count": 0,
                                   "safe_search": self.config["safe_search"], "refused": False}
@@ -932,12 +933,13 @@ class Gateway:
         return self._done(result, who)
 
     def open(self, url: str, who: str = "") -> Dict[str, Any]:
-        """One page, read as text; a result dict (refusals included)."""
-        asked = str(url or "").strip()[:MAX_URL]
+        """One page, read as text; a result dict (refusals included). The address is cleaned
+        whole; one longer than ``MAX_URL`` is then refused (``_check``), never cut."""
+        asked = str(url or "").strip()
         if asked and "://" not in asked:
             asked = "https://" + asked
         cleaned = self.sanitiser.clean_url(asked)
-        result: Dict[str, Any] = {"op": "open", "requested": cleaned.text, "url": cleaned.text,
+        result: Dict[str, Any] = {"op": "open", "requested": cleaned.text[:MAX_URL], "url": cleaned.text[:MAX_URL],
                                   "sanitised": cleaned.changed, "removed": cleaned.removed, "refused": False}
         try:
             if not asked:
