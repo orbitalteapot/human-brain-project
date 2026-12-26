@@ -6,8 +6,8 @@
 const TOKEN = "hbp-console-token";
 const THEME = "hbp-console-theme";
 const SECTIONS = ["talk", "mind", "machines", "scale", "nights", "data", "research"];
-const ROLE_ORDER = ["life", "teacher", "senses", "world", "asr", "people", "gateway", "shard"];
-const ROLE_NAME = { life: "the life (brain)", teacher: "teacher", senses: "senses", world: "world",
+const ROLE_ORDER = ["brain", "teacher", "senses", "world", "asr", "people", "gateway", "shard"];
+const ROLE_NAME = { brain: "the life (brain)", teacher: "teacher", senses: "senses", world: "world",
                     asr: "speech recogniser", people: "household's models", gateway: "web gateway", shard: "core shard" };
 const MODE_WORDS = { resident: "resident on the card", offload: "in RAM, heaviest layers on the card", cpu: "in RAM, CPU alone" };
 const PHASES = ["diary", "relive", "consolidate", "practice", "connect", "tune", "improve", "measure"];
@@ -43,7 +43,23 @@ function clear(node) { while (node.firstChild) node.removeChild(node.firstChild)
 function css(name) { return getComputedStyle($("root")).getPropertyValue(name).trim(); }
 function roleColor(role) { const i = ROLE_ORDER.indexOf(role); return css(`--s${(i < 0 ? 0 : i) + 1}`); }
 const gb = (v, d = 1) => (v === null || v === undefined || Number.isNaN(+v)) ? "–" : `${(+v).toFixed(d)} GB`;
-const secs = (v) => (v === null || v === undefined) ? "–" : (v < 10 ? `${(+v).toFixed(2)} s` : `${(+v).toFixed(0)} s`);
+const secs = (v) => (v === null || v === undefined) ? "–" : (v < 0.1 ? `${(+v).toFixed(3)} s` : v < 10 ? `${(+v).toFixed(2)} s` : `${(+v).toFixed(0)} s`);
+// A moment's seconds span a GPU's hundredths to a CPU's tens: on a log scale, a tick of the world
+// (0.2 s: real time) between them.
+const LOG = { min: 0.02, max: 50, ticks: [0.05, 0.2, 1, 5, 20] };
+const logShare = (v) => (Math.log10(Math.max(LOG.min, Math.min(LOG.max, v))) - Math.log10(LOG.min)) / (Math.log10(LOG.max) - Math.log10(LOG.min));
+function slower(moment, budget) {
+  const times = moment / budget;
+  return `${times < 10 ? times.toFixed(1) : Math.round(times)}x slower than real time`;
+}
+function paceWords(moment, budget) {
+  if (moment === null || moment === undefined) return "";
+  return moment <= budget ? "real time: within a tick of the world" : `${slower(moment, budget)}: the world waits for it`;
+}
+function howWord(how) {
+  const text = String(how || "");
+  return /^measured/.test(text) ? "measured" : /^extrapolated/.test(text) ? "extrapolated" : "estimated";
+}
 const pct = (v) => (v === null || v === undefined) ? "–" : `${Math.round(v)}%`;
 function when(t) {
   if (!t) return "never";
@@ -385,7 +401,7 @@ function drawMachines(view) {
   const top = h("div", { class: "row" });
   const online = view.machines.filter((m) => m.online && m.counted).length;
   top.append(h("span", { class: "secondary", text: `${view.machines.length} machine${view.machines.length === 1 ? "" : "s"}, ${online} reporting. ` +
-                         (plan.saved ? `The placement was saved ${when(plan.updated)} by ${plan.by}.` : "The placement shown is what ./hbp fit places: not saved as your plan yet.") }),
+                         (plan.saved ? `The placement was written ${when(plan.written)} by ${plan.by || "./hbp"}.` : "The placement shown is what ./hbp fit places: not saved as your plan yet.") }),
              h("span", { class: "spacer" }));
   if (!plan.saved) top.append(h("button", { text: "Keep this placement", onclick: () => act("place_auto", {}) }));
   top.append(h("button", { class: "primary", text: "Add a machine", onclick: addMachine }));
@@ -464,7 +480,7 @@ function chooser(block) {
   if (!view) return;
   dialog(`Move ${ROLE_NAME[block.role] || block.role}`, (box, close) => {
     box.append(h("p", { class: "secondary", text: `Now: ${placeWords(block.machine ? block : null)}. Choose where it goes; you see the preview before anything moves.` }));
-    if (block.role === "life") {
+    if (block.role === "brain") {
       const mode = h("select", { "aria-label": "How the brain is held" },
                      ...["", "resident", "offload", "cpu"].map((m) => h("option", { value: m, text: m ? `${m}: ${MODE_WORDS[m]}` : "how the brain is held: keep or choose for the card" })));
       box.append(h("label", { text: "How the brain is held (your order: resident, then offload, then CPU)" }), mode);
@@ -473,7 +489,7 @@ function chooser(block) {
     }
     const list = h("div", { class: "choices", role: "list" });
     for (const lane of lanesOf(view)) {
-      if (lane.machine === block.machine && lane.card === block.card && block.role !== "life") continue;
+      if (lane.machine === block.machine && lane.card === block.card && block.role !== "brain") continue;
       const why = h("span", { class: "why", text: "…" });
       const b = h("button", { class: "choice", type: "button", role: "listitem" }, h("span", { text: lane.words }), why);
       b.addEventListener("click", () => { close(); openMove(block, lane.machine, lane.card, box.dataset.mode || ""); });
@@ -514,17 +530,27 @@ function memoryBar(memory, role) {
   return [seg, legend];
 }
 function speedChart(preferred, chosen, budget) {
-  // One series (seconds a moment, by path); the budget is a dashed reference line with its name and number.
+  // One series, a dot a path (seconds a moment, log scale); a tick of the world is a dashed reference
+  // line with its name and number. A path that cannot be says why.
   const rows = preferred || [];
-  const known = rows.map((r) => r.speed && r.speed.moment).filter((v) => v !== null && v !== undefined);
-  const max = Math.max(budget * 1.25, ...known, 0.1) * 1.08;
   // Drawn at the width it is shown at (a phone's dialog is narrow), so its words stay their size.
-  const W = Math.round(Math.min(600, Math.max(300, window.innerWidth - 90))), L = W < 460 ? 118 : 150, R = 62;
+  const W = Math.round(Math.min(600, Math.max(300, window.innerWidth - 90))), L = W < 460 ? 100 : 150, R = 60;
   const row = 34, H = rows.length * row + 26;
-  const svgNode = s("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Seconds a moment, by how the brain is held" });
+  const svgNode = s("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Seconds a moment, by how the brain is held (log scale)" });
   svgNode.style.width = "100%";
-  const X = (v) => L + v / max * (W - L - R);
-  s("line", { x1: L, y1: 4, x2: L, y2: rows.length * row + 2, stroke: css("--axis") }, svgNode);
+  const X = (v) => L + logShare(v) * (W - L - R);
+  const base = rows.length * row + 4;
+  s("line", { x1: L, y1: base, x2: W - R, y2: base, stroke: css("--axis") }, svgNode);
+  const bx = X(budget);
+  // The tick's name and number under its line; another tick's number only where it does not meet it.
+  const named = `${budget} s: a tick`, half = named.length * 3.2 + 10;
+  for (const t of LOG.ticks) {
+    s("line", { x1: X(t), y1: base, x2: X(t), y2: base + 4, stroke: css("--axis") }, svgNode);
+    if (t !== budget && Math.abs(X(t) - bx) < half + String(t).length * 3.2) continue;
+    const label = s("text", { x: X(t), y: base + 16, "text-anchor": "middle", fill: css("--text-secondary"), "font-size": 11 }, svgNode);
+    label.textContent = t === budget ? named : `${t}`;
+  }
+  s("line", { x1: bx, y1: 2, x2: bx, y2: base, stroke: css("--text-secondary"), "stroke-width": 1.5, "stroke-dasharray": "6 4" }, svgNode);
   rows.forEach((r, i) => {
     const y = 6 + i * row;
     const t = s("text", { x: 0, y: y + 15, fill: css("--text-primary"), "font-size": 12.5, "font-weight": r.mode === chosen ? 700 : 400 }, svgNode);
@@ -533,28 +559,26 @@ function speedChart(preferred, chosen, budget) {
     s("rect", { x: L, y: y - 4, width: W - L, height: row, class: "hit" }, g);
     const v = r.speed && r.speed.moment;
     if (v === null || v === undefined) {
-      const bx = X(budget);                                   // the words clear of the budget's line
-      const n = s("text", { x: bx - L < 90 ? bx + 6 : L + 6, y: y + 15, fill: css("--text-secondary"), "font-size": 12 }, g);
-      n.textContent = "not counted";
+      const n = s("text", { x: bx - L < 110 ? bx + 6 : L + 6, y: y + 15, fill: css("--text-secondary"), "font-size": 12 }, g);
+      n.textContent = r.why ? "cannot be here" : "no estimate";
     } else {
-      const x1 = X(v), hgt = 18;
-      const rr = Math.min(4, x1 - L, hgt / 2);
-      s("path", { d: `M${L},${y} H${x1 - rr} Q${x1},${y} ${x1},${y + rr} V${y + hgt - rr} Q${x1},${y + hgt} ${x1 - rr},${y + hgt} H${L} Z`,
-                  fill: css("--s1"), opacity: r.mode === chosen ? 1 : 0.55 }, g);
-      // The value past the bar's end, and past the budget's line where the two are close.
-      const bx = X(budget);
-      const n = s("text", { x: (Math.abs(x1 - bx) < 44 ? Math.max(x1, bx) : x1) + 6, y: y + 14, fill: css("--text-primary"),
+      const x1 = X(v);
+      s("circle", { cx: x1, cy: y + 10, r: 6, fill: css("--s1"), stroke: css("--surface-1"), "stroke-width": 2,
+                    opacity: r.mode === chosen ? 1 : 0.6 }, g);
+      // The value past the dot, and past the tick's line where the two are close.
+      const n = s("text", { x: (Math.abs(x1 - bx) < 48 ? Math.max(x1, bx) : x1) + 10, y: y + 14, fill: css("--text-primary"),
                             "font-size": 12, class: "num" }, g);
       n.textContent = secs(v);
     }
-    hoverable(g, () => v === null || v === undefined ? "not counted" : secs(v),
-              () => `${MODE_WORDS[r.mode]}${r.speed && r.speed.how ? " · " + r.speed.how : ""}`);
+    hoverable(g, () => v === null || v === undefined ? (r.why ? "cannot be here" : "no estimate") : secs(v),
+              () => r.why || `${MODE_WORDS[r.mode]}${r.speed && r.speed.how ? " · " + r.speed.how : ""}`);
   });
-  const bx = X(budget);
-  s("line", { x1: bx, y1: 2, x2: bx, y2: rows.length * row + 4, stroke: css("--text-secondary"), "stroke-width": 1.5, "stroke-dasharray": "6 4" }, svgNode);
-  const bt = s("text", { x: bx, y: H - 4, "text-anchor": "middle", fill: css("--text-secondary"), "font-size": 11.5 }, svgNode);
-  bt.textContent = `budget ${budget} s a moment`;
   return svgNode;
+}
+function learningLine(learned) {
+  if (!learned) return "";
+  return `It learns ${learned.day.toFixed(2)} h of world time an hour by day, ${learned.infancy.toFixed(2)} h in its accelerated infancy, ` +
+         `and its nights train ${Number(learned.night).toLocaleString()} windows an hour (${howWord(learned.how)}).`;
 }
 function moveIntro(p) {
   const out = h("div");
@@ -565,12 +589,16 @@ function moveIntro(p) {
                         (p.memory.brain_card_streams ? "On the offload path the card computes the heaviest layers from RAM: the brain's memory is the machine's RAM." : "") }));
   }
   if (p.speed) {
-    out.append(h("h3", { text: "The brain's speed, against its budget" }), speedChart(p.preferred, p.speed.mode, p.speed.budget));
+    out.append(h("h3", { text: "How fast it thinks: a moment, against a tick of the world (0.2 s)" }),
+               speedChart(p.preferred, p.speed.mode, p.speed.budget));
     const sp = p.speed;
-    const said = sp.moment === null ? "fit has not counted this path yet (Scale counts it)" :
-      `${secs(sp.moment)} a moment: ${sp.within ? "within" : "over"} the ${sp.budget} s budget` +
-      (sp.real_time ? " and in real time" : sp.within ? `; the world waits for it (real time needs ${sp.tick} s)` : "");
+    const said = sp.moment === null ? "No estimate for this path yet (./hbp fit --measure times it on the machine)" :
+      `${secs(sp.moment)} a moment (${howWord(sp.how)}): ${paceWords(sp.moment, sp.budget)}`;
     out.append(h("p", { class: "secondary", text: `${said}. Your order: resident on a large card, then offload, then the CPU: this is ${sp.rank} of ${sp.of}.` }));
+    for (const r of (p.preferred || []).filter((r) => r.why && r.mode !== sp.mode)) {
+      out.append(h("p", { class: "secondary", text: `${r.mode[0].toUpperCase()}${r.mode.slice(1)} cannot be here: ${r.why}.` }));
+    }
+    if (sp.learning) out.append(h("p", { class: "secondary", text: learningLine(sp.learning) }));
   }
   if ((p.restarts || []).length) {
     out.append(h("h3", { text: "What restarts" }),
@@ -718,20 +746,21 @@ function drawScale(answer) {
                    h("div", { class: "note", text: sized.grown ? `./hbp grow reaches ${sized.grown.trainable_b.toFixed(2)}B from it` : "" })));
   const speed = best && best.speed;
   grid.append(card("c3 tile", "", "", h("div", { class: "label", text: "Its moment (recommended)" }), h("div", { class: "value", text: speed ? secs(speed.moment) : "–" }),
-                   h("div", { class: "note", text: speed ? `${speed.moment <= state.info.budget ? "within" : "over"} the ${state.info.budget} s budget · ${(speed.night_windows || 0).toLocaleString()} windows a night` : "fit counts speed where the brain is held in RAM" })));
+                   h("div", { class: "note", text: speed ? `${speed.moment <= state.info.budget ? "real time" : slower(speed.moment, state.info.budget)} · ${(speed.night_windows || 0).toLocaleString()} windows a night · ${howWord(speed.how)}` : "no estimate for its card yet" })));
   grid.append(card("c3 tile", "", "", h("div", { class: "label", text: "Held on" }), h("div", { class: "value", text: core || "–" }),
                    h("div", { class: "note", text: sized.path ? `${sized.path}${place.brain_card ? ", card " + place.brain_card.split(":")[1] : ""}` : (place.trip ? "a training trip" : "") })));
   body.append(grid);
-  const chart = card("c12", `Brain sizes on ${core}`, "Each size: memory by day and by night against what the machine has, whether it fits, and how long a moment takes against the budget. Recommended and largest are marked.");
-  chart.append(h("div", { class: "legend" }, h("span", {}, h("span", { class: "sw r-life" }), "by day"),
+  const chart = card("c12", `Brain sizes on ${core}`, "Each size: memory by day and by night against what the machine has, whether it fits, and how long a moment takes against a tick of the world (0.2 s: real time). Recommended and largest are marked.");
+  chart.append(h("div", { class: "legend" }, h("span", {}, h("span", { class: "sw r-brain" }), "by day"),
                  h("span", {}, h("span", { class: "sw r-teacher" }), "by night"),
-                 h("span", { text: "- - - what it has (memory) · the budget (speed)" }),
+                 h("span", { text: "- - - what it has (memory) · a tick, 0.2 s (a moment, log scale)" }),
                  h("span", { class: "spacer" }),
                  h("button", { class: "toggle", "aria-pressed": String(state.numbers), text: state.numbers ? "Hide the numbers" : "Show the numbers",
                                onclick: () => { state.numbers = !state.numbers; drawScale(answer); } })));
   chart.append(sizesTable(rows, sized, brain));
   if (state.numbers) chart.append(numbersTable(rows));
   const g2 = h("div", { class: "grid" }, chart);
+  if ((sized.learning || []).length) g2.append(learningCard(sized.learning));
   body.append(g2);
   const verdict = card("c6", "What fit says", "");
   for (const line of (r.verdict || []).length ? r.verdict : verdictLines(sized)) verdict.append(h("p", { text: line }));
@@ -755,15 +784,13 @@ function verdictLines(sized) {
 function sizesTable(rows, sized, brain) {
   const memMax = Math.max(...rows.map((r) => Math.max(r.day_gb || 0, r.night_gb || 0, r.device_gb || 0))) * 1.06;
   const budget = state.info.budget;
-  const known = rows.map((r) => r.speed && r.speed.moment).filter((v) => v !== null && v !== undefined);
-  const spdMax = Math.max(budget * 1.3, ...known) * 1.1;
   const table = h("table", { class: "sizes" });
   table.append(h("colgroup", {}, h("col"), h("col", { class: "c-mem" }), h("col"), h("col", { class: "c-spd" }), h("col")));
   table.append(h("thead", {}, h("tr", {}, h("th", { text: "Size" }), h("th", { text: "Memory: day and night (GB)" }), h("th", { text: "Fits" }),
-                                   h("th", { text: "A moment (s)" }), h("th", { text: "Its nights" }))));
+                                   h("th", { text: "A moment (s, log scale)" }), h("th", { text: "Its nights" }))));
   const tbody = h("tbody");
   tbody.append(h("tr", { class: "axisrow" }, h("td"), h("td", { class: "axis" }, axis(memMax, [0, 32, 64, 96, 128, 192, 256, 384, 512].filter((v) => v <= memMax / 1.04))),
-                  h("td"), h("td", { class: "axis" }, axis(spdMax, [0, 1, 2, 5, 10, 20, 50].filter((v) => v <= spdMax / 1.04), SPEED_SPAN)), h("td")));
+                  h("td"), h("td", { class: "axis" }, logAxis()), h("td")));
   for (const r of rows) {
     const marks = [];
     if (r.preset === sized.recommended) marks.push("recommended");
@@ -775,7 +802,7 @@ function sizesTable(rows, sized, brain) {
     tr.append(h("td", { "data-label": "Memory by day and by night, against what it has (GB)" }, memBars(r, memMax)));
     const fit = r.fits ? status("good", "fits") : r.lives ? status("warn", "by day only") : status("bad", "no");
     tr.append(h("td", {}, fit));
-    tr.append(h("td", { "data-label": `A moment (budget ${budget} s)` }, speedBar(r, spdMax, budget)));
+    tr.append(h("td", { "data-label": `A moment, log scale (a tick: ${budget} s)` }, speedBar(r, budget)));
     const nightWords = nightsWords(r);
     tr.append(h("td", { class: "nightw", text: nightWords }));
     if (!brain) {
@@ -823,7 +850,7 @@ function memBars(r, max) {
   const node = h("div", { class: "hbar", role: "img",
                           "aria-label": `${r.preset}: ${gb(r.day_gb, 0)} by day, ${gb(r.night_gb, 0)} by night, of ${gb(r.device_gb, 0)}` });
   node.append(h("span", { class: "base" }));
-  for (const [value, role, top, label] of [[r.day_gb || 0, "life", 5, "by day"], [r.night_gb || 0, "teacher", 19, "by night (training)"]]) {
+  for (const [value, role, top, label] of [[r.day_gb || 0, "brain", 5, "by day"], [r.night_gb || 0, "teacher", 19, "by night (training)"]]) {
     const b = hbar(0, value / max * 100, `r-${role}`, top);
     b.style.background = roleColor(role);
     hoverable(b, () => gb(value, 0), () => `${r.preset} · ${label} · of ${gb(r.device_gb, 0)} it has`);
@@ -832,27 +859,61 @@ function memBars(r, max) {
   node.append(refLine((r.device_gb || 0) / max * 100));
   return node;
 }
-function speedBar(r, max, budget) {
-  const v = r.speed && r.speed.moment;
-  const node = h("div", { class: "hbar", role: "img",
-                          "aria-label": v === null || v === undefined ? `${r.preset}: speed not counted` : `${r.preset}: ${secs(v)} a moment` });
-  node.append(h("span", { class: "base" }));
-  const ref = budget / max * SPEED_SPAN;
-  node.append(refLine(ref));
-  if (v === null || v === undefined) {
-    node.append(h("span", { class: "v quiet", text: r.path === "spark" || r.path === "card" ? "resident: not counted" : "not counted" }));
-  } else {
-    const end = v / max * SPEED_SPAN;
-    const b = hbar(0, end, "", 10);
-    b.style.background = css("--s1");
-    b.style.height = "14px";
-    hoverable(b, () => secs(v), () => `${r.preset} · a moment${r.speed.how ? ", " + r.speed.how : ""}; ${(r.speed.night_windows || 0).toLocaleString()} windows a night`);
-    const label = h("span", { class: "v", text: secs(v) });
-    // The value sits past the bar's end, and past the budget's line where the two are close.
-    label.style.left = `calc(${Math.abs(end - ref) < 9 ? Math.max(end, ref) : end}% + 6px)`;
-    node.append(b, label);
+function logAxis() {
+  const node = h("div", { class: "axisx", "aria-hidden": "true" });
+  for (const t of LOG.ticks) {
+    const tick = h("span", { text: String(t) });
+    tick.style.left = `${logShare(t) * SPEED_SPAN}%`;
+    node.append(tick);
   }
   return node;
+}
+function speedBar(r, budget) {
+  // A dot at the moment's seconds (log scale), the tick of the world a dashed line.
+  const v = r.speed && r.speed.moment;
+  const node = h("div", { class: "hbar", role: "img",
+                          "aria-label": v === null || v === undefined ? `${r.preset}: no estimate` : `${r.preset}: ${secs(v)} a moment` });
+  node.append(h("span", { class: "base" }));
+  const ref = logShare(budget) * SPEED_SPAN;
+  node.append(refLine(ref));
+  if (v === null || v === undefined) {
+    const n = h("span", { class: "v quiet", text: "no estimate for this card" });
+    n.style.left = `calc(${ref}% + 6px)`;
+    node.append(n);
+  } else {
+    const at = logShare(v) * SPEED_SPAN;
+    const dot = h("span", { class: "dot" });
+    dot.style.left = `${at}%`;
+    hoverable(dot, () => secs(v), () => `${r.preset} · ${paceWords(v, budget)} · ${howWord(r.speed.how)}; ${(r.speed.night_windows || 0).toLocaleString()} windows a night`);
+    const label = h("span", { class: "v", text: secs(v) });
+    // The value past the dot, and past the tick's line where the two are close.
+    label.style.left = `calc(${Math.abs(at - ref) < 9 ? Math.max(at, ref) : at}% + 10px)`;
+    node.append(dot, label);
+  }
+  return node;
+}
+function learningCard(learning) {
+  // How fast each brain learns on each path: three different measures, so numbers in a table, one a cell.
+  const c = card("c12", "How fast it learns", "Hours of world time it lives in an hour of ours, by day (real time is 1.00) and in its accelerated infancy, and the 2 s windows its nights train in an hour: brain/growth/speed.py's figures for each path, estimated until ./hbp fit --measure times them here.");
+  const t = h("table", { class: "plain learning" });
+  t.append(h("thead", {}, h("tr", {}, ...["Brain", "Where", "A moment", "By day (h an hour)", "Infancy (h an hour)", "Night (windows an hour)", ""]
+    .map((x, i) => h("th", { text: x, class: i >= 2 && i <= 5 ? "n" : "" })))));
+  const tb = h("tbody");
+  for (const brain of learning) {
+    (brain.paths || []).forEach((p, i) => {
+      // On a phone each path is a block of four figures, each with its name (data-label).
+      tb.append(h("tr", { class: i === 0 ? "first" : "" }, h("td", { class: "brain", text: i === 0 ? brain.preset : "" }),
+                  h("td", { class: "where", text: p.label }),
+                  h("td", { class: "n", "data-label": "a moment", text: p.moment !== undefined ? secs(p.moment) : "–" }),
+                  h("td", { class: "n", "data-label": "by day", text: (+p.day).toFixed(2) }),
+                  h("td", { class: "n", "data-label": "infancy", text: (+p.infancy).toFixed(2) }),
+                  h("td", { class: "n", "data-label": "night", text: Number(p.night).toLocaleString() }),
+                  h("td", { class: "secondary how", text: howWord(p.how) })));
+    });
+  }
+  t.append(tb);
+  c.append(h("div", { class: "scrollx" }, t));
+  return c;
 }
 function numbersTable(rows) {
   const t = h("table", { class: "plain" });
@@ -952,7 +1013,7 @@ function rotationCard(night, brain) {
   }
   t.append(tb);
   c.append(h("div", { class: "scrollx" }, t),
-           h("div", { class: "legend" }, h("span", {}, h("span", { class: "sw r-life" }), "trains that night"),
+           h("div", { class: "legend" }, h("span", {}, h("span", { class: "sw r-brain" }), "trains that night"),
              h("span", {}, (() => { const x = h("span", { class: "sw" }); x.style.background = css("--grid"); return x; })(), "frozen, its moments kept on disk")));
   return c;
 }
@@ -986,9 +1047,9 @@ function drawData(d) {
                    h("div", { class: "note" }, days === null || days === undefined ? status("off", "not measured yet") : disk.warn ? status("bad", "under 30 days") : status("good", "room for now")),
                    h("div", { class: "note", text: disk.free ? `${gb(disk.free / 1e9, 0)} free of ${gb(disk.total / 1e9, 0)}${disk.rate_per_day ? ` · fills ${gb(disk.rate_per_day / 1e9)} a day` : ""}` : "" })));
   grid.append(card("c4 tile", "", "", h("div", { class: "label", text: "Where the life is" }),
-                   h("div", { class: "value", text: trip.away ? "away" : "home" }),
+                   h("div", { class: "value", text: trip.away ? (trip.infancy ? "growing up away" : "away") : trip.newborn ? "home, a newborn" : "home" }),
                    h("div", { class: "note" }, trip.away ? status("warn", `training on ${trip.host}`) : status("good", "at home")),
-                   h("div", { class: "note", text: trip.away ? `since ${trip.since || "?"}${trip.until ? ", until " + trip.until : ", until you bring it home"}` : trip.last ? `last trip: ${trip.last.host}, ${trip.last.left} to ${trip.last.returned}` : "it has never left" })));
+                   h("div", { class: "note", text: trip.away ? `since ${trip.since || "?"}${trip.until ? ", until " + trip.until : ", until you bring it home"}` : trip.growing ? trip.growing : trip.newborn ? "its infancy is ahead of it: here, or on a rented GPU" : trip.last ? `last trip: ${trip.last.host}, ${trip.last.left} to ${trip.last.returned}` : "it has never left" })));
   body.append(grid);
   const g2 = h("div", { class: "grid" });
   const points = card("c8", "Nights you can go back to", "Each night's backup, whole and checked; the newest marked. ./hbp restore --from … --night DATE brings one back.");
@@ -1013,6 +1074,15 @@ function drawData(d) {
   if ((state.info.unable || {}).backup_now) doing.append(h("p", { class: "secondary", text: state.info.unable.backup_now }));
   if (trip.away) {
     doing.append(h("div", { class: "row" }, h("button", { text: "Bring it home", onclick: () => act("trip_home", {}) })));
+  } else if (trip.newborn) {
+    // A newborn: its accelerated infancy on a rented GPU, at that card's speed, then home (./hbp trip out --infancy).
+    const host = h("input", { type: "text", placeholder: "me@rented-gpu", "aria-label": "The rented machine (USER@HOST)" });
+    const days = h("input", { type: "number", min: "1", max: "14", step: "1", value: "2", "aria-label": "Its accelerated days there" });
+    doing.append(h("h2", { class: "gap", text: "Grow up on a rented GPU" }),
+                 h("p", { class: "sub", text: "It has no brain yet: its accelerated infancy can be lived on a rented card, many times faster than here, then it comes home and lives on." }),
+                 h("div", { class: "row" }, host, days, h("span", { class: "secondary", text: "days" }),
+                   h("button", { class: "primary", text: "Grow up there", onclick: () => act("trip_out", { host: host.value.trim(), infancy: true, days: Number(days.value) || 2 },
+                     () => notice("A newborn goes whole: it lives its accelerated days there, at the rented card's speed, then waits to come home; research pauses; everyone whose consent does not cover trips keeps their voice and face at home.")) })));
   } else {
     const host = h("input", { type: "text", placeholder: "me@rented-gpu", "aria-label": "The rented machine (USER@HOST)" });
     const hours = h("input", { type: "number", min: "0.5", max: "720", step: "0.5", placeholder: "hours", "aria-label": "Hours to train there" });

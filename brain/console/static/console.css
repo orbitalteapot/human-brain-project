@@ -142,7 +142,7 @@ main { padding: 16px; max-width: 1480px; margin: 0 auto; }
 
 /* the parts' identity: a swatch beside the words */
 .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; flex: none; }
-.r-life { --c: var(--s1); } .r-teacher { --c: var(--s2); } .r-senses { --c: var(--s3); } .r-world { --c: var(--s4); }
+.r-brain { --c: var(--s1); } .r-teacher { --c: var(--s2); } .r-senses { --c: var(--s3); } .r-world { --c: var(--s4); }
 .r-asr { --c: var(--s5); } .r-people { --c: var(--s6); } .r-gateway { --c: var(--s7); } .r-shard { --c: var(--s8); }
 .sw, .seg > span.part { background: var(--c); }
 
@@ -234,7 +234,7 @@ table.plain { border-collapse: collapse; width: 100%; font-size: 13px; }
 table.plain th { text-align: left; font-weight: 500; color: var(--text-secondary); font-size: 12px; border-bottom: 1px solid var(--grid);
                  padding: 4px 10px 4px 0; }
 table.plain td { border-bottom: 1px solid var(--grid); padding: 6px 10px 6px 0; vertical-align: top; overflow-wrap: anywhere; }
-table.plain td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+table.plain td.n, table.plain th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* restore points: one square a night */
 .nights-strip { display: flex; gap: 3px; flex-wrap: wrap; }
@@ -292,3 +292,20 @@ input[type=checkbox] { width: auto; min-height: 0; margin: 0; accent-color: var(
 .dialog label.check { display: inline-flex; gap: 6px; align-items: center; margin: 4px 14px 4px 0; color: var(--text-primary); }
 .dialog .checks { display: flex; flex-wrap: wrap; }
 .choices { margin-top: 12px; }
+.hbar .dot { position: absolute; top: 10px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%;
+             background: var(--s1); box-shadow: 0 0 0 2px var(--surface-1); }
+.hbar .dot::after { content: ""; position: absolute; inset: -7px; }
+.hbar .dot:hover, .hbar .dot:focus { filter: brightness(1.15); outline: none; }
+@media (max-width: 760px) {
+  table.learning thead { display: none; }
+  table.learning, table.learning tbody { display: block; width: 100%; }
+  table.learning tr { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px 10px; padding: 8px 0;
+                      border-bottom: 1px solid var(--grid); }
+  table.learning tr.first { border-top: 1px solid var(--axis); margin-top: 6px; }
+  table.learning td { display: block; border: 0; padding: 0; text-align: left; min-width: 0; overflow-wrap: normal; }
+  table.learning td.brain { grid-column: 1 / -1; font-weight: 600; }
+  table.learning td.brain:empty { display: none; }
+  table.learning td.brain { order: 0; } table.learning td.where { order: 1; grid-column: span 3; }
+  table.learning td.how { order: 2; text-align: right; } table.learning td.n { order: 3; }
+  table.learning td[data-label]::before { content: attr(data-label); display: block; font-size: 11px; color: var(--text-secondary); }
+}
