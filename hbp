@@ -3076,6 +3076,10 @@ def cmd_grow(args) -> int:
         raise SystemExit("./hbp grow runs on the Spark (the machine the core trains on)")
     if args.status:
         words = ["status"]
+    elif getattr(args, "senses", ""):
+        # Its eyes upgraded, keeping what it sees and whom it knows (brain/growth/senses.py): shown with
+        # --plan; applied with the life stopped (./hbp down life), under the continuity battery.
+        words = ["senses", "--to", args.senses, *(["--plan"] if args.plan else [])]
     else:
         words = ["grow", *(["--plan"] if args.plan else []), *(["--sight"] if args.sight else []),
                  "--per-night", str(args.per_night)]
@@ -8185,6 +8189,10 @@ the Spark, the world PC, the anchors' machine; not the gateway PC."""))
                          "when the Spark's budget allows it now (--plan shows whether it does)")
     gr.add_argument("--memory-budget-gb", type=float, default=None,
                     help="your limit on its training state (it can only lower the measured budget)")
+    gr.add_argument("--senses", default="", metavar="PRESET_OR_MODEL",
+                    help="upgrade its senses' encoders (a preset's, or a vision encoder): a bridge keeps what it "
+                         "sees, its face views are made again from its archived frames (--plan: show only; "
+                         "apply with the life stopped)")
     gr.set_defaults(func=cmd_grow)
     ft = common(sub.add_parser("fit", help="which brain fits your machines, how its nights train and where each part "
                                            "runs (--with / --without: what if; --apply: set it)",

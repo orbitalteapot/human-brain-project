@@ -114,6 +114,16 @@ class Brain(nn.Module):
         # brain raw input (a conversation, the autonomy loop): a feature host, or this
         # machine only when its owner said so. Not a module: nothing of it is saved.
         self.feature_source = None
+        # >>> senses: a new vision encoder's features carried to the space its visual pathway was
+        # trained in (``brain/growth/senses.py``: ``FeatureBridge``, frozen), made only when the
+        # config names one (``vision_bridge``: "NEW>OLD" widths), so a brain without is as it was.
+        self.vision_bridge = None
+        if getattr(cfg, "vision_bridge", ""):
+            from .growth.senses import FeatureBridge
+
+            new, _, old = str(cfg.vision_bridge).partition(">")
+            self.vision_bridge = FeatureBridge(int(new), int(old))
+        # <<< senses
         self.language_cortex = LanguageCortex(cfg)
 
         # The only expressive cortex there is: text. Nothing here drives a muscle.
@@ -522,6 +532,8 @@ class Brain(nn.Module):
         vision = features.get("vision")
         if vision is None and sees:
             vision = self._fetch("vision", video)
+        if vision is not None and self.vision_bridge is not None:          # senses
+            vision = self.vision_bridge.bridge(vision)
         if vision is not None and sees:
             visual = self.visual_cortex(features=vision, decode=decode_visual)
             seen = sense_tokens.vision_tokens(visual)

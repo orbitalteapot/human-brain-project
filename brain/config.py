@@ -121,6 +121,10 @@ class Config:
     # whatever the image size (2, at 224 px, is the default grid's), and the grid cannot grow.
     vision_grid: int = 8
     vision_pool: int = 0
+    # A brain whose eyes' encoder was upgraded (``./hbp grow --senses``, brain/growth/senses.py):
+    # the widths "NEW>OLD" of the frozen bridge that carries the new encoder's features to the
+    # space its visual pathway was trained in; "" when it sees through the encoder it was made with.
+    vision_bridge: str = ""
     # A brain whose scene grid grew (``sharpen``): the grid it grew from, whose tokens its
     # finer ones begin as (a learned gate opens them to the finer detail); 0 when it was
     # made at ``vision_grid``.

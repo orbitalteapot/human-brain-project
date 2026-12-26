@@ -477,8 +477,10 @@ class LifespanTrainer:
             pass
         elif self.borrowed:
             # The EMA copy of the trainable parts, on the same frozen features.
+            seen = features["vision"]
+            bridge = getattr(self.model, "vision_bridge", None)       # senses: as the brain sees it
             slots = sense_tokens.vision_target_tokens(regions["visual_cortex"](
-                features=features["vision"], decode=False))["slots_last"]
+                features=bridge.bridge(seen) if bridge is not None else seen, decode=False))["slots_last"]
         elif VISION in remote:
             slots = self.regions.target(window, VISION)["slots_last"]
         else:

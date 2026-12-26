@@ -185,6 +185,64 @@ def cmd_fit(args) -> int:
     return 0
 
 
+def cmd_senses(args) -> int:
+    """``senses``: its eyes upgraded (``senses.py``): ``--plan`` says what changes and what is kept;
+    otherwise, with the life stopped, the switch is taken under the continuity battery (a bridge
+    fitted on its archived frames, its face views made again) and kept only if it stayed itself."""
+    import dataclasses
+
+    from . import senses
+
+    cfg, source = _config(args.checkpoint, args.preset)
+    planned = senses.plan(cfg, args.to)
+    print(f"Its senses ({source}) -> {args.to}:")
+    for line in planned["lines"]:
+        print(f"  {line}")
+    from ..eval.continuity_of_self import NightLog
+
+    waiting = NightLog.beside(args.checkpoint).waiting()
+    if waiting:
+        print(f"  The switch waits: {waiting}.")
+    if args.plan or "vision_encoder" not in planned["changes"]:
+        return 0
+    if waiting:
+        return 1
+    import torch
+
+    from ..brain import Brain
+    from ..curriculum import Curriculum
+    from ..embodiment.day_frames import archive_root
+    from ..eval.continuity_of_self import Being, guarded
+    from ..memory.episodic import EpisodicStore
+    from ..memory.people import PeopleMemory
+    from ..regions import frozen
+    from ..training import LifespanTrainer
+
+    device = torch.device(budget_device(args))
+    trainer = LifespanTrainer(Brain(cfg), cfg, device, total_steps=1, curriculum=Curriculum(cfg))
+    trainer.load(args.checkpoint)
+    folder = Path(args.state).parent / "memory" / "people"
+    people = PeopleMemory.load(folder)
+    episodes = Path(args.state).with_suffix(".episodes")
+    store = EpisodicStore.load(episodes) if episodes.exists() else None
+    to = planned["changes"]["vision_encoder"]
+    old = frozen.VisionEncoder.build(frozen.specs_for(cfg)[frozen.VISION], device)
+    new = frozen.VisionEncoder.build(frozen.specs_for(dataclasses.replace(cfg, vision_encoder=to))[frozen.VISION],
+                                     device)
+    root = Path(args.archive) if args.archive else archive_root()
+    watched = guarded(lambda: senses.switch_sight(trainer, to, root, people, old, new, folder=folder),
+                      lambda: Being.of_trainer(trainer, episodic=store, people=people, checkpoint=args.checkpoint),
+                      NightLog.beside(args.checkpoint), kind="senses", what=f"its eyes to {to}")
+    print(f"  {watched.result.detail}")
+    if watched.undone:
+        print(f"  Undone: {watched.verdict.words()}")
+        return 1
+    trainer.save(args.checkpoint)
+    people.save(folder)
+    print(f"  Kept and saved: {watched.verdict.words()}. Serve {to} on the feature hosts before the life starts.")
+    return 0
+
+
 def parser() -> argparse.ArgumentParser:
     """The argument parser: ``room``, ``grow`` and ``status``, sharing the options that say
     which brain and which machines are measured; and ``fit``, for ``./hbp fit``."""
@@ -224,6 +282,14 @@ def parser() -> argparse.ArgumentParser:
                       help="sharper sight too: borrowed vision's scene grid 8x8 -> 16x16, when the "
                            "budget measured now allows it (--plan shows whether it does)")
     grow.set_defaults(func=cmd_grow)
+    eyes = common(sub.add_parser("senses", help="upgrade its senses' encoders keeping what it sees and whom it "
+                                                "knows (--plan: show only; the life stopped to apply)"))
+    eyes.add_argument("--to", required=True, help="a preset whose encoders it takes, or a vision encoder's name")
+    eyes.add_argument("--plan", action="store_true", help="show what changes and what is kept; change nothing")
+    eyes.add_argument("--state", type=Path, default=Path("checkpoints/life.state"),
+                      help="its mind state (the people it knows and its episodes beside it)")
+    eyes.add_argument("--archive", default="", help="its day frames (default: the life's archive)")
+    eyes.set_defaults(func=cmd_senses)
     state = common(sub.add_parser("status", help="how far the growth you asked for has come"))
     state.set_defaults(func=cmd_status)
     speed = sub.add_parser("speed", help="for ./hbp fit --measure: time a brain here on one path (JSON out)")
