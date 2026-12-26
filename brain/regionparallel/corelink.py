@@ -34,6 +34,7 @@ import hmac
 import ipaddress
 import secrets
 import socket
+import ssl
 import struct
 import threading
 from dataclasses import dataclass, field
@@ -46,6 +47,12 @@ PROTOCOL = 1
 
 class LinkRefused(RuntimeError):
     """Not the core's link, not an enrolled shard, or a token that does not prove."""
+
+
+#: Why a shard's knock failed when the Spark's door refused its TLS-PSK handshake: the door
+#: holds keys only for the enrolled, unrevoked devices named for this run.
+REFUSED_AT_THE_DOOR = ("the Spark's door did not accept this device: it is not a core shard named "
+                       "for tonight's run, it was revoked, or its join code is stale")
 
 
 # ------------------------------------------------------------------ the link
@@ -349,7 +356,9 @@ def knock(code: str, spark: str, link: str, *, port: int = CORE_PORT, memory: fl
     is on the link; returns ``{"rank", "world", "store", "token", "backend"}`` — or
     ``{"probe": {...}}`` when the Spark only checked the link (``CoreDoor.probe``), after
     answering it. ``timeout`` None: wait for the Spark's door as long as it takes (the
-    door opens for a night, or for ``./hbp check``), and for its answer."""
+    door opens for a night, or for ``./hbp check``), and for its answer. ``LinkRefused``
+    when the door's TLS-PSK handshake turns this device away (not a shard named for this
+    run, revoked, or a stale join code)."""
     import time
 
     from ..distributed.devices import JoinCode
@@ -361,6 +370,11 @@ def knock(code: str, spark: str, link: str, *, port: int = CORE_PORT, memory: fl
         try:
             connection = connect((spark, port), join.device_id, join.secret, timeout=30)
             break
+        except ssl.SSLError as error:
+            # The door answered and refused the handshake: it holds no key for this device
+            # tonight (or another key). Waiting here would not change that, and the TLS
+            # alert alone (SSLV3_ALERT_HANDSHAKE_FAILURE) tells the owner nothing.
+            raise LinkRefused(REFUSED_AT_THE_DOOR) from error
         except (ConnectionRefusedError, socket.timeout, TimeoutError):
             if deadline is not None and time.monotonic() > deadline:
                 raise
