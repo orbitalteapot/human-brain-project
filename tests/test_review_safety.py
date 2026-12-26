@@ -350,7 +350,7 @@ def _identity_life(life: Path, record: Path) -> None:
     for folder in (checkpoints, life / trip.CLONE / "experiments" / "fork1" / "checkpoints"):
         entities = EntityStore(8)
         for k, name in enumerate(("Kari", "Anna", "Bo", "Ola", "")):  # Ola: told her name, never registered
-            entity, _, _ = entities.observe(torch.eye(8)[k], create=True)
+            entity, _, _ = entities.observe(torch.eye(8)[k], create=True, kind="" if name else "thing")
             entities.observe(torch.eye(8)[k] + 0.01 * torch.eye(8)[7], create=False)   # a second view
             if name:
                 entities.name(entity.identifier, name)
@@ -767,3 +767,42 @@ def _torch_file(path: Path) -> bool:
     import zipfile
 
     return zipfile.is_zipfile(path) and any(n.endswith("data.pkl") for n in zipfile.ZipFile(path).namelist())
+
+
+def test_a_strangers_face_with_no_name_stays_home_on_a_trip_and_a_things_views_go(tmp_path):
+    """The entity store keeps the views of whatever it saw: people it was never told the name of
+    (a stranger, a visitor who never registered) as well as things. A stranger's face never
+    consented to anything, and went on a trip whenever it had no name; it stays home now, as does
+    whatever is not known to be a thing. A thing's views go; all are put back on the way home."""
+    from brain import trip
+    from brain.memory.entities import EntityStore
+
+    life, record = tmp_path / "life", tmp_path / "record"
+    _identity_life(life, record)
+    rel = f"{trip.CLONE}/checkpoints/world.entities"
+    store = EntityStore.load(life / rel)
+    for k, kind in ((5, "person"), (6, ""), (7, "thing")):          # a stranger, unknown, a chair
+        entity, _, _ = store.observe(torch.eye(8)[k], create=True, kind=kind)
+        store.observe(torch.eye(8)[k] + 0.01 * torch.eye(8)[0], create=False)
+    store.save(life / rel)
+    plan = trip.plan(life, record)
+    out, held = tmp_path / "out", tmp_path / "held"
+    trip.pack(life, record, out, plan, held=held, volumes=["life"])
+    trip.land(out, "life", tmp_path / "there")
+    sent = torch.load(tmp_path / "there" / rel, weights_only=True)
+    views = {e["identifier"]: int(sent["filled"][e["identifier"]]) for e in sent["entities"]}
+    assert views[5] == 0 and views[6] == 0, "a stranger's face, and what it cannot tell, stay home"
+    assert views[7] == 2 and views[4] == 2, "a thing's views go"
+    assert plan["unregistered"]["views"]["face_exemplars"] == 2 + 2 + 2 + 2   # Ola's in two stores; these two
+    import shutil
+
+    shutil.copytree(tmp_path / "there", tmp_path / "there-changed")
+    assert trip.put_back(held, tmp_path / "there")["restored"] >= 1
+    assert (tmp_path / "there" / rel).read_bytes() == (life / rel).read_bytes()
+    changed = EntityStore.load(tmp_path / "there-changed" / rel)                # it saw more on the trip
+    changed.observe(torch.ones(8), create=True, kind="thing")
+    changed.save(tmp_path / "there-changed" / rel)
+    trip.put_back(held, tmp_path / "there-changed")
+    back = torch.load(tmp_path / "there-changed" / rel, weights_only=True)
+    assert int(back["filled"][5]) == 2 and int(back["filled"][6]) == 2, "merged back in"
+

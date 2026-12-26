@@ -45,7 +45,8 @@ guest never registered, someone met before their name was known), as counts. Eve
 voice (its signature), their voice prints and the scores kept for them, and every face view, in
 each people memory the life keeps (its own and its forks'), are taken out of the copy that goes;
 so are the other stores of what identifies them by sight (``identity_stores``): the face
-exemplars each entity store keeps under their name (or under a name of no one registered), and
+exemplars each entity store keeps under their name (or under a name of no one registered, or
+under no name: a stranger's face; an entity known to be a thing, ``Entity.kind``, goes), and
 the visual signature of every episode in each episodic store, its ring and its archive, that
 names them. What is taken out is kept at home (``--held``) and put back when it returns
 (``put_back``: byte for byte when the store did not change on the trip, merged in when it did).
@@ -405,14 +406,17 @@ def mentions(names: Sequence[str]) -> Callable[[Dict[str, Any]], Optional[str]]:
 
 
 def _held_entities(payload: Dict[str, Any], holds: Callable[[str], bool]) -> List[Tuple[int, str, int]]:
-    """The entities of an entity store's ``payload`` whose name ``holds`` says stay home and
-    that have face exemplars, as ``(identifier, name, exemplars)``."""
+    """The entities of an entity store's ``payload`` whose views stay home and that have some, as
+    ``(identifier, name, exemplars)``: one with a name ``holds`` says stays home; one with no name
+    unless it is known to be a thing (``Entity.kind``): a stranger's face, a visitor never named,
+    or something it cannot tell from one. A thing's views go."""
     filled = payload.get("filled")
     out = []
     for record in payload.get("entities") or []:
         index, name = int(record.get("identifier", -1)), str(record.get("name") or "")
-        if name and 0 <= index < (len(filled) if filled is not None else 0) and int(filled[index]) > 0 \
-                and holds(name):
+        if not 0 <= index < (len(filled) if filled is not None else 0) or int(filled[index]) <= 0:
+            continue
+        if (holds(name) if name else str(record.get("kind") or "") != "thing"):
             out.append((index, name, int(filled[index])))
     return out
 
@@ -577,10 +581,11 @@ def plan(life: Path, record: Path, include_all: bool = False, household: Path = 
             continue
         taken = _held_entities(_torch_data(Path(life) / rel), lambda name: holder(name) is not None)
         for _, name, count in taken:
-            holder(name)["views"]["face_exemplars"] += count
-            named.setdefault(name.strip().casefold(), holder(name))
+            (holder(name) if name else unregistered)["views"]["face_exemplars"] += count   # unnamed: no one registered
+            if name:
+                named.setdefault(name.strip().casefold(), holder(name))
         if taken:
-            held_stores[rel] = {"kind": kind, "store": store, "names": sorted({n for _, n, _ in taken})}
+            held_stores[rel] = {"kind": kind, "store": store, "names": sorted({n for _, n, _ in taken if n})}
     said = mentions(list(named))
     for kind, rel, store in stores:
         if kind == "entities":
@@ -931,19 +936,21 @@ def _row_of(visual: Any, row: int) -> Any:
 
 
 def _merge_entities(before: Path, here: Path, names: Sequence[str]) -> int:
-    """``here``'s entity store with the face exemplars held back of the entities ``names`` names
-    put back from ``before`` (an entity is the same by its identifier and its name, and gets them
+    """``here``'s entity store with the face exemplars held back put back from ``before``: those
+    of the entities ``names`` names and of the unnamed ones not known to be things
+    (``_held_entities``; an entity is the same by its identifier and its name, and gets them
     back only where it has none of its own now). Returns how many exemplars."""
     import torch
 
     held = {str(n).strip().casefold() for n in names}
     old, now = _torch_data(before), _torch_data(here)
+    taken = {index for index, _, _ in _held_entities(old, lambda name: name.strip().casefold() in held)}
     old_names = {int(r.get("identifier", -1)): str(r.get("name") or "").strip().casefold()
                  for r in old.get("entities") or []}
     bank, filled, put = now["bank"].clone(), now["filled"].clone(), 0
     for record in now.get("entities") or []:
         index, name = int(record.get("identifier", -1)), str(record.get("name") or "").strip().casefold()
-        if name not in held or old_names.get(index) != name or not 0 <= index < min(len(filled), len(old["filled"])):
+        if index not in taken or old_names.get(index) != name or not 0 <= index < min(len(filled), len(old["filled"])):
             continue
         if int(filled[index]) == 0 and int(old["filled"][index]) > 0 and bank.shape[1:] == old["bank"].shape[1:]:
             bank[index] = torch.as_tensor(old["bank"][index]).to(bank.dtype)

@@ -35,6 +35,10 @@ class Entity:
     first_seen: float = 0.0
     last_seen: float = 0.0
     contexts: List[str] = field(default_factory=list)
+    #: What it is, where that was known: ``person``, ``thing``, or "" (not known). Whoever was
+    #: told a name is a person; a perceiver that knows a slot is a thing says so. A training trip
+    #: lets a thing's views go, and holds back those of a person (and of what it cannot tell).
+    kind: str = ""
 
     @property
     def known(self) -> bool:
@@ -125,9 +129,10 @@ class EntityStore:
         return self.entities[index], float(best_per_entity[index])
 
     def observe(
-        self, embedding: torch.Tensor, context: str = "", create: bool = True
+        self, embedding: torch.Tensor, context: str = "", create: bool = True, kind: str = ""
     ) -> Tuple[Optional[Entity], float, bool]:
-        """Record a sighting. Returns (entity, similarity, whether it is new).
+        """Record a sighting. Returns (entity, similarity, whether it is new). ``kind``:
+        ``person`` or ``thing`` where the one seeing knows which (kept on the entity).
 
         A confident match adds this view to what it already knows of them, so the entity
         gets easier to recognize with every encounter.
@@ -141,6 +146,8 @@ class EntityStore:
             entity.last_seen = now
             if context and context not in entity.contexts:
                 entity.contexts = (entity.contexts + [context])[-8:]
+            if kind:
+                entity.kind = kind
             return entity, score, False
 
         if not create or len(self.entities) >= self.capacity:
@@ -148,7 +155,7 @@ class EntityStore:
 
         fresh = Entity(
             identifier=len(self.entities), encounters=1, first_seen=now, last_seen=now,
-            contexts=[context] if context else [],
+            contexts=[context] if context else [], kind=kind,
         )
         self.reserve(len(self.entities) + 1)
         self.entities.append(fresh)
@@ -183,8 +190,8 @@ class EntityStore:
         return self.entities[identifier]
 
     def name_current(self, embedding: torch.Tensor, name: str) -> Optional[Entity]:
-        """Name whoever is being looked at now, creating them if unfamiliar."""
-        entity, _, _ = self.observe(embedding, context=f"named {name}")
+        """Name whoever is being looked at now, creating them if unfamiliar: someone, a person."""
+        entity, _, _ = self.observe(embedding, context=f"named {name}", kind="person")
         return self.name(entity.identifier, name) if entity else None
 
     def by_name(self, name: str) -> Optional[Entity]:

@@ -15,7 +15,7 @@ from __future__ import annotations
 import time
 from collections import deque
 from pathlib import Path
-from typing import Deque, Dict, List, Optional
+from typing import Deque, Dict, List, Optional, Sequence
 
 import numpy as np
 import torch
@@ -426,12 +426,14 @@ class InteractionSession:
         return self.last_outputs["identity"][0].mean(dim=0)  # [slots, identity_dim]
 
     @torch.no_grad()
-    def recognize(self, top_k: int = 3) -> Dict[str, object]:
+    def recognize(self, top_k: int = 3, kinds: Optional[Sequence[str]] = None) -> Dict[str, object]:
         """Who and what is it looking at?
 
         Matched per *object*, on identity embeddings that the invariance objective has
         trained to survive pose and lighting — not on the whole-scene latent, which
-        would change the moment you walked into a different room.
+        would change the moment you walked into a different room. ``kinds``: what each slot
+        is (``person``, ``thing``, "" for not known), where the caller knows; kept with the
+        entity (a training trip holds back a person's views, and lets a thing's go).
         """
         identities = self._identities()
         if identities is None:
@@ -439,8 +441,9 @@ class InteractionSession:
 
         seen = []
         for slot in range(identities.shape[0]):
+            kind = str(kinds[slot]) if kinds is not None and slot < len(kinds) and kinds[slot] else ""
             entity, score, is_new = self.entities.observe(
-                identities[slot], context="camera"
+                identities[slot], context="camera", kind=kind
             )
             if entity is None:
                 continue
