@@ -113,6 +113,11 @@ def session_for(cfg, checkpoint: Path, store: str = "life") -> InteractionSessio
 
 def measure(cfg, checkpoint: Path, film: Path, replay_steps: int, viewings: int, seed: int,
             batch: int) -> dict:
+    """One brain's comparison: training's own moments, replayed with the weights frozen, set channel by
+    channel against four conversation conditions (the film continuously, in fresh viewings, in fresh
+    viewings with an empty store, and its words alone); then the felt response to a perturbation planted
+    in conversation (``noise`` and ``amplify``, which training plants, and ``foreign``, which it never
+    does), pooled over half the viewings."""
     # The windows training lives: whole chunks of ``sequence_length``, the partial one
     # at the end of a viewing dropped (``MediaWindowDataset``).
     windows = list(decode_media_windows(film, cfg))
@@ -151,6 +156,8 @@ def measure(cfg, checkpoint: Path, film: Path, replay_steps: int, viewings: int,
 
 
 def report(name: str, result: dict) -> None:
+    """Print one brain's result: training's planted rise, how many channels each conversation condition
+    keeps within training's range, and the felt response in conversation."""
     print(f"\n{name}")
     t = result["training"]
     if "auroc" in t:
@@ -168,6 +175,8 @@ def report(name: str, result: dict) -> None:
 
 
 def main(argv=None) -> int:
+    """The command line (the module docstring): for each seed, train a tiny brain (or take
+    ``--checkpoint``, once), measure it and print the report; all of it to ``--json`` when asked."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--steps", type=int, default=800)
     parser.add_argument("--seeds", type=int, nargs="+", default=[0])

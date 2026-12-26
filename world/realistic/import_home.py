@@ -89,15 +89,19 @@ THING_HOMES = {
 
 
 def r3(v: float) -> float:
+    """A coordinate rounded to the millimetre, as the house file keeps them."""
     return round(float(v), 3)
 
 
 def wrap(a: float) -> float:
+    """An angle in radians, brought into -pi..pi."""
     return (a + math.pi) % (2.0 * math.pi) - math.pi
 
 
 # ---------------------------------------------------------------- labels --
 def load_labels(path: Optional[Path], scan_path: Path) -> Dict[str, object]:
+    """The labels file for a scan: ``path``, else one beside the scan (``<scan>.labels.json``, then
+    ``labels.json``); empty when there is none."""
     if path is None:
         for guess in (scan_path.with_suffix(".labels.json"), scan_path.parent / "labels.json"):
             if guess.exists() and guess != scan_path:
@@ -195,9 +199,11 @@ class Frame:
         self.s = math.sin(angle)
 
     def point(self, x: float, y: float) -> Tuple[float, float]:
+        """A scan plan point in the house plan."""
         return (self.c * x - self.s * y + self.offset[0], self.s * x + self.c * y + self.offset[1])
 
     def heading(self, h: Optional[float]) -> Optional[float]:
+        """A scan plan heading in the house plan; an unknown one (None or NaN) is None."""
         return None if h is None or (isinstance(h, float) and math.isnan(h)) else wrap(h + self.angle)
 
 
@@ -207,6 +213,7 @@ def dominant_angle(segments: Sequence[Tuple[Tuple[float, float], Tuple[float, fl
     for (ax, ay), (bx, by) in segments:
         length = math.hypot(bx - ax, by - ay)
         a = math.atan2(by - ay, bx - ax)
+        # Four times the angle: walls a quarter turn apart agree, so the mean finds the grid.
         sx += length * math.cos(4.0 * a)
         sy += length * math.sin(4.0 * a)
     if sx == 0.0 and sy == 0.0:
@@ -216,54 +223,81 @@ def dominant_angle(segments: Sequence[Tuple[Tuple[float, float], Tuple[float, fl
 
 # --------------------------------------------------------------- walls --
 class Wall:
+    """A wall in the house plan from ``a`` to ``b``: its height, its style (``interior`` or
+    ``exterior``) and its gaps, each ``[t0, t1, kind, id]`` in metres along it from ``a``, to which
+    ``_openings`` adds the scanned element and ``_styles`` the rooms on its two sides."""
     def __init__(self, a, b, height: float = 2.5):
         self.a = (float(a[0]), float(a[1]))
         self.b = (float(b[0]), float(b[1]))
         self.height = height
-        self.gaps: List[List[object]] = []      # [t0, t1, kind, id] along from a
+        self.gaps: List[List[object]] = []      # [t0, t1, kind, id, ...] along from a (the class docstring)
         self.style = "interior"
 
     @property
     def length(self) -> float:
+        """Its length, metres."""
         return math.hypot(self.b[0] - self.a[0], self.b[1] - self.a[1])
 
     @property
     def dir(self) -> Tuple[float, float]:
+        """The unit vector from ``a`` to ``b``."""
         L = self.length or 1.0
         return ((self.b[0] - self.a[0]) / L, (self.b[1] - self.a[1]) / L)
 
     @property
     def angle(self) -> float:
+        """Its plan heading from ``a`` to ``b``, radians."""
         return math.atan2(self.b[1] - self.a[1], self.b[0] - self.a[0])
 
     def horizontal(self) -> bool:
+        """Whether it runs exactly along x."""
         return abs(self.a[1] - self.b[1]) < 1e-9
 
     def vertical(self) -> bool:
+        """Whether it runs exactly along y."""
         return abs(self.a[0] - self.b[0]) < 1e-9
 
     def along(self, p) -> float:
+        """How far along the wall from ``a`` a point lies (its projection on the wall's line)."""
         d = self.dir
         return (p[0] - self.a[0]) * d[0] + (p[1] - self.a[1]) * d[1]
 
     def off(self, p) -> float:
+        """How far a point lies from the wall's line, positive to its left (looking from ``a`` to
+        ``b``)."""
         d = self.dir
         return (p[0] - self.a[0]) * -d[1] + (p[1] - self.a[1]) * d[0]
 
     def at(self, t: float) -> Tuple[float, float]:
+        """The point ``t`` metres along the wall's line from ``a``."""
         d = self.dir
         return (self.a[0] + d[0] * t, self.a[1] + d[1] * t)
 
     def order(self) -> None:
-        """Horizontal walls run west to east, vertical south to north (the format's rule)."""
+        """Horizontal walls run west to east, vertical south to north (the format's rule). A wall
+        turned round keeps every field of its gaps, measured from its new ``a``, and the rooms on
+        its two sides change places (its left is now the other side)."""
         if (self.horizontal() and self.a[0] > self.b[0]) or (self.vertical() and self.a[1] > self.b[1]) or \
                 (not self.horizontal() and not self.vertical() and self.a[0] > self.b[0]):
             L = self.length
             self.a, self.b = self.b, self.a
-            self.gaps = [[L - g[1], L - g[0], g[2], g[3]] for g in self.gaps]
+            self.gaps = [_turned_gap(g, L) for g in self.gaps]
+
+
+def _turned_gap(gap: List[object], length: float) -> List[object]:
+    """A gap of a wall ``length`` long, as it is on the wall turned round: from and to measured
+    from the other end, the rest kept, and the rooms on its two sides (``_styles``' sixth field,
+    left then right) swapped."""
+    out = [length - gap[1], length - gap[0], *gap[2:]]
+    if len(out) > 5:
+        left, right = out[5]
+        out[5] = (right, left)
+    return out
 
 
 def straighten(walls: List[Wall], tolerance_deg: float = 6.0) -> None:
+    """Lay each wall within ``tolerance_deg`` of an axis exactly along it (through its middle), and put
+    its ends in the format's order."""
     for w in walls:
         a = math.degrees(w.angle) % 180.0
         if min(a, 180.0 - a) < tolerance_deg:
@@ -377,6 +411,8 @@ def join_corners(walls: List[Wall], reach: float = 0.35) -> None:
 
 # ---------------------------------------------------------------- rooms --
 class Grid:
+    """The room-finding grid over the plan, ``CELL`` metres a cell; ``label`` holds each cell's 0
+    (free), -1 (wall), -2 (outside) or room number."""
     def __init__(self, x0: float, y0: float, x1: float, y1: float):
         self.x0, self.y0 = x0, y0
         self.nx = int(math.ceil((x1 - x0) / CELL)) + 1
@@ -384,12 +420,15 @@ class Grid:
         self.label = np.zeros((self.ny, self.nx), dtype=np.int32)    # 0 free, -1 wall, -2 outside, k room
 
     def cell(self, x: float, y: float) -> Tuple[int, int]:
+        """The cell (row, column) a plan point falls in, clamped to the grid."""
         return (min(max(int((y - self.y0) / CELL), 0), self.ny - 1), min(max(int((x - self.x0) / CELL), 0), self.nx - 1))
 
     def centre(self, i: int, j: int) -> Tuple[float, float]:
+        """The plan point at the centre of cell (i, j)."""
         return (self.x0 + (j + 0.5) * CELL, self.y0 + (i + 0.5) * CELL)
 
     def draw(self, a, b, half: float) -> None:
+        """Mark every cell within ``half`` of the segment from ``a`` to ``b`` as wall."""
         xs = self.x0 + (np.arange(self.nx) + 0.5) * CELL
         ys = self.y0 + (np.arange(self.ny) + 0.5) * CELL
         j0 = max(int((min(a[0], b[0]) - half - self.x0) / CELL) - 1, 0)
@@ -406,6 +445,8 @@ class Grid:
         block[d <= half] = -1
 
     def flood(self, i: int, j: int, value: int) -> int:
+        """Label the free cells joined to (i, j) (four neighbours) with ``value``; returns how many
+        there were, 0 when (i, j) is not free."""
         if self.label[i, j] != 0:
             return 0
         queue = deque([(i, j)])
@@ -451,6 +492,8 @@ def rects_of(mask: np.ndarray, grid: Grid) -> List[List[float]]:
 
 
 def snap_rects(rects: List[List[float]], walls: List[Wall], reach: float = 0.16) -> List[List[float]]:
+    """A room's rectangles with their edges moved onto the walls' lines within ``reach``, and rectangles
+    that share a whole side (within about two cells) joined into one."""
     xs = sorted({w.a[0] for w in walls if w.vertical()})
     ys = sorted({w.a[1] for w in walls if w.horizontal()})
 
@@ -470,6 +513,7 @@ def snap_rects(rects: List[List[float]], walls: List[Wall], reach: float = 0.16)
                 if i == j:
                     continue
                 a, b = out[i], out[j]
+                # The same two x edges and touching in y (within about two cells), or the same y.
                 if abs(a[0] - b[0]) < 1e-6 and abs(a[2] - b[2]) < 1e-6 and abs(a[3] - b[1]) < 0.11:
                     out[i] = [a[0], a[1], a[2], b[3]]
                 elif abs(a[1] - b[1]) < 1e-6 and abs(a[3] - b[3]) < 1e-6 and abs(a[2] - b[0]) < 0.11:
@@ -486,6 +530,8 @@ def snap_rects(rects: List[List[float]], walls: List[Wall], reach: float = 0.16)
 
 # ------------------------------------------------------------- the import --
 class Importer:
+    """One import: a scan and its labels to a house (``run``). What it found, assigned (a mirror, a
+    desk), could not find and noted along the way go into the house's ``import`` report."""
     def __init__(self, scan: Scan, labels: Dict[str, object], name: str):
         self.scan = scan
         self.labels = labels
@@ -497,6 +543,10 @@ class Importer:
 
     # -------------------------------------------------------- steps --
     def run(self) -> Dict[str, object]:
+        """Build the house: the walls laid along the axes (the turn that does it is the labels'
+        ``rotate_deg``, else the walls' own), merged, joined and split where walls meet; then the rooms,
+        the doors and windows, the furniture, the front door, a mirror, the household's things and the
+        waypoints. Returns the house file's contents. Exits when the scan has no walls to build from."""
         outlines, notes = apply_labels(self.scan, self.labels)
         self.notes += notes
         raw_walls = self._raw_walls(outlines)
@@ -528,6 +578,9 @@ class Importer:
         return self._house()
 
     def _raw_walls(self, outlines) -> List[Tuple[Tuple[float, float], Tuple[float, float]]]:
+        """The scan's walls as plan segments (from each one's centre, heading and width), and the edges
+        of the rooms the labels draw for a mesh scan. Keeps each one's height (a scanned wall's own when
+        above 1 m, else 2.5 m or the labels' ``wall_height``) and the outlines."""
         segs, heights = [], []
         for w in self.scan.of("wall"):
             cx, cy, _ = w.centre
@@ -545,6 +598,11 @@ class Importer:
         return segs
 
     def _rooms(self, outlines) -> None:
+        """Find the rooms: the walls drawn on the grid, the outside flooded from a corner, and each
+        enclosed space left a room (those under ``ROOM_MIN_AREA`` are scan gaps, made wall), cut into
+        rectangles. Each is named by the labels, else by the scan's own room labels, else by what stands
+        in it (a bed: a bedroom), else ``hall`` for a long narrow space and ``room`` for any other; a
+        second room of one name is numbered."""
         xs = [p for w in self.walls for p in (w.a[0], w.b[0])]
         ys = [p for w in self.walls for p in (w.a[1], w.b[1])]
         grid = Grid(min(xs) - 1.0, min(ys) - 1.0, max(xs) + 1.0, max(ys) + 1.0)
@@ -620,6 +678,7 @@ class Importer:
         return 0
 
     def room_name_at(self, x: float, y: float) -> str:
+        """The name of the room a plan point is in (empty outside every room)."""
         rid = self._room_at(x, y)
         return self.room_name.get(rid, "")
 
@@ -631,6 +690,10 @@ class Importer:
         return (min(r[0] for r in rects), min(r[1] for r in rects), max(r[2] for r in rects), max(r[3] for r in rects))
 
     def _openings(self) -> None:
+        """Put each scanned door, window and opening into the wall it lies in (within 0.4 m of it and 30
+        degrees of its direction) as a gap; one on no wall is left out with a note, and of two
+        overlapping gaps the wider is kept. Sets the door height and the windows' sill and top from the
+        scan's medians, within the wall's height."""
         self.doors: Dict[str, Dict[str, object]] = {}
         self.windows: List[Dict[str, object]] = []
         heights = {"door": [], "window_lo": [], "window_hi": []}
@@ -686,6 +749,9 @@ class Importer:
         return left, right
 
     def _styles(self) -> None:
+        """Mark each wall ``exterior`` when either side of it, near its ends or its middle, is outside
+        every room, else ``interior``; and name each gap by the room it serves and its kind
+        (``kitchen_door``, ``bedroom_window_2``), keeping the rooms on its two sides in it."""
         names: Dict[str, int] = {}
         for w in self.walls:
             outside = False
@@ -705,6 +771,10 @@ class Importer:
 
     # ------------------------------------------------------ furniture --
     def _furniture(self) -> None:
+        """The scanned objects as the house's furniture: each one's box in the plan (pulled back inside
+        its room), its kind (a low kitchen cabinet is a counter, another storage unit of shelf height a
+        shelf, the first table outside a kitchen or dining room once there is one a desk), a unique id,
+        and which way it faces; then the piece itself (``_piece``)."""
         self.furniture: List[Dict[str, object]] = []
         taken: Dict[str, int] = {}
         objects = []
@@ -807,6 +877,11 @@ class Importer:
         return -math.pi / 2.0
 
     def _piece(self, fid: str, kind: str, box, height: float, facing: float, room: str, el: Element) -> Dict[str, object]:
+        """One piece of furniture as the house file has it: its box and colour, the surface things stand
+        on, and what can be done at it: a sink to drink at, a stove, a fire to light, a fridge that
+        opens, a television's screen, a sofa's seat and back (and two seats on a long one), a bed's head
+        and the side to sit on, a chair's seat, a bath to lie in; and where to stand to use it
+        (``approach``; a note when there is no free place)."""
         x0, y0, x1, y1 = box
         cx, cy = (x0 + x1) * 0.5, (y0 + y1) * 0.5
         fx, fy = round(math.cos(facing), 6), round(math.sin(facing), 6)
@@ -903,6 +978,8 @@ class Importer:
         return best
 
     def _free(self, x: float, y: float, clearance: float, ignore: str = "") -> bool:
+        """Whether a plan point is free: inside a room, with no wall cell within ``clearance`` of it,
+        and ``clearance`` clear of every piece's box (all but ``ignore``'s)."""
         if not self.room_name_at(x, y):
             return False
         i, j = self.grid.cell(x, y)
@@ -935,6 +1012,8 @@ class Importer:
 
     # --------------------------------------------------- doors and the outside --
     def _front_door(self) -> None:
+        """The door to the outside nearest the labels' ``front_door`` (else the first found) becomes the
+        front door; with no door to the outside, that is noted as missing."""
         exterior = []
         for w in self.walls:
             for g in w.gaps:
@@ -955,6 +1034,10 @@ class Importer:
                                 "longest outside wall (label your front door in labels.json: \"front_door\": [x, y])")
 
     def _mirror(self) -> None:
+        """Hang the mirror the mirror test needs: where the labels say, else on the longest free stretch
+        of wall (at least 1.5 m, with room to stand before it) in a hall, else a bedroom, else a
+        bathroom, else any room. Noted as assigned (RoomPlan does not see mirrors), or as missing when
+        no wall has room for one."""
         spec = self.labels.get("mirror")
         self.mirrors: List[Dict[str, object]] = []
         if spec is not None:
@@ -1001,6 +1084,8 @@ class Importer:
                              f"hang a real one there, or say where yours is in labels.json")
 
     def _free_stretches(self, w: Wall) -> List[Tuple[float, float]]:
+        """The stretches of a wall (metres along it from ``a``) a mirror could hang on: 0.3 m clear of
+        its ends, its gaps and any wall that meets it, with no furniture within 0.5 m."""
         cuts = [(g[0] - 0.3, g[1] + 0.3) for g in w.gaps]
         for o in self.walls:                       # where another wall meets it
             if o is w:
@@ -1053,6 +1138,9 @@ class Importer:
 
     # ------------------------------------------------------- small things --
     def _things(self) -> None:
+        """Put the designed house's small things into this home: each on the first piece its
+        ``THING_HOMES`` entry names that has room on its surface, else on the floor of a room named
+        there (or of the largest room); the buttons go in the box. Every stand-in is noted."""
         designed = json.loads(DESIGNED.read_text())
         by_id = {f["id"]: f for f in self.furniture}
         self.things: List[Dict[str, object]] = []
@@ -1091,6 +1179,9 @@ class Importer:
         self.notes.append("the household's things: " + ", ".join(f"{t['id']} on {t['on']}" for t in self.things))
 
     def _spot_on(self, f, used, size) -> Optional[List[float]]:
+        """A free spot for a thing on a piece's top surface, 0.12 m in from its edges and 0.2 m from the
+        things already there (the first in the middle, the next as far from them as it can be), added to
+        ``used``; None when there is no room."""
         box = max(f["boxes"], key=lambda b: (b[4] == f.get("surface", b[4]), (b[2] - b[0]) * (b[3] - b[1])))
         x0, y0, x1, y1 = box[0] + 0.12, box[1] + 0.12, box[2] - 0.12, box[3] - 0.12
         if x1 < x0:
@@ -1120,6 +1211,9 @@ class Importer:
         return self.room_name[max(self.room_ids, key=self._area)]
 
     def _floor_spot(self, room: str) -> List[float]:
+        """A spot for a thing on a room's floor: free, 0.8 m from the other things on the floor and 1 m
+        from a doorway, and as near a wall as it can be (out of the way); the middle of the room when
+        there is none."""
         rid = self._room_named(room)
         taken = [tuple(t["at"]) for t in getattr(self, "things", []) if t.get("on") == "floor"]
         cand = []
@@ -1147,6 +1241,8 @@ class Importer:
 
     # ------------------------------------------------------------ paths --
     def _waypoint_in(self, rid: int, near=None) -> Tuple[float, float]:
+        """The free place in a room (0.45 m clear) nearest ``near`` (default the middle of its bounds),
+        for its waypoint; that point itself when there is none. Large rooms are sampled."""
         best, best_key = None, None
         x0, y0, x1, y1 = self._bbox(rid)
         target = near or ((x0 + x1) * 0.5, (y0 + y1) * 0.5)
@@ -1165,6 +1261,10 @@ class Importer:
         return (r3(best[0]), r3(best[1]))
 
     def _waypoints(self) -> None:
+        """The waypoint graph: one in each room, one in each doorway with one on each side of it (joined
+        to the room's own, around furniture: ``_route``), and outside the porch, the garden, the gate
+        and the way away, before the front door (or the longest outside wall). Also the garden zone, and
+        the rooms the household's routines name mapped to this home's (``FALLBACK_ROOM``)."""
         wp: Dict[str, Tuple[float, float]] = {}
         edges: List[Tuple[str, str]] = []
         zone_wp: Dict[str, List[str]] = {}
@@ -1227,7 +1327,6 @@ class Importer:
                   ("garden_e", "garden_s"), ("garden_s", "gate"), ("gate", "away")]
         if self.front is not None:
             edges.append(("front_door", "porch"))
-        corners = [outside(0.0, 9.0), outside(6.0, -9.0)]
         if abs(out[1]) > 0.5:                          # the garden: a band before the house's front
             yb = mid[1]
             ye = mid[1] + out[1] * 6.0
@@ -1241,7 +1340,6 @@ class Importer:
                                    "indoor": False, "daylight": 1.0, "floor": "grass", "walls": "",
                                    "floor_color": [0.3, 0.52, 0.25]})
         zone_wp["garden"] = ["porch", "garden_w", "garden_e", "garden_s"]
-        del corners
         # The rooms the household's routines name, mapped to this home's.
         aliases: Dict[str, str] = {}
         names = set(self.room_name.values()) | {"garden"}
@@ -1289,6 +1387,8 @@ class Importer:
         return True
 
     def _grid_path(self, p, q, rid) -> List[Tuple[float, float]]:
+        """A way from ``p`` to ``q`` over a room's free cells (breadth first), as the turns the straight
+        line cannot skip; empty when there is none."""
         start, goal = self.grid.cell(*p), self.grid.cell(*q)
         walk = np.zeros_like(self.grid.label, dtype=bool)
         idx = np.argwhere((self.grid.label == rid))
@@ -1326,6 +1426,11 @@ class Importer:
 
     # ------------------------------------------------------------ output --
     def _house(self) -> Dict[str, object]:
+        """The house file: the walls as lines with their gaps (and for each door its rooms, which way it
+        opens, and whether the scan saw it open), the rooms' rectangles as zones with the garden, the
+        furniture, the things, the waypoints, the scenarios' spots, where the being, a visitor and a
+        person start, and the bounds; with the import's report (found, assigned, missing, notes, and
+        what the household's routines do here)."""
         lines = []
         doors = {}
         windows = []
@@ -1495,6 +1600,7 @@ def import_scan(scan_path: Path, out: Path, name: Optional[str] = None, labels_p
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The command line (the module docstring); returns 2 when there is no scan at the path given."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("scan", type=Path, help="RoomPlan .usdz or .json, or a .glb/.gltf mesh scan")
     parser.add_argument("--out", type=Path, required=True, help="the home's folder, e.g. world/realistic/homes/flat/")

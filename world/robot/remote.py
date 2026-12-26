@@ -65,6 +65,9 @@ class RemoteRobot(WorldClient):
             self.rows_written += 1
 
     def _receive(self) -> Observation:
+        """The next observation from the socket, with its view and depth frames when it has them; writes
+        the safety rows that came with it and learns the body's name. Messages of other types are
+        skipped; an error message is raised as ``RuntimeError``."""
         while True:
             raw = self._socket.recv(timeout=self.timeout)
             message = json.loads(raw)
@@ -80,6 +83,8 @@ class RemoteRobot(WorldClient):
             return Observation.from_dict(message["observation"], view=view, depth=depth)
 
     def join(self, name: str, kind: str = "being", unnamed: bool = False) -> Observation:
+        """Connect to the robot role's socket (anew, if connected), ask to join with what to send (view,
+        depth, raw sound, the body) and return the first observation."""
         from websockets.sync.client import unix_connect
 
         if self._socket is not None:
@@ -94,10 +99,12 @@ class RemoteRobot(WorldClient):
         return self._receive()
 
     def act(self, name: str, action: Action) -> Observation:
+        """Send one tick's action and return the observation that answers it."""
         self._socket.send(json.dumps({"type": "act", "action": action.to_dict()}))
         return self._receive()
 
     def rename(self, name: str, new: str) -> None:
+        """Ask the bridge to call the being ``new`` and wait until it has."""
         self._socket.send(json.dumps({"type": "rename", "name": new}))
         while True:
             message = json.loads(self._socket.recv(timeout=self.timeout))
@@ -108,6 +115,7 @@ class RemoteRobot(WorldClient):
                 return
 
     def leave(self, name: str) -> None:
+        """Tell the bridge the being leaves, then close the socket (even when the telling fails)."""
         if self._socket is None:
             return
         try:
@@ -116,6 +124,7 @@ class RemoteRobot(WorldClient):
             self.disconnect(name)
 
     def disconnect(self, name: str) -> None:
+        """Close the socket without a word to the bridge (nothing if it is closed)."""
         socket, self._socket = self._socket, None
         if socket is not None:
             socket.close()

@@ -9,7 +9,7 @@ to do? Every corpus but video downloads itself, so the answer should be "only vi
 
     python scripts/preflight.py
     python scripts/preflight.py --corpora corpora --days 14
-    python scripts/preflight.py --preset spark \
+    python scripts/preflight.py --preset spark \\
         --set teacher=Qwen/Qwen2.5-7B-Instruct --set tokenizer=hf:Qwen/Qwen2.5-7B-Instruct
     python scripts/preflight.py --preset spark --split --batch-size 10 --wait-hosts 30
     python scripts/preflight.py --preset spark --feature-hosts            # borrowed senses
@@ -45,17 +45,21 @@ VIDEO_SUFFIXES = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
 
 
 class Report:
+    """The checks' results: a row each (status, check, detail, what to do), and how many failed or
+    warned."""
     def __init__(self) -> None:
         self.rows = []
         self.failures = 0
         self.warnings = 0
 
     def add(self, status: str, item: str, detail: str = "", fix: str = "") -> None:
+        """Add one check's row."""
         self.rows.append((status, item, detail, fix))
         self.failures += status == FAIL
         self.warnings += status == WARN
 
     def show(self) -> None:
+        """Print the table, then what to do about each check that is not OK."""
         print(f"\n{'':<5} {'check':<22} detail")
         print("-" * 74)
         for status, item, detail, _ in self.rows:
@@ -68,6 +72,8 @@ class Report:
 
 
 def check_gpu(report: Report, device: str) -> float:
+    """Check the GPU: CUDA, the machine (unified memory, bandwidth), an 8-bit optimizer's backend and
+    bf16. Returns its memory in GiB (0 on the CPU, or without CUDA)."""
     import torch
 
     if device == "cpu":
@@ -130,6 +136,9 @@ def check_gpu(report: Report, device: str) -> float:
 
 
 def check_preset(report: Report, memory: float, preset: str | None, cfg=None) -> None:
+    """Check the preset: what it makes with these senses and, on a discrete card, which preset the
+    card's memory suits (a unified machine and the ``spark`` presets are sized by ``check_plan``
+    instead)."""
     from brain.config import MODALITIES, PRESETS
 
     if preset in PRESETS and cfg is not None and cfg.modalities != MODALITIES:
@@ -390,6 +399,8 @@ def check_disk(report: Report, corpora: Path, checkpoints: Path, smoke_test: boo
 
 
 def check_decoding(report: Report, gpu_decode: bool, cfg=None) -> None:
+    """Check media decoding: PyAV, and NVDEC when ``--gpu-decode`` asks for it (nothing to decode for a
+    brain made with text alone, no frames for one without sight)."""
     from brain import modalities
 
     if cfg is not None and not modalities.senses(cfg):
@@ -580,6 +591,8 @@ def check_split(report: Report, args) -> None:
 
 
 def main() -> None:
+    """The command line (the module docstring): every check, the table, and the command that starts the
+    run. Exits 1 when a check found a blocking problem."""
     parser = argparse.ArgumentParser(description="Check the machine before a long run.")
     parser.add_argument("--corpora", type=Path, default=Path("corpora"))
     parser.add_argument("--checkpoints", type=Path, default=Path("checkpoints"))

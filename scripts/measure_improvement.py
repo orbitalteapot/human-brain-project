@@ -69,12 +69,15 @@ BOOKS = {"book_a.txt": "the quick brown fox jumps over the lazy dog. the old man
 
 
 def trainer(cfg, seed: int) -> LifespanTrainer:
+    """A tiny brain's trainer from ``seed``: two from one seed are twins, with identical weights."""
     torch.manual_seed(seed)
     return LifespanTrainer(Brain(cfg), cfg, torch.device("cpu"), total_steps=400,
                            curriculum=Curriculum(cfg))
 
 
 def morning(brain, improver, journal, corpus, workspace, args):
+    """One morning's measurement of a brain on the held-out items (``--morning-seed``), with the helpers
+    ``improver`` has made it."""
     config = I.ImproveConfig(n=args.n, eval_windows=args.eval_windows)
     with I.night_context(brain, journal, corpus, checkpoint=None, workspace=workspace,
                          config=config, seed=args.morning_seed) as ctx:
@@ -83,7 +86,11 @@ def morning(brain, improver, journal, corpus, workspace, args):
                          texts=ctx.texts)
 
 
-def main() -> int:
+def main(argv=None) -> int:
+    """The command line (the module docstring): the twin brains live ``--nights`` nights, the treated
+    one improving; then the twin comparison, the means and the lived tool use are printed (and written
+    to ``--out``). Everything the brains need is made in a temporary folder, removed at the end
+    whatever happens."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--nights", type=int, default=4)
     parser.add_argument("--n", type=int, default=24, help="items per domain in every measurement")
@@ -95,11 +102,16 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--morning-seed", type=int, default=12345)
     parser.add_argument("--out", type=Path, default=None)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     torch.set_num_threads(1)
+    with tempfile.TemporaryDirectory(prefix="measure-improvement-") as folder:
+        return live_and_measure(args, Path(folder))
 
+
+def live_and_measure(args, root: Path) -> int:
+    """The twin brains' nights and the report (``main``), their books, journal, checkpoint and
+    workspaces made in ``root``."""
     cfg = dataclasses.replace(Config(), **TINY)
-    root = Path(tempfile.mkdtemp(prefix="measure-improvement-"))
     corpus = root / "text"
     (corpus / "learned").mkdir(parents=True)
     for name, text in BOOKS.items():
@@ -122,7 +134,7 @@ def main() -> int:
     targets, summaries = [], []
     started = time.monotonic()
     for night in range(args.nights):
-        for name, brain in (("treated", treated), ("twin", twin)):
+        for brain in (treated, twin):
             P.practice_night(brain, journal, corpus, minutes=args.practice_minutes, eval_windows=args.eval_windows,
                              seed=args.seed + night, max_steps=args.max_steps,
                              config=P.PracticeConfig(items=args.practice_items))

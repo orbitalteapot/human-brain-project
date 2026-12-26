@@ -83,6 +83,8 @@ THRESHOLDS = (1, 2, 3, 5, 10, 20, 50, 100, 1000)
 
 # ------------------------------------------------------------------- reading
 def find_sources(root: Path) -> List[Path]:
+    """The readable files under ``root`` (by their ending, ``READABLE``), sorted; a readable file given
+    as the root is its own list."""
     root = Path(root)
     if root.is_file():
         return [root] if root.suffix.lower() in READABLE else []
@@ -180,6 +182,8 @@ def _transcript(path: Path) -> Iterator[str]:
 
 
 def read_text(path: Path) -> Iterator[str]:
+    """A file's text in blocks to count, read as its kind is (prose, subtitles' cue text, transcripts'
+    ``text`` fields); a file that cannot be read is skipped with a word."""
     suffix = path.suffix.lower()
     try:
         if suffix in SUBTITLES:
@@ -204,6 +208,7 @@ class Tally:
 
     @property
     def tokens(self) -> int:
+        """How many tokens were counted for this root."""
         return int(self.counts.sum())
 
 
@@ -518,6 +523,11 @@ def _teacher_spec_for(spec: str, out: Path) -> str:
 
 
 def main(argv: Optional[Sequence[str]] = None, *, coordinator=None) -> int:
+    """The command line (the module docstring): count the corpus (here, or here and on the enrolled
+    devices), print the thresholds table, check that the cut tokenizer gives back a piece of the corpus
+    exactly, and write the vocabulary. Returns 1, writing nothing, when there is no text or the check
+    fails. ``coordinator``: a running one to count with (the tests'); else ``--distributed`` starts the
+    owner's."""
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )

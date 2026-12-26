@@ -71,6 +71,8 @@ def save_lean(image, path: Path) -> None:
 
 
 def godot_binary() -> str:
+    """The Godot binary: ``$GODOT_BIN``, ``godot`` or ``godot4`` on the PATH, else the one
+    ``get_godot.py`` put in ``world/realistic/bin``; exits when there is none."""
     sys.path.insert(0, str(PROJECT))
     try:
         import get_godot
@@ -84,6 +86,7 @@ def godot_binary() -> str:
 
 
 def free_port() -> int:
+    """A TCP port on this machine that nothing listens on now."""
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
@@ -150,6 +153,8 @@ def seconds(args, base: float) -> str:
 
 
 def launch(godot: str, args, xvfb: bool, log: Path, driver: str = "vulkan") -> subprocess.Popen:
+    """Start Godot in the realistic world's project with ``args`` after ``--``, its output into ``log``,
+    in a process group of its own (so ``stop`` ends Xvfb with it)."""
     command = godot_command(godot, driver, xvfb)
     # Its own process group: under xvfb-run, Godot and Xvfb are its children, and stopping
     # it must stop them too (stop()).
@@ -176,6 +181,8 @@ def stop(process: subprocess.Popen) -> None:
 
 
 def wait_for(port: int, server: subprocess.Popen, log: Path, seconds: float = 120) -> None:
+    """Wait until the world listens on ``port``; exits, pointing at ``log``, when the server stops first
+    or ``seconds`` pass."""
     deadline = time.monotonic() + seconds
     while True:
         try:
@@ -183,7 +190,7 @@ def wait_for(port: int, server: subprocess.Popen, log: Path, seconds: float = 12
                 return
         except OSError:
             if time.monotonic() > deadline or server.poll() is not None:
-                raise SystemExit("the world did not start: see " + str(log))
+                raise SystemExit("the world did not start: see " + str(log)) from None
             time.sleep(0.3)
 
 
@@ -331,6 +338,8 @@ def household(args, godot: str, logs: Path) -> None:
 
 
 def main(argv=None) -> int:
+    """The command line (the module docstring): render the scenes asked for and keep each picture under
+    ``LEAN_BYTES``, saying which renderer drew them."""
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, default=ROOT / "docs")

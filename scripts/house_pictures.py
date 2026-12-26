@@ -38,6 +38,8 @@ DOCS = {"winter-outside": "house-winter", "summer-outside": "house-summer", "sno
 
 
 def main(argv=None) -> int:
+    """The command line (the module docstring): render the shots in Godot, then save each one ``DOCS``
+    names into ``--out`` at ``--width`` pixels wide."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, default=ROOT / "docs")
     parser.add_argument("--xvfb", action="store_true", help="render under Xvfb (no display)")

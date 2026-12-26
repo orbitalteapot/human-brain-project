@@ -124,13 +124,16 @@ def copy_from(source: Path, root: Path) -> None:
         if not (source / name).is_dir():
             continue
         shutil.copytree(source / name, root / name, symlinks=False)
-        for here, dirs, files in os.walk(root / name):
+        for here, _, files in os.walk(root / name):
             os.chmod(here, 0o755)
             for file in files:
                 os.chmod(os.path.join(here, file), 0o644)
 
 
 def main(argv: Optional[Iterable[str]] = None) -> int:
+    """The command line (the module docstring): copy ``--from``'s files in when asked, then write
+    ``manifest.json`` for what is there, or remove it when nothing is. Returns 2 when ``--from`` is not
+    a folder."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dir", default=str(ASSETS), help="the world's assets folder (default: %(default)s)")

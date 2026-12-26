@@ -39,6 +39,8 @@ def _get(url: str) -> bytes:
 
 
 def asset_name(version: str, plat: str) -> str:
+    """The release file's name for a Godot version on a platform (on Linux, for this machine's
+    processor)."""
     if plat == "windows":
         return f"Godot_v{version}-stable_win64.exe.zip"
     if plat == "linux":
@@ -50,21 +52,30 @@ def asset_name(version: str, plat: str) -> str:
 
 
 def this_platform() -> str:
+    """This machine's platform, as ``asset_name`` names them."""
     return {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
 
 
 def find_binary(root: Path = BIN) -> Optional[Path]:
-    """The Godot executable get_godot.py put in bin/, if any."""
+    """The Godot executable get_godot.py put in bin/, if any: Linux's and Windows' release
+    files are the binary itself (``Godot_v...``), macOS's is an app bundle whose binary is
+    ``Godot.app/Contents/MacOS/Godot``."""
     if not root.exists():
         return None
     for path in sorted(root.rglob("Godot_v*")):
         if path.is_file() and (path.suffix in ("", ".exe") or ".x86_64" in path.name or ".arm64" in path.name) \
                 and "console" not in path.name.lower() and not path.name.endswith(".zip"):
             return path
+    for app in sorted(root.rglob("Godot*.app")):
+        binary = app / "Contents" / "MacOS" / "Godot"
+        if binary.is_file():
+            return binary
     return None
 
 
 def main(argv=None) -> int:
+    """The command line (the module docstring): download the release, check it against the published
+    SHA-512 and unpack it into ``bin/``. Returns 1 when nothing was installed."""
     parser = argparse.ArgumentParser(description="Download Godot for the realistic world.")
     parser.add_argument("--version", default="latest", help="e.g. 4.4.1 (default: latest stable)")
     parser.add_argument("--platform", default=this_platform(), choices=("linux", "windows", "macos"))

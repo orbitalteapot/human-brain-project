@@ -71,6 +71,7 @@ BEARINGS = (0.0, -0.35, 0.35)                  # where in the view: centre, righ
 
 
 def household_names() -> List[str]:
+    """The household's names (``world/household.json``)."""
     data = json.loads((ROOT / "world" / "household.json").read_text())
     people = data["household"]
     people = people.get("people", people) if isinstance(people, dict) else people
@@ -147,6 +148,8 @@ def encoder_for(name: str, image_size: int = 448):
 
 # ------------------------------------------------------------------ the measures
 def eer(genuine: Sequence[float], impostor: Sequence[float]) -> float:
+    """The equal error rate of two lists of scores: over every threshold, the lowest of the larger of
+    the rate of genuine pairs missed and of impostors accepted (NaN when a list is empty)."""
     genuine, impostor = np.asarray(genuine), np.asarray(impostor)
     if not len(genuine) or not len(impostor):
         return float("nan")
@@ -160,6 +163,11 @@ def eer(genuine: Sequence[float], impostor: Sequence[float]) -> float:
 
 def measure(embedded: Dict[str, List[np.ndarray]], household: Sequence[str], visitors: Sequence[str],
             enrol: int = 2, seed: int = 0) -> Dict[str, object]:
+    """One encoder's result. Each household member is met once by name (``enrol`` random views); then
+    each of their other views is identified, and the visitors (strangers) are shown. Gives hit, wrong
+    and not-sure rates over everyone and over the faces the world draws differently, the strangers
+    accepted, the pairs' equal error rate and mean cosines, the confusions, and the verdict against
+    ``KEEP_HIT``, ``KEEP_WRONG`` and ``KEEP_STRANGER``."""
     rng = np.random.default_rng(seed)
     alike = drawn_alike(list(household))
     twins = {n for pair in alike for n in pair}
@@ -230,6 +238,7 @@ def measure(embedded: Dict[str, List[np.ndarray]], household: Sequence[str], vis
 
 
 def lines(name: str, result: Dict[str, object]) -> List[str]:
+    """One encoder's result as the lines the report prints."""
     out = [f"{name} ({result['cue']})"]
     d, a = result["distinct"], result["all"]
     out.append(f"  identification, faces the world draws differently: hit {d['hit']}, wrong {d['wrong']}, "
@@ -249,6 +258,8 @@ def lines(name: str, result: Dict[str, object]) -> List[str]:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The command line (the module docstring): the face crops through the being's eyes, then each
+    ``--encoder`` measured and reported (and all of it written to ``--json``)."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--encoder", action="append", default=[],
                         help="facebook/dinov2-base (default), another cached name, stand-in, or pixels; repeatable")

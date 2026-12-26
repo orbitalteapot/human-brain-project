@@ -94,6 +94,10 @@ def tiny(rate: float, learning_rate: float, dropout: float = Config.dropout,
 
 def train(cfg: Config, film: Path, books: Path, steps: int, seed: int, every_text: int,
           batch_size: int) -> LifespanTrainer:
+    """Train a tiny brain ``steps`` steps on the film and the books (every ``every_text``-th a text
+    step) with every gate open. What the introspection head felt on each training moment is set against
+    what was planted there, and the trainer is given ``planted_fraction`` and ``in_training_auroc``
+    (over the last quarter of training; None when nothing was planted)."""
     torch.manual_seed(seed)
     trainer = LifespanTrainer(Brain(cfg), cfg, torch.device("cpu"), total_steps=steps,
                               curriculum=Curriculum(cfg))
@@ -149,6 +153,8 @@ def session_for(trainer: LifespanTrainer, cfg: Config, film: Path, senses: bool)
 
 
 def battery(trainer, cfg, film, senses: bool, seed: int, null_draws: int, trained):
+    """The injection battery on one trained brain, seeing and hearing the film first or with the camera
+    and microphone off; each trial's disturbance channel, clean and injected, is kept in the result."""
     session = session_for(trainer, cfg, film, senses)
     trials = injection_trials(session, MOMENTS, kinds=KINDS, strength=1.0, seed=seed)
     result = injection_awareness(trials, seed=seed, null_draws=null_draws, trained_kinds=trained)
@@ -182,6 +188,8 @@ def summary(result: dict) -> dict:
 
 
 def table(name: str, rows: dict) -> list:
+    """One run's part of the results table: grounding, then detection, naming and the disturbance
+    channel for the trained and the held-out kinds, and for each kind."""
     lines = [f"  {name}"]
     for label, s in rows.items():
         held, trained = s.get("held_out", {}), s.get("trained", {})
@@ -212,6 +220,9 @@ def table(name: str, rows: dict) -> list:
 
 
 def main(argv=None) -> int:
+    """The command line (the module docstring): for each seed, a brain trained with introspection and
+    one without, each through the battery with senses on and off; the table is printed and the results
+    written to ``--json`` when asked."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--steps", type=int, default=600)
     parser.add_argument("--seeds", type=int, nargs="+", default=[0])

@@ -48,6 +48,7 @@ class Detector:
     name = "detector"
 
     def detect(self, frame: CameraFrame) -> List[Detection]:          # pragma: no cover
+        """The things found in ``frame``."""
         raise NotImplementedError
 
 
@@ -66,6 +67,8 @@ class StandInDetector(Detector):
         self.rng = random.Random(seed)
 
     def detect(self, frame: CameraFrame) -> List[Detection]:
+        """The simulator's truth for ``frame`` (``CameraFrame.truth``), each thing missed with chance
+        ``dropout`` and its bearing, elevation and distance blurred by ``noise``."""
         out: List[Detection] = []
         for seen in frame.truth or []:
             if self.dropout and self.rng.random() < self.dropout:
@@ -96,9 +99,12 @@ def load_detector(spec: str = "standin", **options) -> Detector:
 
 
 class _Blind(Detector):
+    """No detector (``load_detector('none')``): the camera sees nothing; only the robot's own detections
+    count."""
     name = "none"
 
     def detect(self, frame: CameraFrame) -> List[Detection]:
+        """Nothing."""
         return []
 
 
@@ -156,6 +162,9 @@ def to_map(pose: Pose, head: Tuple[float, float], eye_height: float,
 # ------------------------------------------------------------------ tracking
 @dataclass
 class Track:
+    """What the tracker keeps of one thing: its id and kind, where in the map frame it was last seen and
+    when (``last``, seconds), the driver's id and a person's name when known, and how many times it was
+    seen."""
     id: str
     kind: str
     position: Tuple[float, float, float]
@@ -222,6 +231,10 @@ class Tracker:
         return out
 
     def _match(self, detection: Detection, position, taken) -> Optional[str]:
+        """The id of the track this detection continues, or None for a new thing: the one with the same
+        driver id or detector track id, else a person by name, else the nearest track of the same kind
+        within the gate. No two detections of one frame get the same id, and a reflection continues only
+        a reflection (unless the track has a driver id, which tells them apart)."""
         for table, key in ((self.by_native, detection.native), (self.by_track, detection.track)):
             if key and key in table and (table[key], detection.reflection) not in taken:
                 return table[key]
@@ -251,6 +264,8 @@ class Tracker:
             del track
 
     def target(self, ident: Optional[str]) -> Optional[Target]:
+        """What a skill aimed at ``ident`` is given (kind, last position, ids, name), or None for an id
+        it does not know."""
         track = self.tracks.get(ident or "")
         if track is None:
             return None
@@ -258,6 +273,7 @@ class Tracker:
                       name=track.name, person=track.person)
 
     def id_of(self, native: Optional[str]) -> Optional[str]:
+        """The being's id for a thing the driver names ``native``, or None when it has not been seen."""
         return self.by_native.get(native or "")
 
 
@@ -274,6 +290,9 @@ class Perception:
         self.min_confidence = float(min_confidence)
 
     def seen(self, sensing: Sensing, now: Optional[float] = None) -> List[Seen]:
+        """The ``Seen`` things of one reading: the detector's on the camera frame and the robot's own,
+        those above ``min_confidence`` that can be placed, with the tracker's stable ids, nearest first.
+        ``now``: the tracker's clock (default the reading's stamp)."""
         frame = sensing.camera
         detections: List[Detection] = []
         if frame is not None:

@@ -91,6 +91,8 @@ def fetch(name: str) -> int:
 
 # ------------------------------------------------------------------ reading
 def pieces_of(path: Path, seconds: float) -> List[np.ndarray]:
+    """A recording, resampled to the people memory's rate, cut into ``seconds``-long pieces (a recording
+    shorter than one and a half pieces stays whole)."""
     from enrol_owner import read_audio
 
     audio, rate = read_audio(path)
@@ -115,6 +117,7 @@ def read_people(folder: Path, seconds: float) -> Dict[str, List[List[np.ndarray]
 
 # ------------------------------------------------------------------ measuring
 class Signature:
+    """The old voice signature (``voice.py``) as a cue maker: one piece's cues, and how alike two are."""
     name = "old signature"
 
     def __call__(self, audio) -> Dict[str, np.ndarray]:
@@ -123,10 +126,12 @@ class Signature:
 
     @staticmethod
     def similarity(a: Dict, b: Dict) -> Optional[float]:
+        """How alike two pieces' signatures are, or None when either has none."""
         return voices.similarity(a["voice"], b["voice"]) if a and b else None
 
 
 class Model:
+    """The speaker model's voice print (``voiceprint.py``) as a cue maker, as ``Signature`` is."""
     def __init__(self, encoder):
         self.encoder = encoder
         self.name = f"speaker model ({encoder.spec.get('name') or 'stand-in: random'})"
@@ -137,6 +142,7 @@ class Model:
 
     @staticmethod
     def similarity(a: Dict, b: Dict) -> Optional[float]:
+        """The cosine of two pieces' voice prints, or None when either has none."""
         if not a or not b:
             return None
         return float(next(iter(a.values())) @ next(iter(b.values())))
@@ -213,6 +219,8 @@ def measure(people: Dict[str, List[List[np.ndarray]]], cue, enrol: int = 1) -> D
 
 
 def lines(results: List[Dict[str, object]]) -> List[str]:
+    """The report's table: each representation's rates beside the published pair EER, and the closest
+    voices."""
     out = [f"{'':32s} {'hit':>5s} {'wrong':>6s} {'not sure':>9s} {'stranger accepted':>18s} {'pair EER':>9s}"]
     for r in results:
         eer = "n/a" if r["pair_eer"] is None else f"{r['pair_eer']:.1%}"
@@ -229,6 +237,8 @@ def lines(results: List[Dict[str, object]]) -> List[str]:
 
 
 def main(argv=None) -> int:
+    """The command line (the module docstring): ``--fetch`` the speaker model once, or measure the old
+    signature and the speaker model on the folder's recordings and print the report (and ``--json``)."""
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("folder", type=Path, nargs="?", help="one folder of recordings per person")

@@ -55,6 +55,7 @@ class DeskComputer:
 
     @property
     def on(self) -> bool:
+        """Whether the computer's screen is on."""
         return self.machine.on
 
     # ------------------------------------------------------------------ the being

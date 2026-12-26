@@ -253,6 +253,7 @@ class Progress:
             print(f"  {share*100:5.1f}%  {done/2**30:.2f} GiB", flush=True)
 
     def finish(self) -> None:
+        """End the line the progress was drawn on (on a terminal)."""
         if self.live and self.drawn:
             sys.stdout.write("\n")
             sys.stdout.flush()
@@ -376,6 +377,8 @@ def download_any(urls: Sequence[str], destination: Path, **kwargs) -> Path:
 
 # ----------------------------------------------------------------------- unpacking
 def extract(archive: Path, destination: Path) -> None:
+    """Unpack a tar (plain, gzip or bzip2) or zip archive into ``destination``, and any tar the zip
+    held; an archive of another kind is left in place, with a word."""
     print(f"  extracting {archive.name}")
     destination.mkdir(parents=True, exist_ok=True)
     if archive.suffixes[-2:] in ([".tar", ".gz"], [".tar", ".bz2"]) or archive.suffix in {".tgz", ".tbz2", ".tar"}:
@@ -463,6 +466,8 @@ def check_requirements(name: str) -> None:
 # --------------------------------------------------------------------- verifying
 @dataclass
 class Verification:
+    """What ``verify`` found: whether the corpus clears its floors, its files and bytes, and a line
+    saying so."""
     ok: bool
     files: int
     bytes: int
@@ -557,6 +562,7 @@ def urls_for(name: str, shards: int = DEFAULT_MODERN_SHARDS) -> List[List[str]]:
 
 
 def size_gb(name: str, shards: int = DEFAULT_MODERN_SHARDS) -> float:
+    """About how many GiB fetching the corpus downloads (FineWeb-Edu: for the shards asked for)."""
     source = SOURCES[name]
     if source.get("per_shard"):
         return FINEWEB_EDU_SHARD_GB * max(1, min(int(shards), FINEWEB_EDU_SHARDS))
@@ -576,6 +582,8 @@ def write_marker(destination: Path, name: str, result: Verification) -> Path:
 
 
 def read_marker(destination: Path) -> dict:
+    """What the ``.complete`` marker beside a corpus records; empty when there is none or it cannot be
+    read."""
     marker = destination / MARKER
     if not marker.exists():
         return {}
@@ -620,6 +628,7 @@ class CorpusStatus:
 
     @property
     def summary(self) -> str:
+        """One phrase for preflight: present, incomplete, or missing (all fetched automatically)."""
         if self.ready:
             return f"present — {self.files:,} files"
         if self.present:
@@ -784,6 +793,8 @@ def run_fetch(names: Sequence[str], root: Path, *, keep_archives: bool = False,
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """The command line's options: a flag for each corpus in ``SOURCES``, and ``--video`` only so that
+    asking for it is answered with why it is never fetched."""
     parser = argparse.ArgumentParser(
         description="Fetch the training corpora. Everything except video is automatic.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -825,6 +836,9 @@ def chosen(args: argparse.Namespace) -> List[str]:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The command line (the module docstring): fetch the corpora asked for (``run_fetch``), or with
+    ``--books`` only say whether there is ordinary text to read. Returns 1 when a fetch failed, 3 when
+    ``--books`` finds no text."""
     parser = build_parser()
     args = parser.parse_args(argv)
 

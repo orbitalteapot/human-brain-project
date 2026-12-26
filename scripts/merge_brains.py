@@ -36,11 +36,16 @@ OWNERSHIP = [
 
 
 def load_state(path: Path) -> dict:
+    """The model's weights in a checkpoint (its ``model`` entry, or the whole file when it is bare
+    weights)."""
     payload = torch.load(path, map_location="cpu", weights_only=False)
     return payload.get("model", payload)
 
 
 def main() -> None:
+    """The command line (the module docstring): check the module checkpoints were trained at one width,
+    take from each only the regions in ``OWNERSHIP`` (tensors of the same shape), and write the merged
+    brain and its config sidecar (the file replaced all at once)."""
     parser = argparse.ArgumentParser(description="Merge module checkpoints into one brain.")
     for name, _ in OWNERSHIP:
         parser.add_argument(f"--{name}", type=Path, default=Path(f"checkpoints/{name}.pt"))

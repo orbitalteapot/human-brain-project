@@ -54,6 +54,8 @@ WHOLE, TOKENIZER = "whole", "tokenizer"
 
 
 def teacher_model(preset: Optional[str], teacher: Optional[str]) -> Optional[str]:
+    """The teacher's hub name: ``teacher``'s when given, else the one the preset (default the Spark's)
+    chooses; None when it runs without one."""
     from brain.teachers import choose_teacher, model_id
 
     if teacher:
@@ -63,6 +65,8 @@ def teacher_model(preset: Optional[str], teacher: Optional[str]) -> Optional[str
 
 
 def donor_model(preset: Optional[str]) -> Optional[str]:
+    """The hub name of the donor the preset inherits language from (its ``language_init``,
+    ``donor:NAME``), or None."""
     from brain.config import Config, apply_preset
 
     if not preset:
@@ -153,6 +157,7 @@ def check(name: str, what: str) -> str:
 
 
 def licence_lines(folder: str) -> str:
+    """The licence lines of a fetched model's card (``README.md``), or a word to check its page."""
     card = Path(folder) / "README.md"
     if not card.exists():
         return "(no card fetched: check its page for the licence)"
@@ -162,6 +167,8 @@ def licence_lines(folder: str) -> str:
 
 
 def fetch_all(wanted: Sequence[Tuple[str, str, str]]) -> int:
+    """Fetch each model into the cache and load it back with the hub offline, saying where it is and its
+    licence; one failure does not stop the others. Returns 1 when any failed."""
     from brain import hub
 
     failed = 0
@@ -183,6 +190,8 @@ def fetch_all(wanted: Sequence[Tuple[str, str, str]]) -> int:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The command line (the module docstring): what the roles, names and ``--tokenizer`` ask for, each
+    once (a whole model brings its tokenizer), listed with ``--list`` or fetched."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("names", nargs="*", help="models to fetch whole, by hub name")

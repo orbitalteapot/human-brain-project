@@ -46,11 +46,15 @@ SCRIPTS = Path(__file__).with_name("scripts")
 
 
 def load_scripts(where: Path = SCRIPTS) -> List[Dict[str, Any]]:
+    """The skill scripts in a folder (every ``*.json``, by name), or the one script ``where`` names."""
     paths = sorted(where.glob("*.json")) if where.is_dir() else [where]
     return [json.loads(p.read_text(encoding="utf-8")) for p in paths]
 
 
 def _skill(step: Dict[str, Any], world: RobotWorld) -> Skill:
+    """The ``Skill`` one script step asks for. A ``target`` is a kind: the nearest thing of that kind
+    the tracker has seen (not a reflection), or, when none has been seen, a target named
+    ``unseen-<kind>`` that ``run_script`` skips. A walk's ``seconds`` become how long it is held."""
     name = step["skill"]
     target = None
     if "target" in step:
@@ -117,6 +121,7 @@ def run(config: Path, scripts: Sequence[Dict[str, Any]], runs: int = 1, out: Opt
 
 
 def read_traces(where: Path) -> List[Dict[str, Any]]:
+    """The trace rows of every ``*.jsonl`` in a folder (or of one file), in file order."""
     paths = sorted(where.glob("*.jsonl")) if where.is_dir() else [where]
     rows = []
     for path in paths:
@@ -147,7 +152,7 @@ def statistics_of(rows: Iterable[Dict[str, Any]]) -> Dict[str, Dict[str, float]]
                 stats["walk_speed_mean"].append(statistics.fmean(speeds))
                 stats["walk_speed_max"].append(max(speeds))
             stats["seen_per_tick"].append(statistics.fmean(len(r.get("seen", [])) for r in ticks))
-            jitter = []
+            jitter = []                               # how a thing's bearing wavers while the body is still
             for before, after in zip(ticks, ticks[1:]):
                 if math.hypot(*after["velocity"][:2]) > 0.02 or abs(after["velocity"][2]) > 0.02:
                     continue
@@ -192,6 +197,8 @@ def compare(sim: Dict[str, Dict[str, float]], real: Dict[str, Dict[str, float]],
             a, b = mine.get(name), theirs.get(name)
             row = {"script": script, "statistic": name, "sim": a, "real": b, "gap": None, "flag": False}
             if a is not None and b is not None:
+                # Relative to the real value; a success rate near 0 is measured against 10 %, so
+                # one success more is not an endless gap.
                 scale = max(abs(b), 1e-3 if "success" not in name else 0.1)
                 row["gap"] = (a - b) / scale
                 row["flag"] = abs(row["gap"]) > tolerance
@@ -200,6 +207,8 @@ def compare(sim: Dict[str, Dict[str, float]], real: Dict[str, Dict[str, float]],
 
 
 def report(rows: List[Dict[str, Any]], real_present: bool) -> str:
+    """The comparison as a table for the terminal: each statistic's simulated and real value and their
+    gap, flagged past the tolerance; without real recordings, how to make them."""
     def number(value) -> str:
         return "-" if value is None else f"{value:.3g}"
 
@@ -221,6 +230,8 @@ def report(rows: List[Dict[str, Any]], real_present: bool) -> str:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The command line (the module docstring): ``run`` records the scripts on the configured body;
+    ``compare`` runs them on the simulated body and compares them with ``--real``'s traces."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("action", choices=["run", "compare"])
     parser.add_argument("--config", type=Path, default=Path(__file__).with_name("sim.toml"),

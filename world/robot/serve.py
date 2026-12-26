@@ -87,6 +87,7 @@ def estop_problem(config: Dict[str, Any]) -> str:
 
 
 def read_config(path: Path) -> Dict[str, Any]:
+    """The driver configuration at ``path``, parsed."""
     with Path(path).open("rb") as handle:
         return tomllib.load(handle)
 
@@ -101,10 +102,12 @@ class RowRelay:
         self.lock = threading.Lock()
 
     def write(self, kind: str, data: Dict[str, Any], who: str = "", tick: Optional[int] = None) -> None:
+        """Hold one row (the record writer's call), keeping only the newest ``keep``."""
         with self.lock:
             self.rows = (self.rows + [{"kind": kind, "data": data, "who": who, "tick": tick}])[-self.keep:]
 
     def take(self) -> List[Dict[str, Any]]:
+        """The rows held since the last call, for the next observation to carry."""
         with self.lock:
             rows, self.rows = self.rows, []
         return rows
@@ -192,6 +195,8 @@ class RobotServer:
             server.serve_forever()
 
     def stop(self) -> None:
+        """Stop serving: shut the socket's server, end the bridge's life in the body (stopping it) and
+        write the status."""
         self._stop.set()
         if self._server is not None:
             self._server.shutdown()
@@ -203,7 +208,7 @@ class RobotServer:
     def _peer_uid(self, connection) -> Optional[int]:
         try:
             raw = connection.socket.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
-            return struct.unpack("3i", raw)[1]
+            return struct.unpack("3i", raw)[1]                     # struct ucred: pid, uid, gid
         except (OSError, AttributeError):
             return None
 
@@ -216,6 +221,8 @@ class RobotServer:
             pass
 
     def _session(self, connection) -> None:
+        """One connection: refused unless it comes from the allowed account and no other being is
+        joined; otherwise served until it ends, and the body is free again."""
         if self.allow_uid is not None and self._peer_uid(connection) != self.allow_uid:
             self._refuse_connection(connection, "only the life's account may use its body")
             return
@@ -231,6 +238,9 @@ class RobotServer:
             self._busy.release()
 
     def _converse(self, connection) -> None:
+        """Serve one being's messages until it leaves or its connection closes: ``join`` (answered with
+        an error when it names a body other than the robot's), ``act`` and ``rename``; any other message
+        is answered with an error."""
         bridge = self.bridge
         from websockets.exceptions import ConnectionClosed
 
@@ -294,9 +304,11 @@ class RobotServer:
 
     # -------------------------------------------------------------- status
     def estop_source(self) -> str:
+        """Where the configuration says the hardware e-stop is read (``[estop] source``)."""
         return str((self.config.get("estop") or {}).get("source") or "")
 
     def status(self) -> Dict[str, Any]:
+        """What the status file says (the module docstring's **Status**)."""
         safety = self.bridge.safety.status() if self.bridge is not None else {}
         thread = self.bridge.safety._thread if self.bridge is not None else None
         driver = (self.config.get("driver") or {}).get("kind", "")
@@ -311,6 +323,8 @@ class RobotServer:
                 "socket": str(self.socket_path), "updated": round(time.time(), 3)}
 
     def write_status(self) -> None:
+        """Write the status file, all at once (a temporary file renamed over it); a failure is logged,
+        not raised."""
         if self.status_path is None:
             return
         try:
@@ -334,6 +348,7 @@ def _known(kind, data: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """The command line's options."""
     parser = argparse.ArgumentParser(prog="python -m world.robot.serve", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", type=Path, required=True, help="the driver configuration (docs/robot.md)")
@@ -348,6 +363,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    """Run the robot role. With ``--check``, only say whether the configuration would be served (exit 2
+    when not); else start, serve until SIGTERM and stop. Exits 2 when the body is refused."""
     args = build_parser().parse_args(argv)
     if args.check:
         problem = estop_problem(read_config(args.config))
