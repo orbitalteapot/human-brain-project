@@ -13,8 +13,6 @@ slots to ignore motion altogether. A horizon forces it to model change.
 
 from __future__ import annotations
 
-from typing import Dict
-
 import torch
 import torch.nn as nn
 
@@ -82,15 +80,3 @@ class Cerebellum(nn.Module):
     def surprise(self, predicted: torch.Tensor, actual: torch.Tensor) -> torch.Tensor:
         """Per-sample prediction error — the signal curiosity and segmentation read."""
         return (predicted.float() - actual.float()).pow(2).mean(dim=-1)
-
-    def rollout(self, memory: torch.Tensor, steps: int) -> Dict[str, torch.Tensor]:
-        """Imagine forward without acting. Used when choosing what to attend to."""
-        states = []
-        current = memory
-        for _ in range(steps):
-            predicted = self.predict_next_passive(current)
-            states.append(predicted)
-            current = torch.cat(
-                [predicted, current[..., predicted.shape[-1] :]], dim=-1
-            ) if current.shape[-1] > predicted.shape[-1] else predicted
-        return {"states": torch.stack(states, dim=1)}

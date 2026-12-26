@@ -533,3 +533,16 @@ def test_a_step_the_loss_scaler_skips_moves_nothing(tiny):
     ordinary = sum(p.float().pow(2).sum() for p in trainer._trainable[:3])
     trainer._optimize(ordinary)                                   # a good step still counts
     assert (trainer.steps, trainer.scheduler.last_epoch) == (before[0] + 1, before[1] + 1)
+
+
+# ------------------------------------------------------------------ cerebellum rollout
+def test_the_cerebellum_has_no_imagined_rollout_that_nothing_calls(tiny):
+    """``Cerebellum.rollout`` ("used when choosing what to attend to") had no caller, fed
+    a predicted *workspace* back in as a *memory* state, and failed outright for a brain
+    whose memory is narrower than its workspace. It is gone rather than kept as a claim."""
+    from brain.regions.cerebellum import Cerebellum
+
+    narrow = dataclasses.replace(tiny, model_dim=64, memory_dim=48)
+    cerebellum = Cerebellum(narrow)
+    assert not hasattr(cerebellum, "rollout"), "it raised: " + str(
+        pytest.raises(RuntimeError, cerebellum.rollout, torch.randn(2, 48), 2).value)[:60]
