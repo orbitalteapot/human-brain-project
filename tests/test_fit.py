@@ -175,10 +175,11 @@ def test_one_16gb_card_alone_holds_nothing_that_understands_language(owners):
     assert set(placement.on_core) == {"teacher", "world", "senses", "asr"}
     assert not sizes["language_fits"]
     assert not any(r["fits"] for r in sizes["rows"] if r["language"])
-    assert sizes["smallest_language"]["preset"] == "spark-donor"
+    # The smallest that understands language is the 0.8B donor's (small-donor): not on this card either.
+    assert sizes["smallest_language"]["preset"] == "small-donor"
     text = "\n".join(fit.verdict_lines({"sizes": sizes}))
     assert "Nothing that understands language fits these machines" in text
-    assert "that takes a donor model's layers" in text and "spark-donor" in text
+    assert "that takes a donor model's layers" in text and "small-donor" in text
 
 
 def test_one_32gb_card_alone(owners):
@@ -220,10 +221,12 @@ def test_cards_that_cannot_train_leave_no_core():
     assert placement.core is None and "Ampere" in placement.why
     request = fit.request([], placement)
     assert fit.sizes(request)["rows"] == []
-    # A machine without a GPU runs the plumbing preset; what needs a GPU is said, not placed.
-    plumbing = fit.place([fit.parse_spec("office=cpu:64gb")])
-    assert plumbing.core == "office" and not plumbing.on_core
-    assert set(plumbing.unplaced) == {"teacher", "senses", "asr"}
+    # A machine without a GPU holds the brain in its RAM, on its CPU (brain/compute.py): the
+    # senses, the recogniser and the household's models on its CPU too, the teacher nowhere.
+    office = fit.place([fit.parse_spec("office=cpu:64gb")])
+    assert office.core == "office" and office.path == "cpu" and not office.brain_card
+    assert set(office.cpu_roles["office"]) == {"world", "senses", "asr", "people"}
+    assert set(office.unplaced) == {"teacher"}
 
 
 # ------------------------------------------------------------------ a living brain
