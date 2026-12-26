@@ -8,6 +8,9 @@ and scripts/): each test fails without its fix.
   (``LifeMemory.heard``, ``LifeMemory.said``);
 * its life memory keeps the last line of what it did lately, not of every page it ever read
   (``LifeMemory._media``);
+* someone who says, or is said to be, a person it knows (its owner above all) is taken for
+  them only when what it perceives of them agrees, and nothing of theirs joins that person
+  otherwise (``PeopleMemory``: ``identify``, ``perceive``, ``introduce``);
 * a life restarted in a container, where it gets the same process id as the life before it,
   sweeps that life's day frames (``brain/embodiment/life.py``: ``sweep_day_frames``);
 * the activity chooser keeps its newest choices, not every one its life made
@@ -148,6 +151,109 @@ def test_its_life_memory_keeps_the_last_line_of_what_it_did_lately_not_of_everyt
         assert life.log.row(life.last_row)["text"] == "more of it"
     finally:
         life.close()
+
+
+# ------------------------------------------------------------------ who says who they are
+def _two_voices():
+    import numpy as np
+
+    from brain.eval import voices
+    from brain.memory.voice import signature
+
+    rng = np.random.default_rng(0)
+    low = voices.Speaker(f0=105, scale=0.92, tilt=1.3, breath=0.04, jitter=0.01, swing=0.1,
+                         bandwidth=1.0, f3=0.02, rate=4.0)
+    high = voices.Speaker(f0=215, scale=1.15, tilt=1.2, breath=0.05, jitter=0.01, swing=0.12,
+                          bandwidth=1.1, f3=-0.03, rate=4.5)
+    return (lambda: signature(voices.utterance(low, rng))), (lambda: signature(voices.utterance(high, rng)))
+
+
+def _owner(memory, voice):
+    """Its owner, Alex, known by voice: as enrolled, then met once."""
+    import numpy as np
+
+    owner = memory.enrol_owner("Alex", when=0.0)
+    memory.perceive({"voice": voice()}, name="Alex", when=10.0)
+    memory.perceive({"voice": voice()}, name="Alex", when=1000.0)
+    return owner, {c: np.array(v) for c, v in memory.banks[owner.pid].items()}
+
+
+def test_a_stranger_who_says_he_is_its_owner_is_not_taken_for_him():
+    """ "I'm Alex", said by someone it knew only by their look, folded them into its owner
+    (nothing compared said otherwise), their look then one of its owner's; and said in a
+    voice that is not Alex's, it named them Alex beside its owner."""
+    import numpy as np
+
+    from brain.memory.people import PeopleMemory
+    from brain.memory.people import appearance
+
+    low, high = _two_voices()
+    memory = PeopleMemory()
+    owner, before = _owner(memory, low)
+    look = appearance(type("Seen", (), {"color": (0.2, 0.3, 0.9), "size": 1.8})())
+    stranger = memory.perceive({"world": look}, when=100.0).person
+    said = memory.heard(stranger.pid, "Hi, I'm Alex.", when=101.0)
+    assert stranger.pid in memory.people and len(memory) == 2
+    assert memory.people[stranger.pid].claims == ["Alex"] and not memory.people[stranger.pid].name
+    assert said == {"claims": "Alex"}
+    assert set(memory.banks[owner.pid]) == {"voice"}                 # not the stranger's look
+    assert memory.by_name("Alex").pid == owner.pid and memory.owner.pid == owner.pid
+    assert "says they are Alex (not confirmed)" in memory.describe(memory.people[stranger.pid], now=200.0)
+
+    other = memory.perceive({"voice": high()}, when=300.0).person    # in a voice not his
+    memory.heard(other.pid, "I'm Alex.", when=301.0)
+    assert not memory.people[other.pid].name and memory.people[other.pid].claims == ["Alex"]
+    assert [p.pid for p in memory if p.called("Alex")] == [owner.pid]
+    assert all(np.array_equal(memory.banks[owner.pid][c], v) for c, v in before.items())
+
+
+def test_a_name_the_world_gives_does_not_outweigh_a_voice_that_says_otherwise():
+    """Named "Alex" by the world in a voice that is not Alex's, it was Alex (the name's +8
+    against the voice's -4), and that voice joined Alex's."""
+    import numpy as np
+
+    from brain.memory.people import PeopleMemory
+
+    low, high = _two_voices()
+    memory = PeopleMemory()
+    owner, before = _owner(memory, low)
+    found = memory.perceive({"voice": high()}, name="Alex", when=100.0)
+    assert found.person is not None and found.person.pid != owner.pid
+    assert not found.person.name and found.person.claims == ["Alex"]
+    assert np.array_equal(memory.banks[owner.pid]["voice"], before["voice"])
+    # Its owner, named by the world in his own voice, is still its owner.
+    again = memory.perceive({"voice": low()}, name="Alex", when=200.0)
+    assert again.person.pid == owner.pid
+
+
+def test_who_they_are_still_wins_over_a_new_coat_and_a_photo_against_an_avatar():
+    """What stays: a person whose voice agrees is known in a new look (and the look learned);
+    a record made in doubt is folded into theirs when they say their name; and its owner,
+    enrolled with a photo of his face, is known in the house, where his face is his avatar's,
+    the first time (and his avatar's face learned), then a face other than that one is not his."""
+    import numpy as np
+
+    from brain.memory.people import PeopleMemory
+
+    low, high = _two_voices()
+    memory = PeopleMemory()
+    marit = memory.perceive({"voice": low(), "world": np.array([0.9, 0.1, 0.1, 0.8, 0.0], np.float32)},
+                            name="Marit", when=0.0).person
+    coat = np.array([0.1, 0.1, 0.9, 0.8, 0.0], np.float32)
+    seen = memory.perceive({"voice": low(), "world": coat}, name="Marit", when=1000.0)
+    assert seen.person.pid == marit.pid and len(memory.banks[marit.pid]["world"]) == 2
+    doubt = memory._new(2000.0)
+    memory._learn(doubt, {"voice": low()}, "", when=2000.0)
+    assert memory.introduce(doubt.pid, "Marit").pid == marit.pid and doubt.pid not in memory.people
+
+    photo, avatar, other = np.eye(3, 8, dtype=np.float32)
+    house = PeopleMemory()
+    owner = house.enrol_owner("Alex", faces=[("face:dino", photo)], when=0.0)
+    met = house.perceive({"face:dino": avatar}, name="Alex", when=10.0)
+    assert met.person.pid == owner.pid and house.people[owner.pid].faces_met == ["face:dino"]
+    assert len(house.banks[owner.pid]["face:dino"]) == 2
+    stranger = house.perceive({"face:dino": other}, name="Alex", when=20.0)
+    assert stranger.person.pid != owner.pid and stranger.person.claims == ["Alex"]
 
 
 # ------------------------------------------------------------------ day frames

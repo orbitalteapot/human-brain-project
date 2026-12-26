@@ -35,7 +35,34 @@ adds across cues, and the best person with positive total is who this is — whe
 voice or a look decides, by a clear margin (``MARGIN``) over the next best, because a
 wrong name is worse than "not sure who you are"; otherwise it is someone new, and a
 record is made — one meeting is enough. A record made in doubt is folded into the right
-one when the person says their name (``introduce``).
+one when the person says their name (``introduce``), if what it knows of them agrees.
+
+**Who says who they are.** A name is a claim; what decides is what it perceives of them.
+Voice (its signature and its print) and face are *biometric* cues; a look (colour,
+height, marks: clothes change) is not; ``CONTRADICT`` is how far below a cue's threshold
+(in evidence) a biometric cue says "not them".
+
+* *A name the world gives* (the world's account of a body, the keyboard as its owner's
+  channel) counts as ``NAME_EVIDENCE`` for the person of that name only when no biometric
+  cue of the moment contradicts them: a name never outweighs a voice or a face that says
+  someone else. Then it is not them; nor is a new record given their name: it is made
+  nameless, holding the name as a claim (``Person.claims``: "says they are Alex", not
+  confirmed), so their name still finds them and the claimant's views never join theirs.
+  One exception: a face space in which it holds only views from before they were met
+  (enrolment: a photo, a camera) does not contradict, because a world may draw them
+  otherwise (in the house a visitor's face is their avatar's, drawn by their name); the
+  first face seen of them in the life joins their views, and contradicts from then on.
+* *A name said* ("I'm Alex": ``heard``, ``introduce``) folds a record into the one that
+  already has the name only when the two agree: at least one cue they share, the
+  biometric ones together for it (positive evidence), none against it. With no biometric
+  cue to compare, a look that agrees is enough for anyone but its owner, who is confirmed
+  by a voice or a face alone. Otherwise the speaker keeps their own record and the name
+  as a claim, and nothing of theirs is added to the named person. Without anyone of that
+  name, the name is theirs (a newcomer introducing themselves).
+* *What is learned*: a view joins a person's exemplars, and is recorded for calibration,
+  only when the match is sure, and never a biometric cue that contradicts them (a known
+  person in a new coat whose voice agrees keeps the new look; a voice that says "not
+  them" is never added to their print).
 
 **Calibration**, per cue: every confirmed recognition (confirmed by a name or a track,
 or by strong evidence) records how similar the new view was to that person's stored
@@ -83,6 +110,9 @@ EXEMPLARS = 16                   # views kept per person per cue
 NAME_EVIDENCE = 8.0
 TRACK_EVIDENCE = 6.0
 CLIP = 4.0
+#: A biometric cue (voice, voice print, face) at or below this much evidence (widths under
+#: its threshold) says this is not them: a name never outweighs it (see the module).
+CONTRADICT = 2.0
 #: With only voice or looks to go on, the best match must beat the next by this much
 #: evidence, or it is "not sure who" — a wrong name is worse than asking.
 MARGIN = 1.5
@@ -113,6 +143,12 @@ FIRST_PERSON = re.compile(r"^\s*(?:i|i'm|i've|i'd|i'll|my|mine|we|we're|our)\b",
 def space_of(cue: str) -> str:
     """The calibration family of a cue: ``face:<fingerprint>`` calibrates as ``face``."""
     return cue.split(":", 1)[0]
+
+
+def biometric(cue: str) -> bool:
+    """Whether ``cue`` is of the body itself (a voice, a voice print, a face), not of how they
+    are dressed (``world``) or where they are (``track``)."""
+    return cue == "voice" or is_print(cue) or space_of(cue) == "face"
 
 
 def similarities(cue: str, query: np.ndarray, bank: np.ndarray) -> np.ndarray:
@@ -251,6 +287,12 @@ class Person:
     relationships: Dict[str, str] = field(default_factory=dict)
     tracks: List[str] = field(default_factory=list)
     places: List[str] = field(default_factory=list)
+    #: Names they said they had (or the world called them) that belong to someone else and
+    #: that nothing it perceived of them confirmed (see the module): "says they are Alex".
+    claims: List[str] = field(default_factory=list)
+    #: The face spaces it has seen their face in while living (not only at enrolment): only
+    #: in these can a face contradict them.
+    faces_met: List[str] = field(default_factory=list)
     meeting_started: float = 0.0
     previous_meeting: Tuple[float, float] = (0.0, 0.0)   # (start, end) of the one before
 
@@ -366,6 +408,31 @@ class PeopleMemory:
             return self.prints.evidence(cue, pid, score)
         return self.calibration_for(cue).evidence(score)
 
+    def contradicting(self, pid: str, evidence: Dict[str, float]) -> List[str]:
+        """The biometric cues of ``evidence`` (cue -> evidence for ``pid``) that say this is not
+        ``pid`` (at most ``-CONTRADICT``), but a face in a space where it holds only views of them
+        from before they were met (see the module)."""
+        person = self.people.get(pid)
+        met = set(person.faces_met) if person is not None else set()
+        return [c for c, e in evidence.items() if biometric(c) and e <= -CONTRADICT
+                and (space_of(c) != "face" or c in met)]
+
+    def agrees(self, pid: str, cues: Dict[str, np.ndarray]) -> bool:
+        """Whether ``cues`` (views of someone) are ``pid``'s, by the rule a name said is held to
+        (see the module): nothing biometric against them, and the biometric cues together for
+        them; without one to compare, a look that agrees, for anyone but its owner."""
+        scores = self._cue_scores(pid, cues)
+        evidence = {c: self._evidence(pid, c, s) for c, s in scores.items()}
+        if self.contradicting(pid, evidence):
+            return False
+        bodily = [e for c, e in evidence.items() if biometric(c)]
+        if bodily:
+            return sum(bodily) > 0.0
+        person = self.people.get(pid)
+        if person is not None and person.owner:
+            return False
+        return evidence.get("world", -1.0) > 0.0
+
     def identify(self, cues: Optional[Dict[str, np.ndarray]] = None, name: str = "",
                  track: str = "", exclude: Sequence[str] = ()) -> Recognition:
         """Who is this? The best-supported known person, or nobody (``person`` None)."""
@@ -375,10 +442,12 @@ class PeopleMemory:
             if pid in exclude:
                 continue
             scores = self._cue_scores(pid, cues)
-            total = sum(self._evidence(pid, c, s) for c, s in scores.items())
+            evidence = {c: self._evidence(pid, c, s) for c, s in scores.items()}
+            total = sum(evidence.values())
             if name:
                 if person.called(name):
-                    total += NAME_EVIDENCE
+                    if not self.contradicting(pid, evidence):
+                        total += NAME_EVIDENCE        # a voice or a face against it: a claim
                 elif person.name:
                     total -= NAME_EVIDENCE
             if track:
@@ -415,7 +484,11 @@ class PeopleMemory:
         if found.person is None:
             if not create or not (cues or name or track):
                 return found
-            person = self._new(when, name)
+            # A name someone has, given with what says it is not them: a claim, not a name.
+            claimed = self.by_name(name) if name else None
+            person = self._new(when, "" if claimed is not None else name)
+            if claimed is not None:
+                person.claims = [name.strip()]
             if name:                    # >>> voiceprint: a new name is someone else <<<
                 others = [p.pid for p in self.people.values() if p.name and p.pid != person.pid]
                 for cue, query in cues.items():
@@ -425,8 +498,12 @@ class PeopleMemory:
             self._seen(person, when, place)
             return Recognition(person, 0.0, new=True, cues=found.cues)
         person = found.person
-        confirmed = bool(name and person.called(name)) or bool(track and track in person.tracks) \
-            or (found.evidence >= 3.0 and found.margin >= 2.0)
+        evidence = {c: self._evidence(person.pid, c, s) for c, s in found.cues.items()}
+        against = set(self.contradicting(person.pid, evidence))
+        confirmed = bool(name and person.called(name) and not against) \
+            or bool(track and track in person.tracks) or (found.evidence >= 3.0 and found.margin >= 2.0)
+        # Never a voice or a face that says it is not them, sure or not.
+        cues = {c: q for c, q in cues.items() if c not in against}
         self._calibrate(person.pid, cues, confirmed)
         if name and not person.name:
             self.introduce(person.pid, name)
@@ -495,15 +572,18 @@ class PeopleMemory:
             self.calibration_for(cue).record([genuine], impostor)
 
     def _learn(self, person: Person, cues: Dict[str, np.ndarray], track: str,
-               when: Optional[float] = None) -> None:
+               when: Optional[float] = None, enrolment: bool = False) -> None:
         """Add this moment's views to the person's exemplars, one per cue: a view almost the same
         as one kept (similarity above 0.995) is skipped, and once ``EXEMPLARS`` are kept the most
         crowded one is replaced, so the views stay spread out. A voice print is added to their
         print instead. The world's body id is remembered, one per run, the last 16. Whether a
         view is sure enough to keep is the caller's to decide: ``perceive`` passes no cues
-        unless the match is sure."""
+        unless the match is sure. A face learned while living (not at ``enrolment``) marks its
+        space as met (``Person.faces_met``)."""
         bank = self.banks.setdefault(person.pid, {})
         for cue, query in cues.items():
+            if not enrolment and space_of(cue) == "face" and cue not in person.faces_met:
+                person.faces_met = person.faces_met + [cue]
             if is_print(cue):           # >>> voiceprint: into their print, by meeting <<<
                 self.prints.add(cue, person.pid, query,
                                 person.last_seen if when is None else float(when))
@@ -532,9 +612,11 @@ class PeopleMemory:
 
     # ----------------------------------------------------------------- what they say
     def introduce(self, pid: str, name: str) -> Person:
-        """``pid`` is called ``name``. If someone already has that name and nothing
-        says they are a different person, the two records were one person met twice
-        before the name was known: they are merged."""
+        """``pid`` says they are called ``name``. If someone already has that name and what it
+        knows of the two agrees (``agrees``: the rule in the module), the two records were one
+        person met twice before the name was known: they are merged. If it does not, the name
+        is a claim of theirs (``Person.claims``), not their name, and nothing of theirs joins
+        the named person. Returns the record that holds them now."""
         person = self.people[pid]
         name = name.strip()
         other = self.by_name(name)
@@ -542,10 +624,11 @@ class PeopleMemory:
             views = {c: b[-1] for c, b in self.banks.get(pid, {}).items()}
             views.update({c: t[pid].vector for c, t in self.prints.prints.items()  # voiceprint
                           if pid in t})
-            scores = self._cue_scores(other.pid, views)
-            against = sum(self._evidence(other.pid, c, s) for c, s in scores.items())
-            if against > -2.0:
+            if self.agrees(other.pid, views):
                 return self.merge(other.pid, pid)
+            if name not in person.claims:
+                person.claims = (person.claims + [name])[-8:]
+            return person
         if not person.name:
             person.name = name
         elif not person.called(name):
@@ -565,6 +648,8 @@ class PeopleMemory:
         a.tracks = list(dict.fromkeys(a.tracks + b.tracks))[-16:]
         a.owner = a.owner or b.owner
         a.relation_to_me = a.relation_to_me or b.relation_to_me
+        a.claims = [c for c in dict.fromkeys(a.claims + b.claims) if not a.called(c)][-8:]
+        a.faces_met = list(dict.fromkeys(a.faces_met + b.faces_met))
         bank_b = self.banks.pop(into_keep, {})
         bank_a = self.banks.setdefault(keep, {})
         for cue, rows in bank_b.items():
@@ -588,7 +673,7 @@ class PeopleMemory:
         name = introduced_name(text)
         if name and not person.called(name):
             person = self.introduce(pid, name)
-            learned["name"] = name
+            learned["name" if person.called(name) else "claims"] = name
         for relation, other in relationships_in(text):
             person.relationships[relation] = other
             learned.setdefault("relationships", []).append((relation, other))
@@ -663,7 +748,7 @@ class PeopleMemory:
             for piece in pieces or [audio]:
                 signature = voices.signature(piece, voices.RATE)
                 if signature is not None:
-                    self._learn(person, {"voice": signature}, "")
+                    self._learn(person, {"voice": signature}, "", enrolment=True)
                 found = embed(piece, voices.RATE) if embed is not None else None  # voiceprint
                 if found is not None:
                     embedded.setdefault(found[0], []).append(found[1])
@@ -677,9 +762,9 @@ class PeopleMemory:
             self.prints.calibration_for(cue).record_floor(person.pid, [f for f in floor if f is not None])
         # <<< voiceprint
         if appearance_vector is not None:
-            self._learn(person, {"world": np.asarray(appearance_vector, np.float32)}, "")
+            self._learn(person, {"world": np.asarray(appearance_vector, np.float32)}, "", enrolment=True)
         for cue, embedding in faces:                                              # faces
-            self._learn(person, {cue: np.asarray(embedding, np.float32)}, "")
+            self._learn(person, {cue: np.asarray(embedding, np.float32)}, "", enrolment=True)
         if owner:
             for other in self.people.values():
                 if other.pid != person.pid:
@@ -712,6 +797,8 @@ class PeopleMemory:
         parts = [person.label]
         if person.owner:
             parts.append("my person, the one who made me")
+        if person.claims:
+            parts.append("says they are " + " or ".join(person.claims) + " (not confirmed)")
         if person.meetings:
             parts.append(f"met {person.meetings} time{'s' if person.meetings != 1 else ''}")
         if person.last_seen:

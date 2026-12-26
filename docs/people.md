@@ -241,6 +241,17 @@ skin, light brown hair and green eyes. Anyone without a look of their own, a vis
 drawn by their name, never with the skin and hair of the being or of one of the house
 (`world/being.py` `Looks`; `tests/looks.json` holds both worlds to it).
 
+**A name is a claim; what it perceives decides** (`brain/memory/people.py`, "Who says who
+they are"). Voice and face are the body's own cues; a look (clothes, colour, height) is not.
+A name the world gives counts for the person of that name only when no voice or face of the
+moment says otherwise; "I'm Alex", said, folds a record into Alex's only when what it knows of
+the two agrees (for its owner, a voice or a face must). Otherwise the speaker stays someone
+else who *says* they are Alex, not confirmed, and nothing of theirs (their look, their voice)
+is added to Alex's. What stays as it was: someone whose voice agrees is known in a new coat,
+and its owner, enrolled with a photo, is known in the house by his avatar's face the first time
+(a face space it holds only enrolment views in cannot contradict); from then on another face
+can.
+
 How large a face is in its eyes, measured in the reference world (a face turned towards
 it, square 90-degree eye; `Seen.face`'s box):
 

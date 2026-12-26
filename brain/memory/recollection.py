@@ -1092,8 +1092,10 @@ class LifeMemory:
         if recognition is not None and recognition.person is not None:
             person = recognition.person
             if recognition.new:
+                claims = (f" (they say they are {' or '.join(person.claims)}: not confirmed, and "
+                          f"not the one it knows by that name)") if person.claims else ""
                 lines.append(f"Who it is talking to: someone it has just met for the first time"
-                             f"{' (' + person.name + ')' if person.name else ''}.")
+                             f"{' (' + person.name + ')' if person.name else ''}{claims}.")
             else:
                 line = f"Who it is talking to (its memory of people): this is {self.people.describe(person, now)}"
                 earlier = self.last_conversation(person.pid)
