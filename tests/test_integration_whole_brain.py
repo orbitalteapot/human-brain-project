@@ -91,6 +91,43 @@ def test_think_reports_how_it_is(brain, cfg):
     assert float(outputs["control"].abs().max()) == 0.0
 
 
+def test_think_judges_the_answer_it_gives(brain, cfg):
+    """Metacognition reads this moment's answer, and what reads confidence gets it.
+
+    ``think`` once ran the self-loop before Broca had written, so it was handed logits
+    that did not exist yet: no metacognition at all, and confidence sat at its 0.5
+    default on every call (docs/brain-map.md)."""
+    from brain.selfhood.interoception import CHANNEL_INDEX
+
+    inputs = senses(cfg)
+    with torch.no_grad():
+        spoken = brain.think(text_target=inputs["text"], **inputs)
+        appraisal = brain.self_system._last_appraisal.clone()
+        expected = brain.self_system.metacognition(
+            spoken["memory"], logits=spoken["language_logits"])["confidence"]
+    assert "confidence" in spoken, "think ran no metacognition"
+    assert torch.allclose(spoken["confidence"], expected, atol=1e-6)
+    assert spoken["self_state"].confidence == pytest.approx(float(expected.mean()), abs=1e-6)
+    assert spoken["self_state"].confidence != 0.5
+    # What reads it: affect's appraisal (its certainty), and the channel the next moment
+    # perceives (the self's tokens and the relay).
+    assert torch.allclose(appraisal[:, 2], expected, atol=1e-6)
+    channel = spoken["interoception_next"][:, CHANNEL_INDEX["confidence"]]
+    assert torch.allclose(channel, expected.mean().expand_as(channel), atol=1e-6)
+
+    with torch.no_grad():
+        # Not speaking: its own attempt at the words it perceived, as training and a
+        # conversation judge it — here the very words it would have said.
+        quiet = brain.think(speak=False, **inputs)
+        other = brain.think(speak=False, **senses(cfg))
+        closed = brain.think(speak=False, **dict(inputs, language_gate=torch.zeros(2, 1)))
+    assert "language_logits" not in quiet
+    assert torch.allclose(quiet["confidence"], expected, atol=1e-5)
+    assert not torch.allclose(other["confidence"], quiet["confidence"]), "confidence must move"
+    # No words perceived or written: nothing to judge, the neutral value training has then.
+    assert "confidence" not in closed and closed["self_state"].confidence == 0.5
+
+
 def test_think_produces_every_modality_of_output(brain, cfg):
     inputs = senses(cfg)
     with torch.no_grad():

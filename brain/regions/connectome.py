@@ -483,8 +483,8 @@ TARGET_REGIONS: Dict[str, Tuple[str, ...]] = {
     "production": ("language_production",),          # the state it speaks from
     "motor": ("motor_cortex",),                       # embodiment: the state it acts from
 }
-#: The wiring ``Brain.encode`` and the self-loop already have (and ``mindview.EDGES``
-#: draws): never a candidate. Pairs within one region are excluded too.
+#: The wiring ``Brain.encode`` and the self-loop already have: never a candidate. Pairs
+#: within one region are excluded too.
 ANATOMY: Tuple[Pair, ...] = (
     ("vision", "thalamus"), ("hearing", "thalamus"), ("reading", "thalamus"),
     ("self", "thalamus"),                                   # interoception is relayed

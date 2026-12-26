@@ -32,9 +32,7 @@ from brain.connectome_training import form, moments, pathway_step, prune, readin
 from brain.curriculum import Curriculum  # noqa: E402
 from brain.data import MediaWindowDataset  # noqa: E402
 from brain.memory import MindState  # noqa: E402
-from brain.regions.connectome import (  # noqa: E402
-    SOURCE_REGIONS, TARGET_REGIONS, anatomy, key,
-)
+from brain.regions.connectome import anatomy, key  # noqa: E402
 from brain.selfhood import InteroceptiveState  # noqa: E402
 from brain.optim import adam_moments  # noqa: E402
 from brain.training import LifespanTrainer  # noqa: E402
@@ -147,20 +145,17 @@ def test_a_pathway_just_formed_changes_nothing_in_the_whole_brain(tiny, video_fi
 
 
 def test_candidates_are_not_parameters_and_the_anatomy_is_never_a_candidate(tiny):
-    from brain.interface.mindview import EDGES
-
     brain = Brain(tiny)
     connectome = brain.connectome
     assert not list(connectome.parameters())
     assert not any(name.startswith("connectome.") for name, _ in brain.named_parameters())
     for source, target in anatomy():
         assert key(source, target) not in connectome.candidates
-    # Every path the picture draws is anatomy: no candidate duplicates one.
-    for a, b in EDGES:
-        for source, region in SOURCE_REGIONS.items():
-            for target, regions in TARGET_REGIONS.items():
-                if region == a and b in regions:
-                    assert key(source, target) not in connectome.candidates, (a, b)
+    # The live picture's edges (``mindview.EDGES``) are the traced connections between
+    # regions (``tests/test_interfaces_mind.py``), not this list: one pair of regions can
+    # carry an existing connection and a different one the night may form — memory is
+    # read by the self-loop (drawn), and a pathway from memory into the self's workspace
+    # tokens is a candidate.
     assert len(connectome.candidates) > 40
     with pytest.raises(ValueError):
         connectome.add("memory->hippocampus", step=0, age=0.0)

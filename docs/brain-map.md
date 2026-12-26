@@ -15,8 +15,8 @@ records three things:
   - on the preset's own brain at full size on the meta device, so every shape is one the
     preset computes.
 
-  Both runs must record the same connections, and they do: 109 of them, between 79 pairs
-  of nodes.
+  Both runs must record the same connections, and they do: 110 of them, between 80 pairs
+  of nodes. They also build the workspace's sequence in the same order.
 - **The JSON.** [`img/brain-map.json`](img/brain-map.json) holds all of it. The four
   pictures are drawn from that file by
   [`scripts/brain_map_draw.py`](../scripts/brain_map_draw.py).
@@ -61,25 +61,30 @@ python scripts/brain_map.py --preset spark-max --out /tmp/map/ --png  # another 
     and the words of the scene.
   - The scene cortex makes a token for each thing, voice and sound, one for its body
     and one for its last action. Each person's bond is added to their token.
-  - The thalamus relays the measured state as one token. The brainstem makes one from
-    telemetry, drives and age.
+  - The thalamus relays the measured state, all 24 channels, as one token. The brainstem
+    makes one from telemetry, drives and age.
 - **The thalamus's gain.** The frozen encoders cannot be modulated, so top-down
   attention sits at the relay. The last moment's memory, narrative and affect gain set
   a gain and shift on the slots and frames before they enter the workspace. The gain
   starts at the identity, and a first moment has no context, so nothing is changed then.
-- **The workspace's sequence.** The workspace reads 98 tokens × 2048, in this order:
+- **The workspace's sequence.** The workspace reads 98 tokens × 2048. The stack is causal,
+  so each token sees only the tokens before it, and the order decides what each stream
+  sees. The order is `percepts-first` (`brain.config.WORKSPACE_ORDERS`; the reasons are in
+  [developmental-brain.md](developmental-brain.md#the-workspaces-order)):
 
-  | Stream | Tokens |
-  |---|---|
-  | object slots | 12 |
-  | audio, pooled from 25 | 16 |
-  | words, pooled from 256 | 32 |
-  | memory: 8 recalled, 3 from its life memory, 1 narrative | 12 |
-  | self | 5 |
-  | scene: 16 things, its body, its last action | 18 |
-  | relay, brainstem and CLS | 1 each |
+  | Stream | Tokens | Sees |
+  |---|---|---|
+  | object slots | 12 | themselves |
+  | audio, pooled from 25 | 16 | the slots |
+  | scene: 16 things, its body, its last action | 18 | the slots and the sounds |
+  | relay, brainstem | 1 each | everything it perceives |
+  | words, pooled from 256 | 32 | the objects and things they may name |
+  | memory: 8 recalled, 3 from its life memory, 1 narrative | 12 | what it perceives, and what was said |
+  | self | 5 | all of it |
+  | CLS | 1 | everything |
 
-  The readout is the LayerNorm of the CLS.
+  The readout is the LayerNorm of the CLS. The workspace also returns each stream's span,
+  and that is how the motor cortex finds the scene's tokens.
 
 ## 2. The mind: from the workspace to choosing and acting
 
@@ -98,9 +103,11 @@ python scripts/brain_map.py --preset spark-max --out /tmp/map/ --png  # another 
   - The cerebellum predicts the next workspace from memory. Its error against the next
     readout is surprise, one number, which goes to curiosity, the event boundaries and
     the self.
-  - The self reads memory, surprise, the policy's choice and the readout. It produces
-    the 24 channels the next moment's self tokens and relay are made from, and the
-    affect gain the senses' context carries.
+  - The self reads memory, surprise, the policy's choice and the readout. Metacognition
+    also reads the answer the moment gives: four numbers from Broca's logits (entropy,
+    top-1, margin, vocabulary size). The self produces the 24 channels that the next
+    moment's self tokens and relay are made from, and the affect gain that the senses'
+    context carries.
 - **Choosing and output.**
   - The basal ganglia read memory (2816) and give logits for eight actions: attend, ask,
     consult, use_tool, read, replay, report, think.
@@ -162,40 +169,78 @@ Every parameter in the brain is trainable. The inherited ones are the donor's la
 copied in when a life begins and trained from then on. The life's brain has a body, so
 the counts include the scene cortex, the motor cortex and bonds.
 
-## What the map shows that the prose did not
+## What the map found, and what was done
 
-The trace and the modules found these. They are in the JSON, and the pictures show them.
+The trace and the modules found these. The JSON and the pictures now show the code as it
+was fixed. A test holds each fix.
 
-- **With an inherited language, the workspace is causal.** The donor's hybrid stack
-  cannot read the future, so each of the 98 tokens attends only to those before it.
-  The object slots come first, so they see none of the words, sounds, memory or self
-  after them. The CLS is last and sees everything, so the readout integrates all of
-  it. A grown workspace lets every token see every other.
-- **`Brain.think` does not run metacognition.** The self-loop reads
-  `outputs.get("language_logits")` before Broca's area has produced them, so it always
-  gets none, and confidence stays at its default of 0.5 there. A conversation calls the
-  self-loop with its own logits, so this applies to `think` only.
-- **The thalamic relay reads 16 of the 24 interoceptive channels** (`sensor_dim` 16).
-  These 8 never reach the relay:
-  - parts and compute available;
-  - the sense of disturbance;
-  - the body's energy, rest, warmth, pain and health, which the world writes into the
-    state.
-
-  All 24 do reach the workspace, through the self's five tokens.
+- **The workspace's order.** With an inherited language the workspace is causal. Its
+  12 Gated DeltaNet layers cannot read the future, and its 4 attention layers were
+  trained causal. The old order was slots, audio, words, memory, self, scene, relay,
+  brainstem, CLS. In it, the self's 5 tokens could not see the scene, the relay or the
+  brainstem, and the words could not see the scene's things.
+  - **Fix:** percepts first, then the words, memory, the self and the CLS (the table
+    above).
+  - **Measured on the tiny brain, by gradient:** the self's tokens now depend on the
+    scene, the relay and the brainstem. Before, their dependence on each was exactly 0.
+  - **Attention:** the words put 39% of their attention on the object slots, as before,
+    and 28% on the scene's things, where before they put none.
+  - **Checkpoints:** a brain saved in the old order keeps it (`legacy`), and that is said
+    when it loads.
+  - **Tests:** `tests/test_regions.py`.
+- **`Brain.think` ran no metacognition.**
+  - **The fault:** its self-loop read `language_logits` before Broca's area had written
+    them, so it got none, and confidence stayed at its default of 0.5.
+  - **Fix:** Broca now writes first. Metacognition reads this moment's answer, or, when
+    it does not speak, its own attempt at the words it perceived. That is what training
+    and a conversation read. With no words at all, confidence is neutral, as in training
+    before language.
+  - **Who was affected:** `think` runs only in the body-change continuity check (which
+    compared no confidence), in this map, and in tests. The living being's moments go
+    through `InteractionSession.perceive`, which already judged its own answer. So its
+    confidence always moved, and its affect, its Mind's choosing and the `/mind` page
+    read the real value.
+  - **Tests:** `tests/test_integration_whole_brain.py`.
+- **The thalamic relay read 16 of the 24 interoceptive channels.** It dropped parts and
+  compute available, the sense of disturbance, and the five body channels the world
+  writes.
+  - **Fix:** `sensor_dim` is 24, and the thalamus refuses a narrower relay. The 8 new
+    columns start at zero, as the self's appended channels do. So a new brain's relay
+    starts as the 16-wide one did, and every other region draws exactly what it drew
+    before. Those channels are never all zero, so their columns learn.
+  - **Checkpoints:** a checkpoint made at 16 is widened when it is read, and that is said.
+    Its 16 columns are carried over and the 8 new ones start at zero, so it relays
+    exactly what it did before.
+  - **Tests:** `tests/test_regions.py`.
 - **What is not on a moment's path.** These are trained, but nothing in a moment reads
   them:
-  - the association cortex's word-to-object alignment, a training objective (the live
-    view's `mindview.EDGES` draws an association → workspace edge the code does not
-    have);
+  - the association cortex's word-to-object binding;
   - the cerebellum's slot-dynamics heads (33.6M);
   - the hippocampus's three recall heads (3 × 10.0M).
-- **The presets' notes count different brains.**
-  - `spark-donor`'s note says 3.99B. That is the brain without a body; the life's brain,
-    with its body, is 4.08B.
-  - `spark-max`'s note (8.06B) already counts the body.
-  - `donor.parameter_table` leaves out speech's final norm, which `graft` copies. The
-    map counts it as inherited.
+
+  Each is kept as an auxiliary objective, because its gradient shapes what a moment does
+  read:
+  - the grounding loss reaches the reading cortex and the visual cortex (mean |gradient|
+    per parameter 0.064 and 0.0058 on the tiny brain, against 0.018 in the association
+    cortex itself);
+  - slot dynamics reach the slots;
+  - recall reaches the memory trace and the workspace.
+
+  The association cortex's binding was not fed back into the workspace. Its grounded
+  words are a softmax-weighted mixture of the slots, so a token of them would add no
+  information the workspace lacks: in the new order the words already attend to the
+  slots in every layer. It would also add a stream that neither the introspection test
+  nor the thalamic gain covers.
+
+  `tests/test_dead_parameters.py` holds that each of these objectives reaches the
+  shared parts. The live page's `mindview.EDGES` drew association → workspace, reading
+  → thalamus, workspace → choosing and workspace → asking. The code has none of them.
+  It now draws the connections this map traces between its regions, plus the two that
+  only a conversation's loop makes (`tests/test_interfaces_mind.py`).
+- **The presets' notes.**
+  - `spark-donor`'s note said 3.99B, which is the brain without a body. A life's brain
+    has a body and is 4.08B; the note now says so.
+  - `donor.parameter_table` now counts speech's final norm, which `graft` copies.
 - **What the meta device was told.** A meta tensor has no values, so a few questions
   are answered for it, and listed in the JSON:
   - a number read from one is 1 (the language gate is open);

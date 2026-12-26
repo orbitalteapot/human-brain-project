@@ -23,7 +23,11 @@ from typing import Deque, Dict, List, Optional
 
 # Where each region sits on the map, roughly as information flows: senses on the left,
 # the workspace and memory in the middle, the self and choosing on the right. The edges
-# are the main paths in Brain.encode, not a claim about anatomy.
+# are the connections between these regions that the brain map traces in a moment of a
+# life (``scripts/brain_map.py``, ``docs/img/brain-map.json``: ``Brain.think``), and the
+# two only a conversation's loop makes (``LIVE_EDGES``) — not a claim about anatomy.
+# ``tests/test_interfaces_mind.py`` holds them to the map both ways: none drawn that the
+# code does not have, none the map traces between two of these regions left out.
 REGIONS: Dict[str, Dict[str, object]] = {
     "visual_cortex":       {"label": "Vision",            "x": 0.08, "y": 0.22, "group": "sense"},
     "auditory_cortex":     {"label": "Hearing",           "x": 0.08, "y": 0.50, "group": "sense"},
@@ -41,17 +45,39 @@ REGIONS: Dict[str, Dict[str, object]] = {
     "language_production": {"label": "Speaking",          "x": 0.88, "y": 0.80, "group": "choose"},
 }
 EDGES: List[List[str]] = [
+    # the senses into the relay and the workspace
     ["visual_cortex", "thalamus"], ["auditory_cortex", "thalamus"],
-    ["language_cortex", "thalamus"], ["thalamus", "prefrontal_cortex"],
-    ["brainstem", "prefrontal_cortex"], ["visual_cortex", "association"],
-    ["language_cortex", "association"], ["association", "prefrontal_cortex"],
+    ["visual_cortex", "prefrontal_cortex"], ["auditory_cortex", "prefrontal_cortex"],
+    ["language_cortex", "prefrontal_cortex"], ["thalamus", "prefrontal_cortex"],
+    ["brainstem", "prefrontal_cortex"],
+    # association: word-to-object binding, a training objective; nothing in a moment
+    # reads it back (docs/brain-map.md), so it has no edge out
+    ["visual_cortex", "association"], ["language_cortex", "association"],
+    # memory: updated from the workspace, recalled into it, read by everything after it
     ["prefrontal_cortex", "hippocampus"], ["hippocampus", "prefrontal_cortex"],
-    ["prefrontal_cortex", "cerebellum"], ["prefrontal_cortex", "self_system"],
-    ["self_system", "prefrontal_cortex"], ["hypothalamus", "self_system"],
-    ["self_system", "basal_ganglia"], ["prefrontal_cortex", "basal_ganglia"],
-    ["prefrontal_cortex", "inquiry"], ["hippocampus", "language_production"],
-    ["prefrontal_cortex", "language_production"],
+    ["hippocampus", "thalamus"],                  # top-down context: the gain on the senses
+    ["hippocampus", "cerebellum"], ["hippocampus", "self_system"],
+    ["hippocampus", "basal_ganglia"], ["hippocampus", "hypothalamus"],
+    ["hippocampus", "inquiry"], ["hippocampus", "language_production"],
+    # prediction and the self
+    ["prefrontal_cortex", "cerebellum"],          # surprise: the guess against the workspace
+    ["cerebellum", "self_system"], ["prefrontal_cortex", "self_system"],
+    ["basal_ganglia", "self_system"], ["language_production", "self_system"],
+    ["self_system", "prefrontal_cortex"], ["self_system", "thalamus"],
+    ["hypothalamus", "brainstem"],                # the regulated drives, next moment
+    # asking and speaking
+    ["visual_cortex", "inquiry"], ["prefrontal_cortex", "language_production"],
+    # only a conversation's loop (LIVE_EDGES)
+    ["self_system", "basal_ganglia"], ["hypothalamus", "self_system"],
 ]
+#: Drawn edges a conversation's loop makes that ``Brain.think`` — which the brain map
+#: traces — does not, and where.
+LIVE_EDGES: Dict[tuple, str] = {
+    ("self_system", "basal_ganglia"): "Mind.decide: the affect's temperature divides the policy's logits",
+    ("hypothalamus", "self_system"): "InteractionSession.perceive: the self-loop reads the drives "
+                                     "the hypothalamus regulated and the progress it expects",
+}
+
 
 def _thinking_snapshot(mind):
     from ..agency.thinking import snapshot
@@ -71,7 +97,10 @@ EMBODIED_REGIONS: Dict[str, Dict[str, object]] = {
 }
 EMBODIED_EDGES: List[List[str]] = [
     ["scene_cortex", "prefrontal_cortex"], ["prefrontal_cortex", "motor_cortex"],
-    ["motor_cortex", "cerebellum"],
+    ["hippocampus", "motor_cortex"], ["scene_cortex", "motor_cortex"],
+    ["scene_cortex", "cerebellum"],               # the efference model reads the things and body
+    # the action sent, as the world answers it: its efference copy, next moment
+    ["motor_cortex", "cerebellum"], ["motor_cortex", "scene_cortex"],
 ]
 WORLD_CHANNELS = ("energy", "rest", "warmth", "pain", "health")
 

@@ -266,6 +266,69 @@ def test_the_legacy_narrative_cannot_see_the_future():
     assert not torch.allclose(before[:, -1], after[:, -1])
 
 
+# ------------------------------------------------- parts no moment reads
+def test_what_no_moment_reads_is_an_objective_that_shapes_what_it_does_read():
+    """Three parts are trained but read by nothing in a moment (docs/brain-map.md): the
+    association cortex's word-to-object binding, the cerebellum's slot dynamics and the
+    hippocampus's recall heads. Each is kept as an auxiliary objective, for what its
+    gradient does to the representations a moment *does* read: the grounding sends it
+    into the object slots and the word tokens the workspace binds; slot dynamics into
+    the slots, which must carry how things move; recall into the memory trace and the
+    workspace it is updated from, which must keep what was seen, heard and said. (That
+    the heads themselves learn is the test above.)"""
+    import torch.nn.functional as F
+
+    from brain.brain import Brain
+    from brain.losses import masked_contrastive_loss
+
+    cfg = tiny("text,hearing,vision")
+    torch.manual_seed(0)
+    brain = Brain(cfg).train()
+    batch = 2
+
+    def moment(memory=None):
+        return brain.encode(
+            video=torch.rand(batch, cfg.video_frames, 3, cfg.image_size, cfg.image_size),
+            audio=torch.randn(batch, cfg.audio_samples) * 0.1,
+            text=torch.randint(1, 200, (batch, cfg.text_tokens)),
+            sensors=torch.zeros(batch, cfg.sensor_dim), telemetry=torch.zeros(batch, cfg.telemetry_dim),
+            drives=torch.zeros(batch, cfg.drive_dim), age_fraction=torch.full((batch, 1), 0.5),
+            language_gate=torch.ones(batch, 1), memory=memory, decode_visual=False)
+
+    now = moment()
+    later = moment(now["memory"])
+
+    def reaches(loss):
+        regions = ("visual_cortex", "language_cortex", "prefrontal_cortex", "hippocampus")
+        named = [(region, p) for region in regions for p in getattr(brain, region).parameters()]
+        grads = torch.autograd.grad(loss, [p for _, p in named], retain_graph=True, allow_unused=True)
+        out = {region: 0.0 for region in regions}
+        for (region, _), grad in zip(named, grads):
+            if grad is not None:
+                out[region] += float(grad.abs().sum())
+        return out
+
+    grounded = brain.association.ground_words_to_objects(now["slots_mean"], now["text_tokens"],
+                                                         now["text_padding"])
+    grounding = masked_contrastive_loss(
+        brain.association.object_projector(grounded["grounded_utterance"]),
+        brain.association.text_projector(now["text"]), torch.ones(batch, dtype=torch.bool),
+        cfg.contrastive_temperature)
+    binding = reaches(grounding)
+    assert binding["visual_cortex"] > 0 and binding["language_cortex"] > 0, binding
+
+    dynamics = reaches(F.smooth_l1_loss(brain.cerebellum.predict_slots(now["slots_last"], 1),
+                                        later["slots_last"].detach()))
+    assert dynamics["visual_cortex"] > 0, dynamics
+
+    recall = reaches(F.smooth_l1_loss(brain.hippocampus.reconstruct_text(now["memory"]),
+                                      now["text"].detach()))
+    memory_cell = sum(float(g.abs().sum()) for g in torch.autograd.grad(
+        F.smooth_l1_loss(brain.hippocampus.reconstruct_text(now["memory"]), now["text"].detach()),
+        list(brain.hippocampus.memory_cell.parameters())))
+    assert memory_cell > 0 and recall["prefrontal_cortex"] > 0, (memory_cell, recall)
+
+
 # ------------------------------------------------------------------ dead knobs
 def test_every_config_field_is_read_by_the_code():
     """A config field nothing reads is a knob applied nowhere (``prosody_weight`` was one

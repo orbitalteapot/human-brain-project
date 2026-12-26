@@ -354,7 +354,8 @@ def training_memory(cfg, batch: int, eight_bit: bool = True, encoders_here: bool
 #: width follows it; these are only for counting before anything is fetched. They are
 #: the Qwen3.5 configurations as recalled where huggingface.co was not reachable, so
 #: TO VERIFY: the 9B's equals the installed ``transformers``' own ``Qwen3_5TextConfig``
-#: defaults; the 2B's reproduces the 3.99B the project counted for ``spark-donor``.
+#: defaults; the 2B's reproduces the project's count for ``spark-donor`` (4.08B with the
+#: body a life gives it, 3.99B without).
 #: ``brain.hardware.sized`` prefers a cached config to this table whenever there is one.
 DONOR_SHAPES = {
     "2B": {"hidden": 2048, "intermediate": 6144, "layers": 24, "heads": 8, "kv_heads": 2,

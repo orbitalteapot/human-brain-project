@@ -41,7 +41,7 @@ Every step below was rehearsed end to end on one machine, each role under its ow
 ```
    home network only (no route to the internet for any of this, but its computer's gateway)
  ┌──────────────────────────── DGX Spark (128 GB) ────────────────────────────┐
- │ run_life.py  — the brain (spark-donor, 3.99B): senses, self, Mind, motor     │
+ │ run_life.py  — the brain (spark-donor, 4.08B): senses, self, Mind, motor     │
  │                cortex; its infancy accelerated, then real time; its night    │
  │                01:00-05:00 inside it (diary, relive, consolidate, practice,  │
  │                connect, tune, improve); /mind page on :8080                   │

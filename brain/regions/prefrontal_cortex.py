@@ -20,7 +20,7 @@ import torch
 import torch.nn as nn
 
 from .. import modalities
-from ..config import Config
+from ..config import WORKSPACE_ORDERS, Config
 from ._encoder import build_encoder, sinusoidal_position
 
 
@@ -51,7 +51,9 @@ class PerceiverPool(nn.Module):
 class PrefrontalCortex(nn.Module):
     """Integrates every stream into one cognitive state over a real token sequence."""
 
-    # Order matters only for the modality embedding lookup.
+    # The rows of the modality embedding, by stream: this tuple's order is the table's
+    # and is persisted (append only). It is NOT the order the tokens enter the sequence:
+    # that is ``cfg.workspace_order`` (``brain.config.WORKSPACE_ORDERS``).
     # "self" is the interoceptive stream: the brain's own measured state, attended
     # over on exactly the same footing as objects, sounds and words. Its absence is
     # what made self-directed attention impossible rather than merely untrained —
@@ -78,6 +80,9 @@ class PrefrontalCortex(nn.Module):
         self.modality_embedding = nn.Parameter(
             torch.randn(len(self.STREAMS), dim) * 0.02
         )
+        # The sequence's order (see WORKSPACE_ORDERS for why): percepts, words, memory,
+        # the self, the CLS — or, for a brain that learned in it, the legacy order.
+        self.order = WORKSPACE_ORDERS[getattr(cfg, "workspace_order", "percepts-first")]
         self.cls = nn.Parameter(torch.zeros(1, 1, dim))
 
         # >>> donor: with inherited language (brain/regions/donor.py) the workspace is
@@ -119,38 +124,49 @@ class PrefrontalCortex(nn.Module):
         workspace runs on the streams it has.
 
         ``extra_tokens`` [B, E, D] (a body's scene, ``brain/embodiment/scene.py``) come
-        already tagged by the stream that made them and sit just before the last three
-        tokens (sensor, brainstem, CLS); ``extra_padding`` [B, E] marks the empty ones,
-        which nothing attends to. Without them the workspace is computed as always."""
+        already tagged by the stream that made them and enter as the ``scene`` stream;
+        ``extra_padding`` [B, E] marks the empty ones, which nothing attends to. Without
+        them the workspace is computed as always.
+
+        The streams are concatenated in ``self.order`` (``cfg.workspace_order``), and
+        ``spans`` says where each one is: ``{stream: (start, stop)}`` over the returned
+        ``tokens``. Whatever reads one stream's tokens back out of the workspace (the
+        motor cortex reads the scene's) reads them by span, never by position."""
         batch = text_tokens.shape[0]
         dtype = (slots if slots is not None else
                  audio_frames if audio_frames is not None else sensor).dtype
 
-        parts = []
+        streams: Dict[str, torch.Tensor] = {}
         if slots is not None:
-            parts.append(self._tagged(slots, "slots"))
+            streams["slots"] = self._tagged(slots, "slots")
         if audio_frames is not None:
-            parts.append(self._tagged(self.audio_pool(audio_frames, audio_padding), "audio"))
-        parts.append(self._tagged(self.text_pool(text_tokens, text_padding), "text"))
+            streams["audio"] = self._tagged(self.audio_pool(audio_frames, audio_padding), "audio")
+        streams["text"] = self._tagged(self.text_pool(text_tokens, text_padding), "text")
         if memory_tokens is not None and memory_tokens.shape[1] > 0:
-            parts.append(self._tagged(memory_tokens, "memory"))
+            streams["memory"] = self._tagged(memory_tokens, "memory")
         if self_tokens is not None and self_tokens.shape[1] > 0:
-            parts.append(self._tagged(self_tokens, "self"))
+            streams["self"] = self._tagged(self_tokens, "self")
+        # >>> embodiment
+        if extra_tokens is not None and extra_tokens.shape[1] > 0:
+            streams["scene"] = extra_tokens.to(dtype)
+        # <<< embodiment
+        streams["sensor"] = self._tagged(sensor.unsqueeze(1), "sensor")
+        streams["brainstem"] = self._tagged(brainstem.unsqueeze(1), "brainstem")
+        streams["cls"] = self._tagged(self.cls.expand(batch, -1, -1).to(dtype), "cls")
+
+        parts, spans, at = [], {}, 0
+        for name in self.order:
+            if name in streams:
+                parts.append(streams[name])
+                spans[name] = (at, at + streams[name].shape[1])
+                at += streams[name].shape[1]
+        tokens = torch.cat(parts, dim=1)
         # >>> embodiment
         padding = None
-        if extra_tokens is not None and extra_tokens.shape[1] > 0:
-            before = sum(part.shape[1] for part in parts)
-            parts.append(extra_tokens.to(dtype))
-            if extra_padding is not None:
-                padding = torch.zeros(batch, before + extra_tokens.shape[1] + 3,
-                                      dtype=torch.bool, device=extra_tokens.device)
-                padding[:, before:before + extra_tokens.shape[1]] = extra_padding.bool()
+        if "scene" in spans and extra_padding is not None:
+            padding = torch.zeros(batch, at, dtype=torch.bool, device=tokens.device)
+            padding[:, slice(*spans["scene"])] = extra_padding.bool()
         # <<< embodiment
-        parts.append(self._tagged(sensor.unsqueeze(1), "sensor"))
-        parts.append(self._tagged(brainstem.unsqueeze(1), "brainstem"))
-        parts.append(self._tagged(self.cls.expand(batch, -1, -1).to(dtype), "cls"))
-
-        tokens = torch.cat(parts, dim=1)
         # Positions distinguish the slots and frames within a stream; the modality
         # embedding already separates the streams from each other.
         if not self.workspace.rotary:
@@ -162,4 +178,5 @@ class PrefrontalCortex(nn.Module):
                    else self.workspace(tokens, src_key_padding_mask=padding))
         # The CLS token is the readout. Mean-pooling here would undo the whole point of
         # keeping the structure separate in the first place.
-        return {"latent": self.norm(encoded[:, -1]), "tokens": encoded}
+        cls = spans["cls"][0]
+        return {"latent": self.norm(encoded[:, cls]), "tokens": encoded, "spans": spans}

@@ -535,6 +535,7 @@ def graft(model, cfg, log: Callable[[str], None] = print) -> Dict[str, object]:
     for index, block in enumerate(speaking.blocks.layers):
         count += copy_layer(block, weights, index)
     speaking.norm.weight.copy_(weights.get("norm.weight").to(speaking.norm.weight.dtype))
+    count += speaking.norm.weight.numel()
     inherited["speech_layers"] = len(speaking.blocks.layers)
 
     reading = getattr(model.language_cortex, "transformer", None)
@@ -582,7 +583,10 @@ def parameter_table(model) -> List[Tuple[str, int, int]]:
         for parameter in region.parameters():
             total += parameter.numel()
         if name == "language_production":
+            # Beside its blocks, speech inherits the lexicon (and an untied head) and its
+            # final norm: ``graft`` copies all of them.
             inherited += model.language_production.embedding.weight.numel()
+            inherited += model.language_production.norm.weight.numel()
             if not model.language_production.tied:
                 inherited += model.language_production.head.weight.numel()
         if name == "language_cortex":

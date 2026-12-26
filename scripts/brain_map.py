@@ -191,7 +191,7 @@ CATALOGUE: Dict[str, Dict[str, str]] = {
     "hypothalamus": {"title": "Drives", "area": "hypothalamus",
                      "band": "self", "does": "curiosity, boredom and sleep pressure"},
     "association": {"title": "Association", "area": "association cortex",
-                    "band": "self", "does": "which word is about which object"},
+                    "band": "self", "does": "which word is about which object: a training objective"},
     "inquiry": {"title": "Inquiry", "area": "no single area: asking",
                 "band": "choosing", "does": "turns the most uncertain slot into a question"},
     "basal_ganglia": {"title": "Choosing", "area": "basal ganglia",
@@ -1187,7 +1187,12 @@ def trace(cfg, device: str, real_encoders: bool) -> Dict[str, Any]:
         setattr(processes, name, wrapped)
     with patched, (answers if device == "meta" else contextlib.nullcontext()), torch.no_grad(), \
             tracer.watching(regions):
-        live_two_moments(brain, narrative, cfg, device, tracer, processes)
+        lived = live_two_moments(brain, narrative, cfg, device, tracer, processes)
+    # The workspace's sequence as the second moment (memory, narrative and all) built it:
+    # each stream's place, in the brain's own order (``cfg.workspace_order``).
+    spans = lived[2]["workspace_spans"]
+    sequence = [{"stream": name, "start": int(a), "count": int(b) - int(a)}
+                for name, (a, b) in sorted(spans.items(), key=lambda item: item[1][0])]
     edges = []
     for edge in tracer.edges.values():
         edge = dict(edge)
@@ -1196,7 +1201,7 @@ def trace(cfg, device: str, real_encoders: bool) -> Dict[str, Any]:
     produced = [{"region": region, "via": how, "outputs": dict(made)}
                 for (region, how), made in tracer.produced.items()]
     return {"edges": edges, "produced": produced, "seconds": round(time.time() - started, 2),
-            "meta_answers": dict(sorted(answers.answered.items()))}
+            "meta_answers": dict(sorted(answers.answered.items())), "sequence": sequence}
 
 
 def edge_key(edge: Dict[str, Any]) -> str:
@@ -1273,6 +1278,7 @@ def summary_config(cfg) -> Dict[str, Any]:
             "temporal_encoder_layers", "borrowed_hearing_layers", "cerebellum_layers",
             "cerebellum_expansion", "narrative_layers", "text_tokens", "workspace_audio_tokens",
             "workspace_text_tokens", "workspace_memory_tokens", "workspace_self_tokens",
+            "workspace_order",
             "scene_objects", "scene_word_tokens", "action_dim", "drive_dim", "sensor_dim",
             "telemetry_dim", "episodic_capacity", "tokenizer", "language_init", "connectome_rank",
             "connectome_max_pathways", "window_seconds", "sample_rate", "mel_bins", "ctc_upsample")
@@ -1330,6 +1336,7 @@ def brain_map(preset: str, check: bool = True) -> Dict[str, Any]:
                                     if x["name"] == "teacher"), 0)},
         "regions": regions, "nodes": NODES, "off_spark": outside,
         "connections": connections, "workspace_block": block, "connectome": wiring,
+        "workspace_sequence": full["sequence"],
         "actions": list(ACTIONS), "verbs": list(VERBS), "locomotion": list(LOCOMOTION),
         "outputs": full["produced"], "meta_answers": full["meta_answers"],
     }
@@ -1341,6 +1348,7 @@ def brain_map(preset: str, check: bool = True) -> Dict[str, Any]:
             "same_connections": full_keys == tiny_keys,
             "only_at_full_size": sorted(full_keys - tiny_keys),
             "only_in_tiny": sorted(tiny_keys - full_keys),
+            "same_order": [t["stream"] for t in tiny["sequence"]] == [t["stream"] for t in full["sequence"]],
             "tiny_shapes": {edge_key(e): e["shape"] for e in tiny["edges"]},
         }
     return result

@@ -418,24 +418,16 @@ class Map:
             return None
         return float(region["grown"]), float(region["inherited"])
 
+    #: What each workspace stream is called on the pictures.
+    STREAM_WORDS = {"slots": "object slots", "audio": "audio", "text": "words", "memory": "memory",
+                    "self": "self", "scene": "scene", "sensor": "relay", "brainstem": "brainstem",
+                    "cls": "CLS"}
+
     def tokens(self) -> List[Tuple[str, int, str]]:
-        """The workspace's token sequence, in the code's order, from the traced entry."""
-        c = self.config
-        memory = self.shape("hippocampus", "prefrontal_cortex", "memory_tokens", moment=2)[0] \
-            if self.has("hippocampus", "prefrontal_cortex") else c["workspace_memory_tokens"]
-        narrative = self.edges("narrative", "prefrontal_cortex")
-        if narrative:
-            memory = narrative[0]["shape"][0]
-        scene = self.shape("scene_cortex", "prefrontal_cortex", "extra_tokens")[0] \
-            if self.has("scene_cortex", "prefrontal_cortex") else 0
-        out = [("slots", c["num_object_slots"], "object slots"),
-               ("audio", c["workspace_audio_tokens"], "audio"),
-               ("text", c["workspace_text_tokens"], "words"),
-               ("memory", memory, "memory"),
-               ("self", c["workspace_self_tokens"], "self"),
-               ("scene", scene, "scene"),
-               ("sensor", 1, "relay"), ("brainstem", 1, "brainstem"), ("cls", 1, "CLS")]
-        return [t for t in out if t[1]]
+        """The workspace's token sequence, stream by stream in the code's order, as the
+        traced pass built it (``workspace_sequence``: the brain's ``workspace_order``)."""
+        return [(t["stream"], int(t["count"]), self.STREAM_WORDS.get(t["stream"], t["stream"]))
+                for t in self.data["workspace_sequence"] if t["count"]]
 
 
 def _numel(shape) -> int:
@@ -454,8 +446,9 @@ def token_bar(svg: Svg, m: Map, x: float, y: float, w: float, h: float = 34) -> 
     """The workspace's tokens as one bar, each stream's share of it; returns each segment's
     left and right edge."""
     tokens = m.tokens()
-    small = [t for t in tokens if t[1] == 1]
-    fixed = 50.0 * len(small)
+    # A single token is as wide as its name needs (at least 50); the rest share what is left.
+    single = {key: max(50.0, tw(word, 11) + 12) for key, n, word in tokens if n == 1}
+    fixed = sum(single.values())
     big = sum(t[1] for t in tokens if t[1] > 1)
     per = (w - fixed) / max(big, 1)
     spans: Dict[str, Tuple[float, float]] = {}
@@ -463,7 +456,7 @@ def token_bar(svg: Svg, m: Map, x: float, y: float, w: float, h: float = 34) -> 
     palette = {"slots": "aqua", "audio": "aqua", "text": "violet", "memory": "blue", "self": "yellow",
                "scene": "green", "sensor": "aqua", "brainstem": "aqua", "cls": "violet"}
     for key, n, word in tokens:
-        width = 50.0 if n == 1 else n * per
+        width = single[key] if n == 1 else n * per
         svg.rect(cursor, y, width - 2, h, r=4, fill=svg.hue(palette[key]), opacity=svg["tint"] * 2.2,
                  stroke=svg.hue(palette[key]), sw=1)
         text = f"{n} {word}" if n > 1 else word
@@ -507,7 +500,10 @@ def draw_perception(data: Dict[str, Any], theme: str) -> Svg:
                  "Picture 1 of 4."])
     legend(svg, 806, 30)
 
-    V, H, T, Wc, S = (24, 210), (249, 210), (474, 250), (739, 300), (1054, 202)
+    # Columns in the order the workspace's sequence takes its streams (``workspace_sequence``):
+    # sight, hearing, the world's scene, its measured state (relay, brainstem), then the
+    # words — so each sense drops to its place in the sequence below it.
+    V, H, Wc, S, T = (24, 210), (249, 210), (474, 300), (789, 202), (1006, 250)
     thalamus_parts = {p["path"]: p for p in m.regions["thalamus"]["parts"]}
     gain_part = next(p for k, p in thalamus_parts.items() if k.endswith("_gain"))
     lp = m.regions["language_production"]
@@ -536,7 +532,7 @@ def draw_perception(data: Dict[str, Any], theme: str) -> Svg:
              lines=[(f"{hearing['title'].split('/')[-1]} · {count(hearing.get('parameters'))}", "small"),
                     (f"{hearing['tokens']} positions a window, width {hearing['feature_width']}", "ink2")]
              if hearing else []),
-        dict(name="lexicon", x=586, w=138, title="Shared lexicon",
+        dict(name="lexicon", x=T[0] + 106, w=138, title="Shared lexicon",
              kind="inherited" if (lex_part or {}).get("status") == "inherited" else "grown",
              lines=[(f"{c['vocab_size']:,} × {D}", "bold"),
                     ("reading, writing (its head is tied to it), the scene's words", "ink2")]),
@@ -564,7 +560,7 @@ def draw_perception(data: Dict[str, Any], theme: str) -> Svg:
         dict(name="social", x=Wc[0] + 192, w=Wc[1] - 192, title="Bonds", subtitle="with people",
              kind=m.kind("social"),
              lines=[("each person's bond, added to their token", "ink2"), m.status_line("social")]),
-        dict(name="brainstem", x=1090, w=166, title="Brainstem", kind=m.kind("brainstem"),
+        dict(name="brainstem", x=S[0] + 36, w=166, title="Brainstem", kind=m.kind("brainstem"),
              lines=[(m.region_lines("brainstem")[0][0], "ink"), m.status_line("brainstem")]),
     ]
     y1 = 136
@@ -591,13 +587,17 @@ def draw_perception(data: Dict[str, Any], theme: str) -> Svg:
     gain = svg.box("thalamus_gain", V[0], gy, 405, "Thalamus · gain on the senses", kind="grown",
                    lines=[(f"slots and frames × (1 + tanh g) + s: one per sense, {gain_part['describe']}, "
                            "zero at birth", "ink2")])
-    context = svg.box("context", 446, gy, 196, "Last moment's context", kind=None, title_size=13,
+    context = svg.box("context", 440, gy, 190, "Last moment's context", kind=None, title_size=13,
                       lines=[(f"memory + narrative + affect gain: one {D} vector (picture 2)", "small")])
     svg.path([(context.x, gain.y + 34), (gain.right + 1, gain.y + 34)], "topdown",
              pairs=[pair("hippocampus", "thalamus"), pair("narrative", "thalamus"), pair("self_system", "thalamus")])
 
-    # the token sequence
-    bar_y = max(gain.bottom, context.bottom) + 52
+    # the token sequence, and a lane above it for each stream coming down to it: the
+    # leftmost first, so no stream's path crosses another's
+    lanes_top = max(gain.bottom, context.bottom) + 16
+    order = [t["stream"] for t in data["workspace_sequence"]]
+    lane = {name: lanes_top + 11 * i for i, name in enumerate(order)}
+    bar_y = lanes_top + 11 * len(order) + 8
     spans = token_bar(svg, m, 40, bar_y, W - 80)
     tokens = m.tokens()
     n_tokens = sum(t[1] for t in tokens)
@@ -636,14 +636,15 @@ def draw_perception(data: Dict[str, Any], theme: str) -> Svg:
     xa, xb = lexicon.at("bottom", 0.3)[0], lexicon.at("bottom", 0.62)[0]
     vpath([(xa, reading.y), (xa, lexicon.bottom + 1)], [pair("language_cortex", "lexicon")])
     vpath([(xb, lexicon.bottom), (xb, reading.y - 1)], [pair("lexicon", "language_cortex")])
-    lay(xb + 6, lexicon.bottom + 15, ["ids → " + dims(m.shape("lexicon", "language_cortex"))])
-    ly = lexicon.y + 30
+    lay(xb + 6, lexicon.bottom + 15, ["ids →", dims(m.shape("lexicon", "language_cortex"))])
+    # the scene's words, through the same lexicon: along the gap above the senses
+    gap = y3 - 22
     sx = scene.x + 16
-    svg.path([(lexicon.right, ly), (sx, ly), (sx, scene.y - 1)], pairs=[pair("lexicon", "scene_cortex"),
-                                                                       pair("scene_cortex", "lexicon")],
-             start_arrow=True)
+    lx = lexicon.x + 14
+    svg.path([(lx, lexicon.bottom), (lx, gap), (sx, gap), (sx, scene.y - 1)],
+             pairs=[pair("lexicon", "scene_cortex"), pair("scene_cortex", "lexicon")], start_arrow=True)
     lex = m.shape("lexicon", "scene_cortex")
-    lay(sx + 6, ly + 18, [dims(lex[:-1]), f"× {lex[-1]}", "words"])
+    svg.label(sx + 6, gap - 5, [f"{dims(lex)}: the scene's words"], size=11)
 
     x = scene.x + 96
     vpath([(x, world.bottom), (x, scene.y - 1)], [pair("world", "scene_cortex")])
@@ -660,7 +661,9 @@ def draw_perception(data: Dict[str, Any], theme: str) -> Svg:
              pairs=[pair("world", "thalamus"), pair("world", "brainstem"), pair("world", "self_system")])
     x = relay.at("bottom", 0.12)[0]
     vpath([(x, state.bottom), (x, relay.y - 1)], [pair("body_state", "thalamus")])
-    lay(x + 6, state.bottom + 14, [f"{m.shape('body_state', 'thalamus')[0]} channels (reads {c['sensor_dim']})"])
+    channels = m.shape("body_state", "thalamus")[0]
+    lay(x + 6, state.bottom + 14, [f"{channels} channels" + ("" if c["sensor_dim"] >= channels
+                                                              else f" (reads {c['sensor_dim']})")])
     x = stem.at("top", 0.9)[0]
     vpath([(x, state.bottom), (x, stem.y - 1)], [pair("body_state", "brainstem")])
     telemetry = m.shape("body_state", "brainstem", "telemetry")[0]
@@ -674,6 +677,7 @@ def draw_perception(data: Dict[str, Any], theme: str) -> Svg:
         if via is not None:
             vpath([(x1, y1), (x1, via.y - 1)], pairs)
             y1 = via.bottom
+        jog = lane[key] + (5 if offset > 0 else 0)
         x2 = mid(key) + offset
         pts = [(x1, y1), (x1, jog), (x2, jog), (x2, bar_y - 1)] if abs(x1 - x2) > 1 else [(x1, y1), (x2, bar_y - 1)]
         vpath(pts, pairs)
@@ -693,13 +697,14 @@ def draw_perception(data: Dict[str, Any], theme: str) -> Svg:
     text_tokens = m.shape("language_cortex", "prefrontal_cortex", "text_tokens")
     into(reading, 0.9, "text", bar_y - 18, [dims(text_tokens) + " word tokens",
                                              f"× its language gate, pooled to {c['workspace_text_tokens']}"],
-         [pair("language_cortex", "prefrontal_cortex"), pair("body_state", "prefrontal_cortex")], side=-1)
+         [pair("language_cortex", "prefrontal_cortex"), pair("body_state", "prefrontal_cortex")], side=-1,
+         label_y=senses_bottom + 50)                 # below the band, clear of its name
     scene_tokens = m.shape("scene_cortex", "prefrontal_cortex", "extra_tokens")
-    into(scene, 0.12, "scene", bar_y - 30, [dims(scene_tokens) + " scene tokens:",
+    into(scene, 0.95, "scene", bar_y - 30, [dims(scene_tokens) + " scene tokens:",
                                             f"{c['scene_objects']} things, its body,", "its last action"],
-         [pair("scene_cortex", "prefrontal_cortex")], offset=-30)
+         [pair("scene_cortex", "prefrontal_cortex")], offset=-30, side=-1)
     bond = m.shape("world", "social", "bonds")
-    into(bonds, 0.5, "scene", bar_y - 18, [f"+ {bond[0]} × {D}", "a bond per person"],
+    into(bonds, 0.4, "scene", bar_y - 18, [f"+ {bond[0]} × {D}", "a bond", "per person"],
          [pair("social", "prefrontal_cortex")], offset=30)
     into(relay, 0.08, "sensor", bar_y - 42, [f"1 × {D}"], [pair("thalamus", "prefrontal_cortex")],
          label_y=stem.bottom + 30)
@@ -715,7 +720,8 @@ def draw_perception(data: Dict[str, Any], theme: str) -> Svg:
     head = svg.box("prefrontal_cortex", 24, wy, 600, "Workspace · prefrontal cortex",
                    [(stack["line"], "ink"),
                     ((f"the donor's layers {', '.join(str(i) for i in layers)}. " if layers else "")
-                     + ("Causal: each token sees those before it; the CLS, last, sees all." if stack.get("causal")
+                     + ("Causal: each token sees those before it — percepts first, then the words, memory, "
+                        "the self, and the CLS, which sees all." if stack.get("causal")
                         else "Every token sees every other."), "ink2"),
                     (pools + "; each token + its stream's embedding", "ink2"),
                     m.status_line("prefrontal_cortex")],
@@ -727,11 +733,11 @@ def draw_perception(data: Dict[str, Any], theme: str) -> Svg:
     py = bar_y + 92
     memory_n = next(t[1] for t in tokens if t[0] == "memory")
     life = m.shape("life_memory", "hippocampus")[0]
-    mem_x = max(mid("memory") - 116, head.right + 16)
-    mem_box = svg.box("hippocampus_below", mem_x, py, 150, "Memory", kind="store", title_size=13,
+    self_x = min(max(mid("self") - 75, head.right + 182), W - 24 - 150)
+    mem_x = min(max(mid("memory") - 70, head.right + 182), self_x - 16 - 140)
+    mem_box = svg.box("hippocampus_below", mem_x, py, 140, "Memory", kind="store", title_size=13,
                       lines=[(f"{c['workspace_memory_tokens']} recalled, {life} from its life memory, "
                               f"1 narrative (picture 2)", "small")])
-    self_x = max(mid("self") - 14, mem_box.right + 16)
     self_box = svg.box("self_system_below", self_x, py, 150, "Self", kind="grown", title_size=13,
                        lines=[("certainty, novelty, progress, affect, condition (picture 2)", "small")])
 
@@ -746,7 +752,7 @@ def draw_perception(data: Dict[str, Any], theme: str) -> Svg:
     up(mid("self"), self_box, [pair("self_system", "prefrontal_cortex")])
     lay(mid("memory") - 6, bar_y + 54, [f"{memory_n} × {D}"], anchor="end")
     lay(mid("self") + 6, bar_y + 54, [f"{c['workspace_self_tokens']} × {D}"])
-    note = svg.box("first_moment", 1084, py, 172, "A first moment", kind=None, title_size=13,
+    note = svg.box("first_moment", head.right + 14, py, 156, "A first moment", kind=None, title_size=13,
                    lines=[("no context yet: the gain is skipped and the senses' tokens enter as they are",
                            "small")])
     svg.h = int(max(head.bottom, note.bottom, self_box.bottom) + 24)
@@ -978,7 +984,7 @@ def draw_mind(data: Dict[str, Any], theme: str) -> Svg:
     tx = 896
     svg.path([(tx, bar_bottom), (tx, speak.y + 30), (speak.right + 1, speak.y + 30)],
              pairs=[pair("prefrontal_cortex", "language_production")])
-    lay(tx + 6, bar_bottom + 15, [f"all {dims(ctx)} → speaking"], size=11)
+    lay(tx + 6, yr - 4, [f"all {dims(ctx)} → speaking"], size=11)   # between the scene's lane and the readout's
     # 3. the things and its body, as the workspace holds them -> motor; people -> feelings
     things = m.shape("prefrontal_cortex", "motor_cortex", "scene_things")
     persons = m.shape("prefrontal_cortex", "social", "tokens")
@@ -1045,6 +1051,12 @@ def draw_mind(data: Dict[str, Any], theme: str) -> Svg:
     svg.path([(280, choose.y), (280, yb), (650, yb), (650, selfb.bottom + 1)],
              pairs=[pair("basal_ganglia", "self_system")])
     lay(656, yb - 4, ["its choice"], size=11)
+    # what metacognition judges: the answer it gives this moment
+    evidence = m.shape("language_production", "self_system", "evidence")
+    ex = 836
+    svg.path([(ex, speak.y), (ex, selfb.bottom + 1)], pairs=[pair("language_production", "self_system")])
+    lay(ex - 6, selfb.bottom + 15, [f"its answer: {dims(evidence)} numbers", "→ metacognition"],
+        anchor="end", size=11)
 
     # 7. the motor cortex acts: the action, its efference copy to the cerebellum
     svg.path([(motor.x + 70, motor.bottom), (motor.x + 70, action.y - 1)], pairs=[pair("motor_cortex", "action")])

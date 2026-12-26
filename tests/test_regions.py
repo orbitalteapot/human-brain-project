@@ -19,6 +19,7 @@ from brain.regions import (
     LanguageCortex,
     LanguageProductionCortex,
     PrefrontalCortex,
+    Thalamus,
 )
 
 
@@ -125,6 +126,206 @@ def test_workspace_distinguishes_different_scenes(small):
         first = cortex(slots=torch.randn(2, small.num_object_slots, small.model_dim), **kwargs)
         second = cortex(slots=torch.randn(2, small.num_object_slots, small.model_dim), **kwargs)
     assert not torch.allclose(first["latent"], second["latent"], atol=1e-3)
+
+
+# ----------------------------------------------------------- the workspace's order
+def _hybrid(order: str) -> Config:
+    """The tests' brain of ``scripts/brain_map.py``: an inherited (causal) hybrid
+    workspace — Gated DeltaNet and gated attention at toy widths — with a body."""
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import brain_map
+
+    return dataclasses.replace(brain_map.tiny_config(), workspace_order=order)
+
+
+def _streams(cfg: Config, batch: int = 2) -> dict:
+    generator = torch.Generator().manual_seed(3)
+
+    def rand(*shape):
+        return torch.randn(batch, *shape, cfg.model_dim, generator=generator)
+
+    return {"slots": rand(cfg.num_object_slots), "audio_frames": rand(9),
+            "text_tokens": rand(cfg.text_tokens), "memory_tokens": rand(4),
+            "self_tokens": rand(cfg.workspace_self_tokens), "extra_tokens": rand(cfg.scene_objects + 2),
+            "sensor": rand(), "brainstem": rand()}
+
+
+def _dependence(cfg: Config):
+    """How much each stream's workspace outputs depend on each stream's tokens as they
+    enter the stack: mean |d(random projection of the reader's outputs) / d(input)|."""
+    torch.manual_seed(0)
+    cortex = PrefrontalCortex(cfg).eval()
+    entered = {}
+    run = cortex.workspace.forward
+
+    def recording(src, *a, **k):
+        entered["tokens"] = src = src.detach().requires_grad_(True)
+        return run(src, *a, **k)
+
+    cortex.workspace.forward = recording
+    out = cortex(**_streams(cfg))
+    spans, tokens = out["spans"], out["tokens"]
+    table = {}
+    for reader, (a, b) in spans.items():
+        projection = torch.randn(tokens[:, a:b].shape, generator=torch.Generator().manual_seed(5))
+        grad, = torch.autograd.grad((tokens[:, a:b] * projection).sum(), entered["tokens"],
+                                    retain_graph=True)
+        table[reader] = {read: float(grad[:, c:d].abs().mean()) for read, (c, d) in spans.items()}
+    return spans, table
+
+
+def test_the_workspace_order_lets_each_stream_see_what_it_should():
+    """With an inherited language the workspace is causal: a token reads only those before
+    it, so the order is what each stream can see (``brain.config.WORKSPACE_ORDERS``).
+    Percepts first, then the words (which bind to the objects and things they name),
+    then memory, then the self (how it is, against all of that), then the CLS."""
+    from brain.config import WORKSPACE_ORDERS
+
+    cfg = _hybrid("percepts-first")
+    spans, seen = _dependence(cfg)
+    assert sorted(spans, key=lambda s: spans[s][0]) == list(WORKSPACE_ORDERS["percepts-first"])
+    percepts = ("slots", "audio", "scene", "sensor", "brainstem")
+    # The self reads everything before the readout: what it perceives (the scene, the
+    # relay and the brainstem included), what was said, what it recalls.
+    for stream in percepts + ("text", "memory"):
+        assert seen["self"][stream] > 0.0, f"the self does not see {stream}"
+    # The words read the objects and the scene's things they may name.
+    assert seen["text"]["slots"] > 0.0 and seen["text"]["scene"] > 0.0
+    # Perception is not conditioned on the words or on the self; the CLS reads all.
+    for stream in percepts:
+        assert seen[stream]["text"] == 0.0 and seen[stream]["self"] == 0.0
+    assert all(value > 0.0 for value in seen["cls"].values())
+
+
+def test_the_legacy_order_is_kept_for_a_brain_that_learned_in_it():
+    """The order before: the self's tokens saw none of the scene, the relay or the
+    brainstem, and the words none of the scene's things — what the map found."""
+    from brain.config import WORKSPACE_ORDERS
+
+    spans, seen = _dependence(_hybrid("legacy"))
+    assert sorted(spans, key=lambda s: spans[s][0]) == list(WORKSPACE_ORDERS["legacy"])
+    for stream in ("scene", "sensor", "brainstem"):
+        assert seen["self"][stream] == 0.0
+    assert seen["text"]["scene"] == 0.0
+
+
+@pytest.mark.parametrize("order", ["percepts-first", "legacy"])
+def test_the_motor_cortex_reads_the_scene_where_the_workspace_put_it(order):
+    """What reads one stream back out of the workspace reads it by its span, not by a
+    position: the scene's tokens moved when the order did."""
+    from brain.embodiment import wiring
+
+    cfg = _hybrid(order)
+    torch.manual_seed(0)
+    cortex = PrefrontalCortex(cfg).eval()
+    streams = _streams(cfg)
+    with torch.no_grad():
+        workspace = cortex(**streams)
+    things = cfg.scene_objects
+    count = streams["extra_tokens"].shape[1]
+    scene = {"workspace": streams["extra_tokens"], "tokens": torch.zeros(2, things, cfg.model_dim),
+             "latent": None, "body": None, "efference": None, "mask": None, "things": None,
+             "build": None}
+    output = {}
+    wiring.finish(output, workspace, scene)
+    start, stop = workspace["spans"]["scene"]
+    assert stop - start == count
+    assert torch.equal(output["scene_things"], workspace["tokens"][:, start:start + things])
+    assert torch.equal(output["scene_body"], workspace["tokens"][:, start + things])
+
+
+# ------------------------------------------------------------------ thalamus
+def test_the_thalamic_relay_reads_every_interoceptive_channel(small):
+    """At 16 the relay dropped the 8 channels appended since: parts and compute
+    available, the sense of disturbance, and the body's energy, rest, warmth, pain and
+    health that a world writes."""
+    from brain.selfhood.interoception import CHANNELS, InteroceptiveState
+
+    torch.manual_seed(0)
+    thalamus = Thalamus(small).eval()
+    assert small.sensor_dim == len(CHANNELS) == thalamus.relay[0].in_features
+    # Every channel's column learns: whatever a channel reads reaches its column.
+    state = torch.rand(2, len(CHANNELS), generator=torch.Generator().manual_seed(1)) + 0.1
+    thalamus(state).square().sum().backward()
+    learns = thalamus.relay[0].weight.grad.abs().sum(dim=0) > 0
+    assert bool(learns.all()), [CHANNELS[i] for i in (~learns).nonzero().flatten().tolist()]
+    # And once it has, each channel moves what it relays.
+    with torch.no_grad():
+        thalamus.relay[0].weight.normal_(std=0.3)
+        base = InteroceptiveState().to_tensor(1)
+        neutral = thalamus(base)
+        for index, name in enumerate(CHANNELS):
+            moved = base.clone()
+            moved[0, index] += 0.5
+            assert not torch.allclose(thalamus(moved), neutral), f"the relay does not read {name}"
+    with pytest.raises(ValueError, match="disturbance"):
+        Thalamus(dataclasses.replace(small, sensor_dim=16))
+
+
+def test_the_wider_relay_starts_as_the_narrow_one_and_moves_no_other_region(small):
+    """Its new columns start at zero, so a new brain's relay computes at birth what the
+    16-wide one did, and every other region is drawn exactly as before it was widened."""
+    from brain.selfhood.interoception import InteroceptiveState
+
+    torch.manual_seed(0)
+    relay = torch.nn.Linear(16, small.model_dim)
+    after = torch.randn(3)
+    torch.manual_seed(0)
+    thalamus = Thalamus(small)
+    assert torch.equal(torch.randn(3), after), "the relay drew more from the random stream"
+    weight = thalamus.relay[0].weight
+    assert torch.equal(weight[:, :16], relay.weight) and torch.count_nonzero(weight[:, 16:]) == 0
+
+
+def test_a_brain_saved_with_the_narrow_relay_is_widened_and_perceives_as_before(small, tmp_path, capsys):
+    """A checkpoint from before: its config is widened when it is read, said; its relay's
+    16 columns are carried and the 8 it never read start at zero, so it relays exactly
+    what it did. It keeps the workspace order it learned in unless it is told to move."""
+    import json
+
+    import torch.nn.functional as F
+
+    from brain.checkpoint import load_compatible
+    from brain.cli import load_config
+    from brain.config import write_config_sidecar
+    from brain.selfhood.interoception import CHANNELS, InteroceptiveState
+
+    checkpoint = tmp_path / "life.pt"
+    checkpoint.write_bytes(b"")
+    write_config_sidecar(small, checkpoint)
+    sidecar = tmp_path / "life.pt.config.json"
+    data = json.loads(sidecar.read_text())
+    data["sensor_dim"] = 16
+    data.pop("workspace_order")
+    sidecar.write_text(json.dumps(data))
+
+    cfg = load_config(checkpoint, [], None)
+    said = capsys.readouterr().out
+    assert cfg.sensor_dim == len(CHANNELS) and "widened from 16 to all 24" in said
+    assert cfg.workspace_order == "legacy" and "keeps the order it learned in" in said
+    moved = load_config(checkpoint, ["workspace_order=percepts-first"], None)
+    assert moved.workspace_order == "percepts-first"
+    assert "legacy → percepts-first" in capsys.readouterr().out
+
+    torch.manual_seed(0)
+    saved = Brain(cfg).state_dict()
+    old = torch.randn(cfg.model_dim, 16)
+    saved["thalamus.relay.0.weight"] = old
+    torch.manual_seed(1)
+    brain = Brain(cfg).eval()
+    _, skipped, _ = load_compatible(brain, saved)
+    assert "thalamus.relay.0.weight" not in skipped
+    weight = brain.thalamus.relay[0].weight
+    assert torch.equal(weight[:, :16], old) and torch.count_nonzero(weight[:, 16:]) == 0
+    state = InteroceptiveState(confidence=0.8, surprise=0.4, disturbance=0.7, pain=0.6,
+                               energy=0.2, parts_available=0.5).to_tensor(2)
+    relay = brain.thalamus.relay
+    with torch.no_grad():
+        before = relay[2](relay[1](F.linear(state[:, :16], old, relay[0].bias)))
+        assert torch.allclose(brain.thalamus(state), before, atol=1e-6)
 
 
 # ------------------------------------------------------------------ language

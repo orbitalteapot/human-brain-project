@@ -54,10 +54,16 @@ def load_config(
     ``--set tokenizer=`` win over it. ``None`` (the conversation entry points) leaves
     the teacher alone.
     """
-    stored = read_config_sidecar(checkpoint) if checkpoint and checkpoint.exists() else None
+    carried: list = []
+    stored = (read_config_sidecar(checkpoint, carried)
+              if checkpoint and checkpoint.exists() else None)
     keys = _override_keys(overrides)
     if stored is not None:
         print(f"Resuming architecture from {checkpoint}.config.json")
+        for line in carried:
+            if line.startswith("Workspace order") and "workspace_order" in keys:
+                continue        # moved by --set: said below by the override itself
+            print(f"  {line}")
         if preset:
             print(f"  (ignoring --preset {preset}: the checkpoint's shape is fixed)")
         from .regions.basal_ganglia import ACTIONS
@@ -67,6 +73,10 @@ def load_config(
             # brain/checkpoint.py:migrate_action_space.
             stored = replace(stored, action_dim=len(ACTIONS))
         cfg = apply_overrides(stored, overrides)
+        if cfg.workspace_order != stored.workspace_order:
+            print(f"Workspace order: {stored.workspace_order} → {cfg.workspace_order}. Every "
+                  f"weight is kept; the workspace reads its streams in the new order and "
+                  f"relearns what each may see (docs/developmental-brain.md).")
         if cfg.senses != stored.senses:
             # The one change of kind a living brain may take: its senses. The core keeps
             # its shape; the senses are replaced (the trainer's load says so plainly).

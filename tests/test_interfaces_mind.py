@@ -291,3 +291,31 @@ def test_save_mind_keeps_the_self_and_build_mind_continues_it(tiny, tmp_path):
                        workspace=tmp_path / "workspace", journal=None, loader=quietly)
     assert again.self_model.competence["grounded_production"].attempts == attempts
     assert again.self_model.sessions == mind.self_model.sessions + 1
+
+
+# ------------------------------------------------------------- the live picture
+def test_the_mind_page_draws_the_connections_the_code_has_and_no_others():
+    """``/mind`` draws the regions' connections. Each is one the brain map traces in a
+    moment of a life (``docs/img/brain-map.json``, held to the code by
+    ``tests/test_brain_map.py``) — through the world's answer to an action, for the
+    efference copy — or one only a conversation's loop makes, named with where. And every
+    connection the map traces between two regions on the page is drawn. It used to draw
+    association → workspace, reading → thalamus, workspace → choosing and workspace →
+    asking, none of which the code has."""
+    from pathlib import Path
+
+    from brain.interface.mindview import EDGES, EMBODIED_EDGES, EMBODIED_REGIONS, LIVE_EDGES, REGIONS
+
+    data = json.loads((Path(__file__).resolve().parents[1] / "docs" / "img" / "brain-map.json")
+                      .read_text(encoding="utf-8"))
+    traced = {(e["from"], e["to"]) for e in data["connections"]}
+    acted = {(a, c) for a, b in traced if b == "action" for b2, c in traced if b2 == "action"}
+    drawn = [tuple(edge) for edge in EDGES + EMBODIED_EDGES]
+    assert len(drawn) == len(set(drawn))
+    for edge in drawn:
+        assert edge in traced or edge in acted or edge in LIVE_EDGES, f"{edge} is not in the code"
+    assert all(edge in drawn and edge not in traced for edge in LIVE_EDGES)
+    regions = set(REGIONS) | set(EMBODIED_REGIONS)
+    between = {(a, b) for a, b in traced if a in regions and b in regions and a != b}
+    assert between <= set(drawn), sorted(between - set(drawn))
+    assert ("association", "prefrontal_cortex") not in drawn

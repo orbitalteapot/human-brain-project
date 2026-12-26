@@ -36,7 +36,7 @@ the 32 GB one.
   device (no memory, no download; `brain.hardware.meta_counts`), and so the weights,
   gradients, EMA target and the episodic stores' tensors. The donors' shapes are the Qwen3.5
   configurations *as recalled* (`brain.hardware.DONOR_SHAPES`: the 2B's reproduces the
-  3.99B this project counted for `spark-donor`, the 9B's equals `transformers`' own
+  4.08B this project counted for `spark-donor` with its body, the 9B's equals `transformers`' own
   defaults); the run reads the real `config.json` and the plan is recomputed from it by
   `./hbp check` and `scripts/preflight.py` once the donor is fetched.
 * **Measured here, on this repository's 4-core CPU**: the optimizer's state (torchao's

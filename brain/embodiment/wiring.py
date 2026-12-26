@@ -80,13 +80,14 @@ def extra(scene: Optional[Dict[str, torch.Tensor]]) -> Dict[str, torch.Tensor]:
 
 def finish(output: Dict[str, torch.Tensor], workspace: Dict[str, torch.Tensor],
            scene: Optional[Dict[str, torch.Tensor]]) -> None:
-    """The workspace's own tokens of the things and of its body, for the motor cortex.
-    The scene's tokens sit just before the workspace's last three (sensor, brainstem,
-    CLS): ``PrefrontalCortex`` puts them there."""
+    """The workspace's own tokens of the things and of its body, for the motor cortex,
+    read from the scene's span of the workspace's sequence (``PrefrontalCortex``
+    ``spans``: where the scene sits depends on the brain's ``workspace_order``)."""
     if scene is None:
         return
-    count = scene["workspace"].shape[1]
-    span = workspace["tokens"][:, -3 - count:-3]
+    start, stop = workspace["spans"]["scene"]
+    assert stop - start == scene["workspace"].shape[1], (start, stop, scene["workspace"].shape)
+    span = workspace["tokens"][:, start:stop]
     things = scene["tokens"].shape[1]
     output.update({
         "scene": scene["latent"],

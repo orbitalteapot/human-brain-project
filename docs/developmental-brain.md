@@ -176,6 +176,48 @@ Nothing is pooled to a single vector before the workspace. That is the change th
 word-to-object binding expressible at all: attention can align *this word* with *that
 object* only if both are still present as separate tokens.
 
+### The workspace's order
+
+With an inherited language (`language_init=donor:`, every Spark preset) the workspace is
+the donor's hybrid stack, and that stack is causal. Its Gated DeltaNet layers are a
+recurrence, so they cannot read the future. Its attention layers were trained causal. So
+each of the workspace's tokens reads only the tokens before it, and the order of the
+streams decides what each one can see. The order is
+[`WORKSPACE_ORDERS`](../brain/config.py) (`cfg.workspace_order`):
+
+| | Streams, in order | Why there |
+|---|---|---|
+| 1 | object slots, audio, the scene (its things, its body, its last action), the thalamic relay, the brainstem | What it perceives comes first, so perception is not conditioned on the words or on itself. Top-down attention reaches perception through the thalamus's gain instead (the last moment's memory, narrative and affect). |
+| 2 | words | After everything perceived, so each word can attend to the objects and the things it names. |
+| 3 | memory: recalled episodes, its life memory, the narrative | Reads what it perceives and what was just said. |
+| 4 | the self (5 tokens) | How it is, read against what it perceives, is told and recalls. |
+| 5 | CLS | Reads everything. Its LayerNorm is the workspace's readout. |
+
+Measured on the tiny brain of [`scripts/brain_map.py`](../scripts/brain_map.py), by
+gradient (how much a stream's outputs depend on another's inputs):
+
+- **The self's tokens** now depend on the scene, the relay and the brainstem. In the
+  order before (slots, audio, words, memory, self, scene, relay, brainstem, CLS) they
+  could not depend on any of the three.
+- **The words** attend to the object slots as before. At initialisation that is 39% of
+  their attention in the tiny brain's one attention block. They now also attend to the
+  scene's things (28%), which before they could not reach at all.
+
+Other considerations:
+
+- **Readouts by position.** Nothing reads a stream back by its position. The workspace
+  returns each stream's span, and the motor cortex finds the scene's tokens by that span.
+- **Positions.** The rotary positions on the attention layers are relative, and the
+  stream embeddings are indexed by stream, not by place.
+- **Bidirectional attention over the percepts** is possible for the 4 attention layers,
+  but not for the 12 DeltaNet layers beside them, and the donor's attention was trained
+  causal. So the order is the lever.
+- **Checkpoints.** A brain saved before the order existed keeps the order it learned in
+  (`legacy`, said when it loads). `--set workspace_order=percepts-first` moves it, and
+  its workspace then relearns.
+- **A grown workspace** is bidirectional. The order changes only its relative positions
+  there.
+
 ### Running as one brain
 
 `Brain.encode` stops at the workspace, which is right for a trainer scoring a subset of

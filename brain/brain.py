@@ -239,6 +239,18 @@ class Brain(nn.Module):
         # Basal ganglia: what to do about any of it.
         outputs["policy"] = self.basal_ganglia.policy(outputs.get("choice_input", memory))  # connectome
 
+        # Broca: what it would write, conditioned on the whole workspace rather than a
+        # single summary vector. This is the whole of its output side. It runs before the
+        # self-loop, because metacognition judges this moment's answer: it once ran after,
+        # so the self-loop read logits that did not exist yet and confidence stayed at its
+        # 0.5 default on every ``think``.
+        production_state = outputs.get("production_state", latent)              # connectome
+        if speak and text_target is not None:
+            outputs["language_logits"] = self.language_production(
+                production_state, text_target, context=workspace_tokens
+            )
+        evidence = self._own_answer(outputs, production_state, workspace_tokens, senses)
+
         # The self-loop: appraise the moment, feel something about it, judge how sure it
         # is, and measure how much of what just happened it brought about. The reading
         # produced here is what the *next* moment perceives.
@@ -246,7 +258,7 @@ class Brain(nn.Module):
             memory,
             surprise=outputs["surprise"].detach().reshape(-1),
             action=outputs["policy"]["choice"].detach(),
-            logits=outputs.get("language_logits"),
+            evidence=evidence,
             age_fraction=float(senses["age_fraction"].reshape(-1)[0]),
             workspace=outputs["workspace"],
         )
@@ -270,13 +282,35 @@ class Brain(nn.Module):
         outputs["question_worth"] = question["worth"]
         outputs["uncertain_slot"] = slot_index
 
-        # Broca: what it would write, conditioned on the whole workspace rather than a
-        # single summary vector. This is the whole of its output side.
-        if speak and text_target is not None:
-            outputs["language_logits"] = self.language_production(
-                outputs.get("production_state", latent), text_target, context=workspace_tokens  # connectome
-            )
         return outputs
+
+    def _own_answer(self, outputs: Dict[str, torch.Tensor], state: torch.Tensor,
+                    context: torch.Tensor, senses: Dict[str, torch.Tensor]) -> Optional[torch.Tensor]:
+        """What metacognition reads about this moment's answer, ``[B, 4]``, or None.
+
+        The answer is what Broca wrote this moment when it spoke (``language_logits``).
+        When it did not, it is its own attempt at the words it perceived — what training
+        reads every window its language gate is open (``describe_terms``) and what a
+        conversation reads every moment (``InteractionSession.perceive``), so ``think``
+        judges the same thing they do. A moment with no words perceived or written has
+        no answer to judge: None, and confidence is the neutral 0.5, as in training's
+        windows before language. The evidence is an observation and carries no gradient
+        (``describe_terms``): the confidence loss must not reshape what it speaks.
+        """
+        from .selfhood.metacognition import prediction_evidence
+
+        if "language_logits" in outputs:
+            with torch.no_grad():
+                return prediction_evidence(outputs["language_logits"].detach())
+        text, gate = senses.get("text"), senses.get("language_gate")
+        if text is None or gate is None or not gate.numel() or float(gate.reshape(-1)[0]) <= 0.0:
+            return None
+        with torch.no_grad():
+            own = self.language_production.describe_terms(
+                state.detach(), text, torch.ones(text.shape[0], dtype=torch.bool, device=text.device),
+                context=context.detach(), with_loss=False)
+        outputs["understanding"] = own["correct"]
+        return own["evidence"]
 
     def active_regions(self, outputs: Dict[str, torch.Tensor]) -> Dict[str, bool]:
         """Which regions contributed to this pass — what the dashboard reports."""
@@ -600,6 +634,8 @@ class Brain(nn.Module):
             "text_padding": text_padding,
             "workspace": workspace_latent,
             "workspace_tokens": workspace["tokens"],
+            # Where each stream sits in ``workspace_tokens`` (``cfg.workspace_order``).
+            "workspace_spans": workspace["spans"],
             "memory": new_memory,
             "memory_latent": self.hippocampus.memory_to_latent(new_memory),
             "action_logits": action_logits,
