@@ -18,6 +18,8 @@ WorkingDirectory=/srv/hbp/life/human-brain-project
 Environment=PYTHONUNBUFFERED=1
 # No Python of its own beside the .venv's: a user site's .pth would run at every start.
 Environment=PYTHONNOUSERSITE=1
+# Where the caches of the libraries it loads go: its own ~/.cache (deploy/caches.env; its home is root's).
+EnvironmentFile=/etc/hbp/caches.env
 ExecStart=/srv/hbp/code/.venv/bin/python -m brain.research.protocol battery --checkpoint ${CHECKPOINT} --corpora ${CORPORA} --device cpu --threads 4 --until 00:30 $BATTERY_ARGS
 Nice=19
 CPUWeight=1

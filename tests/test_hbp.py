@@ -1681,7 +1681,8 @@ def test_the_gateway_pc_answers_the_spark_alone_and_keeps_no_query(tmp_path):
     cfg = _cfg("gpu", "gateway", gateway={"from": ["192.168.1.10"]})
     home = tmp_path / "hbp"
     written = {p.name for p in hbp.render(cfg, home)}
-    assert written == {"compose.env", "web-gateway.toml", "web-blocklist.txt"}   # nothing of the being's
+    # Nothing of the being's: where its GPU hosts keep their libraries' caches (deploy/caches.env), no more.
+    assert written == {"compose.env", "web-gateway.toml", "web-blocklist.txt", "caches-host.env", "caches-asr.env"}
     data = tomllib.loads((home / "web-gateway.toml").read_text())
     from world.web_gateway import DEFAULTS
 

@@ -85,7 +85,9 @@ services:
     profiles: [spark]
     user: "10001:10001"
     command: ["life"]
-    env_file: ["${HBP_CONFIG:?run ./hbp setup first}/life.env"]
+    # Its settings, and where the caches of the libraries it loads go (deploy/caches.env: in its
+    # own .cache, never a new folder in its home, which is root's).
+    env_file: ["${HBP_CONFIG:?run ./hbp setup first}/life.env", "${HBP_CONFIG}/caches-life.env"]
     environment:
       <<: *life-env
       # Its code changes go to the self-change gate's own process (brain/guard/gatekeeper.py),
@@ -545,6 +547,8 @@ services:
     <<: *service
     profiles: [features]
     user: "10011:10011"
+    # Where torch's, CUDA's and Triton's caches go: in its home's volume (deploy/caches.env).
+    env_file: ["${HBP_CONFIG}/caches-host.env"]
     command: ["features", "--workdir", "/srv/hbp/host/features"]
     environment:
       TZ: Europe/Oslo
@@ -561,6 +565,8 @@ services:
     <<: *service
     profiles: [teacher]
     user: "10011:10011"
+    # Where torch's, CUDA's and Triton's caches go: in its home's volume (deploy/caches.env).
+    env_file: ["${HBP_CONFIG}/caches-host.env"]
     command: ["teacher"]
     environment:
       TZ: Europe/Oslo
@@ -577,6 +583,10 @@ services:
     profiles: [gpu]
     user: "10011:10011"
     command: ["asr"]
+    # Where torch's, CUDA's and Triton's caches go: a volume of its own (its home is the image's,
+    # read-only; the hosts' home is not mounted here). On a Pascal card the first run compiles
+    # kernels into the CUDA cache; kept here, not compiled again at every start.
+    env_file: ["${HBP_CONFIG}/caches-asr.env"]
     environment:
       TZ: Europe/Oslo
       HOME: /srv/hbp/host
@@ -584,6 +594,7 @@ services:
       HBP_ASR_ARGS: ${HBP_ASR_ARGS:-}
     volumes:
       - models:/srv/hbp/models:ro
+      - asr-cache:/srv/hbp/asr-cache
     networks:
       world:
         aliases: [asr]
@@ -822,5 +833,6 @@ volumes:
   world-assets:
   people-home:
   host-home:
+  asr-cache:
   anchor-home:
   anchor-keys:
