@@ -224,3 +224,35 @@ def test_the_days_frames_can_wait_for_the_night_on_disk(tmp_path):
     assert not list(spilled.spill.glob("*.npy"))
     spilled.close()
     assert not spilled.spill.exists()
+
+
+def test_a_crashed_lifes_day_frames_are_swept_away_when_the_next_one_starts(tmp_path):
+    """A life killed before its night never runs ``close``, and its day's frames (up to
+    ~17 GB at 448 px) would stay on disk for ever. The next life's recorder deletes every
+    day-frame folder whose process has ended, and leaves alone one whose process still runs
+    and one with no owner file (not ours to judge)."""
+    import os
+    import subprocess
+    import sys
+
+    from brain.embodiment.life import OWNER_FILE, sweep_day_frames
+
+    gone = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"],
+                          capture_output=True, text=True, check=True)
+    dead_pid = int(gone.stdout)                       # a process that has certainly ended
+    crashed = tmp_path / "kit-crashed"
+    crashed.mkdir()
+    (crashed / OWNER_FILE).write_text(f"{dead_pid}\n")
+    (crashed / "0.npy").write_bytes(b"\0" * 1024)
+    running = tmp_path / "kit-running"
+    running.mkdir()
+    (running / OWNER_FILE).write_text(f"{os.getppid()}\n")
+    unowned = tmp_path / "something-else"
+    unowned.mkdir()
+
+    recorder = Recorder(_cfg(), 0, "kit", limit=6, spill=tmp_path)
+    assert not crashed.exists(), "a dead life's frames are swept"
+    assert running.exists() and unowned.exists()
+    assert (recorder.spill / OWNER_FILE).read_text().strip() == str(os.getpid())
+    assert sweep_day_frames(tmp_path) == [], "its own folder is never swept"
+    recorder.close()

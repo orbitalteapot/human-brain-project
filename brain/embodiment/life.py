@@ -27,6 +27,7 @@ body's reward, how each thing and its own body changed. The reward is the body's
 from __future__ import annotations
 
 import math
+import os
 import random
 from collections import deque
 from dataclasses import dataclass, field
@@ -446,7 +447,9 @@ class Recorder:
             from pathlib import Path
 
             Path(spill).mkdir(parents=True, exist_ok=True)
+            sweep_day_frames(spill)
             self.spill = Path(tempfile.mkdtemp(prefix=f"{name or 'day'}-", dir=str(spill)))
+            (self.spill / OWNER_FILE).write_text(f"{os.getpid()}\n")
         self._spilled: Dict[int, object] = {}       # stretch index -> its frames' file
         self.length = int(cfg.sequence_length)
         self.limit = max(int(DAY_TICKS_KEPT if limit is None else limit), self.length)
@@ -589,6 +592,48 @@ class Recorder:
 
 #: Where a life keeps its day's frames for the night (``Recorder(spill=...)``).
 DAY_FRAMES_DIR_ENV = "HBP_DAY_FRAMES_DIR"
+
+
+#: The file in a day's frame folder that names the process it belongs to.
+OWNER_FILE = "owner.pid"
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:          # someone else's process: alive, and not ours to judge
+        return True
+    return True
+
+
+def sweep_day_frames(spill) -> List[str]:
+    """Delete the day-frame folders whose process has ended. A life that crashed or was
+    killed never ran ``close``, and its day's frames (up to ~17 GB a day at 448 px) would
+    otherwise stay on disk for ever; those frames are of no use to anyone, since only that
+    process's night could relive them. A folder with no owner file, or an owner still
+    running, is left alone. Returns the names of the folders removed."""
+    import shutil
+    from pathlib import Path
+
+    removed: List[str] = []
+    root = Path(spill)
+    if not root.is_dir():
+        return removed
+    for folder in root.iterdir():
+        owner = folder / OWNER_FILE
+        if not folder.is_dir() or not owner.is_file():
+            continue
+        try:
+            pid = int(owner.read_text().strip())
+        except (OSError, ValueError):
+            continue
+        if pid == os.getpid() or _alive(pid):
+            continue
+        shutil.rmtree(folder, ignore_errors=True)
+        removed.append(folder.name)
+    return removed
 
 
 def day_frames_folder():

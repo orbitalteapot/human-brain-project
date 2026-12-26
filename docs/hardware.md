@@ -102,7 +102,10 @@ at 224), which this plan never counted. Held in memory, they put `spark-max`'s n
 138 GB (129 at 224): over. So the life now keeps them on disk, one file for each closed
 stretch with its leading frames (`Recorder(spill=...)`, under `$HBP_DAY_FRAMES_DIR` or
 `~/.cache/hbp/day-frames`: ~17 GB of the Spark's disk a day at 448), and holds only the
-stretch being lived and the one being relived (`brain.hardware.day_frames_gb`). With them
+stretch being lived and the one being relived (`brain.hardware.day_frames_gb`). The files
+go when the night has relived them; a life that crashed or was killed before its night
+leaves its folder behind, and the next life to start deletes every such folder whose
+process has ended (`sweep_day_frames`), so a run of crashes cannot fill the disk. With them
 there, `spark-max`'s night is 125.6 GB with the full 248,320-token vocabulary (2.4 to
 spare) at either size, and `spark-donor`'s peak 88.0 (infancy, 40 to spare).
 
