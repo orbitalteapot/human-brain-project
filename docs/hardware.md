@@ -93,6 +93,75 @@ figure:
 * **Pipeline**: `run_pipeline.py` training on a recorded life, the life stopped, at the
   preset's batch (`spark-max`: 6 x 16 windows; `spark-donor`: 10 x 16).
 
+**Sight at 448 px moves none of these figures.** DINOv2 reads 448-pixel frames (32 × 32
+patches) at the presets that borrow vision, pooled 4 × 4 to the same 8 × 8 scene grid, so
+the brain, its activations and its features in flight are what they were at 224 (0.28 GB
+for `spark-donor`, 0.36 for `spark-max`, in the night's phase). What 448 adds is the day's
+frames the life keeps for its night: 20,000 ticks of 448 × 448 × 3 bytes are 12.0 GB (3.0
+at 224), which this plan never counted. Held in memory, they put `spark-max`'s night at
+138 GB (129 at 224): over. So the life now keeps them on disk, one file for each closed
+stretch with its leading frames (`Recorder(spill=...)`, under `$HBP_DAY_FRAMES_DIR` or
+`~/.cache/hbp/day-frames`: ~17 GB of the Spark's disk a day at 448), and holds only the
+stretch being lived and the one being relived (`brain.hardware.day_frames_gb`). With them
+there, `spark-max`'s night is 125.6 GB with the full 248,320-token vocabulary (2.4 to
+spare) at either size, and `spark-donor`'s peak 88.0 (infancy, 40 to spare).
+
+On the GPU PC, DINOv2's card memory does not move either (a shard's frames go through it in
+passes sized to the image: `FRAMES_PER_PASS`), but its work does: DINOv2-L is 724 GFLOP a
+frame at 448 against 162 at 224 (DINOv2-B 214 against 46), counted with a random model of
+its shape; on this CPU 5.9 s a frame against 1.3. The feature sources now send each frame
+to the hosts once however many windows hold it (`FrameMemo`), where every tick used to
+send its whole window of 8: a live being asks ~3.6 TFLOP a second of DINOv2-L at 448 (5 new
+frames), an accelerated step of 4 beings x 16 ticks 64 frames, ~46 TFLOP, a relived night
+step 92 frames, ~67 TFLOP — at an assumed ~50 TFLOPS that the card sustains in fp16 beside
+the teacher (an estimate: the host measures its own at start), 7% of the card, 0.9 s and
+1.3 s, less than 224 px cost before (512 frames a step at 162 GFLOP: 83 TFLOP).
+
+### Sharper sight as growth: a 16 × 16 scene grid
+
+A brain may grow a scene grid twice as fine (`brain/growth/ops.py`: `sharpen`; DINOv2's
+32 × 32 patches at 448 px pooled 2 × 2), never a preset's default. At the moment it grows it
+computes exactly what it did: each fine token begins as its parent (the 2 × 2 children's
+features pooled back to the coarse grid, the parent's position) and a gate a channel wide,
+zero at birth, opens it to its own feature and position (`brain/regions/borrowed.py`:
+`grow_grid`). Four identical tokens weigh what one did in slot attention without any
+bias: its softmax runs across the slots for each token, and each slot's update is a
+weighted mean over the tokens, whose numerator and denominator four copies scale alike.
+The hosts pool in steps of 2 rounded to fp16, so the finer features pooled are the coarse
+grid's bit for bit (`tests/test_growth_sight.py`). The scene tokens reach the core only
+through the slots (12 a frame): the workspace's inputs are the same in number; what grows
+is the grouping over four times the tokens, the decoder that rebuilds every patch, and
+vision's features in flight.
+
+What it costs, by `brain.hardware.life_plan` with the grid's activations measured
+(`GRID_16_FIT`: `scripts/vram_probe.py --activations` at grids 8 and 16, the forward's
+peak, an upper bound), GB of 128 with the headroom inside:
+
+| phase | `spark-donor` 8 × 8 | `spark-donor` 16 × 16 | `spark-max` 8 × 8 | `spark-max` 16 × 16 |
+|---|---|---|---|---|
+| day | 75.6 | 75.6 | 95.8 | 95.8 |
+| infancy (4 x 16 windows) | 88.0 | 100.0 | 121.6 | **136.7** |
+| night | 86.1 | 98.1 | 125.6 | **140.7** |
+| night, self-change | 86.3 | 86.3 | 117.8 | 117.8 |
+| night, start | 74.6 | 74.6 | 109.1 | 109.1 |
+| pipeline (the preset's batch) | 86.4 | 116.4 | 112.1 | **134.7** |
+| peak, to spare | 88.0, 40.0 | 100.0, 28.0 | 125.6, 2.4 | 140.7, **12.7 over** |
+
+Per window the finer grid holds ~166 MB more at `spark-donor`'s width and ~208 MB at
+`spark-max`'s, and its features are four times as many (257 tokens a frame: 3.2 MB a
+window for DINOv2-B, 4.2 for -L). Its compute: the brain's forward for a moment grows by
+0.34 TFLOP at `spark-max`'s width (0.67 to 1.01, counted at three small widths and fitted;
+the slot decoder is most of it) and by ~0.22 at `spark-donor`'s (from the same formula), so
+a training step's compute by about half where the step is the brain's forward and
+backward. DINOv2's own work on the GPU PC does not change (the same frames, pooled less).
+
+**So `spark-donor` can afford it** (28 GB still to spare at its peak), **`spark-max` cannot**
+(over at night by 12.7 GB, in its infancy by 8.7, in the pipeline by 6.7). The owner chooses:
+`./hbp grow --plan --sight` shows whether the budget measured on the Spark now allows it,
+and `./hbp grow --sight` asks for it — its step comes first, and a night takes it only if
+that night's budget allows it too; it is recorded as growth (its autobiography and a
+`night` row with phase `growth`), and the night's tuner never chooses it by itself.
+
 ### Why not bigger
 
 * **The 9B donor does not fit.** Its decoder alone is 9B parameters (untied embeddings,
@@ -273,7 +342,7 @@ So the largest preset leaves little room on one Spark, and none at all on the si
 optimizer fallback above (9.4 bytes a parameter against 7.5): growth past it needs more
 machine — the core across machines below.
 
-**Three ways to grow, each keeping what it computes** (`brain/growth/ops.py`):
+**Four ways to grow, each keeping what it computes** (`brain/growth/ops.py`):
 
 * **deeper** — a workspace layer appended with its output projections at zero: an exact
   identity until training moves them;
@@ -284,7 +353,10 @@ machine — the core across machines below.
   leaves copies that never diverge under Adam). Adam's moments are extended in place: old
   entries kept, new first moments zero, second moments the copied unit's;
 * **remembering more** — the episodic stores' capacity raised by half, every episode kept
-  and found as before (taken only when the stores are nearly full).
+  and found as before (taken only when the stores are nearly full);
+* **sharper** — borrowed vision's scene grid from 8 × 8 to 16 × 16, each fine token its
+  parent until a gate opens it (above, "Sharper sight as growth"): only when the owner asks
+  (`./hbp grow --sight`), never the night's own choice.
 
 Each refuses past the budget, which it measures itself (a budget a caller passes can only
 make it stricter), and can be undone; the night checks the brain it ends with and undoes
@@ -305,6 +377,7 @@ their own beside each layer's until then, and folded in when they stay.
 ```bash
 ./hbp grow --plan      # the largest brain the Spark now allows; changes nothing
 ./hbp grow             # asked: the next nights grow it, one step each, in the night's tune phase
+./hbp grow --sight     # and a 16x16 scene grid too, if the budget measured now allows it
 ./hbp grow --status    # how far it has come
 ```
 

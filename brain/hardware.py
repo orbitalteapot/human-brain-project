@@ -524,12 +524,17 @@ ACTIVATION_FITS: Dict[int, Dict[str, float]] = {
 
 #: What a window holds beyond the 8x8 scene grid when borrowed vision's grid is 16x16 (a
 #: brain that grew it: ``brain/growth/ops.py``, ``sharpen``): MEASURED like the fits above
-#: (``scripts/vram_probe.py --activations`` with ``--set vision_grid=16 --set
-#: vision_grid_from=8`` against the same points at 8), per window, linear in the core's
-#: width D and the encoder's feature width W: ``g0 + g1*D + g2*W``. The slot decoder
-#: rebuilds every patch of two frames for every slot, so four times the patches is most
-#: of it; the slots' grouping over eight frames is the rest.
-GRID_16_FIT = {"g0": 0.0, "g1": 0.0, "g2": 0.0}
+#: (``scripts/vram_probe.py --activations --point 8192,D,w`` with ``--set vision_grid=16
+#: --set vision_grid_from=8`` against the same points at 8: spark-donor's structure, W 768,
+#: at widths 32 and 64 and two and four windows; spark-max's, W 1024, at 32 and 64), per
+#: window, linear in the core's width D and the encoder's feature width W: ``g0 + g1*D +
+#: g2*W`` bytes. Fitted to the forward pass's peak, where all of vision's activations are
+#: alive at once (the step's own peak moved elsewhere at these widths and grew less: this
+#: is the upper bound). The slot decoder rebuilds every patch of two frames for every slot,
+#: so four times the patches is most of it (2D wide, three times, per row); the slots'
+#: grouping over eight frames is the rest. At spark-max's width ~208 MB a window, at
+#: spark-donor's ~166.
+GRID_16_FIT = {"g0": 2.80e6, "g1": 72.4e3, "g2": 20.5e3}
 
 
 def scene_grid(cfg) -> int:

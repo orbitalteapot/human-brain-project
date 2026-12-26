@@ -309,3 +309,23 @@ def test_the_living_brain_takes_the_finer_grid_from_the_nights_checkpoint(seer, 
     # On one machine the morning's ``follow`` does the same.
     other = Brain(dataclasses.replace(seer.cfg, vision_grid=8, vision_grid_from=0)).eval()
     assert "scene grid 16x16" in ops.follow(other, seer.model, seer.cfg)
+
+
+def test_which_spark_preset_can_afford_the_finer_grid():
+    """The life's plan (``brain.hardware.life_plan``, the full vocabulary its teacher gives
+    it): sight at 448 px costs the Spark nothing at the 8x8 grid (the day's frames wait on
+    disk); a 16x16 grid fits ``spark-donor`` and not ``spark-max``."""
+    from brain.config import Config, apply_overrides, apply_preset
+    from brain.hardware import day_frames_gb, life_plan
+
+    def plan(preset, *changes):
+        cfg = apply_overrides(apply_preset(Config(), preset), ["tokenizer=hf:Qwen/Qwen3.5-27B", *changes])
+        return life_plan(cfg)
+
+    sharp, coarse = plan("spark-max"), plan("spark-max", "image_size=224")
+    assert sharp["fits"] and abs(sharp["peak"][1] - coarse["peak"][1]) < 0.1
+    assert day_frames_gb(apply_preset(Config(), "spark-max"), on_disk=False) == pytest.approx(12.04, abs=0.01)
+    donor = plan("spark-donor", "vision_grid=16", "vision_grid_from=8")
+    biggest = plan("spark-max", "vision_grid=16", "vision_grid_from=8")
+    assert donor["fits"] and donor["pipeline_fits"] and donor["margin_gb"] > 20
+    assert not biggest["fits"] and biggest["peak"][0] == "night"
