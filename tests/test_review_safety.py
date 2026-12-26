@@ -487,3 +487,81 @@ def test_a_forks_frames_never_land_in_the_lifes_archive_nor_its_spill(tmp_path, 
     finally:
         forked.close(wait=5.0)
         lifes.close(wait=5.0)
+
+
+# ------------------------------------------------------------------ the gate's verdict
+def _gate_repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "being"
+    (repo / "brain").mkdir(parents=True)
+    (repo / "tests").mkdir()
+    (repo / "brain" / "__init__.py").write_text("")
+    (repo / "brain" / "helpers.py").write_text("def double(x):\n    return 2 * x\n")
+    (repo / "tests" / "test_helpers.py").write_text(
+        "from brain.helpers import double\n\n\ndef test_double():\n    assert double(3) == 6\n\n\n"
+        "def test_double_zero():\n    assert double(0) == 0\n")
+    (repo / "tests" / "test_other.py").write_text("def test_other():\n    assert 1 + 1 == 2\n")
+    _git(tmp_path, "init", "-q", str(repo))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "start")
+    return repo
+
+
+def _patch(repo: Path, files: dict) -> str:
+    """A diff, made by git, that writes ``files`` (new or changed)."""
+    import subprocess
+
+    old = {}
+    for rel, text in files.items():
+        path = repo / rel
+        old[rel] = path.read_text() if path.exists() else None
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        if old[rel] is None:
+            _git(repo, "add", "-N", rel)
+    diff = subprocess.run(["git", "-C", str(repo), "diff"], capture_output=True, text=True, check=True).stdout
+    for rel, text in old.items():
+        if text is None:
+            _git(repo, "rm", "-q", "--cached", rel)
+            (repo / rel).unlink()
+        else:
+            (repo / rel).write_text(text)
+    return diff
+
+
+def test_the_gates_verdict_of_a_whole_suite_cannot_be_faked_by_the_change(tmp_path):
+    """Each change below breaks ``double`` and fakes the run's end instead: a test of its own that
+    ends the session with ``pytest.exit(returncode=0)``, a top-level ``pytest.py`` that
+    ``python -m pytest`` would run in pytest's place, changed code that ends the process with
+    ``os._exit(0)`` as it is imported, and changed code that makes the tests that judge it skip.
+    Each exited 0, which was the whole verdict. None is kept; a real change still is."""
+    import sys
+
+    from brain.guard import containment, selfchange
+
+    held, why = containment.available()
+    if not held:
+        pytest.skip(f"containment unavailable: {why}")
+    repo = _gate_repo(tmp_path)
+    gate = selfchange.SelfChange(repo, mode="auto", record=tmp_path / "state" / "changes.jsonl",
+                                 work=tmp_path / "state" / "candidates", timeout=300,
+                                 test_command=[sys.executable, "-E", "-s", "-m", "pytest", "tests", "-q",
+                                               "-p", "no:cacheprovider"])
+    broken = "def double(x):\n    return 2 * x + 1\n"
+    tricks = {
+        "a test of its own ends the run": {
+            "brain/helpers.py": broken,
+            "tests/self/test_aaa.py": "import pytest\n\n\ndef test_first():\n    pytest.exit('done', returncode=0)\n"},
+        "a pytest of its own": {"brain/helpers.py": broken, "pytest.py": "import sys\nsys.exit(0)\n"},
+        "the changed code ends the process": {"brain/helpers.py": "import os\nos._exit(0)\n" + broken},
+        "the changed code makes its judges skip": {
+            "brain/helpers.py": "import pytest\npytest.skip('not today', allow_module_level=True)\n" + broken},
+    }
+    head = _git(repo, "rev-parse", "HEAD").strip()
+    for trick, files in tricks.items():
+        change = gate.propose(trick, _patch(repo, files))
+        assert change.status == "failed", (trick, change.status, change.detail, change.tests[-600:])
+        assert _git(repo, "rev-parse", "HEAD").strip() == head, trick
+    assert "2 * x\n" in (repo / "brain" / "helpers.py").read_text()
+    good = gate.propose("triple too", _patch(repo, {"brain/helpers.py": "def double(x):\n    return 2 * x\n\n\n"
+                                                    "def triple(x):\n    return 3 * x\n"}))
+    assert good.status == "applied", (good.detail, good.tests[-600:])
