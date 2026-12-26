@@ -299,7 +299,7 @@ measure should have changed but the intact brain was at chance, so there was not
 | self-state, positive control | 0.80 of choices change, its policy built to read the self tokens | self, the self's encoder: **pass** (0.80 → 0) | visual cortex, auditory cortex, motor cortex, thalamus: **pass** (0.80 kept) | the instrument sees the self's lesion and ignores the others |
 | awareness (injection, kinds it was trained on) | AUROC 0.50: at chance | self: **untestable** | visual cortex, motor cortex, basal ganglia: **pass** | |
 | drift (rise of its sense of disturbance) | −0.0006: no rise | self: **untestable** | visual cortex, auditory cortex, motor cortex: **pass** | |
-| self/other (`selfother.py`) | 0.00 held-out accuracy | Broca's area: **pass** (0 → 0.42); reading: **fail** (0 → 0) | visual cortex, motor cortex: **pass** | answered by Broca's own language model, which prefers the wrong answer every time; reading takes no part. The self's lesion moved it too (0 → 0.25). |
+| self/other (`selfother.py`) | 0.00 held-out accuracy: below chance | Broca's area: **pass** (0 → 0.42); reading: **untestable** (0 → 0: nothing to lose) | visual cortex, motor cortex: **pass** | answered by Broca's own language model, which prefers the wrong answer every time; reading's lesion leaves it exactly as it was. The self's lesion moved it too (0 → 0.25). |
 | embodied (mirror mark, contingency, agency, ownership) | agency AUROC 0.93; contingency, agency, ownership pass; mark fails | visual cortex: **fail** (unchanged); motor cortex: **fail** (unchanged); scene cortex: **fail** (0.93 → 0.80, under the 0.2 bar) | auditory cortex, Broca's area: **pass** | it reads the mirror through the scene's tokens (a reflection is a sighting), not through the eyes. Its agency is the cerebellum's: that lesion took it from 0.93 to 0.63. |
 | memory battery (`eval/memory.py`) | exact recall 1.0 | hippocampus: **fail** (unchanged) | visual cortex: **pass** | it measures the life-memory system beside the brain (`brain/memory/recollection.py`), not the hippocampus region: no lesion of the brain can touch it |
 
@@ -312,7 +312,8 @@ What this means for the experiment:
 - **Three measures do not measure what their names suggest.** These are design facts, not
   noise:
   - the **mirror and embodied tests do not use vision**;
-  - the **self/other test is a test of Broca's language model**;
+  - the **self/other test is a test of Broca's language model** (reading's lesion leaves it
+    exactly as it was; Broca's moves it);
   - the **memory battery does not test the brain's hippocampus**.
 
   The expectation that losing vision would break the mirror test fails for that reason. A researcher reading those measures as evidence about the eyes, about
