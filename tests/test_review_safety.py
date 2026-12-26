@@ -863,3 +863,41 @@ def test_the_gates_count_for_your_commit_is_made_by_day_so_the_night_tests_a_cha
         assert asked.wait(5.0), "the gate's process looks by itself"
     finally:
         watcher.stop()
+
+
+def test_a_trip_takes_the_views_of_the_houses_things_and_holds_back_a_strangers_face(tmp_path):
+    """What each slot of its sight is looking at comes from what the world says the view holds
+    (a robot's face detector too): the slot that holds a face's box is a person, the slot at a
+    thing's spot is a thing, the rest is not known. A trip then takes the views of the house's
+    things with it (a newborn's infancy trip learns to know them), and holds back a stranger's
+    face and whatever it cannot tell from one."""
+    import types
+
+    from brain import trip
+    from brain.interface.session import InteractionSession
+    from brain.memory.entities import EntityStore, slot_kinds
+    from world.api import Seen
+
+    owner = [[0, 0, 2, 2], [0, 0, 2, 2], [2, 2, 1, 1], [2, 2, 1, 1]]     # which slot holds each patch
+    attention = torch.zeros(1, 1, 3, 16)
+    for row in range(4):
+        for column in range(4):
+            attention[0, 0, owner[row][column], row * 4 + column] = 1.0
+    seen = [Seen(id="p7", kind="person", face=[0.0, 0.0, 0.5, 0.5]),     # a stranger, facing it
+            Seen(id="c1", kind="cup", bearing=0.0, elevation=0.0)]      # the house's cup, ahead
+    assert slot_kinds(attention[0, -1], seen, {}) == ["person", "thing", ""]
+
+    store = EntityStore(8)
+    session = types.SimpleNamespace(entities=store, last_outputs={"patch_attention": attention},
+                                    percepts=(seen, {}), _identities=lambda: torch.eye(8)[:3])
+    InteractionSession.recognize(session)
+    assert [e.kind for e in store.entities] == ["person", "thing", ""]
+
+    life, record = tmp_path / "life", tmp_path / "record"
+    _identity_life(life, record)
+    rel = f"{trip.CLONE}/checkpoints/world.entities"
+    store.save(life / rel)
+    trip.pack(life, record, tmp_path / "out", trip.plan(life, record), held=tmp_path / "held", volumes=["life"])
+    trip.land(tmp_path / "out", "life", tmp_path / "there")
+    sent = torch.load(tmp_path / "there" / rel, weights_only=True)
+    assert [int(n) for n in sent["filled"]] == [0, 1, 0], "the cup's view goes; the stranger's face stays home"

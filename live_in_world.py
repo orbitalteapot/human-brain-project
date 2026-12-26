@@ -1279,6 +1279,8 @@ class Living:
             if "vision" in cfg.modalities and being.views:
                 frame = (being.views[-1].permute(1, 2, 0).clamp(0, 1) * 255).byte().cpu().numpy()
                 session.see(frame)
+                # What the view holds, as the world (or the robot's face detector) says: people, things.
+                session.percepts = (list(obs.seen), dict(getattr(obs, "camera", None) or {}))
             self._hear_sound()                                          # life: the owner's voice
             # Words someone in the house said; a film's lines are heard (perceived below)
             # but not answered: nobody on a screen is talking to it.
