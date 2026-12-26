@@ -155,6 +155,29 @@ def cmd_status(args) -> int:
     return 0
 
 
+def cmd_speed(args) -> int:
+    """``speed``: one brain (a preset, or a living one's config, never its weights) timed here on one
+    path (``brain.growth.speed.measure``), printed as one line of JSON last; what failed is said and
+    exits 1 (``./hbp fit --measure`` then leaves that path out)."""
+    import sys
+
+    from . import fit, speed
+
+    path, _, device = args.path.partition(":")
+    if args.checkpoint:
+        cfg, _ = _config(args.checkpoint, None)
+    else:
+        cfg = fit.new_life(args.preset or "spark-donor", args.modalities)
+    try:
+        measured = speed.measure(cfg, path, device, log=lambda line: print(line, file=sys.stderr, flush=True),
+                                 tune=args.tune)
+    except Exception as error:           # noqa: BLE001 - said, and that path is left out
+        print(json.dumps({"path": args.path, "error": f"{type(error).__name__}: {error}"}))
+        return 1
+    print(json.dumps(measured.as_dict()))
+    return 0
+
+
 def cmd_fit(args) -> int:
     """``fit``: the brain sizes the machines ``./hbp fit`` sends (its request: the core's
     machine, the core shards, what shares the core's memory) hold, and the living brain's
@@ -212,6 +235,14 @@ def parser() -> argparse.ArgumentParser:
     grow.set_defaults(func=cmd_grow)
     state = common(sub.add_parser("status", help="how far the growth you asked for has come"))
     state.set_defaults(func=cmd_status)
+    speed = sub.add_parser("speed", help="for ./hbp fit --measure: time a brain here on one path (JSON out)")
+    speed.add_argument("--preset", default="", help="the brain: a preset (a new brain)")
+    speed.add_argument("--checkpoint", type=Path, default=None, help="the brain: a living one's config sidecar")
+    speed.add_argument("--path", default="cpu", help="cpu, or offload:cuda:N")
+    speed.add_argument("--modalities", default="", help="its senses (the life's)")
+    speed.add_argument("--tune", action="store_true",
+                       help="also the night's rows and the infancy's beings that learn the most a second here")
+    speed.set_defaults(func=cmd_speed)
     fits = sub.add_parser("fit", help="for ./hbp fit: the brain sizes a set of machines holds (JSON in, JSON "
                                       "out), and the living brain's nights there")
     fits.add_argument("--request", default="-", help="the machines and where each part runs, as ./hbp fit "

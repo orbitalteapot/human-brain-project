@@ -28,7 +28,9 @@ head (the row the chain must pass through when it comes home), who was held back
 
 **What stays home** (``stays_home``): the keys and tokens that open the house's other doors
 (the world's being token, the enrolled devices' keys, the research and page tokens, the
-visitors' join tokens; the rented machine is given tokens of its own), and the books ``./hbp
+visitors' join tokens; the rented machine is given tokens of its own), what it saw (the day's
+frames, archived or still raw) and its checkpoints' history (nothing on a trip reads them),
+and the books ``./hbp
 fetch`` fetches again where the internet is (``corpora/``, but for its journal and the owner's
 own books, ``corpora/text/learned`` and ``corpora/text/own``, which go). Coming home, what
 stays home is never overwritten.
@@ -73,6 +75,7 @@ import hashlib
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -89,8 +92,12 @@ VERSION = 1
 #: The life's own clone of the code, in its home (deploy/container/entry.sh).
 CLONE = "human-brain-project"
 #: What of the life's home stays home: its world's being token (.config), the enrolled devices'
-#: keys (.brain), and the research and page tokens (the rented machine is given its own).
-LIFE_STAYS = (".config", ".brain", f"{CLONE}/research/.token", f"{CLONE}/research/.page-token")
+#: keys (.brain), and the research and page tokens (the rented machine is given its own); and what
+#: it saw, the day's frames (``brain/embodiment/day_frames.py``: the archive, and any frames not yet
+#: archived), and its checkpoints' history (``brain/checkpoint.py``), which nothing on a trip reads
+#: and which would otherwise travel by the hundred GB (and be wiped by what comes back).
+LIFE_STAYS = (".config", ".brain", f"{CLONE}/research/.token", f"{CLONE}/research/.page-token",
+              "day-frames", ".cache/hbp/day-frames", f"{CLONE}/checkpoints/history")
 #: Its books stay home (./hbp fetch fetches them again there), but its journal and the owner's
 #: own books, which nothing fetches.
 BOOKS = f"{CLONE}/corpora"
@@ -815,6 +822,35 @@ def stretch(host: str, until: Optional[dt.datetime], command: Sequence[str], rec
     return rounds
 
 
+# ------------------------------------------------------------------ an infancy there
+def infancy_command(days: int, life_args: str = "", checkpoint: str = CHECKPOINT,
+                    more: Sequence[str] = ()) -> List[str]:
+    """run_life.py's command line for a newborn's infancy on the rented machine: its own options
+    (the life's ``LIFE_ARGS``, as at home), then its accelerated days, ``days`` of them, now, in the
+    reference house (four copies of it at once, the caregiver's hand fading: ``run_life.py``), and
+    nothing after them: it comes home to live its life there."""
+    return [sys.executable, "run_life.py", "--world", "inprocess", "--checkpoint", checkpoint,
+            *shlex.split(life_args or ""), "--accelerated-days", str(int(days)), "--grow-when", "now",
+            "--only-grow", *more]
+
+
+def infancy(host: str, command: Sequence[str], record=None,
+            run: Callable[[List[str]], int] = lambda words: subprocess.run(words).returncode,
+            log: Callable[[str], None] = print) -> int:
+    """A newborn's infancy on the rented machine (``./hbp trip out --infancy``): ``command``
+    (``infancy_command``) run once, its start and its end said to the record (``record``: the
+    writer, as the life) as ``night`` rows of the trip, as a training stretch's rounds are.
+    Returns its exit status."""
+    if record is not None:
+        record.event("night", {"phase": "infancy", "trip": host, "started": True})
+    log(f"[trip] infancy: {' '.join(command)}")
+    code = run(list(command))
+    log(f"[trip] infancy exited {code}")
+    if record is not None:
+        record.event("night", {"phase": "infancy", "trip": host, "exit": code})
+    return code
+
+
 def night_command(checkpoint: str = CHECKPOINT, state: str = STATE, journal: str = JOURNAL,
                   more: Sequence[str] = ()) -> List[str]:
     """night.py's command line for a round on the life's checkpoint, mind state and journal, its
@@ -872,6 +908,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     st.add_argument("--no-wait", action="store_true", help="exit when the stretch ends (default: wait, its "
                                                           "container kept, until ./hbp trip home stops it)")
     st.add_argument("more", nargs="*", help="more for night.py (after --)")
+    inf = sub.add_parser("infancy")
+    inf.add_argument("--host", required=True)
+    inf.add_argument("--days", type=int, default=2, help="its accelerated days there")
+    inf.add_argument("--socket", default=None, help="the record's writer (default $HBP_RECORD_SOCKET)")
+    inf.add_argument("--no-wait", action="store_true", help="exit when its infancy is over (default: wait, its "
+                                                            "container kept, until ./hbp trip home stops it)")
+    inf.add_argument("more", nargs="*", help="more for run_life.py (after --)")
     args = parser.parse_args(argv)
     try:
         if args.step == "plan":
@@ -910,6 +953,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     record.close()
             print(json.dumps({"rounds": rounds}), flush=True)
             while not args.no_wait:              # its stretch is over: it waits to be brought home
+                time.sleep(3600)
+        elif args.step == "infancy":
+            from brain.research.recorder import open_writer, writer_socket
+
+            record = open_writer(socket_path=args.socket) if writer_socket(args.socket) else None
+            try:
+                code = infancy(args.host, infancy_command(args.days, os.environ.get("LIFE_ARGS", ""),
+                                                          more=args.more), record=record)
+            finally:
+                if record is not None:
+                    record.close()
+            print(json.dumps({"infancy": code}), flush=True)
+            while not args.no_wait:              # grown up: it waits to be brought home
                 time.sleep(3600)
     except (TripError, OSError, ValueError) as error:
         print(json.dumps({"error": str(error)}))

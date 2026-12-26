@@ -353,13 +353,18 @@ def training_memory(cfg, batch: int, eight_bit: bool = True, encoders_here: bool
 # ------------------------------------------------------------------ sizing without files
 #: The donors' shapes, for sizing a brain whose donor is not on this machine. The run
 #: itself reads the donor's real ``config.json`` (``brain/regions/donor.py``) and the
-#: width follows it; these are only for counting before anything is fetched. They are
-#: the Qwen3.5 configurations as recalled where huggingface.co was not reachable, so
-#: TO VERIFY: the 9B's equals the installed ``transformers``' own ``Qwen3_5TextConfig``
-#: defaults; the 2B's reproduces the project's count for ``spark-donor`` (4.08B with the
-#: body a life gives it, 3.99B without).
+#: width follows it; these are only for counting before anything is fetched. Each was
+#: checked field by field against the model's published ``config.json`` on Hugging Face
+#: (Qwen/Qwen3.5-0.8B-Base, -2B-Base, -4B-Base and -9B, December 2026): width, feed-forward,
+#: layers, attention and key/value heads, linear-attention heads, tied embeddings. The 2B's
+#: reproduces the project's count for ``spark-donor`` (4.08B with the body a life gives it,
+#: 3.99B without).
 #: ``brain.hardware.sized`` prefers a cached config to this table whenever there is one.
 DONOR_SHAPES = {
+    # The family's smallest (``small-donor``; also the small cards' teacher in
+    # brain/teachers.py).
+    "0.8B": {"hidden": 1024, "intermediate": 3584, "layers": 24, "heads": 8, "kv_heads": 2,
+             "linear_k_heads": 16, "linear_v_heads": 16, "tie": True},
     "2B": {"hidden": 2048, "intermediate": 6144, "layers": 24, "heads": 8, "kv_heads": 2,
            "linear_k_heads": 16, "linear_v_heads": 16, "tie": True},
     "4B": {"hidden": 2560, "intermediate": 9216, "layers": 32, "heads": 16, "kv_heads": 4,
@@ -462,7 +467,7 @@ def sized(cfg):
                 arch = donor_architecture(name)
                 if arch is None:
                     raise
-                notes.append(f"donor {name}: its shape as recalled (DONOR_SHAPES; the run reads "
+                notes.append(f"donor {name}: its published shape (DONOR_SHAPES; the run reads "
                              f"its config.json)")
             hidden = int(arch["shape"]["hidden"])
             heads = max(int(cfg.transformer_heads), 1)

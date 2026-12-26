@@ -65,7 +65,7 @@ before it stops anything.
 
 | | Goes | Stays home |
 |---|---|---|
-| **The life's home** (its volume) | its own clone of the code; its checkpoint and every sidecar beside it (the night's ledger, the tuner, its schedule, its practice logs, its autobiography); every memory folder (people, life memory, episodes, diary, activities, addressee, computer); its journal (`corpora/text/learned`) and your own books (`corpora/text/own`); its workspace; its forks | its world's being token, the enrolled devices' keys, the research and page tokens (the rented machine is given its own); the books `./hbp fetch` fetches again there (`corpora/`) |
+| **The life's home** (its volume) | its own clone of the code; its checkpoint and every sidecar beside it (the night's ledger, the tuner, its schedule, its practice logs, its autobiography); every memory folder (people, life memory, episodes, diary, activities, addressee, computer); its journal (`corpora/text/learned`) and your own books (`corpora/text/own`); its workspace; its forks | its world's being token, the enrolled devices' keys, the research and page tokens (the rented machine is given its own); the books `./hbp fetch` fetches again there (`corpora/`); what it saw (the day's frames, `day-frames/` and any not yet archived) and the brain's history (`checkpoints/history/`): nothing on a trip reads them, and they would travel by the hundred GB ([data.md](data.md)) |
 | **The record** (its volume) | every day file of the chain, the sessions, the participants registry, the anchors' local copy, the verified prefix, alerts, replays | the research token, the visitors' join tokens |
 | **Settings** | the Spark's, with its night window and welfare rules (`welfare.toml`); no world, gateway, anchors, core shards, robot or battery there | the join codes and keys to your other machines, your API key |
 | **People** | everyone's words; the voice prints and face views of the owner, of the household (the house's AI roles) and of every researcher and guest who consented | the voice prints, voice views and face views (and the scores kept for their prints) of everyone else: people it met who are not registered (and anyone registered without a consent record), unless `--include-all-biometrics` |
@@ -199,6 +199,32 @@ ask the writer for them.
 **If it grew there beyond what the Spark trains in a night**, it comes home all the same: you
 chose to keep it whole and train less. It lives on the Spark at its new size, and its nights
 train what fits.
+
+## A newborn's infancy on a rented GPU
+
+Its infancy (`run_life.py`'s accelerated days: four copies of the reference house at once, a
+caregiver's hand fading from birth, each day lived and learned from as fast as the machine goes)
+is where it learns the most from the least wall time, and where a slow machine hurts most: on a
+CPU, or a CPU and an old card ([first-deployment.md](first-deployment.md)), an accelerated day
+takes days. So a **newborn** (no brain yet: `./hbp setup` and `./hbp fetch` done, never `./hbp up`)
+can live its infancy on a rented GPU and come home to start its life:
+
+```bash
+./hbp trip out --host me@gpu.rented.example --infancy --days 6   # a newborn: its infancy there
+./hbp trip status --remote                                        # "[grow] day 3 done ..."
+./hbp trip home                                                    # back, grown up: ./hbp up starts its life here
+```
+
+The trip is the same as any other (packed, sent through the gateway PC, the same image built
+there, the record's chain going on there, checked on the way home, the copy there deleted); only
+the work there differs: in place of the training stretch, `python -m brain.trip infancy` runs
+`run_life.py --only-grow --grow-when now --accelerated-days DAYS` once, with the life's own options
+(its preset and senses), at the rented card's size and speed (bf16, the 8-bit optimizer), and then
+waits to be brought home. `./hbp trip out --infancy` refuses a life that has a brain already: its
+infancy is behind it. Nothing personal exists yet for a newborn, so nothing is held back (the
+owner's enrolment, if done, goes with it as always). At home its schedule says its accelerated
+days are lived, so `./hbp up` starts it living in real time; its first nights at home train in RAM
+in fp32 with plain AdamW (a checkpoint written with another optimizer opens: `load_payload`).
 
 ## While it is away
 

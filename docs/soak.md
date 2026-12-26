@@ -600,8 +600,8 @@ moment vectors and the episodic rings do (scaled below).
 | logs beside the checkpoint (`*.jsonl`) | 47-436 B a tick | 17-157 MB | 6-57 GB | a file a day, earlier days in `<checkpoint>.logs/` (8); not copied into forks (D, fixed) |
 | `Mind.decisions` | 0.01-0.21 a tick | 4k-76k | | in memory the newest 1,024 (~2.5 MB, flat); the newest 20,000 in `.mind.decisions.log` (23-46 MB: cut back at twice that); every one in the decision log (8) |
 | transcript (`memory/episodes/transcripts`) | 0.02-0.29 turns a tick | 6k-106k turns: 1-14 MB | 0.3-5 GB | ~130 B a turn, appended at a save (8); in memory whole, ~300 B a turn: 2-32 MB a day, until a restart (open) |
-| episodic ring (`world.episodes`) | 0.008-0.07 episodes a tick | 3k-25k | full (1M) in 40 days to a year | then 5.4 GB a file at every save; two files (fix 1, F) |
-| checkpoint generations | 3 kept | | | 3 x (31-73 GB) with optimizer state |
+| episodic ring (`world.episodes`) | 0.008-0.07 episodes a tick | 3k-25k | full (1M) in 40 days to a year | then 5.4 GB a file at every save; two files (fix 1, F); what it lets go of goes to `world.episodes.archive/` ([data.md](data.md)) |
+| checkpoint generations | 3 kept | | | 3 x (31-73 GB) with optimizer state; and since [data.md](data.md), the history: a checkpoint a night for 7 nights, a week for 52 weeks, a month for good (hard links: 67 checkpoints after a year) |
 | a protocol experiment | 10-100 MB here (before D); its record after | the weights without optimizer state + the memory, while it runs | its record | was kept for ever (D, fixed: deleted once its rows are safe) |
 | episodic rings in RAM | | as written: 3k-25k episodes, 16-135 MB each | 5.4 GB each once full | the session's and the night trainer's; practice's and improve's hold the few they write; a fork's what it copied (9) |
 

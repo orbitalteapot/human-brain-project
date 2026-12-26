@@ -210,7 +210,11 @@ does. Now the code it runs is not its to write, and the gate is somewhere else.
   write none. The life's home above it is root's (0751), so the life cannot rename or replace
   the clone either. The folders the life does write (`checkpoints/`, `workspace/`, `corpora/`,
   `research/`, `experiments/`, all protected from self-change) are its own, 0700; so are
-  `.config`, `.brain` and `.cache` in its home. Its environment turns off Python's user site
+  `.config`, `.brain` and `.cache` in its home. Every library it loads keeps its cache in that
+  `.cache` (torch's, CUDA's JIT cache, Triton's, the XDG folders: the one list is
+  `deploy/caches.env`, which `./hbp` gives its container as an env file and `accounts.sh` its units
+  as `/etc/hbp/caches.env`; `./hbp check`'s "caches" says whether it can make them), never a new
+  folder in its home. Its environment turns off Python's user site
   (`PYTHONNOUSERSITE=1`), which would otherwise run a `.pth` of its own at every start. In the
   accounts' way its units also mount the clone read-only, its own folders excepted.
 * **Who runs the gate.** The deployment starts it, never the life: compose service

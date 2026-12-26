@@ -55,10 +55,10 @@ ENV DEBIAN_FRONTEND=noninteractive \
     TZ=Europe/Oslo
 
 # What the roles need besides Python: git (the life's own clone, its self-changes), ssh (the
-# daily anchor), nftables and setpriv (the web gateway's second wall), tzdata (the house's
-# clock), procps (status), ca-certificates.
+# daily anchor), rsync (the nightly backup, brain/backup.py), nftables and setpriv (the web
+# gateway's second wall), tzdata (the house's clock), procps (status), ca-certificates.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git openssh-client nftables util-linux procps tzdata \
+ && apt-get install -y --no-install-recommends git openssh-client rsync nftables util-linux procps tzdata \
         ca-certificates libgomp1 \
  && rm -rf /var/lib/apt/lists/*
 
@@ -140,6 +140,7 @@ RUN set -eu; \
                 /run/hbp-web-names:10002:10003:0750 /run/hbp-searxng:977:977:0750 /srv/hbp/models:0:0:0755 \
                 /srv/hbp/host:10011:10011:0700 /srv/hbp/gate-stage:10008:10005:2750 /run/hbp-gate:10005:10005:0755 \
                 /var/lib/hbp-selfchange:10008:10008:0700 /run/hbp-selfchange:10008:10008:0755 \
+                /srv/hbp/asr-cache:10011:10011:0700 \
                 /srv/hbp/gate/work:10005:10005:0700 /run/hbp-code:10006:10006:0755 \
                 /var/lib/hbp-code-relay:10006:10006:0750 /etc/hbp-code-relay:0:10006:0750 \
                 /var/lib/hbp-code-writer:10007:10007:0750 /etc/hbp-code-writer:0:10007:0750 \

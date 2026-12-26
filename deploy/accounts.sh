@@ -15,7 +15,8 @@
 #                 below), and in it its own checkpoints/, workspace/, corpora/, research/ (the
 #                 research API's token and the page's token only) and experiments/;
 #                 ~/.config/hbp (the world's being token: what it joins its world with; never
-#                 the admin token), ~/.brain (its devices), ~/.cache.
+#                 the admin token), ~/.brain (its devices), ~/.cache, ~/day-frames (what it
+#                 saw, kept for good: docs/data.md).
 #                 It cannot read the owner's home, the record, the anchors' key, or the
 #                 world's admin token.
 #   hbp-selfchange  the self-change gate's own process (brain/guard/gatekeeper.py,
@@ -163,7 +164,7 @@ run install -d -o hbp-record -g hbp-research -m 0700 "$RECORD_HOME/.ssh"
 # code above all); the gate's account may pass through it to that clone, and no further. Its own
 # folders there are its own.
 run install -d -o root -g hbp-life -m 0751 "$LIFE_HOME"
-for own in .config .brain .cache; do
+for own in .config .brain .cache day-frames; do
     run install -d -o hbp-life -g hbp-life -m 0700 "$LIFE_HOME/$own"
 done
 run install -d -o hbp-selfchange -g hbp-selfchange -m 0700 "$GATE_HOME"
@@ -289,6 +290,16 @@ for private in "$OWNER_HOME/.config/hbp" "$OWNER_HOME/.brain"; do
 done
 
 # ------------------------------------------------------------------ settings
+# Where the caches of the libraries the life loads go (deploy/caches.env, the one list: torch,
+# CUDA, Triton, the XDG folders): its own ~/.cache, never a new folder in its home, which is
+# root's. Root's, every account's to read; its units read it (EnvironmentFile), written again
+# every run from the list.
+if [ "$DRY" = 1 ]; then say "+ write $ETC/caches.env (deploy/caches.env, in the life's own .cache)"; else
+    sed "s#@CACHE@#$LIFE_HOME/.cache#g" "$HERE/caches.env" > "$ETC/caches.env.new"
+    chown root:root "$ETC/caches.env.new"
+    chmod 0644 "$ETC/caches.env.new"
+    mv -f "$ETC/caches.env.new" "$ETC/caches.env"
+fi
 if [ ! -e "$ETC/life.env" ]; then
     run install -o root -g hbp-life -m 0640 "$HERE/systemd/system/life.env.example" "$ETC/life.env"
     say "wrote $ETC/life.env from the example: edit WORLD and LIFE_ARGS (sudoedit $ETC/life.env)"

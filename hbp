@@ -22,7 +22,10 @@ brings it back (docs/trips.md). `./hbp offline` says how to cut this machine off
 fetch` and `./hbp up` have run (all but the gateway's own way out). `./hbp add` adds a machine
 and the roles it can run; `./hbp grow` grows the core into what the Spark now has.
 `./hbp visit` runs the Godot visit client on the PC you visit from (a desktop program, not a
-container), with your own join token: it needs no Docker there, only the repository. `./hbp fit`
+container), with your own join token: it needs no Docker there, only the repository.
+`./hbp backup --schedule nightly --to USER@HOST:PATH` backs everything up every night, after the
+night, to another machine of the house (brain/backup.py; `./hbp status` says when the last good one
+was), and `./hbp restore --from USER@HOST:PATH --night YYYY-MM-DD` brings a night back (docs/data.md). `./hbp fit`
 says which brain fits the machines there are (and --with / --without others), where each part
 runs and how its nights train; --apply sets it (docs/hardware.md, "Fit it to your machines").
 
@@ -58,7 +61,7 @@ REPO = Path(__file__).resolve().parent
 DEPLOY = REPO / "deploy"
 COMPOSE = DEPLOY / "compose.yaml"
 ROLES = ("spark", "world", "gpu", "gateway", "anchors", "all")
-NETS = ("life", "page", "record", "web", "world", "relay")
+NETS = ("life", "page", "record", "web", "world", "relay", "backup")
 #: Where the networks' /24s are taken from (each checked against the machine's own routes
 #: and Docker's networks first).
 POOL = ipaddress.ip_network("10.231.0.0/16")
@@ -69,6 +72,11 @@ DOOR_HEALTH = 18079
 #: The door's port for the record's jobs to the anchors' machine, on the record network's
 #: gateway only (the anchors' machine itself listens on 2222).
 ANCHOR_RELAY = 47422
+#: The door's port for the nightly backup to the backup machine's ssh (brain/backup.py), on the
+#: backup network's gateway only: that container's one way out.
+BACKUP_RELAY = 47423
+#: The nightly backup's folder in the owner's settings (its key, its known host, its outcome).
+BACKUP_STATE = "backup"
 #: The gateway PC's one port for the Spark (world/web_remote.py GATEWAY_PORT): the Spark's door
 #: listens on it on the web relay's network and passes it there.
 GATEWAY_PORT = 47480
@@ -149,7 +157,11 @@ def defaults() -> dict:
                   # Where the life lives: "house" (its world on the world PC) or "robot" (a robot
                   # body, through the robot role beside it: deploy/compose.robot.yaml; ./hbp body),
                   # and the robot's body file.
-                  "lives_in": "house", "robot_body": ""},
+                  "lives_in": "house", "robot_body": "",
+                  # What it keeps (docs/data.md): the brain's history ("DAYS,WEEKS,MONTHS", "off";
+                  # "" = 7,52,all), its frames ("all" or "sample"; "" = all), and the free space (GB)
+                  # under which it pauses ("" = 10). Set here, then ./hbp up.
+                  "checkpoint_history": "", "day_frames_keep": "", "disk_floor_gb": ""},
         "world": {"kind": "godot", "render": "", "asr": "", "library": "", "people": False, "display": "",
                   "args": ""},
         # The GPU PC's card ("32gb", "16gb", "12gb", "8gb-pascal": brain/machines.py GPU_PCS, what
@@ -161,6 +173,9 @@ def defaults() -> dict:
                 # address on the core link, the link, this machine's interface and address on it.
                 "core_join": "", "core_spark": "", "core_link": "", "core_iface": "", "core_address": ""},
         "anchors": {"key": "", "from": "", "port": 2222},
+        # The nightly backup (./hbp backup --schedule nightly --to USER@HOST:PATH, brain/backup.py):
+        # where to, when (the house's time, after the night), the nights kept there, the ssh port.
+        "backup": {"to": "", "at": "05:20", "keep": 30, "port": 22},
         # The gateway PC: the Spark's address(es), the only ones it answers (from the join code);
         # the writer of its code changes beside it: on (a key and a model given), the Claude model
         # the owner chose (no default), the budget a night and the prices it is costed at.
@@ -189,25 +204,30 @@ def merge(base: dict, given: dict) -> dict:
 
 
 def load(home: Optional[Path] = None, required: bool = True) -> dict:
-    """The settings in ``home``'s hbp.json, laid over ``defaults``.
-    Without the file: the defaults when ``required`` is false, else ./hbp stops and says to run
-    ./hbp setup first."""
+    """The settings in ``home``'s hbp.json, laid over ``defaults``, with the placement plan
+    (placement.json) under ``placement``. Without hbp.json: the defaults when ``required`` is
+    false, else ./hbp stops and says to run ./hbp setup first."""
     home = home or hbp_home()
     path = home / "hbp.json"
     if not path.exists():
         if required:
             raise SystemExit(f"No settings in {home}: run ./hbp setup ROLE first (docs/setup.md).")
-        return defaults()
-    return merge(defaults(), json.loads(path.read_text()))
+        out = defaults()
+    else:
+        out = merge(defaults(), json.loads(path.read_text()))
+    out["placement"] = load_placement(home)          # placement.json: where each part runs
+    return out
 
 
 def save(cfg: dict, home: Optional[Path] = None) -> Path:
     """Writes ``cfg`` to ``home``'s hbp.json, owner-only (the folder 0700, the file 0600), and
-    returns the file's path."""
+    returns the file's path. The placement plan it carries (``placement``) is placement.json's,
+    written by ``save_placement`` only."""
     home = home or hbp_home()
     home.mkdir(parents=True, exist_ok=True)
     os.chmod(home, 0o700)
-    return write_private(home / "hbp.json", json.dumps(cfg, indent=1, sort_keys=True) + "\n")
+    kept = {k: v for k, v in cfg.items() if k != "placement" and not k.startswith("_")}   # placement.json: its own
+    return write_private(home / "hbp.json", json.dumps(kept, indent=1, sort_keys=True) + "\n")
 
 
 def write_private(path: Path, text: str, mode: int = 0o600) -> Path:
@@ -244,8 +264,16 @@ def variant(cfg: dict) -> str:
 def image_tag(cfg: dict) -> str:
     """The tag of this machine's images (``hbp:TAG``): its variant, ``gpu`` or ``cpu``, but for a
     GPU PC whose card plan runs another image (brain/machines.py IMAGES): ``pascal``, the helpers'
-    image for a card older than Turing, which the main image's PyTorch has no code for."""
+    image for a card older than Turing, which the main image's PyTorch has no code for; and where
+    the placement plan holds the brain in this machine's RAM: ``cpu`` on the CPU alone, the brain's
+    card's image on the offload path. The parts on cards here may run another (``helper_tag``)."""
     var = variant(cfg)
+    mode = brain_on_host(cfg)
+    if var == "gpu" and mode:
+        # The brain in this machine's RAM (placement.json): on the CPU the main image's code runs
+        # from PyTorch's CPU build; on the offload path from the image whose PyTorch has its card's code.
+        brain = placed_here(cfg).get("brain") or {}
+        return "cpu" if mode == "cpu" else (brain.get("image") or "gpu")
     card = cfg["gpu"].get("card") or ""
     if var == "gpu" and card and "gpu" in roles_of(cfg):
         image = machines().GPU_PCS.get(card, {}).get("image", "gpu")
@@ -415,6 +443,27 @@ def _env_value(key: str, value) -> str:
     return text
 
 
+#: Where each container that loads torch or CUDA keeps its libraries' caches (deploy/caches.env):
+#: a folder of its account's own, never a new one in a home it does not own. The life's is in its
+#: home (root's; .cache is the life's: provisioning makes it); the GPU hosts' and core shards' in
+#: their home's volume; the speech recogniser's in a volume of its own (its home is not mounted).
+CACHES = DEPLOY / "caches.env"
+CACHE_ROOTS = {"life": "/srv/hbp/life/.cache", "host": "/srv/hbp/host/.cache", "asr": "/srv/hbp/asr-cache"}
+
+
+def cache_env(root: str, source: Path = CACHES) -> Dict[str, str]:
+    """deploy/caches.env with ``@CACHE@`` as ``root``: every cache variable of the libraries a
+    process loads (torch, CUDA, Triton, the XDG folders, ...), each in that one folder."""
+    out: Dict[str, str] = {}
+    for line in source.read_text(encoding="utf-8").splitlines():
+        if line.strip() and not line.startswith("#"):
+            name, _, value = line.partition("=")
+            if not value.startswith("@CACHE@"):
+                raise ValueError(f"{source}: {name} is not in the cache folder (@CACHE@): {value}")
+            out[name.strip()] = root + value[len("@CACHE@"):]
+    return out
+
+
 def env_file(values: Dict[str, object]) -> str:
     """``values`` as a file compose reads (``KEY=value`` lines, quoted where compose needs it:
     ``_env_value``), headed by a line saying where it comes from."""
@@ -452,6 +501,15 @@ def anchors_target(cfg: dict) -> str:
     return host_port(text.split("@", 1)[-1], cfg["anchors"].get("port") or 2222)
 
 
+def backup_target(cfg: dict) -> str:
+    """The backup machine's ssh, host:port, for the door's relay (empty: no nightly backup)."""
+    text = ((cfg.get("backup") or {}).get("to") or "").strip()
+    if not text or "spark" not in roles_of(cfg):
+        return ""
+    host = text.partition(":")[0].rpartition("@")[2]
+    return host_port(host, int((cfg.get("backup") or {}).get("port") or 22))
+
+
 def gateway_target(cfg: dict) -> str:
     """The gateway PC's host:port, for the door's relay (empty: none, or the gateway is here)."""
     if gateway_mode(cfg) != "relay":
@@ -474,6 +532,11 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
     page_gw, page_ip = net_hosts(nets["page"])
     record_gw, _ = net_hosts(nets["record"])
     relay = {"HBP_NET_RELAY": nets["relay"], "HBP_RELAY_GW": net_hosts(nets["relay"])[0]} if nets.get("relay") else {}
+    backup = cfg.get("backup") or {}
+    backup_env = {"HBP_NET_BACKUP": nets["backup"], "HBP_BACKUP_GW": net_hosts(nets["backup"])[0],
+                  "HBP_BACKUP_TO": backup.get("to") or "", "HBP_BACKUP_AT": backup.get("at") or "05:20",
+                  "HBP_BACKUP_KEEP": backup.get("keep") or 30,
+                  "HBP_BACKUP_VIA": f"backup-host:{BACKUP_RELAY}"} if nets.get("backup") else {}
     var = variant(cfg)
     tag = image_tag(cfg)
     world = cfg["world"]
@@ -524,6 +587,8 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
         "HBP_GATE_MEMORY": cfg["spark"].get("gate_memory") or "16g",
         "HBP_GATE_CPUS": cfg["spark"].get("gate_cpus") or "4",
         **relay,
+        # The nightly backup (brain/backup.py): its network, where to and when.
+        **backup_env,
         # The core link (a core shard here, or the life's way to its shards on the Spark).
         **core_env(cfg),
         # The gateway PC: its one port, and the Spark's address(es), the only ones it answers.
@@ -536,8 +601,8 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
 def world_args(cfg: dict) -> str:
     """The world server's extra arguments (HBP_WORLD_ARGS): where it sends speech to be
     recognised (the ASR host beside it when this machine is its GPU PC too and the owner named none;
-    never for the reference world, which hears typed words only), its library, and the owner's own
-    ``world.args``."""
+    never for the reference world, which hears typed words only), its library, lockstep and medium
+    quality where the placement plan says so, and the owner's own ``world.args``."""
     world = cfg["world"]
     words = []
     asr = (world.get("asr") or "").strip()
@@ -549,6 +614,17 @@ def world_args(cfg: dict) -> str:
         words += ["--asr", asr]
     if world.get("library"):
         words += ["--library", "http://library:8810"]
+    plan = cfg.get("placement") or {}
+    if plan.get("pace") == "lockstep":
+        # The brain thinks a moment slower than a tick (placement.json): the world waits for it.
+        words += ["--pace", "lockstep"]
+    entry = (plan.get("roles") or {}).get("world") or {}
+    if entry.get("card") not in (None, "cpu") and placed_here(cfg).get("world"):
+        words += ["--quality", "medium"]        # what a card of 8 GB holds (brain/machines.py WORLD_GB)
+        brain = plan.get("brain") or {}
+        card = str(entry["card"])
+        if brain.get("machine") == entry.get("machine") and card in brain_cards(brain) and card != str(brain.get("card")):
+            words += ["--rest-render"]          # its card is the brain's while every being sleeps
     if world.get("args"):
         words += shlex.split(world["args"])
     return " ".join(words)
@@ -584,12 +660,33 @@ def life_env(cfg: dict) -> Dict[str, object]:
     """What life.env holds: the life's command line (LIFE_ARGS: its preset and senses, the owner's
     ``--life-args``, then the code writer's socket, the robot's body and the core shards where those
     are on, so they come after and win), its world (ws://world:8800, or the robot role's socket), its
-    checkpoint and corpora, and the battery's settings."""
+    checkpoint and corpora, the battery's settings, and what it keeps where the owner chose (the
+    brain's history, its frames, the disk's floor: docs/data.md)."""
     spark = cfg["spark"]
     words = ["--preset", spark.get("preset") or "spark-donor", "--modalities", spark.get("modalities") or LIFE_MODALITIES,
              "--corpora", "corpora", "--host", "0.0.0.0", "--port", "8080",
              "--owner", cfg["owner"].get("avatar") or "Owner",
              "--being-token-file", "/srv/hbp/life/.config/hbp/world-being-token"]
+    mode = brain_on_host(cfg)
+    if mode:
+        # The brain in this machine's RAM (placement.json): on the CPU, or its heaviest layers on its
+        # pinned card (inside the life's container its only GPU, cuda:0); its world waits for it.
+        if mode == "cpu":
+            words += ["--device", "cpu", "--compute", "cpu"]
+        else:
+            # Inside its container its cards are cuda:0, cuda:1 ... by index; its day card first.
+            brain = placed_here(cfg).get("brain") or {}
+            cards = brain_cards(brain)
+            day = str(brain.get("card", cards[0] if cards else "0"))
+            inside = [f"cuda:{cards.index(c)}" for c in [day] + [c for c in cards if c != day] if c in cards]
+            words += ["--device", "cpu", "--compute", "offload:" + ",".join(inside or ["cuda:0"])]
+    if (cfg.get("placement") or {}).get("pace") == "lockstep":
+        words += ["--lockstep"]
+    tuning = (cfg.get("placement") or {}).get("tuning") or {}
+    if tuning and placed_here(cfg).get("brain"):
+        # The night's rows and the infancy's beings ./hbp fit --measure found learn the most a second.
+        words += ["--night-rows", str(int(tuning.get("night_rows") or 4)),
+                  "--beings", str(int(tuning.get("infancy_beings") or 4))]
     if spark.get("life_args"):
         words += shlex.split(spark["life_args"])
     if code_relay_on(cfg):
@@ -612,6 +709,10 @@ def life_env(cfg: dict) -> Dict[str, object]:
         "HBP_EXPERIMENTS": f"{LIFE_REPO}/experiments",
         "BATTERY_ARGS": spark.get("battery_args") or "",
         "HBP_BATTERY": "on" if spark.get("battery", True) else "off",
+        # What it keeps, where the owner chose other than the defaults (docs/data.md).
+        **{name: str(spark[key]) for key, name in (("checkpoint_history", "HBP_CHECKPOINT_HISTORY"),
+                                                    ("day_frames_keep", "HBP_DAY_FRAMES_KEEP"),
+                                                    ("disk_floor_gb", "HBP_DISK_FLOOR_GB")) if spark.get(key)},
     }
 
 
@@ -675,6 +776,13 @@ def door_conf(cfg: dict, docker_nets: Iterable[str] = ()) -> str:
         streams.append(f"""
   # The record's jobs to the anchors' machine (only from the record's network).
   server {{ listen {record_gw}:{ANCHOR_RELAY}; allow {nets['record']}; deny all; proxy_pass {anchors}; }}""")
+    backup = backup_target(cfg)
+    if backup and nets.get("backup"):
+        backup_gw, _ = net_hosts(nets["backup"])
+        streams.append(f"""
+  # The nightly backup to the backup machine's ssh (only from the backup's network).
+  server {{ listen {backup_gw}:{BACKUP_RELAY}; allow {nets['backup']}; deny all; proxy_timeout 6h;
+    proxy_pass {backup}; }}""")
     gateway = gateway_target(cfg)
     if gateway and nets.get("relay"):
         relay_gw, _ = net_hosts(nets["relay"])
@@ -842,15 +950,30 @@ OWNER_FILES = {
 
 def render(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> List[Path]:
     """Write every file compose reads from the settings (idempotent)."""
+    cfg["_home"] = str(home)                   # where compose.cards.yaml is (compose_files)
     home.mkdir(parents=True, exist_ok=True)
     os.chmod(home, 0o700)
     written = [write_private(home / "compose.env", env_file(compose_env(cfg, home, docker_nets)))]
     roles = roles_of(cfg)
+    # Each torch or CUDA container's caches, in a folder of its own (CACHE_ROOTS), where it runs:
+    # the life's on the Spark, the GPU hosts' and the speech recogniser's on a GPU PC (a core
+    # shard's too). None holds a secret: the containers read them.
+    for name, here in (("life", "spark" in roles), ("host", "gpu" in roles or core_shard_here(cfg)),
+                       ("asr", "gpu" in roles)):
+        if here:
+            written.append(write_private(home / f"caches-{name}.env", env_file(cache_env(CACHE_ROOTS[name])), 0o644))
     if "spark" in roles:
         # Readable by the containers that mount them (they hold no secret): the life reads
         # life.env (its settings), the door door.conf.
         written.append(write_private(home / "life.env", env_file(life_env(cfg)), 0o644))
         written.append(write_private(home / "door.conf", door_conf(cfg, docker_nets), 0o644))
+    overlay = cards_overlay(cfg)          # placement.json's cards for this machine's parts
+    if overlay is not None:
+        # JSON is YAML: compose reads it as it reads the others.
+        written.append(write_private(home / CARDS_FILE, "# Written by ./hbp from placement.json: which card each "
+                                     "part uses here.\n" + json.dumps(overlay, indent=1, sort_keys=True) + "\n"))
+    elif (home / CARDS_FILE).exists():
+        (home / CARDS_FILE).unlink()
     if gateway_mode(cfg):
         written.append(write_private(home / "web-gateway.toml", gateway_toml(cfg)))
     for name, on, text in (("code-writer.toml", code_writer_on(cfg), code_writer_toml),
@@ -916,13 +1039,17 @@ class Docker:
 
 def compose_files(cfg: dict) -> List[Path]:
     """The compose files this machine's settings take, base first, then each overlay that
-    applies: the GPU, the life's GPU (through CDI or NVIDIA's runtime hook), one machine, a display,
+    applies: the GPU (each part's own card where the placement plan pins them: compose.cards.yaml
+    beside the settings), the life's GPU (through CDI or NVIDIA's runtime hook), one machine, a display,
     the self-change sandbox, the gateway PC and its code writer, the core link or a core shard, the
     robot."""
     files = [COMPOSE]
-    if variant(cfg) == "gpu":
+    if variant(cfg) == "gpu" and cards_overlay(cfg) is not None:
+        # The plan pins each part to a card (or the CPU): its file in place of every card for all.
+        files.append(Path(cfg.get("_home") or hbp_home()) / CARDS_FILE)
+    elif variant(cfg) == "gpu":
         files.append(DEPLOY / "compose.gpu.yaml")
-        if "spark" in roles_of(cfg):
+        if "spark" in roles_of(cfg) and life_gpu(cfg):
             files.append(DEPLOY / ("compose.life-cdi.yaml" if life_gpu(cfg) == "cdi" else "compose.life-gpu.yaml"))
     if single(cfg):
         files.append(DEPLOY / "compose.all.yaml")
@@ -1417,23 +1544,212 @@ def machines():
     return module
 
 
+# ------------------------------------------------------------------ the placement plan
+#: placement.json, in the owner's settings on the main machine: where each part runs, in one place
+#: (docs/setup.md, "The placement plan"). ./hbp setup writes a first one where the cards cannot train
+#: the brain, ./hbp fit --apply writes the one fit chose, and ./hbp setup, up and fit read it.
+PLACEMENT = "placement.json"
+PLACEMENT_VERSION = 1
+#: The compose file ./hbp writes beside the settings from the plan's cards (``cards_overlay``).
+CARDS_FILE = "compose.cards.yaml"
+#: The parts the plan places (as ./hbp fit names them) and the service each is on a machine ("" for
+#: one that is not a service of this project: the household's models run under llama.cpp's server).
+PLACED = {"brain": "life", "world": "world", "senses": "features", "asr": "asr", "teacher": "teacher",
+          "people": "", "gateway": "gateway"}
+#: The brain's modes: resident (a Spark, or a card that trains it), offload (RAM, its heaviest
+#: layers on a card: brain/offload.py), cpu (RAM and the CPU alone).
+BRAIN_MODES = ("resident", "offload", "cpu")
+
+
+def load_placement(home: Path) -> dict:
+    """The placement plan in ``home`` (placement.json), {} without one; a file that cannot be read
+    is said and taken as none (nothing is placed by a broken plan)."""
+    path = home / PLACEMENT
+    if not path.exists():
+        return {}
+    try:
+        plan = json.loads(path.read_text())
+    except (OSError, ValueError) as error:
+        print(f"NOTE: {path} cannot be read ({error}): no placement plan is used.", file=sys.stderr)
+        return {}
+    return plan if isinstance(plan, dict) else {}
+
+
+def save_placement(home: Path, plan: dict) -> Path:
+    """Writes the placement plan to ``home``'s placement.json, owner-only; returns its path."""
+    home.mkdir(parents=True, exist_ok=True)
+    plan = dict(plan, version=PLACEMENT_VERSION)
+    return write_private(home / PLACEMENT, json.dumps(plan, indent=1, sort_keys=True) + "\n")
+
+
+def here_names(cfg: dict) -> set:
+    """The names this machine goes by in a placement plan: this, here, its host name (as ./hbp fit
+    names it) and the address the settings give it, lower case."""
+    names = {"this", "here", socket.gethostname().split(".")[0].lower()}
+    address = (cfg.get("spark") or {}).get("address") or ""
+    if address:
+        names.add(address.split(".")[0].lower())
+    return names
+
+
+def placed_here(cfg: dict) -> Dict[str, dict]:
+    """The parts the plan places on this machine: part -> its entry (``card``: a card's index as
+    nvidia-smi numbers them, or ``cpu``; ``image``: the image a card part runs, ``gpu`` or
+    ``pascal``; the brain's ``mode``)."""
+    plan = cfg.get("placement") or {}
+    names = here_names(cfg)
+    entries = dict(plan.get("roles") or {})
+    if plan.get("brain"):
+        entries["brain"] = plan["brain"]
+    return {part: entry for part, entry in entries.items()
+            if isinstance(entry, dict) and str(entry.get("machine") or "").split(".")[0].lower() in names}
+
+
+def brain_on_host(cfg: dict) -> str:
+    """How the brain lives here when the plan holds it in this machine's RAM: ``offload`` or ``cpu``;
+    "" otherwise (a Spark, a card that trains it, or not here)."""
+    mode = str((placed_here(cfg).get("brain") or {}).get("mode") or "")
+    return mode if mode in ("offload", "cpu") and "spark" in roles_of(cfg) else ""
+
+
+def card_pins(cfg: dict) -> Dict[str, str]:
+    """This machine's services and the card each is pinned to by the plan (an index, or ``cpu``):
+    the life on the offload path, the world, the feature host, the recogniser, the teacher."""
+    out = {}
+    for part, entry in placed_here(cfg).items():
+        service = PLACED.get(part)
+        if not service or service == "gateway" or (part == "brain" and entry.get("mode") != "offload"):
+            continue
+        out[service] = ",".join(brain_cards(entry)) if part == "brain" else str(entry.get("card", "cpu"))
+    return out
+
+
+def brain_cards(entry: dict) -> List[str]:
+    """The cards the plan gives the brain on the offload path (``cards``, by night and in its
+    infancy; else its one ``card``), as nvidia-smi numbers them, in order: by index, as the life's
+    container sees them (its CUDA counts them in PCI order)."""
+    cards = [str(c) for c in (entry.get("cards") or [entry.get("card", "0")]) if str(c) != "cpu"]
+    return sorted(dict.fromkeys(cards), key=lambda c: int(c) if c.isdigit() else 0)
+
+
+def helper_tag(cfg: dict) -> str:
+    """The image this machine's card parts run where the plan puts one on a card older than Turing
+    (``pascal``: the helpers' image); else the machine's own (``image_tag``)."""
+    for part, entry in placed_here(cfg).items():
+        if part in ("senses", "asr") and entry.get("card") not in (None, "cpu") and entry.get("image") == "pascal":
+            return "pascal"
+    return image_tag(cfg)
+
+
+def cards_overlay(cfg: dict) -> Optional[dict]:
+    """compose.cards.yaml's content where the plan pins this machine's parts to its cards (None
+    otherwise): each pinned service gets its one card (a device reservation by nvidia-smi's index;
+    inside, it is that service's only GPU, cuda:0) and its image; a part on the CPU gets no card and
+    runs on the CPU (HBP_DEVICE=cpu). It takes the place of compose.gpu.yaml and the life's GPU file,
+    which give every service every card."""
+    pins = card_pins(cfg)
+    if not pins or variant(cfg) != "gpu":
+        return None
+    helper = helper_tag(cfg)
+    services: Dict[str, dict] = {}
+    for service, card in sorted(pins.items()):
+        if card == "cpu":
+            services[service] = {"environment": {"HBP_DEVICE": "cpu"}}
+            continue
+        capabilities = (["gpu", "graphics", "compute", "utility", "display"] if service == "world"
+                        else ["gpu", "compute", "utility"])
+        entry: dict = {"deploy": {"resources": {"reservations": {"devices": [
+            {"driver": "nvidia", "device_ids": card.split(","), "capabilities": capabilities}]}}}}
+        if service in ("features", "asr", "teacher"):
+            entry["image"] = f"hbp:{helper}"
+            entry["environment"] = {"HBP_DEVICE": "cuda"}
+        if service == "life":
+            # Its cards in PCI order inside, as nvidia-smi numbers them outside (not fastest first).
+            entry["environment"] = {"NVIDIA_DRIVER_CAPABILITIES": "compute,utility", "CUDA_DEVICE_ORDER": "PCI_BUS_ID"}
+        services[service] = entry
+    return {"services": services}
+
+
+def placement_from_fit(result: dict, chosen: str, mode: str = "") -> dict:
+    """The placement plan for fit's answer (``./hbp fit --json``'s form): the brain's machine, mode
+    and card, each part's machine and card (an index, or ``cpu``) and the image a card part runs, the
+    world's pace and the preset chosen. ``mode`` (``cpu`` or ``offload``) overrides the path fit chose
+    for a brain held in RAM."""
+    plan_module = machines()
+    placement = result.get("placement") or {}
+    listed = {m["name"]: m for m in result.get("machines") or []}
+    core = placement.get("core")
+    path = mode or placement.get("path") or ""
+    brain: dict = {"machine": core, "mode": {"spark": "resident", "card": "resident"}.get(path, path)}
+    if path == "offload" and placement.get("brain_card"):
+        brain["card"] = placement["brain_card"].rsplit(":", 1)[1]
+        night = [c.rsplit(":", 1)[1] for c in placement.get("brain_night") or [] if c.startswith(f"{core}:")]
+        if len(night) > 1:
+            brain["cards"] = night            # by night and in its infancy: the world's card too
+    elif path == "cpu":
+        brain["card"] = "cpu"
+
+    def image(machine: str, index: str) -> str:
+        """The image a part on card ``index`` of ``machine`` runs (gpu, pascal; "" not known)."""
+        cards = (listed.get(machine) or {}).get("cards") or []
+        if not str(index).isdigit() or int(index) >= len(cards):
+            return ""
+        capability = plan_module.parse_capability(cards[int(index)].get("capability") or None)
+        return plan_module.image_for(capability) if capability else "gpu"
+
+    if brain.get("card") not in (None, "cpu"):
+        brain["image"] = image(core, brain["card"])
+    roles: Dict[str, Optional[dict]] = {}
+    for machine, by_card in (placement.get("cards") or {}).items():
+        for index, parts in by_card.items():
+            for part in parts:
+                if part != "brain":
+                    roles[part] = {"machine": machine, "card": index, "image": image(machine, index)}
+    for machine, parts in (placement.get("cpu_roles") or {}).items():
+        for part in parts:
+            roles[part] = {"machine": machine, "card": "cpu"}
+    for machine, parts in (placement.get("roles") or {}).items():
+        for part in parts:
+            if part in PLACED and part != "brain" and part not in roles:
+                roles[part] = {"machine": machine}
+    for part in placement.get("unplaced") or {}:
+        roles[part] = None
+    host = brain["mode"] in ("offload", "cpu")
+    plan = {"brain": brain, "roles": roles, "shards": list(placement.get("shards") or []),
+            "preset": chosen, "pace": "lockstep" if host else "realtime",
+            "written": dt.datetime.now().isoformat(timespec="seconds")}
+    tuned = result.get("tuning") or {}
+    if tuned:
+        # What ./hbp fit --measure found learns the most a second on the path chosen.
+        plan["tuning"] = {"night_rows": int((tuned.get("night") or {}).get("rows") or 4),
+                          "infancy_beings": int((tuned.get("infancy") or {}).get("beings") or 4)}
+    return plan
+
+
 def gpu_card(cfg: dict) -> str:
     """The GPU PC's plan by its card: what setup was told, else the old single GPU PC's."""
     return cfg["gpu"].get("card") or "12gb"
 
 
 def gpu_hosts(cfg: dict) -> List[str]:
-    """The GPU hosts this machine runs: features, teacher, asr (its card's, by default)."""
+    """The GPU hosts this machine runs: features, teacher, asr (what --hosts said, else the placement
+    plan's parts here, on a card or its CPU, else its card's)."""
     given = [h.strip() for h in (cfg["gpu"].get("hosts") or "").split(",") if h.strip()]
     if given == ["none"]:                     # a core shard alone: no GPU host here
         return []
+    placed = [PLACED[p] for p in ("senses", "teacher", "asr") if p in placed_here(cfg)]
+    if placed and not given:                  # the placement plan's, on a card or the CPU here
+        return placed
     return given or list(machines().GPU_PCS[gpu_card(cfg)]["hosts"])
 
 
 def life_gpu(cfg: dict) -> str:
-    """How the life gets the GPU: "cdi" or "runtime" (NVIDIA's hook); "" without one."""
-    if variant(cfg) != "gpu" or "spark" not in roles_of(cfg):
+    """How the life gets the GPU: "cdi" or "runtime" (NVIDIA's hook; always on the offload path,
+    its one card reserved by compose.cards.yaml); "" without one (the brain on the CPU alone)."""
+    if variant(cfg) != "gpu" or "spark" not in roles_of(cfg) or brain_on_host(cfg) == "cpu":
         return ""
+    if brain_on_host(cfg) == "offload":
+        return "runtime"                 # its one card, reserved in compose.cards.yaml
     return "cdi" if cfg["spark"].get("life_gpu") == "cdi" and cfg["spark"].get("gpu_cdi", True) else "runtime"
 
 
@@ -1514,8 +1830,8 @@ def ensure_cdi(cfg: dict, docker: Docker, interactive: bool) -> Optional[str]:
     NVIDIA's spec, nothing under /proc, where Docker and the toolkit have CDI; else NVIDIA's
     runtime hook, whose mount over /proc/driver/nvidia sends the gate's contained runs to the
     gate container. Records the choice and why in the settings; returns a note, or None."""
-    if variant(cfg) != "gpu" or "spark" not in roles_of(cfg):
-        return None
+    if variant(cfg) != "gpu" or "spark" not in roles_of(cfg) or brain_on_host(cfg):
+        return None                      # the brain in RAM (placement.json): no GPU, or its one card reserved
     spark = cfg["spark"]
     before = (spark.get("life_gpu"), spark.get("life_gpu_why"), spark.get("cdi_dir"))
     note: Optional[str] = None
@@ -1546,7 +1862,7 @@ def ensure_cdi(cfg: dict, docker: Docker, interactive: bool) -> Optional[str]:
 def role_profiles(cfg: dict) -> List[str]:
     """The compose profiles this machine starts, from its roles and settings: each of
     deploy/compose.yaml's services belongs to one (``gpu`` is the GPU PC's ASR host; ``gate``, ``robot``,
-    ``code-writer``, ``code-relay``, ``people``, ``library``, ``core`` only where they are on)."""
+    ``code-writer``, ``code-relay``, ``people``, ``library``, ``core``, ``backup`` only where they are on)."""
     out: List[str] = []
     roles = roles_of(cfg)
     if "spark" in roles:
@@ -1581,6 +1897,8 @@ def role_profiles(cfg: dict) -> List[str]:
             out.append("core")
     if "anchors" in roles:
         out.append("anchors")
+    if backup_target(cfg):
+        out.append("backup")                                   # the nightly backup (brain/backup.py)
     return out
 
 
@@ -1684,6 +2002,7 @@ def build(cfg: dict, docker: Docker, roles: Sequence[str], dirty: bool = False, 
     leaves the images that run, and the next ./hbp up, as they were. A GPU PC whose card the main
     image cannot run gets the helpers' image (``image_tag``): the same Dockerfile, its own torch."""
     var = image_tag(cfg)
+    second = helper_tag(cfg)                     # the parts on older cards here, when not the same image
     built: List[str] = []
 
     def run(command: List[str], image: str) -> None:
@@ -1718,6 +2037,12 @@ def build(cfg: dict, docker: Docker, roles: Sequence[str], dirty: bool = False, 
                       "--build-arg", f"VARIANT={var}", "--build-arg", f"TORCH_INDEX={index}", *torch_spec]
             run(["docker", "build", *extra, *secret, *common, "--build-arg", f"HBP_SOURCE={source}",
                  str(context)], f"hbp:{var}")
+            if second != var:                # the parts on older cards here (placement.json): their own torch
+                spec = machines().IMAGES[second]
+                run(["docker", "build", *extra, *secret, "-f", str(DEPLOY / "container" / "Dockerfile"),
+                     "--build-arg", f"BASE={cfg.get('base') or DEFAULT_BASE}", "--build-arg", f"VARIANT={second}",
+                     "--build-arg", f"TORCH_INDEX={spec['index']}", "--build-arg", f"TORCH_SPEC={spec['torch']}",
+                     "--build-arg", f"HBP_SOURCE={source}", str(context)], f"hbp:{second}")
             if "world" in roles:             # the same without the code (cached): the world's base
                 run(["docker", "build", "--quiet", *secret, *common, "--target", "deps", str(context)],
                     f"hbp-deps:{var}")
@@ -1741,12 +2066,15 @@ NEXT = "-next"
 
 def images_for(cfg: dict) -> List[str]:
     """The images this machine's roles run, as ./hbp build names them: hbp:TAG (``image_tag``)
-    for every role but the anchors', the world's own, the anchors' own."""
+    for every role but the anchors', the helpers' image where the placement plan puts a part on an
+    older card here (``helper_tag``), the world's own, the anchors' own."""
     var = image_tag(cfg)
     roles = roles_of(cfg)
     out = []
     if any(r in roles for r in ("spark", "world", "gpu", "gateway")):
         out.append(f"hbp:{var}")
+        if helper_tag(cfg) != var:
+            out.append(f"hbp:{helper_tag(cfg)}")
     if "world" in roles:
         out.append(f"hbp-world:{var}")
     if "anchors" in roles:
@@ -1844,6 +2172,8 @@ def cmd_setup(args) -> int:
             gpu["hosts"] = args.hosts
         if args.serves:
             gpu["preset"] = args.serves
+        if "spark" in every:                                   # cards that cannot train it: the brain in RAM
+            first_placement(cfg, home, args.preset or cfg["spark"].get("preset") or "")
         settle_card(cfg, args.card, bool(args.core_join))      # by its card's architecture: its plan, or why not
     if "spark" in every:
         cfg["owner"]["name"] = args.owner_name or cfg["owner"]["name"] or ask(
@@ -1971,13 +2301,46 @@ def cmd_setup(args) -> int:
     return 0
 
 
+def first_placement(cfg: dict, home: Path, preset: str = "") -> Optional[dict]:
+    """./hbp setup with the life and the gpu role here, where no placement plan is kept yet and no card
+    here trains the brain (older than Ampere: two GTX cards): the plan ./hbp fit would make of this
+    machine alone (brain/growth/fit.py ``place``: the brain in RAM, its heaviest layers on the strongest
+    card, the world on the next, the senses, the recogniser and the household's models where each fits,
+    else on the CPU), for ``preset``, saved to placement.json and said. None where a plan is kept, or
+    a card here trains the brain (then nothing changes)."""
+    if cfg.get("placement"):
+        return None
+    gpus = [g for g in _nvidia_gpus() if not g.get("unified")]
+    if not gpus or any(not machines().refusal("life", machines().parse_capability(g.get("capability")))
+                       for g in gpus if g.get("capability")):
+        return None
+    fit = fit_module()
+    resources = dict(machine_resources(), gpus=gpus)
+    listed = [fit_here(fit, resources)]
+    placement = fit.place(listed)
+    if placement.core is None:
+        return None
+    result = {"machines": [m.as_dict() for m in listed], "placement": placement.as_dict()}
+    plan = placement_from_fit(result, preset or cfg["spark"].get("preset") or "")
+    save_placement(home, plan)
+    cfg["placement"] = plan
+    print(f"No card here trains the brain (older than Ampere): it lives in this machine's RAM ({plan['brain']['mode']}"
+          + (f", its heaviest layers on card {plan['brain']['card']}" if plan["brain"].get("card") not in (None, "cpu")
+             else "") + f"). Where each part runs is in {home / PLACEMENT}:")
+    for line in fit.placement_lines(listed, placement):
+        print(line)
+    print("./hbp fit shows the sizes and speeds; ./hbp fit --measure times them here; ./hbp fit --apply changes it.")
+    return plan
+
+
 def settle_card(cfg: dict, given: str = "", core: bool = False) -> None:
     """./hbp setup with the gpu role: the card plan this machine follows, judged by its card's compute
     capability as nvidia-smi says it (brain/machines.py). A card the main image cannot run (older than
     Turing: a GTX 1080) is given the helpers' plan, 8gb-pascal, when no --card said otherwise, and is
     told so. Setup stops, saving nothing, with each reason, where the card cannot run the plan's image,
-    a GPU host it would run, a core shard (one set up before, or now: ``core``), or the life ("the
-    teacher needs Turing or newer: this card is Pascal (6.1); ..."). Without nvidia-smi the plan is
+    a GPU host it would run, a core shard (one set up before, or now: ``core``), or the life where the
+    placement plan does not hold it in RAM ("the teacher needs Turing or newer: this card is Pascal
+    (6.1); ..."). Without nvidia-smi the plan is
     judged by the card it is for (8gb-pascal: 6.1)."""
     plan = machines()
     gpu = cfg["gpu"]
@@ -2002,7 +2365,7 @@ def settle_card(cfg: dict, given: str = "", core: bool = False) -> None:
         problems.append(plan.refusal(host, capability))
     if core or gpu.get("core_join"):
         problems.append(plan.refusal("core", capability))
-    if "spark" in roles_of(cfg):
+    if "spark" in roles_of(cfg) and not brain_on_host(cfg):
         problems.append(plan.refusal("life", capability))
     problems = [why for why in problems if why]
     if problems:
@@ -2403,8 +2766,13 @@ def cmd_status(args) -> int:
     behind = images_behind(cfg, docker)
     if behind:
         print(f"\n{behind}")
+    kept, kept_warn = data_lines(cfg, home, docker)      # the nightly backup, and the disk (docs/data.md)
+    if kept:
+        print("\n" + "\n".join(kept))
     stopped: List[str] = []
     unwell = troubles(cfg, home, docker, stopped)
+    if kept_warn:
+        unwell = unwell + [line for line in kept if "WARNING" in line]
     if stopped:
         print(f"\nStopped: {', '.join(stopped)} (./hbp up starts {'it' if len(stopped) == 1 else 'them'} again)")
     if unwell:
@@ -2627,10 +2995,10 @@ def fit_module():
     return fit
 
 
-def fit_here(fit):
-    """This machine as it probes itself (``machine_resources``: nvidia-smi and /proc/meminfo), named
-    as it is called on the network."""
-    resources = machine_resources()
+def fit_here(fit, resources: Optional[dict] = None):
+    """This machine as it probes itself (``machine_resources``: nvidia-smi, /proc/meminfo and
+    /proc/cpuinfo), or as ``resources`` says, named as it is called on the network."""
+    resources = machine_resources() if resources is None else resources
     name = str(resources.get("host") or socket.gethostname()).split(".")[0] or "this"
     return fit.from_resources(name, resources, source="here")
 
@@ -2809,6 +3177,98 @@ def fit_result(fit, listed: list, placement, sizes: Optional[dict], why: str) ->
             "sizes": sizes, "sizes_why": why}
 
 
+#: How long one path's measurement may take, in seconds (a 4B brain built twice at its real size).
+MEASURE_SECONDS = 3600
+
+
+def measure_paths(resources: dict) -> List[dict]:
+    """The paths ./hbp fit --measure times here: the CPU, and the offload path on each card an image
+    here runs on (brain/machines.py ``image_for``: Maxwell, 5.0, and newer), each with the image it
+    runs from (``tag``) and the card's index as nvidia-smi numbers it."""
+    plan = machines()
+    out = [{"label": "cpu", "path": "cpu", "tag": "cpu", "card": None}]
+    for index, gpu in enumerate(g for g in resources.get("gpus") or [] if not g.get("unified")):
+        capability = plan.parse_capability(gpu.get("capability"))
+        image = plan.image_for(capability) if capability else "gpu"
+        if image:
+            out.append({"label": f"offload on card {index} ({gpu.get('name')})", "path": "offload:cuda:0",
+                        "tag": image, "card": index})
+    return out
+
+
+def measure_command(cfg: Optional[dict], docker: Optional["Docker"], way: dict, preset: str) -> Tuple[List[str], dict]:
+    """The command that times ``preset`` on one path (``python -m brain.growth speed``), and its
+    environment: in a one-off container of the path's image where Docker has it (no network, the
+    models read-only, only that card), else with this machine's own Python (only that card seen)."""
+    words = ["python", "-m", "brain.growth", "speed", "--preset", preset, "--path", way["path"], "--tune"]
+    if cfg is not None:
+        words += ["--modalities", cfg["spark"].get("modalities") or LIFE_MODALITIES]
+    image = None
+    if cfg is not None and docker is not None:
+        # The CPU runs from any image here (hbp:cpu first); a card from the image with its code.
+        wanted = ([f"hbp:{way['tag']}"] if way["tag"] != "cpu" else
+                  list(dict.fromkeys(["hbp:cpu", f"hbp:{image_tag(cfg)}", f"hbp:{helper_tag(cfg)}"])))
+        image = wanted[0] if docker.dry else next(
+            (w for w in wanted if docker.run(["docker", "image", "inspect", w], check=False,
+                                             capture=True).returncode == 0), None)
+    if image is not None:
+        command = ["docker", "run", "--rm", "--network", "none", "--tmpfs", "/tmp:size=8g",
+                   "-v", f"{cfg['project']}_models:/srv/hbp/models:ro", "-w", "/opt/hbp/code"]
+        if way["card"] is not None:
+            command += ["--gpus", f"device={way['card']}"]
+        return [*command, image, "run", *words], {}
+    environ = dict(os.environ, CUDA_VISIBLE_DEVICES="" if way["card"] is None else str(way["card"]))
+    return [sys.executable, *words[1:]], environ
+
+
+def fit_measure(cfg: Optional[dict], docker: Optional["Docker"], preset: str) -> List[dict]:
+    """./hbp fit --measure: ``preset`` timed here on every path ``measure_paths`` finds, one after
+    another, each as its own process (so one path's memory is the next one's again); each answer the
+    speed's JSON (``brain.growth.speed.Speed``) with its label and card, or the error it ended with."""
+    out = []
+    for way in measure_paths(machine_resources()):
+        print(f"Measuring {preset} here: {way['label']} (a few minutes)...", file=sys.stderr, flush=True)
+        command, environ = measure_command(cfg, docker, way, preset)
+        if docker is not None and docker.dry:
+            docker.say(command)
+            continue
+        try:
+            done = subprocess.run(command, text=True, capture_output=True, cwd=REPO, timeout=MEASURE_SECONDS,
+                                  env=environ or None)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            out.append({"label": way["label"], "card": way["card"], "error": str(error)})
+            continue
+        lines = [line for line in (done.stdout or "").splitlines() if line.startswith("{")]
+        answer = json.loads(lines[-1]) if lines else {"error": (done.stderr or "no answer").strip()[-400:]}
+        out.append(dict(answer, label=way["label"], card=way["card"]))
+    return out
+
+
+def measured_lines(measured: Sequence[dict]) -> List[str]:
+    """--measure's answers for the owner: each path's seconds a moment (against the 0.2 s a tick has)
+    and windows a night, or why it did not run; the fastest marked."""
+    ok = [m for m in measured if "moment" in m]
+    fastest = min(ok, key=lambda m: m["moment"], default=None)
+    out = ["", "Measured here (random weights, the real size):"]
+    for m in measured:
+        if "moment" not in m:
+            out.append(f"  {m['label']}: did not run: {m.get('error')}")
+            continue
+        world = "real time" if m["real_time"] else f"the world {m['slowdown']:.0f}x slower than real time (lockstep)"
+        out.append(f"  {m['label']}: {m['moment']:.2f} s a moment ({world}); {m['night_window']:.1f} s a night window, "
+                   f"{m['night_windows']:,} windows a night" + ("   <- fastest" if m is fastest else ""))
+        tuning = m.get("tuning") or {}
+        if tuning:
+            night, infancy = tuning.get("night") or {}, tuning.get("infancy") or {}
+            out.append(f"    learns the most a second here at {night.get('rows')} rows a night step "
+                       f"({night.get('windows_per_hour', 0):,} windows an hour) and {infancy.get('beings')} beings in its "
+                       f"infancy ({infancy.get('world_hours_per_hour', 0):.2f} hours of world time lived an hour)")
+    if fastest is not None:
+        out.append(f"./hbp fit --apply --measure takes the fastest ({fastest['label']}); --path cpu or offload "
+                   f"chooses another.")
+    return out
+
+
 def cmd_fit(args) -> int:
     """./hbp fit: the machines there are (this one, every enrolled one as it last reported, and --with
     / --without for "what if"), where each part runs, which brain fits them and how its nights train;
@@ -2840,6 +3300,18 @@ def cmd_fit(args) -> int:
         raise SystemExit(f"--preset {args.preset}: not one fit counted ({', '.join(rows) or 'none'})")
     changes, commands = fit_changes(cfg, result, chosen)
     result["apply"] = {"preset": chosen, "changes": changes, "commands": commands, "applied": False}
+    if getattr(args, "measure", False):
+        brain = chosen or (cfg or defaults())["spark"].get("preset") or "spark-donor"
+        result["measured"] = fit_measure(cfg, docker, brain)
+        fastest = min((m for m in result["measured"] if "moment" in m), key=lambda m: m["moment"], default=None)
+        if fastest is not None and fastest.get("tuning"):
+            result["tuning"] = fastest["tuning"]           # the night's rows and the infancy's beings there
+        if fastest is not None and not args.path:
+            args.path = "cpu" if fastest["card"] is None else "offload"
+            if fastest["card"] is not None:              # the card that measured fastest computes it
+                here = next((m for m in result["machines"] if m.get("source") == "here"), None)
+                if here is not None:
+                    result["placement"]["brain_card"] = f"{here['name']}:{fastest['card']}"
     joined = (load_machines(home).get("this") or {}).get("spark") if cfg is not None else ""
     if joined and "spark" not in roles_of(cfg) and not args.json:
         print(f"This machine is part of the brain at {joined.rsplit(':', 1)[0]}: ./hbp fit there counts every "
@@ -2847,6 +3319,9 @@ def cmd_fit(args) -> int:
     if not args.json:
         for line in fit.result_lines(result):
             print(line)
+        if result.get("measured"):
+            for line in measured_lines(result["measured"]):
+                print(line)
     if args.apply:
         result["apply"]["applied"] = fit_apply(cfg, home, result, chosen, args)
     elif not args.json and (changes or commands):
@@ -2861,10 +3336,43 @@ def cmd_fit(args) -> int:
     return 0
 
 
+def plan_lines(plan: dict) -> List[str]:
+    """A placement plan in lines for the owner: the brain's machine and mode (and card), then each
+    part's machine and card, or that it is not placed."""
+    if not plan:
+        return ["  (none: each machine's own settings decide)"]
+    brain = plan.get("brain") or {}
+    card = brain.get("card")
+    out = [f"  brain: {brain.get('machine')}, {brain.get('mode') or '?'}"
+           + (f" (card {card}{', ' + brain['image'] + ' image' if brain.get('image') else ''})"
+              if card not in (None, "cpu") else "")]
+    for part, entry in sorted((plan.get("roles") or {}).items()):
+        if entry is None:
+            out.append(f"  {part}: not placed")
+        else:
+            where = entry.get("card")
+            out.append(f"  {part}: {entry.get('machine')}"
+                       + ("" if where is None else ", its CPU" if where == "cpu" else f", card {where}"))
+    if plan.get("pace"):
+        out.append(f"  the world's pace: {plan['pace']}")
+    if plan.get("tuning"):
+        out.append(f"  measured to learn the most a second: {plan['tuning']['night_rows']} rows a night step, "
+                   f"{plan['tuning']['infancy_beings']} beings in its infancy")
+    return out
+
+
+def _plan_core(plan: dict) -> dict:
+    """What a plan places (its brain, parts, shards, pace), without when it was written: what
+    decides whether it changed."""
+    return {k: v for k, v in (plan or {}).items() if k in ("brain", "roles", "shards", "pace", "tuning")}
+
+
 def fit_apply(cfg: Optional[dict], home: Path, result: dict, chosen: str, args) -> bool:
-    """--apply: says each change to this machine's settings and what to run elsewhere, then, with the
-    owner's yes (at a terminal, or --yes), writes only those settings (and the files compose reads).
-    A living brain's size is never changed here. Returns whether anything was written."""
+    """--apply: says each change to this machine's settings, the placement plan it writes
+    (placement.json: where each part runs; --path cpu or offload chooses how a brain held in RAM
+    computes) and what to run elsewhere, then, with the owner's yes (at a terminal, or --yes), writes
+    only those (and the files compose reads). A living brain's size is never changed here. Returns
+    whether anything was written."""
     plan = result["apply"]
     say = (lambda text: print(text, file=sys.stderr)) if args.json else print
     living = (result.get("sizes") or {}).get("brain")
@@ -2877,14 +3385,26 @@ def fit_apply(cfg: Optional[dict], home: Path, result: dict, chosen: str, args) 
     sized = {r["preset"]: r for r in (result.get("sizes") or {}).get("rows") or []}
     if chosen in sized and not sized[chosen]["fits"] and not living:
         say(f"\nNOTE: {chosen} does not fit these machines whole: {sized[chosen]['night']['reason']}")
-    if not plan["changes"]:
+    placing = None
+    # Only for a set this machine is in: a "what if" without it, or a trip, places nothing here.
+    here = any(m.get("source") == "here" and m.get("counted") for m in result.get("machines") or [])
+    if here and (result.get("placement") or {}).get("core") and not (result.get("placement") or {}).get("trip"):
+        placing = placement_from_fit(result, chosen or cfg["spark"].get("preset") or "", getattr(args, "path", ""))
+        if _plan_core(placing) == _plan_core(cfg.get("placement") or {}):
+            placing = None
+    if not plan["changes"] and placing is None:
         say("\n--apply: nothing to change in this machine's settings.")
         for command in plan["commands"]:
             say(f"  {command}")
         return False
-    say(f"\n--apply changes in {home / 'hbp.json'}:")
+    if plan["changes"]:
+        say(f"\n--apply changes in {home / 'hbp.json'}:")
     for change in plan["changes"]:
         say(f"  {change['setting']}: {change['from'] or '(unset)'} -> {change['to']}   ({change['why']})")
+    if placing is not None:
+        say(f"\n--apply writes where each part runs, {home / PLACEMENT}:")
+        for line in plan_lines(placing):
+            say(line)
     for command in plan["commands"]:
         say(f"  then, said and not run here: {command}")
     if not ((args.yes or tty()) and confirm("Change these?", True, args.yes)):
@@ -2894,8 +3414,12 @@ def fit_apply(cfg: Optional[dict], home: Path, result: dict, chosen: str, args) 
         section, key = change["setting"].split(".", 1)
         cfg[section][key] = change["to"]
     save(cfg, home)
+    if placing is not None:
+        save_placement(home, placing)
+        cfg["placement"] = placing
     render(cfg, home)
-    say("Changed. Next: ./hbp fetch (the models the preset asks for), then ./hbp up.")
+    say("Changed. Next: ./hbp fetch (the models the preset asks for), then ./hbp up"
+        + (" (./hbp build first: the images follow where each part runs)" if placing is not None else "") + ".")
     return True
 
 
@@ -3071,7 +3595,8 @@ def _nvidia_gpus() -> List[dict]:
 
 def machine_resources() -> dict:
     """What this machine has: cores, memory, GPUs (nvidia-smi; a unified GPU counts the
-    machine's memory). Read here, by its owner; nothing is sent anywhere."""
+    machine's memory) and its CPU (/proc/cpuinfo: its model, vector width, bf16). Read here, by its
+    owner; nothing is sent anywhere."""
     memory = 0.0
     try:
         for line in Path("/proc/meminfo").read_text().splitlines():
@@ -3087,7 +3612,15 @@ def machine_resources() -> dict:
         if gpu["unified"]:
             gpu["memory_gib"] = memory
     return {"host": socket.gethostname(), "cores": os.cpu_count() or 0, "memory_gib": round(memory, 1),
-            "gpus": gpus, "docker": shutil.which("docker") is not None}
+            "gpus": gpus, "docker": shutil.which("docker") is not None, "cpu": compute_module().cpu_info()}
+
+
+def compute_module():
+    """brain/compute.py: where the life's brain computes (standard library only at import)."""
+    if str(REPO) not in sys.path:
+        sys.path.insert(0, str(REPO))
+    from brain import compute
+    return compute
 
 
 def largest_gpu(resources: dict) -> dict:
@@ -4411,8 +4944,140 @@ def backup_volumes(cfg: dict) -> List[str]:
     return out
 
 
+BACKUP_SOURCE = REPO / "brain" / "backup.py"
+DISKSPACE_SOURCE = REPO / "brain" / "diskspace.py"
+
+
+def _by_path(name: str, path: Path):
+    """A module of the repository loaded by its path (standard library only, as ./hbp)."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(name, str(path))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def backup_module():
+    """brain/backup.py: the nightly backup's own words (where it goes, what it did)."""
+    return _by_path("hbp_backup", BACKUP_SOURCE)
+
+
+def diskspace_module():
+    """brain/diskspace.py: free space, how fast it goes, the days left."""
+    return _by_path("hbp_diskspace", DISKSPACE_SOURCE)
+
+
+def home_addresses(host: str) -> Tuple[List[str], List[str]]:
+    """``host``'s addresses, and those of them that are not the home network's (``HOME_V4``,
+    ``HOME_V6``): the nightly backup goes to a machine of the house, never over the internet."""
+    try:
+        found = sorted({info[4][0] for info in socket.getaddrinfo(host, None)})
+    except OSError:
+        return [], []
+    home = [ipaddress.ip_network(n) for n in (*HOME_V4, *HOME_V6)]
+    away = [a for a in found if not any(ipaddress.ip_address(a.split("%")[0]) in n for n in home
+                                        if n.version == ipaddress.ip_address(a.split("%")[0]).version)]
+    return found, away
+
+
+def backup_target_of(cfg: dict, home: Path, given: str = "", interactive: bool = False):
+    """The backup machine as ./hbp reaches it from this machine (``brain.backup.Target``): ``given``
+    (USER@HOST:PATH) or the scheduled one, with the backup's key and known host where they are."""
+    B = backup_module()
+    user, host, path = B.parse_target(given or (cfg.get("backup") or {}).get("to") or "")
+    import getpass
+
+    state = home / BACKUP_STATE
+    key = state / B.KEY
+    target = B.Target(user or getpass.getuser(), host, path, port=int((cfg.get("backup") or {}).get("port") or 22),
+                      key=str(key) if key.is_file() else "",
+                      known_hosts=str(state / B.KNOWN_HOSTS) if state.is_dir() else "", alias=host)
+    if interactive:
+        target.batch = False
+    return target
+
+
+def schedule_backup(args) -> int:
+    """./hbp backup --schedule nightly --to USER@HOST:PATH (or --off, or --now): the nightly backup
+    (brain/backup.py) to another machine of the house, by the Spark's clock after the night. It
+    makes the backup's own ssh key, says how to let it in there, tries the connection, and saves
+    the setting; ./hbp up starts its clock."""
+    cfg, home, docker = prepared(args)
+    if "spark" not in roles_of(cfg):
+        raise SystemExit("The nightly backup runs on the Spark, where the life and its record are.")
+    B = backup_module()
+    state = home / BACKUP_STATE
+    if args.off:
+        was = cfg["backup"].get("to") or ""
+        cfg["backup"]["to"] = ""
+        save(cfg, home)
+        render(cfg, home, docker_subnets(docker))
+        docker.run([*compose(cfg, home, [*role_profiles(cfg), "backup"]), "rm", "-sf", "backup"], check=False)
+        print("No nightly backup any more" + (f": the nights already at {was} stay there, as they are."
+                                             if was else "."))
+        return 0
+    if args.now:
+        if not cfg["backup"].get("to"):
+            raise SystemExit("No nightly backup is set: ./hbp backup --schedule nightly --to USER@HOST:PATH first.")
+        done = docker.run([*compose(cfg, home, role_profiles(cfg)), "run", "--rm", "--no-deps", "backup", "run",
+                           "python", "-m", "brain.backup", "nightly", "--sources", "/srv/hbp/backup-sources",
+                           "--state", "/srv/hbp/backup-state", *(["--full"] if args.full else [])], check=False)
+        print(B.describe_status(B.read_status(state))[0])
+        return done.returncode
+    if args.schedule != "nightly" or not args.to:
+        raise SystemExit("./hbp backup --schedule nightly --to USER@HOST:PATH (a machine of the house: the 32 GB "
+                         "PC, a NAS), or --off")
+    try:
+        user, host, path = B.parse_target(args.to)
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+    found, away_ = home_addresses(host)
+    if away_ or (not found and not args.yes):
+        raise SystemExit(f"{host} is {'at ' + ', '.join(away_) if away_ else 'not found here'}: the nightly backup "
+                         f"goes to a machine of the house, on the home network, never over the internet. Give its "
+                         f"name or address on the home network.")
+    import getpass
+
+    user = user or getpass.getuser()
+    state.mkdir(parents=True, exist_ok=True)
+    os.chmod(state, 0o700)
+    key = state / B.KEY
+    if not key.exists() and not docker.dry:
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", f"hbp-backup@{machine_name(cfg)}",
+                        "-f", str(key)], check=True)
+    cfg["backup"].update(to=f"{user}@{host}:{path}", at=args.at or cfg["backup"].get("at") or "05:20",
+                         keep=int(args.keep or cfg["backup"].get("keep") or B.KEEP),
+                         port=int(args.port or cfg["backup"].get("port") or 22))
+    save(cfg, home)
+    render(cfg, home, docker_subnets(docker))
+    public = (state / (B.KEY + ".pub")).read_text().strip() if (state / (B.KEY + ".pub")).exists() else "(the key)"
+    spark = (cfg["spark"].get("address") or "").strip()
+    only = f'from="{spark}",' if spark else ""
+    print(f"The nightly backup: at {cfg['backup']['at']} (the house's time, after the night), everything ./hbp backup "
+          f"covers to {user}@{host}:{path}, the last {cfg['backup']['keep']} nights kept there.\n\n"
+          f"Let its key in on {host}, once, as {user} (its own key: it can do nothing else from here):\n"
+          f"  echo '{only}restrict {public}' >> ~/.ssh/authorized_keys\n"
+          f"  mkdir -p {path}     # on a disk that keeps extended attributes (ext4, XFS, btrfs, ZFS); rsync installed")
+    target = backup_target_of(cfg, home)
+    test = None if docker.dry or not key.exists() else target.run(f"mkdir -p {shlex.quote(path)} && command -v rsync",
+                                                                  check=False)
+    if test is not None and test.returncode == 0:
+        print(f"\n{host} let it in, and has rsync: ./hbp up starts its clock (./hbp backup --now to make one now).")
+    else:
+        print(f"\nNot let in on {host} yet{': ' + (test.stderr or '').strip()[-200:] if test is not None else ''}. "
+              f"Once it is: ./hbp up (it starts the backup's clock), and ./hbp backup --now to try it.")
+    return 0
+
+
 def cmd_backup(args) -> int:
-    """A stopped life's volumes and your settings into DIR (docs/operations.md, section 9)."""
+    """A stopped life's volumes and your settings into DIR (docs/operations.md, section 9); or the
+    nightly backup's schedule (``schedule_backup``: --schedule nightly --to, --off, --now)."""
+    if args.schedule or args.off or args.now:
+        return schedule_backup(args)
+    if not args.dir:
+        raise SystemExit("./hbp backup DIR (a stopped life, into DIR), or ./hbp backup --schedule nightly --to "
+                         "USER@HOST:PATH (every night, to another machine of the house)")
     cfg, home, docker = prepared(args)
     target = Path(args.dir).expanduser().resolve() / f"hbp-{dt.date.today().isoformat()}"
     if target.exists():                                  # a second backup today: beside the first
@@ -4467,6 +5132,11 @@ def cmd_restore(args) -> int:
     compose would (with its labels, so ./hbp up takes it as its own) and fills it from its tar, as
     root in a container with no network. It ends by saying what to do before ./hbp up: the
     withdrawals made since the backup, again, and the anchors re-baselined."""
+    if args.source:
+        return restore_night(args)
+    if not args.dir:
+        raise SystemExit("./hbp restore DIR (what ./hbp backup DIR wrote), or ./hbp restore --from USER@HOST:PATH "
+                         "--night YYYY-MM-DD (a night of the nightly backup)")
     home = hbp_home()
     source = Path(args.dir).expanduser().resolve()
     if not source.is_dir() or not any(source.glob("*.tar")):
@@ -4503,6 +5173,123 @@ def cmd_restore(args) -> int:
     print(f"Restored. Before the life starts: run every withdrawal made since that backup again{anchors} "
           f"(docs/operations.md, section 9). Then ./hbp up.")
     return 0
+
+
+def restore_night(args) -> int:
+    """./hbp restore --from USER@HOST:PATH [--night YYYY-MM-DD]: one of the nightly backup's nights
+    (the newest without --night) back into this machine's volumes, owners and modes as they were;
+    on a machine with no settings (a new disk), its settings and tokens first (with your own ssh
+    to that machine). Then as ``cmd_restore``: refused, before stopping anything, where a volume
+    already holds a life (unless --force); each volume emptied and filled from that night, as root
+    in a container of the image on this machine's network (straight to the backup machine)."""
+    home = hbp_home()
+    B = backup_module()
+    cfg_now = load(home, required=False) if (home / "hbp.json").exists() else defaults()
+    try:
+        target = backup_target_of(cfg_now, home, args.source, interactive=not (home / BACKUP_STATE / B.KEY).is_file())
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+    try:
+        there = B.nights(target)
+    except B.BackupFailed as error:
+        raise SystemExit(f"The backup machine did not answer: {error}") from None
+    if not there:
+        raise SystemExit(f"No whole night at {args.source}.")
+    chosen = [n for n in there if n.split(".")[0] == args.night] if args.night else there
+    if not chosen:
+        raise SystemExit(f"No night {args.night} at {args.source}; there: {', '.join(there[-10:])}"
+                         + (f" (and {len(there) - 10} older)" if len(there) > 10 else ""))
+    night = chosen[-1]
+    if not (home / "hbp.json").exists():
+        home.mkdir(parents=True, exist_ok=True)
+        os.chmod(home, 0o700)
+        got = subprocess.run(target.rsync("-a", target.remote(f"{night}/settings") + "/", f"{home}/"))
+        if got.returncode != 0 or not (home / "hbp.json").exists():
+            raise SystemExit(f"The night {night}'s settings did not come back ({got.returncode}).")
+        print(f"Your settings and tokens are back in {home} (from the night {night}).")
+        target = backup_target_of(load(home), home, args.source)
+    cfg, home, docker = prepared(args)
+    missing = missing_images(cfg, docker)
+    if missing:
+        raise SystemExit(f"The images are not here yet ({', '.join(missing)}): ./hbp build first (it takes your "
+                         f"settings as they are), then ./hbp restore --from {args.source} --night {night} again.")
+    image = images_for(cfg)[0] if images_for(cfg) else "hbp-anchors:local"
+    held = set(target.run(f"ls -1A {shlex.quote(target.path + '/' + night)}").stdout.split())
+    volumes = [v for v in backup_volumes(cfg) if v in held]
+    taken = [] if args.force else [
+        f"{cfg['project']}_{v}" for v in volumes
+        if docker.run(["docker", "volume", "inspect", f"{cfg['project']}_{v}"], check=False, capture=True).returncode
+        == 0 and docker.output(["docker", "run", "--rm", "--network", "none", "-v", f"{cfg['project']}_{v}:/v:ro",
+                                "--entrypoint", "sh", image, "-c", "ls -A /v | head -1"], check=False).strip()]
+    if taken:
+        raise SystemExit(f"Not restored, nothing stopped: {', '.join(taken)} hold a life already. --force replaces "
+                         f"them with the night {night}'s (everything lived since is lost).")
+    docker.run([*compose(cfg, home, role_profiles(cfg)), "stop"], check=False)
+    state = home / BACKUP_STATE
+    inside = B.Target(target.user, target.host, target.path, port=target.port,
+                      key="/state/key" if (state / B.KEY).is_file() else "", known_hosts="/tmp/known_hosts",
+                      alias=target.alias)
+    for volume in volumes:
+        name = f"{cfg['project']}_{volume}"
+        docker.run(["docker", "volume", "create", "--label", f"com.docker.compose.project={cfg['project']}",
+                    "--label", f"com.docker.compose.volume={volume}", name], capture=True)
+        # As root (every file its owner back), straight from the backup machine, the volume emptied first.
+        fetch = " ".join(shlex.quote(w) for w in inside.rsync("-aH", "--numeric-ids", "--delete",
+                                                             inside.remote(f"{night}/{volume}") + "/", "/v/"))
+        docker.run(["docker", "run", "--rm", "--network", "host", "-v", f"{name}:/v",
+                    *(["-v", f"{state}:/state:ro"] if state.is_dir() else []), "--user", "0:0",
+                    "--entrypoint", "sh", image, "-c",
+                    f"cp /state/known_hosts /tmp/known_hosts 2>/dev/null; find /v -mindepth 1 -delete && {fetch}"])
+    anchors = (", and re-baseline the anchors (./hbp record --net python -m brain.research.anchor rebase ...)"
+               if cfg["spark"].get("anchors") else "")
+    print(f"Restored the night {night} from {args.source}. Before the life starts: run every withdrawal made since "
+          f"that night again{anchors} (docs/operations.md, section 9). Then ./hbp up.")
+    return 0
+
+
+# ------------------------------------------------------------------ what the life keeps: backup and disk
+def docker_disk(docker: Docker) -> Optional[Path]:
+    """Where Docker keeps its volumes on this machine (its root folder), or None when it does not say."""
+    root = docker.output(["docker", "info", "--format", "{{.DockerRootDir}}"], check=False).strip()
+    return Path(root) if root else None
+
+
+def data_lines(cfg: dict, home: Path, docker: Docker, now: Optional[float] = None) -> Tuple[List[str], bool]:
+    """./hbp status's and check's lines on what the life keeps (docs/data.md): the nightly backup
+    (when the last good one was, how big; warned when one failed or it is older than 36 hours, or
+    none is set) and the disk the volumes are on (free, how fast it fills, the days left; warned
+    under 30; none set is said, not warned of). Returns the lines and whether any warns."""
+    lines, warn = [], False
+    if "spark" in roles_of(cfg):
+        B = backup_module()
+        if (cfg.get("backup") or {}).get("to"):
+            line, bad = B.describe_status(B.read_status(home / BACKUP_STATE), now=now)
+        else:                       # not yet chosen: said, not a fault (check notes it)
+            line, bad = ("nightly backup: none set (a failed disk would lose everything): ./hbp backup "
+                         "--schedule nightly --to USER@HOST:PATH (another machine of the house)"), False
+        lines.append(line if line.startswith("nightly") else f"nightly backup: {line}")
+        warn = warn or bad
+    where = docker_disk(docker)
+    if where is not None:
+        D = diskspace_module()
+        total, used, free = D.usage(where)
+        samples = D.Samples(home / "disk.jsonl")
+        samples.add(total, used, free, now=now)
+        rows = samples.read() + D.Samples(home / BACKUP_STATE / "disk.jsonl").read()
+        line, bad = D.describe(total, used, free, _rate_of(D, rows))
+        lines.append(f"disk ({where}): {line}")
+        warn = warn or bad
+    return lines, warn
+
+
+def _rate_of(D, rows: List[dict]) -> Optional[float]:
+    """The rate the disk fills over ``rows`` (samples from ./hbp and from the nightly backup)."""
+    import tempfile as tempfile_
+
+    with tempfile_.TemporaryDirectory() as scratch:
+        together = D.Samples(Path(scratch) / "disk.jsonl")
+        together.path.write_text("".join(json.dumps(r) + "\n" for r in sorted(rows, key=lambda r: r["t"])))
+        return together.rate()
 
 
 # ------------------------------------------------------------------ training trips
@@ -4973,6 +5760,15 @@ def cmd_trip(args) -> int:
     return step(args)
 
 
+def arrive_words(args, until: Optional[dt.datetime]) -> List[str]:
+    """``./hbp trip arrive``'s options there, from ``./hbp trip out``'s here: the pack, the rented
+    machine, when the stretch ends, and for a newborn its infancy and its days (``--infancy``)."""
+    words = ["--pack", "pack", "--host", args.host, *(["--until", until.isoformat()] if until else [])]
+    if getattr(args, "infancy", False):
+        words += ["--infancy", "--days", str(int(args.days))]
+    return words
+
+
 def trip_out(args) -> int:
     """./hbp trip out --host USER@HOST: at a quiet moment (never in the house's night), the life
     paused (the record says why), packed whole but for what stays home and the biometric data of
@@ -5002,6 +5798,11 @@ def trip_out(args) -> int:
     if behind or missing_images(cfg, docker):
         raise SystemExit(f"Not leaving: the images must hold the code a trip runs ({behind or 'they are missing'}). "
                          f"./hbp update first.")
+    if getattr(args, "infancy", False) and docker.run(as_life_command(
+            cfg, home, docker, ["test", "!", "-e", "checkpoints/life.pt"], interactive=False),
+            check=False, capture=True).returncode != 0:
+        raise SystemExit("Not leaving for an infancy: it has a brain already (checkpoints/life.pt): its infancy is "
+                         "behind it. ./hbp trip out without --infancy takes it on a training stretch.")
     if docker.run(as_life_command(cfg, home, docker, ["sh", "-c", "grep -q -- --stretch night.py && test -f "
                                                       "brain/trip.py"], interactive=False),
                   check=False, capture=True).returncode != 0:
@@ -5088,8 +5889,7 @@ def trip_out(args) -> int:
         # knows the life is away, and ./hbp trip home brings back whatever is there.
         if not remote.dry:
             save_trip_state(home, {**away_state, "arrived": False})
-        remote_step(remote, path, "arrive", ["--pack", "pack", "--host", args.host,
-                                             *(["--until", until.isoformat()] if until else [])],
+        remote_step(remote, path, "arrive", arrive_words(args, until),
                     f"starting the life on {args.host} (building, fetching, landing)")
     except TripUnreachable as lost:
         raise SystemExit(f"{lost} The life is away (./hbp trip status); nothing there is stopped by this. Once "
@@ -5307,11 +6107,16 @@ def trip_arrive(args) -> int:
                                                                           "gpus": gpus, "until": args.until or None})],
                              interactive=False), check=False)
     docker.run(["docker", "rm", "-f", stretch_name(cfg)], check=False, capture=True)
+    if getattr(args, "infancy", False):
+        # A newborn: its accelerated days here, at this machine's size and speed, then it waits to go home.
+        work = ["python", "-m", "brain.trip", "infancy", "--host", args.host, "--days", str(int(args.days))]
+    else:
+        work = ["python", "-m", "brain.trip", "stretch", "--host", args.host, "--window", night_window(cfg)[2],
+                *(["--until", args.until] if args.until else [])]
     docker.run([*compose(cfg, home, role_profiles(cfg)), "run", "-d", "--no-deps", "--name", stretch_name(cfg),
-                "life", "as-life", "python", "-m", "brain.trip", "stretch", "--host", args.host,
-                "--window", night_window(cfg)[2], *(["--until", args.until] if args.until else [])])
-    print(f"Arrived: the life trains here ({', '.join(gpus) or 'no GPU found'}); its record goes on here. "
-          f"docker logs -f {stretch_name(cfg)}")
+                "life", "as-life", *work])
+    print(f"Arrived: the life {'grows up' if getattr(args, 'infancy', False) else 'trains'} here "
+          f"({', '.join(gpus) or 'no GPU found'}); its record goes on here. docker logs -f {stretch_name(cfg)}")
     return 0
 
 
@@ -5543,8 +6348,15 @@ def check_life_profiles(cfg: dict, life: dict, report: Report) -> None:
 
 
 def check_life_gpu(cfg: dict, life: dict, report: Report) -> None:
-    """How the life has its GPU: through CDI (its own spec, nothing under its /proc, every file
-    the spec names still there), or NVIDIA's runtime hook (and so the gate container)."""
+    """How the life computes where the placement plan holds the brain in RAM, and how it has its GPU:
+    through CDI (its own spec, nothing under its /proc, every file the spec names still there), or
+    NVIDIA's runtime hook (and so the gate container)."""
+    mode = brain_on_host(cfg)
+    if mode:
+        card = (placed_here(cfg).get("brain") or {}).get("card")
+        report.add("life's compute", True, f"in RAM ({mode}" + (f": its heaviest layers on card {card}" if mode ==
+                                                                   "offload" else ": the CPU alone")
+                   + "; placement.json); its world waits for it (lockstep)")
     how = life_gpu(cfg)
     if not how:
         return
@@ -6285,6 +7097,20 @@ def life_growing(cfg: dict, home: Path, docker: Docker) -> str:
     return ""
 
 
+def check_kept(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
+    """./hbp check's rows on what the life keeps (``data_lines``): the nightly backup (red when it
+    failed or is older than 36 hours; a note when none is set on the Spark) and the disk (red under
+    30 days left at the rate it fills, or under the life's floor)."""
+    lines, _ = data_lines(cfg, home, docker)
+    for line in lines:
+        name, _, detail = line.partition(": ") if line.startswith("disk") else ("nightly backup", "", line)
+        detail = detail[len("nightly backup: "):] if detail.startswith("nightly backup: ") else detail
+        if detail.startswith("none set"):
+            report.note(name, detail)
+        else:
+            report.add(name, "WARNING" not in detail, detail)
+
+
 def cmd_check(args) -> int:
     """./hbp check: whether this machine's part is as it should be, one row each. Its images; on
     the Spark the life and its boundaries (``check_spark``); its card's plan; the core link; its
@@ -6300,6 +7126,7 @@ def cmd_check(args) -> int:
         report.add(f"image {image}", exists, "built" if exists else "missing: ./hbp build")
     if "spark" in roles:
         check_spark(cfg, home, docker, report)
+    check_kept(cfg, home, docker, report)               # the nightly backup, the disk (docs/data.md)
     if "gpu" in roles:
         check_card(cfg, report)
     check_core(cfg, home, docker, report)               # the core link, from this side
@@ -6354,7 +7181,7 @@ def cmd_check(args) -> int:
         if live:
             # Its devices are the life's (its ~/.brain: the registry, and the status its own
             # coordinator writes), which no other container sees: their checks run there.
-            print("\nIts devices, as the life sees them (system_check.py in the life's container):")
+            print("\nIts devices and its caches, as the life sees them (system_check.py in the life's container):")
             devices = exec_in(cfg, home, docker, "life", life_device_check(cfg))
             print((devices.stdout or "").rstrip() or (devices.stderr or "").strip()[-2000:])
             code |= devices.returncode
@@ -6368,8 +7195,9 @@ def cmd_check(args) -> int:
     return code
 
 
-#: The checks of the life's devices: its teacher's host, its feature hosts, its aux brains.
-DEVICE_CHECKS = "teacher host,feature hosts,aux brains"
+#: The checks of the life's devices: its teacher's host, its feature hosts, its aux brains; and
+#: whether it can make the caches of the libraries it loads, as the life in its own container.
+DEVICE_CHECKS = "teacher host,feature hosts,aux brains,caches"
 
 
 def life_device_check(cfg: dict) -> List[str]:
@@ -6820,6 +7648,13 @@ anew). --without NAME, this, or all."""))
                          "saying what changes; a living brain keeps its size (./hbp grow grows it)")
     ft.add_argument("--preset", default="", help="--apply: this preset instead of the recommended one")
     ft.add_argument("--yes", action="store_true", help="--apply without asking")
+    ft.add_argument("--path", choices=("cpu", "offload"), default="",
+                    help="--apply: a brain held in RAM computes so (cpu: the CPU alone; offload: its heaviest "
+                         "layers on its card), not as fit chose (or as --measure found fastest)")
+    ft.add_argument("--measure", action="store_true",
+                    help="time the chosen brain here on each path (the CPU; offload on each card an image runs "
+                         "on), with random weights (nothing of a life is read or written): seconds a moment, "
+                         "windows a night; --apply then takes the fastest. Stop the life first (./hbp down)")
     ft.add_argument("--json", action="store_true", help="the answer as JSON (schema hbp-fit/1), for scripts")
     ft.add_argument("--plain-adamw", action="store_true",
                     help="count as if the 8-bit optimizer did not load (plain AdamW: about a quarter more state)")
@@ -6860,11 +7695,24 @@ anew). --without NAME, this, or all."""))
     up.add_argument("--dirty", action="store_true")
     up.add_argument("--ca-file", default=None)
     up.set_defaults(func=cmd_update)
-    bk = common(sub.add_parser("backup", help="the stopped life's volumes and your settings into DIR"))
-    bk.add_argument("dir")
+    bk = common(sub.add_parser("backup", help="the stopped life's volumes and your settings into DIR; or every "
+                                              "night to another machine of the house (--schedule nightly --to)"))
+    bk.add_argument("dir", nargs="?", default="")
+    bk.add_argument("--schedule", choices=["nightly"], help="back up every night, after the night (brain/backup.py)")
+    bk.add_argument("--to", default="", help="USER@HOST:PATH: the machine of the house, and the folder there")
+    bk.add_argument("--at", default="", help="when, the house's time (default 05:20, after the night)")
+    bk.add_argument("--keep", type=int, default=0, help="the nights kept there (default 30)")
+    bk.add_argument("--port", type=int, default=0, help="its ssh port (default 22)")
+    bk.add_argument("--off", action="store_true", help="no nightly backup any more (the nights there stay)")
+    bk.add_argument("--now", action="store_true", help="the nightly backup, now")
+    bk.add_argument("--full", action="store_true", help="with --now: compare every file, not only tonight's")
+    bk.add_argument("--yes", action="store_true", help="a host not found here now is taken all the same")
     bk.set_defaults(func=cmd_backup)
-    rs = common(sub.add_parser("restore", help="volumes back from a backup folder"))
-    rs.add_argument("dir")
+    rs = common(sub.add_parser("restore", help="volumes back from a backup folder, or from a night of the "
+                                               "nightly backup (--from USER@HOST:PATH --night YYYY-MM-DD)"))
+    rs.add_argument("dir", nargs="?", default="")
+    rs.add_argument("--from", dest="source", default="", help="the nightly backup's USER@HOST:PATH")
+    rs.add_argument("--night", default="", help="the night (YYYY-MM-DD; default the newest)")
     rs.add_argument("--force", action="store_true")
     rs.set_defaults(func=cmd_restore)
     tr = common(sub.add_parser("trip", help="the whole life on a rented machine for a while, then home "
@@ -6887,6 +7735,10 @@ anew). --without NAME, this, or all."""))
     tr.add_argument("--force", action="store_true", help="home: take it as it came back though a check failed")
     tr.add_argument("--now", action="store_true", help="home: even inside its night (that night there is cut short)")
     tr.add_argument("--remote", action="store_true", help="status: the training stretch's last lines there")
+    tr.add_argument("--infancy", action="store_true",
+                    help="out: a newborn (no brain yet) lives its accelerated infancy there, at the rented card's "
+                         "size and speed, and comes home to start its life (docs/trips.md)")
+    tr.add_argument("--days", type=int, default=2, help="out --infancy: its accelerated days there (default 2)")
     tr.add_argument("--pack", default="", help=argparse.SUPPRESS)
     tr.add_argument("--out", default="", help=argparse.SUPPRESS)
     tr.add_argument("--detach", action="store_true", help=argparse.SUPPRESS)

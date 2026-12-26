@@ -18,7 +18,7 @@ hbp-library 10013; SearXNG's own 977. The owner: HBP_OWNER_UID.
 Its home (/srv/hbp/life) is root's (0751): the life cannot rename or replace what is in it. Its
 clone of the code there is made as hbp-selfchange, the self-change gate's account, which alone
 may write it (umask 022: the life reads it). The folders in the clone the life writes (``DATA``)
-and .config, .brain and .cache in its home are the life's own.
+and .config, .brain, .cache, day-frames and logs in its home are the life's own.
 """
 
 from __future__ import annotations
@@ -42,7 +42,10 @@ LIFE_REPO = LIFE_HOME / "human-brain-project"
 #: The folders in its clone the life writes (brain/guard/gatekeeper.py DATA_FOLDERS: data, never
 #: code, all protected from self-change), all its alone to read; and its own in its home.
 DATA = ("checkpoints", "workspace", "corpora", "research", "experiments")
-HOME_OWN = (".config", ".brain", ".cache")
+#: Its own in its home: its settings, its devices' keys, its caches (its day's raw frames among
+#: them), what it saw (day-frames: kept for good, docs/data.md) and its own output (logs: a file
+#: a day, deploy/container/keep_log.py).
+HOME_OWN = (".config", ".brain", ".cache", "day-frames", "logs")
 RECORD_ROOT = Path("/srv/hbp/research")
 RECORD_HOME = Path("/srv/hbp/record")
 

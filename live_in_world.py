@@ -194,7 +194,13 @@ def embodied_config(args):
               f"in a world it needs a body. It is given one: --modalities {made} (the core "
               f"is kept; the scene and motor cortices start untrained).")
         cfg = dataclasses.replace(cfg, modalities=made)
-    return cfg
+    from brain import compute                            # the CPU and offload paths' dtype and optimizer
+
+    path = compute.parse(getattr(args, "compute", "auto"))["path"]
+    adapted = compute.adapt(cfg, path)
+    if adapted is not cfg:
+        print(f"Computing on {compute.PATH_WORDS[path]}: weights in {adapted.param_dtype}, plain AdamW.")
+    return adapted
 
 
 def feature_source(args, cfg, device):
@@ -468,6 +474,14 @@ class Living:
             print(f"Loaded {loaded} tensors from {args.checkpoint} ({len(missing)} new).")
         model.eval()
         self.model = model
+        # The offload path (brain/offload.py): its heaviest layers computed on a card.
+        from brain import compute
+
+        self.compute = compute.parse(getattr(args, "compute", "auto"))
+        self.offload = compute.offload_for(self.compute)                 # by day its first card
+        if self.offload is not None:
+            self.offload.attach(model)
+            print(f"[compute] {self.offload.describe()}")
         # >>> life: its name (none written in: --name, or given by its owner in the world),
         # and its senses' frozen encoders on the feature hosts (borrowed senses)
         from brain.embodiment.identity import Identity
@@ -894,8 +908,9 @@ class Living:
         # whole, across the core shards, only some workspace layers, or nothing
         from brain.regionparallel.lifecore import make_trainer, night_for, night_plan, waiting
 
-        self.core = night_for(args, cfg, self.device, life_copy=True, batch=4, checkpoint=args.checkpoint)
-        self.plan = night_plan(self.core, args, cfg, self.device, life_copy=True, batch=4,
+        rows = max(int(getattr(args, "night_rows", 4) or 4), 1)     # tuned by ./hbp fit --measure
+        self.core = night_for(args, cfg, self.device, life_copy=True, batch=rows, checkpoint=args.checkpoint)
+        self.plan = night_plan(self.core, args, cfg, self.device, life_copy=True, batch=rows,
                                checkpoint=args.checkpoint)
         if self.core is not None and self.research is not None:
             self.research.night("core", **self.core.record())
@@ -912,9 +927,11 @@ class Living:
                 # (By day it learns its policy, never its workspace: the shards' layers are
                 # the checkpoint's.)
                 trainer.model.load_state_dict(self.model.state_dict(), strict=False)
-            phases = {"relive": relive_phase(trainer, self.recorder)}
+            phases = {"relive": relive_phase(trainer, self.recorder, rows=rows)}
         # <<< core
         self.trainer = trainer
+        if trainer is not None:
+            self._offload_to(trainer.model)               # the night's layers on the card first
         # >>> life memory: the day's diary entry, first thing at night (brain/memory/diary.py)
         life = getattr(self.session, "life", None)
         if life is not None:
@@ -943,7 +960,7 @@ class Living:
             # beside the copy the night trains.
             from brain.growth import measure
 
-            trainer.growth_measure = dict(batch=4, life_copy=True,
+            trainer.growth_measure = dict(batch=rows, life_copy=True,
                                           cap_gb=getattr(args, "memory_budget_gb", None))
 
             def budget():
@@ -1147,6 +1164,7 @@ class Living:
             if self.mind is not None:
                 remember_night(self.mind.self_model, report)
             self.trainer = None
+            self._offload_to(self.model)
             self._night_report(report, saved=False)                     # research
             return
         remember_night(trainer.self_model, report)
@@ -1186,6 +1204,7 @@ class Living:
         if core is not None:
             core.close()
         self.trainer = None
+        self._offload_to(self.model)
         self._night_report(report, saved=None if saved is None else bool(saved.get("saved")))  # research
 
     # ------------------------------------------------------------- each tick
@@ -1533,6 +1552,21 @@ class Living:
         finally:
             self.timing["world_seconds"] += time.perf_counter() - began
 
+    def _offload_to(self, model) -> None:
+        """On the offload path, ``model``'s layers resident on its cards first, the other's
+        streamed: by night the night's trainer on every card the life was given (the world draws
+        nothing while it sleeps: --rest-render), by day the living brain on the first; else
+        nothing."""
+        offload = getattr(self, "offload", None)
+        if offload is None:
+            return
+        from brain import compute
+
+        night = model is not self.model
+        offload.retarget(compute.cards_of(self.compute, every_card=night),
+                         [model, self.model] if night else [model])
+        print(f"[compute] {'by night' if night else 'by day'}: {offload.describe()}")
+
     def _timed(self, began: float, world_before: float) -> None:
         spent = time.perf_counter() - began
         world = self.timing["world_seconds"] - world_before
@@ -1592,15 +1626,32 @@ class Living:
     # ---------------------------------------------------------------- running
     def run(self, ticks: Optional[int] = None) -> None:
         """Lives tick after tick until stopped (/quit) or ``ticks`` are lived, each tick paced to the
-        world's ``TICK_SECONDS`` unless --fast or the world is served elsewhere (it paces the ticks then)."""
+        world's ``TICK_SECONDS`` unless --fast or the world is served elsewhere (it paces the ticks then);
+        a world in lockstep (``--lockstep``) is paced here too: at most one tick a ``TICK_SECONDS``;
+        paused while its disk is too full to keep what it lives (``brain.diskspace.Guard``)."""
+        from brain.diskspace import Guard
         from world.api import TICK_SECONDS
 
+        # Its disk (docs/data.md, "When the disk fills"): nothing it keeps is let go to make room,
+        # so with too little space left, or a write refused for want of it, it pauses, says so,
+        # and lives on once there is room again.
+        disk = getattr(self, "disk", None) or Guard([Path(self.args.checkpoint).resolve().parent, Path.home()])
+        self.disk = disk
         count = 0
         while self.running and (ticks is None or count < ticks):
+            if disk.paused():
+                time.sleep(1.0)
+                continue
             began = time.monotonic()
-            self.tick()
+            try:
+                self.tick()
+            except OSError as error:
+                if not disk.failed(error):
+                    raise
+                continue
             count += 1
-            if not self.args.fast and not self.paced:
+            # A world that waits for it (lockstep) is paced here: never a tick faster than the clock.
+            if not self.args.fast and (not self.paced or getattr(self.args, "lockstep", False)):
                 time.sleep(max(TICK_SECONDS - (time.monotonic() - began), 0.0))
 
     def until(self, predicate, ticks: int) -> int:                     # life: tests, scripts
@@ -1885,7 +1936,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--fast", action="store_true", help="do not wait for real time")
     parser.add_argument("--accelerated", type=int, default=0, metavar="STEPS",
                         help="live and learn headless for STEPS steps instead")
-    parser.add_argument("--beings", type=int, default=4)
+    parser.add_argument("--beings", type=int, default=4,
+                        help="copies of the reference house its accelerated infancy lives in at once (./hbp fit "
+                             "--measure chooses it where it learns the most a second)")
+    parser.add_argument("--night-rows", type=int, default=4,
+                        help="rows of its day its night relives a step (./hbp fit --measure chooses it where it "
+                             "learns the most a second, within memory)")
     parser.add_argument("--guidance", type=float, default=0.8,
                         help="how often a caregiver guides it at birth (fades with age)")
     parser.add_argument("--guidance-years", type=float, default=3.0)
@@ -1906,6 +1962,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--vary-seed", type=int, default=None, help="its seed (default --seed)")
     parser.add_argument("--vary-level", type=float, default=0.5, help="0 (as drawn) .. 1 (the full ranges)")
     parser.add_argument("--device", default="auto")
+    parser.add_argument("--compute", default="auto",
+                        help="where the brain computes (brain/compute.py): auto (--device decides), cpu (RAM "
+                             "and the CPU, fp32 or the CPU's bf16, plain AdamW), offload or offload:cuda:N (the "
+                             "CPU and RAM, its heaviest layers computed on an old card: brain/offload.py)")
+    parser.add_argument("--lockstep", action="store_true",
+                        help="its world runs in lockstep (it waits for each act): the life paces itself to at most "
+                             "one tick a TICK_SECONDS, so the world never runs ahead of the house's clock")
     parser.add_argument("--preset", default=None)
     parser.add_argument("--teacher", default="auto",
                         help="a new life's teacher: auto (its preset's, brain/teachers.py), none, "

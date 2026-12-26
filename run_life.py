@@ -123,6 +123,13 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
         model, cfg, device, total_steps=args.total_steps, curriculum=Curriculum(cfg),
         features=live_in_world.feature_source(args, cfg, device)))
     # <<< core
+    from brain import compute
+
+    # The offload path: its infancy's layers on every card it was given (no Godot world draws then).
+    offload = compute.offload_for(compute.parse(getattr(args, "compute", "auto")), every_card=True, log=log)
+    if offload is not None:
+        offload.attach(trainer.model)
+        log(f"[grow] {offload.describe()}")
     if args.checkpoint.exists():
         trainer.load(args.checkpoint)
     else:
@@ -237,6 +244,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"Not living: pid {busy.pid} is training {args.checkpoint} ({busy.stage}); their "
               f"saves would race.")
         return 1
+    from brain import compute
+
+    if compute.parse(args.compute)["path"] in ("cpu", "offload"):
+        args.device = "cpu"                      # the brain lives in RAM (its layers may compute on a card)
     choice, _ = choose_device(args.device, args.checkpoint.parent)
     device = resolve_device(choice)
     schedule = LifeSchedule.load(args.checkpoint, own.accelerated_days, own.day_steps,

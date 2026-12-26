@@ -130,6 +130,11 @@ var _tick_times := [0, 0]          # when the last tick began and when its step 
 # longer than a tick does in real time) until it acts again (--lockstep-patience; 0: wait for it
 # forever). A connection left open by a client that stopped acting cannot stop the world.
 var lockstep_patience := 30.0
+# --rest-render: while every connected being sleeps (its eyes see the dark, nothing is drawn for
+# them), the world draws no frames, so its card is the brain's for the night (a brain held in RAM
+# computes its layers on it then: brain/offload.py); drawing starts again before a being that woke
+# is sent its view (_rest_render_now).
+var rest_render := false
 var _first_act_ms := 0             # when a being first acted for the coming tick while others had not
 # Under lockstep a tick's observations wait for what the library still sends them (activities.gd's
 # waiting(): a film's frame at that tick, the dialogue of a film put on in it): what a being
@@ -213,6 +218,7 @@ func start(the_world, options: Dictionary) -> bool:
 	max_sessions = clampi(int(options.get("max_sessions", MAX_SESSIONS)), 1, 1024)
 	timing_every = maxi(int(options.get("timing", 0)), 0)
 	lockstep_patience = maxf(float(options.get("lockstep_patience", lockstep_patience)), 0.0)
+	rest_render = bool(options.get("rest_render", false))
 	print("Being token (the life joins with it): %s (readable only by you; give the life a copy)" % being_token_file)
 	var known: int = join.visitors().size()
 	print("Visitors join with their join token (%s: %d known%s); guests %s" % [visitors_file, known,
@@ -384,6 +390,24 @@ func _connected_beings() -> Array:
 	return out
 
 
+## With --rest-render: no frames are drawn while every connected being is asleep (a sleeping
+## being is sent a dark view, never a drawn one); drawing is on again, before any view is asked
+## for, the tick one of them is awake. Returns whether the world draws now.
+func _rest_render_now() -> bool:
+	if not rest_render:
+		return true
+	var beings = _connected_beings()
+	var resting = not beings.is_empty()
+	for s in beings:
+		var a = world.agent(s.name)
+		if a == null or not a.asleep:
+			resting = false
+	if RenderingServer.render_loop_enabled == resting:
+		RenderingServer.render_loop_enabled = not resting
+		print("rest-render: %s" % ("every being asleep: no frames drawn" if resting else "drawing again"))
+	return not resting
+
+
 ## One world tick: each being's action and each visitor's input, words and verb are handed
 ## to the world, the world steps, a scenario moves on, and the tick's observations go out
 ## (``_observe``), unless, in lockstep, a film's frame or new dialogue is still on its way
@@ -428,6 +452,7 @@ func tick() -> void:
 ## person a perception every ``every`` ticks, or at once when someone speaks to them; a
 ## visitor the world's state and what it heard.
 func _observe() -> void:
+	_rest_render_now()
 	for s in sessions:
 		if s.kind == "being" and s.waiting:
 			s.waiting = false

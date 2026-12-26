@@ -900,7 +900,10 @@ def build_parser() -> argparse.ArgumentParser:
     battery.add_argument("--threads", type=int, default=0,
                          help="CPU threads its brain may use (default: as the process has them)")
     battery.add_argument("--seed", type=int, default=0)
-    battery.add_argument("--keep", type=int, default=7, help="battery experiments kept (older removed)")
+    battery.add_argument("--keep", type=int, default=0,
+                         help="battery experiments whose record and results are kept: 0 (the default) every one, "
+                              "N only the newest N (each one's copy of the life is freed once its rows are safe, "
+                              "whatever this says)")
     _common(battery)
     sub.add_parser("measures", help="the measures a protocol can name")
     return parser

@@ -500,7 +500,8 @@ class InteractionSession:
         # <<< life memory
         if not len(self.episodic) or self.last_outputs is None:
             return []
-        episodes = self.episodic.search(self.last_outputs["memory_latent"][0], top_k)
+        # The ring and, past it, what the ring let go of (its archive: nothing it remembered is lost).
+        episodes = self.episodic.search(self.last_outputs["memory_latent"][0], top_k, deep=True)
         return [
             {"text": e.text, "age_years": e.age_years, "salience": e.salience, "source": e.source}
             for e in episodes

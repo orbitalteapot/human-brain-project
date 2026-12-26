@@ -888,7 +888,7 @@ def test_the_accounts_script_is_sound_and_says_what_it_would_do(tmp_path):
     # What is inside the life's own folders is never touched as root: root makes only the folders
     # of its root-owned home and those in the gate's clone, each by its name (never through a link
     # the life could have planted); the clone is written as the gate's account.
-    made = {where / "life" / own for own in (".config", ".brain", ".cache", "human-brain-project")} | {
+    made = {where / "life" / own for own in (".config", ".brain", ".cache", "day-frames", "human-brain-project")} | {
         where / "life" / "human-brain-project" / part
         for part in ("checkpoints", "workspace", "corpora", "research", "experiments")}
     for line in out.splitlines():

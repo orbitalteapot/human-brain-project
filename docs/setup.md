@@ -236,7 +236,7 @@ Every account, and what it may write of the life's:
 
 | Account | Runs | Of the life's code |
 |---|---|---|
-| `hbp-life` (10001) | the life (`life`), its battery | reads its clone; writes only its own folders in it (`checkpoints/`, `workspace/`, `corpora/`, `research/`, `experiments/`) and `.config`, `.brain`, `.cache` in its home, which is root's (0751) |
+| `hbp-life` (10001) | the life (`life`), its battery | reads its clone; writes only its own folders in it (`checkpoints/`, `workspace/`, `corpora/`, `research/`, `experiments/`) and `.config`, `.brain`, `.cache` in its home, which is root's (0751). Every library's cache (torch, CUDA, Triton, the XDG folders) goes in that `.cache`: `deploy/caches.env`, given to its container as an env file (the GPU hosts keep theirs in their home's volume, the speech recogniser in a volume of its own) |
 | `hbp-selfchange` (10008) | the self-change gate's own process (`selfchange`) | owns the clone (umask 022): the one account that writes it, by a change that passed the gate, an undo, or your merge (`./hbp update`) |
 | `hbp-gate` (10005) | the gate container (`gate`) | a copy of a candidate, staged by the gate's process, in its own sandbox |
 
@@ -522,6 +522,56 @@ brain.research.anchor push --root /srv/hbp/research --key /srv/hbp/record/.ssh/h
 hosts: the world and the GPU hosts join the life's internal network, so it reaches them
 there; nothing else changes. It asks your name, the anchors' machine and this machine's name
 on the home network (no world PC: the world is here).
+
+**With cards that cannot train the brain** (older than Ampere: two GTX cards, say) and the RAM
+to hold it, the brain lives in the machine's RAM: on the CPU, or with its heaviest layers
+computed on a card (`brain/compute.py`, `brain/offload.py`), and each part on its own card.
+`./hbp setup all` writes that placement plan by itself; [first-deployment.md](first-deployment.md)
+is the whole first day on such a machine.
+
+## The placement plan
+
+Where each part runs is kept in one file on the main machine, `~/.config/hbp/placement.json`:
+`./hbp setup` writes a first one where no card here trains the brain, `./hbp fit --apply`
+writes the one fit chose (`--path cpu` or `offload` for how a brain in RAM computes; `--measure`
+takes the fastest it timed), and `./hbp setup`, `up` and `fit` read it. Without the file each
+machine's own settings decide, as before. Its form (version 1):
+
+```json
+{
+ "version": 1,
+ "brain": {"machine": "owner", "mode": "offload", "card": "0", "image": "pascal"},
+ "roles": {
+  "world":   {"machine": "owner", "card": "1", "image": "pascal"},
+  "senses":  {"machine": "laptop", "card": "0", "image": "gpu"},
+  "asr":     {"machine": "owner", "card": "cpu"},
+  "people":  {"machine": "owner", "card": "cpu"},
+  "gateway": {"machine": "owner"},
+  "teacher": null
+ },
+ "shards": [],
+ "pace": "lockstep",
+ "preset": "small-donor",
+ "written": "2026-12-27T10:00:00"
+}
+```
+
+* `brain`: the machine the life and its core run on and its **mode**: `resident` (a Spark, or a
+  card that trains it: Ampere or newer), `offload` (the machine's RAM, its heaviest layers on
+  `card`) or `cpu` (RAM and the CPU alone).
+* `roles`: each part (`world`, `senses`, `asr`, `teacher`, `people`, `gateway`) and where: a
+  machine (by its host name, as `./hbp fit` names it) and a `card` (its index as `nvidia-smi`
+  numbers them) or `cpu`; `null` where nothing here runs it. `image` is the image a part on a
+  card runs (`gpu`, or `pascal` for a card older than Turing).
+* `shards`: core shards (as `./hbp add NAME --roles core` enrols them); `pace`: `lockstep` where
+  the brain thinks a moment slower than a tick (the world waits for it), else `realtime`.
+
+On the machine it names, `./hbp` follows it: `compose.cards.yaml` beside the settings gives each
+service its one card (a device reservation by index; inside, it is that service's only GPU) or
+none (`HBP_DEVICE=cpu`), in place of every card for all (`compose.gpu.yaml`); the images are the
+ones the parts need (both the main one and the Pascal one where a part runs on an older card);
+the life starts with `--compute` and `--lockstep`, the world with `--pace lockstep`. Changing a
+part's place by hand: edit the file, then `./hbp up` (and `./hbp build` where an image changes).
 
 **Without a GPU: the first day rehearsed on one machine.** Before the real machines (or to
 learn the commands on any Linux box with Docker), the whole first day runs on the CPU, with

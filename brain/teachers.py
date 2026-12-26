@@ -71,6 +71,12 @@ RECOMMENDED: Dict[str, Optional[TeacherChoice]] = {
     "spark-donor-chat": TeacherChoice("remote:auto:Qwen/Qwen3.5-9B", "4bit", 0.0,
                                       "on an enrolled machine with a GPU (~5.5 GB in 4-bit); "
                                       "the Spark holds none of it"),
+    "small-donor": TeacherChoice("remote:auto:Qwen/Qwen3.5-9B", "4bit", 0.0,
+                                 "on an enrolled machine with a GPU of Turing or newer (~5.5 GB in 4-bit), "
+                                 "or a rented one on a trip; the life's own machine holds none of it"),
+    "small-donor-chat": TeacherChoice("remote:auto:Qwen/Qwen3.5-9B", "4bit", 0.0,
+                                      "on an enrolled machine with a GPU of Turing or newer (~5.5 GB in 4-bit), "
+                                      "or a rented one on a trip; the life's own machine holds none of it"),
     # <<< donor
     # The largest that fits: the 32 GB GPU PC serves the family's 27B dense model in 4-bit
     # (~19 GB, brain/machines.py) beside the senses. Named in the installed transformers'

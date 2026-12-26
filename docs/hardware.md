@@ -177,10 +177,11 @@ the 32 GB one.
 
 * **Computed** (exact for the configuration): every parameter count, on PyTorch's meta
   device (no memory, no download; `brain.hardware.meta_counts`), and so the weights,
-  gradients, EMA target and the episodic stores' tensors. The donors' shapes are the Qwen3.5
-  configurations *as recalled* (`brain.hardware.DONOR_SHAPES`: the 2B's reproduces the
-  4.08B this project counted for `spark-donor` with its body, the 9B's equals `transformers`' own
-  defaults); the run reads the real `config.json` and the plan is recomputed from it by
+  gradients, EMA target and the episodic stores' tensors. The donors' shapes
+  (`brain.hardware.DONOR_SHAPES`) and the frozen senses' (`brain.machines.FROZEN`) were checked
+  field by field against each model's published `config.json` on Hugging Face (December 2026;
+  the 2B's reproduces the 4.08B this project counted for `spark-donor` with its body); the run
+  reads the real `config.json` and the plan is recomputed from it by
   `./hbp check` and `scripts/preflight.py` once the donor is fetched.
 * **Measured here, on this repository's 4-core CPU**: the optimizer's state (torchao's
   8-bit AdamW holds 2.03 bytes a parameter for its two moments; plain AdamW keeps its
@@ -245,10 +246,12 @@ at 224), which this plan never counted. Held in memory, they put `spark-max`'s n
 138 GB (129 at 224): over. So the life now keeps them on disk, one file for each closed
 stretch with its leading frames (`Recorder(spill=...)`, under `$HBP_DAY_FRAMES_DIR` or
 `~/.cache/hbp/day-frames`: ~17 GB of the Spark's disk a day at 448), and holds only the
-stretch being lived and the one being relived (`brain.hardware.day_frames_gb`). The files
-go when the night has relived them; a life that crashed or was killed before its night
-leaves its folder behind, and the next life to start deletes every such folder whose
-process has ended (`sweep_day_frames`), so a run of crashes cannot fill the disk. With them
+stretch being lived and the one being relived (`brain.hardware.day_frames_gb`). Once the
+night has relived them (and a stretch let go from its sample, as soon as there are a few),
+they are archived for good as video (~1.2 GB a day, [data.md](data.md), "What it saw") and
+the raw files go; a life that crashed or was killed before its night leaves its folder
+behind, and the next life to start archives every such folder whose process has ended
+(`sweep_day_frames`), so a run of crashes cannot fill the disk with raw frames. With them
 there, `spark-max`'s night is 125.6 GB with the full 248,320-token vocabulary (2.4 to
 spare) at either size, and `spark-donor`'s peak 88.0 (infancy, 40 to spare).
 
