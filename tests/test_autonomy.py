@@ -52,7 +52,8 @@ def _live(tiny, tmp_path, books: bool = True, **options):
     library = None
     if books:
         (tmp_path / "books").mkdir()
-        (tmp_path / "books" / "moss.txt").write_text("Moss grows on the north side of old trees. " * 30)
+        # Longer than a few chunks: the untrained policy's own first choice may be to read too.
+        (tmp_path / "books" / "moss.txt").write_text("Moss grows on the north side of old trees. " * 600)
         library = Library(tmp_path / "books")
     loop = AutonomyLoop(model, tiny, torch.device("cpu"), state=state, library=library,
                         segmenter=session.segmenter, curiosity=session.curiosity, **options)

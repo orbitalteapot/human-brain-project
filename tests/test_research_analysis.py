@@ -93,7 +93,7 @@ def test_tables_have_the_right_rows_and_columns(life):
     assert {"verb", "target", "move", "turn", "guided", "behaviour"} <= set(data.actions.columns)
     states = set(data.states.columns)
     assert {"valence", "arousal", "confidence", "disturbance", "place", "holding", "needs.energy", "needs.company",
-            "interoception.surprise", "policy.wave", "regions.self_system"} <= states
+            "interoception.surprise", "policy.wave", "regions.insula"} <= states
     assert {"name", "version", "result.words", "result.touched_mark", "commit", "checkpoint_fingerprint"} <= \
         set(data.measures.columns)
     assert str(data.events["datetime"].dt.tz) == "UTC"
