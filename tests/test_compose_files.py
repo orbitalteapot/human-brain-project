@@ -64,9 +64,9 @@ def combinations() -> dict:
     found = {}
     for size in range(1, len(hbp.ROLES) + 1):
         for roles in itertools.combinations(hbp.ROLES, size):
-            for variant, life_gpu, display, sandbox, gateway, core, writer, robot, advisor in itertools.product(
+            for variant, life_gpu, display, sandbox, gateway, core, writer, robot, advisor, backup in itertools.product(
                     ("cpu", "gpu"), ("", "cdi"), ("", ":0"), (True, False), ("", "gatewaypc"), (False, True),
-                    (False, True), (False, True), (False, True)):
+                    (False, True), (False, True), (False, True), (False, True)):
                 cfg = hbp.defaults()
                 cfg["roles"] = list(roles)
                 cfg["variant"] = variant
@@ -84,9 +84,11 @@ def combinations() -> dict:
                     cfg["gateway"]["code_writer"].update(enabled=True, model="test-model")
                 if advisor:               # its advisor beside it (docs/advisor.md), on this machine's CPU
                     cfg["placement"] = {"roles": {"advisor": {"machine": "this", "card": "cpu"}}}
+                if backup:                # the nightly backup (brain/backup.py), to a machine of the house
+                    cfg["backup"]["to"] = "me@nas.lan:/backups/hbp"
                 files = tuple(path.name for path in hbp.compose_files(cfg))
                 found.setdefault(files, (roles, variant, life_gpu, display, sandbox, gateway, core, writer, robot,
-                                         advisor))
+                                         advisor, backup))
     return found
 
 

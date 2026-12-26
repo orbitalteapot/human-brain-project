@@ -543,3 +543,33 @@ def test_the_pascal_image_installs_versions_that_take_its_torch(tmp_path, monkey
     text = (hbp.DEPLOY / "container" / "Dockerfile").read_text()
     assert "printf '%s\\n' $PINS >> /opt/hbp/torch-constraint.txt" in text
     assert text.index("ARG PINS") < text.index("pip install -c /opt/hbp/torch-constraint.txt -r /tmp/rest.txt")
+
+
+def test_on_one_machine_the_nightly_backup_holds_the_world_beside_the_life(tmp_path, monkeypatch):
+    """Where the world runs on the life's own machine (./hbp setup all: the owner's PC), its volumes (the
+    house's state, the visitors, the household's memories: ``world-home``, ``people-home``) are on the
+    same disk, and ./hbp backup DIR and ./hbp restore keep them (``BACKUP_VOLUMES['world']``), but the
+    nightly backup copied only the Spark's: a lost disk lost the world with every night backed up. Where
+    the world runs beside the life, the nightly backup holds them too; where it runs on a world PC of its
+    own, nothing of it is mounted on the Spark."""
+    pytest.importorskip("yaml")
+    import test_wiring
+
+    _owner_machine(monkeypatch)
+    _run(tmp_path, monkeypatch, "setup", "all", "--gpu", "--preset", "small-donor", "--owner-name", "Kari",
+         "--address", "owner", "--anchors", "", "--yes", "--no-build", "--owner-uid", "1000")
+    home = tmp_path / "hbp"
+    cfg = hbp.load(home)
+    cfg["backup"]["to"] = "kari@nas:/backups/hbp"
+    hbp.save(cfg, home)
+
+    def sources(cfg, where):
+        cfg["_home"] = str(where)
+        backup = test_wiring.render(cfg, where)["services"]["backup"]
+        return {m["source"] for p, m in backup["volumes"].items() if p.startswith("/srv/hbp/backup-sources/")}
+
+    assert set(hbp.BACKUP_VOLUMES["spark"]) | set(hbp.BACKUP_VOLUMES["world"]) <= sources(hbp.load(home), home)
+    from test_hbp import _cfg
+
+    spark = _cfg("spark", backup={"to": "kari@nas:/backups/hbp"})            # the world on a PC of its own
+    assert not {"world-home", "people-home"} & sources(spark, tmp_path / "spark")

@@ -1058,7 +1058,8 @@ def compose_files(cfg: dict) -> List[Path]:
     applies: the GPU (each part's own card where the placement plan pins them: compose.cards.yaml
     beside the settings), the life's GPU (through CDI or NVIDIA's runtime hook), one machine, its
     advisor's network (where the plan puts the advisor here), a display, the self-change sandbox, the
-    gateway PC and its code writer, the core link or a core shard, the robot."""
+    gateway PC and its code writer, the core link or a core shard, the robot, and the world's volumes
+    in the nightly backup where the world runs beside the life."""
     files = [COMPOSE]
     if variant(cfg) == "gpu" and cards_overlay(cfg) is not None:
         # The plan pins each part to a card (or the CPU): its file in place of every card for all.
@@ -1087,6 +1088,8 @@ def compose_files(cfg: dict) -> List[Path]:
             files.append(DEPLOY / "compose.core-shard-gpu.yaml")
     if lives_in_robot(cfg):
         files.append(DEPLOY / "compose.robot.yaml")
+    if backup_target(cfg) and "world" in roles_of(cfg):
+        files.append(DEPLOY / "compose.backup-world.yaml")    # the world beside the life: in the nightly backup
     return files
 
 
