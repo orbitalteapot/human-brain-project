@@ -514,3 +514,32 @@ def test_a_being_may_not_ask_for_a_view_past_the_largest_any_use_needs():
         assert "Ada" not in world.names
         ws.send_json({"type": "join", "name": "Ada", "kind": "being", "token": BEING, "view": 16})
         assert ws.receive_json()["observation"]["view_size"] == 16
+
+
+def test_a_malformed_message_is_answered_and_the_connection_kept():
+    """Text that is not JSON, a binary message, a word where a number goes, an action that is
+    not an object: each raised out of the socket's handler, which closed the connection with a
+    traceback in the server's log. Each is now answered with an error, and the connection
+    goes on."""
+    world = World(seed=0, start="12:00", people=False)
+    app = _app(world, pace="lockstep", allow_guests=True)
+    with TestClient(app) as client, client.websocket_connect("/ws") as ws, \
+            client.websocket_connect("/ws") as guest:
+        guest.send_json({"type": "join", "name": "x", "kind": "visitor"})
+        assert guest.receive_json()["type"] == "joined"
+        for bad in ({"type": "input", "forward": "fast"}, {"type": "screen", "op": "seek", "seconds": "soon"}):
+            guest.send_json(bad)
+            while (answer := guest.receive_json())["type"] == "tick":
+                pass
+            assert answer["type"] == "error" or answer.get("ok") is False, bad
+        ws.send_text("this is not JSON")
+        assert ws.receive_json()["type"] == "error"
+        ws.send_bytes(b"\x00\x01")
+        assert ws.receive_json()["type"] == "error"
+        ws.send_json({"type": "join", "name": "Ada", "kind": "being", "token": BEING})
+        tick = ws.receive_json()["observation"]["tick"]
+        ws.send_json({"type": "act", "action": "forward"})
+        assert ws.receive_json()["type"] == "error"
+        ws.send_json({"type": "act", "action": {"forward": 1.0}})
+        message = ws.receive_json()
+        assert message["type"] == "observation" and message["observation"]["tick"] > tick
