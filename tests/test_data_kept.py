@@ -96,3 +96,97 @@ def test_prune_and_an_undone_growth_move_episodes_to_the_archive_and_forgetting_
     left = EpisodicStore.load(path)
     texts = [r[3]["text"] for r in left.archive.rows()] + [e.text for e in left.episodes if e]
     assert sorted(texts) == ["m1", "m2", "m4", "m5", "m7", "m8"], "every episode but theirs"
+
+
+# ------------------------------------------------------------------ checkpoints
+def _save_on(path: Path, when, value: float, policy) -> None:
+    """One save as ``safe_save`` makes it, on the day ``when`` (a datetime): written, rotated,
+    put in place, and with a ``policy`` kept in the history and the history pruned."""
+    from brain import checkpoint
+
+    temporary = path.with_suffix(".pt.tmp")
+    torch.save({"model": {"w": torch.full((2,), value)}, "steps": int(value)}, temporary)
+    os.utime(temporary, (when.timestamp(), when.timestamp()))
+    checkpoint.rotate(path, 3, history=policy)
+    temporary.replace(path)
+    if policy is not None:
+        checkpoint.keep_in_history(path)
+        checkpoint.prune_history(path, policy)
+
+
+def test_the_checkpoint_history_keeps_seven_nights_a_year_of_weeks_and_every_month(tmp_path):
+    """The rotation keeps the last few saves only. The history keeps the newest save of each of
+    the last 7 days, of each of the last 52 weeks, and of every month for good: after 400
+    nights, 67 states, each one a night's."""
+    import datetime as dt
+
+    from brain import checkpoint
+
+    policy = checkpoint.history_policy("7,52,all")
+    assert policy == (7, 52, None) and checkpoint.history_policy("off") is None
+    with pytest.raises(ValueError):
+        checkpoint.history_policy("7,52")
+    path = tmp_path / "life.pt"
+    start = dt.datetime(2027, 1, 1, 4, 50)
+    for night in range(400):
+        _save_on(path, start + dt.timedelta(days=night), float(night), policy)
+    kept = checkpoint.history(path)
+    days = [checkpoint._when(p).date() for p in kept]
+    last = (start + dt.timedelta(days=399)).date()
+    assert days[:7] == [last - dt.timedelta(days=d) for d in range(7)], "the last seven nights"
+    weeks = {d.isocalendar()[:2] for d in days}
+    assert len(weeks) >= 52, "a night of each of the last 52 weeks"
+    months = {(d.year, d.month) for d in days}
+    assert months == {(start + dt.timedelta(days=n)).timetuple()[:2] for n in range(400)}, "every month"
+    assert len(kept) == 67
+    assert torch.load(kept[-1], weights_only=False)["steps"] == 30, "January's newest night, kept for good"
+    assert all(checkpoint._when(p).time() == dt.time(4, 50) for p in kept)
+
+
+def test_the_rotation_never_deletes_the_only_copy_of_a_save(tmp_path):
+    """A generation the rotation would drop that the history does not hold (saved before there
+    was a history) goes to the history first; the history never drops its newest; and loading
+    falls back through the history when every generation is broken."""
+    import datetime as dt
+
+    from brain import checkpoint
+
+    path = tmp_path / "life.pt"
+    start = dt.datetime(2027, 3, 1, 4, 50)
+    for night in range(4):                           # four generations, from before the history
+        _save_on(path, start + dt.timedelta(days=night), float(night), None)
+    assert not checkpoint.history(path) and len(checkpoint.generations(path)) == 4
+    policy = (7, 52, None)
+    _save_on(path, start + dt.timedelta(days=4), 4.0, policy)
+    steps = sorted(torch.load(p, weights_only=False)["steps"] for p in checkpoint.history(path))
+    assert steps == [0, 4], "the dropped generation (night 0) was kept, as was the new save"
+    every = {torch.load(p, weights_only=False)["steps"] for p in checkpoint.generations(path) + checkpoint.history(path)}
+    assert every == {0, 1, 2, 3, 4}, "no save lost"
+
+    nothing = (0, 0, 0)                              # a policy that keeps nothing still keeps the newest
+    assert checkpoint.prune_history(path, nothing) and [p.name for p in checkpoint.history(path)] == \
+        [checkpoint.history(path)[0].name]
+    for generation in checkpoint.generations(path):  # every generation broken (a bad disk, say)
+        generation.unlink()
+        generation.write_bytes(b"cut short")
+    payload, source = checkpoint.load_newest_valid(path)
+    assert payload["steps"] == 4 and source.parent == checkpoint.history_folder(path)
+
+
+def test_safe_save_keeps_each_save_in_the_history_as_a_link_not_a_copy(tmp_path, monkeypatch):
+    """Every save is kept in the history as a hard link to the file written (no second copy on
+    disk), under the owner's policy; a mistyped policy never costs a save."""
+    from brain import checkpoint
+
+    monkeypatch.delenv(checkpoint.HISTORY_ENV, raising=False)
+    path = tmp_path / "life.pt"
+    for step in range(3):
+        result = checkpoint.safe_save({"model": {"w": torch.ones(2) * step}, "steps": step}, path, keep=3)
+        assert result["saved"] and result["history"] == 1, "three saves today: the day's newest is kept"
+    (entry,) = checkpoint.history(path)
+    assert entry.stat().st_ino == path.stat().st_ino and path.stat().st_nlink == 2
+    monkeypatch.setenv(checkpoint.HISTORY_ENV, "every night")
+    assert checkpoint.safe_save({"model": {"w": torch.ones(2)}, "steps": 3}, path)["saved"]
+    monkeypatch.setenv(checkpoint.HISTORY_ENV, "off")
+    result = checkpoint.safe_save({"model": {"w": torch.ones(2)}, "steps": 4}, path)
+    assert result["saved"] and "history" not in result
