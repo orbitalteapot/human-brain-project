@@ -39,6 +39,17 @@ kept beside its checkpoint (``<checkpoint>.continuity.jsonl``). A measure's thre
 than ``FLOOR`` (float rounding). Until ``MIN_NIGHTS`` ordinary nights have been measured
 there are no thresholds, and a step that would be judged by them waits.
 
+**The days between them are measured too** (``kind: "day"``). By day two small parts of the
+brain learn from each moment (``brain/day_learning.py``: a bounded delta, checked and kept or
+dropped as each night begins), its policy learns from conversation, and it meets people and
+keeps episodes. The night's ends do not see that: the evening is measured after the night has
+checked the day's learning. So ``NightWatch`` keeps the being as each night left it (beside the
+log, ``<checkpoint>.continuity.morning.json``) and, as the next night begins, writes what the
+day between them changed. A comparison that spans nights of its life (a ``check`` after a move,
+``--days N``) is judged against thresholds widened by ``N`` times ``MARGIN`` times the most an
+ordinary day changed each measure (``NightLog.thresholds(days=N)``); one inside a night (a
+growth step, a night's own ends) is judged against the nights alone, as before.
+
 **A step that breaks continuity is undone** (``guarded``): the battery runs before and after
 it; past a threshold, or with anything of its records lost, the step is taken back
 (``Growth.take_back``), the owner is told (``brain/growth/owner.py`` keeps it in the plan and
@@ -129,6 +140,9 @@ WINDOW = 14
 MIN_NIGHTS = 3
 #: No threshold is below this: float rounding (a moved brain computes on other kernels).
 FLOOR = 1e-4
+#: A day is ordinary when the two nights around it were measured within this many hours (one
+#: night skipped makes the row two days' change, which is kept but not counted).
+DAY_HOURS = 30.0
 
 
 # ------------------------------------------------------------------ the being
@@ -688,16 +702,18 @@ class NightLog:
             os.fsync(handle.fileno())
         return row
 
-    def ordinary(self, window: int = WINDOW) -> List[Dict[str, Any]]:
-        """The newest ``window`` ordinary nights' rows."""
-        nights = [r for r in self.rows() if r.get("kind") == "night" and r.get("ordinary")]
+    def ordinary(self, window: int = WINDOW, kind: str = "night") -> List[Dict[str, Any]]:
+        """The newest ``window`` ordinary nights' rows (``kind="day"``: the days between them)."""
+        nights = [r for r in self.rows() if r.get("kind") == kind and r.get("ordinary")]
         return nights[-window:]
 
     def thresholds(self, window: int = WINDOW, minimum: int = MIN_NIGHTS,
-                   margin: Optional[float] = None) -> Optional[Dict[str, float]]:
+                   margin: Optional[float] = None, days: int = 0) -> Optional[Dict[str, float]]:
         """Each measure's threshold: ``margin`` (the owner's, ``margin()``, by default) times the most
         the newest ``window`` ordinary nights changed it, never under ``FLOOR``; None until
-        ``minimum`` ordinary nights are measured."""
+        ``minimum`` ordinary nights are measured. ``days``: the days of its life the comparison
+        spans (a check after a move across nights): each adds ``margin`` times the most an ordinary
+        day changed the measure (its day learning, its policy, what it met; none measured: 0)."""
         margin = globals()["margin"]() if margin is None else float(margin)
         nights = self.ordinary(window)
         if len(nights) < minimum:
@@ -707,7 +723,24 @@ class NightLog:
             values = [float(changes[measure]) for changes in (_changes(r) for r in nights)
                       if changes.get(measure) is not None]
             out[measure] = max(margin * max(values), FLOOR) if values else FLOOR
+        if days > 0:
+            for measure, most in self.most_a_day(window).items():
+                out[measure] += int(days) * margin * most
         return out
+
+    def most_a_day(self, window: int = WINDOW) -> Dict[str, float]:
+        """The most the newest ``window`` ordinary days changed each measure (0 where none did)."""
+        out = {}
+        for measure in MEASURES:
+            values = [float(changes[measure]) for changes in map(_changes, self.ordinary(window, "day"))
+                      if changes.get(measure) is not None]
+            out[measure] = max(values) if values else 0.0
+        return out
+
+    @property
+    def morning_path(self) -> Path:
+        """Where the being as the last night left it is kept: ``<checkpoint>.continuity.morning.json``."""
+        return self.path.with_suffix(".morning.json")
 
     def waiting(self, minimum: int = MIN_NIGHTS) -> str:
         """Why there are no thresholds yet, in words, or "" when there are."""
@@ -722,17 +755,19 @@ class NightLog:
         rows = self.rows()
         nights = self.ordinary()
         lines = [f"Continuity of self, measured ({self.path}):",
-                 f"  {len(rows)} measurements; {len(nights)} ordinary nights in the window"]
+                 f"  {len(rows)} measurements; {len(nights)} ordinary nights in the window, "
+                 f"{len(self.ordinary(kind='day'))} ordinary days between them"]
         thresholds = self.thresholds()
         if thresholds is None:
             lines.append(f"  no thresholds yet: {self.waiting()}")
         else:
+            days = self.most_a_day()
             for measure in MEASURES:
                 values = [float(c[measure]) for c in map(_changes, nights) if c.get(measure) is not None]
                 most = max(values) if values else 0.0
                 lines.append(f"  {measure:12s} an ordinary night: at most {most:.4g}; threshold "
-                             f"{thresholds[measure]:.4g}")
-        for row in [r for r in rows if r.get("kind") != "night"][-5:]:
+                             f"{thresholds[measure]:.4g}; an ordinary day: at most {days[measure]:.4g}")
+        for row in [r for r in rows if r.get("kind") not in ("night", "day")][-5:]:
             lines.append(f"  {row.get('kind')}: {row.get('verdict', '')} {row.get('what', '')}")
         return lines
 
@@ -829,12 +864,41 @@ class NightWatch:
         self.before: Optional[Snapshot] = None
 
     def evening(self, being: Being) -> None:
-        """The battery as the night begins; a failure is said and the night goes on unmeasured."""
+        """The battery as the night begins; a failure is said and the night goes on unmeasured.
+        Where the last night left a morning's reading, the day between them is written too
+        (``day``)."""
         try:
             self.before = take(being)
         except Exception as error:  # noqa: BLE001 — a measurement never costs a night
             self.before = None
             self.say(f"[continuity] the evening's measurement failed: {type(error).__name__}: {error}")
+            return
+        self.day()
+
+    def day(self) -> Optional[Dict[str, Any]]:
+        """The day between the last night's morning (kept beside the log) and this evening: a row of
+        ``kind: "day"`` (ordinary when the two were measured within ``DAY_HOURS``), in the log and to
+        ``record``; None without both. Its recall is compared as a share (the evening cues the
+        episodes it holds now) and its description is not compared (the evening speaks afresh)."""
+        path = self.log.morning_path
+        if self.before is None or not path.exists():
+            return None
+        try:
+            morning = Snapshot.from_json(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError) as error:
+            self.say(f"[continuity] the last morning's reading did not read back: {error}")
+            return None
+        hours = (float(self.before.at) - float(morning.at)) / 3600.0
+        row = night_row(morning, self.before, kind="day", ordinary=0.0 <= hours <= DAY_HOURS,
+                        what=f"the day since the last night ({hours:.1f} h): its day learning, its policy, "
+                             f"what it met", thresholds=self.log.thresholds())
+        self.log.add(row)
+        if self.record is not None:
+            try:
+                self.record(row)
+            except Exception as error:  # noqa: BLE001
+                self.say(f"[continuity] not recorded: {type(error).__name__}: {error}")
+        return row
 
     def morning(self, being: Being, ordinary: bool, what: str = "") -> Optional[Dict[str, Any]]:
         """The battery as the night ends, compared with the evening's: its row (kept in the log,
@@ -850,6 +914,13 @@ class NightWatch:
         row = night_row(self.before, after, kind="night", ordinary=ordinary, what=what,
                         thresholds=thresholds)
         self.log.add(row)
+        try:                                       # what the next evening measures the day from
+            kept = self.log.morning_path
+            temporary = kept.with_name(kept.name + ".tmp")
+            temporary.write_text(json.dumps(after.to_json(), default=str), encoding="utf-8")
+            os.replace(temporary, kept)
+        except OSError as error:
+            self.say(f"[continuity] the morning's reading was not kept: {error}")
         if self.record is not None:
             try:
                 self.record(row)
@@ -878,6 +949,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             p.add_argument("--against", type=Path, required=True, help="a snapshot taken before")
             p.add_argument("--kind", default="move", help="what changed: move, senses, growth")
             p.add_argument("--what", default="", help="in words, for the log")
+            p.add_argument("--days", type=int, default=0,
+                           help="the nights of its life between the snapshot and this check: each allows "
+                                "what an ordinary day changes on top (its day learning, what it met)")
     args = top.parse_args(argv)
     if args.command == "nights":
         for line in NightLog.beside(args.checkpoint).summary():
@@ -892,7 +966,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     before = Snapshot.from_json(json.loads(args.against.read_text(encoding="utf-8")))
     after = take(being, reference=before)
     log = NightLog.beside(args.checkpoint)
-    thresholds = log.thresholds()
+    thresholds = log.thresholds(days=max(int(args.days), 0))
     row = night_row(before, after, kind=args.kind, ordinary=False, what=args.what, thresholds=thresholds)
     log.add(row)
     print(json.dumps({k: row[k] for k in ("kind", "passed", "verdict")}, default=str))

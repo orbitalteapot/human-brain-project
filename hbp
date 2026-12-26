@@ -3488,6 +3488,10 @@ def measured_lines(measured: Sequence[dict], taken: Optional[Dict[str, List[str]
         out.append(f"  {m['label']}: {m['moment']:.2f} s a moment ({world}); {m['night_window']:.1f} s a night window, "
                    f"{m['night_windows']:,} windows a night" + ("   <- fastest" if m is fastest else "")
                    + (f"   (the {', '.join(others)}'s card here: the brain's only by night)" if others else ""))
+        if m.get("day_every"):
+            out.append(f"    day learning: a step every {m['day_every']} moments, {m['day_step'] * 1000:.0f} ms here "
+                       f"({m.get('day_per_moment', 0) * 1000:.1f} ms a moment on average); the longest tick "
+                       f"{m.get('tick', m['moment']):.3f} s")
         tuning = m.get("tuning") or {}
         if tuning:
             night, infancy = tuning.get("night") or {}, tuning.get("infancy") or {}

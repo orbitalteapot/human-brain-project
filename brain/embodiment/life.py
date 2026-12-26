@@ -816,10 +816,14 @@ class Life:
 
     def __init__(self, trainer, worlds: Sequence[WorldClient], names: Optional[Sequence[str]] = None,
                  guidance: Guidance = GUIDANCE, seed: int = 0, say_max: int = 24,
-                 night: Callable[[Observation], bool] = lambda obs: False, body=None):
+                 night: Callable[[Observation], bool] = lambda obs: False, body=None, day=None):
         """``body``: the body it lives in (``bodies.load``'s argument). A world that does
         not move that body itself is lived in through ``bodied.BodiedWorld``; None: the
-        body each world gives (the human body, unless a world says otherwise)."""
+        body each world gives (the human body, unless a world says otherwise). ``day``: its
+        day learning (``brain.day_learning.DayLearner`` on ``trainer.model``): the cerebellum's
+        predictor and the striatum's critic learn from each lived moment's errors, a small
+        step every few moments within the stretch, besides the trainer's step after it; None:
+        they learn only in the trainer's step."""
         if getattr(trainer.model, "motor_cortex", None) is None:
             raise ValueError("this brain has no body: make it with the scene modality "
                              "(--modalities text,scene)")
@@ -847,6 +851,7 @@ class Life:
         self.say_max = say_max
         self.night = night
         self.lived = 0
+        self.day = day                                    # day learning (brain/day_learning.py)
 
     # ------------------------------------------------------------------ acting
     def guidance_now(self) -> float:
@@ -922,6 +927,12 @@ class Life:
                                       target_regions=getattr(trainer, "target", None))
             memory, previous = outputs["memory"], outputs.get("sources")
             felt, predicted = outputs["interoception_next"], outputs["predicted_next"]
+            # >>> day learning: this moment's errors kept, and a small step of the two day
+            # groups when one is due (brain/day_learning.py); accelerated, nothing waits for it
+            if self.day is not None:
+                self.day.observe(outputs)
+                self.day.work()
+            # <<< day learning
             drives = (drives + 0.01 * outputs["drive_delta"].float()).clamp(0.0, 1.0)
             actions, chosen = decide(model, outputs, moments, trainer.tokenizer,
                                      say_max=self.say_max)

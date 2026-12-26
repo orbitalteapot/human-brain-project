@@ -78,6 +78,17 @@ world, slowly. `./hbp setup` does this by itself here. What you notice when you 
 things move about a third as fast as real time, and the being answers a little later (a reply
 it composes takes longer than a moment).
 
+**Learning by day.** Two small parts of its brain also learn by day, from each moment's errors
+(the cerebellum's predictor and the striatum's critic: [brain-anatomy.md](brain-anatomy.md#day-learning)).
+Their step runs on the CPU every 8 moments, in two stages that each wait for a tick with time to
+spare: with `small-donor` on the AVX2 Xeon, ~29 ms a step (two ~15 ms stages), which fits the
+34 ms a 0.166 s moment leaves of a tick, so **offloaded it stays real time**; on the CPU alone a
+tick with a stage in it takes 1.64 s instead of 1.62 (3.6 ms a moment on average). With AVX only,
+~58 ms a step: offloaded, a tick with a stage takes up to 0.24 s. `spark-donor`'s predictor is
+seven times larger: ~0.2 s a step (26 ms a moment). Measured on this repository's CPU, scaled;
+`./hbp fit` shows it, `./hbp fit --measure` times it on the PC, and `--day-learning off` turns it
+off. The figures below did not change with it (at two decimals).
+
 **How fast it learns** (`./hbp fit` prints this for each brain and path; estimates until `--measure`,
 for an AVX2 Xeon): hours of world time lived an hour by day and in its infancy, windows a night
 trains an hour.

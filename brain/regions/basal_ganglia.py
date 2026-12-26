@@ -105,6 +105,12 @@ class BasalGanglia(nn.Module):
         memory = memory.to(self.dtype)
         return self.action_head(memory), self.value_head(memory).squeeze(-1)
 
+    def critic_value(self, memory: torch.Tensor) -> torch.Tensor:
+        """The critic's value of ``memory`` alone, ``(batch,)``: what ``forward`` gives beside
+        the logits, computed at the value head's own precision (the day's step runs it with its
+        float32 weights in place: ``brain/day_learning.py``)."""
+        return self.value_head(memory.to(self.value_head[0].weight.dtype)).squeeze(-1)
+
     def critic_parameters(self) -> list:
         """The critic — the value head, the striatum's estimate of what its state is worth —
         and nothing else: the group a small step by day trains from dopamine's error

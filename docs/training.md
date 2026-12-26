@@ -6,6 +6,29 @@ then talked to at the terminal. The commands that start it are in the README's
 ["Start here"](../README.md#start-here), under "Another way". The hardware it needs is
 [hardware.md](hardware.md).*
 
+## Learning by day and by night
+
+How a life in the house learns is split as a brain's is ([night.md](night.md),
+[brain-anatomy.md](brain-anatomy.md#day-learning)):
+
+| | By day | By night (01:00–05:00) |
+|---|---|---|
+| **What learns** | two small parts: the cerebellum's predictor of the next moment (19.3M parameters of `small-donor`'s 1.58B) and the striatum's critic (0.5M) | the whole brain (or the part of it that fits: [night.md](night.md#a-brain-larger-than-its-machines-it-trains-less)) |
+| **From what** | each moment just lived: the prediction error against the moment as it came (graded as the night's world model is trained to predict it), and dopamine's error (the progress the moment brought, less what the critic expected) | the day relived, what it was told, practice, new connections, its own tuning |
+| **How** | a small Adam step of its own (a tenth of the night's learning rate) every 8 moments on the newest 32, clipped, never on NaN or Inf, in the time a tick has to spare (`brain/day_learning.py`) | `LifespanTrainer` and every phase's own guard |
+| **Bounded** | the day's change is a delta of at most 2% of each group's norm on top of the night's weights | each phase is measured and kept or undone |
+| **Checked** | at the start of the night, on held-out moments of the day: kept (folded into what the night trains) or dropped | every phase, the same night |
+
+The Mind's policy also learns from conversation by day, as before (`Mind.improve`, every few
+turns); its critic is the same value head, and what the Mind changes is the night's weights'
+part, not the day's delta. Training on recordings (below) has no day: everything trains in
+`train.py`'s steps.
+
+`--day-learning on|frozen|off` is the owner's (`./hbp setup spark --life-args "--day-learning
+off"`, then `./hbp up`). A research session that asked not to be learned from (`learn = false`)
+freezes it while it is open, as does a protocol with `day_learning = false`; a fork's is frozen
+unless its protocol says `day_learning = true`.
+
 ## At the terminal: aux brains, its body, and several machines
 
 **Aux brains.** Phones and CPU-only PCs can run small models (llama.cpp under Termux,

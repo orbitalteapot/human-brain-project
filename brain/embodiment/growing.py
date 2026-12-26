@@ -223,6 +223,34 @@ def end_of_day(schedule: LifeSchedule, metrics: Dict[str, float], seconds: float
     schedule.save()
 
 
+# ------------------------------------------------------------------ day learning
+def day_learner(trainer, args=None, research=None, log: Callable[[str], None] = print):
+    """Its day learning in the accelerated days (``brain/day_learning.py``): a ``DayLearner`` on
+    the trainer's brain, as the owner set it (``--day-learning``: None when off), its ``day`` rows
+    in the research record. Each stretch's moments teach the cerebellum's predictor and the
+    striatum's critic as they are lived; the trainer's step after the stretch trains everything."""
+    from ..day_learning import DayLearner, mode_of
+
+    mode = mode_of(args)
+    if mode == "off":
+        return None
+    record = (lambda row: research.write("day", {**row, "accelerated": True}, who="entity")) \
+        if research is not None else None
+    return DayLearner(trainer.model, mode=mode, record=record, log=log)
+
+
+def day_at_night(day, research=None, log: Callable[[str], None] = print, **extra) -> Dict[str, object]:
+    """An accelerated day's end, before its night: whether its day learning helped, on its held-out
+    moments, each group's delta kept or dropped (``DayLearner.night``), said and written as a
+    ``night`` row (``phase: "day"``) as a phase's is. Returns the decision."""
+    decision = day.night()
+    log(f"[grow] day: {decision['summary']}")
+    if research is not None:
+        research.night("day", summary=decision["summary"], kept=decision["kept"], report=decision["report"],
+                       accelerated=True, **extra)
+    return decision
+
+
 # ------------------------------------------------------------------ nights
 def night_phases(trainer, checkpoint: Path, corpora: Path, journal: Path, tuner,
                  state: Optional[Path] = None, batch_size: int = 4,
@@ -286,9 +314,11 @@ def save_everything(trainer, checkpoint: Path, tuner=None) -> bool:
 
 def grow_phase(trainer, schedule: LifeSchedule, make_worlds: Callable[[], list],
                guidance, names: Optional[List[str]] = None,
-               log: Callable[[str], None] = print):
+               log: Callable[[str], None] = print, day=None, research=None):
     """A phase of its real nights (``grow_when="night"``): accelerated days in the
-    reference world, within the phase's budget, until the schedule's days are lived."""
+    reference world, within the phase's budget, until the schedule's days are lived. ``day``: its
+    day learning in them (``day_learner``), checked at each accelerated day's end (``day_at_night``)
+    before the phases after it train."""
 
     def run(minutes: float) -> Dict[str, object]:
         if not schedule.growing:
@@ -297,13 +327,17 @@ def grow_phase(trainer, schedule: LifeSchedule, make_worlds: Callable[[], list],
 
         deadline = time.monotonic() + minutes * 60.0
         worlds = make_worlds()
-        life = Life(trainer, worlds, names=names, guidance=guidance)
+        life = Life(trainer, worlds, names=names, guidance=guidance, day=day)
         began, days, metrics = time.monotonic(), 0, {}
         while schedule.growing and time.monotonic() < deadline:
             metrics = live_day(life, schedule, deadline=deadline, log=log)
             if schedule.steps_today >= schedule.day_steps:
+                if day is not None:                  # day learning: kept or dropped at the day's end
+                    day_at_night(day, research=research, log=log, accelerated_day=schedule.days_done + 1)
                 end_of_day(schedule, metrics, time.monotonic() - began)
                 days += 1
+        if day is not None and day.steps:            # the phase's end inside a day: checked as well
+            day_at_night(day, research=research, log=log, accelerated_day=schedule.days_done + 1)
         schedule.save()
         return {"summary": f"lived {days} accelerated day(s) in the reference house "
                            f"({schedule.days_done}/{schedule.accelerated_days} done; "

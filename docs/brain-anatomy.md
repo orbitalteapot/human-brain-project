@@ -44,6 +44,10 @@ the code, is [brain-map.md](brain-map.md); the regions' list is its table
   writes into the self tokens, the choice and speech from birth; the hypothalamus's drives
   and the body's needs pull on choosing and acting; the parietal cortex does felt agency's
   comparison.
+- **Two small parts learn by day** ([below](#day-learning)): the cerebellum's predictor from
+  its prediction error and the striatum's critic from dopamine's error, a bounded delta on the
+  night's weights that each night checks on held-out moments of the day and keeps or drops.
+  Everything else learns only at night.
 - **An existing life computes exactly what it did.** Everything new that writes into
   what already worked starts at zero or a gain of one for it; the self's tensors are carried
   to their regions' names when a checkpoint is read, and a life's self cortex begins as its
@@ -311,21 +315,118 @@ cortex, the default mode or the cingulate leaves `feel` whole. Silencing the cin
 word leans, not yet which one wins: at 60 rounds no probe's argmax moves with it. Whether
 it does after a longer life is for the lesion study, rerun on this wiring, to say.
 
-### For the day learning to come
+### Day learning
 
-The owner chose that a few small parts also learn by day: the cerebellum from its
-prediction error, the striatum's critic from dopamine's error. `Brain.moment` exposes both
-per moment with their graph (`prediction_error`, against the last moment's prediction; and
-`dopamine_rpe`, learning progress less the critic's value), and `Brain.day_learning_groups()`
-gives the two parameter groups alone: the cerebellum's predictor (its forward-model blocks
-and world-model head; not the slot dynamics nor a body's efference model) and the basal
-ganglia's value head.
+The owner chose that, as in a human brain, a few small parts also learn by day from what just
+happened, while the big learning stays at night: the **cerebellum** from its prediction error
+(its forward model is the textbook site of learning from moment to moment: Wolpert, Miall &
+Kawato 1998) and the **striatum's critic** from dopamine's reward-prediction error (Schultz,
+Dayan & Montague 1997). `Brain.moment` exposes both per moment with their graph
+(`prediction_error`, against the last moment's prediction, graded as training predicts it:
+`perceived_target` through the EMA copy; and `dopamine_rpe`, learning progress less the critic's
+value), and `Brain.day_learning_groups()` gives the two parameter groups alone: the
+cerebellum's predictor (its forward-model blocks and world-model head; not the slot dynamics nor
+a body's efference model) and the basal ganglia's value head. Nothing else changes by day
+(`tests/test_day_learning.py` checks every other parameter).
 
-| Preset | Cerebellum's predictor | Striatum's critic |
-|---|---|---|
-| `small-donor` | 19.3M | 0.5M |
-| `spark-donor` | 140.6M | 2.0M |
-| `spark-max` | 211.9M | 3.0M |
+| Preset | Cerebellum's predictor | Striatum's critic | A day step on the PC's CPU (AVX2 / AVX only) |
+|---|---|---|---|
+| `small-donor` | 19.3M | 0.5M | 29 / 58 ms, every 8 moments: 3.6 / 7.3 ms a moment |
+| `spark-donor` | 140.6M | 2.0M | 209 / 418 ms: 26 / 52 ms a moment |
+| `spark-max` | 211.9M | 3.0M | (counted as `spark-donor`'s, by size) |
+
+**The day step** (`brain/day_learning.py`, `DayLearner`). The live session
+(`InteractionSession.perceive`, every tick of the life in its world and every turn of a
+conversation) and the practice and infancy lives (`Life.rollout`) hand it each moment's outputs.
+It keeps what produced the two errors, detached, in a short buffer of the newest 32 rows: the
+cerebellum's input a moment ago with the moment it was graded against, and the striatum's input
+with the progress dopamine's error was against. Every 8 moments it computes the two errors again
+for those rows with the weights as they are now (the cerebellum's mean `surprise`, which is the
+moment's `prediction_error`; the critic's smooth L1, as the night's `policy_loss` regresses its
+value), clips each group's gradient to norm 1, and takes an Adam step of its own (1e-5, a tenth of
+the night's rate) that never touches the night's optimizer. The step is two stages, the
+gradients and the update, and in the life each runs only where it fits what the tick has to
+spare (`speed.tick_allowance`: a tick of the world, or the life's usual tick and one stage where
+that is longer); a stage that does not fit waits for a tick with room. Measured here on
+`small-donor`'s groups (2 threads): 32 ms for the gradients and 29 ms for the update; on the PC's
+AVX2 Xeon that is ~15 ms each, which fits the 34 ms a 0.166 s moment on the 1080 leaves of a
+tick: **it stays real time**. On the CPU alone a tick with a stage takes 1.64 s instead of 1.62.
+`./hbp fit` shows it for each brain and path.
+
+**Guarded**, so a bad day cannot damage what the nights learned:
+
+* the day's change is a **separate delta** on top of the night's weights, in float32: the
+  weights are always the night's plus it (where the night's are bf16, a float32 copy is stepped
+  and written back);
+* **bounded**: its norm is at most 2% of the norm of each group's night weights; a step that
+  would take it further is projected back. A night that does not come leaves it within the same
+  bound of the same weights;
+* **clipped**, a **small learning rate**, and **no step on NaN or Inf**: a loss, gradient or
+  update that is not finite is never applied (`reverted`); should the delta itself go non-finite,
+  the night's weights come back and the day stops learning until the night;
+* **checked every night, first** ([night.md](night.md#first-what-the-day-learned)): each group's
+  error on held-out moments of the day (every 8th moment, never learned from; 512 kept from across
+  the day), with the delta and without it, against the target the night trains on (the moment as
+  the EMA copy perceived it; the cerebellum's scored both as its prediction error and as the
+  night's smooth-L1 world loss). Kept (folded into the weights the night trains) where it lowered
+  that error (both, for the cerebellum) on at least 16 moments, dropped (the night's weights back, exactly) otherwise,
+  and a `night` row (`phase: "day"`) either way;
+* **it survives a restart**: the delta, the held-out moments and fingerprints of the weights it
+  was made on are kept beside the checkpoint (`<checkpoint>.day.pt`) whenever the life saves,
+  read back with `brain.checkpoint.load_payload` (weights only, nothing run) and taken back only
+  onto the weights it was made on (or ones that already carry it: the Mind's policy file holds
+  the critic as it was); a fold that no checkpoint has saved yet is kept there too.
+
+**On the offload** (`brain/offload.py`) the two groups are not units: they compute on the CPU
+beside the rest of the moment, so their updates are used at once. Every write to them is in
+place, so their version moves; were a layer of them on the card, its copy would be made again
+before it is used (`_stamp`), and the day's gradient through it comes home as the offload ties
+every gradient (the test puts them on the CPU stand-in card and finds what the plain brain
+computes).
+
+**Controls**: `--day-learning on|frozen|off` (the owner's); a research session that asked not to
+be learned from freezes it, as does a protocol with `day_learning = false` (live, while its
+session is open); a fork's is frozen unless its protocol says `day_learning = true`, so a
+protocol run on a fork is the same each time. Rows: `day` every 100 steps (steps, losses, the
+delta's size), and the night's check ([research/capture.md](research/capture.md)).
+
+**Continuity of self.** Day learning moves the brain between nights, a little: at most 2% of the
+norm of 1.25% of `small-donor`'s parameters (`DayLearner.drift_allowance()` says how much, per
+group, and how far it has gone today). The continuity battery (`brain/eval/continuity_of_self.py`)
+judges a change against what an ordinary night changes. Its evening measurement belongs before
+the night's check of the day (`live_in_world.py`'s `_phases` runs `_day_at_night` first thing),
+so that whatever the night does to the day's delta, keeping or dropping it, is part of the night
+it measures; a comparison that spans a day of day learning (a snapshot by day, a check after a
+move) should allow the day's drift on top. When this was written the battery was not yet in this
+branch: that is where it hooks in.
+
+**Does it help?** Measured on a tiny brain in the practice house (`scripts/day_learning_study.py`,
+the numbers in `docs/img/day-learning.json`): six seeds, each a tiny brain (the lesion study's
+sizes, a forward-model block in its cerebellum) grown 30 steps in the accelerated life, then three
+days lived three ways from that same brain: no day learning, day learning as the life has it, and
+at ten times its rate. A day is 240 ticks in a room of its own through the live session (30 day
+steps), its night the day's check and then the day relived; every arm meets the same rooms. Paired
+by seed and day (18 pairs; the three days of a seed are not independent, so the first day, where
+every arm starts from the same brain, is given apart):
+
+| Arm, less no day learning | prediction error by day | the critic's error by day | `predict` probe after the night (R²) |
+|---|---|---|---|
+| as the life has it (1e-5) | −1.8% (12 of 18 lower; on the first day 6 of 6) | −8.6% (16 of 18; first day 6 of 6) | −0.08 (10 of 18 lower; sd 0.30): no difference |
+| ten times the rate (1e-4) | −18.8% (17 of 18; first day 6 of 6) | −44.8% (16 of 18; first day 6 of 6) | −0.002 (9 of 18; sd 0.24): no difference |
+
+So on this brain the day learning does what it is for **within the day**: the critic's error falls
+at the life's rate, and both errors fall clearly at ten times it; at the life's rate the prediction
+error's fall is small and not reliable beyond the first day (across days the arms' lives diverge:
+what it does changes what it meets). **After the night, nothing measurable remains**: the lesion
+study's `predict` probe is the same with and without it (a null result; the night's relive moves it
+far more, and it is noisy on a brain this small). Every night kept both groups' deltas (the held-out
+moments' errors were lower with them, both as the moment and as the night's world loss scores
+them). A day here is 30 steps; a day of the life is some 45,000 (five moments a second, a step every
+eight), so the life's rate over a real day moves the groups far more than 30 steps at ten times it
+do, until the 2% bound holds them: whether the life's day then shows the larger arm's effect is for
+the life's own `day` and `night` rows to say. The critic is worth the watching: at night the
+policy's gradient is small beside imitation's, and dopamine's error by day may be among the few
+signals its value head gets.
 
 ## One moment of the brain
 
@@ -500,6 +601,8 @@ forms before a night).
   73:273-283.
 - Vuilleumier P (2005) How brains beware: neural mechanisms of emotional attention. *Trends
   Cogn Sci* 9:585-594.
+- Wolpert DM, Miall RC, Kawato M (1998) Internal models in the cerebellum. *Trends Cogn Sci*
+  2:338-347.
 - Yeo BTT, Krienen FM, Sepulcre J, et al. (2011) The organization of the human cerebral
   cortex estimated by intrinsic functional connectivity. *J Neurophysiol* 106:1125-1165.
 - Yu AJ, Dayan P (2005) Uncertainty, neuromodulation, and attention. *Neuron* 46:681-692.

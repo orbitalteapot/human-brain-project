@@ -11,6 +11,8 @@ A protocol is a TOML file (``protocols/*.toml``, ``docs/research/protocols.md``)
     start = "07:00"                # a fork's world clock at the start (default "10:00")
     keep = false                   # keep the fork's copy to run on again (default false)
     trains = false                 # it trains the fork's brain: copy its optimizer state too
+    day_learning = false           # freeze the day learning (brain/day_learning.py) for it:
+                                   # live, while its session is open; a fork's is frozen unless true
 
     [[participants]]
     name = "Anna"                  # as the world knows them
@@ -204,6 +206,10 @@ class Protocol:
     digest: str = ""                        # sha256 of the file as it was run
     keep: bool = False                      # a fork's copy is kept to run on again (--experiment)
     trains: bool = False                    # it trains the fork's brain: its optimizer state is copied
+    #: Day learning (``brain/day_learning.py``) while it runs: None (not said) leaves the life's as it
+    #: is and a fork's frozen; False freezes it (live: while its session is open, through the
+    #: session's ``meta``); True lets a fork learn by day too (a study of day learning itself).
+    day_learning: Optional[bool] = None
 
     @property
     def ident(self) -> str:
@@ -278,7 +284,7 @@ def _build(data: Dict[str, Any], problems: List[str]) -> Protocol:
     if not isinstance(meta, dict):
         problems.append("no [protocol] table: it needs name, version, description and learn")
         meta = {}
-    known = {"name", "version", "description", "learn", "seed", "start", "keep", "trains"}
+    known = {"name", "version", "description", "learn", "seed", "start", "keep", "trains", "day_learning"}
     for key in sorted(set(meta) - known):
         problems.append(f"protocol.{key} is not a protocol field (they are {sorted(known)})")
     name = meta.get("name")
@@ -311,6 +317,11 @@ def _build(data: Dict[str, Any], problems: List[str]) -> Protocol:
     if not isinstance(trains, bool):
         problems.append("protocol.trains must be true or false: whether it trains the fork's brain, so its "
                         "copy needs the checkpoint's optimizer state (default false)")
+    day_learning = meta.get("day_learning")
+    if day_learning is not None and not isinstance(day_learning, bool):
+        problems.append("protocol.day_learning must be true or false: false freezes the day learning while it "
+                        "runs (brain/day_learning.py); true lets a fork learn by day too (default: the life's "
+                        "as it is, a fork's frozen)")
 
     participants = data.get("participants", [])
     people: List[Dict[str, str]] = []
@@ -372,7 +383,8 @@ def _build(data: Dict[str, Any], problems: List[str]) -> Protocol:
     return Protocol(name=name if isinstance(name, str) else "", version=str(version or "").strip(),
                     description=str(description), learn=learn if isinstance(learn, bool) else True,
                     participants=people, steps=steps, seed=seed if isinstance(seed, int) else 0,
-                    start=start if isinstance(start, str) else "10:00", keep=keep is True, trains=trains is True)
+                    start=start if isinstance(start, str) else "10:00", keep=keep is True, trains=trains is True,
+                    day_learning=day_learning if isinstance(day_learning, bool) else None)
 
 
 #: Steps whose fields their own module checks (``check``): the household's.
