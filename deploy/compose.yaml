@@ -180,6 +180,8 @@ services:
       # The owner's mode (auto, propose, off): the life can only ask for a stricter one.
       HBP_SELF_CHANGE: ${HBP_SELF_CHANGE:-auto}
       HBP_SELFCHANGE_MAX_SECONDS: ${HBP_GATE_MAX_SECONDS:-7200}
+      # The house's night: by day the gate counts what its suite passes on each of your commits.
+      HBP_NIGHT_WINDOW: ${HBP_NIGHT_WINDOW:-}
     volumes:
       - life-home:/srv/hbp/life
       - selfchange-state:/var/lib/hbp-selfchange

@@ -806,3 +806,60 @@ def test_a_strangers_face_with_no_name_stays_home_on_a_trip_and_a_things_views_g
     back = torch.load(tmp_path / "there-changed" / rel, weights_only=True)
     assert int(back["filled"][5]) == 2 and int(back["filled"][6]) == 2, "merged back in"
 
+
+
+def test_the_gates_count_for_your_commit_is_made_by_day_so_the_night_tests_a_change_once(tmp_path, monkeypatch):
+    """The gate judges a change against what its suite passes on the code it changes, counted
+    once per commit. After a commit of the owner's (./hbp update) the night's first change ran
+    the suite twice. By day, the gate's process counts it on its own, at the lowest priority;
+    in the house's night it leaves it to the night's changes, as before."""
+    import sys
+    import threading
+    import time
+
+    from brain.guard import containment, gatekeeper, selfchange
+
+    held, why = containment.available()
+    if not held:
+        pytest.skip(f"containment unavailable: {why}")
+    repo = _gate_repo(tmp_path)
+    gate = selfchange.SelfChange(repo, mode="auto", record=tmp_path / "state" / "changes.jsonl",
+                                 work=tmp_path / "state" / "candidates", timeout=300,
+                                 test_command=[sys.executable, "-E", "-s", "-m", "pytest", "tests", "-q",
+                                               "-p", "no:cacheprovider"])
+    server = gatekeeper.GateServer(gate, tmp_path / "gate.sock", [os.getuid() + 1], log=lambda text: None)
+    runs = []
+    real = containment.run_in
+
+    def counted(where, argv, box, **options):
+        runs.append(list(argv))
+        return real(where, argv, box, **options)
+
+    monkeypatch.setattr(containment, "run_in", counted)
+    (repo / "brain" / "helpers.py").write_text("def double(x):\n    return x + x\n")   # the owner's commit
+    _git(repo, "commit", "-qam", "the owner's own change")
+    monkeypatch.delenv(gatekeeper.NIGHT_ENV, raising=False)
+    night = time.struct_time((2027, 1, 15, 2, 30, 0, 4, 15, 0))
+    day = time.struct_time((2027, 1, 15, 14, 0, 0, 4, 15, 0))
+    assert server.baseline_now(night).startswith("the house's night") and runs == []
+    assert server.baseline_now(day).startswith("made: 3 passed") and len(runs) == 1
+    assert runs[0][:3] == ["nice", "-n", "19"], "at the lowest priority"
+    assert server.baseline_now(day) == "kept" and len(runs) == 1
+    change = gate.propose("triple too", _patch(repo, {"brain/helpers.py": "def double(x):\n    return x + x\n\n\n"
+                                                      "def triple(x):\n    return 3 * x\n"}))
+    assert change.status == "applied" and len(runs) == 2, "the night's change: its own run, once"
+
+    asked = threading.Event()
+
+    class Gate:
+        def prepare_baseline(self):
+            asked.set()
+            return "kept"
+
+    monkeypatch.setenv(gatekeeper.NIGHT_ENV, "00:00-00:00")          # never night, here
+    watcher = gatekeeper.GateServer(Gate(), tmp_path / "other.sock", [os.getuid() + 1], log=lambda text: None)
+    watcher.watch_baselines(every=0.05)
+    try:
+        assert asked.wait(5.0), "the gate's process looks by itself"
+    finally:
+        watcher.stop()
