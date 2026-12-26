@@ -130,3 +130,24 @@ def test_lockstep_goes_on_when_the_being_it_waited_for_leaves():
         bo.__exit__(None, None, None)                  # Bo's connection ends without acting
         assert _wait(lambda: world.tick > tick, 3.0), "lockstep waits for a being that has gone"
         assert ada.receive_json()["type"] == "observation"
+
+
+# ------------------------------------------------------------------ the world's physics
+def test_an_action_that_is_not_a_number_moves_nothing():
+    """A brain that diverged sends NaN: the clamp to -1..1 let it through (``max`` and
+    ``min`` keep NaN), the body's position and gaze became NaN for good, and every snapshot
+    after carried NaN, which the owner's page cannot even parse."""
+    import json
+    import math
+
+    from world import Action
+
+    world = World(seed=0, start="12:00", people=False)
+    start = world.join("Ada").body
+    nan, inf = float("nan"), float("inf")
+    obs = world.act("Ada", Action(forward=nan, strafe=nan, turn=nan, look=(nan, inf)))
+    assert all(math.isfinite(v) for v in (*obs.body.position, obs.body.heading, *obs.body.gaze))
+    assert obs.body.position == start.position and obs.body.heading == start.heading
+    assert "NaN" not in json.dumps(world.snapshot())
+    obs = world.act("Ada", Action(forward=inf))        # infinity is the most it may: a full step
+    assert all(math.isfinite(v) for v in obs.body.position) and obs.body.position != start.position
