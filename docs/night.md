@@ -41,9 +41,11 @@ diary and before any phase trains:
 
 * each group's error on **held-out moments of the day** (every 8th moment is never learned
   from; a reservoir keeps 512 of them from across the whole day) is measured with the delta and
-  without it;
-* where it **lowered** that group's error, on at least 16 moments, the delta is **kept**: folded
-  into the weights the night then trains;
+  without it: the cerebellum's prediction error, and its world loss as the night trains it
+  (smooth L1), both against the target the night trains on (the moment as the EMA copy
+  perceived it); the critic's error against dopamine's;
+* where it **lowered** that group's error (both of the cerebellum's), on at least 16 moments,
+  the delta is **kept**: folded into the weights the night then trains;
 * otherwise it is **dropped**: the night's weights come back exactly, and the night trains from
   them;
 * either way a `night` row says so (`phase: "day"`: what was kept and dropped, both errors per

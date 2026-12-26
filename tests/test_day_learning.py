@@ -209,6 +209,8 @@ def test_the_night_keeps_a_delta_that_helped():
     for name in ("cerebellum", "critic"):
         numbers = report["errors"][name]
         assert numbers["with"] < numbers["without"] and numbers["moments"] == 32
+    night = report["errors"]["cerebellum"]                         # as the night trains its world model too
+    assert night["night_with"] < night["night_without"]
     for name, param in brain.named_parameters():                    # folded: the weights stay
         assert torch.equal(param, learned[name]), name
     assert all(size == 0.0 for size in day.size().values())         # a new day, from these weights

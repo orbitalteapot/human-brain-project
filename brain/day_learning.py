@@ -39,8 +39,10 @@ in the time a tick has to spare (``work``; ``brain/growth/speed.py``'s ``tick_al
 * at the start of each night (``night``) the delta is **measured**: the prediction error and
   the critic's error on **held-out moments of the day** (every ``held_every``-th moment is
   never trained on; a reservoir keeps ``held`` of them from across the whole day), with it
-  and without it. Each group's delta is **kept** (folded into the weights the night then
-  trains) where it lowered that group's error, and **dropped** (the night's weights back)
+  and without it (the cerebellum's also scored as the night trains its world model: smooth L1
+  against the same target, the moment as the EMA copy perceived it). Each group's delta is
+  **kept** (folded into the weights the night then trains) where it lowered that group's error
+  (both of the cerebellum's), and **dropped** (the night's weights back)
   where it did not, or where too few moments were held out to tell; the decision and its
   numbers go into a record row either way;
 * a night that does not run leaves the delta as it is, **still bounded**: the next day goes
@@ -488,7 +490,7 @@ class DayLearner:
 
     def losses(self, predictions: Optional[Tuple[torch.Tensor, torch.Tensor]],
                values: Optional[Tuple[torch.Tensor, torch.Tensor]],
-               without: bool = False) -> Dict[str, torch.Tensor]:
+               without: bool = False, night: bool = False) -> Dict[str, torch.Tensor]:
         """The two errors for rows (``(inputs, targets)`` each; None: not computed) with the
         day's weights, or with the delta taken away (``without``): the cerebellum's mean
         prediction error (``Cerebellum.surprise``: what ``Brain.moment`` reports as
@@ -497,7 +499,9 @@ class DayLearner:
         the moment runs it, through its own parameters (a layer of it computed on a card by
         ``brain/offload.py`` then ties its gradient home as the offload ties every gradient);
         otherwise, and without the delta, with the float32 weights in their place
-        (``torch.func.functional_call``)."""
+        (``torch.func.functional_call``). ``night``: the cerebellum's error as the night's world
+        model is trained on it instead (smooth L1 against the same target: ``LifespanTrainer``'s
+        ``world`` term), for the night's check."""
         out: Dict[str, torch.Tensor] = {}
         for name, rows, call in (("cerebellum", predictions, self._predictor), ("critic", values, self._critic)):
             if rows is None or not len(rows[0]):
@@ -508,7 +512,9 @@ class DayLearner:
             else:
                 weights = None if self.direct(name) else self._masters(name)
             predicted = call(inputs) if weights is None else torch.func.functional_call(call, weights, (inputs,))
-            if name == "cerebellum":
+            if name == "cerebellum" and night:
+                out[name] = F.smooth_l1_loss(predicted.float(), targets.float())
+            elif name == "cerebellum":
                 out[name] = self.model.cerebellum.surprise(predicted, targets).mean()
             else:
                 out[name] = F.smooth_l1_loss(predicted.float().reshape(-1), targets.float().reshape(-1))
@@ -642,7 +648,9 @@ class DayLearner:
     def held_out_errors(self) -> Dict[str, Dict[str, float]]:
         """Each group's error on the day's held-out moments with the delta and without it, and
         how many moments: ``{group: {"with", "without", "moments"}}`` (a group with none held out
-        is absent)."""
+        is absent). The cerebellum's is its prediction error (the moment's own); beside it,
+        ``night_with`` and ``night_without``: the same predictions against the same targets (the
+        moment as the EMA copy perceived it) scored as the night trains its world model."""
         out: Dict[str, Dict[str, float]] = {}
         device = self.groups["cerebellum"].master[0].device
         with torch.no_grad():
@@ -656,12 +664,17 @@ class DayLearner:
                 with_it = self.losses(**kwargs)[name]
                 without = self.losses(**kwargs, without=True)[name]
                 out[name] = {"with": float(with_it), "without": float(without), "moments": int(rows[0].shape[0])}
+                if name == "cerebellum":
+                    out[name]["night_with"] = float(self.losses(**kwargs, night=True)[name])
+                    out[name]["night_without"] = float(self.losses(**kwargs, without=True, night=True)[name])
         return out
 
     def night(self) -> Dict[str, object]:
         """At the start of a night: whether the day's delta helped, per group, on the day's
         held-out moments. A group's delta is kept (folded into the weights the night trains)
-        where its error with it was lower than without it, on at least ``least`` moments;
+        where its error with it was lower than without it, on at least ``least`` moments (the
+        cerebellum's both as the moment measures it and as the night's world model is trained on
+        it, against the same target);
         otherwise dropped (the night's weights back). Then a new day begins (``begin_day``) on
         the weights as they are. Returns the decision with its numbers (a ``night`` row's
         ``report``: ``kept``, ``dropped``, ``errors``, ``delta``, ``steps``...), its ``summary`` in
@@ -681,6 +694,8 @@ class DayLearner:
                     why[name] = f"too few held-out moments ({0 if numbers is None else numbers['moments']})"
                 elif not (math.isfinite(numbers["with"]) and numbers["with"] < numbers["without"]):
                     why[name] = "it did not lower the held-out error"
+                elif "night_with" in numbers and not numbers["night_with"] < numbers["night_without"]:
+                    why[name] = "it did not lower the night's own world loss on the held-out moments"
                 else:
                     kept.append(name)
                     why[name] = "it lowered the held-out error"
