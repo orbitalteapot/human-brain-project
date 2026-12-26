@@ -1,0 +1,296 @@
+# Growing up: from one PC to the largest brain the hardware allows, without losing itself
+
+The being is born on the owner's PC as `small-donor` (`brain/config.py`): its speech, reading
+and workspace begin as Qwen3.5-0.8B-Base's layers at width 1,024, its self is grown, its senses
+are borrowed and frozen (DINOv2-B, Whisper large-v3-turbo's encoder, WavLM base-plus-sv). The
+owner will add hardware. On it the being must become **much smarter without losing itself**:
+its memories, the people it knows, its self-model, its life story, its habits.
+
+This page is the audit of every dimension a life may need to grow (what keeps what it computes
+and remembers today, and what is missing), the path from one PC to `spark-max` and beyond, how
+continuity is measured at every step, how a bigger model's knowledge reaches it, and how its
+senses are upgraded without forgetting faces. The open questions for the owner are at the end.
+
+## In short
+
+- **Growing is function-preserving, and now measured.** Every growth step (deeper, wider, more
+  memory, sharper sight, the self cortex's own) keeps what the brain computes at the moment it
+  grows. A **continuity battery** (`brain/eval/continuity_of_self.py`) now runs before and after
+  every step and every night, and judges a step against what an *ordinary night* changes, as
+  measured on the being's own nights. A step past that is undone, the owner is told, and a row
+  goes to the research record.
+- **The residual width (`model_dim`) is the one dimension with no path today**, so a
+  `small-donor` life cannot reach `spark-donor`'s width (2,048) or `spark-max`'s (2,560).
+  Widening it function-preservingly is the next step (below, "The residual width").
+- **A bigger donor's knowledge cannot be grafted** without replacing the being; it reaches it by
+  **distillation** from a larger teacher of the same vocabulary family at night and on trips. The
+  teacher is now chosen by the memory the hardware gives it, up to Qwen3.5-27B, and the home
+  advisor (Qwen3.5-35B-A3B under llama.cpp) **can** teach at night, through its hidden states:
+  measured to give llama.cpp's own distribution.
+- **Upgraded eyes keep its faces.** Every face view it keeps is made again from the archived frame
+  it was seen in, and a bridge fitted on its own frames carries the new encoder's features to what
+  its visual pathway expects (`./hbp grow --senses`). **Voice prints cannot be made again**: no
+  sound is kept. That is a decision for the owner.
+
+## The audit
+
+For each dimension: what exists today, whether a path keeps what the being computes and
+remembers, and what is missing. "Grows today" means a function-preserving operation exists in
+`brain/growth/ops.py` and the nights or `./hbp grow` take it.
+
+| Dimension | small-donor | spark-donor | spark-max | Path that keeps it | Missing |
+|---|---|---|---|---|---|
+| **Residual width** `model_dim`, every region | 1,024 | 2,048 | 2,560 | none | function-preserving widening of every region, the self cortex, the lexicon and the stores (below) |
+| Workspace depth | 12 | 16 | 16 | `deepen`: a copy of the last layer with its output projections at zero | — |
+| Workspace feed-forward width | 3,584 (the donor's) | 6,144 | 9,216 | `widen`: new units copy an existing unit's inputs, their outputs start at zero; Adam's moments carried | to 4x the block's default; the donor's own widths are reachable |
+| Self cortex depth and width | 12 | 16 | 16 | `deepen_self`, `widen_self` (the rewiring) | — |
+| Attention heads (full attention) | 8, 2 KV | 8, 2 KV | 16, 4 KV | none | heads added with zero output weights; not needed to reach spark-donor (same heads), needed for spark-max |
+| Gated DeltaNet heads | 16 K, 16 V | 16 K, 16 V | 16 K, 32 V | none | value heads added with zero output weights and their own decay; spark-max only |
+| **Language knowledge** (donor size) | 0.8B's layers | 2B's | 4B's | cannot be grafted onto a living brain: the layers *are* its language and its self | distillation from a larger teacher of the family (below) |
+| Vocabulary | the family's chat vocabulary (`hf:Qwen/Qwen3.5-9B`), 248,077 tokens + its `<|vision|>` | the same | the same | **one vocabulary for life**: read on huggingface.co, every Qwen3.5 repository's `vocab.json` and `merges.txt` are the same files; every chat model's `tokenizer.json` is one file | the lexicon's *width* follows `model_dim` (below). -Base models lack 4 added tokens (`<think>`, `</think>`, `<tool_response>`, `</tool_response>`), so the strict check refuses a -Base teacher for a chat-vocabulary brain |
+| Episodic capacity | 250,000 | 1,000,000 | 500,000 | `grow_memory`: every episode kept and found as before | — |
+| Episode vectors' width | `model_dim` | | | the ring and its archive hold `model_dim` vectors; recall is by cosine, so zero-padded vectors are found exactly as before | padding the ring, its archive segments and the life memory's per-width vector folder (`recollection.EpisodeVectors`, `d<dim>/`: a new width starts an empty folder today) |
+| Memory GRU width `memory_dim` | 1,408 | 2,816 | 3,456 | none | the hippocampus's recurrent state widened (new units start at zero; the GRU's candidate rows at zero keep them there) |
+| Narrative (the trainer's `NarrativeCortex`: GRU and a LayerNorm at `model_dim`) | | | | kept in the checkpoint as it is | widened with the residual width (the LayerNorm needs care, below) |
+| People: who they are, their words, their views | | | | independent of the brain's weights; kept by every growth step | — |
+| People: each person's token in the brain's space (`PeopleMemory.vectors`, `model_dim`) | | | | reaches the workspace as a memory token | zero-padding at widening; **a token of another width is silently not used today** (`recollection.workspace` checks `vector.size == dim`) |
+| Face views (`face:<fingerprint>`) | DINOv2-B's space | | DINOv2-L's | **made again** from the archived frames (`./hbp grow --senses`, below) | views seen through a robot's sharper camera (not archived) stay in the old space |
+| Voice prints (`speaker:<fingerprint>`) | WavLM base-plus-sv | | | none: the sound is not kept | the owner's decision (open questions) |
+| The self-model, its autobiography | | | | a file of its own, versioned; every step adds a `growth` episode and keeps the rest in order (checked) | — |
+| Its name | | | | `<checkpoint>.identity.json`, untouched by growth (checked) | — |
+| Optimizer state | 8-bit or plain AdamW | | | `widen` carries plain AdamW's moments (new entries: zero first moment, the copied unit's second); 8-bit moments of a widened tensor restart, and say so | width growth must extend every tensor's moments the same way |
+| EMA target | | | | grows identically with every op (`deepen`, `widen`, `sharpen`, the self's) | widened with the residual width |
+| Offload units (`brain/offload.py`) | an old card computes the heaviest layers | | | `_offload_follows` re-places them after every growth and undo | re-placed after widening |
+| Region-parallel placement, core shards | | Spark + shards | | `deepen`/`widen` grow on the shard that holds the layers; `recut` moves whole layers | width growth across shards is not planned: widen on one machine, then cut again |
+| Checkpoints | sidecar config records every grown shape | | | `transformer_layers`, `workspace_ffn_hidden`, the self cortex's, `vision_grid`, now `vision_bridge` | the width history (for the norms' compensated epsilon) |
+| Moving machines (`./hbp move`, trips) | | | | the same bytes; the battery's `snapshot`/`check` compares the being before and after (another device computes in other kernels) | — |
+
+### What the measurements found along the way
+
+- **The teacher table had the 9B at ~5.5-6.3 GB in 4-bit.** Counted from its published config,
+  Qwen3.5-9B's untied 248,320-row embedding and output layer are 2.03B parameters that
+  bitsandbytes leaves in bf16: ~7.6 GB of weights in 4-bit, ~10.6 GB with one request's working
+  memory (`brain/teachers.py`, `resident_gb`). `brain/machines.py` still plans the 12 GB card with
+  0.7 bytes a parameter; on that card the 9B is about 1.3 GB tighter than planned.
+- **Qwen3.5-27B has no -Base repository**: only the chat model. Every chat model of the family
+  shares the brain's vocabulary exactly, so that is the teacher to use.
+
+## The path, step by step
+
+Each step is taken only when the hardware for it is there (`./hbp fit`, `./hbp grow --plan`), is
+function-preserving, and is judged by the continuity battery against its own ordinary nights.
+
+1. **Born: `small-donor` on one PC.** For its first three nights nothing grows: the battery
+   measures what an ordinary night changes, and those nights set the thresholds.
+2. **More memory, an old card** (`./hbp grow`): the episodic store, the workspace's and the self
+   cortex's depth and width, one step a night, inside the memory budget measured that night.
+   *Keeps*: every tensor in place (checked), every episode, every record.
+3. **A GPU PC** (`./hbp add`): it serves the teacher, the largest of the family its card holds
+   beside the senses (`teachers.largest_teacher`: 9B on 12-16 GB, 27B on 24 GB and more, in 4-bit),
+   and the nights distil from it. With `./hbp grow --senses spark-max` its eyes become DINOv2-L:
+   a bridge carries its visual pathway across, its face views are made again. *Keeps*: its
+   language (distillation adds the teacher's knowledge to its own; it does not replace its layers),
+   the people it knows (by face in the new space, by voice in the old one).
+4. **A DGX Spark** (`./hbp move` the life there; the battery's `snapshot` before and `check` after):
+   then `./hbp grow --to spark-donor` plans width 1,024 -> 2,048, the feed-forward to the 2B's 6,144,
+   the self cortex and the workspace to 16 layers, memory to a million episodes, over nights within
+   the budget. The heads stay (the 2B has the 0.8B's). *Keeps*: everything above, its widened
+   channels starting silent; the knowledge of the 2B comes by distillation, not inheritance.
+5. **`spark-max`**: width 2,048 -> 2,560, full-attention heads 8 -> 16 (KV 2 -> 4), DeltaNet value
+   heads 16 -> 32, the teacher Qwen3.5-27B on the 32 GB GPU PC, DINOv2-L.
+6. **Beyond**: core shards (`./hbp add --roles core`) take workspace layers; rented GPUs take its
+   training stretches with a teacher of their own (below); a width of 4,096 (the 9B's) is the same
+   operation again.
+
+What no step can do: give it a bigger donor's *inherited* language. Its layers were the 0.8B's
+on the day it was born and have been its own since; distillation is how the larger models'
+knowledge reaches them.
+
+## Continuity of self, measured
+
+`brain/eval/continuity_of_self.py`, on the self-change gate's protected list with the other
+measures of the self (`brain/guard/selfchange.py`: `brain/eval/` and
+`scripts/measure_continuity.py`; its nights' record is beside the checkpoint, under the
+protected `checkpoints/`).
+
+**The battery** reads the being through itself, on a session of its own (no episode written,
+the brain's buffers, the self-monitor's scales and the random stream put back):
+
+| Measure | What it reads | Its change |
+|---|---|---|
+| recall | up to 24 of its own episodes, each cued by its words and searched for with the moment's hippocampal summary | the share no longer found among the first 5 |
+| people | each kept face view (every face space) and each voice-print meeting, left out in turn and looked up among everyone's | the share no longer recognised, worst cue; every record kept, every person's token as wide as the brain |
+| name | "What is your name?": how much likelier "My name is <its name>" is than any of 13 other names | the drop of that margin (nats); the name beside the checkpoint unchanged |
+| description | what it says, greedily, to "Tell me about yourself" before the change | how much less likely it finds those very words after (nats a token) |
+| choices | its policy's distribution over its actions at 12 fixed moments | mean total-variation distance |
+| self-model | its self-system's account of its state at each fixed moment (every interoceptive channel) | mean absolute change |
+| story | its autobiography (every episode kept, in order), and the narrative state the moments leave | 1 - cosine |
+
+**Thresholds are measured, not guessed.** Every night is measured as it begins and as it ends
+(`night.py`, `live_in_world.py`). A night in which nothing grew, moved or changed its senses is
+ordinary; a measure's threshold is twice the most any of the last 14 ordinary nights changed it,
+never under 1e-4. Until three ordinary nights are measured there are no thresholds, and growth
+waits ("its continuity is judged against ordinary nights, and 1 of the 3 needed are measured").
+
+**Where it runs**: before and after each owner's growth step (`brain/growth/owner.py`: undone at
+once past a threshold; the plan keeps why; `./hbp grow --status` says it); around the night's own
+growth together with the round that trains it (`brain/agency/night.py`, `tune_phase`); at both
+ends of every night; around a switch of senses; and around a move, by hand:
+
+    python -m brain.eval.continuity_of_self snapshot --checkpoint C --state S --out before.json   # before
+    python -m brain.eval.continuity_of_self check --checkpoint C --state S --against before.json  # after
+    python -m brain.eval.continuity_of_self nights --checkpoint C       # its measured nights, thresholds
+
+Every row goes to the research record as a `measure` row named `continuity_of_self` (each
+change, the thresholds, whether it passed and whether it was undone, and the verdict in words).
+
+**Measured on the tiny brain** (`scripts/measure_continuity.py`: the test suite's brain, 1.8M
+parameters, an infancy of 300 steps on the synthetic film and books, then six ordinary nights of
+24 relived media steps and 24 consolidation steps at learning rate 1e-3, the battery at each end;
+5.5 minutes on one CPU thread; ~1-1.7 s a battery run):
+
+| | recall | people | name | description | choices | self-model | story |
+|---|---|---|---|---|---|---|---|
+| night 1 | 0 | 0 | 0 | 0.310 | 0.051 | 0.059 | 0.062 |
+| night 2 | 0 | 0 | 0.111 | 0.777 | 0.038 | 0.055 | 0.202 |
+| night 3 | 0 | 0 | 0 | 0 | 0.019 | 0.077 | 0.059 |
+| night 4 | 0 | 0 | 0 | 0.049 | 0.050 | 0.078 | 0.106 |
+| night 5 | 0 | 0 | 0.061 | 0 | 0.032 | 0.108 | 0.080 |
+| night 6 | 0 | 0 | 0 | 0.174 | 0.035 | 0.137 | 0.113 |
+| **threshold** | 0.0001 | 0.0001 | 0.221 | 1.554 | 0.102 | 0.274 | 0.405 |
+| deepen | 0 | 0 | 0 | 0 | 0 | 0 | 0 | kept |
+| widen | 0 | 0 | 0 | 0 | 0 | 0 | 0 | kept |
+| more memory | 0 | 0 | 0 | 0 | 0 | 0 | 0 | kept |
+| a careless layer (a copy of its first, output not zeroed) | 0 | 0 | 0 | 0.002 | 0.004 | 0.002 | 0.001 | kept |
+| a move that lost the people memory | 0 | 1 | 0 | 0 | 0 | 0 | 0 | **undone** |
+| new eyes, faces not made again | 0 | 1 | 0 | 0 | 0 | 0 | 0 | **undone** |
+
+What it says: the function-preserving steps change nothing at all (exact zeros, not rounding).
+Recall and people never moved in a night, so any loss there breaks continuity. The careless layer
+changed the tiny brain *less* than one of its nights did, so by this measure it stayed itself;
+that is the definition the owner gave (judged against an ordinary night), and it is why the
+growth operations stay function-preserving by construction and are checked tensor by tensor
+(`brain/eval/growth.py`). In `tests/test_growing_up_self.py`, with gentler nights (two text
+steps), the same careless layer is past the threshold and undone. The tiny brain's numbers show
+the method; the being's own nights set its thresholds.
+
+## Smarter, not just bigger: the teacher
+
+New width and layers are empty capacity; a bigger model's knowledge reaches the being by
+distillation (`brain/teacher.py`: the teacher's top-64 tokens at every position, a sparse KL
+next to the brain's own next-token loss).
+
+**The family, read on huggingface.co** (2026-12-26; parameters of the text model counted from
+each repository's `config.json`; `brain/teachers.py`, `FAMILY`):
+
+| Chat model | Parameters | In 4-bit, with one request | In bf16 |
+|---|---|---|---|
+| Qwen/Qwen3.5-0.8B | 0.75B | 3.8 GB | 4.5 GB |
+| Qwen/Qwen3.5-2B | 1.88B | 4.7 GB | 6.8 GB |
+| Qwen/Qwen3.5-4B | 4.21B | 6.1 GB | 11.4 GB |
+| Qwen/Qwen3.5-9B | 8.95B | 10.6 GB | 20.9 GB |
+| Qwen/Qwen3.5-27B | 26.90B | 20.6 GB | 56.8 GB |
+| Qwen/Qwen3.5-35B-A3B | 34.66B (2.95B active) | mixture of experts: not shrunk by bitsandbytes | 72 GB |
+| Qwen/Qwen3.5-122B-A10B | 122.1B | the same | 247 GB |
+
+**The teacher grows with the hardware** (`teachers.largest_teacher`, `for_hardware`): the largest
+dense member that fits the memory given (a card's, beside what else it serves). **On a trip**
+(`brain/trip.py`) the house's teacher host is out of reach, so the rented machine runs the largest
+that fits 30% of its largest GPU (`--teacher auto`, the default; `home` keeps none): 27B on an
+80 GB card, held to 24 GB by `teacher_max_gb`. It is named in the environment
+(`HBP_TEACHER_HERE`), never written into the config, so the brain comes home with the teacher it
+had. The model must be in the rented machine's model cache (its fetch); without it the nights
+there read without distillation and say so.
+
+**The home advisor as a teacher at night**, read in llama.cpp's source at the release it pins and
+measured:
+
+- `/completion` with `n_probs` gives the top-N only for tokens it *writes*; the OpenAI
+  `/v1/completions` refuses `echo` ("Only no echo is supported"). There is no per-position
+  distribution of a prompt. Teacher-forcing by one request per position is one decoding step a
+  position (~14 a second on the PC, `docs/advisor.md`): a night's text would take days.
+- `/embedding` from a server started with `--embeddings --pooling none` returns every input
+  position's `t_embd`, which for `qwen35moe` (and `qwen35`) is `result_norm`: the hidden state after
+  the final norm, the very tensor the output layer multiplies. The input is read at prompt speed
+  in one micro-batch (`-b`/`-ub` at least the row's length).
+- So `brain/llama_teacher.py` reads the GGUF's own `output.weight` once (dequantized by llama.cpp's
+  `gguf` reader; Q6_K in a Q4_K_M file), asks the embedding server for the hidden states, and makes
+  the top-k here. `llama:<url>#<gguf>` names it as `Config.teacher`; its vocabulary is checked
+  token string by token string (the brain's own `<|vision|>` sits on a placeholder id of the GGUF).
+- **Measured** (`scripts/measure_advisor_teacher.py`) on Qwen3.5-0.8B converted and quantized
+  with llama.cpp's own tools to Q4_K_M (head Q6_K), llama.cpp b13721 built here, one thread for
+  each: at the end of six prompts of 16-255 tokens the route gave **the same most likely token as
+  the server's own `n_probs` every time, 98% of the same top ten**, the probabilities at most
+  0.015 apart (on a flat distribution); **63 positions a second** from the server and **97** from
+  the head on this machine's Xeon (2.3 GHz), 38 together; 5.5 KB a position on the wire.
+- **The cost on the owner's PC, reasoned from those and docs/advisor.md**: the 35B-A3B reads a
+  prompt at ~47 positions a second with 6 threads (its estimate); its head is twice the 0.8B's
+  (2,048 wide), ~50 positions a second on two or three of the PC's AVX-only cores. Together **~30
+  positions a second, ~100,000 an hour**, with 8-9 of its 12 cores busy, beside the night's own
+  training. A second server on the same GGUF maps the same file (no second copy of its 21 GB in
+  RAM); the head costs 1 GB of RAM in fp16 where the night trains.
+- **Verdict: sound, and costly.** It is implemented and tested; it is not switched on: a second
+  llama.cpp service in `deploy/compose.yaml` and how much of the night's CPU it may take are the
+  owner's choice (open questions). The GPU PC's teacher, where there is one, is cheaper.
+
+## Upgraded senses without forgetting faces and voices
+
+`./hbp grow --senses PRESET_OR_MODEL` (`brain/growth/senses.py`; `--plan` first; applied with the
+life stopped):
+
+- **Faces are made again.** Every face view now notes when and where in its eye's frame it was
+  seen (`memory/faces.Sightings`, `faces.jsonl` beside the people memory; only the notes of views
+  it keeps stay). The archived day frames are kept for good (H.264, docs/data.md), so each view's
+  frame is found there (within a tick), cropped where the face was, **checked by the old encoder**
+  (the crop must give back the very view kept, cosine at least 0.95: the H.264 copy is 41-44 dB),
+  and seen through the new encoder. The old space's views stay until all are made again, so
+  nobody is forgotten in between; the face threshold is calibrated again on the new views.
+  Views seen through a robot's sharper camera than its eye (not archived) stay in the old space.
+- **A bridge carries its visual pathway across**: a frozen linear map from the new encoder's
+  features (patch and class tokens) to the old one's, fitted by ridge least squares on paired
+  features of its own archived frames, its error measured on held-out frames. It is part of the
+  brain (`vision_bridge`, "NEW>OLD" in the config), applied where the features enter, for the
+  slow target too; a brain without one is exactly as it was. Two encoders are not one, so the
+  switch is near, not exact: the continuity battery judges it, and past an ordinary night's change
+  it is undone (the old encoder keeps serving, and the bridge is fitted on more frames).
+- **Voices.** The sound it heard is not kept (docs/data.md), so a new speaker model starts with no
+  prints: its people are recognised by their old prints while the old speaker model serves, and
+  are enrolled again in the new one by speaking (`scripts/enrol_owner.py` for the owner, meetings
+  for others). Whisper large-v3 has turbo's encoder shape (32 layers, 1,280 wide), so a change of
+  hearing is a bridge as for sight, but with no sound kept it is fitted only on what it hears from
+  then on.
+
+## The residual width
+
+*(In progress: function-preserving widening of every region, the self cortex, the lexicon, the
+stores and the optimizer, `./hbp grow --width N` and `--to PRESET`.)*
+
+What exactness needs, worked out for the code as it is: new channels start at zero and every
+module that writes into a residual stream gets zero rows for them, every module that reads it
+gets new columns of small random weights (so the new channels can begin to matter: zero rows and
+zero columns together would leave them dead for ever). An **RMSNorm** over a zero-padded vector
+divides by sqrt(D/D') times the old RMS: its gain times sqrt(D/D') and its epsilon times D/D'
+compute exactly what they did. A **LayerNorm** cannot be compensated by its gain alone: its mean
+over the wider vector is D/D' of the old one, which shifts every centred value by an amount that
+depends on the input. Its statistics must stay those of the channels it had (a weight per
+channel, one for the old and zero for the new, opened to the new ones over the nights under the
+battery), which is exact at the step.
+
+## Open questions for the owner
+
+1. **Raw voice clips, with consent?** Voice prints cannot be made again without sound. Keeping a
+   few short clips of each enrolled person (the owner, the household, researchers who consent),
+   about a minute each, would let a new speaker model's prints be made from them, as faces are
+   from frames. This keeps their voices as sound; it needs their consent, and the trip's holding
+   back of biometrics would hold the clips back too. Keep them, or re-enrol by speaking when the
+   speaker model changes?
+2. **The advisor as a night teacher**: run a second llama.cpp server on the advisor's GGUF at night
+   (`--embeddings --pooling none`), taking 8-9 of the PC's 12 cores beside the night's training for
+   ~100,000 positions an hour? Or only while the GPU PC's teacher is away?
+3. **The 12 GB card's teacher**: the 9B in 4-bit is ~10.6 GB with its working memory, ~1.3 GB more
+   than `brain/machines.py` plans. Keep the 9B there (with less beside it), or the 4B?
+4. **Faces seen through a robot's camera** (sharper than its eye's archived frame) are not in the
+   archive: keep their crops (small images of faces) so they too can be made again, or let them
+   stay in the old space until seen again?
+5. **The thresholds' margin** is twice the worst of the last 14 ordinary nights. Stricter (1.5x) or
+   looser (3x)?
