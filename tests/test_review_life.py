@@ -24,6 +24,8 @@ and scripts/): each test fails without its fix.
 * an enrolment is refused while the life lives on that memory (``scripts/enrol_owner.py``);
 * an unreadable record of how it improves itself is kept aside and said, with any change to
   its code that was waiting to be measured (``improve.load_improver``);
+* the sleep marks what it consolidated at the end of a whole passage, never inside one a turn
+  is still appending (``sleep.passage_end``);
 * rows practised by day are each taken into the correctness record once, after a redaction
   mid-log too (``practice.ingest_live``: a line marker, not a byte offset);
 * the ``change`` action reads and offers its voice only files it may change, never a
@@ -43,6 +45,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_sleep import QUICK, TOLD, journal, tiny, trainer  # noqa: E402,F401  (the sleep's fixtures)
 
 
 # ------------------------------------------------------------------ people's ids
@@ -571,6 +574,26 @@ def test_rows_practised_by_day_are_each_taken_in_once_after_a_redaction_mid_log(
     log.write_text(log.read_text().rsplit("\n", 1)[0] + "\n" + rows(6), encoding="utf-8")   # 6 finished
     assert ingest_live(log, record) == 1
     assert [c for c, _ in record.rows] == [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
+
+
+def test_the_sleep_marks_what_it_consolidated_at_the_end_of_a_whole_passage(trainer, journal, text_dir):
+    """A turn by day appends to the journal as the night reads it: the sleep marked all it had
+    read as consolidated, the end of a passage still being written included, so the next
+    sleep began in the middle of that passage and its question was never learned with its
+    answer."""
+    from brain.agency.sleep import consolidated_offset, sleep
+
+    with journal.open("a", encoding="utf-8") as handle:
+        handle.write("What is ice?\nIce is wa")                      # being written now
+    first = sleep(trainer, journal, text_dir, **QUICK)
+    whole = len(TOLD.encode("utf-8"))
+    assert first["kept"] and first["offset_after"] == whole == consolidated_offset(journal)
+    with journal.open("a", encoding="utf-8") as handle:
+        handle.write("ter that has frozen solid below zero degrees.\n\n" * 3)
+    second = sleep(trainer, journal, text_dir, **QUICK)
+    assert second["offset_before"] == whole
+    assert journal.read_bytes()[whole:].startswith(b"What is ice?\nIce is water")
+    assert second["offset_after"] == len(journal.read_bytes())
 
 
 # ------------------------------------------------------------------ changing its code
