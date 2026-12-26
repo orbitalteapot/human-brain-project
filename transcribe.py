@@ -103,22 +103,31 @@ def _segments_openai(model, path: Path, language) -> Iterator[Tuple[float, float
 def transcribe_file(model, backend: str, path: Path, language) -> int:
     """Transcribes one video into its sidecar (``<name>.transcript.jsonl``, written over any
     there), a line for each segment with words in it; returns how many. A silent video keeps its empty
-    sidecar, so it is not transcribed again."""
+    sidecar, so it is not transcribed again. The sidecar is written beside its place and put
+    there only once the whole video is transcribed: a run stopped mid-video (Ctrl-C, a crash)
+    leaves no sidecar, so the next run does that video again, rather than a part of its words
+    that every later run skips as done."""
     sidecar = path.with_suffix(".transcript.jsonl")
+    partial = sidecar.with_name(sidecar.name + ".partial")
     emitter = _segments_faster if backend == "faster" else _segments_openai
     written = 0
-    with sidecar.open("w", encoding="utf-8") as handle:
-        for start, end, text in emitter(model, path, language):
-            if not text:
-                continue
-            handle.write(
-                json.dumps(
-                    {"start": round(start, 3), "end": round(end, 3), "text": text},
-                    ensure_ascii=False,
+    try:
+        with partial.open("w", encoding="utf-8") as handle:
+            for start, end, text in emitter(model, path, language):
+                if not text:
+                    continue
+                handle.write(
+                    json.dumps(
+                        {"start": round(start, 3), "end": round(end, 3), "text": text},
+                        ensure_ascii=False,
+                    )
+                    + "\n"
                 )
-                + "\n"
-            )
-            written += 1
+                written += 1
+    except BaseException:
+        partial.unlink(missing_ok=True)       # stopped mid-video: nothing kept of it
+        raise
+    os.replace(partial, sidecar)
     if written == 0:
         # Keep an empty sidecar so we don't retranscribe a genuinely silent file.
         print(f"  (no speech detected in {path.name})")

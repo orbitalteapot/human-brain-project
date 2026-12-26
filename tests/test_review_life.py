@@ -33,6 +33,7 @@ and scripts/): each test fails without its fix.
   when the morning saves nothing (the count kept in the record, ``CorrectnessLog.taken``);
 * the ``change`` action reads and offers its voice only files it may change, never a
   protected one nor one outside its repository (``Mind._change_own_code``);
+* a transcription stopped mid-video leaves no sidecar to be skipped as done (``transcribe.py``);
 * a life whose save fails as it stops still leaves the world and closes its memory and its
   record (``live_in_world.save_and_close``, for ``live_in_world.py`` and ``run_life.py``), and
   every store is saved when one fails, the failures raised (``memory.state.save_each``).
@@ -789,6 +790,37 @@ def test_live_py_saves_the_mind_when_the_sessions_save_fails(tmp_path, monkeypat
     with pytest.raises(Exception, match="its session"):
         live.save_all(session, object(), SimpleNamespace(state=tmp_path / "s", checkpoint=tmp_path / "c.pt"))
     assert saved == ["autonomy", "mind"]
+
+
+# ------------------------------------------------------------------ the entry points
+def test_a_transcription_stopped_mid_video_leaves_no_sidecar_to_be_skipped(tmp_path, monkeypatch):
+    """transcribe.py wrote a video's sidecar as its words came, and skips every video that has
+    one: a run stopped mid-video (Ctrl-C, a crash) left part of its words, taken as done by
+    every later run."""
+    import importlib.util
+    import os
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(os, "execv", lambda *args: None)          # its CUDA library re-exec
+    monkeypatch.setenv("LD_LIBRARY_PATH", "")
+    spec = importlib.util.spec_from_file_location(
+        "transcribe_under_test", Path(__file__).resolve().parents[1] / "transcribe.py")
+    transcribe = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(transcribe)
+
+    class Model:
+        def transcribe(self, path, **_):
+            def segments():
+                yield SimpleNamespace(start=0.0, end=1.0, text="Hello there.")
+                raise KeyboardInterrupt                            # stopped mid-video
+            return segments(), None
+
+    video = tmp_path / "evening.mp4"
+    video.write_bytes(b"")
+    with pytest.raises(KeyboardInterrupt):
+        transcribe.transcribe_file(Model(), "faster", video, None)
+    assert not video.with_suffix(".transcript.jsonl").exists()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["evening.mp4"]
 
 
 # ------------------------------------------------------------------ stopping
