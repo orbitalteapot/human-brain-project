@@ -449,3 +449,21 @@ def test_watch_says_plainly_when_the_film_memory_to_reopen_is_not_there(tmp_path
         watch.main()
     assert stopped.value.code == 2 and not built          # refused before any model is built
     assert "no film memory at" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "question,expected",
+    [
+        ("Who accounts for the missing money?", "local"),       # "count" inside a word
+        ("What does the countess say?", "local"),
+        ("Count the doors he opens.", "counting"),
+        ("How many doors are there?", "counting"),
+        ("What is the genre?", "global"),
+        ("Why did he prefer the generator?", "local"),          # "genre" is not "generator"
+        ("Who is the main character?", "global"),
+    ],
+)
+def test_question_markers_are_whole_words(question, expected):
+    """A marker matched anywhere inside a word: "accounts" and "countess" made a question
+    a counting one, sent to the wide-recall prompt that asks the core to count scenes."""
+    assert classify(question) == expected
