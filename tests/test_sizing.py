@@ -125,13 +125,17 @@ def test_the_32gb_pc_takes_the_bigger_teacher_and_senses():
     assert plan["hosts"] == ("features", "teacher")
     assert machines.TEACHERS[plan["teacher"]]["parameters"] > machines.TEACHERS["Qwen/Qwen3.5-9B"]["parameters"]
     assert machines.FROZEN[plan["vision"]]["parameters"] > machines.FROZEN["facebook/dinov2-base"]["parameters"]
-    # The largest DINOv2 does not leave the card its headroom beside the 27B teacher.
+    # The planner gives a card the largest teacher that fits beside what else it holds, with its
+    # headroom: counted from the 27B's published shape (~20.6 GB in 4-bit with a request), even the
+    # largest DINOv2 leaves it room; a card with less beside gets a smaller teacher.
     giant = dict(plan, vision="facebook/dinov2-giant")
     machines.GPU_PCS["_giant"] = giant
+    machines.GPU_PCS["_small"] = dict(plan, memory_gb=24.0)
     try:
-        assert not machines.card_fits("_giant")[0]
+        assert machines.card_teacher("_giant") == "Qwen/Qwen3.5-27B" and machines.card_fits("_giant")[0]
+        assert machines.card_teacher("_small") == "Qwen/Qwen3.5-9B" and machines.card_fits("_small")[0]
     finally:
-        del machines.GPU_PCS["_giant"]
+        del machines.GPU_PCS["_giant"], machines.GPU_PCS["_small"]
     assert machines.teacher_args("32gb") == "--gpu --models Qwen/Qwen3.5-27B --cpu 0.5"
 
 

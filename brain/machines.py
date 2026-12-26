@@ -349,12 +349,56 @@ def household_gb(people: Optional[int] = None, context: Optional[int] = None) ->
     return weights + people * context * HOUSEHOLD["kv_bytes_per_token"] / GB + HOUSEHOLD["compute_gb"]
 
 
+def _teachers():
+    """``brain/teachers.py`` (the family, read on the hub): imported, or read beside this file where
+    ``./hbp`` loads this one alone (both need the standard library only)."""
+    try:
+        from . import teachers
+        return teachers
+    except ImportError:
+        import importlib.util
+        import sys
+        from pathlib import Path
+
+        known = sys.modules.get("hbp_brain_teachers")
+        if known is not None:
+            return known
+        spec = importlib.util.spec_from_file_location("hbp_brain_teachers", Path(__file__).with_name("teachers.py"))
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["hbp_brain_teachers"] = module
+        spec.loader.exec_module(module)
+        return module
+
+
 def teacher_gb(name: str, quantize: str = "4bit") -> float:
-    """The teacher's weights at its quantization plus one request's working memory."""
+    """The teacher's weights at its quantization plus one request's working memory: for a model of
+    the family, counted from its published shape (``brain/teachers.py``, ``resident_gb``: its
+    embeddings and output layer stay in bf16 under 4-bit, so the 9B is ~10.6 GB, not the ~9.3 GB
+    0.7 bytes a parameter gave); otherwise from ``TEACHERS``."""
+    family = _teachers()
+    chosen = family.member(name)
+    if chosen is not None:
+        return family.resident_gb(chosen, quantize)
     info = TEACHERS.get(name)
     if info is None:
         return 0.0
     return info["parameters"] * TEACHER_BYTES.get(quantize, 2.0) / GB + TEACHER_WORKING_GB
+
+
+def card_teacher(card: str, hosts: Optional[Sequence[str]] = None, world: Optional[bool] = None) -> str:
+    """The teacher a card serves: the largest of the family that fits beside everything else its
+    plan holds, with the card's headroom kept (``teachers.largest_teacher``), or "" when none does;
+    the plan's own teacher when it names one that fits."""
+    largest_teacher = _teachers().largest_teacher
+    plan = GPU_PCS[card]
+    beside = sum(gb for part, gb, _ in card_plan(card, [h for h in (hosts or plan["hosts"]) if h != "teacher"],
+                                                 world) if part != "teacher") + CUDA_CONTEXT_GB
+    chosen = largest_teacher(float(plan["memory_gb"]), beside, plan.get("teacher_quantize", "4bit"),
+                             headroom=CARD_HEADROOM)
+    named = plan.get("teacher") or ""
+    if named and chosen is not None and teacher_gb(named) <= teacher_gb(chosen.name):
+        return named
+    return chosen.name if chosen is not None else ""
 
 
 # ------------------------------------------------------------------ what a card can run
@@ -608,7 +652,7 @@ def card_plan(card: str, hosts: Optional[Sequence[str]] = None,
             parts.append((f"{key} encoder", frozen_gb(name, precision=precision), f"{name} ({precision})"))
         parts.append(("feature host's CUDA context", CUDA_CONTEXT_GB, "one process"))
     if "teacher" in hosts:
-        name = plan.get("teacher") or GPU_PCS["12gb"]["teacher"]
+        name = card_teacher(card, hosts, world) or plan.get("teacher") or GPU_PCS["12gb"]["teacher"]
         quantize = plan.get("teacher_quantize", "4bit")
         parts.append(("teacher", teacher_gb(name, quantize),
                       f"{name} ({quantize}), one 4,096-token row at a time"))
@@ -668,7 +712,7 @@ def plan_capability(card: str) -> Optional[Capability]:
 
 def teacher_args(card: str) -> str:
     """The teacher worker's default options on this card (deploy/container/entry.sh)."""
-    model = GPU_PCS[card].get("teacher") or GPU_PCS["12gb"]["teacher"]
+    model = card_teacher(card) or GPU_PCS[card].get("teacher") or GPU_PCS["12gb"]["teacher"]
     return f"--gpu --models {model} --cpu 0.5"
 
 
