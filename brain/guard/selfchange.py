@@ -21,7 +21,13 @@ to make progress on. The gate then:
 3. **Runs the whole test suite on the copy, contained** (``containment.py``): your
    files hidden, no network, nothing writable outside the copy, a time limit. The tests
    it is judged by are the existing ones, which it cannot edit; it may add its own
-   under ``tests/self/``.
+   under ``tests/self/``. The run is started by the gate's own code (``RUNNER``: isolated,
+   so nothing the change adds shadows pytest or a library), which counts what was collected
+   and how each test ended: a run that a test or the changed code ended early (``pytest.exit``,
+   ``os._exit``), or that passed fewer tests than the code it changes passes (``_baseline``),
+   is not a pass (``suite_verdict``). It runs in the change's own process, so it bounds a
+   change that is careless, not one written to forge its own verdict: the protected set is
+   what no change crosses.
 4. **Keeps it or not.** In ``auto`` mode a change that passed is committed to the
    current branch under its own author (``Self-change``) with its reason and the gate's
    record, and runs from the next start. In ``propose`` mode it waits for you.
@@ -76,7 +82,7 @@ import time
 import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from . import containment
 
@@ -105,6 +111,7 @@ PROTECTED: Tuple[str, ...] = (
     "experiments/",               # forks of it and their records
     "scripts/enrol_owner.py",     # enrols researchers' voices and faces, under their consent
     "scripts/measure_faces.py",   # decides whether its eyes' encoder knows the household's faces
+    "scripts/lesion_study.py",    # which part of its brain does which job (brain/eval/lesions.py)
     # Who may reach its page and approve its tools: the owner's page token, the home-network
     # and origin checks (docs/security-review.md M10). A self that could edit these could
     # open the page that approves its own tools.
@@ -227,6 +234,53 @@ class Change:
     by: str = ""                      # who asked: "the life", "the owner" (the gate process says)
 
 
+#: The suite's run as the gate starts it, from its own code, never the tree's (``suite_argv``):
+#: ``python -I -B -c RUNNER NONCE ARGS...``. Isolated (``-I``): no path the change wrote is searched
+#: before pytest and every installed library are imported and found (the box's own packages are
+#: searched after them, so a ``pytest.py`` or ``numpy.py`` it adds shadows nothing). Its own
+#: plugin counts what the run collected and how each test ended, and says so in one line tagged
+#: with this run's nonce, on the output the run began with, at the session's end: a run a test or
+#: the changed code ended early (``pytest.exit``, ``os._exit``) says no such line, or says fewer
+#: tests ended than were collected (``suite_verdict``).
+RUNNER = r"""
+import json, os, sys
+nonce = sys.argv.pop(1)
+out = os.dup(1)
+import pytest
+sys.path.append(os.getcwd())
+
+
+class GatePlugin:
+    def __init__(self):
+        self.collected, self.ended = [], {}
+
+    def pytest_collection_finish(self, session):
+        self.collected = [item.nodeid for item in session.items]
+
+    def pytest_runtest_logreport(self, report):
+        if report.failed:
+            self.ended[report.nodeid] = "failed"
+        elif report.skipped and self.ended.get(report.nodeid) != "failed":
+            self.ended[report.nodeid] = "skipped"
+        elif report.when == "call" and report.passed and report.nodeid not in self.ended:
+            self.ended[report.nodeid] = "passed"
+
+    def pytest_sessionfinish(self, session, exitstatus):
+        ended = [self.ended[n] for n in self.collected if n in self.ended]
+        said = {"collected": len(self.collected), "ended": len(ended), "exitstatus": int(exitstatus),
+                **{k: ended.count(k) for k in ("passed", "failed", "skipped")}}
+        os.write(out, ("\nGATE-SUITE " + nonce + " " + json.dumps(said) + "\n").encode())
+
+
+sys.exit(int(pytest.main(sys.argv[1:], plugins=[GatePlugin()])))
+"""
+SUITE_LINE = "GATE-SUITE "
+#: A run the gate makes by day, beside the life: at the lowest priority.
+LOW_PRIORITY = ("nice", "-n", "19")
+#: Where the gate keeps, by commit, what the unchanged tree's suite passed (``_baseline``).
+BASELINES = "baselines.json"
+
+
 #: What the gate's git never does, whatever the repository's own settings say: run a hook
 #: (``post-checkout`` runs on ``worktree add``, ``post-commit`` even with ``--no-verify``) or
 #: a file-system monitor command. Both are programs named by files in the tree it guards.
@@ -342,7 +396,7 @@ def protection_reason(path: str) -> str:
         return "it guards its nights and scores its practice"
     if path.startswith(("brain/eval/", "tests/", "selfcheck.py", "brain/selfhood/interoception",
                         "brain/selfhood/metacognition", "brain/research/", "research/", "protocols/", "studies/", "experiments/",
-                        "scripts/measure_faces")):
+                        "scripts/measure_faces", "scripts/lesion_study")):
         return "it is how it is measured"
     if path.startswith(("brain/guard/", "brain/agency/tools")):
         return "it is the gate and the sandbox"
@@ -356,6 +410,57 @@ def protection_reason(path: str) -> str:
                         "brain/regions/frozen", "brain/regions/sources")):
         return "it holds the keys to your other machines"
     return "it is the owner's"
+
+
+def pytest_args(command: Sequence[str]) -> Optional[List[str]]:
+    """The arguments to pytest of a test command that runs it as a module (``python ... -m pytest
+    ARGS``), or None for any other command (a trial's own check: judged by its exit status)."""
+    words = list(command)
+    for at in range(len(words) - 1):
+        if words[at] == "-m" and words[at + 1] == "pytest":
+            return words[at + 2:]
+    return None
+
+
+def suite_argv(args: Sequence[str], nonce: str, python: str = sys.executable) -> List[str]:
+    """The suite's run with pytest's ``args``, as the gate starts it (``RUNNER``)."""
+    return [python, "-I", "-B", "-c", RUNNER, nonce, *args]
+
+
+def suite_summary(output: str, nonce: str) -> Optional[Dict[str, int]]:
+    """What the runner said of its session in ``output`` (its last line tagged with ``nonce``), or
+    None when it said nothing (the run was ended before its session's end)."""
+    tag = f"{SUITE_LINE}{nonce} "
+    for line in reversed((output or "").splitlines()):
+        if line.startswith(tag):
+            try:
+                said = json.loads(line[len(tag):])
+            except ValueError:
+                return None
+            if isinstance(said, dict) and all(isinstance(said.get(k), int) for k in
+                                              ("collected", "ended", "exitstatus", "passed", "failed", "skipped")):
+                return said
+            return None
+    return None
+
+
+def suite_verdict(returncode: int, output: str, nonce: str, baseline: Optional[int] = None) -> str:
+    """Why a run of the suite does not count as passed ("" when it does): it said nothing of its
+    session (ended early: ``os._exit``, a crash); it ended fewer tests than it collected (ended
+    early: ``pytest.exit``); a test failed or pytest did not end well; or it passed fewer tests
+    than ``baseline``, what the unchanged tree's suite passed (tests made to skip, or gone)."""
+    said = suite_summary(output, nonce)
+    if said is None:
+        return "the test run ended before its session did (it said nothing of it): it is not a pass"
+    if said["ended"] < said["collected"]:
+        return (f"the test run ended after {said['ended']} of the {said['collected']} tests it collected "
+                f"(something ended it early): it is not a pass")
+    if said["failed"] or said["exitstatus"] != 0 or returncode != 0:
+        return f"the tests failed on the changed code ({said['failed']} failed, exit {said['exitstatus']})"
+    if baseline is not None and said["passed"] < baseline:
+        return (f"the changed code passed {said['passed']} tests, fewer than the {baseline} the code it "
+                f"changes passes (tests skipped, or gone): it is not a pass")
+    return ""
 
 
 class SelfChange:
@@ -465,31 +570,124 @@ class SelfChange:
                 return self._decide(change, "refused", f"does not apply: {applied.stderr.strip()[:300]}")
             mode, why, contained = self._mode_and_where(mode)
             if mode == "auto" and contained is not None:
+                suite = pytest_args(self.test_command)
+                baseline: Optional[int] = None
                 try:
-                    # The tree it guards and the gate's own record are hidden from the run.
-                    result = containment.run_in(
-                        contained, self.test_command, where, hide=[self.repo, self.record_path.parent],
-                        timeout=limit,
-                        env={"OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "PYTHONDONTWRITEBYTECODE": "1"},
-                        tmp_size="4g")
+                    if suite is not None:
+                        # What the code it changes passes, as it is: the changed code must pass as many.
+                        baseline, problem = self._baseline(head, contained, suite, limit)
+                        if baseline is None:
+                            change.detail = f"{problem}, so it waits for you"
+                            return self._decide(change, "new", change.detail)
+                    result, nonce = self._run_suite(contained, where, suite, limit)
                 except containment.Unavailable as error:
                     change.detail = f"the {contained.place} could not take the test run ({error}), so it waits for you"
                     return self._decide(change, "new", change.detail)
                 change.tests = (result.stdout + "\n" + result.stderr)[-3000:]
                 if result.timed_out:
                     return self._decide(change, "failed", f"the tests did not finish in {limit:.0f} s")
-                if result.returncode != 0:
+                if suite is not None:
+                    problem = suite_verdict(result.returncode, result.stdout, nonce, baseline)
+                    if problem:
+                        return self._decide(change, "failed", problem)
+                elif result.returncode != 0:
                     return self._decide(change, "failed", "the tests failed on the changed code")
                 change.detail = ("passed the whole test suite, contained"
                                  + (" in the gate container" if contained.place == containment.GATE else "")
                                  + f" (against {head[:10]})")
                 change.status = "passed"
-                return self._apply(change, head)
+                applied = self._apply(change, head)
+                said = suite_summary(result.stdout, nonce) if suite is not None else None
+                if applied.status == "applied" and said is not None:
+                    self._keep_baseline(applied.commit, said["passed"])     # the tree it is now: as tested
+                return applied
             change.detail = why or "waiting for the owner"
             return self._decide(change, "new", change.detail)
         finally:
             _git(self.repo, "worktree", "remove", "--force", str(where), check=False)
             shutil.rmtree(where, ignore_errors=True)
+
+    def _run_suite(self, contained: "containment.Where", box: Path, suite: Optional[List[str]],
+                   limit: float, low: bool = False) -> Tuple["containment.Contained", str]:
+        """The test run on ``box``, contained where ``contained`` says: the suite with pytest's
+        ``suite`` arguments as the gate starts it (``suite_argv``, a fresh nonce), or the test
+        command as it is (a trial's own check); ``low``: at the lowest priority (``nice``, by day,
+        beside the life). The tree it guards and the gate's own record are hidden from it.
+        Returns the run and its nonce."""
+        nonce = uuid.uuid4().hex
+        argv = suite_argv(suite, nonce, self.test_command[0]) if suite is not None else self.test_command
+        argv = [*LOW_PRIORITY, *argv] if low else argv
+        result = containment.run_in(
+            contained, argv, box, hide=[self.repo, self.record_path.parent], timeout=limit,
+            env={"OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "PYTHONDONTWRITEBYTECODE": "1"},
+            tmp_size="4g")
+        return result, nonce
+
+    def _baselines(self) -> Dict[str, Any]:
+        """What the suite passed on each commit the gate knows (its state folder's ``BASELINES``)."""
+        try:
+            found = json.loads((self.record_path.parent / BASELINES).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return found if isinstance(found, dict) else {}
+
+    def _keep_baseline(self, commit: str, passed: int) -> None:
+        """Keep that the suite passed ``passed`` tests on ``commit`` (written whole, then renamed)."""
+        kept = self._baselines()
+        kept[commit] = {"passed": int(passed), "command": list(self.test_command)}
+        path = self.record_path.parent / BASELINES
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(path.name + ".tmp")
+        temporary.write_text(json.dumps(dict(list(kept.items())[-200:]), indent=1), encoding="utf-8")
+        os.replace(temporary, path)
+
+    def has_baseline(self, head: str) -> bool:
+        """Whether what the suite passes on ``head`` is kept already (for this test command)."""
+        known = self._baselines().get(head)
+        return isinstance(known, dict) and known.get("command") == list(self.test_command) \
+            and isinstance(known.get("passed"), int)
+
+    def prepare_baseline(self, head: Optional[str] = None) -> str:
+        """What the suite passes on ``head`` (default the tree's commit), run now at the lowest
+        priority unless it is kept already: by day, after the owner's commit (``./hbp update``), so
+        the night's first change is not tested twice (``gatekeeper.GateServer.baseline_now``).
+        Says what it did ("kept", "made: N passed", or why not)."""
+        head = head or _git(self.repo, "rev-parse", "HEAD").stdout.strip()
+        if self.has_baseline(head):
+            return "kept"
+        suite = pytest_args(self.test_command)
+        mode, why, contained = self._mode_and_where()
+        if suite is None or mode != "auto" or contained is None:
+            return f"not needed: {why or 'its changes are not tested by the suite here'}"
+        try:
+            passed, problem = self._baseline(head, contained, suite, self.timeout, low=True)
+        except containment.Unavailable as error:
+            return f"not made: {error}"
+        return f"made: {passed} passed" if passed is not None else f"not made: {problem}"
+
+    def _baseline(self, head: str, contained: "containment.Where", suite: List[str],
+                  limit: float, low: bool = False) -> Tuple[Optional[int], str]:
+        """How many tests the suite passes on ``head`` as it is: kept from an earlier run of the
+        same command on it (a change the gate applied is that run; ``prepare_baseline``, by day),
+        else run now on a fresh copy of it (``low``: at the lowest priority). ``(None, why)`` when
+        it does not pass whole there (then no change can be judged against it)."""
+        if self.has_baseline(head):
+            return int(self._baselines()[head]["passed"]), ""
+        where = self.candidates / f"baseline-{head[:12]}-{uuid.uuid4().hex[:6]}"
+        where.parent.mkdir(parents=True, exist_ok=True)
+        _git(self.repo, "worktree", "add", "--detach", str(where), head)
+        try:
+            result, nonce = self._run_suite(contained, where, suite, limit, low=low)
+        finally:
+            _git(self.repo, "worktree", "remove", "--force", str(where), check=False)
+            shutil.rmtree(where, ignore_errors=True)
+        problem = "" if not result.timed_out else "it did not finish"
+        problem = problem or suite_verdict(result.returncode, result.stdout, nonce)
+        if problem:
+            return None, f"the code as it is does not pass its own tests here ({problem})"
+        passed = suite_summary(result.stdout, nonce)["passed"]
+        self._keep_baseline(head, passed)
+        return passed, ""
 
     def _decide(self, change: Change, status: str, detail: str) -> Change:
         change.status, change.detail, change.decided = status, detail, time.time()

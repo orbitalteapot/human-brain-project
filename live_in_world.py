@@ -448,7 +448,7 @@ class Living:
     def __init__(self, args, cfg, device, research=None):
         from brain import Brain
         from brain.checkpoint import load_compatible
-        from brain.embodiment.life import Being, Recorder, day_frames_folder
+        from brain.embodiment.life import LIFE_ARCHIVE, Being, Recorder, day_frames_folder
         from brain.embodiment.senses import Perceiver
         from brain.interface import InteractionSession
         from brain.memory import EpisodicStore, MindState
@@ -597,8 +597,11 @@ class Living:
         print(self.identity.describe())
         # The day's frames for its night go to disk as each stretch closes (12 GB a day at
         # 448 px, which the Spark's night needs for its trainer): brain/embodiment/life.py.
+        # A fork names its own (research/targets.py: in its run, and no archive): never the life's.
+        own = getattr(args, "day_frames", None)
+        spill, kept = (own["spill"], own["archive"]) if own else (day_frames_folder(), LIFE_ARCHIVE)
         self.recorder = Recorder(cfg, self.session.tokenizer.pad_id, called,
-                                 spill=day_frames_folder() if "vision" in cfg.modalities else None)
+                                 spill=spill if "vision" in cfg.modalities else None, archive=kept)
         self.night = self._night()
         self.events: list = []
         self.running = True
@@ -1170,7 +1173,7 @@ class Living:
             if self.mind is not None:
                 remember_night(self.mind.self_model, report)
             self.trainer = None
-            self._offload_to(self.model)
+            self._offload_after(report)
             self._night_report(report, saved=False)                     # research
             return
         remember_night(trainer.self_model, report)
@@ -1225,6 +1228,7 @@ class Living:
         from brain.embodiment.senses import INTEROCEPTION, NEEDS, stack
         from world.api import MEDIA_SPEAKERS
 
+        self._replace_when_free()               # after a night that left a phase behind
         being, session, cfg = self.being, self.session, self.cfg
         obs = being.observation
         began = time.perf_counter()                                     # life: latency
@@ -1275,6 +1279,8 @@ class Living:
             if "vision" in cfg.modalities and being.views:
                 frame = (being.views[-1].permute(1, 2, 0).clamp(0, 1) * 255).byte().cpu().numpy()
                 session.see(frame)
+                # What the view holds, as the world (or the robot's face detector) says: people, things.
+                session.percepts = (list(obs.seen), dict(getattr(obs, "camera", None) or {}))
             self._hear_sound()                                          # life: the owner's voice
             # Words someone in the house said; a film's lines are heard (perceived below)
             # but not answered: nobody on a screen is talking to it.
@@ -1572,6 +1578,35 @@ class Living:
         finally:
             self.timing["world_seconds"] += time.perf_counter() - began
 
+    #: How long the morning waits for a phase left behind to let go of the night's brain before it
+    #: places the living brain on the offload's cards all the same (and again once it has).
+    LEFT_BEHIND_WAIT = 30.0
+
+    def _offload_after(self, report) -> None:
+        """The living brain placed on the offload's cards after a night that left a phase behind
+        (``NightReport.behind``): the phase still computes with the night's brain and holds its
+        memory on the cards, so the room measured now would be too small and the day would stream
+        what it could keep. It waits ``LEFT_BEHIND_WAIT`` seconds for the phase to end; if it has
+        not, it places the living brain now (the day goes on) and again once the phase has ended
+        (``_replace_when_free``, at a tick)."""
+        behind = [t for t in getattr(report, "behind", None) or [] if t.is_alive()]
+        until = time.monotonic() + float(self.LEFT_BEHIND_WAIT)
+        for thread in behind:
+            thread.join(max(until - time.monotonic(), 0.0))
+        self._replace_after = [t for t in behind if t.is_alive()]
+        self._offload_to(self.model)
+        if self._replace_after and getattr(self, "offload", None) is not None:
+            print(f"[compute] {', '.join(t.name for t in self._replace_after)} still runs: the living brain "
+                  f"is placed again once it has ended")
+
+    def _replace_when_free(self) -> None:
+        """Once every phase the night left behind has ended, the living brain placed again on the
+        offload's cards, in the room they have now (``_offload_after``)."""
+        waiting = getattr(self, "_replace_after", None)
+        if waiting and not any(t.is_alive() for t in waiting):
+            self._replace_after = []
+            self._offload_to(self.model)
+
     def _offload_to(self, model) -> None:
         """On the offload path, ``model``'s layers resident on its cards first, the other's
         streamed: by night the night's trainer on every card the life was given (the world draws
@@ -1583,8 +1618,17 @@ class Living:
         from brain import compute
 
         night = model is not self.model
-        offload.retarget(compute.cards_of(self.compute, every_card=night),
-                         [model, self.model] if night else [model])
+        # By night its steps' rows (tuned by ./hbp fit --measure): the card that trains the language
+        # head keeps room for that (brain/offload.py, head_training_bytes); by day nothing trains.
+        rows = max(int(getattr(self.args, "night_rows", 4) or 4), 1) if night else None
+        offload.retarget(compute.cards_of(self.compute, every_card=night), [], rows=rows)
+        trainer = getattr(self, "trainer", None)
+        if night and trainer is not None and trainer.model is model:
+            offload.attach_trainer(trainer)      # what it grows tonight goes to the card at once
+        else:
+            offload.attach(model)
+        if night:
+            offload.attach(self.model)
         print(f"[compute] {'by night' if night else 'by day'}: {offload.describe()}")
 
     def _timed(self, began: float, world_before: float) -> None:

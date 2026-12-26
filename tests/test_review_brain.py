@@ -884,6 +884,7 @@ def test_brain_checkpoints_are_opened_with_load_payload_everywhere():
         "brain/regionparallel/pipeline.py": "tensors on the wire (weights_only)",
         "brain/regionparallel/wire.py": "tensors on the wire (weights_only)",
         "brain/research/governance.py": "files redacted as plain tensors (weights_only)",
+        "brain/trip.py": "the entity and episodic stores a trip holds back from, as data only (weights_only)",
         "watch.py": "the vision projector",
     }
     calls = re.compile(r"\btorch\.load\(")

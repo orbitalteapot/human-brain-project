@@ -371,7 +371,7 @@ class Door:
         plan = P.load(self.home)
         if not plan:
             return None
-        return {"assignment": P.assignment(plan, name), "plan": plan, "seq": plan.get("updated")}
+        return {"assignment": P.assignment(plan, name), "plan": plan, "seq": plan.get("written")}
 
     def push(self) -> None:
         """Send each connected agent its part of the plan where it changed since it was last sent."""

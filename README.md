@@ -180,7 +180,24 @@ its layers and matrices, and the shape on every connection, read from the code:
 self as the insula, amygdala, anterior cingulate, parietal cortex, temporoparietal junction
 and a cortex of its own with its default-mode self-model, the dopamine, noradrenaline and
 acetylcholine nuclei, the loops between them, each with its source — and what is not made
-human-like on purpose: **[docs/brain-anatomy.md](docs/brain-anatomy.md)**.
+human-like on purpose: **[docs/brain-anatomy.md](docs/brain-anatomy.md)**. Which part does which
+job, found by silencing each in turn and measuring what is lost, and whether the measures of
+its self see the right parts: **[docs/lesions.md](docs/lesions.md)**.
+
+### Its brain, drawn as a human brain
+
+<picture>
+  <source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset="docs/img/brain-anatomy-narrow-dark.svg">
+  <source media="(max-width: 700px)" srcset="docs/img/brain-anatomy-narrow-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/brain-anatomy-dark.svg">
+  <img alt="The brain drawn as a human brain, in two views with the front to the left. From the side, the left hemisphere: the prefrontal cortex (the workspace), Broca's area (speaking), the motor cortex on the precentral gyrus, the auditory cortex on the superior temporal gyrus (hearing), Wernicke's area (reading), the angular gyrus (association), the visual cortex at the occipital pole, and the insula beneath the lateral sulcus (the self). Cut down the middle: the medial prefrontal cortex, the paracentral lobule, the thalamus (relay and gain), the hypothalamus (drives), the brainstem, the cerebellum (prediction), the precuneus (the narrative), the primary visual cortex, and, projected from off the midline, the basal ganglia (choosing), the hippocampus (memory) and the amygdala (the self). Outside the brain: the eyes and DINOv2 on the optic path to the visual cortex, the ears and Whisper's encoder to the auditory cortex, the mouth from Broca's area, its world and measured state coming up the spinal cord and the action it sends going down it. The main pathways: the senses to the thalamus and the workspace; the workspace to memory, prediction, the self, speaking and the motor cortex; memory to choosing, drives, prediction, the narrative, speaking and the motor cortex; and top-down gain from memory, the narrative and the self onto the thalamus. In a margin box, with no single place: inquiry, the scene cortex, its bonds, the connectome's night pathways, and the lexicon, life memory, the episodic store, event boundaries and curiosity." src="docs/img/brain-anatomy-light.svg" width="100%">
+</picture>
+
+The same brain with each region at the place in a human brain it stands for, from the side and
+cut down the middle, and every connection a moment makes drawn as a tract between them. It is
+drawn from the same map, read from the code. What has no single place in a brain (asking, the
+scene, its bonds, the pathways the night may grow) is in the margin, not at a made-up place
+([docs/brain-map.md](docs/brain-map.md)).
 
 ### How it remembers, and knows who is there
 
@@ -548,7 +565,7 @@ where that can be watched, and a suite that catches it when it doesn't.
 | For | Read |
 |---|---|
 | **Set it up and run it** | [setup.md](docs/setup.md) (every machine, the first day) · [operations.md](docs/operations.md) (daily and weekly) · [data.md](docs/data.md) (what it keeps, for good; the nightly backup; the disk) · [trips.md](docs/trips.md) (training trips: the whole life on a rented machine for a while) · [wiring.md](docs/wiring.md) (each capability, from `./hbp up` to its code) · [rehearsal.md](docs/rehearsal.md) · [soak.md](docs/soak.md) · [distributed.md](docs/distributed.md) (enrolled devices) · [region-parallel.md](docs/region-parallel.md) (one brain on several machines) |
-| **How it works** | [architecture.md](docs/architecture.md) (the self, the Mind, the awareness tests) · [advisor.md](docs/advisor.md) (its advisor: a large open model at home, consulted when it chooses) · [brain-map.md](docs/brain-map.md) (every region, layer, matrix and connection, from the code) · [brain-anatomy.md](docs/brain-anatomy.md) (each part's job, its pathways and their sources) · [language.md](docs/language.md) · [night.md](docs/night.md) · [self-change.md](docs/self-change.md) · [friendship.md](docs/friendship.md) · [introspection.md](docs/introspection.md) · [senses.md](docs/senses.md) · [drift.md](docs/drift.md) |
+| **How it works** | [architecture.md](docs/architecture.md) (the self, the Mind, the awareness tests) · [advisor.md](docs/advisor.md) (its advisor: a large open model at home, consulted when it chooses) · [brain-map.md](docs/brain-map.md) (every region, layer, matrix and connection, from the code) · [brain-anatomy.md](docs/brain-anatomy.md) (each part's job, its pathways and their sources) · [lesions.md](docs/lesions.md) (which part does which job: each silenced in turn) · [language.md](docs/language.md) · [night.md](docs/night.md) · [self-change.md](docs/self-change.md) · [friendship.md](docs/friendship.md) · [introspection.md](docs/introspection.md) · [senses.md](docs/senses.md) · [drift.md](docs/drift.md) |
 | **Its world** | [world.md](docs/world.md) (the reference world) · [realistic-world.md](docs/realistic-world.md) (Godot) · [houses.md](docs/houses.md) · [people.md](docs/people.md) · [computer.md](docs/computer.md) |
 | **Its body, and a robot** | [body.md](docs/body.md) · [body-change.md](docs/body-change.md) · [robot.md](docs/robot.md) |
 | **Research** | [research/README.md](docs/research/README.md), starting with the [handbook](docs/research/handbook.md) |
@@ -560,3 +577,14 @@ where that can be watched, and a suite that catches it when it doesn't.
 brain map by [`scripts/brain_map.py`](scripts/brain_map.py); the pictures of the house by
 `scripts/house_pictures.py` and `scripts/screenshots.py`; the reports' pictures from made-up
 data by `python -m brain.research.report`.</sub>
+
+## Licence
+
+The project's own code, documents and pictures are free software under the
+[GNU General Public License, version 3](LICENSE) (GPL-3.0-only): anyone may use, study,
+change and share it, and whoever shares a changed version shares its source under the same
+licence. The models it borrows are not part of it and keep their makers' licences, as their Hugging
+Face pages state them: Qwen3.5 (the donor, the advisor) and DINOv2 under Apache-2.0, Whisper
+under MIT; WavLM's page names no licence of its own and points to Microsoft's UniSpeech
+repository's. llama.cpp, which runs the advisor, is MIT. `./hbp fetch` takes each from its
+maker.

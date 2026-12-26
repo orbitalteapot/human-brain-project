@@ -180,6 +180,8 @@ services:
       # The owner's mode (auto, propose, off): the life can only ask for a stricter one.
       HBP_SELF_CHANGE: ${HBP_SELF_CHANGE:-auto}
       HBP_SELFCHANGE_MAX_SECONDS: ${HBP_GATE_MAX_SECONDS:-7200}
+      # The house's night: by day the gate counts what its suite passes on each of your commits.
+      HBP_NIGHT_WINDOW: ${HBP_NIGHT_WINDOW:-}
     volumes:
       - life-home:/srv/hbp/life
       - selfchange-state:/var/lib/hbp-selfchange
@@ -654,9 +656,13 @@ services:
     environment:
       TZ: Europe/Oslo
       HOME: /srv/hbp/host
-      HBP_FEATURES_JOIN: ${HBP_FEATURES_JOIN:-}
       HBP_DEVICE: ${HBP_DEVICE:-cuda}
+    # Its join code: a file of its own (./hbp writes it), never in its environment or on its command
+    # line; its digest here, so that a new code starts it again.
+    labels:
+      org.hbp.join: "${HBP_FEATURES_JOIN_DIGEST:-}"
     volumes:
+      - ${HBP_CONFIG}/joins/features:/run/hbp-join:ro
       - host-home:/srv/hbp/host
       - models:/srv/hbp/models:ro
       - ${HBP_MEDIA:-./container/empty}:/srv/hbp/media:ro
@@ -672,9 +678,12 @@ services:
     environment:
       TZ: Europe/Oslo
       HOME: /srv/hbp/host
-      HBP_TEACHER_JOIN: ${HBP_TEACHER_JOIN:-}
       HBP_TEACHER_ARGS: ${HBP_TEACHER_ARGS:-}
+    # Its join code: a file of its own, as the feature host's.
+    labels:
+      org.hbp.join: "${HBP_TEACHER_JOIN_DIGEST:-}"
     volumes:
+      - ${HBP_CONFIG}/joins/teacher:/run/hbp-join:ro
       - host-home:/srv/hbp/host
       - models:/srv/hbp/models:ro
     networks: [world]
@@ -699,7 +708,9 @@ services:
     networks:
       world:
         aliases: [asr]
-    ports: ["${HBP_BIND:-0.0.0.0}:8300:8300"]
+    # Where its users are (./hbp writes it): the home network for a world on another machine; the loopback
+    # address where its one user is the world beside it, which reaches it on their network (asr:8300).
+    ports: ["${HBP_ASR_BIND:-0.0.0.0}:8300:8300"]
     healthcheck:
       test: ["CMD", "python", "/opt/hbp/code/deploy/container/health.py", "tcp", "127.0.0.1:8300"]
       interval: 60s
@@ -751,7 +762,9 @@ services:
 
   owner-live:
     # The same, in the life's own network: its page on 127.0.0.1:8080, its world through the
-    # door (live protocols, ./hbp check). Only while the life runs.
+    # door (live protocols, ./hbp check). Only while the life runs. Of the owner's settings only the
+    # tokens it needs (the life's page token, the world's two: ~/.config/hbp/live, ./hbp keeps them),
+    # never the folder with the console's, the agents', the gateway's and the code writer's keys.
     <<: *tool
     profiles: [live]
     user: "${HBP_OWNER_UID}:10100"
@@ -768,7 +781,7 @@ services:
       - record:/srv/hbp/research:ro
       - record-sock:/run/hbp-record:ro
       - web-sock:/run/hbp-web:ro
-      - ${HBP_CONFIG}:/srv/hbp/owner/.config/hbp:ro
+      - ${HBP_CONFIG}/live:/srv/hbp/owner/.config/hbp:ro
 
   record-tool:
     # As the record's account (participants add, token, consent, visitors; the anchors by

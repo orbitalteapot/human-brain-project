@@ -17,10 +17,11 @@ child learns your name too.
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import torch
 
@@ -35,6 +36,10 @@ class Entity:
     first_seen: float = 0.0
     last_seen: float = 0.0
     contexts: List[str] = field(default_factory=list)
+    #: What it is, where that was known: ``person``, ``thing``, or "" (not known). Whoever was
+    #: told a name is a person; a perceiver that knows a slot is a thing says so. A training trip
+    #: lets a thing's views go, and holds back those of a person (and of what it cannot tell).
+    kind: str = ""
 
     @property
     def known(self) -> bool:
@@ -125,9 +130,10 @@ class EntityStore:
         return self.entities[index], float(best_per_entity[index])
 
     def observe(
-        self, embedding: torch.Tensor, context: str = "", create: bool = True
+        self, embedding: torch.Tensor, context: str = "", create: bool = True, kind: str = ""
     ) -> Tuple[Optional[Entity], float, bool]:
-        """Record a sighting. Returns (entity, similarity, whether it is new).
+        """Record a sighting. Returns (entity, similarity, whether it is new). ``kind``:
+        ``person`` or ``thing`` where the one seeing knows which (kept on the entity).
 
         A confident match adds this view to what it already knows of them, so the entity
         gets easier to recognize with every encounter.
@@ -141,6 +147,8 @@ class EntityStore:
             entity.last_seen = now
             if context and context not in entity.contexts:
                 entity.contexts = (entity.contexts + [context])[-8:]
+            if kind:
+                entity.kind = kind
             return entity, score, False
 
         if not create or len(self.entities) >= self.capacity:
@@ -148,7 +156,7 @@ class EntityStore:
 
         fresh = Entity(
             identifier=len(self.entities), encounters=1, first_seen=now, last_seen=now,
-            contexts=[context] if context else [],
+            contexts=[context] if context else [], kind=kind,
         )
         self.reserve(len(self.entities) + 1)
         self.entities.append(fresh)
@@ -183,8 +191,8 @@ class EntityStore:
         return self.entities[identifier]
 
     def name_current(self, embedding: torch.Tensor, name: str) -> Optional[Entity]:
-        """Name whoever is being looked at now, creating them if unfamiliar."""
-        entity, _, _ = self.observe(embedding, context=f"named {name}")
+        """Name whoever is being looked at now, creating them if unfamiliar: someone, a person."""
+        entity, _, _ = self.observe(embedding, context=f"named {name}", kind="person")
         return self.name(entity.identifier, name) if entity else None
 
     def by_name(self, name: str) -> Optional[Entity]:
@@ -240,7 +248,7 @@ class EntityStore:
         cls, path: Union[str, Path], device: Union[str, torch.device] = "cpu"
     ) -> "EntityStore":
         """A store as ``save`` wrote it, its bank on ``device``."""
-        payload = torch.load(path, map_location="cpu", weights_only=False)
+        payload = torch.load(path, map_location="cpu", weights_only=True)
         store = cls(
             payload["dim"], payload["capacity"], payload["exemplars"],
             payload["threshold"], device=device,
@@ -261,3 +269,61 @@ class EntityStore:
                 {"name": e.name, "encounters": e.encounters} for e in self.known()
             ],
         }
+
+
+# ------------------------------------------------------------- what each slot is looking at
+def _field(item: Any, name: str, default: Any = None) -> Any:
+    """A percept's field, from a ``world.api.Seen`` or the dict it travels as."""
+    return item.get(name, default) if isinstance(item, dict) else getattr(item, name, default)
+
+
+def slot_kinds(attention: Any, seen: Sequence[Any], camera: Optional[Dict[str, float]] = None) -> List[str]:
+    """What each visual slot is looking at, from what the world (or a robot's face detector)
+    says the same view holds: ``person`` for the slot that holds most of a face's box in the view
+    (``Seen.face``), or the spot a person is at; ``thing`` for the slot at a thing's spot (its
+    bearing and elevation through the view's lens, ``Observation.camera``); "" (not known) for
+    the rest. A slot at both a person and a thing is a person. ``attention``: each slot's share of
+    each patch of the view, ``[slots, patches]``, the patches a square grid; ``seen``: the view's
+    percepts (``world.api.Seen``, or dicts of its fields); a percept in a mirror is not placed."""
+    import numpy as np
+
+    weights = attention.detach().float().cpu().numpy() if hasattr(attention, "detach") else np.asarray(attention)
+    slots, patches = int(weights.shape[0]), int(weights.shape[1])
+    side = int(round(math.sqrt(patches)))
+    kinds = [""] * slots
+    if not slots or side * side != patches:
+        return kinds
+    owner = weights.argmax(axis=0).reshape(side, side)                  # [row, column]
+    persons: List[int] = []
+    things: List[int] = []
+    lens = None
+    for item in seen or ():
+        if _field(item, "reflection", False):
+            continue
+        person = str(_field(item, "kind", "") or "") == "person"
+        box = list(_field(item, "face", None) or [])
+        if person and len(box) == 4:                                    # the face's box: who holds most of it
+            left, top, right, bottom = (min(max(float(v), 0.0), 1.0) for v in box)
+            rows = range(min(int(top * side), side - 1), max(min(math.ceil(bottom * side), side), int(top * side) + 1))
+            columns = range(min(int(left * side), side - 1),
+                            max(min(math.ceil(right * side), side), int(left * side) + 1))
+            held = [int(owner[r, c]) for r in rows for c in columns]
+            if held:
+                persons.append(max(set(held), key=held.count))
+            continue
+        if lens is None:
+            from world.sensors import lens_of
+
+            lens = lens_of(camera or {}, side)
+        column, row = (float(v) for v in lens.project(float(_field(item, "bearing", 0.0) or 0.0),
+                                                       float(_field(item, "elevation", 0.0) or 0.0)))
+        if not (math.isfinite(column) and math.isfinite(row)):
+            continue
+        x, y = (column + 0.5) / side, (row + 0.5) / side
+        if 0.0 <= x < 1.0 and 0.0 <= y < 1.0:
+            (persons if person else things).append(int(owner[int(y * side), int(x * side)]))
+    for slot in things:
+        kinds[slot] = "thing"
+    for slot in persons:
+        kinds[slot] = "person"
+    return kinds

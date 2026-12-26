@@ -316,6 +316,7 @@ experiments/<id>/              never committed (/experiments/ in .gitignore; --e
 | `embodied` | mirror mark, contingency, agency, ownership in held-out rooms (`brain/eval/embodied.py`) | 6.9 | 879 | 0 |
 | `selfstate` | whether its self-state drives its choices: the same moments with its real, neutral and another moment's self tokens, its policy's draws compared (`brain/eval/selfstate.py`; `arm` runs one arm, for `protocols/self-state.toml`) | 0.5 | 119 | 119 |
 | `practice` | N questions practised as turns (changes the fork); not in the standard battery | | | |
+| `lesions` | which part of its brain does which job: every part of the brain's map silenced in turn on the fork, every probe run, the dissociation matrix with intervals and findings (`brain/eval/lesions.py`, [lesions.md](../lesions.md)); not in the standard battery, and refused anywhere but a fork | ~60 (27 lesions, 15 probes) | 28 conditions × 39 batched calls of `Brain.think` | 28 × 2 |
 
 The standard battery (`protocols/standard-battery.toml`) is the first seven with their default
 arguments (`selfstate` added since the timing below, about half a second more): **31.7 s on the tiny test brain** (64 wide, one thread), 3,610 passes through the
@@ -408,6 +409,8 @@ ignores proxy settings. What differs from a fork:
 | `stranger.toml` | Sam, a guest it never met, introduces himself, talks, leaves, while the household keeps out of its room (`elsewhere`, then `normal` once he has gone); then self/other and drift |
 | `owner-returns.toml` | the owner says they are going away, leaves, comes back after ten minutes (a prompt, live); then awareness, attribution among it |
 | `standard-battery.toml` | the daily battery |
+| `self-state.toml` | the self-state ablation, one arm per step: real (chance), neutral, shuffled |
+| `lesions.toml` | the lesion study: every part of the brain silenced in turn on the fork, every probe; the felt state's two routes and sight's two also together ([lesions.md](../lesions.md)). Fork only |
 
 Each runs end to end on a fork of a tiny life in the reference world in
 `tests/test_research_protocols.py` (as smoke runs).

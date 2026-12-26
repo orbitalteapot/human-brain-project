@@ -1079,19 +1079,21 @@ def _host_neighbours(roles: Sequence[str], on_cpu: Sequence[str]) -> Dict[str, f
     if "people" in on_cpu:
         out["the household's models (llama.cpp)"] = plans.household_gb() * GB
     if "advisor" in roles:
-        # Its working memory (caches, buffers) is its own day and night; its weights are mapped
-        # from its file and counted by day only (``advisor_mapped_gb``, ``_count``).
-        out[f"the advisor's working memory ({plans.ADVISOR.split('/')[-1]}, llama.cpp)"] = \
+        # Its working memory (caches, buffers), and its weights, mapped from its file: resident day
+        # and night, for it is consulted at night too (``advisor_mapped_gb``).
+        name = plans.ADVISOR.split('/')[-1]
+        out[f"the advisor's working memory ({name}, llama.cpp)"] = \
             (plans.advisor_gb() - plans.advisor_gguf_gb()) * GB
+        out[f"the advisor's weights ({name}), mapped from its file"] = advisor_mapped_gb("advisor" in on_cpu) * GB
     return out
 
 
 def advisor_mapped_gb(on_cpu: bool) -> float:
     """The advisor's weights in RAM, GB: the whole GGUF on the CPU, its routed experts with its
     layers on a card. llama.cpp maps them from the file (its default: no --mlock, no --no-mmap), so
-    they are the kernel's page cache: resident while it answers by day, and taken back by the night
-    when the brain's training needs the room (read from disk again at its next answer). ``_count``
-    counts them in the day's need, not the night's."""
+    they are the kernel's page cache. They are counted by day and by night alike
+    (``_host_neighbours``): the being consults its advisor at night too, and pages the night's
+    training had taken back would be read from disk again (some 21 GB) while it trains."""
     if on_cpu:
         return plans.advisor_gguf_gb()
     return plans.advisor_counts()["experts"] * plans.ADVISOR_BITS / 8 / GB
@@ -1153,9 +1155,8 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
     plan = plan_night(budget, start=start, where=where or f"{core.name} alone")
     day, day_counts = day_need(cfg, memory, alone.trainable, "8bit" in alone.optimizer.lower())
     if host and "advisor" in roles:
-        # Its weights, resident by day (the night takes them back: ``advisor_mapped_gb``).
-        day += advisor_mapped_gb("advisor" in on_cpu) * GB
-        day_counts += "; the advisor's weights, mapped from its file (by day: its night gives them to the brain)"
+        # Its weights are among the parts beside it, by day and by night (``_host_neighbours``).
+        day_counts += "; the advisor's weights, mapped from its file (resident by day and by night)"
     night = alone.headroom + sum(alone.neighbours.values()) + sum(alone.resident.values()) + alone.state
     room = core.memory if host else core.device
     lives = day <= room
@@ -1247,16 +1248,7 @@ def living(checkpoint, core: Machine, shards, roles, optimizer: str, life_copy: 
     out = _public(row)
     out["checkpoint"] = str(path)
     out["notes"] = list(out.get("notes") or []) + notes
-    filling = True
-    episodes = path.with_name(path.name + ".episodes")
-    if episodes.exists():
-        try:
-            import torch
-
-            stored = torch.load(episodes, map_location="cpu", weights_only=False)
-            filling = int(stored.get("count", 0)) >= 0.5 * int(stored.get("capacity", 1))
-        except Exception:  # noqa: BLE001 — unknown: planned as if its memory were filling, as ./hbp grow does
-            filling = True
+    filling = owner.memory_filling(path)                   # the store's counts, not the store
     grown = _grown(row, filling) if row["night"]["mode"] in ("whole", "across") else None
     out["grow"] = grown
     out["asked"] = owner.status(path)

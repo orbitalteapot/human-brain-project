@@ -51,6 +51,7 @@ import dataclasses
 import hashlib
 import json
 import os
+import shutil
 import sys
 import tarfile
 import time
@@ -67,6 +68,13 @@ PIECE = 8 << 20
 #: The room a destination must have beyond what goes: the tars and the landed copy.
 ROOM = 2.2
 STEPS = ("check", "pause", "pack", "send", "land", "verify", "swap", "start", "done")
+#: How long a part may take there to show it runs (seconds): what its own health check allows before it
+#: calls it unhealthy (deploy/compose.yaml: the life's start_period of 15 minutes, then three checks a
+#: minute apart; the world's 5 minutes, then three 30 s apart), and a minute more.
+START_WAIT = {"brain": 15 * 60 + 3 * 60 + 60, "world": 5 * 60 + 3 * 30 + 60}
+#: The note a move leaves in each volume of its copy there (``mark``): which move landed it, and the
+#: digest of what it landed, so that a retry of the same move recognises its own copy (``unchanged``).
+MARK = ".hbp-move.json"
 
 
 class MoveError(RuntimeError):
@@ -247,13 +255,24 @@ def send_tar(destination: Destination, volume: str, tar_path: Path, piece: int =
     return answer
 
 
+def files_digest(files: Dict[str, str]) -> str:
+    """One digest of a volume's files and their digests (``files_of``, or a manifest's), the move's own
+    note (``MARK``) left out: what a copy landed with, and whether it is still so."""
+    kept = {rel: sha for rel, sha in files.items() if rel != MARK}
+    return hashlib.sha256(json.dumps(kept, sort_keys=True).encode("utf-8")).hexdigest()
+
+
 def run(move: Move, source: Source, destination: Destination, folder: Path,
         say: Callable[[str], None] = print, volumes: Optional[Sequence[str]] = None,
-        wait: float = 900.0, sleep: Callable[[float], None] = time.sleep) -> Move:
+        wait: Optional[float] = None, sleep: Callable[[float], None] = time.sleep) -> Move:
     """The move, step by step (the module docstring). On any failure before it runs there, the
     destination discards its copy and the part starts here again: ``move.state`` is ``failed`` and
-    its last step says why; nothing here was changed. Returns ``move``."""
+    its last step says why; nothing here was changed. It waits for the part to run there as long as
+    its own health check allows (``START_WAIT``, unless ``wait``); a copy that landed there is kept
+    there, stopped and never started, and the same move asked again (its id) takes its place, where
+    that copy never lived on. The tars it packed here (copies) are removed either way. Returns ``move``."""
     volumes = list(volumes if volumes is not None else VOLUMES[move.role])
+    wait = float(START_WAIT.get(move.role, 900) if wait is None else wait)
     folder = Path(folder)
     stopped = False
 
@@ -265,7 +284,7 @@ def run(move: Move, source: Source, destination: Destination, folder: Path,
         why = source.quiet(move.role)
         if why:
             raise MoveError(why)
-        answer = destination.ask("check", {"role": move.role, "volumes": volumes})
+        answer = destination.ask("check", {"role": move.role, "volumes": volumes, "id": move.id})
         if not answer.get("ok"):
             raise MoveError(f"{move.machine} cannot take it: {answer.get('why')}")
         step("check", True, f"{move.machine} has room ({answer.get('free_gb', '?')} GB free) and no {move.role} of its own")
@@ -297,7 +316,7 @@ def run(move: Move, source: Source, destination: Destination, folder: Path,
             raise MoveError("the copy there is not whole: " + "; ".join(answer.get("problems") or [answer.get("why", "")]))
         step("verify", True, "every file there with its digest; " + ("the record's chain whole and through the row it "
                              "left with; the checkpoint and the memories load" if move.role == "brain" else "it loads"))
-        answer = destination.ask("swap", {"volumes": volumes})
+        answer = destination.ask("swap", {"volumes": volumes, "id": move.id})
         if not answer.get("ok"):
             raise MoveError(f"putting it in place there: {answer.get('why')}")
         step("swap", True, "the checked copy is now its own there")
@@ -319,7 +338,7 @@ def run(move: Move, source: Source, destination: Destination, folder: Path,
         words = str(error) if isinstance(error, MoveError) else f"{type(error).__name__}: {error}"
         step("failed", False, words)
         try:
-            destination.ask("discard", {"volumes": volumes})
+            destination.ask("discard", {"volumes": volumes, "id": move.id})
         except Exception as discard:  # noqa: BLE001
             say(f"[move] its copy there was not discarded ({discard}): it holds nothing that is not here")
         if stopped:
@@ -327,16 +346,19 @@ def run(move: Move, source: Source, destination: Destination, folder: Path,
             say(f"[move] {move.role} runs here again, from its own volumes, as it was")
         move.state = "failed"
         source.record("moved", {"step": "failed", "role": move.role, "to": move.machine, "id": move.id, "why": words})
+        shutil.rmtree(folder, ignore_errors=True)           # the tars: copies of what stays here
         return move
     move.state = "done"
     step("done", True, f"{move.role} runs on {move.machine}; here it stays stopped, its volumes kept as they were")
-    destination.ask("discard", {"volumes": volumes, "staging_only": True})
+    destination.ask("discard", {"volumes": volumes, "staging_only": True, "id": move.id})
+    shutil.rmtree(folder, ignore_errors=True)               # the tars: copies of what stays here
     return move
 
 
 # ------------------------------------------------------------------ the command line (in the image, as root)
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    """``pack``, ``land`` and ``verify`` one volume, as the steps' containers run them; JSON out."""
+    """``pack``, ``land``, ``verify``, ``mark`` (the move's note in it) and ``unchanged`` (still what a copy
+    landed with) one volume, as the steps' containers run them; JSON out."""
     parser = argparse.ArgumentParser(prog="python -m brain.console.move", description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="step", required=True)
     pack = sub.add_parser("pack")
@@ -346,13 +368,27 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     land = sub.add_parser("land")
     land.add_argument("--tar", required=True)
     land.add_argument("--root", required=True)
+    mark = sub.add_parser("mark")
+    mark.add_argument("--root", required=True)
+    mark.add_argument("--note", required=True, help="the note, as JSON (``MARK``)")
+    unchanged = sub.add_parser("unchanged")
+    unchanged.add_argument("--root", required=True)
+    unchanged.add_argument("--digest", required=True)
     verify = sub.add_parser("verify")
     verify.add_argument("--root", required=True)
     verify.add_argument("--manifest", required=True)
     verify.add_argument("--no-load", action="store_true")
     args = parser.parse_args(argv)
     try:
-        if args.step == "pack":
+        if args.step == "mark":
+            note = json.loads(args.note)
+            (Path(args.root) / MARK).write_text(json.dumps(note, sort_keys=True) + "\n")
+            print(json.dumps({"ok": True}))
+        elif args.step == "unchanged":
+            now = files_digest(files_of(Path(args.root)))
+            print(json.dumps({"ok": now == args.digest, "digest": now}))
+            return 0 if now == args.digest else 1
+        elif args.step == "pack":
             print(json.dumps(pack_volume(Path(args.root), Path(args.out), args.volume)))
         elif args.step == "land":
             print(json.dumps({"members": land_volume(Path(args.tar), Path(args.root))}))

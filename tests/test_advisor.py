@@ -387,11 +387,11 @@ def test_fit_puts_the_advisor_on_the_pcs_cpu_and_the_whole_machine_fits():
     neighbours = row["neighbours_gb"]
     assert any("speech recogniser" in k for k in neighbours) and any("household" in k for k in neighbours)
     assert any("advisor" in k for k in neighbours)
-    # Brain, advisor, recogniser and household models in 128 GB: by day all resident, by night the
-    # advisor's mapped weights given back if the night needs them; the whole brain trains.
+    # Brain, advisor, recogniser and household models in 128 GB: by day and by night all resident
+    # (the advisor is consulted at night too); the whole brain trains.
     assert row["fits"] and row["night"]["mode"] == "whole"
     assert row["day_gb"] + 0 < 128 * 2**30 / 1e9 * 0.9 and "advisor's weights" in row["day_counts"]
-    assert row["night_gb"] + machines.advisor_gguf_gb() < 128 * 2**30 / 1e9         # both fit even so
+    assert any("advisor's weights" in k for k in neighbours) and row["night_gb"] < 128 * 2**30 / 1e9
     plan = hbp.placement_from_fit({"machines": [owner.as_dict(), laptop.as_dict()],
                                    "placement": placement.as_dict()}, "small-donor")
     assert plan["roles"]["advisor"] == {"machine": "owner", "card": "cpu", "threads": 6}

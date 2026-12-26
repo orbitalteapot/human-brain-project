@@ -210,7 +210,7 @@ class ProjectorTrainer:
 
     def load(self, path: Union[str, Path]) -> None:
         """Restore the projector's weights and step count from a file ``save`` wrote."""
-        payload = torch.load(path, map_location=self.core.device, weights_only=False)
+        payload = torch.load(path, map_location=self.core.device, weights_only=True)
         self.projector.load_state_dict(payload["projector"])
         self.steps = int(payload.get("steps", 0))
 

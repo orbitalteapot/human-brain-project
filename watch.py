@@ -66,7 +66,7 @@ def build_stack(args):
         vision_dim=vision.output_dim, core_dim=core.hidden_size, latents=args.latents
     ).to(core.device)
     if args.projector and Path(args.projector).exists():
-        payload = torch.load(args.projector, map_location=core.device, weights_only=False)
+        payload = torch.load(args.projector, map_location=core.device, weights_only=True)
         projector.load_state_dict(payload["projector"])
         print(f"Projector   loaded from {args.projector}")
     else:

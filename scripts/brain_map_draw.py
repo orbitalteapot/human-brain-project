@@ -1,8 +1,10 @@
 """Draw the brain's map from ``scripts/brain_map.py``'s JSON: plain SVG, light and dark.
 
-    python scripts/brain_map.py --preset spark-donor --out docs/img/     # draws these too
+    python scripts/brain_map.py --preset spark-donor --out docs/img/     # maps the brain, draws all five
+    python scripts/brain_map_draw.py                                     # redraws from docs/img/brain-map.json
+    python scripts/brain_map_draw.py anatomy --png /tmp/pics             # one picture, and PNGs of it at 2x
 
-Four pictures, each a light and a dark file:
+Five pictures, each a light and a dark file:
 
 | Picture | What it shows |
 |---|---|
@@ -10,6 +12,7 @@ Four pictures, each a light and a dark file:
 | ``brain-map-mind`` | from the workspace on: memory, the narrative, prediction, the self, drives, choosing, speaking and the motor cortex; what carries to the next moment; the instruments; the night's pathways |
 | ``brain-map-block`` | inside one block of the workspace (both kinds the donor has) and the grown block, every matrix with its shape |
 | ``brain-map-parameters`` | where the parameters are, region by region, grown, inherited and frozen, for two presets |
+| ``brain-anatomy`` | the brain drawn as a human brain, from the side and cut down the middle: every region at the place it stands for, every connection as a tract (``scripts/brain_anatomy_draw.py``); ``brain-anatomy-narrow`` is the same with one view above the other, for a phone |
 
 Every number and shape is read from the JSON; the positions are written here. An arrow
 stands for the traced connections between two nodes (``data-pairs`` names them), and its
@@ -19,6 +22,7 @@ nothing runs: no scripts, a system font stack, colour always beside words that s
 
 from __future__ import annotations
 
+import argparse
 import json
 import shutil
 import subprocess
@@ -1568,19 +1572,31 @@ def draw_parameters(data: Dict[str, Any], theme: str, compare: Optional[Dict[str
 
 # ------------------------------------------------------------------------------ writing
 PICTURES = ("perception", "mind", "block", "parameters")
+#: The pictures drawn from the map's JSON alone (the parameters compare a second preset,
+#: which ``scripts/brain_map.py`` maps): what this file's command line redraws.
+FROM_JSON = ("perception", "mind", "block", "anatomy")
+ROOT = Path(__file__).resolve().parents[1]
 
 
-def render_all(data: Dict[str, Any], out: Path, compare: Optional[Dict[str, Any]] = None) -> List[Path]:
-    """Write the four pictures in both themes into ``out``; returns their paths."""
+def render_all(data: Dict[str, Any], out: Path, compare: Optional[Dict[str, Any]] = None,
+               names: Sequence[str] = PICTURES + ("anatomy",)) -> List[Path]:
+    """Write the pictures ``names`` (all five by default) in both themes into ``out``; returns
+    their paths. ``anatomy`` is ``scripts/brain_anatomy_draw.py``'s, as ``brain-anatomy-*.svg``."""
     out = Path(out)
     written = []
+    draws = {"perception": draw_perception, "mind": draw_mind, "block": draw_block,
+             "parameters": lambda d, t: draw_parameters(d, t, compare)}
     for theme in ("light", "dark"):
-        for name, draw in (("perception", draw_perception), ("mind", draw_mind), ("block", draw_block),
-                           ("parameters", lambda d, t: draw_parameters(d, t, compare))):
-            svg = draw(data, theme)
+        for name in names:
+            if name not in draws:
+                continue
             path = out / f"brain-map-{name}-{theme}.svg"
-            path.write_text(svg.render(), encoding="utf-8")
+            path.write_text(draws[name](data, theme).render(), encoding="utf-8")
             written.append(path)
+    if "anatomy" in names:
+        import brain_anatomy_draw
+
+        written += brain_anatomy_draw.render(data, out)
     return written
 
 
@@ -1618,3 +1634,33 @@ def render_png(svgs: Sequence[Path]) -> List[Path]:
         script.write_text(_PNG_SCRIPT, encoding="utf-8")
         subprocess.run([node, str(script), json.dumps(jobs)], check=True)
     return [Path(j["png"]) for j in jobs]
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """The command line: redraw the pictures from a map's JSON (the committed one by default),
+    and with ``--png`` PNGs of them at 2x in another folder, to look at before committing."""
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("names", nargs="*", metavar="picture",
+                        help=f"only these ({', '.join(FROM_JSON)}; default: all of them). The parameters "
+                             "picture compares two presets, so scripts/brain_map.py draws it")
+    parser.add_argument("--json", default=str(ROOT / "docs" / "img" / "brain-map.json"), help="the map")
+    parser.add_argument("--out", default=str(ROOT / "docs" / "img"), help="folder for the pictures")
+    parser.add_argument("--png", default="", help="a folder for PNGs of them at 2x")
+    args = parser.parse_args(argv)
+    unknown = sorted(set(args.names) - set(FROM_JSON))
+    if unknown:
+        parser.error(f"no picture {', '.join(unknown)} is drawn from the JSON alone; these are: {', '.join(FROM_JSON)}")
+    data = json.loads(Path(args.json).read_text(encoding="utf-8"))
+    written = render_all(data, Path(args.out), names=args.names or FROM_JSON)
+    for path in written:
+        print(f"  wrote {path}")
+    if args.png:
+        folder = Path(args.png)
+        folder.mkdir(parents=True, exist_ok=True)
+        for png in render_png([Path(shutil.copy(path, folder / path.name)) for path in written]):
+            print(f"  wrote {png}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

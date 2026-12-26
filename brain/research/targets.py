@@ -261,6 +261,9 @@ class ForkLife:
         args.fast, args.seed, args.device = True, int(seed), device
         args.voice, args.consult, args.port, args.no_mind = "", [], 0, False
         args.self_change, args.self_approve_tools = "off", "off"
+        # What it sees: spilled in its own run and kept nowhere (a fork has no night: its frames go
+        # as they leave its sample), never in the life's spill or its archive of what it saw.
+        args.day_frames = {"spill": run.root / "day-frames", "archive": None}
         args.web_socket = fork_web_socket()         # its computer: the house's gateway, if it runs
         if being_token_file is not None:             # its key, as the life's: the being token
             args.being_token_file, args.admin_token = Path(being_token_file), ""
@@ -952,7 +955,7 @@ class ForkTarget:
         life.stop_perturbation(f"measure {name}")
         corpora = Path(self.corpora) if self.corpora else None
         with _scratch(self.run.scratch):
-            data = measure(name, Context(life.living.mind, seed=seed, corpora=corpora), args)
+            data = measure(name, Context(life.living.mind, seed=seed, corpora=corpora, forked=True), args)
         data.update(fork=True, provenance=self.experiment.provenance(),
                     protocol=self.protocol.ident if self.protocol else "")
         self.write("measure", data)

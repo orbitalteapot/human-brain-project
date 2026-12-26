@@ -1298,12 +1298,14 @@ def test_the_composed_services_keep_their_boundaries(tmp_path):
     assert mounting("record") == {"writer", "page", "web-names", "record-jobs", "owner", "owner-live", "record-tool",
                                   "record-net", "provision-spark"}
     assert mounting("record-home") == {"record-jobs", "record-tool", "record-net", "provision-spark"}
-    assert mounting(str(home)) == {"owner", "owner-live", "provision-spark", "provision-world", "provision-gpu",
+    assert mounting(str(home)) == {"owner", "provision-spark", "provision-world", "provision-gpu",
                                    "provision-gateway"}
-    # Ports go to IPv4 only (Docker's proxy, which hides a client's address, is not used for IPv6).
+    assert mounting(str(home / "live")) == {"owner-live"}         # in the life's network: its tokens alone
+    # Ports go to IPv4 only (Docker's proxy, which hides a client's address, is not used for IPv6); the
+    # speech recogniser's to the loopback address where its one user is the world beside it.
     for name in ("world", "asr", "anchors"):
         for port in services[name].get("ports") or []:
-            assert port["host_ip"] == "0.0.0.0"
+            assert port["host_ip"] == ("127.0.0.1" if name == "asr" and hbp.asr_local_only(cfg) else "0.0.0.0")
     # Logs are capped; SearXNG's Docker keeps none (an engine's error names the address it asked).
     for name, service in services.items():
         if service.get("logging", {}).get("driver") == "none":

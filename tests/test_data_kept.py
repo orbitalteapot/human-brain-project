@@ -340,15 +340,17 @@ RSYNC = r'''#!{python}
 """A stand-in for rsync: logs what it was asked, and copies as rsync -a would between folders of
 this machine (USER@HOST: taken off), with --link-dest (an unchanged file a hard link to the night
 before's, not itemized), --delete, --files-from, --dry-run, --checksum, and --itemize-changes'
-lines. FAKE_CORRUPT=NAME: a file whose path ends so is damaged on the backup after it is copied;
-FAKE_GROW=NAME: a source file whose path ends so is written to again as it is copied."""
-import hashlib, json, os, shutil, sys
+lines, and --exclude=PATTERN (rsync's: from the top with "/", "*" within a name, "/" at the end a
+folder and all in it). FAKE_CORRUPT=NAME: a file whose path ends so is damaged on the backup after it
+is copied; FAKE_GROW=NAME: a source file whose path ends so is written to again as it is copied;
+FAKE_CHMOD=NAME: a source file whose path ends so has its mode changed just after it is copied."""
+import hashlib, json, os, re, shutil, sys
 args = sys.argv[1:]
 with open(os.environ["FAKE_LOG"], "a") as log:
     log.write(json.dumps(["rsync", *args]) + "\n")
 dry = checksum = delete = False
 link = files = None
-paths = []
+paths, excludes = [], []
 i = 0
 while i < len(args):
     a = args[i]
@@ -365,6 +367,8 @@ while i < len(args):
         link = a.split("=", 1)[1]
     elif a.startswith("--files-from="):
         files = a.split("=", 1)[1]
+    elif a.startswith("--exclude="):
+        excludes.append(a.split("=", 1)[1])
     elif not a.startswith("-"):
         paths.append(a)
     i += 1
@@ -382,15 +386,31 @@ def same(a, b):
         return False
     return digest(a) == digest(b) if checksum else int(sa.st_mtime) == int(sb.st_mtime)
 
+def excluded(rel):
+    for pattern in excludes:
+        body = pattern.lstrip("/")
+        if body.endswith("/"):
+            if ("/" + rel).startswith("/" + body) if pattern.startswith("/") else ("/" + body) in ("/" + rel):
+                return True
+        elif re.fullmatch(re.escape(body).replace(r"\*", "[^/]*"),
+                          rel if pattern.startswith("/") else rel.rsplit("/", 1)[-1]):
+            return True
+    return False
+
 if files:
     rels = [l.strip() for l in open(files) if l.strip()]
 else:
     rels = sorted(os.path.relpath(os.path.join(h, f), src) for h, _, fs in os.walk(src) for f in fs)
 for rel in rels:
     s, d = os.path.join(src, rel), os.path.join(dst, rel)
-    if not os.path.isfile(s):
+    if not os.path.isfile(s) or excluded(rel):
         continue
     if os.path.isfile(d) and same(s, d):
+        mode = os.stat(s).st_mode & 0o7777
+        if mode != os.stat(d).st_mode & 0o7777:              # the same bytes, another mode: attributes only
+            print(".f...p..... " + rel)
+            if not dry:
+                os.chmod(d, mode)
         continue
     if dry:
         print((">f.st...... " if os.path.exists(d) else ">f+++++++++ ") + rel)
@@ -407,6 +427,8 @@ for rel in rels:
     if os.environ.get("FAKE_CORRUPT") and rel.endswith(os.environ["FAKE_CORRUPT"]):
         with open(d, "r+b") as handle:
             handle.write(b"XX")
+    if os.environ.get("FAKE_CHMOD") and rel.endswith(os.environ["FAKE_CHMOD"]):
+        os.chmod(s, 0o600 if os.stat(s).st_mode & 0o077 else 0o644)
     if os.environ.get("FAKE_GROW") and rel.endswith(os.environ["FAKE_GROW"]):
         with open(s, "ab") as handle:
             handle.write(b"written as it was copied\n")
@@ -438,6 +460,7 @@ def standins(tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_LOG", str(log))
     monkeypatch.delenv("FAKE_CORRUPT", raising=False)
     monkeypatch.delenv("FAKE_GROW", raising=False)
+    monkeypatch.delenv("FAKE_CHMOD", raising=False)
     return lambda: [json.loads(line) for line in log.read_text().splitlines()]
 
 
@@ -698,10 +721,20 @@ def test_hbp_restores_a_chosen_night_settings_first_on_a_new_machine(tmp_path, m
     source = f"me@nas.lan:{tmp_path / 'nas' / 'hbp'}"
     with pytest.raises(SystemExit, match="No night 2027-02-01"):
         _hbp_run(hbp, tmp_path, monkeypatch, "restore", "--from", source, "--night", "2027-02-01")
-    code, ran = _hbp_run(hbp, tmp_path, monkeypatch, "restore", "--from", source, "--night", "2027-01-05")
-    assert code == 0 and hbp.load(tmp_path / "hbp")["owner"]["name"] == "Kari"
+    # A night holds no key nor token: the settings come back, and the volumes wait for this
+    # machine's own backup key (./hbp backup --schedule makes it).
+    with pytest.raises(SystemExit, match="through this machine's own backup key, which no backup holds"):
+        _hbp_run(hbp, tmp_path, monkeypatch, "restore", "--from", source, "--night", "2027-01-05")
     out = capsys.readouterr().out
-    assert "Your settings and tokens are back" in out and "Restored the night 2027-01-05" in out
+    assert hbp.load(tmp_path / "hbp")["owner"]["name"] == "Kari"
+    assert "Your settings are back" in out and "without the keys and tokens" in out and "pair the rest again" in out
+    (tmp_path / "hbp" / hbp.BACKUP_STATE).mkdir(parents=True, exist_ok=True)
+    (tmp_path / "hbp" / hbp.BACKUP_STATE / "key").write_text("this machine's backup key")
+    code, ran = _hbp_run(hbp, tmp_path, monkeypatch, "restore", "--from", source, "--night", "2027-01-05")
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "Restored the night 2027-01-05" in out and "no key nor token" in out and "./hbp up makes" in out
+    assert "tokens are back" not in out
     fills = [c for c in ran if c[:3] == ["docker", "run", "--rm"] and "--network" in c and "host" in c]
     assert [c[c.index("-v") + 1].split(":")[0] for c in fills] == ["hbp_life-home", "hbp_record", "hbp_record-home"]
     script = fills[0][-1]
@@ -753,3 +786,63 @@ def test_a_withdrawal_takes_what_it_saw_while_they_were_there_out_of_the_frames(
     assert held == [0, 2, 3] and day.check() == []
     frames = list(day_frames.decode(day.folder / day.entries()[0]["segment"]))
     assert len(frames) == 15 and abs(int(frames[5].mean()) - 80) <= 4, "the others' frames, as they were (lossy, close)"
+
+
+def test_the_nightly_backup_never_holds_the_houses_keys_and_tokens_but_keeps_the_trips_folder(tmp_path, standins):
+    """A night's backup sits on another machine for a month: the keys and tokens that open the
+    house's doors are never copied there (each is made or paired again after a restore). The
+    rest of the settings goes, the trip's folder with it (the copy kept from before a return, the
+    voices and faces held back at home): it stays home, and so is backed up."""
+    import datetime as dt
+
+    sources = _sources(tmp_path / "sources")
+    secrets = ["settings/backup/key", "settings/agent/key", "settings/page-token", "settings/world-being-token",
+               "settings/console-token", "settings/owner.token", "settings/gateway.key", "settings/code-writer.key",
+               "settings/devices.json", "life-home/.config/hbp/world-being-token", "life-home/.brain/devices.json",
+               "life-home/human-brain-project/research/.token", "life-home/human-brain-project/research/.page-token",
+               "record/.token", "record/.page-token", "record/join/R01.token", "record-home/.ssh/hbp-anchor",
+               "web-config/gateway.key"]
+    kept = ["settings/backup/key.pub", "settings/hbp.json", "settings/trip/before/trip.json",
+            "settings/trip/held/held.json", "record-home/.ssh/hbp-anchor.pub", "life-home/human-brain-project/research/notes.md"]
+    for rel in secrets + kept:
+        (sources / rel).parent.mkdir(parents=True, exist_ok=True)
+        (sources / rel).write_text("secret" if rel in secrets else "kept")
+    outcome = _job(tmp_path, lambda: dt.datetime(2027, 1, 5, 5, 20).timestamp(), full=True).run()
+    assert outcome["ok"], outcome.get("problem")
+    night = tmp_path / "nas" / "hbp" / outcome["name"]
+    assert [rel for rel in secrets if (night / rel).exists()] == [], "no key nor token on the backup"
+    assert all((night / rel).read_text() == "kept" for rel in kept)
+
+
+def test_a_mode_changed_while_it_was_copied_is_said_as_such_not_as_a_broken_file(tmp_path, standins, monkeypatch):
+    """A file whose bytes reached the backup whole but whose mode changed as it was copied (the life
+    made it its own alone, say) differs from the source only in an attribute: rsync's check says
+    so (``.f...p``). It failed the night as "not what was sent"; it is set again, and said."""
+    import datetime as dt
+
+    from brain import backup
+
+    _sources(tmp_path / "sources")
+    monkeypatch.setenv("FAKE_CHMOD", "rows.jsonl")
+    outcome = _job(tmp_path, lambda: dt.datetime(2027, 1, 5, 5, 20).timestamp(), full=True).run()
+    assert outcome["ok"], outcome.get("problem")
+    assert outcome["checks"]["attributes set again (the same bytes)"] == 1
+    assert "attributes still differ" not in outcome["checks"]
+    assert backup._itemized(".f...p..... a/b\n>f.st...... a/c\n.f..t...... a/d\n") == [
+        ("a/b", True), ("a/c", False), ("a/d", True)]
+
+
+def test_the_backups_kept_are_counted_as_nights_not_as_runs(tmp_path, standins):
+    """``keep`` is how many nights the backup machine holds. A second backup of a night (./hbp
+    backup --now, a night tried again: ``YYYY-MM-DD.1``) was counted as a night more, so a few of
+    them pushed whole nights out early; they now go with their night."""
+    import datetime as dt
+
+    nas = tmp_path / "nas" / "hbp"
+    runs = ["2027-01-01", "2027-01-02", "2027-01-03", "2027-01-03.1", "2027-01-03.2", "2027-01-04"]
+    for name in runs:
+        (nas / name).mkdir(parents=True)
+    job = _job(tmp_path, lambda: dt.datetime(2027, 1, 5, 5, 20).timestamp(), keep=3)
+    assert job.prune(runs, "2027-01-04") == ["2027-01-01"]
+    assert sorted(p.name for p in nas.iterdir()) == runs[1:], "three nights, every backup of each"
+

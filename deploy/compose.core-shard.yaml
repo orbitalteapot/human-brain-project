@@ -7,7 +7,7 @@
 # Spark (HBP_CORE_IFACE), on that cable's own subnet (HBP_CORE_LINK), at its own address there
 # (HBP_CORE_ADDRESS). Nothing else: not the home network, not the GPU hosts' network, no port
 # published. It knocks at the Spark's core door on that link (47478), is admitted over TLS with
-# the pre-shared key of its enrolment (HBP_CORE_JOIN), proves the night's token, trains its
+# the pre-shared key of its enrolment (its join code), proves the night's token, trains its
 # stage, and waits for the next night; the tensors never leave the link (corelink.py refuses
 # any other address). Its status (./hbp check here) and the stage on its way into the Spark's
 # checkpoint pass through the GPU hosts' own folder (host-home, provisioned by ./hbp up).
@@ -32,11 +32,15 @@ services:
     environment:
       TZ: Europe/Oslo
       HOME: /srv/hbp/host
-      HBP_CORE_JOIN: ${HBP_CORE_JOIN:?the core shard's join code (./hbp add --join CODE --roles core)}
       HBP_CORE_SPARK: ${HBP_CORE_SPARK:?the Spark's address on the core link (--core-spark)}
       HBP_CORE_ADDRESS: ${HBP_CORE_ADDRESS:?this machine's address on the core link (--core-address)}
       HBP_CORE_LINK: ${HBP_CORE_LINK:?the core link's network (--core-link)}
+    # Its join code: a file of its own (./hbp writes it), never in its environment or on its command
+    # line; its digest here, so that a new code starts it again.
+    labels:
+      org.hbp.join: "${HBP_CORE_JOIN_DIGEST:?the core shard's join code (./hbp add --join CODE --roles core)}"
     volumes:
+      - ${HBP_CONFIG}/joins/core:/run/hbp-join:ro
       - host-home:/srv/hbp/host
     networks:
       core:

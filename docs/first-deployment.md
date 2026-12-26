@@ -59,7 +59,7 @@ two brains at their real width, their depth and vocabulary extrapolated from sma
 | brain | understands language | this repository's CPU (4 threads, measured) | the PC's CPU alone (estimate) | offloaded to the 1080 (estimate) | a 4 h night |
 |---|---|---|---|---|---|
 | `small-donor` (1.58B, Qwen3.5-0.8B's layers, its self cortex 12 of them) | yes, as a 0.8B model does | 3.4 s a moment (3.45 with the self cortex, counted) | 1.6 s (AVX2 Xeon), 3.2 s (AVX only) | **~0.17-0.21 s: about real time** | whole: ~10,800-13,400 windows offloaded, ~780-1,560 on the CPU |
-| `spark-donor` (5.06B, Qwen3.5-2B's layers, its self cortex 16 of them) | yes, better | 5.7 s a moment (5.9 with the self cortex, counted) | 2.8 s (AVX2), 5.5 s (AVX) | ~0.7-0.9 s: 3-5x slower than real time | fewer of its 16 workspace layers a night than before its self cortex (0.9B more, trained with the rest of the brain every night): `./hbp fit` says how many; only with the senses on the laptop |
+| `spark-donor` (5.06B, Qwen3.5-2B's layers, its self cortex 16 of them) | yes, better | 5.7 s a moment (5.9 with the self cortex, counted) | 2.8 s (AVX2), 5.5 s (AVX) | ~0.7-0.9 s: 3-5x slower than real time | with its advisor beside it (its weights resident by night too) its nights rest; without it fewer than the 3 of its 16 workspace layers a night it had before its self cortex (0.9B more, trained with the rest of the brain every night): `./hbp fit` says how many; only with the senses on the laptop |
 
 The PC's CPU: "an old 12-core Xeon at 2.7 GHz" is most likely an E5-2697 v2 (Ivy Bridge: AVX
 without FMA, half the arithmetic of AVX2). `lscpu | grep -o 'avx2\|fma'` says which; `./hbp
@@ -113,11 +113,11 @@ kept for later nights and trips.
 **The PC's 128 GB, all of it together** (`./hbp fit`'s count, `small-donor`, the senses on the
 laptop): by day **67.6 GB**: the brain (~45 GB with its daily battery's fork and a moment's
 working memory), the speech recogniser (3.7 GB) and the household's models (3.4 GB) on the CPU,
-the containers and the world's process, and the advisor (22.4 GB); by night **74.5 GB**, the
-whole brain training, the advisor's weights (mapped from its file) left resident beside it or
-taken back if the night needs them. Without the laptop: 75.0 and 81.9 GB. (Its self cortex,
-[brain-anatomy.md](brain-anatomy.md), is 2.0 GB of that by day and 5.0 GB by night: 65.6 and
-69.5 GB before it.)
+the containers and the world's process, and the advisor (22.4 GB); by night **95.7 GB**, the
+whole brain training with the advisor whole beside it: its weights (mapped from its file) stay
+resident by night too, for the being consults it at night as well. Without the laptop: 75.0 and
+103.0 GB. (Its self cortex, [brain-anatomy.md](brain-anatomy.md), is 2.0 GB of that by day and
+5.0 GB by night: 65.6, 90.7, 73.0 and 98.0 GB before it.)
 
 ## 0. Before tomorrow: the machines' software
 
@@ -338,7 +338,7 @@ there is deleted when it is home.
 | `./hbp fit --measure`: offload "did not run" | the life's code in the Pascal image's PyTorch 2.7.1: `./hbp fit --apply --path cpu`, then `./hbp up` (the CPU path, from PyTorch's CPU build) |
 | the world's eyes are black, or `Using Device: llvmpipe` in `./hbp logs world` | the world's card has no graphics: its line in `compose.cards.yaml` must ask for `graphics` (./hbp writes it); `nvidia-smi` on the host must show the 1070 |
 | `CUDA out of memory` in `./hbp logs life` | nothing else may run on card 0 (the offload sizes what it keeps resident from the card's free memory when the life starts): `./hbp down && ./hbp up` |
-| the house runs fast while it thinks slowly | the world is not in lockstep: `./hbp compose config` shows `WORLD_ARGS` with `--pace lockstep`; `placement.json`'s `"pace": "lockstep"` |
+| the house runs fast while it thinks slowly | the world is not in lockstep: `./hbp compose config` shows `WORLD_ARGS` with `--pace lockstep` (it prints no join code: those are redacted, and kept in `~/.config/hbp/joins`, a file for each host); `placement.json`'s `"pace": "lockstep"` |
 | its nights "rest" | not one workspace layer fits beside the rest in RAM: the senses on the laptop give back 6 GB; or `./hbp fit` for a smaller brain (a new one), or more RAM |
 | the speech recogniser takes too long | it is on the CPU: give it a card (the laptop's 2060 has no room beside the senses; a second laptop, or a trip) |
 | `./hbp check`: "advisor's model" red | `./hbp fetch` makes it (it says why a step failed: the disk, the download, the sample); its server waits for it meanwhile, and the being finds it unavailable |

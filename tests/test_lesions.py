@@ -1,0 +1,455 @@
+"""Lesions (``brain/eval/lesions.py``, ``brain/eval/lesion_probes.py``, ``scripts/lesion_study.py``,
+``docs/lesions.md``): every part of the brain's map can be silenced, the brain comes back exactly,
+a silenced part gives nothing informative, the probes and the matrix's arithmetic say what they
+should, the research battery runs only on a fork, and the committed picture is its JSON's.
+
+The trained tiny brain's whole study runs under ``BRAIN_SLOW_TESTS=1`` (its brain is kept in
+``HBP_LESION_CACHE`` when that is set)."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+import torch
+import torch.nn as nn
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+from brain.brain import Brain  # noqa: E402
+from brain.eval import lesion_probes as P  # noqa: E402
+from brain.eval import lesions as L  # noqa: E402
+from brain.memory import NarrativeCortex  # noqa: E402
+from test_embodiment import tiny  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+LIFE = "text,hearing,vision,scene"
+
+
+def _brain(seed: int = 0):
+    cfg = tiny(LIFE, dropout=0.0)
+    torch.manual_seed(seed)
+    return Brain(cfg).eval(), NarrativeCortex(cfg).eval(), cfg
+
+
+@pytest.fixture(scope="module")
+def made():
+    brain, narrative, cfg = _brain()
+    bench = P.Bench(brain, cfg, narrative, beings=4, ticks=16, items=8)
+    assert bench.lived                                   # the day, lived once for the module
+    return brain, narrative, cfg, bench
+
+
+def _moment(bench, offset=0):
+    """A batch of lived moments, each different."""
+    return bench.inputs(bench.scenes(4, offset=offset))
+
+
+def _think(brain, inputs):
+    with torch.no_grad():
+        out = brain.think(text_target=inputs["text"][:, :6], **inputs)
+        out["motor"] = brain.motor_cortex(out)
+    return out
+
+
+def _state(module: nn.Module):
+    return {k: v.detach().clone() for k, v in module.state_dict().items()}
+
+
+# ------------------------------------------------------------------ the parts
+def test_the_parts_are_the_maps_regions_read_from_its_table(made):
+    brain, narrative, _, _ = made
+    import brain_map
+
+    harness = L.Harness(brain, narrative)
+    present = {n for n, m in brain.named_children() if m is not None} | {"narrative"}
+    assert set(harness.keys()) == present, "every region the brain has, and nothing else"
+    assert [k for k in harness.keys() if k in brain_map.CATALOGUE] == \
+        [k for k in brain_map.CATALOGUE if k in present], "in the table's order"
+    assert harness.parts["hippocampus"].how().startswith("recall off")
+    assert "silenced" in harness.parts["connectome"].how()
+    assert "dinov2" not in harness.parts, "grown senses: no frozen encoder to lesion"
+    with pytest.raises(KeyError):
+        harness.part("amygdala")
+
+
+def test_a_region_added_to_the_table_is_a_part_and_its_probe_stops_waiting(made, monkeypatch):
+    """No change in the lesion code: a new region in the map's table (here a made-up
+    dopamine nucleus the brain is given) is lesioned like any other, and the probe that was
+    waiting for it is run."""
+    import brain_map
+
+    brain, narrative, cfg, bench = made
+    monkeypatch.setitem(brain_map.CATALOGUE, "dopamine", {
+        "title": "Dopamine", "area": "ventral tegmental area, substantia nigra", "band": "self",
+        "does": "reward prediction error"})
+    monkeypatch.setattr(brain, "dopamine", nn.Linear(4, 4), raising=False)
+    harness = L.Harness(brain, narrative)
+    assert harness.parts["dopamine"].catalogued and harness.parts["dopamine"].title == "Dopamine"
+    table = {k: p.entry for k, p in harness.parts.items()}
+    assert P.homes_of(P.BY_NAME["learning"], table) == ["dopamine"]
+    with harness.recording():
+        a = brain.dopamine(torch.randn(3, 4))
+    with harness.lesioned("dopamine"):
+        b = brain.dopamine(torch.randn(3, 4))
+    assert torch.allclose(b, a.mean(0, keepdim=True).expand_as(b)), "its mean output, whatever it is given"
+
+
+def test_probes_wait_for_the_parts_the_map_does_not_have_yet(made):
+    brain, narrative, _, _ = made
+    harness = L.Harness(brain, narrative)
+    table = {k: p.entry for k, p in harness.parts.items()}
+    waiting = {p.name for p in P.PROBES if not P.homes_of(p, table)}
+    assert waiting == {"selfother", "selfref", "learning", "surprise", "gain"}
+    homes = {p.name: P.homes_of(p, table) for p in P.PROBES}
+    assert homes["see"] == ["visual_cortex"] and homes["read"] == ["language_cortex"]
+    assert homes["speak"] == ["language_production"] and homes["feel"] == ["self_system"]
+    assert homes["monitor"] == ["self_system"] and homes["agency"] == ["self_system"]
+    assert homes["continuity"] == ["narrative"] and homes["empathy"] == ["social"]
+
+
+# ------------------------------------------------------------------ restored exactly
+def test_every_lesion_restores_the_brain_bit_for_bit(made):
+    brain, narrative, _, bench = made
+    harness = L.Harness(brain, narrative, subparts=("self_system.metacognition",))
+    inputs = _moment(bench)
+    before, before_narrative = _state(brain), _state(narrative)
+    classes = {id(m): type(m) for m in brain.modules()}
+    attributes = {id(m): set(m.__dict__) for m in brain.modules()}
+    reference = _think(brain, inputs)
+    monitor = dict(vars(brain.self_system.monitor))
+    with harness.recording():
+        _think(brain, inputs)
+    for key in harness.keys() + ["self_system+thalamus"]:
+        with harness.lesioned(key):
+            out = _think(brain, inputs)
+            assert all(torch.isfinite(v).all() for v in out.values() if torch.is_tensor(v) and v.is_floating_point()), key
+        after = _state(brain)
+        assert after.keys() == before.keys() and all(torch.equal(before[k], after[k]) for k in before), key
+        assert all(torch.equal(v, _state(narrative)[k]) for k, v in before_narrative.items()), key
+        assert {id(m): type(m) for m in brain.modules()} == classes, key
+        assert {id(m): set(m.__dict__) for m in brain.modules()} == attributes, key
+        assert all(not m._forward_hooks and not m._forward_pre_hooks for m in brain.modules()), key
+        assert dict(vars(brain.self_system.monitor)) == monitor, key
+    again = _think(brain, inputs)
+    for name in ("workspace", "memory", "action_logits", "language_logits", "predicted_next", "confidence"):
+        assert torch.equal(again[name], reference[name]), name
+    assert torch.equal(again["motor"]["target_logits"], reference["motor"]["target_logits"])
+
+
+def test_preserved_undoes_what_happens_inside_it(made):
+    brain, narrative, _, bench = made
+    before = _state(brain)
+    with L.preserved(brain, narrative):
+        with torch.no_grad():
+            next(brain.basal_ganglia.parameters()).add_(1.0)
+        brain.cerebellum.extra = "left behind"
+        brain.train()
+        brain.self_system.monitor.ticks = 10 ** 6
+    assert all(torch.equal(before[k], v) for k, v in _state(brain).items())
+    assert not hasattr(brain.cerebellum, "extra") and not brain.training
+    assert brain.self_system.monitor.__dict__.get("ticks") != 10 ** 6
+
+
+# ------------------------------------------------------------------ silenced
+#: For each region of the tiny brain, an output of a moment that is its own (directly or
+#: through the one way into it that makes it).
+OWN_OUTPUT = {
+    "visual_cortex": "slots_last", "auditory_cortex": "audio_frames", "language_cortex": "text_tokens",
+    "scene_cortex": "scene_tokens", "social": "other_valence", "prefrontal_cortex": "workspace",
+    "self_system": "self_tokens", "cerebellum": "predicted_next", "hypothalamus": "drive_delta",
+    "association": None, "inquiry": "question_worth", "basal_ganglia": "action_logits",
+    "language_production": "language_logits", "brainstem": None, "thalamus": None, "motor_cortex": None,
+    "hippocampus": None, "narrative": None, "connectome": None,
+}
+
+
+def _rows_differ(x):
+    x = x.float().reshape(x.shape[0], -1)
+    return bool((x - x[:1]).abs().max() > 1e-6)
+
+
+def test_each_lesion_silences_its_region(made):
+    """Its own output is the same for every moment (and was not intact); the brainstem, the
+    thalamus, the motor cortex, the hippocampus's recall and the narrative are checked on what
+    they give directly."""
+    brain, narrative, cfg, bench = made
+    harness = L.Harness(brain, narrative)
+    inputs = _moment(bench, offset=1)
+    inputs["audio"] = P.voices(cfg, 4, 0)
+    inputs["interoception"] = torch.rand_like(inputs["interoception"])
+    with harness.recording():
+        intact = _think(brain, inputs)
+        brain.brainstem(inputs["telemetry"] + torch.rand_like(inputs["telemetry"]), inputs["drives"],
+                        inputs["age_fraction"])
+        brain.thalamus(torch.rand(4, cfg.sensor_dim))
+        narrative(torch.randn(4, 1, cfg.model_dim))
+    for key, name in OWN_OUTPUT.items():
+        if name is None:
+            continue
+        assert _rows_differ(intact[name]), f"{key}: its {name} differs between moments intact"
+        with harness.lesioned(key):
+            out = _think(brain, inputs)
+        assert not _rows_differ(out[name]), f"{key}: its {name} still differs between moments"
+    with harness.lesioned("brainstem"):
+        a = brain.brainstem(torch.rand(4, cfg.telemetry_dim), torch.rand(4, cfg.drive_dim), torch.rand(4, 1))
+    assert not _rows_differ(a)
+    with harness.lesioned("thalamus"):
+        assert not _rows_differ(brain.thalamus(torch.rand(4, cfg.sensor_dim)))
+    with harness.lesioned("motor_cortex"):
+        assert not _rows_differ(_think(brain, inputs)["motor"]["target_logits"])
+    assert _rows_differ(intact["motor"]["target_logits"])
+    with harness.lesioned("association"):
+        grounded = brain.association.ground_words_to_objects(intact["object_slots"] + torch.randn_like(
+            intact["object_slots"]), intact["text_tokens"], intact["text_padding"])
+    assert not _rows_differ(grounded["binding_strength"])
+    with harness.lesioned("narrative"):
+        assert not _rows_differ(narrative(torch.randn(4, 1, cfg.model_dim))["state"])
+    store = torch.randn(10, cfg.model_dim)
+    query = torch.randn(4, cfg.model_dim)
+    assert brain.hippocampus.recall(query, store, 2).abs().sum() > 0
+    with harness.lesioned("hippocampus"):
+        assert brain.hippocampus.recall(query, store, 2).abs().sum() == 0, "it recalls as from an empty store"
+        memory = brain.hippocampus(torch.randn(4, cfg.model_dim), torch.zeros(4, cfg.memory_dim))
+        assert _rows_differ(memory), "its working memory stays"
+
+
+def test_a_lesioned_sub_part_and_two_parts_together(made):
+    brain, narrative, _, bench = made
+    harness = L.Harness(brain, narrative, subparts=("self_system.metacognition",))
+    inputs = _moment(bench, offset=2)
+    inputs["interoception"] = torch.rand_like(inputs["interoception"])
+    with harness.recording():
+        intact = _think(brain, inputs)
+    with harness.lesioned("self_system.metacognition"):
+        out = _think(brain, inputs)
+    assert not _rows_differ(out["confidence"]) and _rows_differ(intact["confidence"])
+    assert torch.equal(out["self_tokens"], intact["self_tokens"]), "the rest of the self is intact"
+    with harness.lesioned("self_system+thalamus"):
+        both = _think(brain, inputs)
+    assert not _rows_differ(both["self_tokens"])
+
+
+def test_silencing_the_connectome_is_its_pathways_carrying_nothing(made):
+    brain, narrative, cfg, bench = made
+    from brain.regions.connectome import unkey
+
+    graph = brain.connectome
+    name = next(n for n in graph.candidates if unkey(n)[1] in ("thalamus", "self"))
+    graph.pathways[name] = graph._new(name)
+    try:
+        with torch.no_grad():
+            graph.pathways[name].up.weight.normal_(0, 1.0)
+        harness = L.Harness(brain, narrative)
+        inputs = _moment(bench)
+        first = _think(brain, inputs)
+        previous = first["sources"]
+        with torch.no_grad():
+            carried = brain.think(**inputs, previous=previous)["workspace"]
+            with harness.lesioned("connectome"):
+                silenced = brain.think(**inputs, previous=previous)["workspace"]
+            with graph.silenced([name]):
+                unformed = brain.think(**inputs, previous=previous)["workspace"]
+        assert not torch.equal(carried, silenced) and torch.equal(silenced, unformed)
+    finally:
+        del graph.pathways[name]
+
+
+def test_a_frozen_encoder_lesion_gives_its_features_mean():
+    import brain_map
+
+    with brain_map.preset_config("tiny") as (cfg, _):
+        brain, narrative = brain_map.build(cfg, "cpu")
+        harness = L.Harness(brain, narrative)
+        assert {"dinov2", "whisper"} <= set(harness.parts)
+        processes = brain_map._Processes(cfg, "cpu", real_encoders=True)
+        generator = torch.Generator().manual_seed(0)
+
+        def moment(seed):
+            torch.manual_seed(seed)
+            inputs = brain_map.moment_inputs(cfg, "cpu", 3, generator)
+            inputs.pop("remembered")
+            inputs["features"] = {"vision": processes.dinov2(inputs["video"]),
+                                  "hearing": processes.whisper(inputs["audio"])}
+            return inputs
+        with torch.no_grad(), harness.recording():
+            intact = brain.think(**moment(1))
+        with torch.no_grad(), harness.lesioned("dinov2"):
+            out = brain.think(**moment(2))
+        assert _rows_differ(intact["slots_last"]) and not _rows_differ(out["slots_last"])
+        assert _rows_differ(out["audio_frames"]), "hearing's encoder is another part"
+
+
+# ------------------------------------------------------------------ the numbers
+def test_identification_scores_a_perfect_match_one_and_silence_chance():
+    x = torch.randn(6, 5)
+    assert P.identification(x, x + 0.01 * torch.randn(6, 5)).mean() == 1.0
+    constant = torch.ones(6, 5)
+    assert P.identification(constant, x).mean() == pytest.approx(1 / 6)
+    labels = [0, 1] * 5
+    points = torch.tensor([[1.0, 0.0] if c == 0 else [0.0, 1.0] for c in labels]) + 0.01 * torch.randn(10, 2)
+    assert P.centroid_loo(points, labels).mean() == 1.0
+    assert P.centroid_loo(torch.ones(10, 2), labels).mean() == 0.5
+    assert list(P.ordered([2, 1, 1], [1, 2, 1])) == [1.0, 0.0, 0.5]
+
+
+def test_the_statistics_of_a_cell():
+    assert L.statistic([3, 2, 1], [3, 2, 1], "concordance") == 1.0
+    assert L.statistic([1, 1, 1], [3, 2, 1], "concordance") == 0.5
+    rng = np.random.default_rng(0)
+    intact = {"values": list(rng.uniform(0.8, 1.0, 40)), "statistic": "mean"}
+    lost = {"values": list(rng.uniform(0.0, 0.2, 40)), "statistic": "mean"}
+    same = {"values": list(np.asarray(intact["values"]) + rng.normal(0, 0.01, 40)), "statistic": "mean"}
+    big = L.paired(intact, lost, draws=200, permutations=200)
+    assert big["p"] < 0.01 and big["low"] < big["drop"] < big["high"] and big["drop"] > 0.6
+    assert L.paired(intact, same, draws=200, permutations=200)["p"] > 0.05
+    scored = {"values": list(rng.uniform(0, 1, 30)), "statistic": "concordance"}
+    scored["labels"] = list(np.asarray(scored["values"]) + rng.normal(0, 0.05, 30))
+    flat = {"values": [0.5] * 30, "labels": scored["labels"], "statistic": "concordance"}
+    assert L.paired(scored, flat, draws=100, permutations=100)["p"] < 0.05
+    assert L.benjamini_hochberg([0.01, 0.04, 0.03, 0.5]) == pytest.approx([0.04, 0.04 * 4 / 3, 0.04 * 4 / 3, 0.5])
+
+
+def _cell(deficit, q=0.001):
+    return {"deficit": deficit, "q": q, "drop": deficit, "p": q}
+
+
+def test_the_findings_read_off_a_matrix():
+    probes = {name: {"homes": [home], "above_chance": True, "intact": 1.0, "chance": 0.0}
+              for name, home in (("see", "eye"), ("hear", "ear"), ("feel", "self"), ("read", "reading"))}
+    probes["flat"] = {"homes": ["nobody"], "above_chance": False, "intact": 0.1, "chance": 0.1}
+    matrix = {
+        "eye": {"see": _cell(0.9), "hear": _cell(0.0, 0.9), "feel": _cell(0.0, 0.9), "read": _cell(0.0, 0.9)},
+        "ear": {"see": _cell(0.02, 0.8), "hear": _cell(0.8), "feel": _cell(0.0, 0.9), "read": _cell(0.0, 0.9)},
+        "self": {"see": _cell(0.0, 0.9), "hear": _cell(0.0, 0.9), "feel": _cell(0.0, 0.9), "read": _cell(0.0, 0.9)},
+        "relay": {"see": _cell(0.0, 0.9), "hear": _cell(0.0, 0.9), "feel": _cell(0.0, 0.9), "read": _cell(0.7)},
+        "hub": {n: _cell(1.0) for n in ("see", "hear", "feel", "read")},
+        "self+relay": {"see": _cell(0.0, 0.9), "hear": _cell(0.0, 0.9), "feel": _cell(0.9), "read": _cell(0.7)},
+    }
+    found = L.analyse({"probes": probes, "matrix": matrix})
+    parts = found["parts"]
+    assert parts["eye"]["verdict"] == "own job" and parts["eye"]["own"] == ["see"]
+    assert parts["relay"]["verdict"] == "a job the table puts elsewhere" and parts["relay"]["elsewhere"] == ["read"]
+    assert parts["self"]["verdict"] == "no deficit" and parts["hub"]["verdict"] == "global deficit"
+    assert found["at_chance"] == ["flat"] and "flat" not in found["measurable"]
+    assert {"parts": ["eye", "ear"], "jobs": ["see", "hear"]} in found["double_dissociations"]
+    assert all("hub" not in d["parts"] for d in found["double_dissociations"])
+    assert found["smeared"]["read"] == ["relay", "hub"]
+    assert found["redundant"] == [{"parts": ["self", "relay"], "jobs": ["feel"]}]
+
+
+# ------------------------------------------------------------------ the probes and the matrix
+def test_every_probe_runs_and_the_matrix_is_assembled(made):
+    """On an untrained brain (whose jobs are not learnt: this is the plumbing): every probe
+    gives a value per item and a chance, the same items intact and lesioned; the matrix has a
+    cell per part and runnable probe, and its findings."""
+    brain, narrative, cfg, bench = made
+    for probe in P.PROBES:
+        if probe.costly:
+            continue
+        score = bench.score(probe)
+        assert "missing" not in score, (probe.name, score)
+        assert score["values"] and score["chance"] is not None, probe.name
+        assert all(np.isfinite(score["values"])), probe.name
+    harness = L.Harness(brain, narrative)
+    result = L.run_matrix(harness, bench, probes=P.chosen(["see", "read", "feel", "act", "agency", "selfref"]),
+                          parts=["visual_cortex", "language_cortex", "cerebellum", "self_system+thalamus"],
+                          draws=50, permutations=50)
+    assert set(result["matrix"]) == {"visual_cortex", "language_cortex", "cerebellum", "self_system+thalamus"}
+    assert set(result["probes"]) == {"see", "read", "feel", "act", "agency"} and set(result["waiting"]) == {"selfref"}
+    for key, row in result["matrix"].items():
+        assert set(row) == set(result["probes"]), key
+        for name, cell in row.items():
+            assert cell["n"] == result["probes"][name]["n"] and 0 <= cell["q"] <= 1
+    see = result["matrix"]["visual_cortex"]["see"]
+    assert see["lesioned"] == pytest.approx(result["probes"]["see"]["chance"]), "seeing nothing: chance"
+    assert result["matrix"]["language_cortex"]["read"]["lesioned"] == pytest.approx(result["probes"]["read"]["chance"])
+    assert not result["unrecorded"], result["unrecorded"]
+    assert any("Deficit" in line for line in L.lines(result))
+    json.dumps(L.jsonable(result))
+
+
+def test_the_learning_probe_trains_a_copy_and_leaves_the_brain_as_it_was(made):
+    brain, narrative, cfg, _ = made
+    bench = P.Bench(brain, cfg, narrative, beings=2, ticks=6, learning_steps=1)
+    before = _state(brain)
+    score = bench.score(P.BY_NAME["learning"])
+    assert len(score["values"]) == len(P.PASSAGES) and score["chance"] == 0.0
+    assert all(torch.equal(before[k], v) for k, v in _state(brain).items())
+
+
+# ------------------------------------------------------------------ for researchers
+def test_the_battery_runs_only_on_a_fork_and_records_the_study(made):
+    from brain.agency.mind import Mind
+    from brain.interface import InteractionSession
+    from brain.research import batteries
+    from brain.research.protocol import SMOKE_ARGS
+
+    brain, _, cfg, _ = made
+    assert "lesions" in batteries.BATTERIES and "lesions" not in batteries.STANDARD
+    mind = Mind(InteractionSession(brain, cfg, torch.device("cpu")))
+    args = dict(SMOKE_ARGS["lesions"], beings=2, ticks=8)
+    with pytest.raises(RuntimeError, match="only on a fork"):
+        batteries.measure("lesions", batteries.Context(mind=mind, seed=0), args)
+    row = batteries.measure("lesions", batteries.Context(mind=mind, seed=0, forked=True),
+                            dict(args, parts=args["parts"] + ["amygdala"],
+                                 together=["self_system+thalamus", "visual_cortex+no_such_part"]))
+    assert row["version"].startswith("1+") and set(row["result"]["matrix"]) == {
+        "language_cortex", "self_system", "self_system+thalamus"}
+    assert row["result"]["absent"] == ["amygdala", "visual_cortex+no_such_part"]
+    assert set(row["summary"]["parts"]) == set(row["result"]["matrix"])
+    json.dumps(row)
+
+
+def test_the_study_script_and_its_measures_are_out_of_its_reach():
+    from brain.guard.selfchange import is_protected
+
+    for path in ("scripts/lesion_study.py", "brain/eval/lesions.py", "brain/eval/lesion_probes.py",
+                 "protocols/lesions.toml"):
+        assert is_protected(path), path
+
+
+# ------------------------------------------------------------------ the picture
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_the_committed_heatmap_is_what_its_json_draws(theme):
+    import lesion_study
+
+    data = json.loads((ROOT / "docs" / "img" / "lesions.json").read_text())
+    committed = (ROOT / "docs" / "img" / f"lesions-{theme}.svg").read_text(encoding="utf-8")
+    assert lesion_study.draw(data, theme) == committed, \
+        f"docs/img/lesions-{theme}.svg is stale: python scripts/lesion_study.py --draw-only"
+
+
+def test_the_committed_study_is_the_code_s_own():
+    """The JSON's probes and parts are the ones the code has now, and every number it draws is in it."""
+    data = json.loads((ROOT / "docs" / "img" / "lesions.json").read_text())
+    names = {p.name for p in P.PROBES}
+    assert set(data["probes"]) | set(data["waiting"]) == names
+    assert set(data["matrix"]) == set(data["parts"])
+    assert data["brain"]["settings"]["modalities"] == LIFE
+
+
+# ------------------------------------------------------------------ the trained brain
+@pytest.mark.skipif(not os.environ.get("BRAIN_SLOW_TESTS"),
+                    reason="trains a tiny brain (~5 min) and runs the whole matrix; set BRAIN_SLOW_TESTS=1")
+def test_the_trained_tiny_brains_parts_have_jobs(tmp_path):
+    import lesion_study
+
+    cache = Path(os.environ.get("HBP_LESION_CACHE") or tmp_path / "cache")
+    result = lesion_study.study(cache, quick=True, measures=False, log=lambda line: None)
+    probes, findings = result["probes"], result["findings"]
+    for name in ("see", "hear", "choose", "act", "agency"):
+        assert probes[name]["above_chance"], (name, probes[name])
+    parts = findings["parts"]
+    for key, job in (("visual_cortex", "see"), ("auditory_cortex", "hear"), ("basal_ganglia", "choose"),
+                     ("motor_cortex", "act")):
+        assert parts[key]["verdict"] == "own job" and job in parts[key]["own"], (key, parts[key])
+    assert parts["cerebellum"]["elsewhere"] == ["agency"], "felt agency is the cerebellum's, not the self's"
+    assert parts["prefrontal_cortex"]["verdict"] == "global deficit"
+    assert parts["self_system"]["verdict"] == "no deficit"
+    assert {"parts": ["visual_cortex", "auditory_cortex"], "jobs": ["see", "hear"]} in findings["double_dissociations"]

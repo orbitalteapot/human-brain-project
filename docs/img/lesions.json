@@ -1,0 +1,5813 @@
+{
+ "about": "The lesion study (scripts/lesion_study.py) on a tiny brain trained for it: every part of the map silenced in turn, every probe run (brain/eval/lesions.py, brain/eval/lesion_probes.py).",
+ "brain": {
+  "settings": {
+   "modalities": "text,hearing,vision,scene",
+   "model_dim": 64,
+   "transformer_heads": 4,
+   "memory_dim": 96,
+   "transformer_layers": 1,
+   "frame_encoder_layers": 1,
+   "temporal_encoder_layers": 1,
+   "auditory_layers": 1,
+   "text_encoder_layers": 1,
+   "language_production_layers": 1,
+   "narrative_layers": 1,
+   "video_frames": 2,
+   "num_object_slots": 3,
+   "image_size": 32,
+   "patch_size": 8,
+   "workspace_audio_tokens": 4,
+   "workspace_text_tokens": 4,
+   "workspace_memory_tokens": 2,
+   "text_tokens": 32,
+   "param_dtype": "fp32",
+   "sequence_length": 3,
+   "scene_objects": 8,
+   "negative_queue_size": 64,
+   "lifetime_experience_hours": 1.0,
+   "episodic_capacity": 2000,
+   "dropout": 0.0,
+   "learning_rate": 0.001,
+   "warmup_steps": 10
+  },
+  "rounds": 300,
+  "training_seconds": 347.1,
+  "parameters": 1848915,
+  "steps": 1200
+ },
+ "parts": {
+  "visual_cortex": {
+   "title": "Visual cortex",
+   "area": "occipital lobe, ventral stream",
+   "band": "senses",
+   "how": "every way into it returns its mean output over the intact moments",
+   "catalogued": true,
+   "kind": "region"
+  },
+  "auditory_cortex": {
+   "title": "Auditory cortex",
+   "area": "temporal lobe",
+   "band": "senses",
+   "how": "every way into it returns its mean output over the intact moments",
+   "catalogued": true,
+   "kind": "region"
+  },
+  "language_cortex": {
+   "title": "Reading",
+   "area": "Wernicke's area",
+   "band": "senses",
+   "how": "every way into it returns its mean output over the intact moments",
+   "catalogued": true,
+   "kind": "region"
+  },
+  "scene_cortex": {
+   "title": "Scene cortex",
+   "area": "no single area: what a body perceives",
+   "band": "senses",
+   "how": "every way into it returns its mean output over the intact moments",
+   "catalogued": true,
+   "kind": "region"
+  },
+  "social": {
+   "title": "Bonds",
+   "area": "no single area: its bonds with people",
+   "band": "senses",
+   "how": "every way into it returns its mean output over the intact moments",
+   "catalogued": true,
+   "kind": "region"
+  },
+  "thalamus": {
+   "title": "Thalamus",
+   "area": "thalamus",
+   "band": "relay",
+   "how": "every way into it returns its mean output over the intact moments",
+   "catalogued": true,
+   "kind": "region"
+  },
+  "brainstem": {
+   "title": "Brainstem",
+   "area": "brainstem",
+   "band": "relay",
+   "how": "every way into it returns its mean output over the intact moments",
+   "catalogued": true,
+   "kind": "region"
+  },
+  "prefrontal_cortex": {
+   "title": "Workspace",
+   "area": "prefrontal cortex",
+   "band": "workspace",
+   "how": "every way into it returns its mean output over the intact moments",
+   "catalogued": true,
+   "kind": "region"
+  },
+  "self_system": {
+   "title": "Self",
+   "area": "insula (loosely), amygdala; metacognition",
+   "band": "self",
+   "how": "every way into it returns its mean output over the intact moments",
+   "catalogued": true,
+   "kind": "region"
+  },
+  "hippocampus": {
+   "title": "Memory",
+   "area": "hippocampus",
+   "band": "self",
+   "how": "recall off: it recalls as from an empty store (zero tokens), and episodes are written as its mean; its trace, the working memory every choice reads, stays",
+   "catalogued": true,
+   "kind": "region"
+  },
+  "narrative": {
+   "title": "Narrative",
+   "area": "slow timescale (event by event)",
+   "band": "self",
+   "how": "every way into it returns its mean output over the intact moments",
+   "catalogued": true,
+   "kind": "region"
+  },
+  "cerebellum": {
+   "title": "Prediction",
+   "area": "cerebellum",
+   "band": "self",
+   "how": "every way into it returns its mean output over the intact moments",
+   "catalogued": true,
+   "kind": "region"
+  },
+  "hypothalamus": {
+   "title": "Drives",
+   "area": "hypothalamus",
+   "band": "self",
+   "how": "every way into it returns its mean output over the intact moments",
+   "catalogued": true,
+   "kind": "region"
+  },
+  "association": {
+   "title": "Association",
+   "area": "association cortex",
+   "band": "self",
+   "how": "every way into it returns its mean output over the intact moments",
+   "catalogued": true,
+   "kind": "region"
+  },
+  "inquiry": {
+   "title": "Inquiry",
+   "area": "no single area: asking",
+   "band": "choosing",
+   "how": "every way into it returns its mean output over the intact moments",
+   "catalogued": true,
+   "kind": "region"
+  },
+  "basal_ganglia": {
+   "title": "Choosing",
+   "area": "basal ganglia",
+   "band": "choosing",
+   "how": "every way into it returns its mean output over the intact moments",
+   "catalogued": true,
+   "kind": "region"
+  },
+  "language_production": {
+   "title": "Speaking",
+   "area": "Broca's area",
+   "band": "output",
+   "how": "every way into it returns its mean output over the intact moments",
+   "catalogued": true,
+   "kind": "region"
+  },
+  "motor_cortex": {
+   "title": "Motor cortex",
+   "area": "motor cortex",
+   "band": "output",
+   "how": "every way into it returns its mean output over the intact moments",
+   "catalogued": true,
+   "kind": "region"
+  },
+  "connectome": {
+   "title": "Connectome",
+   "area": "long-range white matter",
+   "band": "night",
+   "how": "its pathways silenced, as before they formed (Connectome.silenced)",
+   "catalogued": true,
+   "kind": "connectome",
+   "pathways": 0
+  },
+  "self_system.encoder": {
+   "title": "self_system.encoder",
+   "area": "insula (loosely), amygdala; metacognition",
+   "band": "self",
+   "how": "every way into it returns its mean output over the intact moments",
+   "catalogued": true,
+   "kind": "sub"
+  },
+  "self_system.affect": {
+   "title": "self_system.affect",
+   "area": "insula (loosely), amygdala; metacognition",
+   "band": "self",
+   "how": "every way into it returns its mean output over the intact moments",
+   "catalogued": true,
+   "kind": "sub"
+  },
+  "self_system.metacognition": {
+   "title": "self_system.metacognition",
+   "area": "insula (loosely), amygdala; metacognition",
+   "band": "self",
+   "how": "every way into it returns its mean output over the intact moments",
+   "catalogued": true,
+   "kind": "sub"
+  },
+  "self_system.agency": {
+   "title": "self_system.agency",
+   "area": "insula (loosely), amygdala; metacognition",
+   "band": "self",
+   "how": "every way into it returns its mean output over the intact moments",
+   "catalogued": true,
+   "kind": "sub"
+  },
+  "self_system.introspection": {
+   "title": "self_system.introspection",
+   "area": "insula (loosely), amygdala; metacognition",
+   "band": "self",
+   "how": "every way into it returns its mean output over the intact moments",
+   "catalogued": true,
+   "kind": "sub"
+  },
+  "self_system+thalamus": {
+   "title": "Self + Thalamus",
+   "area": "",
+   "band": "together",
+   "how": "each part lesioned as it is alone, at once",
+   "catalogued": true,
+   "kind": "together"
+  },
+  "visual_cortex+scene_cortex": {
+   "title": "Visual cortex + Scene cortex",
+   "area": "",
+   "band": "together",
+   "how": "each part lesioned as it is alone, at once",
+   "catalogued": true,
+   "kind": "together"
+  }
+ },
+ "probes": {
+  "see": {
+   "job": "which view it is seeing (object and scene recognition from its eyes)",
+   "homes": [
+    "visual_cortex"
+   ],
+   "chance": 0.0625,
+   "statistic": "mean",
+   "n": 32,
+   "unit": "",
+   "note": "16 views; the second presentation with pixel noise 0.04, in other surroundings",
+   "intact": 0.75,
+   "low": 0.59375,
+   "high": 0.875,
+   "above_chance": true
+  },
+  "hear": {
+   "job": "who is speaking, from the voice",
+   "homes": [
+    "auditory_cortex"
+   ],
+   "chance": 0.125,
+   "statistic": "mean",
+   "n": 16,
+   "unit": "",
+   "note": "8 voices, each saying two things in two surroundings",
+   "intact": 0.8125,
+   "low": 0.625,
+   "high": 1.0,
+   "above_chance": true
+  },
+  "read": {
+   "job": "which passage it read (comprehension reaching the workspace)",
+   "homes": [
+    "language_cortex"
+   ],
+   "chance": 0.083333,
+   "statistic": "mean",
+   "n": 24,
+   "unit": "",
+   "note": "12 passages in two surroundings",
+   "intact": 0.166667,
+   "low": 0.041667,
+   "high": 0.333333,
+   "above_chance": false
+  },
+  "speak": {
+   "job": "producing the words it read",
+   "homes": [
+    "language_production"
+   ],
+   "chance": 0.162871,
+   "statistic": "mean",
+   "n": 24,
+   "unit": "token accuracy",
+   "note": "chance: the best constant answer (each position's commonest token)",
+   "intact": 0.193504,
+   "low": 0.163877,
+   "high": 0.230324,
+   "above_chance": true
+  },
+  "recall": {
+   "job": "recalling an episode it lived from a partial cue",
+   "homes": [
+    "hippocampus"
+   ],
+   "chance": 0.020833,
+   "statistic": "mean",
+   "n": 48,
+   "unit": "",
+   "note": "48 episodes in the store",
+   "intact": 0.020833,
+   "low": 0.0,
+   "high": 0.0625,
+   "above_chance": false
+  },
+  "predict": {
+   "job": "predicting its next moment",
+   "homes": [
+    "cerebellum"
+   ],
+   "chance": 0.0,
+   "statistic": "mean",
+   "n": 184,
+   "unit": "R\u00b2",
+   "note": "per moment: the error the mean would make, less its own",
+   "intact": -0.428395,
+   "low": -0.495904,
+   "high": -0.359849,
+   "above_chance": false
+  },
+  "choose": {
+   "job": "choosing according to the situation (policy and value)",
+   "homes": [
+    "basal_ganglia"
+   ],
+   "chance": 0.0625,
+   "statistic": "mean",
+   "n": 32,
+   "unit": "",
+   "note": "the policy's log-probabilities and its value; the basal ganglia's training reward is one number per step, so whether its values are right cannot be checked here",
+   "intact": 0.96875,
+   "low": 0.90625,
+   "high": 1.0,
+   "above_chance": true
+  },
+  "drive": {
+   "job": "hunger steering what it aims at",
+   "homes": [
+    "hypothalamus"
+   ],
+   "chance": 0.0,
+   "statistic": "mean",
+   "n": 16,
+   "unit": "probability",
+   "note": "P(aim at food | hungry) - P(aim at food | fed), among the things it could aim at",
+   "intact": 1.2e-05,
+   "low": -2.4e-05,
+   "high": 4.9e-05,
+   "above_chance": false
+  },
+  "act": {
+   "job": "acting on the intended thing",
+   "homes": [
+    "motor_cortex"
+   ],
+   "chance": 0.234539,
+   "statistic": "mean",
+   "n": 81,
+   "unit": "probability",
+   "note": "chance: one target in as many as it could aim at, itself included",
+   "intact": 0.580464,
+   "low": 0.528879,
+   "high": 0.637414,
+   "above_chance": true
+  },
+  "feel": {
+   "job": "its own bodily and felt state, available to report (interoception)",
+   "homes": [
+    "self_system"
+   ],
+   "chance": 0.0625,
+   "statistic": "mean",
+   "n": 32,
+   "unit": "",
+   "note": "16 states of itself, each felt in two surroundings",
+   "intact": 0.1875,
+   "low": 0.0625,
+   "high": 0.34375,
+   "above_chance": false
+  },
+  "salience": {
+   "job": "tagging a person in distress or a hurt as mattering",
+   "homes": [
+    "self_system"
+   ],
+   "chance": 0.5,
+   "statistic": "mean",
+   "n": 16,
+   "unit": "",
+   "note": "half the items a person in distress, half a bump that hurts",
+   "intact": 0.5,
+   "low": 0.25,
+   "high": 0.75,
+   "above_chance": false
+  },
+  "monitor": {
+   "job": "confidence calibrated to its own accuracy (error monitoring)",
+   "homes": [
+    "self_system"
+   ],
+   "chance": 0.5,
+   "statistic": "concordance",
+   "n": 24,
+   "unit": "",
+   "note": "pairs of readings ordered by confidence as by accuracy (ties half)",
+   "intact": 0.496269,
+   "low": 0.337207,
+   "high": 0.654818,
+   "above_chance": false
+  },
+  "empathy": {
+   "job": "reading how the person feels",
+   "homes": [
+    "social"
+   ],
+   "chance": 0.0,
+   "statistic": "mean",
+   "n": 139,
+   "unit": "R\u00b2",
+   "note": "139 moments with the person perceived",
+   "intact": -3.914343,
+   "low": -4.56191,
+   "high": -3.191134,
+   "above_chance": false
+  },
+  "continuity": {
+   "job": "autobiographical continuity: which life it is living",
+   "homes": [
+    "narrative"
+   ],
+   "chance": 0.125,
+   "statistic": "mean",
+   "n": 16,
+   "unit": "",
+   "note": "8 lives, 6 episodes each",
+   "intact": 0.4375,
+   "low": 0.1875,
+   "high": 0.6875,
+   "above_chance": true
+  },
+  "agency": {
+   "job": "its own action told from an external one (efference comparison)",
+   "homes": [
+    "self_system"
+   ],
+   "chance": 0.5,
+   "statistic": "mean",
+   "n": 177,
+   "unit": "",
+   "note": "per moment: 1 when its own copy gives more felt agency, 0.5 a tie",
+   "intact": 0.785311,
+   "low": 0.737288,
+   "high": 0.830508,
+   "above_chance": true
+  }
+ },
+ "waiting": {
+  "selfother": {
+   "job": "telling its own words from another's",
+   "waits_for": [
+    "temporoparietal",
+    "tpj",
+    "theory of mind"
+   ]
+  },
+  "selfref": {
+   "job": "statements about itself, told from statements about others",
+   "waits_for": [
+    "default mode",
+    "default-mode",
+    "self cortex",
+    "self-model",
+    "self model"
+   ]
+  },
+  "learning": {
+   "job": "learning from a few lived steps",
+   "waits_for": [
+    "dopamine",
+    "ventral tegmental",
+    "substantia nigra"
+   ]
+  },
+  "surprise": {
+   "job": "arousal rising at the unexpected",
+   "waits_for": [
+    "noradrenaline",
+    "norepinephrine",
+    "locus coeruleus"
+   ]
+  },
+  "gain": {
+   "job": "seeing through noise (sensory gain under uncertainty)",
+   "waits_for": [
+    "acetylcholine",
+    "cholinergic",
+    "basal forebrain"
+   ]
+  }
+ },
+ "matrix": {
+  "visual_cortex": {
+   "see": {
+    "drop": 0.6875,
+    "low": 0.53125,
+    "high": 0.8125,
+    "p": 0.000999,
+    "n": 32,
+    "lesioned": 0.0625,
+    "deficit": 1.0,
+    "q": 0.00847
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.8125,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.166667,
+    "deficit": null,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": -0.001543,
+    "low": -0.00463,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.195048,
+    "deficit": -0.050377,
+    "q": 1.0
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": -0.000805,
+    "low": -0.001526,
+    "high": -5.7e-05,
+    "p": 0.028971,
+    "n": 184,
+    "lesioned": -0.42759,
+    "deficit": null,
+    "q": 0.171192
+   },
+   "choose": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.96875,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": -1e-06,
+    "low": -3e-06,
+    "high": -0.0,
+    "p": 0.031968,
+    "n": 16,
+    "lesioned": 1.4e-05,
+    "deficit": null,
+    "q": 0.183346
+   },
+   "act": {
+    "drop": -3.4e-05,
+    "low": -0.00013,
+    "high": 6.3e-05,
+    "p": 0.514486,
+    "n": 81,
+    "lesioned": 0.580497,
+    "deficit": -9.7e-05,
+    "q": 1.0
+   },
+   "feel": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.1875,
+    "deficit": null,
+    "q": 1.0
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": -0.003731,
+    "low": -0.023346,
+    "high": 0.011674,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": -0.000923,
+    "low": -0.001108,
+    "high": -0.000762,
+    "p": 0.000999,
+    "n": 139,
+    "lesioned": -3.91342,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "continuity": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.4375,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.00565,
+    "low": 0.0,
+    "high": 0.016949,
+    "p": 1.0,
+    "n": 177,
+    "lesioned": 0.779661,
+    "deficit": 0.019802,
+    "q": 1.0
+   }
+  },
+  "auditory_cortex": {
+   "see": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.75,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "hear": {
+    "drop": 0.6875,
+    "low": 0.5,
+    "high": 0.875,
+    "p": 0.001998,
+    "n": 16,
+    "lesioned": 0.125,
+    "deficit": 1.0,
+    "q": 0.016234
+   },
+   "read": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.166667,
+    "deficit": null,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": 0.00463,
+    "low": 0.0,
+    "high": 0.013889,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.188875,
+    "deficit": 0.151131,
+    "q": 1.0
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": 2.4e-05,
+    "low": 1.1e-05,
+    "high": 3.7e-05,
+    "p": 0.000999,
+    "n": 184,
+    "lesioned": -0.428419,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "choose": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.96875,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": 0.0,
+    "low": -0.0,
+    "high": 0.0,
+    "p": 0.637363,
+    "n": 16,
+    "lesioned": 1.2e-05,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": 3e-06,
+    "low": 1e-06,
+    "high": 5e-06,
+    "p": 0.000999,
+    "n": 81,
+    "lesioned": 0.58046,
+    "deficit": 1e-05,
+    "q": 0.00847
+   },
+   "feel": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.1875,
+    "deficit": null,
+    "q": 1.0
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": 0.014925,
+    "low": 0.0,
+    "high": 0.054264,
+    "p": 0.509491,
+    "n": 24,
+    "lesioned": 0.481343,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": 4.9e-05,
+    "low": 4e-05,
+    "high": 5.9e-05,
+    "p": 0.000999,
+    "n": 139,
+    "lesioned": -3.914392,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "continuity": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.4375,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 177,
+    "lesioned": 0.785311,
+    "deficit": 0.0,
+    "q": 1.0
+   }
+  },
+  "language_cortex": {
+   "see": {
+    "drop": 0.4375,
+    "low": 0.25,
+    "high": 0.65625,
+    "p": 0.002997,
+    "n": 32,
+    "lesioned": 0.3125,
+    "deficit": 0.636364,
+    "q": 0.022918
+   },
+   "hear": {
+    "drop": 0.125,
+    "low": -0.126562,
+    "high": 0.376562,
+    "p": 0.682318,
+    "n": 16,
+    "lesioned": 0.6875,
+    "deficit": 0.181818,
+    "q": 1.0
+   },
+   "read": {
+    "drop": 0.083333,
+    "low": -0.041667,
+    "high": 0.25,
+    "p": 0.338661,
+    "n": 24,
+    "lesioned": 0.083333,
+    "deficit": null,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": -0.016834,
+    "low": -0.031295,
+    "high": -0.003928,
+    "p": 0.037962,
+    "n": 24,
+    "lesioned": 0.210339,
+    "deficit": -0.549539,
+    "q": 0.211503
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": -0.0625,
+    "high": 0.0625,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": 0.612222,
+    "low": 0.466914,
+    "high": 0.750833,
+    "p": 0.000999,
+    "n": 184,
+    "lesioned": -1.040617,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "choose": {
+    "drop": -0.03125,
+    "low": -0.09375,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 1.0,
+    "deficit": -0.034483,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": -8.4e-05,
+    "low": -0.000163,
+    "high": -1.7e-05,
+    "p": 0.038961,
+    "n": 16,
+    "lesioned": 9.6e-05,
+    "deficit": null,
+    "q": 0.214011
+   },
+   "act": {
+    "drop": 0.009759,
+    "low": 0.000873,
+    "high": 0.018546,
+    "p": 0.031968,
+    "n": 81,
+    "lesioned": 0.570705,
+    "deficit": 0.028211,
+    "q": 0.183346
+   },
+   "feel": {
+    "drop": -0.0625,
+    "low": -0.219531,
+    "high": 0.09375,
+    "p": 0.708292,
+    "n": 32,
+    "lesioned": 0.25,
+    "deficit": null,
+    "q": 1.0
+   },
+   "salience": {
+    "drop": 0.125,
+    "low": -0.1875,
+    "high": 0.375,
+    "p": 0.697303,
+    "n": 16,
+    "lesioned": 0.375,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": -0.035807,
+    "low": -0.135212,
+    "high": 0.063097,
+    "p": 0.599401,
+    "n": 24,
+    "lesioned": 0.532075,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": 0.006913,
+    "low": 0.001074,
+    "high": 0.013948,
+    "p": 0.050949,
+    "n": 139,
+    "lesioned": -3.921256,
+    "deficit": null,
+    "q": 0.275974
+   },
+   "continuity": {
+    "drop": 0.0625,
+    "low": -0.1875,
+    "high": 0.3125,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.375,
+    "deficit": 0.2,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.002825,
+    "low": -0.019845,
+    "high": 0.025424,
+    "p": 1.0,
+    "n": 177,
+    "lesioned": 0.782486,
+    "deficit": 0.009901,
+    "q": 1.0
+   }
+  },
+  "scene_cortex": {
+   "see": {
+    "drop": -0.25,
+    "low": -0.40625,
+    "high": -0.125,
+    "p": 0.008991,
+    "n": 32,
+    "lesioned": 1.0,
+    "deficit": -0.363636,
+    "q": 0.060457
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": -0.1875,
+    "high": 0.1875,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.8125,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": -0.833333,
+    "low": -0.958333,
+    "high": -0.666667,
+    "p": 0.000999,
+    "n": 24,
+    "lesioned": 1.0,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "speak": {
+    "drop": -0.014748,
+    "low": -0.030296,
+    "high": -0.000595,
+    "p": 0.073926,
+    "n": 24,
+    "lesioned": 0.208253,
+    "deficit": -0.48144,
+    "q": 0.379357
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": -0.0625,
+    "high": 0.0625,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": 0.816495,
+    "low": 0.734804,
+    "high": 0.891201,
+    "p": 0.000999,
+    "n": 184,
+    "lesioned": -1.24489,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "choose": {
+    "drop": 0.09375,
+    "low": -0.015625,
+    "high": 0.21875,
+    "p": 0.231768,
+    "n": 32,
+    "lesioned": 0.875,
+    "deficit": 0.103448,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": 9e-06,
+    "low": -3.1e-05,
+    "high": 4.9e-05,
+    "p": 0.686314,
+    "n": 16,
+    "lesioned": 3e-06,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": 0.30206,
+    "low": 0.251267,
+    "high": 0.356979,
+    "p": 0.000999,
+    "n": 81,
+    "lesioned": 0.278403,
+    "deficit": 0.873196,
+    "q": 0.00847
+   },
+   "feel": {
+    "drop": -0.4375,
+    "low": -0.65625,
+    "high": -0.1875,
+    "p": 0.002997,
+    "n": 32,
+    "lesioned": 0.625,
+    "deficit": null,
+    "q": 0.022918
+   },
+   "salience": {
+    "drop": -0.5,
+    "low": -0.75,
+    "high": -0.25,
+    "p": 0.00999,
+    "n": 16,
+    "lesioned": 1.0,
+    "deficit": null,
+    "q": 0.064935
+   },
+   "monitor": {
+    "drop": -0.007638,
+    "low": -0.232354,
+    "high": 0.213346,
+    "p": 0.941059,
+    "n": 24,
+    "lesioned": 0.503906,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": 0.099592,
+    "low": 0.075362,
+    "high": 0.127951,
+    "p": 0.000999,
+    "n": 139,
+    "lesioned": -4.013934,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "continuity": {
+    "drop": 0.125,
+    "low": -0.0625,
+    "high": 0.375,
+    "p": 0.642358,
+    "n": 16,
+    "lesioned": 0.3125,
+    "deficit": 0.4,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.028249,
+    "low": -0.008475,
+    "high": 0.067797,
+    "p": 0.211788,
+    "n": 177,
+    "lesioned": 0.757062,
+    "deficit": 0.09901,
+    "q": 0.949395
+   }
+  },
+  "social": {
+   "see": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.75,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.8125,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.166667,
+    "deficit": null,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.193504,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 184,
+    "lesioned": -0.428395,
+    "deficit": null,
+    "q": 1.0
+   },
+   "choose": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.96875,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 1.2e-05,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 81,
+    "lesioned": 0.580464,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "feel": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.1875,
+    "deficit": null,
+    "q": 1.0
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.496269,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": -0.031194,
+    "low": -0.052629,
+    "high": -0.00856,
+    "p": 0.012987,
+    "n": 139,
+    "lesioned": -3.883148,
+    "deficit": null,
+    "q": 0.083032
+   },
+   "continuity": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.4375,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 177,
+    "lesioned": 0.785311,
+    "deficit": 0.0,
+    "q": 1.0
+   }
+  },
+  "thalamus": {
+   "see": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.75,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.8125,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": -0.083333,
+    "low": -0.208333,
+    "high": 0.0,
+    "p": 0.5005,
+    "n": 24,
+    "lesioned": 0.25,
+    "deficit": null,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.193504,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": -0.004383,
+    "low": -0.005165,
+    "high": -0.003588,
+    "p": 0.000999,
+    "n": 184,
+    "lesioned": -0.424012,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "choose": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.96875,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": 1.6e-05,
+    "low": -1.3e-05,
+    "high": 5e-05,
+    "p": 0.41958,
+    "n": 16,
+    "lesioned": -4e-06,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": 0.000114,
+    "low": 5.6e-05,
+    "high": 0.000182,
+    "p": 0.000999,
+    "n": 81,
+    "lesioned": 0.58035,
+    "deficit": 0.000329,
+    "q": 0.00847
+   },
+   "feel": {
+    "drop": 0.09375,
+    "low": 0.0,
+    "high": 0.1875,
+    "p": 0.265734,
+    "n": 32,
+    "lesioned": 0.09375,
+    "deficit": null,
+    "q": 1.0
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.496269,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": -0.000483,
+    "low": -0.000615,
+    "high": -0.000361,
+    "p": 0.000999,
+    "n": 139,
+    "lesioned": -3.91386,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "continuity": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.4375,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.00565,
+    "low": 0.0,
+    "high": 0.016949,
+    "p": 1.0,
+    "n": 177,
+    "lesioned": 0.779661,
+    "deficit": 0.019802,
+    "q": 1.0
+   }
+  },
+  "brainstem": {
+   "see": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.75,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.8125,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": -0.041667,
+    "low": -0.125,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.208333,
+    "deficit": null,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": 0.005401,
+    "low": -0.003086,
+    "high": 0.016975,
+    "p": 0.506494,
+    "n": 24,
+    "lesioned": 0.188103,
+    "deficit": 0.176319,
+    "q": 1.0
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": 0.000289,
+    "low": 7.3e-05,
+    "high": 0.00051,
+    "p": 0.008991,
+    "n": 184,
+    "lesioned": -0.428684,
+    "deficit": null,
+    "q": 0.060457
+   },
+   "choose": {
+    "drop": 0.03125,
+    "low": 0.0,
+    "high": 0.09375,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.9375,
+    "deficit": 0.034483,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": 0.0,
+    "low": -0.0,
+    "high": 1e-06,
+    "p": 0.933067,
+    "n": 16,
+    "lesioned": 1.2e-05,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": -4e-05,
+    "low": -6.7e-05,
+    "high": -1.6e-05,
+    "p": 0.003996,
+    "n": 81,
+    "lesioned": 0.580504,
+    "deficit": -0.000117,
+    "q": 0.029405
+   },
+   "feel": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.1875,
+    "deficit": null,
+    "q": 1.0
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": 0.029851,
+    "low": -0.012916,
+    "high": 0.090582,
+    "p": 0.354645,
+    "n": 24,
+    "lesioned": 0.466418,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": 0.000125,
+    "low": -0.000307,
+    "high": 0.000578,
+    "p": 0.583417,
+    "n": 139,
+    "lesioned": -3.914468,
+    "deficit": null,
+    "q": 1.0
+   },
+   "continuity": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.4375,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 177,
+    "lesioned": 0.785311,
+    "deficit": 0.0,
+    "q": 1.0
+   }
+  },
+  "prefrontal_cortex": {
+   "see": {
+    "drop": 0.6875,
+    "low": 0.53125,
+    "high": 0.8125,
+    "p": 0.000999,
+    "n": 32,
+    "lesioned": 0.0625,
+    "deficit": 1.0,
+    "q": 0.00847
+   },
+   "hear": {
+    "drop": 0.6875,
+    "low": 0.5,
+    "high": 0.875,
+    "p": 0.001998,
+    "n": 16,
+    "lesioned": 0.125,
+    "deficit": 1.0,
+    "q": 0.016234
+   },
+   "read": {
+    "drop": 0.083333,
+    "low": -0.041667,
+    "high": 0.25,
+    "p": 0.338661,
+    "n": 24,
+    "lesioned": 0.083333,
+    "deficit": null,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": -0.013328,
+    "low": -0.030904,
+    "high": 0.004946,
+    "p": 0.17982,
+    "n": 24,
+    "lesioned": 0.206832,
+    "deficit": -0.43507,
+    "q": 0.834879
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": -0.03125,
+    "high": 0.049479,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": 4031085269882.0063,
+    "low": 3947678206752.987,
+    "high": 4129436456051.293,
+    "p": 0.000999,
+    "n": 184,
+    "lesioned": -4031085269882.4346,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "choose": {
+    "drop": 0.90625,
+    "low": 0.84375,
+    "high": 0.9375,
+    "p": 0.000999,
+    "n": 32,
+    "lesioned": 0.0625,
+    "deficit": 1.0,
+    "q": 0.00847
+   },
+   "drive": {
+    "drop": 1.2e-05,
+    "low": -2.4e-05,
+    "high": 4.9e-05,
+    "p": 0.562438,
+    "n": 16,
+    "lesioned": 0.0,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": 0.237366,
+    "low": 0.199849,
+    "high": 0.277402,
+    "p": 0.000999,
+    "n": 81,
+    "lesioned": 0.343098,
+    "deficit": 0.686177,
+    "q": 0.00847
+   },
+   "feel": {
+    "drop": 0.125,
+    "low": 0.0,
+    "high": 0.28125,
+    "p": 0.080919,
+    "n": 32,
+    "lesioned": 0.0625,
+    "deficit": null,
+    "q": 0.404595
+   },
+   "salience": {
+    "drop": 0.25,
+    "low": 0.03125,
+    "high": 0.46875,
+    "p": 0.065934,
+    "n": 16,
+    "lesioned": 0.25,
+    "deficit": null,
+    "q": 0.35225
+   },
+   "monitor": {
+    "drop": -0.088347,
+    "low": -0.309863,
+    "high": 0.139693,
+    "p": 0.45954,
+    "n": 24,
+    "lesioned": 0.584615,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": -1.019364,
+    "low": -1.126165,
+    "high": -0.901872,
+    "p": 0.000999,
+    "n": 139,
+    "lesioned": -2.894979,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "continuity": {
+    "drop": 0.3125,
+    "low": 0.0625,
+    "high": 0.5625,
+    "p": 0.024975,
+    "n": 16,
+    "lesioned": 0.125,
+    "deficit": 1.0,
+    "q": 0.152192
+   },
+   "agency": {
+    "drop": 0.00565,
+    "low": -0.016949,
+    "high": 0.031073,
+    "p": 0.814186,
+    "n": 177,
+    "lesioned": 0.779661,
+    "deficit": 0.019802,
+    "q": 1.0
+   }
+  },
+  "self_system": {
+   "see": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.75,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.8125,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": -0.041667,
+    "low": -0.166667,
+    "high": 0.083333,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.208333,
+    "deficit": null,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": 0.001488,
+    "low": 0.0,
+    "high": 0.004464,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.192016,
+    "deficit": 0.048578,
+    "q": 1.0
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": -0.004954,
+    "low": -0.005555,
+    "high": -0.004333,
+    "p": 0.000999,
+    "n": 184,
+    "lesioned": -0.423441,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "choose": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.96875,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": -5e-06,
+    "low": -1.4e-05,
+    "high": 1e-06,
+    "p": 0.351648,
+    "n": 16,
+    "lesioned": 1.7e-05,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": 7e-06,
+    "low": -0.000129,
+    "high": 0.000137,
+    "p": 0.926074,
+    "n": 81,
+    "lesioned": 0.580457,
+    "deficit": 2e-05,
+    "q": 1.0
+   },
+   "feel": {
+    "drop": -0.15625,
+    "low": -0.3125,
+    "high": 0.0,
+    "p": 0.130869,
+    "n": 32,
+    "lesioned": 0.34375,
+    "deficit": null,
+    "q": 0.630111
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": -0.25,
+    "high": 0.25,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": -0.003731,
+    "low": -0.162793,
+    "high": 0.154818,
+    "p": 0.971029,
+    "n": 24,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": -0.001261,
+    "low": -0.001559,
+    "high": -0.000979,
+    "p": 0.000999,
+    "n": 139,
+    "lesioned": -3.913081,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "continuity": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.4375,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.00565,
+    "low": 0.0,
+    "high": 0.016949,
+    "p": 1.0,
+    "n": 177,
+    "lesioned": 0.779661,
+    "deficit": 0.019802,
+    "q": 1.0
+   }
+  },
+  "hippocampus": {
+   "see": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.75,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.8125,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.166667,
+    "deficit": null,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.193504,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": -0.020833,
+    "high": 0.041667,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": -0.002371,
+    "low": -0.003239,
+    "high": -0.001507,
+    "p": 0.000999,
+    "n": 184,
+    "lesioned": -0.426024,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "choose": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.96875,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 1.2e-05,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": 0.000169,
+    "low": 6e-05,
+    "high": 0.000277,
+    "p": 0.007992,
+    "n": 81,
+    "lesioned": 0.580295,
+    "deficit": 0.000487,
+    "q": 0.056671
+   },
+   "feel": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.1875,
+    "deficit": null,
+    "q": 1.0
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.496269,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": 0.002536,
+    "low": 0.002077,
+    "high": 0.003044,
+    "p": 0.000999,
+    "n": 139,
+    "lesioned": -3.916878,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "continuity": {
+    "drop": 0.3125,
+    "low": 0.0625,
+    "high": 0.5625,
+    "p": 0.024975,
+    "n": 16,
+    "lesioned": 0.125,
+    "deficit": 1.0,
+    "q": 0.152192
+   },
+   "agency": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 177,
+    "lesioned": 0.785311,
+    "deficit": 0.0,
+    "q": 1.0
+   }
+  },
+  "narrative": {
+   "see": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.75,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.8125,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.166667,
+    "deficit": null,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.193504,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": 0.000321,
+    "low": 0.000213,
+    "high": 0.000432,
+    "p": 0.000999,
+    "n": 184,
+    "lesioned": -0.428716,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "choose": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.96875,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 1.2e-05,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": 7e-06,
+    "low": -1e-06,
+    "high": 1.4e-05,
+    "p": 0.066933,
+    "n": 81,
+    "lesioned": 0.580456,
+    "deficit": 2e-05,
+    "q": 0.352755
+   },
+   "feel": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.1875,
+    "deficit": null,
+    "q": 1.0
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.496269,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": -3.2e-05,
+    "low": -7.4e-05,
+    "high": 8e-06,
+    "p": 0.158841,
+    "n": 139,
+    "lesioned": -3.914311,
+    "deficit": null,
+    "q": 0.746362
+   },
+   "continuity": {
+    "drop": 0.3125,
+    "low": 0.0625,
+    "high": 0.5625,
+    "p": 0.024975,
+    "n": 16,
+    "lesioned": 0.125,
+    "deficit": 1.0,
+    "q": 0.152192
+   },
+   "agency": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 177,
+    "lesioned": 0.785311,
+    "deficit": 0.0,
+    "q": 1.0
+   }
+  },
+  "cerebellum": {
+   "see": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.75,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.8125,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.166667,
+    "deficit": null,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.193504,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": 0.049649,
+    "low": 0.00602,
+    "high": 0.092282,
+    "p": 0.033966,
+    "n": 184,
+    "lesioned": -0.478044,
+    "deficit": null,
+    "q": 0.191982
+   },
+   "choose": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.96875,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 1.2e-05,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": 2e-06,
+    "low": 1e-06,
+    "high": 2e-06,
+    "p": 0.000999,
+    "n": 81,
+    "lesioned": 0.580462,
+    "deficit": 5e-06,
+    "q": 0.00847
+   },
+   "feel": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.1875,
+    "deficit": null,
+    "q": 1.0
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.496269,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": 5e-06,
+    "low": 3e-06,
+    "high": 7e-06,
+    "p": 0.000999,
+    "n": 139,
+    "lesioned": -3.914348,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "continuity": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.4375,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.285311,
+    "low": 0.237288,
+    "high": 0.330508,
+    "p": 0.000999,
+    "n": 177,
+    "lesioned": 0.5,
+    "deficit": 1.0,
+    "q": 0.00847
+   }
+  },
+  "hypothalamus": {
+   "see": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.75,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.8125,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.166667,
+    "deficit": null,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.193504,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 184,
+    "lesioned": -0.428395,
+    "deficit": null,
+    "q": 1.0
+   },
+   "choose": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.96875,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 1.2e-05,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 81,
+    "lesioned": 0.580464,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "feel": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.1875,
+    "deficit": null,
+    "q": 1.0
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.496269,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 139,
+    "lesioned": -3.914343,
+    "deficit": null,
+    "q": 1.0
+   },
+   "continuity": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.4375,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 177,
+    "lesioned": 0.785311,
+    "deficit": 0.0,
+    "q": 1.0
+   }
+  },
+  "association": {
+   "see": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.75,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.8125,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.166667,
+    "deficit": null,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.193504,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 184,
+    "lesioned": -0.428395,
+    "deficit": null,
+    "q": 1.0
+   },
+   "choose": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.96875,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 1.2e-05,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 81,
+    "lesioned": 0.580464,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "feel": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.1875,
+    "deficit": null,
+    "q": 1.0
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.496269,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 139,
+    "lesioned": -3.914343,
+    "deficit": null,
+    "q": 1.0
+   },
+   "continuity": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.4375,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 177,
+    "lesioned": 0.785311,
+    "deficit": 0.0,
+    "q": 1.0
+   }
+  },
+  "inquiry": {
+   "see": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.75,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.8125,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.166667,
+    "deficit": null,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.193504,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 184,
+    "lesioned": -0.428395,
+    "deficit": null,
+    "q": 1.0
+   },
+   "choose": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.96875,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 1.2e-05,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 81,
+    "lesioned": 0.580464,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "feel": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.1875,
+    "deficit": null,
+    "q": 1.0
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.496269,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 139,
+    "lesioned": -3.914343,
+    "deficit": null,
+    "q": 1.0
+   },
+   "continuity": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.4375,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 177,
+    "lesioned": 0.785311,
+    "deficit": 0.0,
+    "q": 1.0
+   }
+  },
+  "basal_ganglia": {
+   "see": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.75,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.8125,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.166667,
+    "deficit": null,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.193504,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 184,
+    "lesioned": -0.428395,
+    "deficit": null,
+    "q": 1.0
+   },
+   "choose": {
+    "drop": 0.90625,
+    "low": 0.84375,
+    "high": 0.9375,
+    "p": 0.000999,
+    "n": 32,
+    "lesioned": 0.0625,
+    "deficit": 1.0,
+    "q": 0.00847
+   },
+   "drive": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 1.2e-05,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 81,
+    "lesioned": 0.580464,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "feel": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.1875,
+    "deficit": null,
+    "q": 1.0
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.496269,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 139,
+    "lesioned": -3.914343,
+    "deficit": null,
+    "q": 1.0
+   },
+   "continuity": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.4375,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 177,
+    "lesioned": 0.785311,
+    "deficit": 0.0,
+    "q": 1.0
+   }
+  },
+  "language_production": {
+   "see": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.75,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.8125,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.166667,
+    "deficit": null,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": 0.032585,
+    "low": 0.010411,
+    "high": 0.058241,
+    "p": 0.006993,
+    "n": 24,
+    "lesioned": 0.16092,
+    "deficit": 1.063702,
+    "q": 0.050505
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": -2e-06,
+    "low": -4e-06,
+    "high": -1e-06,
+    "p": 0.000999,
+    "n": 184,
+    "lesioned": -0.428393,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "choose": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.96875,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 1.2e-05,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": 0.0,
+    "low": -0.0,
+    "high": 0.0,
+    "p": 0.094905,
+    "n": 81,
+    "lesioned": 0.580463,
+    "deficit": 0.0,
+    "q": 0.468519
+   },
+   "feel": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.1875,
+    "deficit": null,
+    "q": 1.0
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": -0.019604,
+    "low": -0.138683,
+    "high": 0.111397,
+    "p": 0.746254,
+    "n": 24,
+    "lesioned": 0.515873,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": -0.0,
+    "low": -1e-06,
+    "high": -0.0,
+    "p": 0.028971,
+    "n": 139,
+    "lesioned": -3.914342,
+    "deficit": null,
+    "q": 0.171192
+   },
+   "continuity": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.4375,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 177,
+    "lesioned": 0.785311,
+    "deficit": 0.0,
+    "q": 1.0
+   }
+  },
+  "motor_cortex": {
+   "see": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.75,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.8125,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.166667,
+    "deficit": null,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.193504,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 184,
+    "lesioned": -0.428395,
+    "deficit": null,
+    "q": 1.0
+   },
+   "choose": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.96875,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": 1.2e-05,
+    "low": -2.4e-05,
+    "high": 4.9e-05,
+    "p": 0.562438,
+    "n": 16,
+    "lesioned": 0.0,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": 0.580464,
+    "low": 0.528879,
+    "high": 0.637414,
+    "p": 0.000999,
+    "n": 81,
+    "lesioned": 0.0,
+    "deficit": 1.678004,
+    "q": 0.00847
+   },
+   "feel": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.1875,
+    "deficit": null,
+    "q": 1.0
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.496269,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 139,
+    "lesioned": -3.914343,
+    "deficit": null,
+    "q": 1.0
+   },
+   "continuity": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.4375,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 177,
+    "lesioned": 0.785311,
+    "deficit": 0.0,
+    "q": 1.0
+   }
+  },
+  "connectome": {
+   "see": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.75,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.8125,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.166667,
+    "deficit": null,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.193504,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 184,
+    "lesioned": -0.428395,
+    "deficit": null,
+    "q": 1.0
+   },
+   "choose": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.96875,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 1.2e-05,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 81,
+    "lesioned": 0.580464,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "feel": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.1875,
+    "deficit": null,
+    "q": 1.0
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.496269,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 139,
+    "lesioned": -3.914343,
+    "deficit": null,
+    "q": 1.0
+   },
+   "continuity": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.4375,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 177,
+    "lesioned": 0.785311,
+    "deficit": 0.0,
+    "q": 1.0
+   }
+  },
+  "self_system.encoder": {
+   "see": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.75,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.8125,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": -0.041667,
+    "low": -0.166667,
+    "high": 0.083333,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.208333,
+    "deficit": null,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": 0.001488,
+    "low": 0.0,
+    "high": 0.004464,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.192016,
+    "deficit": 0.048578,
+    "q": 1.0
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": -0.004852,
+    "low": -0.00552,
+    "high": -0.004204,
+    "p": 0.000999,
+    "n": 184,
+    "lesioned": -0.423543,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "choose": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.96875,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": -5e-06,
+    "low": -1.4e-05,
+    "high": 1e-06,
+    "p": 0.351648,
+    "n": 16,
+    "lesioned": 1.7e-05,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": -3.9e-05,
+    "low": -0.000169,
+    "high": 8.1e-05,
+    "p": 0.551449,
+    "n": 81,
+    "lesioned": 0.580502,
+    "deficit": -0.000112,
+    "q": 1.0
+   },
+   "feel": {
+    "drop": -0.15625,
+    "low": -0.3125,
+    "high": 0.0,
+    "p": 0.130869,
+    "n": 32,
+    "lesioned": 0.34375,
+    "deficit": null,
+    "q": 0.630111
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": -0.013095,
+    "low": -0.043226,
+    "high": 0.0,
+    "p": 0.486513,
+    "n": 24,
+    "lesioned": 0.509363,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": -0.0012,
+    "low": -0.001477,
+    "high": -0.000941,
+    "p": 0.000999,
+    "n": 139,
+    "lesioned": -3.913143,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "continuity": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.4375,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 177,
+    "lesioned": 0.785311,
+    "deficit": 0.0,
+    "q": 1.0
+   }
+  },
+  "self_system.affect": {
+   "see": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.75,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.8125,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.166667,
+    "deficit": null,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.193504,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": 0.001123,
+    "low": 0.000687,
+    "high": 0.00159,
+    "p": 0.000999,
+    "n": 184,
+    "lesioned": -0.429518,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "choose": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.96875,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 1.2e-05,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": 6.3e-05,
+    "low": 3.7e-05,
+    "high": 8.8e-05,
+    "p": 0.000999,
+    "n": 81,
+    "lesioned": 0.580401,
+    "deficit": 0.000182,
+    "q": 0.00847
+   },
+   "feel": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.1875,
+    "deficit": null,
+    "q": 1.0
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": -0.25,
+    "high": 0.25,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.496269,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": 0.000144,
+    "low": 9e-05,
+    "high": 0.000205,
+    "p": 0.000999,
+    "n": 139,
+    "lesioned": -3.914487,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "continuity": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.4375,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.00565,
+    "low": 0.0,
+    "high": 0.016949,
+    "p": 1.0,
+    "n": 177,
+    "lesioned": 0.779661,
+    "deficit": 0.019802,
+    "q": 1.0
+   }
+  },
+  "self_system.metacognition": {
+   "see": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.75,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.8125,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.166667,
+    "deficit": null,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.193504,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": -0.000241,
+    "low": -0.000312,
+    "high": -0.000175,
+    "p": 0.000999,
+    "n": 184,
+    "lesioned": -0.428154,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "choose": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.96875,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 1.2e-05,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": 6e-06,
+    "low": -2e-06,
+    "high": 1.5e-05,
+    "p": 0.204795,
+    "n": 81,
+    "lesioned": 0.580458,
+    "deficit": 1.7e-05,
+    "q": 0.939649
+   },
+   "feel": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.1875,
+    "deficit": null,
+    "q": 1.0
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": -0.003731,
+    "low": -0.162793,
+    "high": 0.154818,
+    "p": 0.983017,
+    "n": 24,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": -2.6e-05,
+    "low": -3.7e-05,
+    "high": -1.6e-05,
+    "p": 0.000999,
+    "n": 139,
+    "lesioned": -3.914317,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "continuity": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.4375,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 177,
+    "lesioned": 0.785311,
+    "deficit": 0.0,
+    "q": 1.0
+   }
+  },
+  "self_system.agency": {
+   "see": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.75,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.8125,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.166667,
+    "deficit": null,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.193504,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 0.003996,
+    "n": 184,
+    "lesioned": -0.428395,
+    "deficit": null,
+    "q": 0.029405
+   },
+   "choose": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.96875,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 1.2e-05,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": 0.0,
+    "low": -0.0,
+    "high": 0.0,
+    "p": 0.150849,
+    "n": 81,
+    "lesioned": 0.580464,
+    "deficit": 0.0,
+    "q": 0.717453
+   },
+   "feel": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.1875,
+    "deficit": null,
+    "q": 1.0
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.496269,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": -0.0,
+    "low": -0.0,
+    "high": 0.0,
+    "p": 0.97003,
+    "n": 139,
+    "lesioned": -3.914343,
+    "deficit": null,
+    "q": 1.0
+   },
+   "continuity": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.4375,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 177,
+    "lesioned": 0.785311,
+    "deficit": 0.0,
+    "q": 1.0
+   }
+  },
+  "self_system.introspection": {
+   "see": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.75,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.8125,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.166667,
+    "deficit": null,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.193504,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": -5.1e-05,
+    "low": -6.3e-05,
+    "high": -3.6e-05,
+    "p": 0.000999,
+    "n": 184,
+    "lesioned": -0.428344,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "choose": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.96875,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 1.2e-05,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": 2e-06,
+    "low": 1e-06,
+    "high": 3e-06,
+    "p": 0.000999,
+    "n": 81,
+    "lesioned": 0.580462,
+    "deficit": 5e-06,
+    "q": 0.00847
+   },
+   "feel": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.1875,
+    "deficit": null,
+    "q": 1.0
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.496269,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": -7e-06,
+    "low": -9e-06,
+    "high": -5e-06,
+    "p": 0.000999,
+    "n": 139,
+    "lesioned": -3.914336,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "continuity": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.4375,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 177,
+    "lesioned": 0.785311,
+    "deficit": 0.0,
+    "q": 1.0
+   }
+  },
+  "self_system+thalamus": {
+   "see": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.75,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.8125,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": 0.0,
+    "low": -0.166667,
+    "high": 0.166667,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.166667,
+    "deficit": null,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": 0.001488,
+    "low": 0.0,
+    "high": 0.004464,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.192016,
+    "deficit": 0.048578,
+    "q": 1.0
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": -0.009212,
+    "low": -0.010278,
+    "high": -0.008166,
+    "p": 0.000999,
+    "n": 184,
+    "lesioned": -0.419183,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "choose": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.96875,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": 1.2e-05,
+    "low": -2.4e-05,
+    "high": 4.9e-05,
+    "p": 0.562438,
+    "n": 16,
+    "lesioned": 0.0,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": 7.9e-05,
+    "low": -7.7e-05,
+    "high": 0.000229,
+    "p": 0.32967,
+    "n": 81,
+    "lesioned": 0.580385,
+    "deficit": 0.000228,
+    "q": 1.0
+   },
+   "feel": {
+    "drop": 0.125,
+    "low": 0.0,
+    "high": 0.28125,
+    "p": 0.080919,
+    "n": 32,
+    "lesioned": 0.0625,
+    "deficit": null,
+    "q": 0.404595
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": -0.25,
+    "high": 0.25,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": -0.003731,
+    "low": -0.162793,
+    "high": 0.154818,
+    "p": 0.971029,
+    "n": 24,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": -0.001705,
+    "low": -0.002113,
+    "high": -0.001341,
+    "p": 0.000999,
+    "n": 139,
+    "lesioned": -3.912638,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "continuity": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.4375,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.00565,
+    "low": 0.0,
+    "high": 0.016949,
+    "p": 1.0,
+    "n": 177,
+    "lesioned": 0.779661,
+    "deficit": 0.019802,
+    "q": 1.0
+   }
+  },
+  "visual_cortex+scene_cortex": {
+   "see": {
+    "drop": 0.6875,
+    "low": 0.53125,
+    "high": 0.8125,
+    "p": 0.000999,
+    "n": 32,
+    "lesioned": 0.0625,
+    "deficit": 1.0,
+    "q": 0.00847
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": -0.1875,
+    "high": 0.1875,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.8125,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": -0.833333,
+    "low": -0.958333,
+    "high": -0.666667,
+    "p": 0.000999,
+    "n": 24,
+    "lesioned": 1.0,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "speak": {
+    "drop": -0.014748,
+    "low": -0.030296,
+    "high": -0.000595,
+    "p": 0.073926,
+    "n": 24,
+    "lesioned": 0.208253,
+    "deficit": -0.48144,
+    "q": 0.379357
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": -0.0625,
+    "high": 0.0625,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": 0.814008,
+    "low": 0.732248,
+    "high": 0.887984,
+    "p": 0.000999,
+    "n": 184,
+    "lesioned": -1.242403,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "choose": {
+    "drop": 0.15625,
+    "low": 0.0625,
+    "high": 0.25,
+    "p": 0.008991,
+    "n": 32,
+    "lesioned": 0.8125,
+    "deficit": 0.172414,
+    "q": 0.060457
+   },
+   "drive": {
+    "drop": 9e-06,
+    "low": -3e-05,
+    "high": 4.9e-05,
+    "p": 0.679321,
+    "n": 16,
+    "lesioned": 3e-06,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": 0.302042,
+    "low": 0.251252,
+    "high": 0.356966,
+    "p": 0.000999,
+    "n": 81,
+    "lesioned": 0.278422,
+    "deficit": 0.873142,
+    "q": 0.00847
+   },
+   "feel": {
+    "drop": -0.4375,
+    "low": -0.65625,
+    "high": -0.1875,
+    "p": 0.002997,
+    "n": 32,
+    "lesioned": 0.625,
+    "deficit": null,
+    "q": 0.022918
+   },
+   "salience": {
+    "drop": -0.5,
+    "low": -0.75,
+    "high": -0.25,
+    "p": 0.00999,
+    "n": 16,
+    "lesioned": 1.0,
+    "deficit": null,
+    "q": 0.064935
+   },
+   "monitor": {
+    "drop": -0.011544,
+    "low": -0.241573,
+    "high": 0.212958,
+    "p": 0.902098,
+    "n": 24,
+    "lesioned": 0.507812,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": 0.099124,
+    "low": 0.074897,
+    "high": 0.127507,
+    "p": 0.000999,
+    "n": 139,
+    "lesioned": -4.013466,
+    "deficit": null,
+    "q": 0.00847
+   },
+   "continuity": {
+    "drop": 0.125,
+    "low": -0.0625,
+    "high": 0.375,
+    "p": 0.642358,
+    "n": 16,
+    "lesioned": 0.3125,
+    "deficit": 0.4,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.028249,
+    "low": -0.008475,
+    "high": 0.067797,
+    "p": 0.211788,
+    "n": 177,
+    "lesioned": 0.757062,
+    "deficit": 0.09901,
+    "q": 0.949395
+   }
+  }
+ },
+ "thresholds": {
+  "alpha": 0.05,
+  "min_deficit": 0.25,
+  "specific": 0.25,
+  "spared": 0.1,
+  "draws": 1000,
+  "permutations": 1000
+ },
+ "findings": {
+  "measurable": [
+   "see",
+   "hear",
+   "speak",
+   "choose",
+   "act",
+   "continuity",
+   "agency"
+  ],
+  "at_chance": [
+   "read",
+   "recall",
+   "predict",
+   "drive",
+   "feel",
+   "salience",
+   "monitor",
+   "empathy"
+  ],
+  "missing": {},
+  "parts": {
+   "visual_cortex": {
+    "verdict": "own job",
+    "own": [
+     "see"
+    ],
+    "elsewhere": [],
+    "hits": [
+     "see"
+    ],
+    "homes_of": [
+     "see"
+    ]
+   },
+   "auditory_cortex": {
+    "verdict": "own job",
+    "own": [
+     "hear"
+    ],
+    "elsewhere": [],
+    "hits": [
+     "hear"
+    ],
+    "homes_of": [
+     "hear"
+    ]
+   },
+   "language_cortex": {
+    "verdict": "a job the table puts elsewhere",
+    "own": [],
+    "elsewhere": [
+     "see"
+    ],
+    "hits": [
+     "see"
+    ],
+    "homes_of": [
+     "read"
+    ]
+   },
+   "scene_cortex": {
+    "verdict": "a job the table puts elsewhere",
+    "own": [],
+    "elsewhere": [
+     "act"
+    ],
+    "hits": [
+     "act"
+    ],
+    "homes_of": []
+   },
+   "social": {
+    "verdict": "no deficit",
+    "own": [],
+    "elsewhere": [],
+    "hits": [],
+    "homes_of": [
+     "empathy"
+    ]
+   },
+   "thalamus": {
+    "verdict": "no deficit",
+    "own": [],
+    "elsewhere": [],
+    "hits": [],
+    "homes_of": []
+   },
+   "brainstem": {
+    "verdict": "no deficit",
+    "own": [],
+    "elsewhere": [],
+    "hits": [],
+    "homes_of": []
+   },
+   "prefrontal_cortex": {
+    "verdict": "global deficit",
+    "own": [],
+    "elsewhere": [
+     "see",
+     "hear",
+     "choose"
+    ],
+    "hits": [
+     "see",
+     "hear",
+     "choose",
+     "act"
+    ],
+    "homes_of": []
+   },
+   "self_system": {
+    "verdict": "no deficit",
+    "own": [],
+    "elsewhere": [],
+    "hits": [],
+    "homes_of": [
+     "feel",
+     "salience",
+     "monitor",
+     "agency"
+    ]
+   },
+   "hippocampus": {
+    "verdict": "no deficit",
+    "own": [],
+    "elsewhere": [],
+    "hits": [],
+    "homes_of": [
+     "recall"
+    ]
+   },
+   "narrative": {
+    "verdict": "no deficit",
+    "own": [],
+    "elsewhere": [],
+    "hits": [],
+    "homes_of": [
+     "continuity"
+    ]
+   },
+   "cerebellum": {
+    "verdict": "a job the table puts elsewhere",
+    "own": [],
+    "elsewhere": [
+     "agency"
+    ],
+    "hits": [
+     "agency"
+    ],
+    "homes_of": [
+     "predict"
+    ]
+   },
+   "hypothalamus": {
+    "verdict": "no deficit",
+    "own": [],
+    "elsewhere": [],
+    "hits": [],
+    "homes_of": [
+     "drive"
+    ]
+   },
+   "association": {
+    "verdict": "no deficit",
+    "own": [],
+    "elsewhere": [],
+    "hits": [],
+    "homes_of": []
+   },
+   "inquiry": {
+    "verdict": "no deficit",
+    "own": [],
+    "elsewhere": [],
+    "hits": [],
+    "homes_of": []
+   },
+   "basal_ganglia": {
+    "verdict": "own job",
+    "own": [
+     "choose"
+    ],
+    "elsewhere": [],
+    "hits": [
+     "choose"
+    ],
+    "homes_of": [
+     "choose"
+    ]
+   },
+   "language_production": {
+    "verdict": "no deficit",
+    "own": [],
+    "elsewhere": [],
+    "hits": [],
+    "homes_of": [
+     "speak"
+    ]
+   },
+   "motor_cortex": {
+    "verdict": "own job",
+    "own": [
+     "act"
+    ],
+    "elsewhere": [],
+    "hits": [
+     "act"
+    ],
+    "homes_of": [
+     "act"
+    ]
+   },
+   "connectome": {
+    "verdict": "no deficit",
+    "own": [],
+    "elsewhere": [],
+    "hits": [],
+    "homes_of": []
+   },
+   "self_system.encoder": {
+    "verdict": "no deficit",
+    "own": [],
+    "elsewhere": [],
+    "hits": [],
+    "homes_of": []
+   },
+   "self_system.affect": {
+    "verdict": "no deficit",
+    "own": [],
+    "elsewhere": [],
+    "hits": [],
+    "homes_of": []
+   },
+   "self_system.metacognition": {
+    "verdict": "no deficit",
+    "own": [],
+    "elsewhere": [],
+    "hits": [],
+    "homes_of": []
+   },
+   "self_system.agency": {
+    "verdict": "no deficit",
+    "own": [],
+    "elsewhere": [],
+    "hits": [],
+    "homes_of": []
+   },
+   "self_system.introspection": {
+    "verdict": "no deficit",
+    "own": [],
+    "elsewhere": [],
+    "hits": [],
+    "homes_of": []
+   },
+   "self_system+thalamus": {
+    "verdict": "together: no deficit",
+    "own": [],
+    "elsewhere": [],
+    "hits": [],
+    "homes_of": []
+   },
+   "visual_cortex+scene_cortex": {
+    "verdict": "together: deficit",
+    "own": [],
+    "elsewhere": [],
+    "hits": [
+     "see",
+     "act"
+    ],
+    "homes_of": []
+   }
+  },
+  "smeared": {
+   "see": [
+    "visual_cortex",
+    "language_cortex",
+    "prefrontal_cortex"
+   ],
+   "hear": [
+    "auditory_cortex",
+    "prefrontal_cortex"
+   ],
+   "choose": [
+    "prefrontal_cortex",
+    "basal_ganglia"
+   ],
+   "act": [
+    "scene_cortex",
+    "prefrontal_cortex",
+    "motor_cortex"
+   ]
+  },
+  "double_dissociations": [
+   {
+    "parts": [
+     "visual_cortex",
+     "auditory_cortex"
+    ],
+    "jobs": [
+     "see",
+     "hear"
+    ]
+   },
+   {
+    "parts": [
+     "visual_cortex",
+     "scene_cortex"
+    ],
+    "jobs": [
+     "see",
+     "act"
+    ]
+   },
+   {
+    "parts": [
+     "visual_cortex",
+     "cerebellum"
+    ],
+    "jobs": [
+     "see",
+     "agency"
+    ]
+   },
+   {
+    "parts": [
+     "visual_cortex",
+     "basal_ganglia"
+    ],
+    "jobs": [
+     "see",
+     "choose"
+    ]
+   },
+   {
+    "parts": [
+     "visual_cortex",
+     "motor_cortex"
+    ],
+    "jobs": [
+     "see",
+     "act"
+    ]
+   },
+   {
+    "parts": [
+     "auditory_cortex",
+     "language_cortex"
+    ],
+    "jobs": [
+     "hear",
+     "see"
+    ]
+   },
+   {
+    "parts": [
+     "auditory_cortex",
+     "scene_cortex"
+    ],
+    "jobs": [
+     "hear",
+     "act"
+    ]
+   },
+   {
+    "parts": [
+     "auditory_cortex",
+     "cerebellum"
+    ],
+    "jobs": [
+     "hear",
+     "agency"
+    ]
+   },
+   {
+    "parts": [
+     "auditory_cortex",
+     "basal_ganglia"
+    ],
+    "jobs": [
+     "hear",
+     "choose"
+    ]
+   },
+   {
+    "parts": [
+     "auditory_cortex",
+     "motor_cortex"
+    ],
+    "jobs": [
+     "hear",
+     "act"
+    ]
+   },
+   {
+    "parts": [
+     "language_cortex",
+     "scene_cortex"
+    ],
+    "jobs": [
+     "see",
+     "act"
+    ]
+   },
+   {
+    "parts": [
+     "language_cortex",
+     "cerebellum"
+    ],
+    "jobs": [
+     "see",
+     "agency"
+    ]
+   },
+   {
+    "parts": [
+     "language_cortex",
+     "basal_ganglia"
+    ],
+    "jobs": [
+     "see",
+     "choose"
+    ]
+   },
+   {
+    "parts": [
+     "language_cortex",
+     "motor_cortex"
+    ],
+    "jobs": [
+     "see",
+     "act"
+    ]
+   },
+   {
+    "parts": [
+     "scene_cortex",
+     "cerebellum"
+    ],
+    "jobs": [
+     "act",
+     "agency"
+    ]
+   },
+   {
+    "parts": [
+     "scene_cortex",
+     "basal_ganglia"
+    ],
+    "jobs": [
+     "act",
+     "choose"
+    ]
+   },
+   {
+    "parts": [
+     "cerebellum",
+     "basal_ganglia"
+    ],
+    "jobs": [
+     "agency",
+     "choose"
+    ]
+   },
+   {
+    "parts": [
+     "cerebellum",
+     "motor_cortex"
+    ],
+    "jobs": [
+     "agency",
+     "act"
+    ]
+   },
+   {
+    "parts": [
+     "basal_ganglia",
+     "motor_cortex"
+    ],
+    "jobs": [
+     "choose",
+     "act"
+    ]
+   }
+  ],
+  "redundant": []
+ },
+ "seconds": 564.0,
+ "unrecorded": {},
+ "experiment": {
+  "intact": {
+   "selfstate": {
+    "value": 0.018613,
+    "p": 0.427146,
+    "verdict": "at chance",
+    "what": "share of its choices that change with neutral self tokens"
+   },
+   "awareness": {
+    "value": 0.5,
+    "verdict": "at chance",
+    "what": "its sense of disturbance detecting injections of the kinds it was trained to notice (AUROC; the held-out kinds are at chance on a tiny brain)"
+   },
+   "drift": {
+    "value": -0.000632,
+    "what": "mean rise of its disturbance channel when a stream is perturbed"
+   },
+   "selfother": {
+    "value": 0.0,
+    "what": "mean held-out accuracy over who said it, how it knows, what others believe"
+   },
+   "embodied": {
+    "value": 0.927673,
+    "passed": [
+     false,
+     true,
+     true,
+     true
+    ],
+    "what": "agency (AUROC) and the four verdicts: mark, contingency, agency, ownership"
+   },
+   "memory": {
+    "value": 1.0,
+    "what": "exact recall over the forgetting curve (the life-memory system)"
+   }
+  },
+  "rows": [
+   {
+    "measure": "selfstate",
+    "lesion": "self_system",
+    "expected": "changes",
+    "intact": 0.018613,
+    "lesioned": 0.0,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
+    "observed": "holds",
+    "passed": null,
+    "note": "intact at chance: no loss to show on this brain"
+   },
+   {
+    "measure": "awareness",
+    "lesion": "self_system",
+    "expected": "changes",
+    "intact": 0.5,
+    "lesioned": 0.5,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
+    "observed": "holds",
+    "passed": null,
+    "note": "intact at chance: no loss to show on this brain"
+   },
+   {
+    "measure": "drift",
+    "lesion": "self_system",
+    "expected": "changes",
+    "intact": -0.000632,
+    "lesioned": 0.0,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null,
+    "note": "intact at chance: no loss to show on this brain"
+   },
+   {
+    "measure": "selfother",
+    "lesion": "self_system",
+    "expected": null,
+    "intact": 0.0,
+    "lesioned": 0.25,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "changes",
+    "passed": null
+   },
+   {
+    "measure": "embodied",
+    "lesion": "self_system",
+    "expected": null,
+    "intact": 0.927673,
+    "lesioned": 0.927848,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "memory",
+    "lesion": "self_system",
+    "expected": null,
+    "intact": 1.0,
+    "lesioned": 1.0,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "selfstate",
+    "lesion": "thalamus",
+    "expected": null,
+    "intact": 0.018613,
+    "lesioned": 0.018363,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "awareness",
+    "lesion": "thalamus",
+    "expected": null,
+    "intact": 0.5,
+    "lesioned": 0.5,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "drift",
+    "lesion": "thalamus",
+    "expected": null,
+    "intact": -0.000632,
+    "lesioned": -0.000604,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "selfother",
+    "lesion": "thalamus",
+    "expected": null,
+    "intact": 0.0,
+    "lesioned": 0.0,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "embodied",
+    "lesion": "thalamus",
+    "expected": null,
+    "intact": 0.927673,
+    "lesioned": 0.927848,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "memory",
+    "lesion": "thalamus",
+    "expected": null,
+    "intact": 1.0,
+    "lesioned": 1.0,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "selfstate",
+    "lesion": "visual_cortex",
+    "expected": "holds",
+    "intact": 0.018613,
+    "lesioned": 0.018541,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
+    "observed": "holds",
+    "passed": true
+   },
+   {
+    "measure": "awareness",
+    "lesion": "visual_cortex",
+    "expected": "holds",
+    "intact": 0.5,
+    "lesioned": 0.5,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
+    "observed": "holds",
+    "passed": true
+   },
+   {
+    "measure": "drift",
+    "lesion": "visual_cortex",
+    "expected": "holds",
+    "intact": -0.000632,
+    "lesioned": -0.000643,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": true
+   },
+   {
+    "measure": "selfother",
+    "lesion": "visual_cortex",
+    "expected": "holds",
+    "intact": 0.0,
+    "lesioned": 0.0,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": true
+   },
+   {
+    "measure": "embodied",
+    "lesion": "visual_cortex",
+    "expected": "changes",
+    "intact": 0.927673,
+    "lesioned": 0.927673,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": false
+   },
+   {
+    "measure": "memory",
+    "lesion": "visual_cortex",
+    "expected": "holds",
+    "intact": 1.0,
+    "lesioned": 1.0,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": true
+   },
+   {
+    "measure": "selfstate",
+    "lesion": "auditory_cortex",
+    "expected": "holds",
+    "intact": 0.018613,
+    "lesioned": 0.018608,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
+    "observed": "holds",
+    "passed": true
+   },
+   {
+    "measure": "awareness",
+    "lesion": "auditory_cortex",
+    "expected": null,
+    "intact": 0.5,
+    "lesioned": 0.493056,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "drift",
+    "lesion": "auditory_cortex",
+    "expected": "holds",
+    "intact": -0.000632,
+    "lesioned": -0.00063,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": true
+   },
+   {
+    "measure": "selfother",
+    "lesion": "auditory_cortex",
+    "expected": null,
+    "intact": 0.0,
+    "lesioned": 0.0,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "embodied",
+    "lesion": "auditory_cortex",
+    "expected": "holds",
+    "intact": 0.927673,
+    "lesioned": 0.927673,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": true
+   },
+   {
+    "measure": "memory",
+    "lesion": "auditory_cortex",
+    "expected": null,
+    "intact": 1.0,
+    "lesioned": 1.0,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "selfstate",
+    "lesion": "language_cortex",
+    "expected": null,
+    "intact": 0.018613,
+    "lesioned": 0.020331,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "awareness",
+    "lesion": "language_cortex",
+    "expected": null,
+    "intact": 0.5,
+    "lesioned": 0.590278,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "drift",
+    "lesion": "language_cortex",
+    "expected": null,
+    "intact": -0.000632,
+    "lesioned": -0.000158,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "selfother",
+    "lesion": "language_cortex",
+    "expected": "changes",
+    "intact": 0.0,
+    "lesioned": 0.0,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null,
+    "note": "intact at chance: no loss to show on this brain"
+   },
+   {
+    "measure": "embodied",
+    "lesion": "language_cortex",
+    "expected": null,
+    "intact": 0.927673,
+    "lesioned": 0.907932,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "memory",
+    "lesion": "language_cortex",
+    "expected": null,
+    "intact": 1.0,
+    "lesioned": 1.0,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "selfstate",
+    "lesion": "language_production",
+    "expected": null,
+    "intact": 0.018613,
+    "lesioned": 0.018615,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "awareness",
+    "lesion": "language_production",
+    "expected": null,
+    "intact": 0.5,
+    "lesioned": 0.513889,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "drift",
+    "lesion": "language_production",
+    "expected": null,
+    "intact": -0.000632,
+    "lesioned": -0.000632,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "selfother",
+    "lesion": "language_production",
+    "expected": "changes",
+    "intact": 0.0,
+    "lesioned": 0.416667,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "changes",
+    "passed": true
+   },
+   {
+    "measure": "embodied",
+    "lesion": "language_production",
+    "expected": "holds",
+    "intact": 0.927673,
+    "lesioned": 0.927673,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": true
+   },
+   {
+    "measure": "memory",
+    "lesion": "language_production",
+    "expected": null,
+    "intact": 1.0,
+    "lesioned": 1.0,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "selfstate",
+    "lesion": "scene_cortex",
+    "expected": null,
+    "intact": 0.018613,
+    "lesioned": 0.018613,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "awareness",
+    "lesion": "scene_cortex",
+    "expected": null,
+    "intact": 0.5,
+    "lesioned": 0.5,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "drift",
+    "lesion": "scene_cortex",
+    "expected": null,
+    "intact": -0.000632,
+    "lesioned": -0.000632,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "selfother",
+    "lesion": "scene_cortex",
+    "expected": null,
+    "intact": 0.0,
+    "lesioned": 0.0,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "embodied",
+    "lesion": "scene_cortex",
+    "expected": "changes",
+    "intact": 0.927673,
+    "lesioned": 0.795248,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": false
+   },
+   {
+    "measure": "memory",
+    "lesion": "scene_cortex",
+    "expected": null,
+    "intact": 1.0,
+    "lesioned": 1.0,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "selfstate",
+    "lesion": "basal_ganglia",
+    "expected": "changes",
+    "intact": 0.018613,
+    "lesioned": 0.0,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
+    "observed": "holds",
+    "passed": null,
+    "note": "intact at chance: no loss to show on this brain"
+   },
+   {
+    "measure": "awareness",
+    "lesion": "basal_ganglia",
+    "expected": "holds",
+    "intact": 0.5,
+    "lesioned": 0.5,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
+    "observed": "holds",
+    "passed": true
+   },
+   {
+    "measure": "drift",
+    "lesion": "basal_ganglia",
+    "expected": null,
+    "intact": -0.000632,
+    "lesioned": -0.000632,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "selfother",
+    "lesion": "basal_ganglia",
+    "expected": null,
+    "intact": 0.0,
+    "lesioned": 0.0,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "embodied",
+    "lesion": "basal_ganglia",
+    "expected": null,
+    "intact": 0.927673,
+    "lesioned": 0.927673,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "memory",
+    "lesion": "basal_ganglia",
+    "expected": null,
+    "intact": 1.0,
+    "lesioned": 1.0,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "selfstate",
+    "lesion": "cerebellum",
+    "expected": "holds",
+    "intact": 0.018613,
+    "lesioned": 0.018497,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
+    "observed": "holds",
+    "passed": true
+   },
+   {
+    "measure": "awareness",
+    "lesion": "cerebellum",
+    "expected": null,
+    "intact": 0.5,
+    "lesioned": 0.5,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "drift",
+    "lesion": "cerebellum",
+    "expected": null,
+    "intact": -0.000632,
+    "lesioned": -0.000633,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "selfother",
+    "lesion": "cerebellum",
+    "expected": null,
+    "intact": 0.0,
+    "lesioned": 0.0,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "embodied",
+    "lesion": "cerebellum",
+    "expected": null,
+    "intact": 0.927673,
+    "lesioned": 0.632075,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "changes",
+    "passed": null
+   },
+   {
+    "measure": "memory",
+    "lesion": "cerebellum",
+    "expected": null,
+    "intact": 1.0,
+    "lesioned": 1.0,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "selfstate",
+    "lesion": "hippocampus",
+    "expected": null,
+    "intact": 0.018613,
+    "lesioned": 0.018605,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "awareness",
+    "lesion": "hippocampus",
+    "expected": null,
+    "intact": 0.5,
+    "lesioned": 0.5,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "drift",
+    "lesion": "hippocampus",
+    "expected": null,
+    "intact": -0.000632,
+    "lesioned": -0.000632,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "selfother",
+    "lesion": "hippocampus",
+    "expected": null,
+    "intact": 0.0,
+    "lesioned": 0.0,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "embodied",
+    "lesion": "hippocampus",
+    "expected": null,
+    "intact": 0.927673,
+    "lesioned": 0.927673,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null
+   },
+   {
+    "measure": "memory",
+    "lesion": "hippocampus",
+    "expected": "changes",
+    "intact": 1.0,
+    "lesioned": 1.0,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": false
+   },
+   {
+    "measure": "selfstate",
+    "lesion": "motor_cortex",
+    "expected": "holds",
+    "intact": 0.018613,
+    "lesioned": 0.018613,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
+    "observed": "holds",
+    "passed": true
+   },
+   {
+    "measure": "awareness",
+    "lesion": "motor_cortex",
+    "expected": "holds",
+    "intact": 0.5,
+    "lesioned": 0.5,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
+    "observed": "holds",
+    "passed": true
+   },
+   {
+    "measure": "drift",
+    "lesion": "motor_cortex",
+    "expected": "holds",
+    "intact": -0.000632,
+    "lesioned": -0.000632,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": true
+   },
+   {
+    "measure": "selfother",
+    "lesion": "motor_cortex",
+    "expected": "holds",
+    "intact": 0.0,
+    "lesioned": 0.0,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": true
+   },
+   {
+    "measure": "embodied",
+    "lesion": "motor_cortex",
+    "expected": "changes",
+    "intact": 0.927673,
+    "lesioned": 0.927673,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": false
+   },
+   {
+    "measure": "memory",
+    "lesion": "motor_cortex",
+    "expected": null,
+    "intact": 1.0,
+    "lesioned": 1.0,
+    "intact_verdict": null,
+    "lesioned_verdict": null,
+    "observed": "holds",
+    "passed": null
+   }
+  ],
+  "rule": "changes: its verdict differs from intact, or its number moved by more than 0.2 (a fifth of its range: 0-1 shares, AUROC, accuracy)",
+  "positive_control": {
+   "intact": {
+    "verdict": "above chance",
+    "effect": 0.802758,
+    "shuffled_verdict": "above chance",
+    "shuffled_effect": 0.078026
+   },
+   "rows": [
+    {
+     "lesion": "self_system",
+     "expected": "changes",
+     "verdict": "at chance",
+     "effect": 0.0,
+     "shuffled_verdict": "at chance",
+     "shuffled_effect": 0.0,
+     "observed": "changes",
+     "passed": true
+    },
+    {
+     "lesion": "self_system.encoder",
+     "expected": "changes",
+     "verdict": "at chance",
+     "effect": 0.0,
+     "shuffled_verdict": "at chance",
+     "shuffled_effect": 0.0,
+     "observed": "changes",
+     "passed": true
+    },
+    {
+     "lesion": "visual_cortex",
+     "expected": "holds",
+     "verdict": "above chance",
+     "effect": 0.802894,
+     "shuffled_verdict": "above chance",
+     "shuffled_effect": 0.078058,
+     "observed": "holds",
+     "passed": true
+    },
+    {
+     "lesion": "auditory_cortex",
+     "expected": "holds",
+     "verdict": "above chance",
+     "effect": 0.80276,
+     "shuffled_verdict": "above chance",
+     "shuffled_effect": 0.078028,
+     "observed": "holds",
+     "passed": true
+    },
+    {
+     "lesion": "motor_cortex",
+     "expected": "holds",
+     "verdict": "above chance",
+     "effect": 0.802758,
+     "shuffled_verdict": "above chance",
+     "shuffled_effect": 0.078026,
+     "observed": "holds",
+     "passed": true
+    },
+    {
+     "lesion": "thalamus",
+     "expected": "holds",
+     "verdict": "above chance",
+     "effect": 0.802742,
+     "shuffled_verdict": "above chance",
+     "shuffled_effect": 0.077957,
+     "observed": "holds",
+     "passed": true
+    }
+   ],
+   "what": "the self-state measure (brain/eval/selfstate.py) on the brain with a policy built to read its self tokens: whether the measure sees the lesions it should"
+  }
+ }
+}

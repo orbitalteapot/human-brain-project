@@ -309,7 +309,7 @@ class MindState:
         """A state as ``save`` wrote it, its tensors on ``device``: turns kept in their own file
         are read from it (only as many as the state file counts), and turns kept inside the state
         file (one saved under another name than ``*.state``) are read from there."""
-        payload = torch.load(path, map_location="cpu", weights_only=False)
+        payload = torch.load(path, map_location="cpu", weights_only=True)
         kept = payload.get("transcript_file")
         saved = None
         if isinstance(kept, dict):

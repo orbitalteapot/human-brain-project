@@ -165,9 +165,9 @@ def cmd_coordinator(args) -> int:
 
 
 def _read_code(value: str) -> str:
-    if value == "-":
-        return sys.stdin.readline().strip()
-    return value
+    from .devices import read_join
+
+    return read_join(value)
 
 
 def cmd_worker(args) -> int:
@@ -273,7 +273,7 @@ def build_parser() -> argparse.ArgumentParser:
     coord.set_defaults(run=cmd_coordinator)
 
     worker = commands.add_parser("worker", help="run tasks for a coordinator")
-    worker.add_argument("--join", required=True, help="join code from `pair` (- for stdin)")
+    worker.add_argument("--join", required=True, help="join code from `pair` (- for stdin, file:PATH, env:NAME)")
     worker.add_argument("--coordinator", default=None,
                         help="host:port, skipping discovery (where broadcast is blocked)")
     worker.add_argument("--beacon-port", type=int, default=DEFAULT_BEACON_PORT)

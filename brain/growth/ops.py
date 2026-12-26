@@ -234,10 +234,33 @@ def check(trainer, parameters: int, activation: float = 0.0, resident: float = 0
 
 
 def _remember(trainer, growth: Growth) -> Growth:
+    """``growth`` kept on the trainer (``trainer.growths``), and on the offload path the card
+    following it now, when it is taken back and when it settles (``_offload_follows``)."""
     if not hasattr(trainer, "growths"):
         trainer.growths = []
     trainer.growths.append(growth)
+    _offload_follows(trainer)
+    undo, settle = growth.undo, growth.settle
+
+    def undone() -> None:
+        undo()
+        _offload_follows(trainer)
+
+    def settled() -> None:
+        settle()
+        _offload_follows(trainer)
+
+    growth.undo, growth.settle = undone, settled
     return growth
+
+
+def _offload_follows(trainer) -> None:
+    """On the offload path (``trainer.offload``, ``brain/offload.py``), what growth added to the
+    trainer's brain and slow copy goes to the card at once, and what it took back leaves it
+    (``Offload.refresh``); a grown layer would otherwise compute on the CPU until morning."""
+    offload = getattr(trainer, "offload", None)
+    if offload is not None:
+        offload.refresh()
 
 
 def _record_config(trainer, part: str = "workspace") -> None:
