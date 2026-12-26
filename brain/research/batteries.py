@@ -614,7 +614,12 @@ def _carried_by(battery: Battery, ctx: Context, args: Dict[str, Any]) -> Tuple[A
             lesioned = plain(battery.summarize(plain(battery.run(ctx, args))))
         moved = _moved(summary, lesioned)
         out["parts"][key] = {"summary": lesioned, "depends": bool(moved), "moved": moved}
-    nothing = any(str(v) in NOTHING for _, v in _leaves(summary) if isinstance(v, str))
+    leaves = [v for _, v in _leaves(summary)]
+    verdicts = [v for v in leaves if isinstance(v, str)]
+    passes = [v for v in leaves if isinstance(v, bool)]
+    # Nothing to carry: a verdict at chance, or a measure of pass/fail verdicts none of which passed.
+    nothing = any(v in NOTHING for v in verdicts) or (bool(passes) and not any(passes)
+                                                      and "above chance" not in verdicts)
     carrying = [k for k, v in out["parts"].items() if v["depends"]]
     if not parts:
         out["verdict"] = "no part the measure claims is in this brain"

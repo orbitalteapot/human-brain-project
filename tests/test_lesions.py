@@ -638,3 +638,19 @@ def test_the_matrix_says_which_choices_a_lesion_changes_and_how_far_they_lean(ma
         "no pathway formed: silencing them changes nothing"
     for entry in choices["basal_ganglia"].values():
         assert 0.0 <= entry["flips"] <= 1.0
+
+
+def test_a_measure_with_nothing_passed_has_nothing_to_carry(made, monkeypatch):
+    """A measure whose verdicts all fail (the embodied measures on a newborn) has nothing for its
+    parts to carry: it says so, rather than that its result is not theirs."""
+    from brain.agency.mind import Mind
+    from brain.interface import InteractionSession
+    from brain.research import batteries
+
+    brain, _, cfg, _ = made
+    stub = batteries.Battery("stub", "1", (), {}, lambda ctx, args: {"mark": {"passed": False}},
+                             lambda result: {"mark": False, "agency": False}, claims=("insula",))
+    monkeypatch.setitem(batteries.BATTERIES, "stub", stub)
+    row = batteries.measure("stub", batteries.Context(mind=Mind(InteractionSession(brain, cfg, torch.device("cpu"))),
+                                                      seed=0, forked=True))
+    assert row["carried_by"]["verdict"] == "nothing above chance to carry" and not row["carried_by"]["carried"]
