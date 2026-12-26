@@ -482,6 +482,25 @@ def changes(old: Optional[dict], new: dict) -> List[dict]:
     return out
 
 
+def stateful_moves(old: Optional[dict], new: dict) -> List[dict]:
+    """The ``changes`` from ``old`` to ``new`` that put a part keeping what the life lived (``STATEFUL``:
+    the life, the world) on another machine than ``old`` has it on: those go only with their data
+    (``./hbp move``), never by a plan written over them. A part either plan places nowhere is not one."""
+    return [c for c in changes(old, new) if c["part"] in STATEFUL and (c["from"] or {}).get("machine")
+            and (c["to"] or {}).get("machine") and c["to"]["machine"] != c["from"]["machine"]]
+
+
+def move_words(moved: Sequence[dict]) -> str:
+    """What to run instead of a plan that would put the life or the world elsewhere (``stateful_moves``)."""
+    out = []
+    for change in moved:
+        to = change.get("to") or {}
+        target = f"{to.get('machine')}" + (f":{to['card']}" if to.get("card") not in (None, "cpu") else "")
+        out.append(f"{WORDS[change['part']]} stays on {change['from']['machine']}: it goes to another machine only "
+                   f"with everything it keeps (./hbp move {change['part']} {target})")
+    return "; ".join(out)
+
+
 def machines_touched(moved: Sequence[dict]) -> List[str]:
     """The machines a set of ``changes`` starts or stops something on, each once."""
     out: List[str] = []

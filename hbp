@@ -3386,6 +3386,11 @@ def fit_apply(cfg: Optional[dict], home: Path, result: dict, chosen: str, args) 
         placing = placement_from_fit(result, chosen or cfg["spark"].get("preset") or "", getattr(args, "path", ""))
         if _plan_core(placing) == _plan_core(cfg.get("placement") or {}):
             placing = None
+        elsewhere = placement_module().stateful_moves(cfg.get("placement") or {}, placing) if placing else []
+        if elsewhere:
+            # The life and the world go to another machine only with their data (./hbp move).
+            say(f"\n--apply: nothing written: {placement_module().move_words(elsewhere)}.")
+            return False
     if not plan["changes"] and placing is None:
         say("\n--apply: nothing to change in this machine's settings.")
         for command in plan["commands"]:

@@ -14,6 +14,8 @@ import hashlib
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_hbp import _run, hbp  # noqa: E402
 
@@ -151,3 +153,61 @@ def test_a_move_of_the_life_keeps_the_door_that_carries_its_own_link(tmp_path, m
     source.start("brain")
     started = [w for c in ran if "start" in c for w in c[c.index("start") + 1:]]
     assert "life" in started and "door" not in started
+
+
+def _xeon_with(tmp_path, monkeypatch, enrolled):
+    """The owner's PC (the demo's xeon, where the life lives) with ``enrolled`` other machines, as
+    ./hbp place and ./hbp fit list them; its settings saved, nothing run."""
+    import time
+
+    from brain.console.demo import owner_set, spark_set
+
+    machines = {m["name"]: m for m in owner_set(time.time())["fit"]["machines"]}
+    machines.update({m["name"]: m for m in spark_set(time.time())["fit"]["machines"]})
+    cfg = hbp.defaults()
+    cfg.update(roles=["all"], variant="gpu", nets=hbp.choose_nets([]))
+    cfg["owner"].update(name="Kari", uid=1000, gid=1000)
+    cfg["spark"]["address"] = "xeon"
+    hbp.save(cfg, tmp_path / "hbp")
+    monkeypatch.setenv("HBP_HOME", str(tmp_path / "hbp"))
+    monkeypatch.setattr(hbp, "fit_here", lambda f, resources=None: fit.Machine.from_dict(machines["xeon"]))
+    listed = [fit.Machine.from_dict(machines[name]) for name in enrolled]
+    monkeypatch.setattr(hbp, "fit_enrolled", lambda cfg, home, docker, f: list(listed))
+    return listed
+
+
+def test_place_auto_never_moves_the_life_without_its_data(tmp_path, monkeypatch, capsys):
+    """``./hbp place --auto`` (the console's "place every part as ./hbp fit would") wrote fit's placement
+    whole: once a machine fit prefers for the brain is enrolled (a Spark), the plan said the brain is
+    there while its life (its checkpoint, its record, its memories) stayed in this machine's volumes,
+    and ./hbp up here then ran the life with another machine's settings (no offload, no lockstep). The
+    life and the world go to another machine only with their data (./hbp move); a plan that would place
+    either elsewhere is refused, saying so, and nothing is saved."""
+    from brain import placement as P
+
+    _xeon_with(tmp_path, monkeypatch, ["laptop"])
+    assert hbp.main(["--dry-run", "place", "--auto", "--yes", "--no-apply"]) == 0
+    before = P.load(tmp_path / "hbp", strict=True)
+    assert before["brain"]["machine"] == "xeon"
+    _xeon_with(tmp_path, monkeypatch, ["laptop", "spark"])
+    capsys.readouterr()
+    with pytest.raises(SystemExit, match="hbp move brain"):
+        hbp.main(["--dry-run", "place", "--auto", "--yes", "--no-apply"])
+    assert P.load(tmp_path / "hbp", strict=True) == before
+
+
+def test_fit_apply_never_moves_the_life_without_its_data(tmp_path, monkeypatch, capsys):
+    """``./hbp fit --apply`` (the console's "set the size a new brain is born with") wrote fit's placement
+    whole as well: with a Spark enrolled it put the brain there (and the world on another machine) in the
+    plan, without their data. As ``place --auto``: nothing is written, and it says ./hbp move."""
+    from brain import placement as P
+
+    _xeon_with(tmp_path, monkeypatch, ["laptop"])
+    monkeypatch.setattr(hbp, "fit_count", lambda *a, **k: (None, "not counted here"))
+    assert hbp.main(["--dry-run", "place", "--auto", "--yes", "--no-apply"]) == 0
+    before = P.load(tmp_path / "hbp", strict=True)
+    _xeon_with(tmp_path, monkeypatch, ["laptop", "spark"])
+    capsys.readouterr()
+    assert hbp.main(["--dry-run", "fit", "--apply", "--yes"]) == 0
+    assert P.load(tmp_path / "hbp", strict=True) == before
+    assert "./hbp move brain" in capsys.readouterr().out
