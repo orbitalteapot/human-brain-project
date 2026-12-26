@@ -493,21 +493,33 @@ class DayLearner:
         day's weights, or with the delta taken away (``without``): the cerebellum's mean
         prediction error (``Cerebellum.surprise``: what ``Brain.moment`` reports as
         ``prediction_error``) and the critic's (smooth L1 of dopamine's error, as the night's
-        ``policy_loss`` regresses it)."""
+        ``policy_loss`` regresses it). A group whose parameters are its float32 weights runs as
+        the moment runs it, through its own parameters (a layer of it computed on a card by
+        ``brain/offload.py`` then ties its gradient home as the offload ties every gradient);
+        otherwise, and without the delta, with the float32 weights in their place
+        (``torch.func.functional_call``)."""
         out: Dict[str, torch.Tensor] = {}
         for name, rows, call in (("cerebellum", predictions, self._predictor), ("critic", values, self._critic)):
             if rows is None or not len(rows[0]):
                 continue
-            weights = self._masters(name)
-            if without:
-                weights = dict(zip(weights, self.groups[name].anchor))
             inputs, targets = rows
-            predicted = torch.func.functional_call(call, weights, (inputs,))
+            if without:
+                weights = dict(zip(self._masters(name), self.groups[name].anchor))
+            else:
+                weights = None if self.direct(name) else self._masters(name)
+            predicted = call(inputs) if weights is None else torch.func.functional_call(call, weights, (inputs,))
             if name == "cerebellum":
                 out[name] = self.model.cerebellum.surprise(predicted, targets).mean()
             else:
                 out[name] = F.smooth_l1_loss(predicted.float().reshape(-1), targets.float().reshape(-1))
         return out
+
+    def direct(self, name: str) -> bool:
+        """Whether a group's float32 weights are its parameters themselves (float32, trainable):
+        the day's forward then runs through the module as it is."""
+        group = self.groups[name]
+        return all(isinstance(p, nn.Parameter) and p.requires_grad and m.data_ptr() == p.data_ptr()
+                   for p, m in zip(group.params, group.master))
 
     def _batch(self, rows) -> Optional[Tuple[torch.Tensor, torch.Tensor]]:
         if not rows:
@@ -525,7 +537,8 @@ class DayLearner:
             if not losses:
                 return
             names = [n for n in GROUPS if n in losses]
-            masters = [m for n in names for m in self.groups[n].master]
+            masters = [m for n in names
+                       for m in (self.groups[n].params if self.direct(n) else self.groups[n].master)]
             total = sum(losses[n] for n in names)
             values = {n: float(losses[n].detach()) for n in names}
             if not math.isfinite(float(total.detach())):
