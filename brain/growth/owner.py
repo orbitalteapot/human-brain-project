@@ -60,6 +60,20 @@ MEMORY_SHARE = 0.15
 MAX_LAYERS = 48
 
 
+def memory_filling(checkpoint: Path) -> bool:
+    """Whether the episodic store beside ``checkpoint`` is at least half full (growth plans
+    memory only for a store that is filling), read without loading it
+    (``EpisodicStore.counts``); True where it is not known (planned as filling)."""
+    from ..memory.episodic import EpisodicStore
+
+    checkpoint = Path(checkpoint)
+    counted = EpisodicStore.counts(checkpoint.with_name(checkpoint.name + ".episodes"))
+    if counted is None:
+        return True
+    count, capacity = counted
+    return count >= 0.5 * max(capacity, 1)
+
+
 def plan_path(checkpoint: Path) -> Path:
     """Where the owner's growth plan for ``checkpoint`` is kept:
     ``<checkpoint>.growth.json`` beside it."""

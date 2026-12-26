@@ -1247,16 +1247,7 @@ def living(checkpoint, core: Machine, shards, roles, optimizer: str, life_copy: 
     out = _public(row)
     out["checkpoint"] = str(path)
     out["notes"] = list(out.get("notes") or []) + notes
-    filling = True
-    episodes = path.with_name(path.name + ".episodes")
-    if episodes.exists():
-        try:
-            import torch
-
-            stored = torch.load(episodes, map_location="cpu", weights_only=False)
-            filling = int(stored.get("count", 0)) >= 0.5 * int(stored.get("capacity", 1))
-        except Exception:  # noqa: BLE001 — unknown: planned as if its memory were filling, as ./hbp grow does
-            filling = True
+    filling = owner.memory_filling(path)                   # the store's counts, not the store
     grown = _grown(row, filling) if row["night"]["mode"] in ("whole", "across") else None
     out["grow"] = grown
     out["asked"] = owner.status(path)

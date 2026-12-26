@@ -719,6 +719,8 @@ def life_env(cfg: dict) -> Dict[str, object]:
         **{name: str(spark[key]) for key, name in (("checkpoint_history", "HBP_CHECKPOINT_HISTORY"),
                                                     ("day_frames_keep", "HBP_DAY_FRAMES_KEEP"),
                                                     ("disk_floor_gb", "HBP_DISK_FLOOR_GB")) if spark.get(key)},
+        # What the parts beside a brain held in this machine's RAM need (brain/placement.py).
+        **placement_module().life_memory_env(cfg.get("placement") or {}, here_names(cfg)),
     }
 
 
