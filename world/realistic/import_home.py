@@ -274,14 +274,25 @@ class Wall:
         return (self.a[0] + d[0] * t, self.a[1] + d[1] * t)
 
     def order(self) -> None:
-        """Horizontal walls run west to east, vertical south to north (the format's rule)."""
-        # A reversed wall keeps only its gaps' first four fields: this runs before ``_openings``
-        # adds more, and again in ``_house``, where every wall is in order already.
+        """Horizontal walls run west to east, vertical south to north (the format's rule). A wall
+        turned round keeps every field of its gaps, measured from its new ``a``, and the rooms on
+        its two sides change places (its left is now the other side)."""
         if (self.horizontal() and self.a[0] > self.b[0]) or (self.vertical() and self.a[1] > self.b[1]) or \
                 (not self.horizontal() and not self.vertical() and self.a[0] > self.b[0]):
             L = self.length
             self.a, self.b = self.b, self.a
-            self.gaps = [[L - g[1], L - g[0], g[2], g[3]] for g in self.gaps]
+            self.gaps = [_turned_gap(g, L) for g in self.gaps]
+
+
+def _turned_gap(gap: List[object], length: float) -> List[object]:
+    """A gap of a wall ``length`` long, as it is on the wall turned round: from and to measured
+    from the other end, the rest kept, and the rooms on its two sides (``_styles``' sixth field,
+    left then right) swapped."""
+    out = [length - gap[1], length - gap[0], *gap[2:]]
+    if len(out) > 5:
+        left, right = out[5]
+        out[5] = (right, left)
+    return out
 
 
 def straighten(walls: List[Wall], tolerance_deg: float = 6.0) -> None:
