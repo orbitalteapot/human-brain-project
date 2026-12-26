@@ -12,7 +12,8 @@ its brain and the checkpoints' history, every memory, the day's frames; the reco
 record's home; the gateway's state and settings; the owner's settings folder) to a folder on
 another machine of the house the owner chose (the 32 GB PC, a NAS), over ssh, through the
 door's relay on a network of its own: it can reach that one machine's ssh port and nothing
-else, never the internet.
+else, never the internet. The keys and tokens that open the house's doors are never in it
+(``SECRETS``): after a restore they are made, or paired, again.
 
 **What a night's backup is.** A folder ``<PATH>/<night>/`` (the night as the life's ledger names
 it: ``2027-01-14`` is the night of the 14th, 01:00-05:00 on the 15th), one folder in it per
@@ -69,6 +70,21 @@ NIGHT = re.compile(r"^\d{4}-\d{2}-\d{2}(\.\d+)?$")
 FAKE_SUPER = "rsync --fake-super"
 #: The record's folder among the backup's (``./hbp``'s volume name).
 RECORD = "record"
+#: What a night's backup never holds (rsync's patterns, from the sources' top): the keys and tokens
+#: that open the house's doors. The backup machine is another machine, and a month of nights stays
+#: there: this backup's own ssh key, the console agent's key, the owner's tokens (the page's, the
+#: world's, the console's, the owner's) and pairing and API keys (the gateway's, the code writer's)
+#: in the settings; the enrolled devices' keys; the life's world-being token and its research and
+#: page tokens; the record's tokens and the visitors' join tokens; the anchor key (its public half
+#: stays); the web gateway's pre-shared key. After a restore they are made again (``./hbp up``
+#: makes the research and page tokens and the anchor key) or paired again (docs/operations.md).
+#: Everything else of the settings goes, the trip's folder with it (``trip/``: the copy of the life
+#: kept from before a trip's return, and the voices and faces held back at home).
+SECRETS = ("/settings/backup/key", "/settings/agent/key", "/settings/*token*", "/settings/*.key",
+           "/settings/devices.json", "/life-home/.config/", "/life-home/.brain/",
+           "/life-home/human-brain-project/research/.token", "/life-home/human-brain-project/research/.page-token",
+           "/record/.token", "/record/.page-token", "/record/join/", "/record-home/.ssh/hbp-anchor",
+           "/web-config/gateway.key")
 #: How the nightly job's lines begin in the logs.
 TAG = "[backup]"
 
@@ -281,7 +297,7 @@ class Job:
         """rsync the sources into ``partial`` on the backup machine (a file unchanged since the night
         ``previous`` is a hard link to it there); with ``files``, only those. Returns the files it
         sent (relative to the sources)."""
-        words = ["-aH", "--numeric-ids", "--itemize-changes", "--out-format=%i %n"]
+        words = ["-aH", "--numeric-ids", "--itemize-changes", "--out-format=%i %n", *_excluded()]
         if files is not None:
             words += [f"--files-from={files}"]
         else:
@@ -298,7 +314,8 @@ class Job:
     def compare(self, partial: str, files: Optional[Path]) -> List[str]:
         """The files (relative) whose bytes on the backup machine differ from the sources', or that
         are not there: read again whole on both sides (``rsync -c``); ``files``: only those."""
-        words = ["-aH", "--numeric-ids", "--dry-run", "--checksum", "--itemize-changes", "--out-format=%i %n"]
+        words = ["-aH", "--numeric-ids", "--dry-run", "--checksum", "--itemize-changes", "--out-format=%i %n",
+                 *_excluded()]
         if files is not None:
             words += [f"--files-from={files}"]
         done = subprocess.run(self.target.rsync(*words, f"{self.sources}/", self.target.remote(partial) + "/"),
@@ -511,6 +528,11 @@ class Job:
                       f"{dt.datetime.fromtimestamp(float(good['t'])).strftime('%Y-%m-%d %H:%M') if good else 'none'}")
         if stale and not outcome.get("ok"):
             self.note(f"backup: no good backup for {(float(outcome['t']) - float(good['t'])) / 3600.0:.0f} hours")
+
+
+def _excluded() -> List[str]:
+    """rsync's words that leave ``SECRETS`` out of a copy and its check."""
+    return [f"--exclude={pattern}" for pattern in SECRETS]
 
 
 def _sent(output: str) -> List[str]:

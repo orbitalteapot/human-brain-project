@@ -340,15 +340,16 @@ RSYNC = r'''#!{python}
 """A stand-in for rsync: logs what it was asked, and copies as rsync -a would between folders of
 this machine (USER@HOST: taken off), with --link-dest (an unchanged file a hard link to the night
 before's, not itemized), --delete, --files-from, --dry-run, --checksum, and --itemize-changes'
-lines. FAKE_CORRUPT=NAME: a file whose path ends so is damaged on the backup after it is copied;
-FAKE_GROW=NAME: a source file whose path ends so is written to again as it is copied."""
-import hashlib, json, os, shutil, sys
+lines, and --exclude=PATTERN (rsync's: from the top with "/", "*" within a name, "/" at the end a
+folder and all in it). FAKE_CORRUPT=NAME: a file whose path ends so is damaged on the backup after it
+is copied; FAKE_GROW=NAME: a source file whose path ends so is written to again as it is copied."""
+import hashlib, json, os, re, shutil, sys
 args = sys.argv[1:]
 with open(os.environ["FAKE_LOG"], "a") as log:
     log.write(json.dumps(["rsync", *args]) + "\n")
 dry = checksum = delete = False
 link = files = None
-paths = []
+paths, excludes = [], []
 i = 0
 while i < len(args):
     a = args[i]
@@ -365,6 +366,8 @@ while i < len(args):
         link = a.split("=", 1)[1]
     elif a.startswith("--files-from="):
         files = a.split("=", 1)[1]
+    elif a.startswith("--exclude="):
+        excludes.append(a.split("=", 1)[1])
     elif not a.startswith("-"):
         paths.append(a)
     i += 1
@@ -382,13 +385,24 @@ def same(a, b):
         return False
     return digest(a) == digest(b) if checksum else int(sa.st_mtime) == int(sb.st_mtime)
 
+def excluded(rel):
+    for pattern in excludes:
+        body = pattern.lstrip("/")
+        if body.endswith("/"):
+            if ("/" + rel).startswith("/" + body) if pattern.startswith("/") else ("/" + body) in ("/" + rel):
+                return True
+        elif re.fullmatch(re.escape(body).replace(r"\*", "[^/]*"),
+                          rel if pattern.startswith("/") else rel.rsplit("/", 1)[-1]):
+            return True
+    return False
+
 if files:
     rels = [l.strip() for l in open(files) if l.strip()]
 else:
     rels = sorted(os.path.relpath(os.path.join(h, f), src) for h, _, fs in os.walk(src) for f in fs)
 for rel in rels:
     s, d = os.path.join(src, rel), os.path.join(dst, rel)
-    if not os.path.isfile(s):
+    if not os.path.isfile(s) or excluded(rel):
         continue
     if os.path.isfile(d) and same(s, d):
         continue
@@ -753,3 +767,30 @@ def test_a_withdrawal_takes_what_it_saw_while_they_were_there_out_of_the_frames(
     assert held == [0, 2, 3] and day.check() == []
     frames = list(day_frames.decode(day.folder / day.entries()[0]["segment"]))
     assert len(frames) == 15 and abs(int(frames[5].mean()) - 80) <= 4, "the others' frames, as they were (lossy, close)"
+
+
+def test_the_nightly_backup_never_holds_the_houses_keys_and_tokens_but_keeps_the_trips_folder(tmp_path, standins):
+    """A night's backup sits on another machine for a month: the keys and tokens that open the
+    house's doors are never copied there (each is made or paired again after a restore). The
+    rest of the settings goes, the trip's folder with it (the copy kept from before a return, the
+    voices and faces held back at home): it stays home, and so is backed up."""
+    import datetime as dt
+
+    sources = _sources(tmp_path / "sources")
+    secrets = ["settings/backup/key", "settings/agent/key", "settings/page-token", "settings/world-being-token",
+               "settings/console-token", "settings/owner.token", "settings/gateway.key", "settings/code-writer.key",
+               "settings/devices.json", "life-home/.config/hbp/world-being-token", "life-home/.brain/devices.json",
+               "life-home/human-brain-project/research/.token", "life-home/human-brain-project/research/.page-token",
+               "record/.token", "record/.page-token", "record/join/R01.token", "record-home/.ssh/hbp-anchor",
+               "web-config/gateway.key"]
+    kept = ["settings/backup/key.pub", "settings/hbp.json", "settings/trip/before/trip.json",
+            "settings/trip/held/held.json", "record-home/.ssh/hbp-anchor.pub", "life-home/human-brain-project/research/notes.md"]
+    for rel in secrets + kept:
+        (sources / rel).parent.mkdir(parents=True, exist_ok=True)
+        (sources / rel).write_text("secret" if rel in secrets else "kept")
+    outcome = _job(tmp_path, lambda: dt.datetime(2027, 1, 5, 5, 20).timestamp(), full=True).run()
+    assert outcome["ok"], outcome.get("problem")
+    night = tmp_path / "nas" / "hbp" / outcome["name"]
+    assert [rel for rel in secrets if (night / rel).exists()] == [], "no key nor token on the backup"
+    assert all((night / rel).read_text() == "kept" for rel in kept)
+
