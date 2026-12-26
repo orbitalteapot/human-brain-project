@@ -455,3 +455,24 @@ def test_the_trainer_keeps_a_bank_for_each_side(tiny, video_file):
     trainer.step("media", batch)
     for bank in (trainer.audiovisual_queue, trainer.grounding_queue):
         assert int(bank.a.filled) > 0 and int(bank.b.filled) > 0
+
+
+# ------------------------------------------------------------ rotary positions' precision
+def test_rotary_frequencies_stay_float32_in_a_bf16_brain(tiny):
+    """The rotary frequency tables were buffers, cast to bf16 with the rest of the brain:
+    their 8-bit mantissa put a position-1024 angle up to ~0.45 rad off, so the same weights
+    saw other positions under bf16 than under fp32. They stay float32 whatever the cast."""
+    from brain.core.model import CoreConfig, RotaryEmbedding
+    from brain.nn import Rotary
+
+    exact = Rotary(64)
+    cast = Rotary(64).to(torch.bfloat16)
+    assert cast.inverse_frequency.dtype == torch.float32
+    for got, want in zip(cast(1024, torch.device("cpu"), torch.float32),
+                         exact(1024, torch.device("cpu"), torch.float32)):
+        assert torch.equal(got, want)
+    core = RotaryEmbedding(CoreConfig(dim=256, n_layers=1, n_heads=4, n_kv_heads=2)).to(torch.bfloat16)
+    assert core.inverse_frequency.dtype == torch.float32
+    brain = Brain(tiny).to(torch.bfloat16)
+    tables = [m for m in brain.modules() if isinstance(m, Rotary)]
+    assert tables and all(m.inverse_frequency.dtype == torch.float32 for m in tables)
