@@ -245,7 +245,7 @@ class Hub:
                         await self.observation(name, being["socket"], being.get("applied") or Action())
                     except Exception:
                         pass
-            for name, host in list(self.hosts.items()):
+            for host in list(self.hosts.values()):
                 channel = host["channel"]
                 if channel.due():
                     try:

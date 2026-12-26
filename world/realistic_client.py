@@ -296,7 +296,7 @@ class RealisticWorld(WorldClient):
             return self._receive(name)
         except WorldError:
             raise
-        except Exception as error:
+        except Exception:
             if not self.reconnect:
                 raise
             self._rejoin(name)

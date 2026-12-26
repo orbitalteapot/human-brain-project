@@ -694,7 +694,9 @@ def _serve(args) -> int:
     exit status, 1 when it could not start (its settings, its socket)."""
     import signal
 
-    say = lambda text: print(text, flush=True)                      # noqa: E731
+    def say(text: str) -> None:
+        print(text, flush=True)
+
     try:
         config = load_config(args.config)
         relay = CodeRelay(config, log=say)

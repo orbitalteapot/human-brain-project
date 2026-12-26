@@ -212,7 +212,7 @@ class TemplateMind:
             label = world.things[container].label if container in world.things else ""
             ckind = self.kind(person, container)
             if not kinds:
-                return f"Nothing, I think." if kinds == [] else f"I don't know what's in the {ckind}."
+                return "Nothing, I think." if kinds == [] else f"I don't know what's in the {ckind}."
             told_by_label = label and kinds == [label]
             listing = " and ".join(kinds)
             if told_by_label:

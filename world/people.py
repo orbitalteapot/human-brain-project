@@ -713,7 +713,7 @@ class Person:
         if hasattr(world.mind, "poll"):
             for text in world.mind.poll(self):
                 self._queue(text, soon=True, reply=True, to=self._thinking.popleft() if self._thinking else "")
-        for speaker, text, level in self.inbox:
+        for speaker, text, _level in self.inbox:       # only lines loud enough to understand reach it
             if self.character.talks and self._addressed(speaker, text) and self._may_answer(speaker):
                 self._take_turn(speaker, text)
         self.inbox = []

@@ -235,7 +235,7 @@ class Memory:
                        "assumed": "you assume so"}.get(str(belief.get("source")), "you believe so")
                 out.append(f"the {belief.get('kind')}: {belief.get('words')} ({how}{when})")
         if not self.beliefs:
-            for thing_id, sighting in sorted(self.sightings.items()):
+            for _thing_id, sighting in sorted(self.sightings.items()):      # in the order of their ids
                 out.append(f"the {sighting['kind']}: {sighting['where']} (seen {sighting['when']})")
         return out
 

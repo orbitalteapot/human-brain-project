@@ -834,7 +834,8 @@ class World(WorldClient):
         for agent in self.agents.values():
             if agent.controller is None:
                 _keep_newest(agent)                  # docs/soak.md, G
-        if getattr(self, "snapshots", None) is not None: self.snapshots.after_tick(self)  # noqa: E701 — world/snapshots.py
+        if getattr(self, "snapshots", None) is not None:          # world/snapshots.py
+            self.snapshots.after_tick(self)
 
     # ------------------------------------------------------------------ action --
     def _event(self, agent: Agent, text: str) -> None:
@@ -1023,8 +1024,8 @@ class World(WorldClient):
             distance = max(0.0, math.hypot(x - agent.x, y - agent.y) - obj.size / 2.0)
         elif kind == "furniture":
             distance = min(point_rect_distance(agent.x, agent.y, b[0], b[1], b[2], b[3]) for b in obj.boxes)
-            x0 = min(b[0] for b in obj.boxes); x1 = max(b[2] for b in obj.boxes)
-            y0 = min(b[1] for b in obj.boxes); y1 = max(b[3] for b in obj.boxes)
+            x0, x1 = min(b[0] for b in obj.boxes), max(b[2] for b in obj.boxes)
+            y0, y1 = min(b[1] for b in obj.boxes), max(b[3] for b in obj.boxes)
             x = min(max(agent.x, x0), x1)
             y = min(max(agent.y, y0), y1)
         elif kind in ("door", "window", "mirror"):

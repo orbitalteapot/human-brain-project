@@ -293,7 +293,7 @@ def _pdf(path: Path) -> str:
     try:
         from pypdf import PdfReader
     except ImportError:
-        raise OSError("reading PDF books needs pypdf: pip install pypdf")
+        raise OSError("reading PDF books needs pypdf: pip install pypdf") from None
     reader = PdfReader(str(path))
     return "\n\n".join((page.extract_text() or "") for page in reader.pages)
 
@@ -730,7 +730,7 @@ def router(library: Library):
         try:
             found = library.get(item_id)
         except KeyError:
-            raise HTTPException(404, f"nothing in the library is called {item_id}")
+            raise HTTPException(404, f"nothing in the library is called {item_id}") from None
         if kind and found.kind != kind:
             raise HTTPException(404, f"{item_id} is not a {kind}")
         return found
