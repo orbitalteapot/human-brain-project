@@ -151,3 +151,22 @@ def test_an_action_that_is_not_a_number_moves_nothing():
     assert "NaN" not in json.dumps(world.snapshot())
     obs = world.act("Ada", Action(forward=inf))        # infinity is the most it may: a full step
     assert all(math.isfinite(v) for v in obs.body.position) and obs.body.position != start.position
+
+
+# ------------------------------------------------------------------ a client's resources
+def test_a_visitors_words_waiting_to_be_said_are_bounded():
+    """A visitor's lines wait to be said one a tick, but up to 250 came a second (its message
+    budget) against five ticks: a guest typing by script grew the server's memory without
+    bound and its avatar spoke stale lines for hours."""
+    world = World(seed=0, start="12:00", people=False)
+    app = _app(world, speed=0.001, allow_guests=True)          # no tick while it types
+    with TestClient(app) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "join", "name": "x", "kind": "visitor"})
+        joined = ws.receive_json()
+        for i in range(200):
+            ws.send_json({"type": "say", "text": f"line {i} " + "y" * 280})
+        ws.send_json({"type": "catalogue"})                    # answered after every line before it
+        while ws.receive_json()["type"] != "catalogue":
+            pass
+        waiting = app.state.hub.visitors[joined["name"]]["say"]
+        assert 0 < len(waiting) <= 16

@@ -136,6 +136,9 @@ from .world import World
 
 #: The longest text frame a socket may send (every message here is small JSON).
 MAX_MESSAGE = 256 * 1024
+#: A visitor's lines waiting to be said (one a tick); a line past them is refused, so a
+#: client that types faster than the world ticks cannot grow the server without bound.
+VISITOR_SAYS = 16
 
 
 def refusal(client: Optional[str], headers) -> Optional[str]:
@@ -649,8 +652,12 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                         visitor[axis] = 0.0 if math.isnan(value) else max(-1.0, min(1.0, value))
                 elif kind_of == "say" and name in hub.visitors:
                     text = str(message.get("text", "")).strip()[:300]
-                    if text:
-                        hub.visitors[name]["say"].append(text)
+                    waiting = hub.visitors[name]["say"]
+                    if text and len(waiting) >= VISITOR_SAYS:     # said one a tick: not a backlog
+                        await ws.send_text(json.dumps({"type": "error", "error": "too many words at once: "
+                                                       "this line was not said"}))
+                    elif text:
+                        waiting.append(text)
                 elif kind_of == "verb" and name in hub.visitors:
                     verb = message.get("verb", "none")
                     target = message.get("target")
