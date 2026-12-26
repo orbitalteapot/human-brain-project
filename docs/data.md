@@ -75,6 +75,7 @@ Sizes per day are for one life on the Spark at 448 px, from the soak measurement
 | **What it saw** (the day's frames) | `~/day-frames/<day>/` | **~1.2 GB** (every frame, Godot world; 0.2 GB reference world); ~66 MB for the night's sample only | **deleted**: after the night relived them; a stretch let go from the night's sample during the day; at a stop; a crashed life's by the next | **kept for good**, compressed (below); raw files deleted only once the archive holds them, checked; a crash at any point loses nothing | (a) a withdrawal (the stretches lived while they were there); the owner's `HBP_DAY_FRAMES_KEEP=sample` or `HBP_DAY_ARCHIVE_DIR=` |
 | Frames during a no-learning research session | not recorded | — | not recorded | the same: (a) the session asked | — |
 | The sound it heard | not kept as sound | — | its words (lifelog, record) and voice views and prints are kept | the same: an open decision for the owner (16 kbps Opus would be ~140 MB a day) | — |
+| Voice clips and face crops, by consent | `memory/people/clips/<pid>/` | under 1 MB a person | a few seconds of a voice (16 kHz, 8 clips) and a robot camera's sharper face crops (at most 224 px, 16), for the owner and anyone who ticked them (consent text version 2): so a new speaker model or new eyes can make their prints and views again (`brain/memory/clips.py`, `./hbp grow --senses`) | (b) the people memory's backup, with it; held back on a trip for anyone whose biometrics stay home | (a) a withdrawal |
 | **Its own output** (nights, battery, saves, failures) | Docker's log; now also `~/logs/life/`, `~/logs/battery/` | a few MB (gzipped) | Docker's log only, capped at 100 MB: the oldest lines deleted | **a file a day**, gzipped once the day is over and checked before the plain file goes (`deploy/container/keep_log.py`); Docker's capped log as before | nothing |
 | Other containers' output (writer, record's jobs, page, door, gateway; the world PC's) | Docker's log, capped | small | capped | (b) unchanged: diagnostics; what they do is in the record, `anchors.jsonl` and the gateway's audit log | Docker's cap |
 | **The record** | `hbp_record`: `days/`, `sessions/`, `anchors.jsonl`, `verified.jsonl`, the registry | 0.43-0.58 GB | append-only, hash-chained; a torn last line repaired | the same | (a) a withdrawal (fields erased, every hash kept) |
@@ -220,8 +221,9 @@ keep that from costing anything (`brain/diskspace.py`):
 ## What is still open
 
 - **The sound it heard** is not kept as sound (only its words, and voices as views and
-  prints). Keeping it is a decision for the owner and the participants: about 140 MB a day
-  as Opus at 16 kbps for a 20-hour day.
+  prints; and short clips of the voices of the owner and of those who ticked them, above).
+  Keeping all of it is a decision for the owner and the participants: about 140 MB a day as
+  Opus at 16 kbps for a 20-hour day.
 - **A world PC's household memories** are backed up by hand (`./hbp backup DIR` there);
   the nightly backup covers the Spark, and the world too where it runs on the same machine.
 - **The night trainer's episodic ring** stops writing when full instead of archiving: what

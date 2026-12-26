@@ -59,6 +59,7 @@ import os
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 import argparse
+import copy
 import dataclasses
 import datetime as dt
 import sys
@@ -501,6 +502,13 @@ class Living:
                     if episodes.exists() else None)
         self.session = InteractionSession(model, cfg, device, state=state, episodic=episodic,
                                           ear_backend="learned", state_path=args.state)
+        # >>> clips: whose voice clips and face crops may be kept as they are: the owner's own, and
+        # others' by their consent as the research record's writer reads it (brain/memory/clips.py)
+        if self.session.life is not None and self.research is not None:
+            research = self.research
+            self.session.life.keeps = lambda person, kind: bool(person.owner) or research.consents().keeps(
+                person.name, kind)
+        # <<< clips
         # Its body: this machine and the owner's enrolled devices, kept current by this
         # process's device coordinator (brain/remote.py), as talk.py's: an aux brain on one of
         # them is a consultant its Mind is offered. Its body in the world joins it below.
@@ -944,6 +952,32 @@ class Living:
         self.trainer = trainer
         if trainer is not None:
             self._offload_to(trainer.model)               # the night's layers on the card first
+            from brain.night_teacher import attach        # the advisor's model on what is free, governed
+
+            self._night_teacher = attach(trainer)
+        # >>> continuity of self (brain/eval/continuity_of_self.py): the battery as the night
+        # begins (here, in the night's thread, before its first phase) and as it ends (_woke), and
+        # around every growth step (tune): what an ordinary night changes is what a growth step
+        # is judged against
+        self._continuity, self._night_watch = None, None
+        if trainer is not None:
+            from brain.eval.continuity_of_self import Being, NightLog, NightWatch, recorder
+
+            store = getattr(self.session, "episodic", None)
+            memory = getattr(self.session, "life", None)
+
+            def being(trainer=trainer):
+                # The people it knows as they are now, copied while the day's tick cannot change
+                # them (a few views a person); the episodes are only searched.
+                with self.lock:
+                    people = copy.deepcopy(getattr(memory, "people", None))
+                return Being.of_trainer(trainer, episodic=store, people=people,
+                                        checkpoint=self.args.checkpoint)
+            self._continuity = being
+            self._night_watch = NightWatch(NightLog.beside(self.args.checkpoint),
+                                           record=recorder(self.research))
+            self._night_watch.evening(being())
+        # <<< continuity of self
         # >>> life memory: the day's diary entry, first thing at night (brain/memory/diary.py)
         life = getattr(self.session, "life", None)
         if life is not None:
@@ -988,6 +1022,7 @@ class Living:
                 trainer, journal, corpus, self.tuner, None, trainer.self_model, since=began,
                 measure=budget, checkpoint=args.checkpoint,
                 record=(lambda row: research.night("growth", **row)) if research is not None else None,
+                continuity=self._continuity, measured=self._night_watch.record if self._night_watch else None,
                 **common)
             connect = connect_phase(trainer, journal, corpus, since=began, **common)
             if connect is not None:
@@ -1102,6 +1137,8 @@ class Living:
                        lost=getattr(report, "lost", "") or None,                # core across machines
                        trained=getattr(report, "trained", "") or None,
                        plan=plan.as_dict() if plan is not None and not plan.whole else None,
+                       # its teacher by night: how often it was asked, and what it cost (brain/night_teacher.py)
+                       teacher=governor.report() if (governor := getattr(self, "_night_teacher", None)) else None,
                        provenance=provenance(checkpoint=self.args.checkpoint))
 
     def _night_moved(self, before: str, now: str) -> None:
@@ -1182,6 +1219,10 @@ class Living:
         remember_night(trainer.self_model, report)
         if self.mind is not None:                # the self it talks as knows it slept
             remember_night(self.mind.self_model, report)
+        watch = getattr(self, "_night_watch", None)                     # continuity of self
+        if watch is not None and report.changed:
+            grew = [g.detail for g in getattr(trainer, "growths", []) if not g.undone]
+            watch.morning(self._continuity(), ordinary=not grew, what="; ".join(grew))
         if getattr(self, "tuner", None) is not None:                    # life
             from brain.agency.build import save_tuner
 

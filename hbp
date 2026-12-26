@@ -161,7 +161,10 @@ def defaults() -> dict:
                   # What it keeps (docs/data.md): the brain's history ("DAYS,WEEKS,MONTHS", "off";
                   # "" = 7,52,all), its frames ("all" or "sample"; "" = all), and the free space (GB)
                   # under which it pauses ("" = 10). Set here, then ./hbp up.
-                  "checkpoint_history": "", "day_frames_keep": "", "disk_floor_gb": ""},
+                  "checkpoint_history": "", "day_frames_keep": "", "disk_floor_gb": "",
+                  # How far a growth step, a move or new senses may change who it is: this many times
+                  # the most an ordinary night changes it ("" = 2; docs/growing-up.md).
+                  "continuity_margin": ""},
         "world": {"kind": "godot", "render": "", "asr": "", "library": "", "people": False, "display": "",
                   "args": ""},
         # The GPU PC's card ("32gb", "16gb", "12gb", "8gb-pascal": brain/machines.py GPU_PCS, what
@@ -576,6 +579,7 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
         # The advisor's own network: the life and its advisor alone, no route out (docs/advisor.md).
         "HBP_NET_ADVISOR": nets.get("advisor") or "",
         **(advisor_settings(cfg) if advisor_here(cfg) else {}),
+        **(night_teacher_settings(cfg) if night_teacher_here(cfg) else {}),
         "HBP_NOT_HOME": ",".join(not_home(cfg, docker_nets)),
         "HBP_HOME_NAMES": cfg["spark"].get("home_names") or "",
         # The life's world: beside it on one machine (the door's relay then a name of its own); else, and
@@ -710,6 +714,8 @@ def world_args(cfg: dict) -> str:
 
 #: The life's senses when the settings name none (hbp.json's spark.modalities).
 LIFE_MODALITIES = "text,hearing,vision,scene"
+#: The night teacher's port on the advisor's network (brain/night_teacher.py PORT; deploy/compose.yaml).
+NIGHT_TEACHER_PORT = 8091
 
 
 def self_change_mode(cfg: dict) -> str:
@@ -793,9 +799,12 @@ def life_env(cfg: dict) -> Dict[str, object]:
         # What it keeps, where the owner chose other than the defaults (docs/data.md).
         **{name: str(spark[key]) for key, name in (("checkpoint_history", "HBP_CHECKPOINT_HISTORY"),
                                                     ("day_frames_keep", "HBP_DAY_FRAMES_KEEP"),
-                                                    ("disk_floor_gb", "HBP_DISK_FLOOR_GB")) if spark.get(key)},
+                                                    ("disk_floor_gb", "HBP_DISK_FLOOR_GB"),
+                                                    ("continuity_margin", "HBP_CONTINUITY_MARGIN")) if spark.get(key)},
         # What the parts beside a brain held in this machine's RAM need (brain/placement.py).
         **placement_module().life_memory_env(cfg.get("placement") or {}, here_names(cfg)),
+        # Its teacher by night, where the plan places one here (brain/night_teacher.py).
+        **night_teacher_env(cfg),
     }
 
 
@@ -1669,6 +1678,13 @@ def placement_module():
     return placement
 
 
+def night_teacher_module():
+    """brain/night_teacher.py: where its teacher by night runs, in words (standard library only at import)."""
+    placement_module()
+    from brain import night_teacher
+    return night_teacher
+
+
 PLACEMENT = placement_module().FILE
 #: The compose file ./hbp writes beside the settings from the plan's cards (``cards_overlay``).
 CARDS_FILE = placement_module().CARDS_FILE
@@ -1714,6 +1730,41 @@ def advisor_here(cfg: dict) -> Optional[dict]:
     else None."""
     entry = placed_here(cfg).get("advisor")
     return entry if entry and "spark" in roles_of(cfg) else None
+
+
+def night_teacher_here(cfg: dict) -> Optional[dict]:
+    """The night teacher's entry where the plan runs the advisor's model as its teacher by night on
+    this machine, beside the advisor (brain/night_teacher.py), else None."""
+    entry = placement_module().night_teacher_here(cfg.get("placement") or {}, here_names(cfg))
+    return entry if entry and advisor_here(cfg) else None
+
+
+def night_teacher_settings(cfg: dict) -> Dict[str, object]:
+    """compose.env's settings of the night teacher's server (deploy/compose.yaml, service
+    night-teacher): llama.cpp's CUDA image where the plan gives it a card, its threads, its port."""
+    plan = machines()
+    entry = night_teacher_here(cfg) or {}
+    images = plan.ADVISOR_RUNTIME["images"]
+    on_card = str(entry.get("card", "cpu")) != "cpu"
+    return {"HBP_NIGHT_TEACHER_IMAGE": images["server-cuda" if on_card else "server"],
+            "HBP_NIGHT_TEACHER_THREADS": int(entry.get("threads") or plan.advisor_threads((os.cpu_count() or 8) // 2)),
+            "HBP_NIGHT_TEACHER_PORT": NIGHT_TEACHER_PORT}
+
+
+def night_teacher_env(cfg: dict) -> Dict[str, str]:
+    """The life's settings for its teacher by night (brain/night_teacher.py): where it is (the
+    advisor's model, its server on the advisor's network) and the limit ./hbp fit --measure set for
+    how much it may slow the night's training, or the owner's (spark setting night_teacher_limit)."""
+    if not night_teacher_here(cfg):
+        return {}
+    plan = machines()
+    out = {"HBP_NIGHT_TEACHER": f"llama:http://night-teacher:{NIGHT_TEACHER_PORT}#"
+                                f"{plan.ADVISOR_DIR}/{plan.advisor_file()}"}
+    limit = (cfg.get("spark") or {}).get("night_teacher_limit") or \
+        ((cfg.get("placement") or {}).get("tuning") or {}).get("night_teacher_limit")
+    if limit:
+        out["HBP_NIGHT_TEACHER_LIMIT"] = str(limit)
+    return out
 
 
 def advisor_settings(cfg: dict) -> Dict[str, object]:
@@ -1910,6 +1961,8 @@ def role_profiles(cfg: dict) -> List[str]:
             out.append("gate")
         if advisor_here(cfg):
             out.append("advisor")             # its advisor's server (docs/advisor.md)
+        if night_teacher_here(cfg):
+            out.append("night-teacher")       # its teacher by night: the advisor's model (brain/night_teacher.py)
         if lives_in_robot(cfg):
             out.append("robot")
     if "gateway" in roles:
@@ -3076,8 +3129,14 @@ def cmd_grow(args) -> int:
         raise SystemExit("./hbp grow runs on the Spark (the machine the core trains on)")
     if args.status:
         words = ["status"]
+    elif getattr(args, "senses", ""):
+        # Its eyes upgraded, keeping what it sees and whom it knows (brain/growth/senses.py): shown with
+        # --plan; applied with the life stopped (./hbp down life), under the continuity battery.
+        words = ["senses", "--to", args.senses, *(["--plan"] if args.plan else [])]
     else:
         words = ["grow", *(["--plan"] if args.plan else []), *(["--sight"] if args.sight else []),
+                 *(["--width", str(args.width)] if getattr(args, "width", 0) else []),
+                 *(["--to", args.to] if getattr(args, "to", "") else []),
                  "--per-night", str(args.per_night)]
         if args.memory_budget_gb:
             words += ["--memory-budget-gb", str(args.memory_budget_gb)]
@@ -3526,16 +3585,21 @@ def plan_lines(plan: dict) -> List[str]:
                        + (f", {entry['threads']} threads" if entry.get("threads") else ""))
     if plan.get("pace"):
         out.append(f"  the world's pace: {plan['pace']}")
+    if plan.get("night_teacher"):
+        night = dict(plan["night_teacher"], limit=(plan.get("tuning") or {}).get("night_teacher_limit"))
+        out.append(f"  {night_teacher_module().words(night)}")
     if plan.get("tuning"):
         out.append(f"  measured to learn the most a second: {plan['tuning']['night_rows']} rows a night step, "
-                   f"{plan['tuning']['infancy_beings']} beings in its infancy")
+                   f"{plan['tuning']['infancy_beings']} beings in its infancy"
+                   + (f"; the night teacher may slow its reading {plan['tuning']['night_teacher_limit']:.0%}"
+                      if plan["tuning"].get("night_teacher_limit") else ""))
     return out
 
 
 def _plan_core(plan: dict) -> dict:
-    """What a plan places (its brain, parts, shards, pace), without when it was written: what
-    decides whether it changed."""
-    return {k: v for k, v in (plan or {}).items() if k in ("brain", "roles", "shards", "pace", "tuning")}
+    """What a plan places (its brain, parts, shards, pace, its night teacher), without when it was
+    written: what decides whether it changed."""
+    return {k: v for k, v in (plan or {}).items() if k in ("brain", "roles", "shards", "pace", "tuning", "night_teacher")}
 
 
 def fit_apply(cfg: Optional[dict], home: Path, result: dict, chosen: str, args) -> bool:
@@ -8035,9 +8099,11 @@ def parser() -> argparse.ArgumentParser:
     st.set_defaults(func=cmd_status)
     pl = common(sub.add_parser("place", help="where each part runs (the placement plan): shown, or one part moved to "
                                              "a machine and card"))
-    pl.add_argument("role", nargs="?", default="", choices=["", *placement_module().PARTS], help="the part (brain: the "
-                                                                                                 "life and its brain)")
-    pl.add_argument("target", nargs="?", default="", help="MACHINE, MACHINE:CARD (its index) or MACHINE:cpu")
+    pl.add_argument("role", nargs="?", default="", choices=["", *placement_module().PARTS, "night-teacher"],
+                    help="the part (brain: the life and its brain; night-teacher: its teacher by night, the "
+                         "advisor's model beside the advisor)")
+    pl.add_argument("target", nargs="?", default="", help="MACHINE, MACHINE:CARD (its index) or MACHINE:cpu; "
+                                                          "night-teacher: also off")
     pl.add_argument("--mode", choices=["resident", "offload", "cpu"], default="",
                     help="brain: how it is held (resident on the card, offload, or the CPU alone)")
     pl.add_argument("--auto", action="store_true", help="every part where ./hbp fit places it")
@@ -8185,6 +8251,15 @@ the Spark, the world PC, the anchors' machine; not the gateway PC."""))
                          "when the Spark's budget allows it now (--plan shows whether it does)")
     gr.add_argument("--memory-budget-gb", type=float, default=None,
                     help="your limit on its training state (it can only lower the measured budget)")
+    gr.add_argument("--width", type=int, default=0, metavar="N",
+                    help="grow its residual width to N, every region, keeping what it computes (docs/growing-up.md)")
+    gr.add_argument("--to", default="", metavar="PRESET",
+                    help="grow toward a bigger preset's shape (width, depth, self cortex, memory) over nights, "
+                         "within the budget each night measures (--plan: show the path)")
+    gr.add_argument("--senses", default="", metavar="PRESET_OR_MODEL",
+                    help="upgrade its senses' encoders (a preset's, or a vision encoder): a bridge keeps what it "
+                         "sees, its face views are made again from its archived frames (--plan: show only; "
+                         "apply with the life stopped)")
     gr.set_defaults(func=cmd_grow)
     ft = common(sub.add_parser("fit", help="which brain fits your machines, how its nights train and where each part "
                                            "runs (--with / --without: what if; --apply: set it)",

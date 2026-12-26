@@ -13,7 +13,7 @@ from typing import Dict, List, Optional, Tuple
 import torch
 import torch.nn as nn
 
-from ..config import Config
+from ..config import Config, born_width
 from ._encoder import build_encoder
 from .modulation import TopDownModulation
 
@@ -52,12 +52,12 @@ def integrates(cfg) -> bool:
 class SlotAttention(nn.Module):
     """Unsupervised competitive grouping of patch tokens into persistent object candidates."""
 
-    def __init__(self, dim: int, num_slots: int, iterations: int, hidden_dim: int):
+    def __init__(self, dim: int, num_slots: int, iterations: int, hidden_dim: int, born: int = 0):
         super().__init__()
         self.dim = dim
         self.num_slots = num_slots
         self.iterations = iterations
-        self.scale = dim**-0.5
+        self.scale = (born or dim) ** -0.5          # at the width it was born at (growth/width.py)
         self.epsilon = 1e-8
 
         self.slot_mu = nn.Parameter(torch.zeros(1, 1, dim))
@@ -131,9 +131,12 @@ class VisualCortex(nn.Module):
         self.mask_token = nn.Parameter(torch.zeros(1, 1, dim))
         nn.init.normal_(self.mask_token, std=0.02)
 
+        # At the width it was born at, the channels it grew since at zero (growth/width.py).
         patch_position = sincos_2d_position(
-            cfg.patches_per_side, cfg.patches_per_side, dim
+            cfg.patches_per_side, cfg.patches_per_side, born_width(cfg)
         )
+        if patch_position.shape[-1] < dim:
+            patch_position = torch.nn.functional.pad(patch_position, (0, dim - patch_position.shape[-1]))
         self.register_buffer("patch_position", patch_position.unsqueeze(0), persistent=False)
 
         # rotary=False on purpose: a patch's position is two-dimensional and is
@@ -146,6 +149,7 @@ class VisualCortex(nn.Module):
         self.top_down = TopDownModulation(dim)
         self.slot_attention = SlotAttention(
             dim=dim,
+            born=born_width(cfg),
             num_slots=cfg.num_object_slots,
             iterations=cfg.slot_iterations,
             hidden_dim=2 * dim,

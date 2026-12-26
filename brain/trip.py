@@ -660,7 +660,9 @@ def pack(life: Path, record: Path, out: Path, the_plan: Dict[str, Any], held: Op
     out.mkdir(parents=True, exist_ok=True)
     roots = {"life": Path(life), "record": Path(record)}
     stripped: Dict[str, Any] = {}                       # what goes in a file's place: bytes, or a file
-    kept: Dict[str, Any] = {"folders": {}, "files": {}, "stores": {}}
+    kept: Dict[str, Any] = {"folders": {}, "files": {}, "stores": {}, "clips": []}
+    # Their voice clips and face crops (brain/memory/clips.py) stay home with the rest of them.
+    clip_folders = [f"{rel}/clips/{pid}" for rel, pids in _held_pids(the_plan).items() for pid in pids]
     for rel, pids in _held_pids(the_plan).items():
         new_json, new_views, counts = strip_people(roots["life"] / rel, pids)
         for name, data in ((PEOPLE_JSON, new_json), (VIEWS, new_views)):
@@ -681,6 +683,14 @@ def pack(life: Path, record: Path, out: Path, the_plan: Dict[str, Any], held: Op
         target = out / TARS[volume]
         with tarfile.open(target, "w", format=tarfile.PAX_FORMAT) as tar:
             for rel, path in walk(volume, roots[volume]):
+                if volume == "life" and any(rel == f or rel.startswith(f + "/") for f in clip_folders):
+                    if path.is_file() and not path.is_symlink():
+                        kept["clips"].append(rel)
+                        if held is not None:
+                            copy = Path(held) / "life" / rel
+                            copy.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.copyfile(path, copy)
+                    continue
                 member = tar.gettarinfo(str(path), arcname=rel)
                 if member is None:                       # a socket: nothing to keep
                     continue
@@ -875,6 +885,12 @@ def put_back(held: Path, life: Path) -> Dict[str, int]:
     kept = json.loads(index.read_text(encoding="utf-8"))
     stores = kept.get("stores") or {}
     restored = set()
+    for rel in kept.get("clips") or []:                # voice clips and face crops, as they were
+        here, before = life / rel, held / "life" / rel
+        if before.exists() and not here.exists():
+            here.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(before, here)
+            counts["restored"] += 1
     for rel, sums in sorted((kept.get("files") or {}).items()):
         here, before = life / rel, held / "life" / rel
         if not before.exists() or not here.parent.exists():
@@ -1241,6 +1257,52 @@ def infancy(host: str, command: Sequence[str], record=None,
     return code
 
 
+#: The share of the rented machine's largest GPU a teacher of its own may take on a trip
+#: (``--teacher auto``); the rest is the brain's, and ``teacher_max_gb`` holds the teacher to it
+#: (one that would not fit is refused with a reason, never given the brain's memory).
+TEACHER_SHARE = 0.3
+
+
+def trip_teacher(choice: str = "auto", share: float = TEACHER_SHARE,
+                 gpu_gb: Optional[float] = None) -> Tuple[Dict[str, str], str]:
+    """The environment that gives the life on the rented machine a teacher there
+    (``HBP_TEACHER_HERE``: read by ``LifespanTrainer`` in every process the trip starts, never
+    written into its config, so the teacher it has at home is the one it comes home with), and
+    what was chosen in words. Its teacher at home is on a GPU PC of the house, out of reach on a
+    trip, so without one its nights there would read without distillation. ``choice``: ``auto``
+    (the largest of the family that fits ``share`` of the machine's largest GPU, measured there
+    unless ``gpu_gb`` says: ``brain/teachers.py``, ``largest_teacher``; the family's chat models
+    share the brain's vocabulary), ``home`` (none: its own setting), or a model of the family."""
+    from brain import teachers
+    from brain.training import TEACHER_HERE, TEACHER_HERE_GB
+
+    if choice in ("home", "none", ""):
+        return {}, "its own setting (its teacher at home is out of reach)"
+    if gpu_gb is None:
+        try:
+            import torch
+
+            gpu_gb = max((torch.cuda.get_device_properties(i).total_memory / 1e9
+                          for i in range(torch.cuda.device_count())), default=0.0)
+        except Exception:  # noqa: BLE001 — no torch, no GPU: no teacher here
+            gpu_gb = 0.0
+    room = float(gpu_gb or 0.0) * share
+    if choice == "auto":
+        chosen = teachers.largest_teacher(room, headroom=0.0)
+        if chosen is None:
+            return {}, f"none fits {room:.1f} GB ({share:.0%} of its largest GPU, {gpu_gb or 0:.0f} GB)"
+        name = chosen.name
+    else:
+        if teachers.member(choice) is None:
+            raise TripError(f"--teacher {choice}: not a chat model of the family "
+                            f"({', '.join(m.name for m in teachers.FAMILY)})")
+        name = choice
+    env = {TEACHER_HERE: name}
+    if room > 0:
+        env[TEACHER_HERE_GB] = f"{room:.1f}"
+    return env, f"{name} in 4-bit beside it, at most {room:.1f} GB of its largest GPU"
+
+
 def night_command(checkpoint: str = CHECKPOINT, state: str = STATE, journal: str = JOURNAL,
                   more: Sequence[str] = ()) -> List[str]:
     """night.py's command line for a round on the life's checkpoint, mind state and journal, its
@@ -1300,6 +1362,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     st.add_argument("--socket", default=None, help="the record's writer (default $HBP_RECORD_SOCKET)")
     st.add_argument("--no-wait", action="store_true", help="exit when the stretch ends (default: wait, its "
                                                           "container kept, until ./hbp trip home stops it)")
+    st.add_argument("--teacher", default="auto", help="its teacher there: auto (the largest of the family that "
+                                                       "fits a share of its GPU), home (its own setting), or a model")
     st.add_argument("more", nargs="*", help="more for night.py (after --)")
     inf = sub.add_parser("infancy")
     inf.add_argument("--host", required=True)
@@ -1307,6 +1371,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     inf.add_argument("--socket", default=None, help="the record's writer (default $HBP_RECORD_SOCKET)")
     inf.add_argument("--no-wait", action="store_true", help="exit when its infancy is over (default: wait, its "
                                                             "container kept, until ./hbp trip home stops it)")
+    inf.add_argument("--teacher", default="auto", help="its teacher there (as stretch's)")
     inf.add_argument("more", nargs="*", help="more for run_life.py (after --)")
     args = parser.parse_args(argv)
     try:
@@ -1346,6 +1411,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             from brain.research.recorder import open_writer, writer_socket
 
             record = open_writer(socket_path=args.socket) if writer_socket(args.socket) else None
+            taught, said = trip_teacher(args.teacher)
+            os.environ.update(taught)                    # every night.py it starts reads it
+            print(f"[trip] its teacher there: {said}", flush=True)
             try:
                 rounds = stretch(args.host, _until(args.until), night_command(more=args.more), record=record,
                                  window=Window.parse(args.window))
@@ -1359,6 +1427,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             from brain.research.recorder import open_writer, writer_socket
 
             record = open_writer(socket_path=args.socket) if writer_socket(args.socket) else None
+            taught, said = trip_teacher(args.teacher)
+            os.environ.update(taught)                    # run_life.py reads it
+            print(f"[trip] its teacher there: {said}", flush=True)
             try:
                 code = infancy(args.host, infancy_command(args.days, os.environ.get("LIFE_ARGS", ""),
                                                           more=args.more), record=record)

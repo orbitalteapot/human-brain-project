@@ -45,6 +45,7 @@ import torch.nn.functional as F
 
 from world.api import VERBS
 
+from ..config import born_width
 from ..embodiment.bodies import DESCRIPTOR
 from ..embodiment.scene import BodyInput, build_of
 
@@ -71,6 +72,7 @@ class MotorCortex(nn.Module):
     def __init__(self, cfg):
         super().__init__()
         dim = cfg.model_dim
+        self.scale_width = born_width(cfg)     # its pointer's scale, at the width it was born at
         self.state = nn.Sequential(nn.Linear(2 * dim, dim), nn.GELU(), nn.Linear(dim, dim))
         self.query = nn.Linear(dim, dim)
         self.key = nn.Linear(dim, dim)
@@ -115,7 +117,7 @@ class MotorCortex(nn.Module):
         fixes what it aims at — the recorded choice when learning from it; otherwise the
         most likely target conditions the rest (``act`` samples one instead)."""
         state, options, valid = self._inputs(outputs)
-        scale = 1.0 / math.sqrt(state.shape[-1])
+        scale = 1.0 / math.sqrt(self.scale_width)
         logits = (self.query(state).unsqueeze(1) * self.key(options)).sum(-1) * scale
         logits = logits.float().masked_fill(~valid, -1e4)
         if target is None:
@@ -146,7 +148,7 @@ class MotorCortex(nn.Module):
         """Choose an action: sample (or take the most likely) target first, then the
         rest given it."""
         state, options, valid = self._inputs(outputs)
-        scale = 1.0 / math.sqrt(state.shape[-1])
+        scale = 1.0 / math.sqrt(self.scale_width)
         logits = (self.query(state).unsqueeze(1) * self.key(options)).sum(-1) * scale
         logits = logits.float().masked_fill(~valid, -1e4)
         t = max(float(temperature), 1e-3)

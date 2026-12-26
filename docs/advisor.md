@@ -149,6 +149,16 @@ brain in RAM, or one with ~22 GB of RAM to spare beside the life, runs it. On a 
 advisor stays home, and the life on the rented machine has none (a consult there finds no
 advisor).
 
+### Its model as the being's teacher at night
+
+Its model also teaches the being's reading at night, by default, where no teacher host is placed
+(`brain/night_teacher.py`, docs/growing-up.md, "The night teacher"): a second server on the same
+GGUF, the `night-teacher` service, giving hidden states (`--embeddings --pooling none`), on a card
+of this machine with 3.3 GB free first, else on the advisor's share of the CPU. The two servers map
+one file, so its weights are in RAM once. The life asks it only while what it costs the night's
+training is within the limit `./hbp fit --measure` sets. `./hbp place night-teacher owner:cpu` (or
+`owner:1`, or `off`) changes it; `./hbp fit` shows it under the advisor.
+
 ## Making its file (`./hbp fetch`)
 
 Qwen publishes no GGUF of these models, so the file is made from the maker's own safetensors with

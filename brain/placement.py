@@ -84,6 +84,11 @@ HOSTS = {"senses": "features", "teacher": "teacher", "asr": "asr"}
 NEEDS = {"teacher": "teacher", "senses": "features", "asr": "asr", "people": "people", "brain": "life",
          "advisor": "advisor"}
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
+#: The night teacher's kinds (``brain/night_teacher.py``): the teacher host, the advisor's model under
+#: llama.cpp (the ``night-teacher`` service), or none.
+NIGHT_KINDS = ("host", "llama", "")
+#: The night teacher's service, beside the advisor (deploy/compose.yaml).
+NIGHT_SERVICE = "night-teacher"
 MAX_CARDS = 16
 
 
@@ -183,6 +188,19 @@ def check(plan: object) -> List[str]:
     shards = plan.get("shards", [])
     if not isinstance(shards, list) or not all(isinstance(s, str) and NAME.match(s) for s in shards):
         out.append("shards is a list of machine names")
+    teacher = plan.get("night_teacher")
+    if teacher is not None:
+        if not isinstance(teacher, dict) or (teacher.get("kind") not in NIGHT_KINDS and not teacher.get("off")):
+            out.append(f"night_teacher: an object whose kind is one of {', '.join(k or '(none)' for k in NIGHT_KINDS)}, "
+                       f"or off")
+        elif teacher.get("kind") and not NAME.match(str(teacher.get("machine") or "")):
+            out.append("night_teacher: a machine is a name")
+        elif teacher.get("card") is not None and not (str(teacher["card"]) == "cpu" or (
+                str(teacher["card"]).isdigit() and int(teacher["card"]) < MAX_CARDS)):
+            out.append(f"night_teacher: card is an index (0 to {MAX_CARDS - 1}) or cpu")
+        elif teacher.get("threads") is not None and not (isinstance(teacher["threads"], int)
+                                                         and 0 < teacher["threads"] <= 256):
+            out.append("night_teacher: threads is a whole number of threads (1 or more)")
     return out
 
 
@@ -306,7 +324,8 @@ def brain_cards(entry: dict) -> List[str]:
 
 def card_pins(plan: dict, names: Set[str]) -> Dict[str, str]:
     """This machine's services and the card each is pinned to (an index, ``cpu``): the life on the
-    offload path, the world, the feature host, the recogniser, the teacher."""
+    offload path, the world, the feature host, the recogniser, the teacher, the advisor and its night teacher
+    on a card."""
     out = {}
     for part, entry in placed_here(plan, names).items():
         service = PLACED.get(part)
@@ -315,6 +334,9 @@ def card_pins(plan: dict, names: Set[str]) -> Dict[str, str]:
         if part == "advisor" and str(entry.get("card", "cpu")) == "cpu":
             continue                          # on the CPU: compose.yaml's own advisor, nothing to pin
         out[service] = ",".join(brain_cards(entry)) if part == "brain" else str(entry.get("card", "cpu"))
+    night = night_teacher_here(plan, names)
+    if night is not None and str(night.get("card", "cpu")) != "cpu":
+        out[NIGHT_SERVICE] = str(night["card"])          # its teacher by night: its layers on that card
     return out
 
 
@@ -339,7 +361,7 @@ def cards_overlay(plan: dict, names: Set[str], helper: str) -> Optional[dict]:
         if service in ("features", "asr", "teacher"):
             entry["image"] = f"hbp:{helper}"
             entry["environment"] = {"HBP_DEVICE": "cuda"}
-        if service == "advisor":
+        if service in ("advisor", NIGHT_SERVICE):
             # llama.cpp's CUDA 12 server (code for Pascal), every layer on the card but the routed
             # experts, which stay in RAM (--cpu-moe): docs/advisor.md.
             entry["image"] = _plans().ADVISOR_RUNTIME["images"]["server-cuda"]
@@ -410,12 +432,51 @@ def from_fit(result: dict, chosen: str, mode: str = "") -> dict:
     host = brain["mode"] in ("offload", "cpu")
     plan = {"brain": brain, "roles": roles, "shards": list(placement.get("shards") or []),
             "preset": chosen, "pace": "lockstep" if host else "realtime"}
+    night = placement.get("night_teacher") or {}
+    if night.get("kind") in NIGHT_KINDS:
+        # Its teacher by night (brain/night_teacher.py), a GPU first: on by default where it is placed.
+        plan["night_teacher"] = {k: night[k] for k in ("kind", "machine", "card", "threads") if night.get(k) is not None}
     tuned = result.get("tuning") or {}
     if tuned:
-        # What ./hbp fit --measure found learns the most a second on the path chosen.
+        # What ./hbp fit --measure found learns the most a second on the path chosen, and how much the
+        # night teacher may slow the night's reading there.
         plan["tuning"] = {"night_rows": int((tuned.get("night") or {}).get("rows") or 4),
                           "infancy_beings": int((tuned.get("infancy") or {}).get("beings") or 4)}
+        if (tuned.get("teacher") or {}).get("limit"):
+            plan["tuning"]["night_teacher_limit"] = float(tuned["teacher"]["limit"])
     return plan
+
+
+def set_night_teacher(plan: dict, machine: Optional[dict], card: Optional[int], advisor_machine: str = "") -> dict:
+    """``plan`` with the owner's night teacher (``./hbp place night-teacher MACHINE[:CARD]``, or ``off``
+    with ``machine`` None): the advisor's model on ``machine``'s card or CPU. It runs beside the
+    advisor, whose model file it reads and whose network the life reaches it on, so only on the
+    advisor's machine (``advisor_machine``); ``PlanError`` saying so elsewhere. The plan given is
+    not changed."""
+    new = json.loads(json.dumps(plan))
+    if machine is None:
+        new["night_teacher"] = {"off": True}
+        return new
+    if not advisor_machine:
+        raise PlanError("the night teacher is the advisor's model, and no advisor is placed (./hbp place advisor ...)")
+    if machine.get("name") != advisor_machine:
+        raise PlanError(f"the night teacher runs beside the advisor, on {advisor_machine}: its model file is there, "
+                        f"and the life reaches it on the advisor's own network")
+    why = refusal("advisor", machine, card)
+    if why:
+        raise PlanError(f"the night teacher cannot run on {target_words({'machine': machine['name'], 'card': card_word(card)})}: {why}")
+    threads = int(((entries(plan).get("advisor") or {}).get("threads")) or 2)
+    new["night_teacher"] = {"kind": "llama", "machine": str(machine["name"]), "card": card_word(card), "threads": threads}
+    return new
+
+
+def night_teacher_here(plan: dict, names: Set[str]) -> Optional[dict]:
+    """The night teacher's entry where the plan runs it on this machine as the advisor's model
+    (``kind`` llama), else None."""
+    entry = plan.get("night_teacher") or {}
+    if entry.get("off") or entry.get("kind") != "llama" or entry.get("machine") not in names:
+        return None
+    return entry
 
 
 # ------------------------------------------------------------------ changing it, one part at a time

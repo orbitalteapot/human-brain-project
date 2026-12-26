@@ -837,7 +837,7 @@ In this order:
    `living in real time (2 accelerated day(s) behind it)` when it moves into the world.
 9. Open `http://spark:8080/mind`: its body, needs, regions and thoughts, live (the page
    token: `~/.config/hbp/page-token`). Researchers: `./hbp participants add NAME --role
-   researcher --consent-version 1`, then `./hbp participants handover R01 ~/hbp-handover`
+   researcher --consent-version 2`, then `./hbp participants handover R01 ~/hbp-handover`
    (their join token and the research token, to give them), and the visitors file to the
    world PC ([operations.md](operations.md), section 6).
 10. **Visit it**: from your PC, with the repository cloned there (no `./hbp setup` and no

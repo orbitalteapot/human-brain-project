@@ -44,13 +44,17 @@ def _position_table(length: int, dim: int, device: torch.device, dtype: torch.dt
 
 
 def sinusoidal_position(
-    length: int, dim: int, device: torch.device, dtype: torch.dtype
+    length: int, dim: int, device: torch.device, dtype: torch.dtype, born: int = 0
 ) -> torch.Tensor:
     """Deterministic 1-D positions, ``[1, length, dim]``.
 
     Unlearned, so sequences longer than anything seen in training still get sensible
-    positions — which matters for audio, where utterance length varies freely.
+    positions — which matters for audio, where utterance length varies freely. ``born``: the
+    width the brain was born at, when it grew wider since (``config.born_width``): its positions
+    are that width's table, the channels it grew at zero, so it reads them as it did.
     """
+    if born and born < dim:
+        return torch.nn.functional.pad(_position_table(length, born, device, dtype), (0, dim - born))
     return _position_table(length, dim, device, dtype)
 
 

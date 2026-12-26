@@ -573,7 +573,7 @@ class Soak:
 
         for name in (STAYS, LEAVES):
             code = participants.main(["--root", str(self.record_root), "--visitors-file", str(self.visitors_file),
-                                      "add", name, "--role", "researcher", "--consent-version", "1"])
+                                      "add", name, "--role", "researcher", "--consent-version", "2"])
             assert code == 0, f"could not register {name}"
 
     def args(self):
