@@ -319,3 +319,397 @@ def test_a_full_disk_pauses_the_life_loudly_and_it_lives_on_once_there_is_room(t
     recorder.close()                                       # room again: to disk, and archived
     (day,) = day_frames.days(day_frames.archive_root())
     assert sum(e["frames"] for e in day.entries()) == 8
+
+
+# ------------------------------------------------------------------ the nightly backup
+SSH = r'''#!{python}
+"""A stand-in for ssh: logs what it was asked, and runs it here (the backup machine is a folder
+of this machine, its path the same here as there)."""
+import json, os, subprocess, sys
+args = sys.argv[1:]
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(json.dumps(["ssh", *args]) + "\n")
+i = 0
+while i < len(args) and args[i].startswith("-"):
+    i += 2 if args[i] in ("-p", "-o", "-i", "-J", "-l") else 1
+script = " ".join(args[i + 1:])
+sys.exit(subprocess.run(["sh", "-c", script]).returncode)
+'''
+
+RSYNC = r'''#!{python}
+"""A stand-in for rsync: logs what it was asked, and copies as rsync -a would between folders of
+this machine (USER@HOST: taken off), with --link-dest (an unchanged file a hard link to the night
+before's, not itemized), --delete, --files-from, --dry-run, --checksum, and --itemize-changes'
+lines. FAKE_CORRUPT=NAME: a file whose path ends so is damaged on the backup after it is copied;
+FAKE_GROW=NAME: a source file whose path ends so is written to again as it is copied."""
+import hashlib, json, os, shutil, sys
+args = sys.argv[1:]
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(json.dumps(["rsync", *args]) + "\n")
+dry = checksum = delete = False
+link = files = None
+paths = []
+i = 0
+while i < len(args):
+    a = args[i]
+    if a == "-e":
+        i += 2
+        continue
+    if a in ("--dry-run", "-n"):
+        dry = True
+    elif a in ("--checksum", "-c"):
+        checksum = True
+    elif a == "--delete":
+        delete = True
+    elif a.startswith("--link-dest="):
+        link = a.split("=", 1)[1]
+    elif a.startswith("--files-from="):
+        files = a.split("=", 1)[1]
+    elif not a.startswith("-"):
+        paths.append(a)
+    i += 1
+src, dst = (p.split(":", 1)[1] if ":" in p and not p.startswith("/") else p for p in paths)
+src, dst = src.rstrip("/"), dst.rstrip("/")
+link = os.path.normpath(os.path.join(dst, link)) if link else None
+
+def digest(path):
+    with open(path, "rb") as handle:
+        return hashlib.sha256(handle.read()).hexdigest()
+
+def same(a, b):
+    sa, sb = os.stat(a), os.stat(b)
+    if sa.st_size != sb.st_size:
+        return False
+    return digest(a) == digest(b) if checksum else int(sa.st_mtime) == int(sb.st_mtime)
+
+if files:
+    rels = [l.strip() for l in open(files) if l.strip()]
+else:
+    rels = sorted(os.path.relpath(os.path.join(h, f), src) for h, _, fs in os.walk(src) for f in fs)
+for rel in rels:
+    s, d = os.path.join(src, rel), os.path.join(dst, rel)
+    if not os.path.isfile(s):
+        continue
+    if os.path.isfile(d) and same(s, d):
+        continue
+    if dry:
+        print((">f.st...... " if os.path.exists(d) else ">f+++++++++ ") + rel)
+        continue
+    os.makedirs(os.path.dirname(d), exist_ok=True)
+    before = link and os.path.join(link, rel)
+    if before and not os.path.exists(d) and os.path.isfile(before) and same(s, before):
+        os.link(before, d)
+        continue
+    print((">f.st...... " if os.path.exists(d) else ">f+++++++++ ") + rel)
+    if os.path.exists(d):
+        os.unlink(d)
+    shutil.copy2(s, d)
+    if os.environ.get("FAKE_CORRUPT") and rel.endswith(os.environ["FAKE_CORRUPT"]):
+        with open(d, "r+b") as handle:
+            handle.write(b"XX")
+    if os.environ.get("FAKE_GROW") and rel.endswith(os.environ["FAKE_GROW"]):
+        with open(s, "ab") as handle:
+            handle.write(b"written as it was copied\n")
+        os.utime(s, (4e9, 4e9))
+if delete and not files and not dry and os.path.isdir(dst):
+    for h, _, fs in os.walk(dst):
+        for f in fs:
+            rel = os.path.relpath(os.path.join(h, f), dst)
+            if not os.path.exists(os.path.join(src, rel)):
+                os.unlink(os.path.join(h, f))
+                print("*deleting   " + rel)
+'''
+
+
+@pytest.fixture()
+def standins(tmp_path, monkeypatch):
+    """ssh and rsync stand-ins first on PATH; returns the log of what they were asked."""
+    import json
+    import sys
+
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    for name, text in (("ssh", SSH), ("rsync", RSYNC)):
+        (folder / name).write_text(text.replace("{python}", sys.executable))
+        (folder / name).chmod(0o755)
+    log = tmp_path / "standins.jsonl"
+    log.write_text("")
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_LOG", str(log))
+    monkeypatch.delenv("FAKE_CORRUPT", raising=False)
+    monkeypatch.delenv("FAKE_GROW", raising=False)
+    return lambda: [json.loads(line) for line in log.read_text().splitlines()]
+
+
+def _sources(root: Path) -> Path:
+    """What the backup container sees: a folder per volume, and the owner's settings."""
+    from brain.research.record import ResearchRecord
+
+    clone = root / "life-home" / "human-brain-project"
+    (clone / "checkpoints" / "memory" / "lifelog").mkdir(parents=True)
+    (clone / "checkpoints" / "life.pt").write_bytes(os.urandom(4096))
+    (clone / "checkpoints" / "memory" / "lifelog" / "rows.jsonl").write_text('{"text": "hello"}\n')
+    (root / "life-home" / "day-frames" / "2027-01-04").mkdir(parents=True)
+    (root / "life-home" / "day-frames" / "2027-01-04" / "000001.mp4").write_bytes(os.urandom(2048))
+    with ResearchRecord(root / "record") as record:
+        record.event("heard", {"text": "hello there", "speaker": "Anna"}, who="Anna")
+    (root / "record-home").mkdir()
+    (root / "record-home" / "anchor-key").write_text("k")
+    (root / "settings").mkdir()
+    (root / "settings" / "hbp.json").write_text("{}")
+    return root
+
+
+def _job(tmp_path: Path, clock, keep: int = 30, full=None):
+    from brain import backup
+
+    target = backup.Target("", "nas.lan", str(tmp_path / "nas" / "hbp"))
+    return backup.Job(tmp_path / "sources", target, tmp_path / "state", keep=keep, clock=clock, full=full,
+                      log=lambda line: None)
+
+
+def test_the_nightly_backup_keeps_30_nights_linked_checked_and_says_when(tmp_path, standins):
+    """Every night, after the night, everything goes to the backup machine as a night of its own:
+    a file unchanged since the night before is a hard link to it there, every night is checked
+    (the files sent, the whole record, the record's chain on the backup's copy), only a whole
+    night is named, and the newest 30 are kept. ./hbp status says when the last good one was,
+    and warns once it is older than 36 hours."""
+    import datetime as dt
+    import json
+
+    from brain import backup
+
+    sources = _sources(tmp_path / "sources")
+    lifelog = sources / "life-home" / "human-brain-project" / "checkpoints" / "memory" / "lifelog" / "rows.jsonl"
+    start = dt.datetime(2027, 1, 5, 5, 20)
+    for night in range(33):
+        now = (start + dt.timedelta(days=night)).timestamp()
+        with lifelog.open("a") as handle:                      # the day's lifelog grows
+            handle.write(json.dumps({"night": night}) + "\n")
+        outcome = _job(tmp_path, lambda now=now: now).run()
+        assert outcome["ok"], outcome.get("problem")
+    nas = tmp_path / "nas" / "hbp"
+    kept = sorted(p.name for p in nas.iterdir())
+    assert kept == [(start + dt.timedelta(days=n - 1)).date().isoformat() for n in range(3, 33)], "30 nights"
+    first, second = nas / kept[0], nas / kept[1]
+    model = "life-home/human-brain-project/checkpoints/life.pt"
+    assert (first / model).stat().st_ino == (second / model).stat().st_ino, "unchanged: one copy, linked"
+    assert (first / model).read_bytes() == (sources / model.split("/", 1)[0] / model.split("/", 1)[1]).read_bytes()
+    log = "life-home/human-brain-project/checkpoints/memory/lifelog/rows.jsonl"
+    assert (first / log).read_text() != (second / log).read_text(), "what changed: a night's own copy"
+    assert (nas / kept[-1] / "settings" / "hbp.json").exists() and (nas / kept[-1] / "record-home").is_dir()
+    summary = json.loads((nas / kept[-1] / backup.SUMMARY).read_text())
+    assert summary["checks"]["record"].startswith("intact") and summary["previous"] == kept[-2]
+
+    status = backup.read_status(tmp_path / "state")
+    assert status["last_good"]["night"] == kept[-1] and len(status["nights"]) == 30
+    assert len((tmp_path / "state" / backup.HISTORY).read_text().splitlines()) == 33
+    last = (start + dt.timedelta(days=32)).timestamp()
+    line, warn = backup.describe_status(status, now=last + 3600)
+    assert not warn and line.startswith("last good backup: 2027-02-06 05:20,") and "30 nights kept" in line
+    line, warn = backup.describe_status(status, now=last + 40 * 3600)
+    assert warn and "WARNING: no good backup for 40 hours" in line
+    assert backup.describe_status({}, now=last)[1], "none at all is warned of too"
+    calls = standins()
+    assert any("--link-dest=../" + kept[-2] in " ".join(c) for c in calls if c[0] == "rsync")
+    assert all(f"--rsync-path={backup.FAKE_SUPER}" in c for c in calls if c[0] == "rsync"), "owners kept there"
+
+
+def test_a_backup_that_does_not_check_is_never_named_and_says_so(tmp_path, standins, monkeypatch):
+    """A file that reaches the backup damaged fails the night: nothing is named after it, the
+    night before stays the last good one, and the failure is in status.json (and so in ./hbp
+    status and check) and said for the record. A file the life writes as it is copied is sent
+    again and still checks."""
+    import datetime as dt
+
+    from brain import backup
+
+    _sources(tmp_path / "sources")
+    night1 = dt.datetime(2027, 1, 5, 5, 20).timestamp()
+    assert _job(tmp_path, lambda: night1).run()["ok"]
+    model = tmp_path / "sources" / "life-home" / "human-brain-project" / "checkpoints" / "life.pt"
+    model.write_bytes(os.urandom(4096))                    # the night's save: a new brain
+    os.utime(model, (night1 + 3600, night1 + 3600))
+    monkeypatch.setenv("FAKE_CORRUPT", "life.pt")
+    said = []
+    job = _job(tmp_path, lambda: night1 + 86400)
+    job.log = said.append
+    outcome = job.run()
+    assert not outcome["ok"] and "not what was sent" in outcome["problem"]
+    assert sorted(p.name for p in (tmp_path / "nas" / "hbp").iterdir()) == [".partial-2027-01-05", "2027-01-04"]
+    status = backup.read_status(tmp_path / "state")
+    line, warn = backup.describe_status(status, now=night1 + 86400 + 60)
+    assert warn and "FAILED" in line and status["last_good"]["night"] == "2027-01-04"
+    assert any("NOT backed up" in s for s in said), "said for the record (here: no writer, so in the log)"
+
+    monkeypatch.delenv("FAKE_CORRUPT")
+    monkeypatch.setenv("FAKE_GROW", "rows.jsonl")              # the lifelog grows as it is copied
+    lifelog = tmp_path / "sources" / "life-home" / "human-brain-project" / "checkpoints" / "memory" / "lifelog"
+    with (lifelog / "rows.jsonl").open("a") as handle:
+        handle.write('{"text": "a new day"}\n')
+    os.utime(lifelog / "rows.jsonl", (night1 + 80000, night1 + 80000))
+    outcome = _job(tmp_path, lambda: night1 + 2 * 86400).run()
+    assert outcome["ok"] and outcome["checks"]["sent again (written while copied)"] == 1
+    assert sorted(p.name for p in (tmp_path / "nas" / "hbp").iterdir()) == ["2027-01-04", "2027-01-06"], \
+        "the failed night's partial copy is gone once a later one is whole"
+
+
+def test_the_records_chain_is_walked_on_the_backups_own_copy(tmp_path, standins):
+    """The record goes on being written after the night is copied: the backup's day file is then a
+    shorter copy of the Spark's, fetched back and walked in its place. A backup whose copy of the
+    record was changed is not intact."""
+    import datetime as dt
+    import json
+
+    from brain import backup
+    from brain.research.record import ResearchRecord
+
+    _sources(tmp_path / "sources")
+    now = dt.datetime(2027, 1, 5, 5, 20).timestamp()
+    job = _job(tmp_path, lambda: now)
+    assert job.run()["ok"]
+    with ResearchRecord(tmp_path / "sources" / "record") as record:      # the life lives on
+        record.event("said", {"text": "good morning", "to": "Anna"}, who="entity")
+    checks = job.verify_record("2027-01-04")
+    assert checks["record"].startswith("intact: 3 rows") and checks["record_days_fetched"] == 1
+    day = next((tmp_path / "nas" / "hbp" / "2027-01-04" / "record" / "days").glob("*.jsonl"))
+    rows = [json.loads(line) for line in day.read_text().splitlines()]
+    rows[-1]["data"]["text"] = "something else"
+    day.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    with pytest.raises(backup.BackupFailed, match="not intact"):
+        job.verify_record("2027-01-04")
+
+
+def test_the_backup_waits_for_the_night_to_end(tmp_path):
+    """At 05:20 a night that overran is still running: the backup waits for its ledger to say it
+    ended (or, after three hours, backs up what it saved, and says so)."""
+    import datetime as dt
+    import json
+
+    from brain import backup
+
+    ledger = tmp_path / "life.pt.night.json"
+    ledger.write_text(json.dumps({"night": "2027-01-14", "state": "began"}))
+    now = [dt.datetime(2027, 1, 15, 5, 20).timestamp()]
+    waits = []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        if len(waits) == 3:
+            ledger.write_text(json.dumps({"night": "2027-01-14", "state": "ended", "how": "finished"}))
+
+    job = backup.Job(tmp_path, backup.Target("", "nas", "/x"), tmp_path / "state", clock=lambda: now[0],
+                     log=lambda line: None)
+    assert job.wait_for_the_night(ledger, sleep=sleep) == "2027-01-14" and len(waits) == 3
+    ledger.write_text(json.dumps({"night": "2027-01-14", "state": "began"}))
+    said = []
+    job.log = said.append
+    assert job.wait_for_the_night(ledger, wait_hours=0.05, sleep=lambda s: None) == "2027-01-14"
+    assert "has not ended after" in said[-1]
+
+
+def _load_hbp():
+    import importlib.machinery
+    import importlib.util
+    import sys
+
+    loader = importlib.machinery.SourceFileLoader("hbp_data_kept", str(REPO / "hbp"))
+    spec = importlib.util.spec_from_loader("hbp_data_kept", loader)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["hbp_data_kept"] = module
+    loader.exec_module(module)
+    return module
+
+
+def _hbp_run(hbp, tmp_path, monkeypatch, *argv):
+    monkeypatch.setenv("HBP_HOME", str(tmp_path / "hbp"))
+    ran = []
+    real = hbp.Docker.__init__
+
+    def recording(self, dry=False, verbose=False):
+        real(self, dry=True, verbose=False)
+        ran.append(self)
+
+    monkeypatch.setattr(hbp.Docker, "__init__", recording)
+    code = hbp.main(list(argv))
+    return code, [command for docker in ran for command in docker.ran]
+
+
+def test_hbp_schedules_the_nightly_backup_on_the_home_network_only(tmp_path, monkeypatch, capsys):
+    """./hbp backup --schedule nightly --to USER@HOST:PATH: a machine of the house only, never an
+    address on the internet; its clock, its network and the door's relay to that machine's ssh
+    come with it; --off takes them away, and the nights already there stay."""
+    hbp = _load_hbp()
+    _hbp_run(hbp, tmp_path, monkeypatch, "setup", "spark", "--yes", "--owner-name", "Kari", "--no-build", "--cpu",
+             "--owner-uid", "1000:1000", "--world", "worldpc")
+    with pytest.raises(SystemExit, match="never over the internet"):
+        _hbp_run(hbp, tmp_path, monkeypatch, "backup", "--schedule", "nightly", "--to", "me@93.184.216.34:/backups")
+    _hbp_run(hbp, tmp_path, monkeypatch, "backup", "--schedule", "nightly", "--to", "me@192.168.1.20:/backups/hbp")
+    home = tmp_path / "hbp"
+    cfg = hbp.load(home)
+    assert cfg["backup"]["to"] == "me@192.168.1.20:/backups/hbp" and cfg["backup"]["keep"] == 30
+    assert "backup" in hbp.role_profiles(cfg) and "backup" in cfg["nets"]
+    env = (home / "compose.env").read_text()
+    assert "HBP_BACKUP_TO=me@192.168.1.20:/backups/hbp" in env and f"HBP_BACKUP_VIA=backup-host:{hbp.BACKUP_RELAY}" in env
+    door = (home / "door.conf").read_text()
+    gateway = hbp.net_hosts(cfg["nets"]["backup"])[0]
+    assert f"listen {gateway}:{hbp.BACKUP_RELAY}; allow {cfg['nets']['backup']}; deny all;" in door
+    assert "proxy_pass 192.168.1.20:22;" in door
+    out = capsys.readouterr().out
+    assert "restrict" in out and "authorized_keys" in out and "the last 30 nights" in out
+    lines, warn = hbp.data_lines(cfg, home, hbp.Docker(dry=True))
+    assert warn and lines[0] == "nightly backup: last good backup: none yet. WARNING: no good backup yet"
+    _hbp_run(hbp, tmp_path, monkeypatch, "backup", "--off")
+    cfg = hbp.load(home)
+    assert not cfg["backup"]["to"] and "backup" not in hbp.role_profiles(cfg)
+    assert "proxy_pass 192.168.1.20:22" not in (home / "door.conf").read_text()
+    lines, warn = hbp.data_lines(cfg, home, hbp.Docker(dry=True))
+    assert not warn and "none set" in lines[0], "said, and noted by check, not a fault"
+    report = hbp.Report()
+    hbp.check_kept(cfg, home, hbp.Docker(dry=True), report)
+    assert report.rows == [("nightly backup", "note", lines[0][len("nightly backup: "):])]
+
+
+def test_hbp_restores_a_chosen_night_settings_first_on_a_new_machine(tmp_path, monkeypatch, standins, capsys):
+    """./hbp restore --from USER@HOST:PATH --night DATE: that night (not the newest), its
+    settings first where there are none (a new disk), then each volume filled from it as root,
+    owners kept (fake-super), the volume emptied first; refused where a life lives, unless --force."""
+    import datetime as dt
+    import shlex
+    import subprocess
+
+    hbp = _load_hbp()
+    _hbp_run(hbp, tmp_path, monkeypatch, "setup", "spark", "--yes", "--owner-name", "Kari", "--no-build", "--cpu",
+             "--owner-uid", "1000:1000", "--world", "worldpc")
+    sources = _sources(tmp_path / "sources")
+    (sources / "settings" / "hbp.json").write_text((tmp_path / "hbp" / "hbp.json").read_text())
+    model = sources / "life-home" / "human-brain-project" / "checkpoints" / "life.pt"
+    states = {}
+    for n in range(3):
+        model.write_bytes(f"brain of night {n}".encode())
+        now = dt.datetime(2027, 1, 5 + n, 5, 20).timestamp()
+        os.utime(model, (now - 1200, now - 1200))          # saved at the night's end
+        assert _job(tmp_path, lambda now=now: now).run()["ok"]
+        states[dt.date(2027, 1, 4 + n).isoformat()] = model.read_bytes()
+    import shutil
+
+    shutil.rmtree(tmp_path / "hbp")                        # the Spark's disk was lost
+    monkeypatch.setattr(hbp, "missing_images", lambda cfg, docker: [])
+    source = f"me@nas.lan:{tmp_path / 'nas' / 'hbp'}"
+    with pytest.raises(SystemExit, match="No night 2027-02-01"):
+        _hbp_run(hbp, tmp_path, monkeypatch, "restore", "--from", source, "--night", "2027-02-01")
+    code, ran = _hbp_run(hbp, tmp_path, monkeypatch, "restore", "--from", source, "--night", "2027-01-05")
+    assert code == 0 and hbp.load(tmp_path / "hbp")["owner"]["name"] == "Kari"
+    out = capsys.readouterr().out
+    assert "Your settings and tokens are back" in out and "Restored the night 2027-01-05" in out
+    fills = [c for c in ran if c[:3] == ["docker", "run", "--rm"] and "--network" in c and "host" in c]
+    assert [c[c.index("-v") + 1].split(":")[0] for c in fills] == ["hbp_life-home", "hbp_record", "hbp_record-home"]
+    script = fills[0][-1]
+    assert script.split(" && ")[0].endswith("find /v -mindepth 1 -delete") and "--fake-super" in script
+    # What the container would run, here: the night of the 5th's brain comes back, not the newest.
+    restored = tmp_path / "restored"
+    restored.mkdir()
+    fetch = script.split(" && ", 1)[1].replace(" /v/", f" {restored}/")
+    assert subprocess.run(["sh", "-c", fetch]).returncode == 0
+    assert (restored / "human-brain-project" / "checkpoints" / "life.pt").read_bytes() == states["2027-01-05"]
+    assert shlex.quote(f"me@nas.lan:{tmp_path / 'nas' / 'hbp'}/2027-01-05/life-home/") in script

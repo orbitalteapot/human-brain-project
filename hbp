@@ -21,7 +21,10 @@ brings it back (docs/trips.md). `./hbp offline` says how to cut this machine off
 fetch` and `./hbp up` have run (all but the gateway's own way out). `./hbp add` adds a machine
 and the roles it can run; `./hbp grow` grows the core into what the Spark now has.
 `./hbp visit` runs the Godot visit client on the PC you visit from (a desktop program, not a
-container), with your own join token: it needs no Docker there, only the repository. `./hbp fit`
+container), with your own join token: it needs no Docker there, only the repository.
+`./hbp backup --schedule nightly --to USER@HOST:PATH` backs everything up every night, after the
+night, to another machine of the house (brain/backup.py; `./hbp status` says when the last good one
+was), and `./hbp restore --from USER@HOST:PATH --night YYYY-MM-DD` brings a night back (docs/data.md). `./hbp fit`
 says which brain fits the machines there are (and --with / --without others), where each part
 runs and how its nights train; --apply sets it (docs/hardware.md, "Fit it to your machines").
 
@@ -57,7 +60,7 @@ REPO = Path(__file__).resolve().parent
 DEPLOY = REPO / "deploy"
 COMPOSE = DEPLOY / "compose.yaml"
 ROLES = ("spark", "world", "gpu", "gateway", "anchors", "all")
-NETS = ("life", "page", "record", "web", "world", "relay")
+NETS = ("life", "page", "record", "web", "world", "relay", "backup")
 #: Where the networks' /24s are taken from (each checked against the machine's own routes
 #: and Docker's networks first).
 POOL = ipaddress.ip_network("10.231.0.0/16")
@@ -68,6 +71,11 @@ DOOR_HEALTH = 18079
 #: The door's port for the record's jobs to the anchors' machine, on the record network's
 #: gateway only (the anchors' machine itself listens on 2222).
 ANCHOR_RELAY = 47422
+#: The door's port for the nightly backup to the backup machine's ssh (brain/backup.py), on the
+#: backup network's gateway only: that container's one way out.
+BACKUP_RELAY = 47423
+#: The nightly backup's folder in the owner's settings (its key, its known host, its outcome).
+BACKUP_STATE = "backup"
 #: The gateway PC's one port for the Spark (world/web_remote.py GATEWAY_PORT): the Spark's door
 #: listens on it on the web relay's network and passes it there.
 GATEWAY_PORT = 47480
@@ -157,6 +165,9 @@ def defaults() -> dict:
                 # address on the core link, the link, this machine's interface and address on it.
                 "core_join": "", "core_spark": "", "core_link": "", "core_iface": "", "core_address": ""},
         "anchors": {"key": "", "from": "", "port": 2222},
+        # The nightly backup (./hbp backup --schedule nightly --to USER@HOST:PATH, brain/backup.py):
+        # where to, when (the house's time, after the night), the nights kept there, the ssh port.
+        "backup": {"to": "", "at": "05:20", "keep": 30, "port": 22},
         # The gateway PC: the Spark's address(es), the only ones it answers (from the join code);
         # the writer of its code changes beside it: on (a key and a model given), the Claude model
         # the owner chose (no default), the budget a night and the prices it is costed at.
@@ -448,6 +459,15 @@ def anchors_target(cfg: dict) -> str:
     return host_port(text.split("@", 1)[-1], cfg["anchors"].get("port") or 2222)
 
 
+def backup_target(cfg: dict) -> str:
+    """The backup machine's ssh, host:port, for the door's relay (empty: no nightly backup)."""
+    text = ((cfg.get("backup") or {}).get("to") or "").strip()
+    if not text or "spark" not in roles_of(cfg):
+        return ""
+    host = text.partition(":")[0].rpartition("@")[2]
+    return host_port(host, int((cfg.get("backup") or {}).get("port") or 22))
+
+
 def gateway_target(cfg: dict) -> str:
     """The gateway PC's host:port, for the door's relay (empty: none, or the gateway is here)."""
     if gateway_mode(cfg) != "relay":
@@ -470,6 +490,11 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
     page_gw, page_ip = net_hosts(nets["page"])
     record_gw, _ = net_hosts(nets["record"])
     relay = {"HBP_NET_RELAY": nets["relay"], "HBP_RELAY_GW": net_hosts(nets["relay"])[0]} if nets.get("relay") else {}
+    backup = cfg.get("backup") or {}
+    backup_env = {"HBP_NET_BACKUP": nets["backup"], "HBP_BACKUP_GW": net_hosts(nets["backup"])[0],
+                  "HBP_BACKUP_TO": backup.get("to") or "", "HBP_BACKUP_AT": backup.get("at") or "05:20",
+                  "HBP_BACKUP_KEEP": backup.get("keep") or 30,
+                  "HBP_BACKUP_VIA": f"backup-host:{BACKUP_RELAY}"} if nets.get("backup") else {}
     var = variant(cfg)
     tag = image_tag(cfg)
     world = cfg["world"]
@@ -517,6 +542,8 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
         "HBP_GATE_MEMORY": cfg["spark"].get("gate_memory") or "16g",
         "HBP_GATE_CPUS": cfg["spark"].get("gate_cpus") or "4",
         **relay,
+        # The nightly backup (brain/backup.py): its network, where to and when.
+        **backup_env,
         # The core link (a core shard here, or the life's way to its shards on the Spark).
         **core_env(cfg),
         # The gateway PC: its one port, and the Spark's address(es), the only ones it answers.
@@ -657,6 +684,13 @@ def door_conf(cfg: dict, docker_nets: Iterable[str] = ()) -> str:
         streams.append(f"""
   # The record's jobs to the anchors' machine (only from the record's network).
   server {{ listen {record_gw}:{ANCHOR_RELAY}; allow {nets['record']}; deny all; proxy_pass {anchors}; }}""")
+    backup = backup_target(cfg)
+    if backup and nets.get("backup"):
+        backup_gw, _ = net_hosts(nets["backup"])
+        streams.append(f"""
+  # The nightly backup to the backup machine's ssh (only from the backup's network).
+  server {{ listen {backup_gw}:{BACKUP_RELAY}; allow {nets['backup']}; deny all; proxy_timeout 6h;
+    proxy_pass {backup}; }}""")
     gateway = gateway_target(cfg)
     if gateway and nets.get("relay"):
         relay_gw, _ = net_hosts(nets["relay"])
@@ -1524,7 +1558,7 @@ def ensure_cdi(cfg: dict, docker: Docker, interactive: bool) -> Optional[str]:
 def role_profiles(cfg: dict) -> List[str]:
     """The compose profiles this machine starts, from its roles and settings: each of
     deploy/compose.yaml's services belongs to one (``gpu`` is the GPU PC's ASR host; ``gate``, ``robot``,
-    ``code-writer``, ``code-relay``, ``people``, ``library``, ``core`` only where they are on)."""
+    ``code-writer``, ``code-relay``, ``people``, ``library``, ``core``, ``backup`` only where they are on)."""
     out: List[str] = []
     roles = roles_of(cfg)
     if "spark" in roles:
@@ -1559,6 +1593,8 @@ def role_profiles(cfg: dict) -> List[str]:
             out.append("core")
     if "anchors" in roles:
         out.append("anchors")
+    if backup_target(cfg):
+        out.append("backup")                                   # the nightly backup (brain/backup.py)
     return out
 
 
@@ -2376,8 +2412,13 @@ def cmd_status(args) -> int:
     behind = images_behind(cfg, docker)
     if behind:
         print(f"\n{behind}")
+    kept, kept_warn = data_lines(cfg, home, docker)      # the nightly backup, and the disk (docs/data.md)
+    if kept:
+        print("\n" + "\n".join(kept))
     stopped: List[str] = []
     unwell = troubles(cfg, home, docker, stopped)
+    if kept_warn:
+        unwell = unwell + [line for line in kept if "WARNING" in line]
     if stopped:
         print(f"\nStopped: {', '.join(stopped)} (./hbp up starts {'it' if len(stopped) == 1 else 'them'} again)")
     if unwell:
@@ -4359,8 +4400,140 @@ def backup_volumes(cfg: dict) -> List[str]:
     return out
 
 
+BACKUP_SOURCE = REPO / "brain" / "backup.py"
+DISKSPACE_SOURCE = REPO / "brain" / "diskspace.py"
+
+
+def _by_path(name: str, path: Path):
+    """A module of the repository loaded by its path (standard library only, as ./hbp)."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(name, str(path))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def backup_module():
+    """brain/backup.py: the nightly backup's own words (where it goes, what it did)."""
+    return _by_path("hbp_backup", BACKUP_SOURCE)
+
+
+def diskspace_module():
+    """brain/diskspace.py: free space, how fast it goes, the days left."""
+    return _by_path("hbp_diskspace", DISKSPACE_SOURCE)
+
+
+def home_addresses(host: str) -> Tuple[List[str], List[str]]:
+    """``host``'s addresses, and those of them that are not the home network's (``HOME_V4``,
+    ``HOME_V6``): the nightly backup goes to a machine of the house, never over the internet."""
+    try:
+        found = sorted({info[4][0] for info in socket.getaddrinfo(host, None)})
+    except OSError:
+        return [], []
+    home = [ipaddress.ip_network(n) for n in (*HOME_V4, *HOME_V6)]
+    away = [a for a in found if not any(ipaddress.ip_address(a.split("%")[0]) in n for n in home
+                                        if n.version == ipaddress.ip_address(a.split("%")[0]).version)]
+    return found, away
+
+
+def backup_target_of(cfg: dict, home: Path, given: str = "", interactive: bool = False):
+    """The backup machine as ./hbp reaches it from this machine (``brain.backup.Target``): ``given``
+    (USER@HOST:PATH) or the scheduled one, with the backup's key and known host where they are."""
+    B = backup_module()
+    user, host, path = B.parse_target(given or (cfg.get("backup") or {}).get("to") or "")
+    import getpass
+
+    state = home / BACKUP_STATE
+    key = state / B.KEY
+    target = B.Target(user or getpass.getuser(), host, path, port=int((cfg.get("backup") or {}).get("port") or 22),
+                      key=str(key) if key.is_file() else "",
+                      known_hosts=str(state / B.KNOWN_HOSTS) if state.is_dir() else "", alias=host)
+    if interactive:
+        target.batch = False
+    return target
+
+
+def schedule_backup(args) -> int:
+    """./hbp backup --schedule nightly --to USER@HOST:PATH (or --off, or --now): the nightly backup
+    (brain/backup.py) to another machine of the house, by the Spark's clock after the night. It
+    makes the backup's own ssh key, says how to let it in there, tries the connection, and saves
+    the setting; ./hbp up starts its clock."""
+    cfg, home, docker = prepared(args)
+    if "spark" not in roles_of(cfg):
+        raise SystemExit("The nightly backup runs on the Spark, where the life and its record are.")
+    B = backup_module()
+    state = home / BACKUP_STATE
+    if args.off:
+        was = cfg["backup"].get("to") or ""
+        cfg["backup"]["to"] = ""
+        save(cfg, home)
+        render(cfg, home, docker_subnets(docker))
+        docker.run([*compose(cfg, home, [*role_profiles(cfg), "backup"]), "rm", "-sf", "backup"], check=False)
+        print("No nightly backup any more" + (f": the nights already at {was} stay there, as they are."
+                                             if was else "."))
+        return 0
+    if args.now:
+        if not cfg["backup"].get("to"):
+            raise SystemExit("No nightly backup is set: ./hbp backup --schedule nightly --to USER@HOST:PATH first.")
+        done = docker.run([*compose(cfg, home, role_profiles(cfg)), "run", "--rm", "--no-deps", "backup", "run",
+                           "python", "-m", "brain.backup", "nightly", "--sources", "/srv/hbp/backup-sources",
+                           "--state", "/srv/hbp/backup-state", *(["--full"] if args.full else [])], check=False)
+        print(B.describe_status(B.read_status(state))[0])
+        return done.returncode
+    if args.schedule != "nightly" or not args.to:
+        raise SystemExit("./hbp backup --schedule nightly --to USER@HOST:PATH (a machine of the house: the 32 GB "
+                         "PC, a NAS), or --off")
+    try:
+        user, host, path = B.parse_target(args.to)
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+    found, away_ = home_addresses(host)
+    if away_ or (not found and not args.yes):
+        raise SystemExit(f"{host} is {'at ' + ', '.join(away_) if away_ else 'not found here'}: the nightly backup "
+                         f"goes to a machine of the house, on the home network, never over the internet. Give its "
+                         f"name or address on the home network.")
+    import getpass
+
+    user = user or getpass.getuser()
+    state.mkdir(parents=True, exist_ok=True)
+    os.chmod(state, 0o700)
+    key = state / B.KEY
+    if not key.exists() and not docker.dry:
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", f"hbp-backup@{machine_name(cfg)}",
+                        "-f", str(key)], check=True)
+    cfg["backup"].update(to=f"{user}@{host}:{path}", at=args.at or cfg["backup"].get("at") or "05:20",
+                         keep=int(args.keep or cfg["backup"].get("keep") or B.KEEP),
+                         port=int(args.port or cfg["backup"].get("port") or 22))
+    save(cfg, home)
+    render(cfg, home, docker_subnets(docker))
+    public = (state / (B.KEY + ".pub")).read_text().strip() if (state / (B.KEY + ".pub")).exists() else "(the key)"
+    spark = (cfg["spark"].get("address") or "").strip()
+    only = f'from="{spark}",' if spark else ""
+    print(f"The nightly backup: at {cfg['backup']['at']} (the house's time, after the night), everything ./hbp backup "
+          f"covers to {user}@{host}:{path}, the last {cfg['backup']['keep']} nights kept there.\n\n"
+          f"Let its key in on {host}, once, as {user} (its own key: it can do nothing else from here):\n"
+          f"  echo '{only}restrict {public}' >> ~/.ssh/authorized_keys\n"
+          f"  mkdir -p {path}     # on a disk that keeps extended attributes (ext4, XFS, btrfs, ZFS); rsync installed")
+    target = backup_target_of(cfg, home)
+    test = None if docker.dry or not key.exists() else target.run(f"mkdir -p {shlex.quote(path)} && command -v rsync",
+                                                                  check=False)
+    if test is not None and test.returncode == 0:
+        print(f"\n{host} let it in, and has rsync: ./hbp up starts its clock (./hbp backup --now to make one now).")
+    else:
+        print(f"\nNot let in on {host} yet{': ' + (test.stderr or '').strip()[-200:] if test is not None else ''}. "
+              f"Once it is: ./hbp up (it starts the backup's clock), and ./hbp backup --now to try it.")
+    return 0
+
+
 def cmd_backup(args) -> int:
-    """A stopped life's volumes and your settings into DIR (docs/operations.md, section 9)."""
+    """A stopped life's volumes and your settings into DIR (docs/operations.md, section 9); or the
+    nightly backup's schedule (``schedule_backup``: --schedule nightly --to, --off, --now)."""
+    if args.schedule or args.off or args.now:
+        return schedule_backup(args)
+    if not args.dir:
+        raise SystemExit("./hbp backup DIR (a stopped life, into DIR), or ./hbp backup --schedule nightly --to "
+                         "USER@HOST:PATH (every night, to another machine of the house)")
     cfg, home, docker = prepared(args)
     target = Path(args.dir).expanduser().resolve() / f"hbp-{dt.date.today().isoformat()}"
     if target.exists():                                  # a second backup today: beside the first
@@ -4415,6 +4588,11 @@ def cmd_restore(args) -> int:
     compose would (with its labels, so ./hbp up takes it as its own) and fills it from its tar, as
     root in a container with no network. It ends by saying what to do before ./hbp up: the
     withdrawals made since the backup, again, and the anchors re-baselined."""
+    if args.source:
+        return restore_night(args)
+    if not args.dir:
+        raise SystemExit("./hbp restore DIR (what ./hbp backup DIR wrote), or ./hbp restore --from USER@HOST:PATH "
+                         "--night YYYY-MM-DD (a night of the nightly backup)")
     home = hbp_home()
     source = Path(args.dir).expanduser().resolve()
     if not source.is_dir() or not any(source.glob("*.tar")):
@@ -4451,6 +4629,123 @@ def cmd_restore(args) -> int:
     print(f"Restored. Before the life starts: run every withdrawal made since that backup again{anchors} "
           f"(docs/operations.md, section 9). Then ./hbp up.")
     return 0
+
+
+def restore_night(args) -> int:
+    """./hbp restore --from USER@HOST:PATH [--night YYYY-MM-DD]: one of the nightly backup's nights
+    (the newest without --night) back into this machine's volumes, owners and modes as they were;
+    on a machine with no settings (a new disk), its settings and tokens first (with your own ssh
+    to that machine). Then as ``cmd_restore``: refused, before stopping anything, where a volume
+    already holds a life (unless --force); each volume emptied and filled from that night, as root
+    in a container of the image on this machine's network (straight to the backup machine)."""
+    home = hbp_home()
+    B = backup_module()
+    cfg_now = load(home, required=False) if (home / "hbp.json").exists() else defaults()
+    try:
+        target = backup_target_of(cfg_now, home, args.source, interactive=not (home / BACKUP_STATE / B.KEY).is_file())
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+    try:
+        there = B.nights(target)
+    except B.BackupFailed as error:
+        raise SystemExit(f"The backup machine did not answer: {error}") from None
+    if not there:
+        raise SystemExit(f"No whole night at {args.source}.")
+    chosen = [n for n in there if n.split(".")[0] == args.night] if args.night else there
+    if not chosen:
+        raise SystemExit(f"No night {args.night} at {args.source}; there: {', '.join(there[-10:])}"
+                         + (f" (and {len(there) - 10} older)" if len(there) > 10 else ""))
+    night = chosen[-1]
+    if not (home / "hbp.json").exists():
+        home.mkdir(parents=True, exist_ok=True)
+        os.chmod(home, 0o700)
+        got = subprocess.run(target.rsync("-a", target.remote(f"{night}/settings") + "/", f"{home}/"))
+        if got.returncode != 0 or not (home / "hbp.json").exists():
+            raise SystemExit(f"The night {night}'s settings did not come back ({got.returncode}).")
+        print(f"Your settings and tokens are back in {home} (from the night {night}).")
+        target = backup_target_of(load(home), home, args.source)
+    cfg, home, docker = prepared(args)
+    missing = missing_images(cfg, docker)
+    if missing:
+        raise SystemExit(f"The images are not here yet ({', '.join(missing)}): ./hbp build first (it takes your "
+                         f"settings as they are), then ./hbp restore --from {args.source} --night {night} again.")
+    image = images_for(cfg)[0] if images_for(cfg) else "hbp-anchors:local"
+    held = set(target.run(f"ls -1A {shlex.quote(target.path + '/' + night)}").stdout.split())
+    volumes = [v for v in backup_volumes(cfg) if v in held]
+    taken = [] if args.force else [
+        f"{cfg['project']}_{v}" for v in volumes
+        if docker.run(["docker", "volume", "inspect", f"{cfg['project']}_{v}"], check=False, capture=True).returncode
+        == 0 and docker.output(["docker", "run", "--rm", "--network", "none", "-v", f"{cfg['project']}_{v}:/v:ro",
+                                "--entrypoint", "sh", image, "-c", "ls -A /v | head -1"], check=False).strip()]
+    if taken:
+        raise SystemExit(f"Not restored, nothing stopped: {', '.join(taken)} hold a life already. --force replaces "
+                         f"them with the night {night}'s (everything lived since is lost).")
+    docker.run([*compose(cfg, home, role_profiles(cfg)), "stop"], check=False)
+    state = home / BACKUP_STATE
+    inside = B.Target(target.user, target.host, target.path, port=target.port,
+                      key="/state/key" if (state / B.KEY).is_file() else "", known_hosts="/tmp/known_hosts",
+                      alias=target.alias)
+    for volume in volumes:
+        name = f"{cfg['project']}_{volume}"
+        docker.run(["docker", "volume", "create", "--label", f"com.docker.compose.project={cfg['project']}",
+                    "--label", f"com.docker.compose.volume={volume}", name], capture=True)
+        # As root (every file its owner back), straight from the backup machine, the volume emptied first.
+        fetch = " ".join(shlex.quote(w) for w in inside.rsync("-aH", "--numeric-ids", "--delete",
+                                                             inside.remote(f"{night}/{volume}") + "/", "/v/"))
+        docker.run(["docker", "run", "--rm", "--network", "host", "-v", f"{name}:/v",
+                    *(["-v", f"{state}:/state:ro"] if state.is_dir() else []), "--user", "0:0",
+                    "--entrypoint", "sh", image, "-c",
+                    f"cp /state/known_hosts /tmp/known_hosts 2>/dev/null; find /v -mindepth 1 -delete && {fetch}"])
+    anchors = (", and re-baseline the anchors (./hbp record --net python -m brain.research.anchor rebase ...)"
+               if cfg["spark"].get("anchors") else "")
+    print(f"Restored the night {night} from {args.source}. Before the life starts: run every withdrawal made since "
+          f"that night again{anchors} (docs/operations.md, section 9). Then ./hbp up.")
+    return 0
+
+
+# ------------------------------------------------------------------ what the life keeps: backup and disk
+def docker_disk(docker: Docker) -> Optional[Path]:
+    """Where Docker keeps its volumes on this machine (its root folder), or None when it does not say."""
+    root = docker.output(["docker", "info", "--format", "{{.DockerRootDir}}"], check=False).strip()
+    return Path(root) if root else None
+
+
+def data_lines(cfg: dict, home: Path, docker: Docker, now: Optional[float] = None) -> Tuple[List[str], bool]:
+    """./hbp status's and check's lines on what the life keeps (docs/data.md): the nightly backup
+    (when the last good one was, how big; warned when one failed or it is older than 36 hours, or
+    none is set) and the disk the volumes are on (free, how fast it fills, the days left; warned
+    under 30; none set is said, not warned of). Returns the lines and whether any warns."""
+    lines, warn = [], False
+    if "spark" in roles_of(cfg):
+        B = backup_module()
+        if (cfg.get("backup") or {}).get("to"):
+            line, bad = B.describe_status(B.read_status(home / BACKUP_STATE), now=now)
+        else:                       # not yet chosen: said, not a fault (check notes it)
+            line, bad = ("nightly backup: none set (a failed disk would lose everything): ./hbp backup "
+                         "--schedule nightly --to USER@HOST:PATH (another machine of the house)"), False
+        lines.append(line if line.startswith("nightly") else f"nightly backup: {line}")
+        warn = warn or bad
+    where = docker_disk(docker)
+    if where is not None:
+        D = diskspace_module()
+        total, used, free = D.usage(where)
+        samples = D.Samples(home / "disk.jsonl")
+        samples.add(total, used, free, now=now)
+        rows = samples.read() + D.Samples(home / BACKUP_STATE / "disk.jsonl").read()
+        line, bad = D.describe(total, used, free, _rate_of(D, rows))
+        lines.append(f"disk ({where}): {line}")
+        warn = warn or bad
+    return lines, warn
+
+
+def _rate_of(D, rows: List[dict]) -> Optional[float]:
+    """The rate the disk fills over ``rows`` (samples from ./hbp and from the nightly backup)."""
+    import tempfile as tempfile_
+
+    with tempfile_.TemporaryDirectory() as scratch:
+        together = D.Samples(Path(scratch) / "disk.jsonl")
+        together.path.write_text("".join(json.dumps(r) + "\n" for r in sorted(rows, key=lambda r: r["t"])))
+        return together.rate()
 
 
 # ------------------------------------------------------------------ training trips
@@ -6166,6 +6461,20 @@ def life_growing(cfg: dict, home: Path, docker: Docker) -> str:
     return ""
 
 
+def check_kept(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
+    """./hbp check's rows on what the life keeps (``data_lines``): the nightly backup (red when it
+    failed or is older than 36 hours; a note when none is set on the Spark) and the disk (red under
+    30 days left at the rate it fills, or under the life's floor)."""
+    lines, _ = data_lines(cfg, home, docker)
+    for line in lines:
+        name, _, detail = line.partition(": ") if line.startswith("disk") else ("nightly backup", "", line)
+        detail = detail[len("nightly backup: "):] if detail.startswith("nightly backup: ") else detail
+        if detail.startswith("none set"):
+            report.note(name, detail)
+        else:
+            report.add(name, "WARNING" not in detail, detail)
+
+
 def cmd_check(args) -> int:
     """./hbp check: whether this machine's part is as it should be, one row each. Its images; on
     the Spark the life and its boundaries (``check_spark``); its card's plan; the core link; its
@@ -6181,6 +6490,7 @@ def cmd_check(args) -> int:
         report.add(f"image {image}", exists, "built" if exists else "missing: ./hbp build")
     if "spark" in roles:
         check_spark(cfg, home, docker, report)
+    check_kept(cfg, home, docker, report)               # the nightly backup, the disk (docs/data.md)
     if "gpu" in roles:
         check_card(cfg, report)
     check_core(cfg, home, docker, report)               # the core link, from this side
@@ -6675,11 +6985,24 @@ anew). --without NAME, this, or all."""))
     up.add_argument("--dirty", action="store_true")
     up.add_argument("--ca-file", default=None)
     up.set_defaults(func=cmd_update)
-    bk = common(sub.add_parser("backup", help="the stopped life's volumes and your settings into DIR"))
-    bk.add_argument("dir")
+    bk = common(sub.add_parser("backup", help="the stopped life's volumes and your settings into DIR; or every "
+                                              "night to another machine of the house (--schedule nightly --to)"))
+    bk.add_argument("dir", nargs="?", default="")
+    bk.add_argument("--schedule", choices=["nightly"], help="back up every night, after the night (brain/backup.py)")
+    bk.add_argument("--to", default="", help="USER@HOST:PATH: the machine of the house, and the folder there")
+    bk.add_argument("--at", default="", help="when, the house's time (default 05:20, after the night)")
+    bk.add_argument("--keep", type=int, default=0, help="the nights kept there (default 30)")
+    bk.add_argument("--port", type=int, default=0, help="its ssh port (default 22)")
+    bk.add_argument("--off", action="store_true", help="no nightly backup any more (the nights there stay)")
+    bk.add_argument("--now", action="store_true", help="the nightly backup, now")
+    bk.add_argument("--full", action="store_true", help="with --now: compare every file, not only tonight's")
+    bk.add_argument("--yes", action="store_true", help="a host not found here now is taken all the same")
     bk.set_defaults(func=cmd_backup)
-    rs = common(sub.add_parser("restore", help="volumes back from a backup folder"))
-    rs.add_argument("dir")
+    rs = common(sub.add_parser("restore", help="volumes back from a backup folder, or from a night of the "
+                                               "nightly backup (--from USER@HOST:PATH --night YYYY-MM-DD)"))
+    rs.add_argument("dir", nargs="?", default="")
+    rs.add_argument("--from", dest="source", default="", help="the nightly backup's USER@HOST:PATH")
+    rs.add_argument("--night", default="", help="the night (YYYY-MM-DD; default the newest)")
     rs.add_argument("--force", action="store_true")
     rs.set_defaults(func=cmd_restore)
     tr = common(sub.add_parser("trip", help="the whole life on a rented machine for a while, then home "
