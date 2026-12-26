@@ -333,7 +333,8 @@ record when the life is not running and no one holds it). So every measure has a
 trajectory across days, each point tied to the checkpoint it measured. Before its fork is
 copied the battery asks the running life to save (above, "Of the life as it is now"), so
 its memory measures are of the life as it woke; the fork's copy is deleted once its rows
-are safe (its record stays; the last 7 battery experiments are kept).
+are safe (its record stays; every battery experiment's record is kept, `--keep N` keeps the
+newest N).
 
 **When: 05:30, every day, after the night** (`deploy/systemd/hbp-battery.timer`; or the
 `deploy/cron/hbp.cron` line). The night (01:00–05:00, its last 15 minutes kept for saving)

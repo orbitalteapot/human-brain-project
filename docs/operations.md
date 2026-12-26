@@ -47,6 +47,8 @@ The everyday ones:
 ./hbp participants withdraw R01 --dry-run     # the life stopped first: ./hbp compose stop life
 ./hbp update                                  # your new commit: the images, and a merge into the life's clone
 ./hbp backup /mnt/backup                       # a stopped life's volumes and your settings
+./hbp backup --schedule nightly --to me@nas.lan:/volume1/hbp   # every night, to another machine (data.md)
+./hbp restore --from me@nas.lan:/volume1/hbp --night 2027-01-14   # a night of it back
 ./hbp trip out --host me@rented --hours 72     # by day: the whole life to a rented machine for a while
 ./hbp trip status                              # where it is; ./hbp trip home brings it back (trips.md)
 ```
@@ -121,6 +123,7 @@ syslog). Use it only while you watch.
 | always | its computer's gateway and the house's SearXNG, on the gateway PC (the 32 GB GPU PC); on the Spark, the web relay that asks it ([computer.md](computer.md), "Where it runs") | `gateway`, `searxng` (`web-net`); `web-relay` | `hbp-web-gateway.service`, `hbp-searxng.service` |
 | 01:00-05:00 | its night, inside the life (diary, relive, consolidate, practice, connect, tune, improve) | `life` | (`hbp-life`) |
 | 05:30 | the daily battery on a fork of the newest checkpoint, on the CPU | `life` (beside it, in its container) | `hbp-battery.timer` |
+| 05:20 | the nightly backup, once the night has ended: everything to another machine of the house, checked; the last 30 nights kept there ([data.md](data.md), "The nightly backup") | `backup` (when set: `./hbp backup --schedule nightly --to USER@HOST:PATH`) | by hand (section 9) |
 | 06:10 (up to 10 min later) | the daily anchor: the record's newest hash and its verified prefix's to another machine, after a routine check of the chain | `record-jobs` | `hbp-anchor.timer` |
 | Sunday 07:20 (up to 10 min later) | the record's whole walk: every row, through every anchor | `record-jobs` | `hbp-verify.timer` |
 
@@ -214,8 +217,10 @@ investigate it ([security-review.md](security-review.md), H1).
 
 ## 3. Every week
 
-**Disk.** `system_check.py` turns red under 60 GiB free beside the checkpoints. Watch the
-growth:
+**Disk.** `./hbp status` says the free space, how fast it fills and the days left, and warns
+under 30 days; `system_check.py` turns red under 60 GiB free beside the checkpoints. Nothing
+is deleted to make room ([data.md](data.md), "When the disk fills"): add disk, or move what is
+old off it. Watch the growth:
 
 ```bash
 df -h /srv/hbp
@@ -226,7 +231,10 @@ sudo du -sh /srv/hbp/research $L/checkpoints $L/experiments $L/workspace $L/corp
 |---|---|
 | the record (`/srv/hbp/research/days`) | 0.43-0.58 GB a day at one state sample a second ([research/capture.md](research/capture.md), "Cost"): about 160-210 GB a year. Never delete or compress day files: the chain is read from `.jsonl` |
 | the checkpoints | rewritten each night (the brain with its optimizer state, about 40 GB for `spark-donor`), plus its logs and memory. Nothing it remembers is rewritten whole: the logs beside the checkpoint hold a day each, their earlier days kept in `<checkpoint>.logs/`; its conversation is appended to `memory/episodes/transcripts/`; its decisions to `<checkpoint>.mind.decisions.log` (the newest 20,000) |
-| battery experiments (`$L/experiments/battery-*`) | records only; the last 7 are kept |
+| battery experiments (`$L/experiments/battery-*`) | records only, every one kept (`--keep N` keeps the newest N) |
+| the brain's history (`$L/checkpoints/history/`) | a checkpoint a night for 7 nights, a week for 52 weeks, a month for good: ~2.7 TB after a year for `spark-donor` ([data.md](data.md), "The brain's history": choose a lighter policy if the disk is smaller) |
+| what it saw (`/srv/hbp/life/day-frames/`) | ~1.2 GB a day, kept for good ([data.md](data.md), "What it saw") |
+| its own output (`/srv/hbp/life/logs/`) | a few MB a day, gzipped, kept |
 | research forks (`$L/experiments/<id>`) | the record of each run; a fork's copy of the life (the weights without optimizer state, its memory) only while it runs, or for a kept fork (`--keep`: the newest two), section 7 |
 
 **The anchors against the other machine.** The morning check reads the local copy. Once
@@ -859,6 +867,19 @@ clone the repository, `./hbp restore DIR` (it brings your settings and tokens ba
 when there are none), `./hbp build` (it says so), `./hbp restore DIR` again, then `./hbp up`.
 Everything below about forgetting and restoring holds the same.
 
+**Every night, by itself** ([data.md](data.md), "The nightly backup"): `./hbp backup
+--schedule nightly --to me@nas.lan:/volume1/hbp` (another machine of the house, on the home
+network only: the 32 GB PC, a NAS), then `./hbp up`. At 05:20, once the night has ended, the
+Spark's `backup` container copies all of the above (the life's home with the brain's history
+and the day's frames, the record and its home, the gateway's state, your settings) to
+`<PATH>/<night>/` with rsync over ssh through the door's relay, unchanged files hard-linked to
+the night before, checks it (the files sent, the whole record by checksum, the record's chain
+on the backup's own copy), and keeps the last 30 nights. `./hbp status` says when the last good
+one was, and warns when one failed or it is older than 36 hours; the record gets a note too.
+Any night comes back with `./hbp restore --from me@nas.lan:/volume1/hbp --night 2027-01-14`
+(on a new disk, your settings first), with everything below about forgetting and restoring.
+It does not stop the life: files it writes during the copy are sent again.
+
 Back up a stopped life, so its stores agree with each other: in a maintenance window,
 `sudo systemctl stop hbp-life hbp-record`, copy (for example `sudo rsync -aHAX /srv/hbp/
 /mnt/backup/hbp-2027-01-05/` to an encrypted disk you keep at home), start again.
@@ -866,9 +887,12 @@ Back up a stopped life, so its stores agree with each other: in a maintenance wi
 **A backup is outside the forgetting.** Everyone forgotten after a backup was made is
 still in it, words, name, voice prints and all. So:
 
-- Keep backups encrypted, at home, on a disk only you hold. Never in a cloud service.
-- Keep a short rotation (for example four weekly backups), so a withdrawn person is
-  gone from every backup within a month. Tell participants how long that is.
+- Keep backups at home, on a disk only you hold (encrypted where you can: the nightly
+  backup's machine holds people's words, voices and faces in the clear). Never in a cloud
+  service.
+- Keep a short rotation, so a withdrawn person is gone from every backup within a month:
+  the nightly backup keeps 30 nights; keep backups made by hand on a rotation as short (for
+  example four weekly ones). Tell participants how long that is.
 - Keep a list of withdrawals outside the backups: pseudonym and date only (the
   registry's `[forgotten] R01` entries). Never their name.
 - **Restoring** brings the forgotten back. Before the life runs on a restored copy, run
@@ -975,12 +999,14 @@ written to the record as a `safety` row.
 **In containers** the paths below are the same inside the containers (the record at
 `/srv/hbp/research` in the writer's, the page's, the record's jobs' and your tools'; the
 life's clone in the life's). On the machine they are Docker volumes, `hbp_<name>` (`docker
-volume ls`): `life-home` (the life's clone, checkpoints, workspace, corpora, its tokens),
+volume ls`): `life-home` (the life's clone, checkpoints and their history, workspace, corpora,
+its tokens; `day-frames/`, what it saw; `logs/`, its own output a file a day),
 `record` (the record), `record-home` (the anchor key), `web-state` (the gateway's audit
 log; on the Spark the web relay's, with every look-up as it left the house; on the gateway PC
 the gateway's, with none), `models`, `world-home` (the world's tokens, visitors file, household). Your own:
 `~/.config/hbp` (`hbp.json`, what compose reads, your page token, the world's tokens and
-your join token, `owner.token`).
+your join token, `owner.token`; `backup/`, the nightly backup's key and outcome). What each
+holds, how fast it grows and what may delete it: [data.md](data.md).
 The anchors' log is append-only even for root: `docker volume rm` refuses it until the
 attribute is lifted (`docker run --rm --cap-add LINUX_IMMUTABLE -v hbp_anchor-home:/v
 --entrypoint chattr hbp-anchors:local -a /v/anchors.jsonl`).

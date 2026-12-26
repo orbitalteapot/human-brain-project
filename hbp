@@ -153,7 +153,11 @@ def defaults() -> dict:
                   # Where the life lives: "house" (its world on the world PC) or "robot" (a robot
                   # body, through the robot role beside it: deploy/compose.robot.yaml; ./hbp body),
                   # and the robot's body file.
-                  "lives_in": "house", "robot_body": ""},
+                  "lives_in": "house", "robot_body": "",
+                  # What it keeps (docs/data.md): the brain's history ("DAYS,WEEKS,MONTHS", "off";
+                  # "" = 7,52,all), its frames ("all" or "sample"; "" = all), and the free space (GB)
+                  # under which it pauses ("" = 10). Set here, then ./hbp up.
+                  "checkpoint_history": "", "day_frames_keep": "", "disk_floor_gb": ""},
         "world": {"kind": "godot", "render": "", "asr": "", "library": "", "people": False, "display": "",
                   "args": ""},
         # The GPU PC's card ("32gb", "16gb", "12gb", "8gb-pascal": brain/machines.py GPU_PCS, what
@@ -595,7 +599,8 @@ def life_env(cfg: dict) -> Dict[str, object]:
     """What life.env holds: the life's command line (LIFE_ARGS: its preset and senses, the owner's
     ``--life-args``, then the code writer's socket, the robot's body and the core shards where those
     are on, so they come after and win), its world (ws://world:8800, or the robot role's socket), its
-    checkpoint and corpora, and the battery's settings."""
+    checkpoint and corpora, the battery's settings, and what it keeps where the owner chose (the
+    brain's history, its frames, the disk's floor: docs/data.md)."""
     spark = cfg["spark"]
     words = ["--preset", spark.get("preset") or "spark-donor", "--modalities", spark.get("modalities") or LIFE_MODALITIES,
              "--corpora", "corpora", "--host", "0.0.0.0", "--port", "8080",
@@ -623,6 +628,10 @@ def life_env(cfg: dict) -> Dict[str, object]:
         "HBP_EXPERIMENTS": f"{LIFE_REPO}/experiments",
         "BATTERY_ARGS": spark.get("battery_args") or "",
         "HBP_BATTERY": "on" if spark.get("battery", True) else "off",
+        # What it keeps, where the owner chose other than the defaults (docs/data.md).
+        **{name: str(spark[key]) for key, name in (("checkpoint_history", "HBP_CHECKPOINT_HISTORY"),
+                                                    ("day_frames_keep", "HBP_DAY_FRAMES_KEEP"),
+                                                    ("disk_floor_gb", "HBP_DISK_FLOOR_GB")) if spark.get(key)},
     }
 
 
