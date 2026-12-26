@@ -7,11 +7,16 @@ holds to the code). Each committed picture must be exactly what the generator dr
 a change to the code a picture shows fails here until the picture is redrawn:
 
     python docs/img/make_illustrations.py
+
+The brain drawn as a human brain (``docs/img/brain-anatomy-*.svg``) is held the same way: it
+is drawn from ``docs/img/brain-map.json`` by ``scripts/brain_anatomy_draw.py``, and redrawn by
+``python scripts/brain_map_draw.py anatomy``.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -31,6 +36,7 @@ def _generator():
 
 
 GENERATOR = _generator()
+import brain_anatomy_draw  # noqa: E402  (scripts/ is on the path: the generator put it there)
 
 
 @pytest.mark.parametrize("theme", GENERATOR.THEMES)
@@ -39,3 +45,11 @@ def test_each_committed_picture_is_what_the_code_draws_now(name, theme):
     committed = (HERE / f"{name}-{theme}.svg").read_text(encoding="utf-8")
     assert GENERATOR.PICTURES[name](theme) == committed, (
         f"docs/img/{name}-{theme}.svg is stale: python docs/img/make_illustrations.py {name}")
+
+
+@pytest.mark.parametrize("theme", brain_anatomy_draw.THEMES)
+def test_the_brain_drawn_as_a_human_brain_is_what_the_code_draws_now(theme):
+    data = json.loads((HERE / "brain-map.json").read_text(encoding="utf-8"))
+    committed = (HERE / f"{brain_anatomy_draw.NAME}-{theme}.svg").read_text(encoding="utf-8")
+    assert brain_anatomy_draw.draw_anatomy(data, theme).render() == committed, (
+        f"docs/img/{brain_anatomy_draw.NAME}-{theme}.svg is stale: python scripts/brain_map_draw.py anatomy")

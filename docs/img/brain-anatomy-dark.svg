@@ -1,0 +1,528 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1360" height="1195" viewBox="0 0 1360 1195" role="img" aria-labelledby="t d"><title id="t">The brain's map as a human brain</title><desc id="d">The brain's map drawn as a human brain, read from docs/img/brain-map.json. On the left side of the brain: Visual cortex, Auditory cortex, Wernicke's area, Broca's area, Prefrontal cortex, Insula, Angular gyrus, Motor cortex. Cut down the middle: Primary visual cortex, Thalamus, Brainstem, Medial prefrontal cortex, Hippocampus, Basal ganglia, Hypothalamus, Amygdala, Cerebellum, Paracentral lobule, Precuneus. Its eyes, ears and mouth, and the frozen DINOv2 and Whisper, are outside it. Not at one place: Inquiry, Scene cortex, Connectome, Bonds, Shared lexicon, Life memory, Episodic store, Event boundaries, Curiosity. Every traced connection is a line between its regions, its kind by colour and dash.</desc><style>text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;}</style>
+<defs><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="7" stroke="#e76624" stroke-width="1.4" stroke-opacity="0.35"/></pattern><marker id="a338ced" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#338ced"/></marker><marker id="a0aac23" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0aac23"/></marker><marker id="a7d8590" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7d8590"/></marker><marker id="ae24d8b" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e24d8b"/></marker><marker id="af0f6fc" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#f0f6fc"/></marker></defs>
+<rect x="0.5" y="0.5" width="1359" height="1194" rx="14" fill="#151b23" stroke="#3d444d" stroke-width="1"/>
+<text x="28.0" y="42.0" font-size="22" font-weight="700" fill="#f0f6fc" text-anchor="start">Its brain, drawn as a human brain</text>
+<text x="28.0" y="66.0" font-size="13.5" fill="#9198a1" text-anchor="start">spark-donor: its 19 regions at the places in a human brain they stand for, and the 110 connections a moment makes between them, as 80 tracts. Read from the code (docs/img/brain-map.json); the</text>
+<text x="28.0" y="85.0" font-size="13.5" fill="#9198a1" text-anchor="start">outlines follow general anatomy. Front is to the left in both views.</text>
+<rect x="12.0" y="98.0" width="663.0" height="558.9" rx="10" fill="#1b222c"/>
+<rect x="685.0" y="98.0" width="663.0" height="558.9" rx="10" fill="#1b222c"/>
+<g transform="translate(64.5,153.1) scale(0.9688)">
+<path d="M318,318 C310,336 296,350 296,370 C296,390 310,402 318,414 C326,428 330,446 332,462 L368,462 C368,440 372,420 380,400 C390,376 396,344 394,316 Z" fill="#1b222c" stroke="#7d8590" stroke-width="1.45"/>
+<path d="M398,316 C418,298 466,292 512,296 C556,300 584,318 582,346 C580,378 546,396 500,398 C456,400 420,388 404,366 C394,352 392,330 398,316 Z" fill="#1b222c" stroke="#7d8590" stroke-width="1.45"/>
+<path d="M408,338 C456,320 530,316 578,334" fill="none" stroke="#7d8590" stroke-width="1.03" stroke-opacity="0.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M404,356 C462,340 534,340 580,354" fill="none" stroke="#7d8590" stroke-width="1.03" stroke-opacity="0.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M414,374 C470,362 530,364 570,378" fill="none" stroke="#7d8590" stroke-width="1.03" stroke-opacity="0.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M432,390 C472,384 520,386 550,392" fill="none" stroke="#7d8590" stroke-width="1.03" stroke-opacity="0.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M182,238 C142,250 94,248 62,232 C38,216 28,184 36,152 C46,104 82,62 140,38 C200,14 290,8 360,16 C450,26 520,60 560,110 C590,150 604,190 596,216 C588,244 558,266 510,282 C456,300 404,318 342,322 C282,326 222,314 190,296 C164,282 150,262 158,250 C164,242 172,238 182,238 Z" fill="#0d1117" stroke="#7d8590" stroke-width="1.75"/>
+<path d="M184,240 C240,224 320,208 392,192 C410,188 422,178 426,160" fill="none" stroke="#9198a1" stroke-width="1.34" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M200,234 C198,226 198,218 202,210" fill="none" stroke="#9198a1" stroke-width="1.34" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M214,232 C220,224 226,218 234,214" fill="none" stroke="#9198a1" stroke-width="1.34" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M340,16 C332,46 322,62 318,86 C314,110 300,124 298,146 C296,168 288,182 286,206" fill="none" stroke="#9198a1" stroke-width="1.34" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M300,20 C294,50 284,76 280,100" fill="none" stroke="#9198a1" stroke-width="1.34" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M276,118 C270,150 260,176 254,208" fill="none" stroke="#9198a1" stroke-width="1.34" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M382,24 C374,58 362,88 356,116 C350,144 340,168 334,194" fill="none" stroke="#9198a1" stroke-width="1.34" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M282,72 C250,72 232,82 200,80 C170,78 140,88 112,102" fill="none" stroke="#9198a1" stroke-width="1.34" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M268,142 C240,140 220,152 190,150 C160,150 134,160 108,172" fill="none" stroke="#9198a1" stroke-width="1.34" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M200,270 C260,258 330,248 400,234 C430,228 448,216 458,198" fill="none" stroke="#9198a1" stroke-width="1.34" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M232,300 C280,292 320,292 372,284 C410,278 440,272 466,264" fill="none" stroke="#9198a1" stroke-width="1.34" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M356,112 C400,114 450,124 498,150 C520,162 536,170 552,176" fill="none" stroke="#9198a1" stroke-width="1.34" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M524,234 C548,232 568,226 586,214" fill="none" stroke="#9198a1" stroke-width="1.34" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M524,68 C528,78 530,88 528,98" fill="none" stroke="#9198a1" stroke-width="1.34" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M88,62 C96,74 98,86 94,98" fill="none" stroke="#9198a1" stroke-width="1.34" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M60,120 C74,126 84,136 86,148" fill="none" stroke="#9198a1" stroke-width="1.34" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="254.4" y="195.7" font-size="11.5" font-weight="700" fill="#9198a1" text-anchor="middle">FRONTAL LOBE</text>
+<text x="502.4" y="217.0" font-size="11.5" font-weight="700" fill="#9198a1" text-anchor="middle">PARIETAL LOBE</text>
+<text x="405.5" y="445.6" font-size="11.5" font-weight="700" fill="#9198a1" text-anchor="middle">TEMPORAL LOBE</text>
+<text x="603.1" y="420.4" font-size="11.5" font-weight="700" fill="#9198a1" text-anchor="middle">OCCIPITAL</text>
+<text x="543.1" y="561.9" font-size="11.5" font-style="italic" fill="#9198a1" text-anchor="middle">cerebellum</text>
+<text x="455.9" y="589.0" font-size="11.5" font-style="italic" fill="#9198a1" text-anchor="start">brainstem</text>
+<g transform="translate(737.5,153.1) scale(0.9688)">
+<path d="M376,296 C398,276 444,270 486,280 C530,290 560,312 558,342 C556,374 524,394 480,396 C438,398 400,386 382,364 C372,350 372,330 376,316 Z" fill="#1b222c" stroke="#7d8590" stroke-width="1.45"/>
+<path d="M392,322 C420,318 446,314 472,312" fill="none" stroke="#7d8590" stroke-width="1.14" stroke-opacity="0.7" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M472,312 C490,302 506,294 522,290" fill="none" stroke="#7d8590" stroke-width="1.14" stroke-opacity="0.7" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M472,312 C496,314 520,320 542,330" fill="none" stroke="#7d8590" stroke-width="1.14" stroke-opacity="0.7" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M472,312 C498,330 518,350 528,372" fill="none" stroke="#7d8590" stroke-width="1.14" stroke-opacity="0.7" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M432,316 C446,304 460,294 478,286" fill="none" stroke="#7d8590" stroke-width="1.14" stroke-opacity="0.7" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M432,318 C452,332 474,346 498,362" fill="none" stroke="#7d8590" stroke-width="1.14" stroke-opacity="0.7" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M412,322 C420,340 434,360 454,378" fill="none" stroke="#7d8590" stroke-width="1.14" stroke-opacity="0.7" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M206,262 C160,258 98,250 64,232 C38,216 28,184 36,152 C46,104 82,62 140,38 C200,14 290,8 360,16 C450,26 520,60 560,110 C590,150 604,190 596,216 C586,246 556,266 514,276 C472,288 422,300 382,306 C342,312 292,316 252,312 C224,310 202,302 196,290 C192,280 198,268 206,262 Z" fill="#0d1117" stroke="#7d8590" stroke-width="1.75"/>
+<path d="M176,238 C142,226 122,196 126,162 C130,124 162,96 214,86 C272,76 332,76 374,84 C394,88 404,70 410,38" fill="none" stroke="#9198a1" stroke-width="1.34" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M478,58 C470,100 454,150 434,198" fill="none" stroke="#9198a1" stroke-width="1.34" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M434,198 C470,208 522,214 580,206" fill="none" stroke="#9198a1" stroke-width="1.34" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M300,14 C298,28 302,42 306,58" fill="none" stroke="#9198a1" stroke-width="1.34" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M444,264 C474,262 522,256 558,246" fill="none" stroke="#9198a1" stroke-width="1.34" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M96,72 C110,84 118,96 116,110" fill="none" stroke="#9198a1" stroke-width="1.34" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M74,170 C92,176 108,186 116,198" fill="none" stroke="#9198a1" stroke-width="1.34" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M280,250 C292,242 334,238 362,246 C370,262 366,276 360,288 C370,300 372,326 364,344 C356,360 352,378 350,398 C348,418 348,438 348,462 L310,462 C310,440 308,420 304,404 C298,388 280,374 274,350 C268,328 266,308 274,292 C280,280 280,262 280,250 Z" fill="#1b222c" stroke="#7d8590" stroke-width="1.45"/>
+<path d="M312,462 C314,476 316,490 318,508 M346,462 C346,476 344,490 342,508" fill="none" stroke="#7d8590" stroke-width="1.45"/>
+<path d="M366,302 L392,320 L364,340 Z" fill="#151b23" stroke="#7d8590" stroke-width="1.03"/>
+<path d="M188,198 C164,198 150,180 152,160 C154,132 182,116 222,112 C282,106 352,108 394,128 C416,140 426,160 416,178 C406,194 386,196 374,186 C362,170 342,152 302,146 C262,142 222,144 202,154 C186,162 180,174 190,184 C196,190 196,196 188,198 Z" fill="#3d444d" stroke="#7d8590" stroke-width="1.24"/>
+<path d="M262,206 C262,190 284,180 310,180 C336,180 352,192 352,208 C352,224 334,234 308,234 C282,234 262,224 262,206 Z" fill="#1b222c" stroke="#7d8590" stroke-width="1.24"/>
+<path d="M226,238 C230,228 248,224 262,230 C276,236 280,250 272,258 C262,266 240,266 230,258 C222,252 222,244 226,238 Z" fill="#1b222c" stroke="#7d8590" stroke-width="1.24"/>
+<path d="M242,266 C240,276 238,284 234,290 C226,292 222,300 228,306 C236,312 248,306 246,296 C244,290 242,282 244,266" fill="#1b222c" stroke="#7d8590" stroke-width="1.24"/>
+<path d="M374,190 C334,180 274,174 244,188 C228,196 222,214 228,238" fill="none" stroke="#7d8590" stroke-width="5.16" stroke-opacity="0.35" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M206,266 C214,262 226,262 234,268" fill="none" stroke="#7d8590" stroke-width="4.13" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="1028.1" y="280.9" font-size="11.5" font-style="italic" fill="#9198a1" text-anchor="middle">corpus callosum</text>
+<text x="979.7" y="249.9" font-size="11.5" font-style="italic" fill="#9198a1" text-anchor="middle">cingulate gyrus</text>
+<text x="975.8" y="319.7" font-size="11.5" font-style="italic" fill="#9198a1" text-anchor="end">fornix</text>
+<text x="1032.0" y="647.1" font-size="11.5" font-style="italic" fill="#9198a1" text-anchor="end">spinal cord</text>
+<g data-night="hearing->production"><path d="M334.1,370.4 C332.7,369.6 328.4,367.3 325.8,365.9 C323.2,364.5 321.1,363.1 318.5,362.0 C315.9,360.9 313.3,360.2 310.1,359.5 C306.9,358.7 303.1,358.4 299.0,357.7 C294.9,357.0 287.8,355.8 285.5,355.4" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="hearing->motor"><path d="M355.3,365.0 C355.0,363.9 353.9,359.8 353.5,358.1 C353.0,356.4 356.9,356.1 352.6,354.9 C348.4,353.6 332.1,351.4 328.0,350.7" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="hearing->self"><path d="M346.5,366.7 C347.0,366.8 348.3,366.4 349.4,367.2 C350.5,368.0 351.4,369.1 353.0,371.4 C354.5,373.7 357.8,379.5 358.7,381.1" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="reading->senses"><path d="M415.9,364.3 C413.3,364.0 404.3,362.6 400.7,362.5 C397.0,362.4 395.3,362.8 394.0,363.9 C392.7,365.0 393.1,368.2 392.9,369.0" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="reading->production"><path d="M418.9,357.1 C415.4,357.8 404.7,360.4 398.1,361.3 C391.5,362.2 385.0,362.3 379.3,362.3 C373.6,362.4 368.6,361.9 363.9,361.6 C359.3,361.3 355.4,360.8 351.5,360.4 C347.6,360.1 344.3,359.8 340.6,359.5 C337.0,359.3 333.4,359.2 329.5,358.9 C325.6,358.6 321.4,358.3 317.1,357.7 C312.8,357.1 308.1,356.3 303.6,355.1 C299.1,353.8 292.6,351.0 290.4,350.2" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="reading->motor"><path d="M434.0,347.5 C429.2,346.8 413.3,344.5 405.6,343.5 C397.9,342.4 398.9,344.6 387.8,340.9 C376.7,337.2 347.0,324.5 338.8,321.2" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="reading->self"><path d="M418.2,358.0 C416.0,357.5 407.9,355.7 405.0,355.3 C402.1,354.8 400.9,354.8 400.5,355.2 C400.2,355.6 402.5,357.3 402.9,357.7" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="reading->senses"><path d="M470.9,358.1 C472.7,357.8 475.5,356.6 481.7,356.3 C487.8,355.9 494.8,355.8 507.9,355.9 C521.0,356.1 551.5,356.8 560.3,357.0" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="body->senses"><path d="M328.0,350.7 C332.1,351.4 348.4,353.6 352.6,354.9 C356.9,356.1 353.0,356.4 353.5,358.1 C353.9,359.8 355.0,363.9 355.3,365.0" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="body->production"><path d="M328.0,350.7 C324.7,347.9 313.1,336.8 308.2,334.0 C303.3,331.2 303.3,333.8 298.8,333.7 C294.4,333.6 284.3,333.3 281.5,333.2" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="body->self"><path d="M328.0,350.7 C330.5,345.8 340.1,326.0 342.8,321.6 C345.4,317.2 343.4,323.6 343.7,324.3 C343.9,325.0 344.1,325.6 344.2,325.9" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="body->senses"><path d="M352.4,280.0 C356.3,280.0 367.9,279.7 375.6,280.4 C383.2,281.1 390.6,282.7 398.2,284.2 C405.8,285.8 412.9,287.7 421.2,289.7 C429.4,291.7 437.8,293.6 447.8,296.2 C457.8,298.8 469.0,301.3 481.2,305.3 C493.4,309.3 507.7,313.7 521.2,320.2 C534.8,326.6 555.7,340.0 562.6,344.0" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="workspace->senses"><path d="M230.0,298.8 C232.0,302.2 237.3,313.6 242.1,319.5 C247.0,325.4 253.6,330.3 259.3,334.4 C264.9,338.6 270.9,341.7 276.1,344.5 C281.3,347.4 286.0,349.5 290.3,351.6 C294.7,353.8 298.3,355.6 302.2,357.4 C306.1,359.2 309.7,361.0 313.8,362.5 C317.8,364.1 322.1,365.6 326.7,366.5 C331.2,367.4 338.7,367.8 341.1,368.1" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="workspace->senses"><path d="M245.1,282.5 C250.8,281.5 268.0,277.4 279.1,276.3 C290.2,275.1 301.6,275.3 311.8,275.7 C322.0,276.1 331.5,277.5 340.3,278.7 C349.1,279.9 356.8,281.6 364.7,283.0 C372.5,284.3 379.5,285.6 387.6,286.8 C395.7,288.1 403.7,289.0 413.2,290.4 C422.7,291.8 433.1,292.9 444.7,295.3 C456.3,297.7 469.6,300.3 482.8,304.8 C496.0,309.2 511.0,314.6 524.1,322.0 C537.1,329.5 555.0,344.7 561.2,349.3" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="self->production"><path d="M278.3,350.2 C280.2,350.0 287.5,349.0 290.0,348.9 C292.5,348.7 293.3,348.8 293.2,349.2 C293.2,349.6 290.1,351.1 289.5,351.4" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="self->motor"><path d="M344.2,325.9 C342.8,328.9 337.8,340.8 336.0,344.3 C334.1,347.7 334.5,345.5 333.2,346.6 C331.8,347.6 328.9,350.0 328.0,350.7" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="vision->production"><path d="M560.4,355.7 C553.0,350.4 531.9,332.4 516.3,324.3 C500.7,316.1 482.5,310.8 466.8,306.9 C451.1,303.0 435.2,301.7 421.9,300.9 C408.7,300.2 397.0,301.3 387.3,302.2 C377.6,303.1 370.2,305.1 363.6,306.5 C357.1,307.9 352.7,309.4 348.1,310.6 C343.6,311.8 340.4,312.6 336.5,313.4 C332.7,314.2 329.2,314.7 325.2,315.4 C321.2,316.2 316.9,316.8 312.7,318.1 C308.5,319.3 303.8,320.8 300.0,322.9 C296.3,324.9 292.4,327.5 290.2,330.4 C287.9,333.2 286.3,336.7 286.4,339.9 C286.6,343.0 290.1,347.8 290.9,349.4" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="vision->motor"><path d="M562.6,344.0 C555.7,340.0 534.8,326.6 521.2,320.2 C507.7,313.7 493.4,309.3 481.2,305.3 C469.0,301.3 457.8,298.8 447.8,296.2 C437.8,293.6 429.4,291.7 421.2,289.7 C412.9,287.7 405.8,285.8 398.2,284.2 C390.6,282.7 383.2,281.1 375.6,280.4 C367.9,279.7 356.3,280.0 352.4,280.0" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="vision->self"><path d="M560.3,356.5 C550.5,357.1 518.3,359.4 501.5,360.1 C484.7,360.7 471.4,360.6 459.6,360.6 C447.7,360.6 439.8,360.6 430.5,359.9 C421.2,359.2 408.4,357.1 404.0,356.5" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="choice->cerebellum"><path d="M975.2,352.9 C974.6,354.4 971.8,359.0 971.7,362.0 C971.7,365.1 973.0,368.4 974.6,371.4 C976.3,374.5 979.0,377.4 981.8,380.3 C984.7,383.3 987.9,386.1 991.6,389.3 C995.3,392.5 999.0,395.8 1004.0,399.5 C1009.0,403.3 1014.1,407.5 1021.4,411.9 C1028.7,416.4 1036.9,421.5 1047.8,426.1 C1058.8,430.8 1071.7,436.0 1087.2,439.8 C1102.8,443.5 1132.1,447.2 1141.1,448.7" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="choice->hippocampus"><path d="M973.4,354.2 C972.6,355.6 969.4,359.5 968.4,362.4 C967.4,365.3 967.4,368.2 967.3,371.6 C967.1,374.9 967.3,378.3 967.5,382.4 C967.7,386.6 967.7,391.1 968.6,396.6 C969.5,402.0 970.2,408.3 973.0,415.2 C975.8,422.1 983.4,434.1 985.5,437.9" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="choice->hypothalamus"><path d="M963.4,358.4 C964.8,359.0 969.7,360.9 971.9,362.2 C974.1,363.4 975.9,364.4 976.7,365.9 C977.4,367.3 976.8,368.8 976.2,370.8 C975.7,372.7 973.6,376.4 973.1,377.5" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="choice->motor"><path d="M967.9,325.0 C967.6,322.7 965.2,315.9 965.8,311.3 C966.3,306.7 968.5,302.3 971.2,297.3 C973.9,292.3 977.2,287.4 981.7,281.4 C986.2,275.4 990.9,268.8 998.0,261.2 C1005.1,253.6 1013.0,244.7 1024.4,235.8 C1035.9,226.8 1059.6,212.2 1066.7,207.4" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="choice->thalamus"><path d="M980.9,345.1 C982.8,345.4 989.6,346.3 992.3,346.7 C995.0,347.1 996.3,347.2 997.2,347.4 C998.0,347.6 997.4,347.7 997.4,347.7" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="choice->senses"><path d="M981.6,342.1 C982.9,341.0 986.1,337.1 989.2,335.1 C992.4,333.1 996.5,331.5 1000.4,330.3 C1004.3,329.1 1008.6,328.4 1012.6,327.8 C1016.6,327.2 1020.6,327.0 1024.5,326.7 C1028.3,326.4 1031.9,326.3 1035.8,326.0 C1039.7,325.7 1043.4,325.3 1048.0,324.9 C1052.7,324.5 1057.5,323.8 1063.6,323.4 C1069.8,323.1 1076.7,322.5 1084.9,322.8 C1093.0,323.1 1102.5,323.5 1112.5,325.4 C1122.5,327.2 1134.1,329.7 1144.9,333.8 C1155.7,338.0 1172.1,347.6 1177.5,350.4" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="prediction->basal_ganglia"><path d="M1141.1,448.7 C1132.1,447.2 1102.8,443.5 1087.2,439.8 C1071.7,436.0 1058.8,430.8 1047.8,426.1 C1036.9,421.5 1028.7,416.4 1021.4,411.9 C1014.1,407.5 1009.0,403.3 1004.0,399.5 C999.0,395.8 995.3,392.5 991.6,389.3 C987.9,386.1 984.7,383.3 981.8,380.3 C979.0,377.4 976.3,374.5 974.6,371.4 C973.0,368.4 971.7,365.1 971.7,362.0 C971.8,359.0 974.6,354.4 975.2,352.9" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="prediction->hippocampus"><path d="M1135.3,453.3 C1132.6,448.5 1123.0,431.9 1119.0,424.5 C1115.1,417.2 1113.1,413.0 1111.6,409.0 C1110.2,405.0 1110.5,401.9 1110.3,400.5" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="prediction->hypothalamus"><path d="M1134.3,454.3 C1126.1,452.0 1099.1,444.9 1085.3,440.2 C1071.5,435.5 1061.0,430.4 1051.5,426.3 C1042.0,422.3 1035.0,419.0 1028.1,415.8 C1021.3,412.7 1015.5,410.4 1010.4,407.4 C1005.3,404.4 999.7,399.4 997.6,397.8" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="prediction->motor"><path d="M1175.1,435.5 C1177.0,430.7 1184.7,416.1 1186.5,406.9 C1188.2,397.8 1187.1,388.8 1185.8,380.7 C1184.5,372.5 1181.3,365.1 1178.8,358.1 C1176.3,351.0 1173.2,344.8 1170.7,338.3 C1168.3,331.7 1166.3,325.7 1164.1,318.8 C1161.9,311.8 1160.6,304.7 1157.6,296.6 C1154.6,288.5 1152.0,279.5 1146.2,270.1 C1140.4,260.7 1133.7,250.1 1123.0,240.0 C1112.4,229.9 1089.1,214.8 1082.3,209.7" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="prediction->thalamus"><path d="M1149.0,443.9 C1142.3,438.5 1119.9,420.6 1108.8,411.7 C1097.7,402.8 1090.8,397.2 1082.4,390.6 C1074.0,384.0 1062.3,375.2 1058.3,372.1" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="prediction->senses"><path d="M1206.3,434.8 C1204.8,430.9 1199.3,418.1 1197.5,411.4 C1195.6,404.7 1193.7,399.3 1195.1,394.5 C1196.6,389.6 1201.1,386.2 1206.3,382.1 C1211.5,377.9 1223.0,371.8 1226.3,369.7" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="drives->basal_ganglia"><path d="M973.1,377.5 C973.6,376.4 975.7,372.7 976.2,370.8 C976.8,368.8 977.4,367.3 976.7,365.9 C975.9,364.4 974.1,363.4 971.9,362.2 C969.7,360.9 964.8,359.0 963.4,358.4" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="drives->cerebellum"><path d="M997.6,397.8 C999.7,399.4 1005.3,404.4 1010.4,407.4 C1015.5,410.4 1021.3,412.7 1028.1,415.8 C1035.0,419.0 1042.0,422.3 1051.5,426.3 C1061.0,430.4 1071.5,435.5 1085.3,440.2 C1099.1,444.9 1126.1,452.0 1134.3,454.3" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="drives->hippocampus"><path d="M997.9,397.5 C997.8,398.5 997.9,400.5 997.2,403.5 C996.5,406.5 995.5,409.7 993.6,415.4 C991.6,421.1 986.8,434.1 985.5,437.9" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="drives->motor"><path d="M986.1,377.5 C983.4,376.4 974.1,373.7 969.9,370.8 C965.7,367.9 962.8,364.0 960.8,360.2 C958.7,356.4 958.2,352.3 957.7,348.1 C957.3,343.9 957.6,339.8 957.9,335.0 C958.2,330.3 958.3,325.5 959.4,319.5 C960.4,313.5 960.8,306.8 963.9,298.9 C967.1,291.0 970.3,281.7 978.1,271.8 C985.9,261.9 995.6,250.3 1010.9,239.7 C1026.3,229.1 1060.4,213.6 1070.3,208.3" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="drives->thalamus"><path d="M994.4,380.6 C995.9,379.5 1001.3,375.8 1003.5,374.3 C1005.7,372.8 1006.8,372.0 1007.7,371.4 C1008.6,370.9 1008.8,371.0 1009.0,370.9" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="drives->senses"><path d="M1000.4,387.3 C1003.1,388.0 1010.7,390.5 1016.2,391.3 C1021.7,392.2 1027.5,392.3 1033.2,392.3 C1038.9,392.4 1044.3,391.9 1050.1,391.5 C1056.0,391.2 1061.5,390.7 1068.1,390.2 C1074.7,389.7 1081.5,389.4 1089.7,388.5 C1097.9,387.6 1107.1,386.9 1117.3,384.8 C1127.5,382.7 1139.4,380.3 1150.9,376.1 C1162.4,371.9 1180.4,362.2 1186.4,359.4" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="body->basal_ganglia"><path d="M1066.7,207.4 C1059.6,212.2 1035.9,226.8 1024.4,235.8 C1013.0,244.7 1005.1,253.6 998.0,261.2 C990.9,268.8 986.2,275.4 981.7,281.4 C977.2,287.4 973.9,292.3 971.2,297.3 C968.5,302.3 966.3,306.7 965.8,311.3 C965.2,315.9 967.6,322.7 967.9,325.0" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="body->hippocampus"><path d="M1076.9,209.4 C1083.3,215.1 1105.8,232.7 1115.2,243.8 C1124.7,254.9 1129.7,266.1 1133.8,275.9 C1137.9,285.8 1138.7,294.7 1139.7,302.6 C1140.8,310.5 1140.1,317.2 1140.0,323.5 C1140.0,329.8 1139.6,335.0 1139.4,340.3 C1139.1,345.6 1139.2,350.3 1138.7,355.3 C1138.1,360.3 1137.8,365.2 1136.1,370.1 C1134.3,375.0 1132.1,380.1 1128.3,384.6 C1124.6,389.1 1115.9,395.1 1113.4,397.2" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="body->hypothalamus"><path d="M1070.3,208.3 C1060.4,213.6 1026.3,229.1 1010.9,239.7 C995.6,250.3 985.9,261.9 978.1,271.8 C970.3,281.7 967.1,291.0 963.9,298.9 C960.8,306.8 960.4,313.5 959.4,319.5 C958.3,325.5 958.2,330.3 957.9,335.0 C957.6,339.8 957.3,343.9 957.7,348.1 C958.2,352.3 958.7,356.4 960.8,360.2 C962.8,364.0 965.7,367.9 969.9,370.8 C974.1,373.7 983.4,376.4 986.1,377.5" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="workspace->hypothalamus"><path d="M879.0,302.1 C882.0,306.1 890.7,318.8 896.8,325.6 C902.9,332.4 909.9,337.9 915.7,342.9 C921.4,347.8 926.8,351.6 931.4,355.3 C936.0,359.0 939.6,362.1 943.4,365.1 C947.3,368.1 950.4,370.8 954.4,373.2 C958.3,375.6 965.0,378.4 967.2,379.4" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="workspace->thalamus"><path d="M889.4,291.7 C897.9,295.2 926.4,307.2 940.6,313.1 C954.7,319.0 963.7,322.6 974.1,327.2 C984.6,331.7 998.4,338.0 1003.3,340.1" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="self->cerebellum"><path d="M988.9,434.9 C992.6,435.1 1003.9,435.7 1011.3,436.2 C1018.7,436.7 1025.7,436.7 1033.3,437.9 C1040.9,439.0 1048.1,440.7 1057.0,443.2 C1066.0,445.8 1075.4,449.5 1087.0,453.1 C1098.6,456.6 1120.1,462.5 1126.7,464.4" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="self->hippocampus"><path d="M989.4,431.8 C990.1,430.5 993.2,425.0 993.8,424.0 C994.3,423.0 994.0,423.5 992.6,425.8 C991.3,428.1 986.7,435.9 985.5,437.9" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="self->hypothalamus"><path d="M976.8,421.4 C978.0,419.2 982.5,411.0 983.8,407.8 C985.0,404.7 985.1,403.4 984.3,402.7 C983.4,402.1 979.4,403.7 978.4,403.9" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="vision->basal_ganglia"><path d="M1177.5,350.4 C1172.1,347.6 1155.7,338.0 1144.9,333.8 C1134.1,329.7 1122.5,327.2 1112.5,325.4 C1102.5,323.5 1093.0,323.1 1084.9,322.8 C1076.7,322.5 1069.8,323.1 1063.6,323.4 C1057.5,323.8 1052.7,324.5 1048.0,324.9 C1043.4,325.3 1039.7,325.7 1035.8,326.0 C1031.9,326.3 1028.3,326.4 1024.5,326.7 C1020.6,327.0 1016.6,327.2 1012.6,327.8 C1008.6,328.4 1004.3,329.1 1000.4,330.3 C996.5,331.5 992.4,333.1 989.2,335.1 C986.1,337.1 982.9,341.0 981.6,342.1" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="vision->cerebellum"><path d="M1226.3,369.7 C1223.0,371.8 1211.5,377.9 1206.3,382.1 C1201.1,386.2 1196.6,389.6 1195.1,394.5 C1193.7,399.3 1195.6,404.7 1197.5,411.4 C1199.3,418.1 1204.8,430.9 1206.3,434.8" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="vision->hippocampus"><path d="M1205.3,366.3 C1199.0,367.9 1178.2,373.4 1167.5,376.2 C1156.8,379.0 1148.1,380.7 1141.1,383.0 C1134.1,385.2 1130.2,387.6 1125.6,389.9 C1121.0,392.3 1115.4,396.0 1113.4,397.2" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<g data-night="vision->hypothalamus"><path d="M1186.4,359.4 C1180.4,362.2 1162.4,371.9 1150.9,376.1 C1139.4,380.3 1127.5,382.7 1117.3,384.8 C1107.1,386.9 1097.9,387.6 1089.7,388.5 C1081.5,389.4 1074.7,389.7 1068.1,390.2 C1061.5,390.7 1056.0,391.2 1050.1,391.5 C1044.3,391.9 1038.9,392.4 1033.2,392.3 C1027.5,392.3 1021.7,392.2 1016.2,391.3 C1010.7,390.5 1003.1,388.0 1000.4,387.3" fill="none" stroke="#7d8590" stroke-width="1.3" stroke-dasharray="0.1 5" stroke-linecap="round" stroke-opacity="0.6"/></g>
+<rect x="12.0" y="666.9" width="1336.0" height="150.0" rx="10" fill="#1b222c"/>
+<g><path d="M28.0,686.9 L68.0,686.9" fill="none" stroke="#7d8590" stroke-width="2.00" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<text x="78.0" y="690.9" font-size="12.5" fill="#9198a1" text-anchor="start">onward: from the senses inward, and on from the workspace (37)</text>
+<g><path d="M28.0,705.9 L68.0,705.9" fill="none" stroke="#e24d8b" stroke-width="2.00" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="5 4" marker-end="url(#ae24d8b)"/></g>
+<text x="78.0" y="709.9" font-size="12.5" fill="#9198a1" text-anchor="start">feedback, top-down: the thalamus's gain, drives on the brainstem (5)</text>
+<g><path d="M28.0,724.9 L68.0,724.9" fill="none" stroke="#0aac23" stroke-width="2.00" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="12 3 2 3" marker-end="url(#a0aac23)"/></g>
+<text x="78.0" y="728.9" font-size="12.5" fill="#9198a1" text-anchor="start">to action and speech (14)</text>
+<g><path d="M28.0,743.9 L68.0,743.9" fill="none" stroke="#338ced" stroke-width="2.00" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
+<text x="78.0" y="747.9" font-size="12.5" fill="#9198a1" text-anchor="start">memory, and loops carried to the next moment (18)</text>
+<g><path d="M28.0,762.9 L68.0,762.9" fill="none" stroke="#f0f6fc" stroke-width="2.00" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="9 3 2 3 2 3" marker-end="url(#af0f6fc)"/></g>
+<text x="78.0" y="766.9" font-size="12.5" fill="#9198a1" text-anchor="start">a neuromodulator's broadcast, from a small nucleus (none in this brain yet)</text>
+<path d="M28.0,781.9 L68.0,781.9" stroke="#7d8590" stroke-width="1.6" stroke-dasharray="0.1 5" stroke-linecap="round"/>
+<text x="78.0" y="785.9" font-size="12.5" fill="#9198a1" text-anchor="start">a pathway the night may grow: a candidate, none at birth (49)</text>
+<text x="710.0" y="690.9" font-size="12.5" fill="#9198a1" text-anchor="start">Width: the numbers a line carries each moment</text>
+<g><path d="M710.0,706.9 L744.0,706.9" fill="none" stroke="#7d8590" stroke-width="1.09" stroke-linejoin="round" stroke-linecap="butt"/></g>
+<text x="752.0" y="710.9" font-size="12.5" fill="#9198a1" text-anchor="start">one</text>
+<g><path d="M840.0,706.9 L874.0,706.9" fill="none" stroke="#7d8590" stroke-width="1.90" stroke-linejoin="round" stroke-linecap="butt"/></g>
+<text x="882.0" y="710.9" font-size="12.5" fill="#9198a1" text-anchor="start">a thousand</text>
+<g><path d="M970.0,706.9 L1004.0,706.9" fill="none" stroke="#7d8590" stroke-width="2.80" stroke-linejoin="round" stroke-linecap="butt"/></g>
+<text x="1012.0" y="710.9" font-size="12.5" fill="#9198a1" text-anchor="start">a million</text>
+<ellipse cx="720.0" cy="730.9" rx="10" ry="6.5" fill="#00a888" fill-opacity="0.42" stroke="#00a888" stroke-width="1.2"/>
+<text x="738.0" y="734.9" font-size="12.5" fill="#9198a1" text-anchor="start">grown (trained here)</text>
+<ellipse cx="720.0" cy="749.9" rx="10" ry="6.5" fill="#9887ef" fill-opacity="0.42" stroke="#9887ef" stroke-width="1.2"/>
+<text x="738.0" y="753.9" font-size="12.5" fill="#9198a1" text-anchor="start">inherited (the donor's layers, trained)</text>
+<ellipse cx="720.0" cy="768.9" rx="10" ry="6.5" fill="#e76624" fill-opacity="0.42" stroke="#e76624" stroke-width="1.2"/>
+<text x="738.0" y="772.9" font-size="12.5" fill="#9198a1" text-anchor="start">frozen, borrowed, off the Spark</text>
+<ellipse cx="720.0" cy="787.9" rx="10" ry="6.5" fill="none" stroke-dasharray="4 3" stroke="#9198a1" stroke-width="1.2"/>
+<text x="738.0" y="791.9" font-size="12.5" fill="#9198a1" text-anchor="start">dashed: deep, drawn where it lies beneath the view</text>
+<rect x="12.0" y="826.9" width="1336.0" height="355.0" rx="10" fill="#1b222c"/>
+<text x="24.0" y="852.9" font-size="11.5" font-weight="700" fill="#9198a1" text-anchor="start">NO SINGLE PLACE IN THE BRAIN</text>
+<text x="24.0" y="1029.9" font-size="11.5" font-weight="700" fill="#9198a1" text-anchor="start">KEPT BESIDE THE BRAIN: STORES AND PROCESSES</text>
+<g data-pairs="action->cerebellum" data-kind="memory"><title>the action sent → cerebellum: action 33</title><path d="M1098.9,627.8 C1094.8,628.4 1080.3,639.7 1074.6,631.6 C1069.0,623.5 1061.3,593.4 1064.9,579.3 C1068.5,565.2 1086.7,555.9 1096.3,547.1 C1105.9,538.2 1114.7,531.4 1122.8,526.1 C1130.8,520.7 1141.2,517.0 1144.9,515.1" fill="none" stroke="#338ced" stroke-width="1.46" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
+<g data-pairs="basal_ganglia->self_system" data-kind="output"><title>basal ganglia → insula: action 1</title><path d="M958.5,360.6 C958.2,361.9 957.1,365.5 956.9,368.6 C956.8,371.6 957.2,375.1 957.7,378.8 C958.2,382.5 958.8,386.4 959.8,390.7 C960.9,395.1 962.3,400.6 964.2,405.0 C966.1,409.5 970.0,415.6 971.2,417.7" fill="none" stroke="#0aac23" stroke-width="1.09" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="12 3 2 3" marker-end="url(#a0aac23)"/></g>
+<g data-pairs="body_state->brainstem" data-kind="onward"><title>its measured state → brainstem: telemetry 8; drives 3; age_fraction 1</title><path d="M1013.6,622.0 C1017.9,622.6 1033.4,635.5 1039.8,625.8 C1046.1,616.1 1049.6,577.1 1051.4,563.8 C1053.2,550.5 1050.7,550.0 1050.6,546.1 C1050.4,542.2 1050.6,541.5 1050.6,540.6" fill="none" stroke="#7d8590" stroke-width="1.33" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="body_state->prefrontal_cortex" data-kind="onward"><title>its measured state → prefrontal cortex: text_tokens 256 × 2048</title><path d="M1013.6,622.0 C1017.9,622.6 1033.4,635.5 1039.8,625.8 C1046.1,616.1 1062.6,580.4 1051.4,563.8 C1040.2,547.3 994.2,539.4 972.5,526.4 C950.9,513.5 935.1,499.2 921.6,486.4 C908.0,473.6 899.4,461.0 891.2,449.5 C883.1,438.0 877.9,427.6 872.8,417.5 C867.7,407.4 863.8,398.3 860.7,388.9 C857.6,379.6 854.9,370.6 854.1,361.5 C853.3,352.4 853.7,342.3 856.1,334.1 C858.5,325.8 866.4,315.7 868.5,312.0" fill="none" stroke="#7d8590" stroke-width="2.72" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="body_state->self_system" data-kind="onward"><title>its measured state → insula: state 24</title><path d="M1013.6,622.0 C1017.9,622.6 1033.4,635.5 1039.8,625.8 C1046.1,616.1 1054.7,580.5 1051.4,563.8 C1048.1,547.2 1028.7,537.6 1020.0,525.9 C1011.4,514.2 1005.0,503.6 999.4,493.7 C993.9,483.9 989.5,474.9 986.7,467.0 C983.8,459.1 983.0,449.6 982.3,446.1" fill="none" stroke="#7d8590" stroke-width="1.42" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="body_state->thalamus" data-kind="onward"><title>its measured state → thalamus: sensors 24</title><path d="M1013.6,622.0 C1017.9,622.6 1033.4,635.5 1039.8,625.8 C1046.1,616.1 1050.3,585.8 1051.4,563.8 C1052.4,541.8 1047.6,515.3 1045.9,493.7 C1044.2,472.2 1042.8,453.4 1041.3,434.7 C1039.8,415.9 1037.8,390.2 1037.1,381.3" fill="none" stroke="#7d8590" stroke-width="1.42" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="brainstem->prefrontal_cortex" data-kind="onward"><title>brainstem → prefrontal cortex: brainstem 2048</title><path d="M1029.4,471.3 C1022.3,468.5 999.2,460.5 986.9,454.3 C974.5,448.1 964.3,440.7 955.3,434.0 C946.3,427.3 939.6,420.5 933.0,414.0 C926.3,407.5 921.0,401.4 915.5,395.2 C909.9,388.9 904.7,383.0 899.7,376.4 C894.7,369.9 889.4,363.3 885.4,355.9 C881.4,348.5 877.4,339.7 875.7,332.0 C874.1,324.2 875.6,313.1 875.5,309.3" fill="none" stroke="#7d8590" stroke-width="1.99" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="camera->dinov2" data-kind="onward"><title>its eyes → DINOv2: video 8 × 3 × 448 × 448</title><path d="M764.4,424.2 C765.2,424.1 766.6,423.6 769.0,423.5 C771.3,423.4 776.7,423.5 778.3,423.5" fill="none" stroke="#7d8590" stroke-width="3.00" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="cerebellum->self_system" data-kind="onward"><title>cerebellum → insula: surprise 1</title><path d="M1125.2,464.2 C1119.3,463.2 1100.8,460.4 1089.7,458.3 C1078.7,456.2 1068.5,453.6 1059.0,451.5 C1049.6,449.3 1041.3,447.4 1033.2,445.6 C1025.0,443.8 1016.8,442.2 1010.1,440.6 C1003.4,439.0 996.0,436.8 993.2,436.0" fill="none" stroke="#7d8590" stroke-width="1.09" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="dinov2->visual_cortex" data-kind="onward"><title>DINOv2 → visual cortex: features.patches 8 × 64 × 768; features.cls 8 × 768</title><path d="M920.6,415.3 C923.3,414.9 925.3,414.1 937.1,412.7 C948.9,411.3 969.7,410.8 991.3,406.9 C1012.9,403.0 1051.1,392.2 1066.9,389.4 C1082.6,386.7 1079.2,390.6 1085.9,390.4 C1092.5,390.2 1099.3,389.4 1106.8,388.2 C1114.3,387.1 1122.2,385.6 1131.0,383.5 C1139.8,381.3 1150.3,378.6 1159.6,375.3 C1169.0,371.9 1182.4,365.4 1187.0,363.4" fill="none" stroke="#7d8590" stroke-width="2.68" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="hippocampus->basal_ganglia" data-kind="output"><title>hippocampus → basal ganglia: memory 2816; memory 2816</title><path d="M980.2,431.0 C978.5,428.8 973.1,423.1 970.2,418.0 C967.3,412.9 964.5,405.7 963.0,400.3 C961.4,394.9 960.9,390.0 960.7,385.5 C960.4,381.0 960.7,377.0 961.5,373.2 C962.3,369.4 964.0,365.4 965.4,362.8 C966.9,360.2 969.6,358.3 970.4,357.5" fill="none" stroke="#0aac23" stroke-width="2.13" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="12 3 2 3" marker-end="url(#a0aac23)"/></g>
+<g data-pairs="hippocampus->cerebellum" data-kind="memory"><title>hippocampus → cerebellum: memory 2816; memory 2816</title><path d="M1114.6,408.1 C1115.1,409.0 1115.8,409.8 1117.7,413.5 C1119.5,417.2 1123.0,424.3 1125.7,430.2 C1128.3,436.2 1132.3,446.1 1133.6,449.2" fill="none" stroke="#338ced" stroke-width="2.13" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
+<g data-pairs="hippocampus->hypothalamus" data-kind="memory"><title>hippocampus → hypothalamus: memory 2816</title><path d="M987.8,429.5 C988.2,427.9 989.2,424.0 990.3,420.3 C991.4,416.7 993.2,410.7 994.2,407.5 C995.2,404.4 996.0,402.6 996.4,401.6" fill="none" stroke="#338ced" stroke-width="2.03" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
+<g data-pairs="hippocampus->motor_cortex" data-kind="output"><title>hippocampus → motor cortex: outputs.memory_latent 2048</title><path d="M1120.7,392.5 C1122.5,391.3 1127.6,389.1 1131.3,385.6 C1135.0,382.1 1139.9,376.3 1142.9,371.3 C1145.9,366.3 1147.8,361.0 1149.4,355.6 C1151.0,350.1 1151.8,344.7 1152.4,338.7 C1153.1,332.8 1153.5,326.7 1153.2,319.8 C1152.9,313.0 1152.6,305.7 1150.5,297.5 C1148.4,289.3 1146.0,280.3 1140.5,270.7 C1135.1,261.2 1127.8,250.1 1117.8,240.4 C1107.8,230.6 1086.7,216.8 1080.5,212.1" fill="none" stroke="#0aac23" stroke-width="1.99" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="12 3 2 3" marker-end="url(#a0aac23)"/></g>
+<g data-pairs="hippocampus->narrative" data-kind="memory"><title>hippocampus → precuneus: events 1 × 2048</title><path d="M1120.0,391.6 C1121.2,390.6 1124.1,388.9 1126.8,385.9 C1129.6,382.8 1133.6,377.6 1136.4,373.3 C1139.3,369.1 1141.5,364.7 1143.9,360.1 C1146.3,355.5 1148.5,350.9 1150.6,345.7 C1152.7,340.5 1155.0,335.1 1156.4,329.0 C1157.9,322.9 1159.3,315.5 1159.2,309.2 C1159.1,302.8 1156.4,293.8 1155.9,290.8" fill="none" stroke="#338ced" stroke-width="1.99" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
+<g data-pairs="hippocampus->prefrontal_cortex prefrontal_cortex->hippocampus" data-kind="memory"><title>hippocampus ↔ prefrontal cortex: memory_tokens 12 × 2048; back: workspace_latent 2048</title><path d="M974.3,431.8 C971.9,430.6 965.7,428.0 960.2,424.2 C954.6,420.4 946.8,414.1 941.2,409.0 C935.7,403.9 931.3,398.8 926.8,393.7 C922.3,388.6 918.4,383.7 914.4,378.4 C910.4,373.2 906.3,368.1 902.5,362.4 C898.7,356.7 894.6,350.8 891.5,344.1 C888.4,337.5 885.2,329.6 883.9,322.7 C882.6,315.8 883.6,305.9 883.6,302.6" fill="none" stroke="#338ced" stroke-width="2.32" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)" marker-start="url(#a338ced)"/></g>
+<g data-pairs="hippocampus->self_system" data-kind="memory"><title>hippocampus → insula: memory 2816</title><path d="M990.0,430.4 L990.3,429.9" fill="none" stroke="#338ced" stroke-width="2.03" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
+<g data-pairs="hippocampus->thalamus" data-kind="topdown"><title>hippocampus → thalamus: context 2048</title><path d="M1055.0,428.5 C1054.3,426.0 1052.5,419.1 1051.0,413.4 C1049.5,407.7 1046.5,399.9 1045.9,394.3 C1045.4,388.7 1047.5,382.2 1047.8,379.8" fill="none" stroke="#e24d8b" stroke-width="1.99" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="5 4" marker-end="url(#ae24d8b)"/></g>
+<g data-pairs="hypothalamus->brainstem" data-kind="topdown"><title>hypothalamus → brainstem: drives 3 (from the last moment)</title><path d="M988.7,404.2 C989.3,406.1 990.4,411.4 992.4,415.6 C994.4,419.8 997.2,424.2 1000.7,429.4 C1004.1,434.5 1008.5,440.7 1013.2,446.4 C1018.0,452.0 1026.6,460.4 1029.2,463.2" fill="none" stroke="#e24d8b" stroke-width="1.18" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="5 4" marker-end="url(#ae24d8b)"/></g>
+<g data-pairs="motor_cortex->action" data-kind="output"><title>motor cortex → the action sent: choice.raw 5; choice.verb 1; choice.target 1; choice.speak 1</title><path d="M1074.7,209.7 C1064.0,212.3 1029.0,218.7 1010.5,225.7 C991.9,232.6 975.9,242.3 963.5,251.4 C951.1,260.4 942.8,270.8 936.3,280.1 C929.7,289.3 927.0,298.6 924.3,306.8 C921.6,315.0 921.3,322.3 919.8,329.4 C918.4,336.5 917.5,342.5 915.5,349.4 C913.5,356.3 910.5,362.6 907.8,370.8 C905.1,379.0 900.7,387.7 899.2,398.6 C897.7,409.5 895.4,422.1 898.6,436.1 C901.8,450.2 906.4,466.7 918.6,483.0 C930.7,499.3 947.2,517.9 971.6,533.9 C996.0,550.0 1047.8,563.0 1064.9,579.3 C1082.1,595.6 1069.5,623.5 1074.6,631.6 C1079.8,639.8 1092.4,628.8 1095.9,628.3" fill="none" stroke="#0aac23" stroke-width="1.29" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="12 3 2 3" marker-end="url(#a0aac23)"/></g>
+<g data-pairs="narrative->prefrontal_cortex" data-kind="memory"><title>precuneus → prefrontal cortex: memory_tokens 12 × 2048 (from the last moment)</title><path d="M1135.2,262.5 C1128.5,261.8 1108.4,259.1 1095.2,258.4 C1082.1,257.6 1069.1,257.9 1056.5,258.0 C1044.0,258.1 1032.4,258.6 1020.1,259.0 C1007.9,259.4 996.0,259.7 983.1,260.4 C970.3,261.2 956.1,261.9 942.9,263.6 C929.8,265.2 910.7,269.3 904.2,270.5" fill="none" stroke="#338ced" stroke-width="2.32" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
+<g data-pairs="narrative->thalamus" data-kind="topdown"><title>precuneus → thalamus: context 2048 (from the last moment)</title><path d="M1142.1,279.2 C1137.0,282.8 1120.8,293.8 1111.3,300.4 C1101.7,306.9 1092.7,313.0 1084.8,318.5 C1076.9,324.0 1067.4,330.9 1063.9,333.4" fill="none" stroke="#e24d8b" stroke-width="1.99" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="5 4" marker-end="url(#ae24d8b)"/></g>
+<g data-pairs="prefrontal_cortex->cerebellum" data-kind="onward"><title>prefrontal cortex → cerebellum: actual 2048</title><path d="M886.6,296.0 C894.1,294.1 916.5,287.0 931.2,284.5 C945.9,282.1 961.5,281.4 975.0,281.4 C988.6,281.3 1001.2,282.7 1012.6,283.9 C1024.1,285.2 1034.0,287.2 1043.7,289.0 C1053.5,290.7 1062.0,292.6 1071.2,294.4 C1080.5,296.2 1089.3,297.8 1099.2,300.0 C1109.1,302.1 1119.5,304.2 1130.5,307.5 C1141.6,310.8 1153.8,314.5 1165.3,319.9 C1176.8,325.3 1203.2,319.2 1199.6,340.0 C1196.0,360.7 1153.1,427.0 1143.8,444.3" fill="none" stroke="#7d8590" stroke-width="1.99" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="self_system->thalamus" data-kind="topdown"><title>insula → thalamus: context 2048 (from the last moment); sensors 24 (from the last moment)</title><path d="M983.6,421.7 C985.8,418.8 992.7,409.5 996.7,404.0 C1000.8,398.5 1004.8,393.0 1008.1,388.8 C1011.3,384.5 1014.9,380.0 1016.2,378.3" fill="none" stroke="#e24d8b" stroke-width="1.99" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="5 4" marker-end="url(#ae24d8b)"/></g>
+<g data-pairs="thalamus->prefrontal_cortex" data-kind="onward"><title>thalamus → prefrontal cortex: sensor 2048; slots 12 × 2048; audio_frames 25 × 2048</title><path d="M1002.0,339.6 C996.5,337.2 980.8,330.1 969.3,325.1 C957.8,320.2 945.8,315.3 933.1,310.0 C920.5,304.7 900.1,296.1 893.5,293.4" fill="none" stroke="#7d8590" stroke-width="2.47" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="visual_cortex->thalamus" data-kind="onward"><title>visual cortex → thalamus: seen.slots_last 12 × 2048</title><path d="M1177.1,352.9 C1170.6,352.9 1150.0,352.8 1138.0,352.8 C1125.9,352.8 1114.8,352.7 1104.8,352.8 C1094.8,352.8 1082.6,353.2 1078.1,353.3" fill="none" stroke="#7d8590" stroke-width="2.32" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="world->brainstem" data-kind="onward"><title>its world → brainstem: drives 3</title><path d="M1129.9,588.1 C1121.3,591.5 1089.6,613.1 1078.5,608.4 C1067.4,603.7 1066.0,570.9 1063.0,559.9 C1060.0,549.0 1061.0,546.5 1060.4,542.7 C1059.8,539.0 1059.6,538.3 1059.5,537.4" fill="none" stroke="#7d8590" stroke-width="1.18" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="world->cerebellum" data-kind="onward"><title>its world → cerebellum: build 22</title><path d="M1129.9,588.1 C1121.3,591.5 1089.6,613.1 1078.5,608.4 C1067.4,603.7 1060.9,572.4 1063.0,559.9 C1065.1,547.5 1082.4,540.8 1091.3,533.8 C1100.3,526.8 1108.7,521.7 1116.6,517.9 C1124.5,514.1 1135.1,512.2 1138.8,511.1" fill="none" stroke="#7d8590" stroke-width="1.41" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="world->motor_cortex" data-kind="output"><title>its world → motor cortex: outputs.scene_build 22</title><path d="M1129.9,588.1 C1121.3,591.5 1089.6,613.1 1078.5,608.4 C1067.4,603.7 1079.9,574.8 1063.0,559.9 C1046.1,545.1 999.7,533.8 977.2,519.4 C954.6,504.9 939.2,488.1 927.7,473.2 C916.2,458.4 911.6,443.3 908.4,430.4 C905.1,417.4 906.9,405.8 908.1,395.7 C909.2,385.7 913.0,377.5 915.3,369.9 C917.5,362.2 920.1,356.2 921.7,349.7 C923.3,343.1 923.9,337.4 925.0,330.6 C926.1,323.7 926.0,316.6 928.4,308.6 C930.7,300.5 933.0,291.4 939.1,282.2 C945.1,273.1 952.9,262.7 964.8,253.5 C976.8,244.2 992.8,234.2 1010.6,227.0 C1028.5,219.8 1061.6,213.2 1071.8,210.5" fill="none" stroke="#0aac23" stroke-width="1.41" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="12 3 2 3" marker-end="url(#a0aac23)"/></g>
+<g data-pairs="world->self_system" data-kind="onward"><title>its world → insula: state 24</title><path d="M1129.9,588.1 C1121.3,591.5 1089.6,613.1 1078.5,608.4 C1067.4,603.7 1071.4,574.1 1063.0,559.9 C1054.6,545.8 1037.6,534.7 1027.9,523.4 C1018.1,512.1 1010.8,501.7 1004.4,492.1 C998.0,482.6 992.9,473.8 989.4,466.1 C985.9,458.4 984.4,449.1 983.5,445.7" fill="none" stroke="#7d8590" stroke-width="1.42" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="world->thalamus" data-kind="onward"><title>its world → thalamus: sensors 24</title><path d="M1129.9,588.1 C1121.3,591.5 1089.6,613.1 1078.5,608.4 C1067.4,603.7 1067.1,579.5 1063.0,559.9 C1058.9,540.4 1056.6,512.4 1053.7,491.3 C1050.8,470.2 1048.4,451.7 1045.9,433.4 C1043.3,415.0 1039.9,389.9 1038.7,381.2" fill="none" stroke="#7d8590" stroke-width="1.42" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="auditory_cortex->prefrontal_cortex" data-kind="onward"><title>auditory cortex → prefrontal cortex: audio_frames 25 × 2048</title><path d="M339.7,368.1 C337.4,368.0 330.7,368.2 326.0,367.6 C321.2,367.0 316.0,365.9 311.3,364.6 C306.5,363.3 302.0,361.6 297.4,359.8 C292.7,358.0 288.2,356.0 283.4,353.6 C278.6,351.2 273.6,348.7 268.5,345.5 C263.3,342.3 257.7,338.8 252.7,334.4 C247.7,330.0 242.0,324.2 238.5,319.0 C234.9,313.7 232.8,305.6 231.7,302.9" fill="none" stroke="#7d8590" stroke-width="2.41" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="language_cortex->association" data-kind="onward"><title>Wernicke's area → angular gyrus: text_tokens 256 × 2048; text_padding 256</title><path d="M467.0,344.2 C467.6,343.5 468.3,341.4 470.7,339.7 C473.0,337.9 477.0,335.5 481.0,333.5 C484.9,331.5 492.2,328.6 494.4,327.7" fill="none" stroke="#7d8590" stroke-width="2.72" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="language_cortex->prefrontal_cortex" data-kind="onward"><title>Wernicke's area → prefrontal cortex: text_tokens 256 × 2048; text_padding 256</title><path d="M424.6,350.5 C424.0,348.5 423.2,342.3 420.7,338.6 C418.2,334.9 413.8,331.0 409.6,328.1 C405.3,325.2 400.0,322.9 395.2,321.1 C390.4,319.2 385.2,318.1 380.7,317.1 C376.2,316.0 372.0,315.5 368.0,314.7 C363.9,314.0 360.5,313.5 356.6,312.7 C352.7,311.8 349.2,310.9 344.5,309.9 C339.9,308.9 335.0,307.5 328.7,306.6 C322.4,305.7 315.1,304.5 306.6,304.4 C298.1,304.2 288.0,304.2 277.7,305.7 C267.3,307.2 250.5,315.4 244.4,313.4 C238.3,311.3 241.6,296.7 241.0,293.3" fill="none" stroke="#7d8590" stroke-width="2.72" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="language_production->self_system" data-kind="output"><title>Broca's area → insula: evidence 4</title><path d="M288.7,350.3 C288.2,350.2 286.4,350.0 285.4,349.9 C284.4,349.9 283.2,350.0 282.7,350.1" fill="none" stroke="#0aac23" stroke-width="1.21" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="12 3 2 3" marker-end="url(#a0aac23)"/></g>
+<g data-pairs="microphone->auditory_cortex" data-kind="onward"><title>its ears → auditory cortex: waveform 32,000</title><path d="M267.8,508.5 C272.7,502.6 288.0,484.2 297.0,472.8 C306.0,461.3 315.2,449.8 322.0,440.0 C328.8,430.1 334.0,421.3 337.9,413.6 C341.9,405.9 344.4,397.1 345.7,393.8" fill="none" stroke="#7d8590" stroke-width="2.35" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="microphone->whisper" data-kind="onward"><title>its ears → Whisper encoder: audio 32,000</title><path d="M233.2,525.9 C229.2,527.3 218.5,530.1 209.2,534.3 C199.8,538.6 182.4,548.5 177.1,551.4" fill="none" stroke="#7d8590" stroke-width="2.35" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="prefrontal_cortex->language_production" data-kind="output"><title>prefrontal cortex → Broca's area: context 98 × 2048; context 98 × 2048</title><path d="M221.0,306.6 C222.7,308.2 227.9,313.0 231.1,316.0 C234.4,318.9 237.8,321.7 240.4,324.1 C242.9,326.6 245.2,329.3 246.6,330.8 C247.9,332.3 248.4,332.9 248.7,333.3" fill="none" stroke="#0aac23" stroke-width="2.68" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="12 3 2 3" marker-end="url(#a0aac23)"/></g>
+<g data-pairs="prefrontal_cortex->motor_cortex" data-kind="output"><title>prefrontal cortex → motor cortex: outputs.workspace 2048; outputs.scene_things 16 × 2048; outputs.scene_body 2048</title><path d="M252.9,268.6 C257.9,272.1 273.5,283.1 282.8,289.7 C292.2,296.3 301.9,303.5 309.0,308.1 C316.0,312.7 322.2,315.9 324.9,317.5" fill="none" stroke="#0aac23" stroke-width="2.37" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="12 3 2 3" marker-end="url(#a0aac23)"/></g>
+<g data-pairs="prefrontal_cortex->self_system self_system->prefrontal_cortex" data-kind="onward"><title>prefrontal cortex ↔ insula: workspace 2048; back: self_tokens 5 × 2048</title><path d="M237.2,298.8 C241.4,300.2 254.1,304.4 262.3,307.1 C270.6,309.8 280.3,310.7 286.6,315.1 C292.9,319.5 297.8,330.2 300.1,333.2" fill="none" stroke="#7d8590" stroke-width="2.20" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)" marker-start="url(#a7d8590)"/></g>
+<g data-pairs="text->language_cortex" data-kind="onward"><title>words → Wernicke's area: tokens 256</title><path d="M160.6,493.7 C174.1,491.8 217.2,487.4 241.5,482.6 C265.7,477.8 287.6,471.2 306.3,465.0 C325.0,458.9 340.2,452.1 353.7,445.7 C367.2,439.2 377.9,432.9 387.2,426.6 C396.5,420.3 404.0,414.2 409.6,407.9 C415.2,401.7 419.2,394.6 421.0,389.0 C422.7,383.5 420.1,377.0 419.9,374.5" fill="none" stroke="#7d8590" stroke-width="1.72" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="text->language_production" data-kind="output"><title>words → Broca's area: tokens 256</title><path d="M135.4,491.5 C138.9,484.5 148.4,462.4 156.3,449.6 C164.2,436.8 173.6,425.0 182.9,414.6 C192.3,404.2 202.1,395.2 212.5,387.3 C223.0,379.4 240.2,370.6 245.8,367.2" fill="none" stroke="#0aac23" stroke-width="1.72" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="12 3 2 3" marker-end="url(#a0aac23)"/></g>
+<g data-pairs="visual_cortex->association" data-kind="onward"><title>visual cortex → angular gyrus: object_slots 8 × 12 × 2048</title><path d="M563.3,337.6 C560.7,337.0 551.0,335.1 547.3,333.8 C543.6,332.5 542.0,330.8 541.1,330.0 C540.1,329.2 541.7,329.3 541.8,329.2" fill="none" stroke="#7d8590" stroke-width="2.59" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="visual_cortex->prefrontal_cortex" data-kind="onward"><title>visual cortex → prefrontal cortex: slots 12 × 2048</title><path d="M560.1,348.3 C555.0,343.9 540.6,329.3 529.2,321.7 C517.7,314.1 503.9,307.9 491.5,302.8 C479.2,297.7 466.3,294.3 454.8,291.2 C443.2,288.1 432.3,286.2 422.1,284.3 C411.9,282.4 402.7,281.1 393.6,279.7 C384.4,278.3 376.0,277.0 367.0,275.9 C358.0,274.8 349.2,273.6 339.6,272.9 C330.0,272.2 319.9,271.6 309.5,271.9 C299.1,272.1 287.2,273.0 277.1,274.6 C267.1,276.2 254.1,280.3 249.5,281.4" fill="none" stroke="#7d8590" stroke-width="2.32" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="whisper->auditory_cortex" data-kind="onward"><title>Whisper encoder → auditory cortex: features.frames 25 × 1280</title><path d="M148.1,552.5 C162.5,542.8 211.8,508.6 235.0,494.1 C258.2,479.5 273.9,474.8 287.3,465.0 C300.7,455.2 307.7,444.3 315.4,435.4 C323.2,426.4 329.1,418.5 333.7,411.5 C338.3,404.6 341.5,396.7 343.1,393.8" fill="none" stroke="#7d8590" stroke-width="2.35" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="cerebellum->cerebellum" data-kind="memory" data-loop="1"><title>cerebellum → cerebellum: predicted 2048 (from the last moment)</title><path d="M1220.9,440.1 A8,8 0 1 1 1234.5,440.1" fill="none" stroke="#338ced" stroke-width="1.50" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
+<g data-pairs="hippocampus->hippocampus" data-kind="memory" data-loop="1"><title>hippocampus → hippocampus: input 2816 (from the last moment); memory 2816 (from the last moment)</title><path d="M1085.6,419.7 A8,8 0 1 1 1099.2,419.7" fill="none" stroke="#338ced" stroke-width="1.50" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
+<g data-pairs="narrative->narrative" data-kind="memory" data-loop="1"><title>precuneus → precuneus: state 2048 (from the last moment)</title><path d="M1176.3,237.9 A8,8 0 1 1 1189.9,237.9" fill="none" stroke="#338ced" stroke-width="1.50" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
+<g data-pairs="self_system->self_system" data-kind="memory" data-loop="1"><title>insula → insula: state 24 (from the last moment)</title><path d="M367.7,331.2 A8,8 0 1 1 381.3,331.2" fill="none" stroke="#338ced" stroke-width="1.50" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
+<g data-output="language_production" data-kind="output"><title>Broca's area → its mouth: out 257 × 248,320</title><path d="M237.6,361.1 C229.9,364.0 207.2,371.8 191.3,378.6 C175.4,385.4 157.0,394.3 142.2,401.8 C127.4,409.3 109.1,420.1 102.5,423.7" fill="none" stroke="#0aac23" stroke-width="3.34" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="12 3 2 3" marker-end="url(#a0aac23)"/></g>
+<g data-pairs="auditory_cortex->thalamus" data-kind="onward" data-stub="lateral"><title>auditory cortex → thalamus: heard.frames 25 × 2048</title><path d="M377.8,363.7 L407.3,346.7" fill="none" stroke="#7d8590" stroke-width="2.41" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="auditory_cortex->thalamus" data-kind="onward" data-stub="medial"><title>auditory cortex → thalamus: heard.frames 25 × 2048</title><path d="M1034.9,410.8 L1034.9,376.8" fill="none" stroke="#7d8590" stroke-width="2.41" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="hippocampus->language_production" data-kind="output" data-stub="medial"><title>hippocampus → Broca's area: state 2048; state 2048</title><path d="M985.5,437.9 L956.1,454.9" fill="none" stroke="#0aac23" stroke-width="2.08" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="12 3 2 3" marker-end="url(#a0aac23)"/></g>
+<g data-pairs="hippocampus->language_production" data-kind="output" data-stub="lateral"><title>hippocampus → Broca's area: state 2048; state 2048</title><path d="M310.4,375.5 L281.0,358.5" fill="none" stroke="#0aac23" stroke-width="2.08" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="12 3 2 3" marker-end="url(#a0aac23)"/></g>
+<g data-node="visual_cortex" data-view="lateral">
+<ellipse cx="595.4" cy="356.5" rx="34.9" ry="44.6" transform="rotate(10 595.4 356.5)" fill="#00a888" fill-opacity="0.42" stroke="#00a888" stroke-width="1.2"/>
+</g>
+<g data-node="visual_cortex" data-view="medial">
+<ellipse cx="1231.6" cy="352.6" rx="54.2" ry="17.4" transform="rotate(4 1231.6 352.6)" fill="#00a888" fill-opacity="0.42" stroke="#00a888" stroke-width="1.2"/>
+</g>
+<g data-node="auditory_cortex" data-view="lateral">
+<ellipse cx="355.1" cy="376.8" rx="38.8" ry="11.6" transform="rotate(-10 355.1 376.8)" fill="#00a888" fill-opacity="0.42" stroke="#00a888" stroke-width="1.2"/>
+</g>
+<g data-node="language_cortex" data-view="lateral">
+<ellipse cx="444.2" cy="358.4" rx="29.1" ry="13.6" transform="rotate(-14 444.2 358.4)" fill="#9887ef" fill-opacity="0.42" stroke="#9887ef" stroke-width="1.2"/>
+</g>
+<g data-node="language_production" data-view="lateral">
+<ellipse cx="264.1" cy="348.8" rx="29.1" ry="15.5" transform="rotate(-14 264.1 348.8)" fill="#9887ef" fill-opacity="0.42" stroke="#9887ef" stroke-width="1.2"/>
+</g>
+<g data-node="thalamus" data-view="medial">
+<ellipse cx="1034.9" cy="353.6" rx="38.8" ry="23.2" transform="rotate(0 1034.9 353.6)" fill="#00a888" fill-opacity="0.42" stroke="#00a888" stroke-width="1.2"/>
+</g>
+<g data-node="brainstem" data-view="medial">
+<ellipse cx="1051.4" cy="494.1" rx="23.2" ry="48.4" transform="rotate(0 1051.4 494.1)" fill="#00a888" fill-opacity="0.42" stroke="#00a888" stroke-width="1.2"/>
+</g>
+<g data-node="prefrontal_cortex" data-view="lateral">
+<ellipse cx="182.7" cy="269.3" rx="71.7" ry="48.4" transform="rotate(-16 182.7 269.3)" fill="#9887ef" fill-opacity="0.42" stroke="#9887ef" stroke-width="1.2"/>
+</g>
+<g data-node="prefrontal_cortex" data-view="medial">
+<ellipse cx="846.0" cy="273.2" rx="58.1" ry="42.6" transform="rotate(-28 846.0 273.2)" fill="#9887ef" fill-opacity="0.42" stroke="#9887ef" stroke-width="1.2"/>
+</g>
+<g data-node="hippocampus" data-view="medial">
+<path d="M985.5,437.9 C993.2,438.8 1015.9,445.0 1032.0,443.7 C1048.1,442.4 1068.8,437.9 1082.4,430.1 C1095.9,422.4 1108.2,402.7 1113.4,397.2" fill="none" stroke="#00a888" stroke-opacity="0.26" stroke-width="13.6" stroke-linecap="round"/>
+<path d="M985.5,437.9 C993.2,438.8 1015.9,445.0 1032.0,443.7 C1048.1,442.4 1068.8,437.9 1082.4,430.1 C1095.9,422.4 1108.2,402.7 1113.4,397.2" fill="none" stroke="#00a888" stroke-width="1.2" stroke-dasharray="4 3"/>
+</g>
+<g data-node="basal_ganglia" data-view="medial">
+<ellipse cx="954.5" cy="341.0" rx="27.1" ry="18.4" transform="rotate(0 954.5 341.0)" fill="#00a888" fill-opacity="0.26" stroke="#00a888" stroke-width="1.2" stroke-dasharray="4 3"/>
+</g>
+<g data-node="hypothalamus" data-view="medial">
+<ellipse cx="979.7" cy="390.4" rx="21.3" ry="13.6" transform="rotate(0 979.7 390.4)" fill="#00a888" fill-opacity="0.42" stroke="#00a888" stroke-width="1.2"/>
+</g>
+<g data-node="self_system" data-view="lateral">
+<ellipse cx="337.7" cy="356.5" rx="73.6" ry="29.1" transform="rotate(-12 337.7 356.5)" fill="#00a888" fill-opacity="0.26" stroke="#00a888" stroke-width="1.2" stroke-dasharray="4 3"/>
+</g>
+<g data-node="self_system" data-view="medial">
+<ellipse cx="975.8" cy="432.1" rx="13.6" ry="10.7" transform="rotate(0 975.8 432.1)" fill="#00a888" fill-opacity="0.26" stroke="#00a888" stroke-width="1.2" stroke-dasharray="4 3"/>
+</g>
+<g data-node="cerebellum" data-view="medial">
+<ellipse cx="1192.8" cy="478.6" rx="69.8" ry="44.6" transform="rotate(0 1192.8 478.6)" fill="#00a888" fill-opacity="0.42" stroke="#00a888" stroke-width="1.2"/>
+</g>
+<g data-node="association" data-view="lateral">
+<ellipse cx="521.8" cy="311.9" rx="29.1" ry="23.2" transform="rotate(0 521.8 311.9)" fill="#00a888" fill-opacity="0.42" stroke="#00a888" stroke-width="1.2"/>
+</g>
+<g data-node="motor_cortex" data-view="lateral">
+<path d="M378.4,174.4 C377.1,181.5 374.2,201.8 370.6,217.0 C367.1,232.2 361.9,249.3 357.1,265.4 C352.2,281.6 346.4,299.7 341.6,313.9 C336.7,328.1 330.3,344.6 328.0,350.7" fill="none" stroke="#00a888" stroke-opacity="0.42" stroke-width="19.4" stroke-linecap="round"/>
+</g>
+<g data-node="motor_cortex" data-view="medial">
+<ellipse cx="1076.6" cy="195.7" rx="29.1" ry="13.6" transform="rotate(8 1076.6 195.7)" fill="#00a888" fill-opacity="0.42" stroke="#00a888" stroke-width="1.2"/>
+</g>
+<g data-node="narrative" data-view="medial">
+<ellipse cx="1167.6" cy="261.6" rx="31.0" ry="27.1" transform="rotate(0 1167.6 261.6)" fill="#00a888" fill-opacity="0.42" stroke="#00a888" stroke-width="1.2"/>
+</g>
+<g data-node="camera" data-view="medial">
+<path d="M725.3,427.2 C735.3,415.2 751.3,415.2 761.3,427.2 C751.3,439.2 735.3,439.2 725.3,427.2 Z" fill="#0d1117" stroke="#f0f6fc" stroke-width="1.4"/><circle cx="746.3" cy="427.2" r="6.5" fill="#338ced" fill-opacity="0.55" stroke="#f0f6fc" stroke-width="1"/><circle cx="746.3" cy="427.2" r="2.6" fill="#f0f6fc"/>
+</g>
+<g data-node="microphone" data-view="lateral">
+<path d="M248.4,543.1 C238.4,535.1 236.4,519.1 242.4,509.1 C250.4,497.1 270.4,499.1 272.4,517.1 C274.4,531.1 262.4,533.1 260.4,543.1 C258.4,551.1 252.4,551.1 248.4,543.1 Z" fill="#0d1117" stroke="#f0f6fc" stroke-width="1.4"/><path d="M250.4,531.1 C246.4,521.1 252.4,511.1 260.4,513.1 C266.4,515.1 264.4,523.1 258.4,527.1" fill="none" stroke="#f0f6fc" stroke-width="1.1"/>
+</g>
+<g data-node="world" data-view="medial">
+<rect x="1101.8" y="550.2" width="155.0" height="36.8" rx="8" fill="#0d1117" stroke="#7d8590" stroke-width="1.2"/>
+</g>
+<text x="1110.8" y="566.2" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Its world</text>
+<text x="1110.8" y="581.2" font-size="11.5" fill="#9198a1" text-anchor="start">things, voices, its body</text>
+<g data-node="text" data-view="lateral">
+<rect x="21.9" y="494.1" width="189.9" height="38.8" rx="8" fill="#0d1117" stroke="#7d8590" stroke-width="1.2"/>
+</g>
+<text x="30.9" y="510.1" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Words</text>
+<text x="30.9" y="525.1" font-size="11.5" fill="#9198a1" text-anchor="start">it reads, or hears said</text>
+<g data-node="dinov2" data-view="medial">
+<rect x="776.2" y="408.8" width="141.4" height="36.8" rx="8" fill="#0d1117"/><rect x="776.2" y="408.8" width="141.4" height="36.8" rx="8" fill="#e76624" fill-opacity="0.22" stroke="#e76624" stroke-width="1.2"/>
+</g>
+<text x="785.2" y="424.8" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">DINOv2</text>
+<text x="785.2" y="439.8" font-size="11.5" fill="#9198a1" text-anchor="start">frozen, on a GPU PC</text>
+<g data-node="whisper" data-view="lateral">
+<rect x="21.9" y="554.1" width="189.9" height="38.8" rx="8" fill="#0d1117"/><rect x="21.9" y="554.1" width="189.9" height="38.8" rx="8" fill="#e76624" fill-opacity="0.22" stroke="#e76624" stroke-width="1.2"/>
+</g>
+<text x="30.9" y="570.1" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Whisper's encoder</text>
+<text x="30.9" y="585.1" font-size="11.5" fill="#9198a1" text-anchor="start">frozen, on a GPU PC</text>
+<g data-node="action" data-view="medial">
+<rect x="1101.8" y="596.8" width="155.0" height="36.8" rx="8" fill="#0d1117" stroke="#7d8590" stroke-width="1.2"/>
+</g>
+<text x="1110.8" y="612.8" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">The action sent</text>
+<text x="1110.8" y="627.8" font-size="11.5" fill="#9198a1" text-anchor="start">its body moves</text>
+<g data-node="body_state" data-view="medial">
+<rect x="844.1" y="590.9" width="166.6" height="36.8" rx="8" fill="#0d1117" stroke="#7d8590" stroke-width="1.2"/>
+</g>
+<text x="853.1" y="606.9" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Its measured state</text>
+<text x="853.1" y="621.9" font-size="11.5" fill="#9198a1" text-anchor="start">telemetry, drives, age</text>
+<g data-node="mouth" data-view="lateral">
+<path d="M65.9,434.0 C75.9,425.0 80.9,429.0 83.9,430.0 C86.9,429.0 91.9,425.0 101.9,434.0 C91.9,444.0 75.9,444.0 65.9,434.0 Z" fill="#eb6263" fill-opacity="0.35" stroke="#f0f6fc" stroke-width="1.3"/><path d="M65.9,434.0 L101.9,434.0" stroke="#f0f6fc" stroke-width="1"/>
+</g>
+<g data-node="inquiry" data-view="margin">
+<rect x="24.0" y="862.9" width="254.4" height="147.0" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="24.0" y="862.9" width="254.4" height="147.0" rx="8" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.22"/>
+</g>
+<text x="34.0" y="880.9" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Inquiry</text>
+<text x="34.0" y="895.9" font-size="11.5" fill="#9198a1" text-anchor="start">turns the most uncertain slot into a</text>
+<text x="34.0" y="910.9" font-size="11.5" fill="#9198a1" text-anchor="start">question</text>
+<text x="68.0" y="925.9" font-size="11.5" fill="#f0f6fc" text-anchor="start">from hippocampus, visual cortex</text>
+<g data-node="scene_cortex" data-view="margin">
+<rect x="288.4" y="862.9" width="254.4" height="147.0" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="288.4" y="862.9" width="254.4" height="147.0" rx="8" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.22"/>
+</g>
+<text x="298.4" y="880.9" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Scene cortex</text>
+<text x="298.4" y="895.9" font-size="11.5" fill="#9198a1" text-anchor="start">each thing, voice, sound and its own</text>
+<text x="298.4" y="910.9" font-size="11.5" fill="#9198a1" text-anchor="start">body as a token</text>
+<text x="332.4" y="925.9" font-size="11.5" fill="#f0f6fc" text-anchor="start">from its world</text>
+<text x="332.4" y="942.9" font-size="11.5" fill="#f0f6fc" text-anchor="start">from the action sent</text>
+<text x="332.4" y="959.9" font-size="11.5" fill="#f0f6fc" text-anchor="start">with shared lexicon</text>
+<text x="332.4" y="976.9" font-size="11.5" fill="#f0f6fc" text-anchor="start">to cerebellum, prefrontal cortex</text>
+<text x="332.4" y="993.9" font-size="11.5" fill="#f0f6fc" text-anchor="start">to motor cortex</text>
+<g data-node="connectome" data-view="margin">
+<rect x="552.8" y="862.9" width="254.4" height="147.0" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="552.8" y="862.9" width="254.4" height="147.0" rx="8" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.22"/>
+</g>
+<text x="562.8" y="880.9" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Connectome</text>
+<text x="562.8" y="895.9" font-size="11.5" fill="#9198a1" text-anchor="start">long-range white matter. The pathways</text>
+<text x="562.8" y="910.9" font-size="11.5" fill="#9198a1" text-anchor="start">the night may grow: 73 candidates, at</text>
+<text x="562.8" y="925.9" font-size="11.5" fill="#9198a1" text-anchor="start">most 32 formed, none at birth. They are</text>
+<text x="562.8" y="940.9" font-size="11.5" fill="#9198a1" text-anchor="start">the faint dotted lines, region to region</text>
+<text x="562.8" y="955.9" font-size="11.5" fill="#9198a1" text-anchor="start">(49); 22 more have an end in this box or</text>
+<text x="562.8" y="970.9" font-size="11.5" fill="#9198a1" text-anchor="start">in the other view.</text>
+<g data-node="social" data-view="margin">
+<rect x="817.2" y="862.9" width="254.4" height="147.0" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<rect x="817.2" y="862.9" width="254.4" height="147.0" rx="8" fill="#00a888" stroke="#00a888" stroke-width="1" fill-opacity="0.22"/>
+</g>
+<text x="827.2" y="880.9" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Bonds</text>
+<text x="827.2" y="895.9" font-size="11.5" fill="#9198a1" text-anchor="start">adds each person's bond to their token;</text>
+<text x="827.2" y="910.9" font-size="11.5" fill="#9198a1" text-anchor="start">reads how they feel</text>
+<text x="861.2" y="925.9" font-size="11.5" fill="#f0f6fc" text-anchor="start">from its world, shared lexicon</text>
+<text x="861.2" y="942.9" font-size="11.5" fill="#f0f6fc" text-anchor="start">from prefrontal cortex</text>
+<text x="861.2" y="959.9" font-size="11.5" fill="#f0f6fc" text-anchor="start">to cerebellum, prefrontal cortex</text>
+<g data-node="lexicon" data-view="margin">
+<rect x="24.0" y="1039.9" width="254.4" height="130.0" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+</g>
+<text x="34.0" y="1057.9" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Shared lexicon</text>
+<text x="34.0" y="1072.9" font-size="11.5" fill="#9198a1" text-anchor="start">one table: reading, writing (the tied head)</text>
+<text x="34.0" y="1087.9" font-size="11.5" fill="#9198a1" text-anchor="start">and the scene's words</text>
+<text x="68.0" y="1102.9" font-size="11.5" fill="#f0f6fc" text-anchor="start">from its world</text>
+<text x="68.0" y="1119.9" font-size="11.5" fill="#f0f6fc" text-anchor="start">with scene cortex, Wernicke's area</text>
+<text x="68.0" y="1136.9" font-size="11.5" fill="#f0f6fc" text-anchor="start">with Broca's area</text>
+<text x="68.0" y="1153.9" font-size="11.5" fill="#f0f6fc" text-anchor="start">to bonds</text>
+<g data-node="life_memory" data-view="margin">
+<rect x="288.4" y="1039.9" width="254.4" height="130.0" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+</g>
+<text x="298.4" y="1057.9" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Life memory</text>
+<text x="298.4" y="1072.9" font-size="11.5" fill="#9198a1" text-anchor="start">the person it is with and moments it</text>
+<text x="298.4" y="1087.9" font-size="11.5" fill="#9198a1" text-anchor="start">recalls (recollection.py)</text>
+<text x="332.4" y="1102.9" font-size="11.5" fill="#f0f6fc" text-anchor="start">to hippocampus</text>
+<g data-node="episodic_store" data-view="margin">
+<rect x="552.8" y="1039.9" width="254.4" height="130.0" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+</g>
+<text x="562.8" y="1057.9" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Episodic store</text>
+<text x="562.8" y="1072.9" font-size="11.5" fill="#9198a1" text-anchor="start">episode vectors written at event</text>
+<text x="562.8" y="1087.9" font-size="11.5" fill="#9198a1" text-anchor="start">boundaries</text>
+<text x="596.8" y="1102.9" font-size="11.5" fill="#f0f6fc" text-anchor="start">from event boundaries, itself,</text>
+<text x="596.8" y="1117.9" font-size="11.5" fill="#f0f6fc" text-anchor="start">visual cortex</text>
+<text x="596.8" y="1134.9" font-size="11.5" fill="#f0f6fc" text-anchor="start">with hippocampus</text>
+<g data-node="event_segmenter" data-view="margin">
+<rect x="817.2" y="1039.9" width="254.4" height="130.0" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+</g>
+<text x="827.2" y="1057.9" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Event boundaries</text>
+<text x="827.2" y="1072.9" font-size="11.5" fill="#9198a1" text-anchor="start">surprise above its own 85th percentile</text>
+<text x="827.2" y="1087.9" font-size="11.5" fill="#9198a1" text-anchor="start">closes an episode</text>
+<text x="861.2" y="1102.9" font-size="11.5" fill="#f0f6fc" text-anchor="start">from cerebellum</text>
+<text x="861.2" y="1119.9" font-size="11.5" fill="#f0f6fc" text-anchor="start">to episodic store</text>
+<g data-node="curiosity" data-view="margin">
+<rect x="1081.6" y="1039.9" width="254.4" height="130.0" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+</g>
+<text x="1091.6" y="1057.9" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">Curiosity</text>
+<text x="1091.6" y="1072.9" font-size="11.5" fill="#9198a1" text-anchor="start">learning progress: how fast surprise is</text>
+<text x="1091.6" y="1087.9" font-size="11.5" fill="#9198a1" text-anchor="start">falling</text>
+<text x="1125.6" y="1102.9" font-size="11.5" fill="#f0f6fc" text-anchor="start">from cerebellum</text>
+<text x="663.0" y="115.0" font-size="11.5" font-weight="700" fill="#9198a1" stroke="#1b222c" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">THE LEFT SIDE, FROM OUTSIDE</text>
+<text x="1336.0" y="115.0" font-size="11.5" font-weight="700" fill="#9198a1" stroke="#1b222c" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">CUT DOWN THE MIDDLE</text>
+<g data-leader="visual_cortex"><path d="M595.4,319.4 L595.4,312.4" stroke="#9198a1" stroke-width="0.9" fill="none"/><circle cx="595.4" cy="312.4" r="2.2" fill="#9198a1"/></g>
+<g data-label="visual_cortex" data-view="lateral">
+<text x="595.4" y="298.4" font-size="15" font-weight="700" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="middle">Visual cortex</text>
+<text x="595.4" y="316.4" font-size="13" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#9198a1" text-anchor="middle">seeing: object slots</text>
+</g>
+<g data-leader="visual_cortex"><path d="M1231.6,334.9 L1231.6,335.1" stroke="#9198a1" stroke-width="0.9" fill="none"/><circle cx="1231.6" cy="335.1" r="2.2" fill="#9198a1"/></g>
+<g data-label="visual_cortex" data-view="medial">
+<text x="1256.8" y="313.9" font-size="15" font-weight="700" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="middle">Primary visual cortex</text>
+<text x="1256.8" y="331.9" font-size="13" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#9198a1" text-anchor="middle">seeing: object slots</text>
+</g>
+<g data-leader="auditory_cortex"><path d="M335.0,408.5 L347.0,389.7" stroke="#9198a1" stroke-width="0.9" fill="none"/><circle cx="347.0" cy="389.7" r="2.2" fill="#9198a1"/></g>
+<g data-label="auditory_cortex" data-view="lateral">
+<text x="279.6" y="418.5" font-size="15" font-weight="700" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="middle">Auditory cortex</text>
+<text x="279.6" y="436.5" font-size="13" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#9198a1" text-anchor="middle">hearing</text>
+</g>
+<g data-leader="language_cortex"><path d="M444.2,396.9 L444.2,372.3" stroke="#9198a1" stroke-width="0.9" fill="none"/><circle cx="444.2" cy="372.3" r="2.2" fill="#9198a1"/></g>
+<g data-label="language_cortex" data-view="lateral">
+<text x="490.8" y="406.9" font-size="15" font-weight="700" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="middle">Wernicke's area</text>
+<text x="490.8" y="424.9" font-size="13" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#9198a1" text-anchor="middle">reading</text>
+</g>
+<g data-leader="language_production"><path d="M215.6,347.9 L237.2,348.3" stroke="#9198a1" stroke-width="0.9" fill="none"/><circle cx="237.2" cy="348.3" r="2.2" fill="#9198a1"/></g>
+<g data-label="language_production" data-view="lateral">
+<text x="165.2" y="342.9" font-size="15" font-weight="700" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="middle">Broca's area</text>
+<text x="165.2" y="360.9" font-size="13" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#9198a1" text-anchor="middle">speaking</text>
+</g>
+<g data-leader="thalamus"><path d="M1034.9,336.8 L1034.9,330.3" stroke="#9198a1" stroke-width="0.9" fill="none"/><circle cx="1034.9" cy="330.3" r="2.2" fill="#9198a1"/></g>
+<g data-label="thalamus" data-view="medial">
+<text x="1035.9" y="315.8" font-size="15" font-weight="700" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="middle">Thalamus</text>
+<text x="1035.9" y="333.8" font-size="13" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#9198a1" text-anchor="middle">relay and gain</text>
+</g>
+<g data-leader="brainstem"><path d="M987.3,518.9 L1028.5,502.9" stroke="#9198a1" stroke-width="0.9" fill="none"/><circle cx="1028.5" cy="502.9" r="2.2" fill="#9198a1"/></g>
+<g data-label="brainstem" data-view="medial">
+<text x="991.3" y="528.9" font-size="15" font-weight="700" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="end">Brainstem</text>
+<text x="991.3" y="546.9" font-size="13" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#9198a1" text-anchor="end">its state, one token</text>
+</g>
+<g data-label="prefrontal_cortex" data-view="lateral">
+<text x="184.6" y="267.4" font-size="15" font-weight="700" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="middle">Prefrontal cortex</text>
+<text x="184.6" y="285.4" font-size="13" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#9198a1" text-anchor="middle">the workspace</text>
+</g>
+<g data-label="prefrontal_cortex" data-view="medial">
+<text x="846.0" y="273.2" font-size="15" font-weight="700" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="middle">Medial prefrontal cortex</text>
+<text x="846.0" y="291.2" font-size="13" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#9198a1" text-anchor="middle">the workspace</text>
+</g>
+<g data-leader="hippocampus"><path d="M1156.1,427.9 L1113.4,397.2" stroke="#9198a1" stroke-width="0.9" fill="none"/><circle cx="1113.4" cy="397.2" r="2.2" fill="#9198a1"/></g>
+<g data-label="hippocampus" data-view="medial">
+<text x="1152.1" y="406.9" font-size="15" font-weight="700" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">Hippocampus</text>
+<text x="1152.1" y="424.9" font-size="13" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#9198a1" text-anchor="start">memory</text>
+</g>
+<g data-leader="basal_ganglia"><path d="M884.8,351.8 L928.1,345.1" stroke="#9198a1" stroke-width="0.9" fill="none"/><circle cx="928.1" cy="345.1" r="2.2" fill="#9198a1"/></g>
+<g data-label="basal_ganglia" data-view="medial">
+<text x="882.8" y="346.8" font-size="15" font-weight="700" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="end">Basal ganglia</text>
+<text x="882.8" y="364.8" font-size="13" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#9198a1" text-anchor="end">choosing</text>
+</g>
+<g data-leader="hypothalamus"><path d="M933.2,388.6 L958.4,389.6" stroke="#9198a1" stroke-width="0.9" fill="none"/><circle cx="958.4" cy="389.6" r="2.2" fill="#9198a1"/></g>
+<g data-label="hypothalamus" data-view="medial">
+<text x="931.2" y="383.6" font-size="15" font-weight="700" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="end">Hypothalamus</text>
+<text x="931.2" y="401.6" font-size="13" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#9198a1" text-anchor="end">drives</text>
+</g>
+<g data-leader="self_system"><path d="M337.7,329.1 L337.7,326.9" stroke="#9198a1" stroke-width="0.9" fill="none"/><circle cx="337.7" cy="326.9" r="2.2" fill="#9198a1"/></g>
+<g data-label="self_system" data-view="lateral">
+<text x="393.9" y="308.1" font-size="15" font-weight="700" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="middle">Insula</text>
+<text x="393.9" y="326.1" font-size="13" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#9198a1" text-anchor="middle">the self, its feelings</text>
+</g>
+<g data-leader="self_system"><path d="M975.8,472.4 L975.8,442.7" stroke="#9198a1" stroke-width="0.9" fill="none"/><circle cx="975.8" cy="442.7" r="2.2" fill="#9198a1"/></g>
+<g data-label="self_system" data-view="medial">
+<text x="956.4" y="482.4" font-size="15" font-weight="700" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="middle">Amygdala</text>
+<text x="956.4" y="500.4" font-size="13" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#9198a1" text-anchor="middle">the self, its feelings</text>
+</g>
+<g data-label="cerebellum" data-view="medial">
+<text x="1192.8" y="478.6" font-size="15" font-weight="700" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="middle">Cerebellum</text>
+<text x="1192.8" y="496.6" font-size="13" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#9198a1" text-anchor="middle">prediction, surprise</text>
+</g>
+<g data-leader="association"><path d="M521.8,272.9 L521.8,288.7" stroke="#9198a1" stroke-width="0.9" fill="none"/><circle cx="521.8" cy="288.7" r="2.2" fill="#9198a1"/></g>
+<g data-label="association" data-view="lateral">
+<text x="486.9" y="251.9" font-size="15" font-weight="700" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="middle">Angular gyrus</text>
+<text x="486.9" y="269.9" font-size="13" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#9198a1" text-anchor="middle">association: word to object</text>
+</g>
+<g data-leader="motor_cortex"><path d="M296.9,160.5 L378.4,174.4" stroke="#9198a1" stroke-width="0.9" fill="none"/><circle cx="378.4" cy="174.4" r="2.2" fill="#9198a1"/></g>
+<g data-label="motor_cortex" data-view="lateral">
+<text x="300.9" y="139.5" font-size="15" font-weight="700" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="end">Motor cortex</text>
+<text x="300.9" y="157.5" font-size="13" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#9198a1" text-anchor="end">acting: aim, move, a verb</text>
+</g>
+<g data-leader="motor_cortex"><path d="M1179.4,193.4 L1104.4,195.1" stroke="#9198a1" stroke-width="0.9" fill="none"/><circle cx="1104.4" cy="195.1" r="2.2" fill="#9198a1"/></g>
+<g data-label="motor_cortex" data-view="medial">
+<text x="1175.4" y="172.4" font-size="15" font-weight="700" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">Paracentral lobule</text>
+<text x="1175.4" y="190.4" font-size="13" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#9198a1" text-anchor="start">acting: aim, move, a verb</text>
+</g>
+<g data-leader="narrative"><path d="M1202.4,251.1 L1196.9,252.7" stroke="#9198a1" stroke-width="0.9" fill="none"/><circle cx="1196.9" cy="252.7" r="2.2" fill="#9198a1"/></g>
+<g data-label="narrative" data-view="medial">
+<text x="1204.4" y="246.1" font-size="15" font-weight="700" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">Precuneus</text>
+<text x="1204.4" y="264.1" font-size="13" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#9198a1" text-anchor="start">the narrative</text>
+</g>
+<g data-leader="camera"><path d="M743.3,456.9 L743.3,427.2" stroke="#9198a1" stroke-width="0.9" fill="none"/><circle cx="743.3" cy="427.2" r="2.2" fill="#9198a1"/></g>
+<g data-label="camera" data-view="medial">
+<text x="696.8" y="466.9" font-size="15" font-weight="700" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">Its eyes</text>
+<text x="696.8" y="484.9" font-size="13" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#9198a1" text-anchor="start">8 frames a moment</text>
+</g>
+<g data-leader="microphone"><path d="M277.6,533.9 L254.4,525.1" stroke="#9198a1" stroke-width="0.9" fill="none"/><circle cx="254.4" cy="525.1" r="2.2" fill="#9198a1"/></g>
+<g data-label="microphone" data-view="lateral">
+<text x="279.6" y="528.9" font-size="15" font-weight="700" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="start">Its ears</text>
+<text x="279.6" y="546.9" font-size="13" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#9198a1" text-anchor="start">2 s of sound</text>
+</g>
+<g data-leader="mouth"><path d="M83.9,451.1 L83.9,434.0" stroke="#9198a1" stroke-width="0.9" fill="none"/><circle cx="83.9" cy="434.0" r="2.2" fill="#9198a1"/></g>
+<g data-label="mouth" data-view="lateral">
+<text x="83.9" y="461.1" font-size="15" font-weight="700" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#f0f6fc" text-anchor="middle">Its mouth</text>
+<text x="83.9" y="479.1" font-size="13" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#9198a1" text-anchor="middle">the words it says</text>
+</g>
+<g data-pairs="auditory_cortex->thalamus">
+<text x="411.3" y="350.7" font-size="11.5" font-style="italic" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#9198a1" text-anchor="start">to thalamus, medial view</text>
+</g>
+<g data-pairs="auditory_cortex->thalamus">
+<text x="1034.9" y="424.8" font-size="11.5" font-style="italic" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#9198a1" text-anchor="middle">from auditory cortex, lateral view</text>
+</g>
+<g data-pairs="hippocampus->language_production">
+<text x="952.1" y="458.9" font-size="11.5" font-style="italic" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#9198a1" text-anchor="end">to Broca's area, lateral view</text>
+</g>
+<g data-pairs="hippocampus->language_production">
+<text x="314.4" y="379.5" font-size="11.5" font-style="italic" stroke="#151b23" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="#9198a1" text-anchor="start">from hippocampus, medial view</text>
+</g>
+<text x="24.0" y="115.0" font-size="11.5" font-style="italic" fill="#9198a1" text-anchor="start">Dashed: beneath the surface (insula)</text>
+<text x="697.0" y="115.0" font-size="11.5" font-style="italic" fill="#9198a1" text-anchor="start">Dashed: off the midline, projected onto the cut (hippocampus, basal ganglia, amygdala)</text>
+<text x="1336.0" y="683.9" font-size="11.5" font-weight="700" fill="#9198a1" stroke="#1b222c" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">HOW TO READ IT</text>
+<text x="1336.0" y="843.9" font-size="11.5" font-weight="700" fill="#9198a1" stroke="#1b222c" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="end">NOT AT ONE PLACE</text>
+<g data-pairs="hippocampus->inquiry visual_cortex->inquiry" data-kind="output" data-stub="margin"><title>hippocampus → inquiry: state 2048; visual cortex → inquiry: entity 2048</title><path d="M60.0,921.9 L34.0,921.9" fill="none" stroke="#0aac23" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="12 3 2 3" marker-end="url(#a0aac23)"/></g>
+<g data-pairs="world->scene_cortex" data-kind="onward" data-stub="margin"><title>its world → scene cortex: world.words 16 × 8; world.names 16 × 8; world.features 16 × 31; world.types 16; world.build 22; world.body 17; …</title><path d="M324.4,921.9 L298.4,921.9" fill="none" stroke="#7d8590" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="action->scene_cortex" data-kind="memory" data-stub="margin"><title>the action sent → scene cortex: world.efference 33 (from the last moment)</title><path d="M324.4,938.9 L298.4,938.9" fill="none" stroke="#338ced" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
+<g data-pairs="lexicon->scene_cortex scene_cortex->lexicon" data-kind="onward" data-stub="margin"><title>shared lexicon ↔ scene cortex: → out 16 × 8 × 2048; back: input 16 × 8</title><path d="M298.4,955.9 L324.4,955.9" fill="none" stroke="#7d8590" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)" marker-start="url(#a7d8590)"/></g>
+<g data-pairs="scene_cortex->cerebellum scene_cortex->prefrontal_cortex" data-kind="onward" data-stub="margin"><title>scene cortex → cerebellum: things 16 × 2048; body 2048; scene cortex → prefrontal cortex: extra_tokens 18 × 2048; extra_padding 18</title><path d="M298.4,972.9 L324.4,972.9" fill="none" stroke="#7d8590" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="scene_cortex->motor_cortex" data-kind="output" data-stub="margin"><title>scene cortex → motor cortex: outputs.scene_thing_mask 16</title><path d="M298.4,989.9 L324.4,989.9" fill="none" stroke="#0aac23" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="12 3 2 3" marker-end="url(#a0aac23)"/></g>
+<g data-pairs="lexicon->social world->social" data-kind="onward" data-stub="margin"><title>shared lexicon → bonds: words 16 × 2048; its world → bonds: bonds 16 × 6; words 16 × 2048; cues 16 × 9</title><path d="M853.2,921.9 L827.2,921.9" fill="none" stroke="#7d8590" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="prefrontal_cortex->social" data-kind="topdown" data-stub="margin"><title>prefrontal cortex → bonds: tokens 16 × 2048</title><path d="M853.2,938.9 L827.2,938.9" fill="none" stroke="#e24d8b" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="5 4" marker-end="url(#ae24d8b)"/></g>
+<g data-pairs="social->cerebellum social->prefrontal_cortex" data-kind="onward" data-stub="margin"><title>bonds → cerebellum: things 16 × 2048; bonds → prefrontal cortex: extra_tokens 18 × 2048</title><path d="M827.2,955.9 L853.2,955.9" fill="none" stroke="#7d8590" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="world->lexicon" data-kind="onward" data-stub="margin"><title>its world → shared lexicon: input 16 × 32</title><path d="M60.0,1098.9 L34.0,1098.9" fill="none" stroke="#7d8590" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="language_cortex->lexicon lexicon->language_cortex lexicon->scene_cortex scene_cortex->lexicon" data-kind="onward" data-stub="margin"><title>Wernicke's area ↔ shared lexicon: input 256; back: → out 256 × 2048; shared lexicon ↔ scene cortex: → out 16 × 8 × 2048; back: input 16 × 8</title><path d="M34.0,1115.9 L60.0,1115.9" fill="none" stroke="#7d8590" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)" marker-start="url(#a7d8590)"/></g>
+<g data-pairs="language_production->lexicon lexicon->language_production" data-kind="output" data-stub="margin"><title>Broca's area ↔ shared lexicon: input 1; back: → out 2048</title><path d="M34.0,1132.9 L60.0,1132.9" fill="none" stroke="#0aac23" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="12 3 2 3" marker-end="url(#a0aac23)" marker-start="url(#a0aac23)"/></g>
+<g data-pairs="lexicon->social" data-kind="onward" data-stub="margin"><title>shared lexicon → bonds: words 16 × 2048</title><path d="M34.0,1149.9 L60.0,1149.9" fill="none" stroke="#7d8590" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+<g data-pairs="life_memory->hippocampus" data-kind="memory" data-stub="margin"><title>life memory → hippocampus: input 3 × 2048</title><path d="M298.4,1098.9 L324.4,1098.9" fill="none" stroke="#338ced" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
+<g data-pairs="episodic_store->episodic_store event_segmenter->episodic_store visual_cortex->episodic_store" data-kind="memory" data-stub="margin"><title>episodic store → episodic store: store 1,000,000 × 2048 (from the last moment); event boundaries → episodic store: boundary 1; visual cortex → episodic store: visual 128</title><path d="M588.8,1098.9 L562.8,1098.9" fill="none" stroke="#338ced" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
+<g data-pairs="episodic_store->hippocampus hippocampus->episodic_store" data-kind="memory" data-stub="margin"><title>episodic store ↔ hippocampus: store 1,000,000 × 2048; store 1,000,000 × 2048 (from the last moment); back: episode 2048</title><path d="M562.8,1130.9 L588.8,1130.9" fill="none" stroke="#338ced" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)" marker-start="url(#a338ced)"/></g>
+<g data-pairs="cerebellum->event_segmenter" data-kind="memory" data-stub="margin"><title>cerebellum → event boundaries: surprise 1</title><path d="M853.2,1098.9 L827.2,1098.9" fill="none" stroke="#338ced" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
+<g data-pairs="event_segmenter->episodic_store" data-kind="memory" data-stub="margin"><title>event boundaries → episodic store: boundary 1</title><path d="M827.2,1115.9 L853.2,1115.9" fill="none" stroke="#338ced" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" stroke-dasharray="16 5" marker-end="url(#a338ced)"/></g>
+<g data-pairs="cerebellum->curiosity" data-kind="onward" data-stub="margin"><title>cerebellum → curiosity: surprise 1</title><path d="M1117.6,1098.9 L1091.6,1098.9" fill="none" stroke="#7d8590" stroke-width="1.80" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#a7d8590)"/></g>
+</svg>
