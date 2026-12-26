@@ -59,22 +59,22 @@ renderer (Forward+ on Vulkan; on a CPU here, Mesa's lavapipe under Xvfb).*
 | **Phones / small PCs** | | the people's small models: **apps**, not containers (Termux's `llama-server` on Android). A PC may run Ollama, natively or as its own container (`docker run -d -p 11434:11434 ollama/ollama`) |
 
 ```
-   home network only (no route to the internet for any of this, but its computer's gateway)
+   home network only (no route to the internet for any of this, but the gateway PC's web-net)
  ┌──────────────────────────────── DGX Spark ──────────────────────────────────┐
  │ door (nginx, the host's network): :8080 → life, :8090 → page, :47475/6 →    │
- │   life; the life's way out: its world on the world PC; the relay's: :47480   │
+ │   life; the life's way out: its world on the world PC; the relays': :47480/1 │
  │ ┌ internal network (no route out) ┐  ┌ no network ┐  ┌ its own internal net │
- │ │ life (+ coordinator, battery)   │──│ writer     │  │ web-relay (names     │
- │ │   record-sock ───────────────────▶│  record    │  │ stripped here)       │
- │ │   web-sock ─────────────────────────────────────▶│  (the gateway's sock) │
+ │ │ life (+ coordinator, battery)   │──│ writer     │  │ web-relay, code-relay│
+ │ │   record-sock ───────────────────▶│  record    │  │ (names stripped here)│
+ │ │   web-sock, code-sock ──────────────────────────▶│  (their sockets)      │
  │ └─────────────────────────────────┘  └────────────┘  └──────────────────────┘
  └──────┬──────────────────────────────┬────────────────────┬──────────┬───────┘
-        │ ws :8800                     │ TLS-PSK :47476      │ :47475   │ TLS-PSK :47480
+        │ ws :8800                     │ TLS-PSK :47476      │ :47475   │ TLS-PSK :47480/1
  ┌──────┴───────── world PC ──────┐ ┌──┴──────── GPU PC (32 GB) ───────┴──────────┴───┐
  │ world (Godot; Xvfb + VirtualGL │ │ features, teacher (+ asr :8300 on one 12 GB PC; │
  │ on the GPU): :8800             │ │ with spark-max on the 16 GB world PC)           │
  │ people, library (+ asr :8300   │ │ ┌ web-net (firewall: the internet, and the Spark ┐│
- │ on spark-max's 16 GB world PC) │◀┤ │ alone on :47480) gateway, searxng            ──┼┼──▶ the internet
+ │ on spark-max's 16 GB world PC) │◀┤ │ alone, :47480/1) gateway, searxng, code-writer─┼┼──▶ the internet
  └──────┬─────────────────────────┘ │ └────────────────────────────────────────────────┘│
         │                           └──────────────────────────────────────────────────┘
         │ HTTP :8080 / :11434 (OpenAI-compatible)

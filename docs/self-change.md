@@ -4,6 +4,11 @@ The being may change three things about itself. Each change is measured, kept on
 passes, recorded, and reversible. The lines it cannot cross are drawn by code it cannot
 edit (`brain/guard/`).
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="img/self-change-dark.svg">
+  <img alt="How it changes itself: each night the improve phase aims at its weakest measured skill, chooses a means (practise it, write a helper, change its code, tune its core) and keeps it only if the target rose more than a control did. A change to its code goes from the night on the Spark through the code relay (by night only, within the owner's budget, names stripped) and over TLS to the code writer on the gateway PC, which asks the Anthropic Messages API; the files come back to the gate, which runs the whole test suite on a contained copy; a kept change is committed as Self-change and measured the next night. Out of its reach: the gate and sandbox, how it is measured, its world and rewards, the code relay and writer, the keys, the record." src="img/self-change-light.svg" width="100%">
+</picture>
+
 | What | How it decides | What decides whether it is kept | Undo |
 |---|---|---|---|
 | **Its core** (`/tune`) | It picks a training plan (speed, mix of new and known, length) or **growing** its workspace by a layer. It learns which plans help from what each did. | Sleep's guard: held-out text it never trains on must not get worse by more than 2%. Otherwise every weight, the target, the clock and the schedule are restored. | Automatic |
@@ -273,7 +278,7 @@ These are protected, and any change touching them is refused with the reason:
 - **What keeps people safe:** the robot bridge's hard safety layer
   (`world/robot/safety.py`) and its limits (`world/robot/safety.toml`). In a robot body
   (`--world robot:`) self-change defaults to `propose`: changes wait for the owner.
-- **Checkpoint saving, `.git`, CI, data, checkpoints and the workspace.**
+- **Checkpoint saving, `.git` and `.github/`, data, checkpoints and the workspace.**
 
 Everything else is open to it, including its own agency code, its regions and its
 configuration.

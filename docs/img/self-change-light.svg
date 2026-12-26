@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="776" viewBox="0 0 960 776" role="img" aria-labelledby="t d"><title id="t">How it changes itself</title><desc id="d">Diagram. Every night the improve phase surveys it and aims at its weakest measured skill, chooses a means (practise it, write a helper, change its code, or tune its core: untried first, then what worked), and keeps it only if the target rose more than a control did, undoing it to the bit otherwise. A change to its code: on the Spark, the night chooses up to three files and asks for them whole; the code relay, by night only and within the owner's budget, strips names, emails and phone numbers and refuses a request carrying a participant's name; through the door, over TLS with a pre-shared key, the code writer on the gateway PC, holding the owner's API key, checks the request again and asks the Anthropic Messages API with the model the owner chose; the whole files come back and go to the gate, which refuses a protected path and runs the whole test suite on a copy, contained. A change that passes is committed as Self-change, runs from the next start and is never pushed; it is measured the next night and undone if it made things worse. Every exchange is a sealed row in the research record. It cannot change the gate and the sandbox, how it is measured, its world and rewards, the code relay and writer, the keys to other machines, or the record.</desc><style>text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;}</style>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#818b98"/></marker><pattern id="asleep" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#ffffff"/><line x1="0" y1="0" x2="0" y2="6" stroke="#818b98" stroke-width="2"/></pattern></defs>
+<rect x="0.5" y="0.5" width="959" height="775" rx="14" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
+<text x="32" y="46" font-size="24" font-weight="700" fill="#1f2328" text-anchor="start">How it changes itself</text>
+<text x="32" y="72" font-size="14" fill="#59636e" text-anchor="start">At night, for the weakness it measured. Every change tested, kept only if it helps, and undoable.</text>
+<rect x="24" y="104" width="280" height="132" rx="10" fill="#ffffff" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="25" y="114" width="4" height="112" rx="2" fill="#2a3654"/>
+<text x="38" y="128" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">1  It aims</text>
+<text x="38" y="147" font-size="13" fill="#59636e" text-anchor="start">improve, the night's last phase, surveys</text>
+<text x="38" y="164" font-size="13" fill="#59636e" text-anchor="start">every skill it is measured on and aims at</text>
+<text x="38" y="181" font-size="13" fill="#59636e" text-anchor="start">the weakest, with its reason in a</text>
+<text x="38" y="198" font-size="13" fill="#59636e" text-anchor="start">sentence.</text>
+<rect x="340" y="104" width="280" height="132" rx="10" fill="#ffffff" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="341" y="114" width="4" height="112" rx="2" fill="#f47230"/>
+<text x="354" y="128" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">2  It chooses a means</text>
+<text x="354" y="147" font-size="13" fill="#59636e" text-anchor="start">untried first, then what has worked</text>
+<rect x="354" y="168" width="86.2769" height="26" rx="13" fill="#f47230" stroke="#f47230" stroke-width="1.2" fill-opacity="0.12"/>
+<text x="397.138" y="185.5" font-size="13" fill="#1f2328" text-anchor="middle">practise it</text>
+<rect x="450.277" y="168" width="110.459" height="26" rx="13" fill="#f47230" stroke="#f47230" stroke-width="1.2" fill-opacity="0.12"/>
+<text x="505.507" y="185.5" font-size="13" fill="#1f2328" text-anchor="middle">write a helper</text>
+<rect x="354" y="202" width="124.907" height="26" rx="13" fill="#f47230" stroke="#f47230" stroke-width="1.2" fill-opacity="0.12"/>
+<text x="416.454" y="219.5" font-size="13" fill="#1f2328" text-anchor="middle">change its code</text>
+<rect x="488.907" y="202" width="102.747" height="26" rx="13" fill="#f47230" stroke="#f47230" stroke-width="1.2" fill-opacity="0.12"/>
+<text x="540.28" y="219.5" font-size="13" fill="#1f2328" text-anchor="middle">tune its core</text>
+<rect x="656" y="104" width="280" height="132" rx="10" fill="#ffffff" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="657" y="114" width="4" height="112" rx="2" fill="#6a4ce2"/>
+<text x="670" y="128" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">3  Kept, or undone</text>
+<text x="670" y="147" font-size="13" fill="#59636e" text-anchor="start">Kept only if the target rose more than a</text>
+<text x="670" y="164" font-size="13" fill="#59636e" text-anchor="start">control did and nothing else it</text>
+<text x="670" y="181" font-size="13" fill="#59636e" text-anchor="start">measured fell; otherwise undone, to the</text>
+<text x="670" y="198" font-size="13" fill="#59636e" text-anchor="start">bit.</text>
+<line x1="304" y1="170" x2="338" y2="170" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="620" y1="170" x2="654" y2="170" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M412,236 L412,252 L134,252 L134,320" fill="none" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow)" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="152" y="276" font-size="17" font-weight="700" fill="#1f2328" text-anchor="start">A change to its code</text>
+<text x="334" y="276" font-size="13" fill="#59636e" text-anchor="start">(by day, /improve's change is written by its own voice; the gate judges it the same)</text>
+<rect x="24" y="286" width="452" height="196" rx="12" fill="#ffffff" stroke="#d1d9e0" stroke-width="1.2"/>
+<text x="40" y="310" font-size="14" font-weight="650" fill="#1f2328" text-anchor="start">The Spark (no internet)</text>
+<rect x="492" y="286" width="444" height="196" rx="12" fill="#ffffff" stroke="#d1d9e0" stroke-width="1.2"/>
+<text x="508" y="310" font-size="14" font-weight="650" fill="#1f2328" text-anchor="start">The gateway PC (web-net)</text>
+<rect x="36" y="322" width="196" height="150" rx="10" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="37" y="332" width="4" height="130" rx="2" fill="#257de0"/>
+<text x="50" y="346" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">The night</text>
+<text x="50" y="365" font-size="13" fill="#59636e" text-anchor="start">chooses up to 3 of the</text>
+<text x="50" y="382" font-size="13" fill="#59636e" text-anchor="start">files it may change, then</text>
+<text x="50" y="399" font-size="13" fill="#59636e" text-anchor="start">asks for them written</text>
+<text x="50" y="416" font-size="13" fill="#59636e" text-anchor="start">whole, with the weakness</text>
+<text x="50" y="433" font-size="13" fill="#59636e" text-anchor="start">and its test results</text>
+<rect x="256" y="322" width="208" height="150" rx="10" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="257" y="332" width="4" height="130" rx="2" fill="#6a4ce2"/>
+<text x="270" y="346" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">Code relay</text>
+<text x="270" y="365" font-size="13" fill="#59636e" text-anchor="start">by night only; your budget a</text>
+<text x="270" y="382" font-size="13" fill="#59636e" text-anchor="start">night; names, emails and</text>
+<text x="270" y="399" font-size="13" fill="#59636e" text-anchor="start">phones stripped; a</text>
+<text x="270" y="416" font-size="13" fill="#59636e" text-anchor="start">participant's name refuses</text>
+<text x="270" y="433" font-size="13" fill="#59636e" text-anchor="start">it; every exchange a sealed</text>
+<text x="270" y="450" font-size="13" fill="#59636e" text-anchor="start">row</text>
+<rect x="504" y="322" width="200" height="150" rx="10" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="505" y="332" width="4" height="130" rx="2" fill="#6a4ce2"/>
+<text x="518" y="346" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">Code writer</text>
+<text x="518" y="365" font-size="13" fill="#59636e" text-anchor="start">your API key, in its own</text>
+<text x="518" y="382" font-size="13" fill="#59636e" text-anchor="start">file; checks paths, sizes</text>
+<text x="518" y="399" font-size="13" fill="#59636e" text-anchor="start">and the protected set</text>
+<text x="518" y="416" font-size="13" fill="#59636e" text-anchor="start">again, and your budget</text>
+<rect x="726" y="322" width="198" height="150" rx="10" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1" stroke-dasharray="5 4"/>
+<rect x="727" y="332" width="4" height="130" rx="2" fill="#ec4647"/>
+<text x="740" y="346" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">Anthropic Messages</text>
+<text x="740" y="365" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">API</text>
+<text x="740" y="384" font-size="13" fill="#59636e" text-anchor="start">the model you chose; an</text>
+<text x="740" y="401" font-size="13" fill="#59636e" text-anchor="start">answer that did not finish,</text>
+<text x="740" y="418" font-size="13" fill="#59636e" text-anchor="start">or broke the form, is</text>
+<text x="740" y="435" font-size="13" fill="#59636e" text-anchor="start">discarded</text>
+<line x1="232" y1="366" x2="254" y2="366" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="464" y1="366" x2="502" y2="366" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow)"/>
+<text x="483" y="358" font-size="12" fill="#59636e" text-anchor="middle">TLS</text>
+<line x1="704" y1="366" x2="724" y2="366" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="724" y1="426" x2="706" y2="426" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="502" y1="426" x2="466" y2="426" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="254" y1="426" x2="234" y2="426" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow)"/>
+<text x="483" y="418" font-size="12" fill="#59636e" text-anchor="middle">files</text>
+<path d="M134,472 L134,526" fill="none" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow)" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="142" y="500" font-size="12" fill="#59636e" text-anchor="start">the files</text>
+<rect x="24" y="528" width="320" height="124" rx="10" fill="#ffffff" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="25" y="538" width="4" height="104" rx="2" fill="#6a4ce2"/>
+<text x="38" y="552" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">The gate</text>
+<text x="38" y="571" font-size="13" fill="#59636e" text-anchor="start">The files as a diff; a protected path refused.</text>
+<text x="38" y="588" font-size="13" fill="#59636e" text-anchor="start">The whole test suite runs on a copy,</text>
+<text x="38" y="605" font-size="13" fill="#59636e" text-anchor="start">contained: no network, your files hidden.</text>
+<text x="38" y="622" font-size="13" fill="#59636e" text-anchor="start">Refused: with its reason, on the record.</text>
+<rect x="396" y="528" width="250" height="124" rx="10" fill="#ffffff" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="397" y="538" width="4" height="104" rx="2" fill="#008a17"/>
+<text x="410" y="552" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">Kept</text>
+<text x="410" y="571" font-size="13" fill="#59636e" text-anchor="start">committed as Self-change; it runs</text>
+<text x="410" y="588" font-size="13" fill="#59636e" text-anchor="start">from the next start; never pushed</text>
+<rect x="680" y="528" width="256" height="124" rx="10" fill="#ffffff" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="681" y="538" width="4" height="104" rx="2" fill="#2a3654"/>
+<text x="694" y="552" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">The next night</text>
+<text x="694" y="571" font-size="13" fill="#59636e" text-anchor="start">measured; undone if it made things</text>
+<text x="694" y="588" font-size="13" fill="#59636e" text-anchor="start">worse (or /changes undo ID)</text>
+<line x1="344" y1="590" x2="394" y2="590" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="646" y1="590" x2="678" y2="590" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow)"/>
+<text x="369" y="582" font-size="12" fill="#59636e" text-anchor="middle">all pass</text>
+<text x="32" y="700" font-size="14" font-weight="650" fill="#1f2328" text-anchor="start">Out of its reach:</text>
+<rect x="168" y="682" width="185.042" height="26" rx="13" fill="#6a4ce2" stroke="#6a4ce2" stroke-width="1.2" fill-opacity="0.12"/>
+<text x="260.521" y="699.5" font-size="13" fill="#1f2328" text-anchor="middle">the gate and the sandbox</text>
+<rect x="363.042" y="682" width="143.198" height="26" rx="13" fill="#6a4ce2" stroke="#6a4ce2" stroke-width="1.2" fill-opacity="0.12"/>
+<text x="434.64" y="699.5" font-size="13" fill="#1f2328" text-anchor="middle">how it is measured</text>
+<rect x="516.239" y="682" width="179.137" height="26" rx="13" fill="#6a4ce2" stroke="#6a4ce2" stroke-width="1.2" fill-opacity="0.12"/>
+<text x="605.808" y="699.5" font-size="13" fill="#1f2328" text-anchor="middle">its world and its rewards</text>
+<rect x="705.376" y="682" width="182.042" height="26" rx="13" fill="#6a4ce2" stroke="#6a4ce2" stroke-width="1.2" fill-opacity="0.12"/>
+<text x="796.397" y="699.5" font-size="13" fill="#1f2328" text-anchor="middle">the code relay and writer</text>
+<rect x="168" y="716" width="190.665" height="26" rx="13" fill="#6a4ce2" stroke="#6a4ce2" stroke-width="1.2" fill-opacity="0.12"/>
+<text x="263.333" y="733.5" font-size="13" fill="#1f2328" text-anchor="middle">the keys to your machines</text>
+<rect x="368.665" y="716" width="89.611" height="26" rx="13" fill="#6a4ce2" stroke="#6a4ce2" stroke-width="1.2" fill-opacity="0.12"/>
+<text x="413.471" y="733.5" font-size="13" fill="#1f2328" text-anchor="middle">the record</text>
+</svg>

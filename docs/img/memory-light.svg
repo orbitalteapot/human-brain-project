@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="697" viewBox="0 0 960 697" role="img" aria-labelledby="t d"><title id="t">How it remembers, and knows who is there</title><desc id="d">Diagram. What it lives (someone speaking, someone seen, a name heard or told, what it does, reads and watches) goes to three memories. The people memory knows who is there from the second meeting on, by a look-up, not training: a voice print from a speaker model on the GPU PC, a face from a crop of its own eyes' full 448-pixel view through DINOv2 on the GPU PC, the look of their body and the name they gave, each against that person's stored views, with a threshold calibrated on the people it has met; when it is not sure, it is someone it does not know yet. Its life memory keeps every turn word for word, with who, when and where, and whether it was told or saw it; recall is by meaning, exact words, names, time and place. The episodic store keeps a moment's summary when an event ends (surprise above its own 85th percentile), up to 1,000,000 episodes. Each moment 12 memory tokens enter the workspace: 8 recalled episodes, 3 from its life memory (who it is with, moments it recalls), 1 from the narrative. At night the diary is written from its life memory and checked, the day is relived, and what it was told reaches its weights. A visitor who withdraws consent is forgotten.</desc><style>text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;}</style>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#818b98"/></marker><pattern id="asleep" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#ffffff"/><line x1="0" y1="0" x2="0" y2="6" stroke="#818b98" stroke-width="2"/></pattern></defs>
+<rect x="0.5" y="0.5" width="959" height="696" rx="14" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
+<text x="32" y="46" font-size="24" font-weight="700" fill="#1f2328" text-anchor="start">How it remembers, and knows who is there</text>
+<text x="32" y="72" font-size="14" fill="#59636e" text-anchor="start">Knowing someone is a look-up, not training: from the second meeting on. Nothing it remembers leaves the house.</text>
+<rect x="270" y="104" width="384" height="208" rx="10" fill="#ffffff" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="271" y="114" width="4" height="188" rx="2" fill="#257de0"/>
+<text x="284" y="128" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">Who is it? The people memory</text>
+<text x="284" y="147" font-size="13" fill="#59636e" text-anchor="start">Each cue against every person's stored views (a voice</text>
+<text x="284" y="164" font-size="13" fill="#59636e" text-anchor="start">tired and rested, a face in two lights), with a threshold</text>
+<text x="284" y="181" font-size="13" fill="#59636e" text-anchor="start">calibrated on the people it has met. Not sure: someone</text>
+<text x="284" y="198" font-size="13" fill="#59636e" text-anchor="start">it does not know yet.</text>
+<rect x="284" y="216" width="90.7759" height="26" rx="13" fill="#257de0" stroke="#257de0" stroke-width="1.2" fill-opacity="0.12"/>
+<text x="329.388" y="233.5" font-size="13" fill="#1f2328" text-anchor="middle">voice print</text>
+<rect x="384.776" y="216" width="51.9315" height="26" rx="13" fill="#257de0" stroke="#257de0" stroke-width="1.2" fill-opacity="0.12"/>
+<text x="410.742" y="233.5" font-size="13" fill="#1f2328" text-anchor="middle">face</text>
+<rect x="446.707" y="216" width="97.4575" height="26" rx="13" fill="#257de0" stroke="#257de0" stroke-width="1.2" fill-opacity="0.12"/>
+<text x="495.436" y="233.5" font-size="13" fill="#1f2328" text-anchor="middle">body's look</text>
+<rect x="554.165" y="216" width="58.9747" height="26" rx="13" fill="#257de0" stroke="#257de0" stroke-width="1.2" fill-opacity="0.12"/>
+<text x="583.652" y="233.5" font-size="13" fill="#1f2328" text-anchor="middle">name</text>
+<text x="284" y="264" font-size="12" fill="#59636e" text-anchor="start">The voice print and the face come from models on the GPU</text>
+<text x="284" y="280" font-size="12" fill="#59636e" text-anchor="start">PC: a speaker model, and DINOv2 on a crop of its own eyes'</text>
+<text x="284" y="296" font-size="12" fill="#59636e" text-anchor="start">full 448-px view.</text>
+<rect x="270" y="328" width="384" height="111" rx="10" fill="#ffffff" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="271" y="338" width="4" height="91" rx="2" fill="#257de0"/>
+<text x="284" y="352" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">Its life memory</text>
+<text x="284" y="371" font-size="13" fill="#59636e" text-anchor="start">Every turn word for word, with who, when and where,</text>
+<text x="284" y="388" font-size="13" fill="#59636e" text-anchor="start">told or seen; what it did, read and watched. Recalled by</text>
+<text x="284" y="405" font-size="13" fill="#59636e" text-anchor="start">meaning, exact words and names, time, place and</text>
+<text x="284" y="422" font-size="13" fill="#59636e" text-anchor="start">person.</text>
+<rect x="270" y="455" width="384" height="94" rx="10" fill="#ffffff" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="271" y="465" width="4" height="74" rx="2" fill="#257de0"/>
+<text x="284" y="479" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">Episodes (hippocampus)</text>
+<text x="284" y="498" font-size="13" fill="#59636e" text-anchor="start">When surprise passes its own 85th percentile an event</text>
+<text x="284" y="515" font-size="13" fill="#59636e" text-anchor="start">ends, and the moment's summary is written to the store</text>
+<text x="284" y="532" font-size="13" fill="#59636e" text-anchor="start">(up to 1,000,000).</text>
+<rect x="24" y="104" width="200" height="102.25" rx="10" fill="#ffffff" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="25" y="114" width="4" height="82.25" rx="2" fill="#f2a600"/>
+<text x="38" y="128" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">Someone speaks</text>
+<text x="38" y="147" font-size="13" fill="#59636e" text-anchor="start">their words; their voice,</text>
+<text x="38" y="164" font-size="13" fill="#59636e" text-anchor="start">when its sound reaches it</text>
+<line x1="224" y1="155.125" x2="246" y2="155.125" stroke="#818b98" stroke-width="1.5"/>
+<rect x="24" y="218.25" width="200" height="102.25" rx="10" fill="#ffffff" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="25" y="228.25" width="4" height="82.25" rx="2" fill="#f2a600"/>
+<text x="38" y="242.25" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">Someone is seen</text>
+<text x="38" y="261.25" font-size="13" fill="#59636e" text-anchor="start">their body's look; their</text>
+<text x="38" y="278.25" font-size="13" fill="#59636e" text-anchor="start">face, turned towards it</text>
+<line x1="224" y1="269.375" x2="246" y2="269.375" stroke="#818b98" stroke-width="1.5"/>
+<rect x="24" y="332.5" width="200" height="102.25" rx="10" fill="#ffffff" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="25" y="342.5" width="4" height="82.25" rx="2" fill="#f2a600"/>
+<text x="38" y="356.5" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">A name</text>
+<text x="38" y="375.5" font-size="13" fill="#59636e" text-anchor="start">heard, or told: “I'm Ingrid”</text>
+<line x1="224" y1="383.625" x2="246" y2="383.625" stroke="#818b98" stroke-width="1.5"/>
+<rect x="24" y="446.75" width="200" height="102.25" rx="10" fill="#ffffff" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="25" y="456.75" width="4" height="82.25" rx="2" fill="#f2a600"/>
+<text x="38" y="470.75" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">What it does</text>
+<text x="38" y="489.75" font-size="13" fill="#59636e" text-anchor="start">where it is, what it did,</text>
+<text x="38" y="506.75" font-size="13" fill="#59636e" text-anchor="start">read and watched, how it</text>
+<text x="38" y="523.75" font-size="13" fill="#59636e" text-anchor="start">felt</text>
+<line x1="224" y1="497.875" x2="246" y2="497.875" stroke="#818b98" stroke-width="1.5"/>
+<line x1="246" y1="155.125" x2="246" y2="497.875" stroke="#818b98" stroke-width="1.5"/>
+<line x1="246" y1="208" x2="268" y2="208" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="246" y1="383.5" x2="268" y2="383.5" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow)"/>
+<line x1="246" y1="502" x2="268" y2="502" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow)"/>
+<rect x="712" y="245.5" width="224" height="162" rx="10" fill="#ffffff" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="713" y="255.5" width="4" height="142" rx="2" fill="#6a4ce2"/>
+<text x="726" y="269.5" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">Into each moment</text>
+<text x="726" y="288.5" font-size="13" fill="#59636e" text-anchor="start">12 memory tokens in its</text>
+<text x="726" y="305.5" font-size="13" fill="#59636e" text-anchor="start">workspace: 8 recalled</text>
+<text x="726" y="322.5" font-size="13" fill="#59636e" text-anchor="start">episodes, the nearest to this</text>
+<text x="726" y="339.5" font-size="13" fill="#59636e" text-anchor="start">moment; 3 from its life</text>
+<text x="726" y="356.5" font-size="13" fill="#59636e" text-anchor="start">memory: who it is with, and</text>
+<text x="726" y="373.5" font-size="13" fill="#59636e" text-anchor="start">moments it recalls; 1 from the</text>
+<text x="726" y="390.5" font-size="13" fill="#59636e" text-anchor="start">narrative, its slow story.</text>
+<line x1="654" y1="208" x2="680" y2="208" stroke="#818b98" stroke-width="1.5"/>
+<line x1="654" y1="383.5" x2="680" y2="383.5" stroke="#818b98" stroke-width="1.5"/>
+<line x1="654" y1="502" x2="680" y2="502" stroke="#818b98" stroke-width="1.5"/>
+<line x1="680" y1="208" x2="680" y2="502" stroke="#818b98" stroke-width="1.5"/>
+<line x1="680" y1="326.5" x2="710" y2="326.5" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow)"/>
+<rect x="24" y="579" width="444" height="94" rx="10" fill="#ffffff" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="25" y="589" width="4" height="74" rx="2" fill="#2a3654"/>
+<text x="38" y="603" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">At night</text>
+<text x="38" y="622" font-size="13" fill="#59636e" text-anchor="start">The diary is written from its life memory, and every sentence</text>
+<text x="38" y="639" font-size="13" fill="#59636e" text-anchor="start">checked against it; the day is relived; what it was told is</text>
+<text x="38" y="656" font-size="13" fill="#59636e" text-anchor="start">consolidated into its weights.</text>
+<rect x="492" y="579" width="444" height="94" rx="10" fill="#ffffff" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="493" y="589" width="4" height="74" rx="2" fill="#ee7fac"/>
+<text x="506" y="603" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">Forgetting</text>
+<text x="506" y="622" font-size="13" fill="#59636e" text-anchor="start">A visitor who withdraws is forgotten: their words, name, voice</text>
+<text x="506" y="639" font-size="13" fill="#59636e" text-anchor="start">prints and face views leave every store and the record. What its</text>
+<text x="506" y="656" font-size="13" fill="#59636e" text-anchor="start">weights already learned stays.</text>
+</svg>

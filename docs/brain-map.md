@@ -125,7 +125,7 @@ python scripts/brain_map.py --preset spark-max --out /tmp/map/ --png  # another 
   - the teacher distils language in training and is never chosen;
   - the code writer is asked only by the night's improve.
 - **At night.** The connectome may form up to 32 delayed, low-rank pathways (rank 64)
-  among 72 candidate pairs; none exists at birth. Each one is a LayerNorm, a down
+  among 73 candidate pairs; none exists at birth. Each one is a LayerNorm, a down
   projection and an up projection. The up projection starts at zero, so a new pathway
   changes nothing until it learns a use.
 
