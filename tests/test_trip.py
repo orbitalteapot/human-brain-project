@@ -387,6 +387,8 @@ if "./hbp trip" in script:
     step = shlex.split(script.split("./hbp trip", 1)[1])
     from brain import trip
     from brain.research.record import ResearchRecord
+    if step[0] == os.environ.get("FAKE_FAIL"):
+        sys.exit(1)
     if step[0] == "arrive":
         trip.land(folder / "pack", "life", volumes / "life-home")
         trip.land(folder / "pack", "record", volumes / "record")
@@ -582,6 +584,18 @@ def test_trip_out_refuses_inside_the_houses_night_and_touches_nothing(spark, tmp
     assert not _remote_log(tmp_path) and not [c for c in spark.ran if "stop" in c]
     spark.stop()
     assert "trip.out" not in [r["kind"] for r in rows(spark.volumes / "record")]
+
+
+def test_a_trip_that_cannot_start_there_does_not_leave_and_leaves_nothing_there(spark, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_FAIL", "arrive")
+    with pytest.raises(SystemExit, match="did not leave.*deleted there"):
+        hbp.main(["trip", "out", "--host", HOST])
+    assert not (tmp_path / "rented" / "hbp-trip").exists()
+    assert not hbp.away(tmp_path / "hbp") and spark.writer is not None           # it lives here again
+    spark.stop()
+    trip_rows = [r for r in rows(spark.volumes / "record") if r["kind"].startswith("trip.")]
+    assert [r["kind"] for r in trip_rows] == ["trip.out", "trip.home"]
+    assert trip_rows[1]["data"]["left"] is False and pause_of(spark.volumes / "record") is None
 
 
 def test_with_older_consent_included_everything_goes_and_the_remote_copy_may_be_kept(spark, tmp_path, capsys):

@@ -4252,7 +4252,8 @@ def trip_out(args) -> int:
                                           "--held", "/held", "--owner", f"{uid}:{gid}", "--about", json.dumps(about),
                                           *(["--include-older-consent"] if include else [])]), capture=True)
         packed = plan_words(done)
-        bundle(REPO, out / "code.bundle")
+        if not remote.dry:
+            bundle(REPO, out / "code.bundle")
         settings = out / "settings"
         settings.mkdir(mode=0o700, exist_ok=True)
         write_private(settings / "hbp.json", json.dumps(trip_settings(cfg), indent=1))
@@ -4270,14 +4271,23 @@ def trip_out(args) -> int:
                                      *(["--until", until.isoformat()] if until else [])]),
                    what=f"starting the life on {args.host}")
     except (SystemExit, Exception) as error:
-        # It did not leave: the life as it was, here, and the record says so (lifting the pause).
+        # It did not leave: whatever reached the rented machine removed there (best effort: it may not
+        # answer), the life as it was, here, and the record says so (lifting the pause).
+        remote.run(remote_hbp(path, ["clear"]), check=False, capture=True)
+        cleared = remote.run(f"rm -rf -- {shlex.quote(path)}", check=False, capture=True).returncode == 0
         docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--remove-orphans"], check=False)
         docker.run(owner_command(cfg, home, ["python", "-m", "brain.research.recorder", "trip", "home", "--host",
                                              args.host, "--why", f"the trip to {args.host} did not leave",
                                              "--data", json.dumps({"left": False, "error": str(error)[-500:]})],
                                  interactive=False), check=False, capture=True)
         raise SystemExit(f"The trip did not leave: {error}. The life lives here as it was (the record says "
-                         f"so).") from None
+                         f"so). " + (f"What reached {args.host} was deleted there." if cleared else
+                                     f"Whatever reached {args.host} could not be deleted from here: delete {path} "
+                                     f"there, and its docker volumes {cfg['project']}_life-home and "
+                                     f"{cfg['project']}_record, yourself.")) from None
+    if remote.dry:
+        print("(a dry run: nothing left, and nothing here was changed)")
+        return 0
     save_trip_state(home, {"where": "away", "host": args.host, "path": path, "via": " ".join(remote.jump[1:]),
                            "jump": remote.jump, "left": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
                            "left_house": about["left_house"], "until": about["until"],
@@ -4329,15 +4339,17 @@ def trip_home(args) -> int:
     put = plan_words(docker.run(trip_container(cfg, image, [*volume_mounts(cfg, False), (str(held), "/held", True)],
                                                ["put-back", "--held", "/held", "--life", "/v/life"]), capture=True))
     kept = bool(args.keep_remote)
+    deleted = "kept"
     if not kept:
         remote.run(remote_hbp(path, ["clear"]), check=False, what=f"clearing {host}")
-        remote.run(f"rm -rf -- {shlex.quote(path)}", what=f"deleting {path} on {host}")
+        gone = remote.run(f"rm -rf -- {shlex.quote(path)}", check=False, capture=True)
+        deleted = "deleted" if gone.returncode == 0 else f"not deleted ({(gone.stderr or '').strip()[-200:]})"
     provision(cfg, home, docker)
     docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--remove-orphans"])
     left = dt.datetime.fromisoformat(trip["left"])
     hours = round((dt.datetime.now(dt.timezone.utc) - left).total_seconds() / 3600.0, 1)
     data = {"verified": {k: verdict.get(k) for k in ("ok", "chain", "same", "changed", "added", "missing")},
-            "forced": bool(args.force and not verdict.get("ok")), "remote": "kept" if kept else "deleted",
+            "forced": bool(args.force and not verdict.get("ok")), "remote": deleted,
             "away_hours": hours, "put_back": put}
     said = docker.run(owner_command(cfg, home, ["python", "-m", "brain.research.recorder", "trip", "home", "--host",
                                                 host, "--why", f"returned from {host}", "--data", json.dumps(data)],
@@ -4356,7 +4368,10 @@ def trip_home(args) -> int:
           f"in its people memory. It lives here again (./hbp status), and research may begin again.")
     print(f"Its copy on {host} is " + (f"KEPT at {path} (--keep-remote): delete it yourself when you are done, with "
                                        f"everyone's data in it." if kept else
-                                       f"deleted: the volumes, the code, the settings and {path} there."))
+                                       f"deleted: the volumes, the code, the settings and {path} there."
+                                       if deleted == "deleted" else
+                                       f"NOT deleted, {deleted[12:]}: delete {path} there yourself, with everyone's "
+                                       f"data in it."))
     print("If it grew there beyond what the Spark trains in a night, it lives on all the same: its nights train "
           "what fits (docs/trips.md).")
     return 0
