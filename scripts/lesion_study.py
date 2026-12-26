@@ -385,9 +385,10 @@ def _changed(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
 
 class ReadsItself(torch.nn.Module):
     """The positive control for the self-state measure (as ``tests/test_selfstate.py`` builds it,
-    but choosing by the reading alone: the trained tiny brain's own policy puts all its weight on
-    one action, which no reading added to it moves): a linear reading of the mean self token the
-    workspace was given this moment, so its self-state drives its choices by construction."""
+    but reading how the self tokens differ from a default self-state's, scaled to unit length:
+    the trained tiny brain's self tokens differ so little from state to state that a reading of
+    their raw mean chooses the same for every state): a linear reading of the mean self token
+    the workspace was given this moment, so its self-state drives its choices by construction."""
 
     def __init__(self, model, gain: float = 3.0, seed: int = 1):
         super().__init__()

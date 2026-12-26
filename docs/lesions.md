@@ -295,7 +295,7 @@ measure should have changed but the intact brain was at chance, so there was not
 
 | Measure | What it read intact | Should change when lesioned | Should not change | Result |
 |---|---|---|---|---|
-| self-state (`selfstate.py`) | 0.02 of its choices change with neutral self tokens (p 0.43): at chance | self, basal ganglia: **untestable** (nothing to lose) | visual cortex, auditory cortex, cerebellum, motor cortex: **pass** | the trained policy puts all its weight on one action (`consult`, p ≈ 1, an action masked out of training's policy loss), so nothing can move its choices |
+| self-state (`selfstate.py`) | 0.02 of its choices change with neutral self tokens (p 0.43): at chance | self, basal ganglia: **untestable** (nothing to lose) | visual cortex, auditory cortex, cerebellum, motor cortex: **pass** | its policy is nearly uniform (each of the eight actions 0.11 to 0.18), and replacing its self tokens moves it by about 1%: the self tokens differ little from state to state, and the basal ganglia read memory, which they barely move |
 | self-state, positive control | 0.80 of choices change, its policy built to read the self tokens | self, the self's encoder: **pass** (0.80 → 0) | visual cortex, auditory cortex, motor cortex, thalamus: **pass** (0.80 kept) | the instrument sees the self's lesion and ignores the others |
 | awareness (injection, kinds it was trained on) | AUROC 0.50: at chance | self: **untestable** | visual cortex, motor cortex, basal ganglia: **pass** | |
 | drift (rise of its sense of disturbance) | −0.0006: no rise | self: **untestable** | visual cortex, auditory cortex, motor cortex: **pass** | |
