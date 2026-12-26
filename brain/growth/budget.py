@@ -250,21 +250,67 @@ def self_cortex_layers(model) -> list:
     return list(getattr(stack, "layers", None) or [])
 
 
+#: The regions whose stacks of layers a partial night may let take turns besides the workspace's
+#: (``language_layers``): speech's decoder and reading's encoder, in that order.
+LANGUAGE_REGIONS = ("language_production", "language_cortex")
+
+
+def language_stacks(model) -> List[Tuple[str, list]]:
+    """The language's stacks of layers (``LANGUAGE_REGIONS``): each region's lists of two or more
+    layers with trainable parameters (speech's decoder blocks, reading's encoder), by region, a
+    list found inside another not counted again."""
+    import torch.nn as nn
+
+    out: List[Tuple[str, list]] = []
+    for region in LANGUAGE_REGIONS:
+        part = getattr(model, region, None)
+        if part is None:
+            continue
+        taken: set = set()
+        for _, sub in part.named_modules():
+            if id(sub) in taken:
+                continue
+            layers = getattr(sub, "layers", None)
+            if isinstance(layers, nn.ModuleList) and len(layers) > 1 \
+                    and any(p.requires_grad for p in layers.parameters()):
+                out.append((region, list(layers)))
+                taken.update(id(m) for m in layers.modules())
+    return out
+
+
+def language_layers(model) -> list:
+    """Every layer of the language's stacks (``language_stacks``), in one ring: what a partial night
+    lets take turns too when not one workspace layer can train beside the whole language."""
+    return [layer for _, layers in language_stacks(model) for layer in layers]
+
+
 def workspace_shape(model) -> Dict[str, int]:
-    """Layers, parameters per layer, feed-forward width and model width of the workspace; and
+    """Layers, parameters per layer, feed-forward width and model width of the workspace;
     ``paired``: the self cortex's layer parameters per workspace layer, which a partial night
-    trains and freezes with the workspace layer each is paired with (``partial.paired``)."""
+    trains and freezes with the workspace layer each is paired with (``partial.paired``); and the
+    language's stacks (``language_layers``): how many layers, and their trainable parameters in
+    regions the slow copy mirrors (``language_mirrored``) and in the others (``language_plain``)."""
+    from ..brain import TARGET_MODULES
+
     workspace = workspace_of(model)
     if workspace is None or not len(workspace.layers):
-        return {"layers": 0, "per_layer": 0, "hidden": 0, "dim": 0, "paired": 0}
+        return {"layers": 0, "per_layer": 0, "hidden": 0, "dim": 0, "paired": 0,
+                "language": 0, "language_mirrored": 0, "language_plain": 0}
     last = workspace.layers[-1]
     per_layer = sum(p.numel() for p in last.parameters())
     hidden = ffn_hidden(last) or 0
     norm = getattr(last, "ffn_norm", None)
     dim = int(norm.weight.shape[0]) if norm is not None else 0
     selfs = sum(p.numel() for layer in self_cortex_layers(model) for p in layer.parameters() if p.requires_grad)
+    stacks = language_stacks(model)
+    counted = {"mirrored": 0, "plain": 0}
+    for region, layers in stacks:
+        kind = "mirrored" if region in TARGET_MODULES else "plain"
+        counted[kind] += sum(p.numel() for layer in layers for p in layer.parameters() if p.requires_grad)
     return {"layers": len(workspace.layers), "per_layer": int(per_layer), "hidden": hidden, "dim": dim,
-            "paired": int(round(selfs / len(workspace.layers)))}
+            "paired": int(round(selfs / len(workspace.layers))),
+            "language": sum(len(layers) for _, layers in stacks),
+            "language_mirrored": int(counted["mirrored"]), "language_plain": int(counted["plain"])}
 
 
 def _activation_bytes(cfg) -> float:
@@ -349,6 +395,9 @@ class Budget:
     layers: int = 0                     # the workspace's layers, as measured (0: unknown)
     weight_bytes: float = 2.0           # one weight in the weights' dtype (bf16: 2; fp32: 4)
     paired_per_layer: int = 0           # the self cortex's layer parameters per workspace layer
+    language_layers: int = 0            # the language's stacks' layers (``language_layers``)
+    language_mirrored: int = 0          # their parameters the slow copy mirrors (reading's)
+    language_plain: int = 0             # and those it does not (speech's)
 
     # ---------------------------------------------------------------- figures
     @property
@@ -541,7 +590,10 @@ def _build(cfg, memory: Dict[str, object], *, trainable: int, optimizer: str, sh
         episode_bytes=float(stores or 1) * episode_bytes(cfg),
         free=None if memory.get("free") is None else float(memory["free"]),
         notes=notes, hidden=int(hidden or 0), layers=int(shape["layers"]), weight_bytes=weights,
-        paired_per_layer=int(shape.get("paired", 0) or 0))
+        paired_per_layer=int(shape.get("paired", 0) or 0),
+        language_layers=int(shape.get("language", 0) or 0),
+        language_mirrored=int(shape.get("language_mirrored", 0) or 0),
+        language_plain=int(shape.get("language_plain", 0) or 0))
     return budget.with_cap(cap_gb)
 
 

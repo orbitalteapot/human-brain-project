@@ -351,13 +351,13 @@ def test_fit_counts_a_brain_in_ram_with_partial_nights_and_its_speed():
                      "8bit", True, **where)
     # fp32 masters and plain AdamW: the day lives in 128 GB; by night, with the self cortex as deep
     # as the workspace (docs/brain-anatomy.md), not one layer and its paired self-cortex layer fits
-    # beside the rest: it rests.
+    # beside its whole language: its language's layers take turns too, and it never rests.
     assert row["path"] == "offload" and "AdamW (" in row["optimizer"] and row["lives"]
-    assert row["night"]["mode"] == "rest"
+    assert row["night"]["mode"] == "partial" and row["night"]["layers"] and row["night"]["language"]
+    assert row["night"]["language_total"] == 28                       # speech's 24 and reading's 4
     # With 144 GB the night trains part of the workspace in turn, each layer with the self cortex's
-    # layer paired with it (with the senses on this machine's CPU too, not one layer more fits: it
-    # would rest; and so with the advisor whole beside it, by night too: it is consulted at night
-    # as well).
+    # layer paired with it, beside its whole language; with the advisor whole beside it (by night
+    # too: it is consulted at night as well) its language takes turns too.
     roomier = fit.parse_spec(OWNER.replace("128gb", "144gb"))
     more = {k: v for k, v in fit._where(fit.request([roomier, laptop], fit.place([roomier, laptop]))).items()
             if k != "roles"}
@@ -365,7 +365,8 @@ def test_fit_counts_a_brain_in_ram_with_partial_nights_and_its_speed():
                          [r for r in roles if r != "advisor"], "8bit", True, **more)
     beside = fit._count(fit.new_life("spark-donor"), "spark-donor", roomier, [], roles, "8bit", True, **more)
     assert partial["night"]["mode"] == "partial" and 0 < len(partial["night"]["layers"]) < 16
-    assert beside["lives"] and beside["night"]["mode"] == "rest"
+    assert not partial["night"]["language_total"]                     # its language trains whole
+    assert beside["lives"] and beside["night"]["mode"] == "partial" and beside["night"]["language_total"] == 28
     assert row["speed"]["how"].startswith("estimated") and row["speed"]["moment"] > speed.TICK_SECONDS
     small = fit._count(fit.new_life("small-donor"), "small-donor", owner, [], [], "8bit", True, **where)
     assert small["fits"] and small["language"] and small["speed"]["moment"] < row["speed"]["moment"]

@@ -932,6 +932,9 @@ class Living:
         self.core = night_for(args, cfg, self.device, life_copy=True, batch=rows, checkpoint=args.checkpoint)
         self.plan = night_plan(self.core, args, cfg, self.device, life_copy=True, batch=rows,
                                checkpoint=args.checkpoint)
+        if getattr(self.plan, "rows", 0):
+            rows = int(self.plan.rows)          # fewer rows a step fit tonight (brain/growth/frozen.py)
+        self._night_rows = rows
         if self.core is not None and self.research is not None:
             self.research.night("core", **self.core.record())
         trainer = None
@@ -1664,7 +1667,8 @@ class Living:
         night = model is not self.model
         # By night its steps' rows (tuned by ./hbp fit --measure): the card that trains the language
         # head keeps room for that (brain/offload.py, head_training_bytes); by day nothing trains.
-        rows = max(int(getattr(self.args, "night_rows", 4) or 4), 1) if night else None
+        rows = max(int(getattr(self, "_night_rows", 0) or getattr(self.args, "night_rows", 4) or 4), 1) \
+            if night else None
         offload.retarget(compute.cards_of(self.compute, every_card=night), [], rows=rows)
         trainer = getattr(self, "trainer", None)
         if night and trainer is not None and trainer.model is model:

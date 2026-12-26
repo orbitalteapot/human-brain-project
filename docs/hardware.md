@@ -133,7 +133,8 @@ beyond the machine's own headroom, fit says it is at the edge and names the size
 these machines, how its nights train (where the rotation of partial nights stands, and in how many
 nights every layer has trained once) and its room to grow (`./hbp grow --plan`'s plan); it never
 offers a smaller brain. A brain that grew into a second Spark and lost it trains part of its
-workspace a night, or rests until the machine is back ([below](#removing-machines-lowers-it-the-brain-trains-less-and-stays-whole)).
+workspace a night, its language's layers taking turns too where they must; it rests only if not
+one layer fits even then, until the machine is back ([below](#removing-machines-lowers-it-the-brain-trains-less-and-stays-whole)).
 
 **`--apply`.** For a new brain it sets the recommended preset (or `--preset NAME`) where `./hbp
 setup` keeps it, the Spark's preset (and on a GPU PC, the preset it serves and the hosts its part

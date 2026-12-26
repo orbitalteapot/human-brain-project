@@ -1167,13 +1167,18 @@ def _speed(preset: Optional[str], cfg, path: str, core: Machine, card: Optional[
 
 def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str, object]], roles: Sequence[str],
            optimizer: str, life_copy: bool, start: int = 0, where: str = "", path: str = "",
-           card: Optional[Dict[str, object]] = None, on_cpu: Sequence[str] = ()) -> Dict[str, object]:
+           card: Optional[Dict[str, object]] = None, on_cpu: Sequence[str] = (),
+           language_start: int = 0) -> Dict[str, object]:
     """One brain on these machines: its budget on the core as the night measures it, across
-    the shards when there are any, how tonight trains (``plan_night``), its day, whether it
+    the shards when there are any, how tonight trains (``plan_night``; at fewer rows a step where
+    the night's four leave nothing room, as ``frozen.plan_tonight`` plans it), its day, whether it
     understands language, and, where the core holds it in RAM (``path`` ``offload`` or
     ``cpu``: in fp32, or the CPU's bf16, with plain AdamW, ``brain.compute.adapt``), its
     estimated speed there. Returns the row, with the budget under ``_budget``."""
-    from .budget import StageRoom, core_budget, measure_config, planned_memory
+    import dataclasses as dc
+
+    from .budget import NIGHT_BATCH, StageRoom, core_budget, measure_config, planned_memory
+    from .frozen import fewer_rows
     from .partial import ACROSS, WHOLE, plan_night
 
     host = path in ("offload", "cpu")
@@ -1202,7 +1207,18 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
             rooms.append(StageRoom.of(machine.name, device, alone.optimizer, cfg.param_dtype))
         budget = core_budget(alone, rooms, shape["layers"], shape["hidden"] or alone.hidden,
                              shape["dim"] or cfg.model_dim, cfg=cfg, memory=memory)
-    plan = plan_night(budget, start=start, where=where or f"{core.name} alone")
+    plan = plan_night(budget, start=start, where=where or f"{core.name} alone", language_start=language_start)
+    if not plan.trains and not shards:
+        # The night's rows are tuned (./hbp fit --measure): fewer a step rather than rest.
+        for rows in fewer_rows(NIGHT_BATCH)[1:]:
+            fewer = measure_config(cfg, memory=memory, life_copy=life_copy, optimizer=_optimizer(optimizer),
+                                   teacher_gb=0.0 if host else _local_teacher_gb(preset, core), batch=rows)
+            tried = plan_night(fewer, start=start, where=where or f"{core.name} alone", language_start=language_start)
+            if tried.trains:
+                alone = budget = fewer
+                plan = dc.replace(tried, rows=rows, reason=f"{tried.reason} (at {rows} row{'s' if rows != 1 else ''} "
+                                                           f"a step: {NIGHT_BATCH} do not fit)")
+                break
     day, day_counts = day_need(cfg, memory, alone.trainable, "8bit" in alone.optimizer.lower())
     if host and "advisor" in roles:
         # Its weights are among the parts beside it, by day and by night (``_host_neighbours``).
@@ -1227,7 +1243,7 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
            "spare_gb": _gb(budget.room if plan.mode == ACROSS else alone.for_state - alone.state),
            "holds_gb": _gb(budget.for_state),
            "night": dict(plan.as_dict(), need=_gb(plan.need), holds=_gb(plan.holds),
-                         words=plan.trains_words(), every=_every(plan)),
+                         words=plan.trains_words(), every=_every(plan), language_every=_every(plan, True)),
            "optimizer": alone.optimizer, "neighbours_gb": {k: _gb(v) for k, v in neighbours.items()},
            "day_counts": day_counts, "notes": list(alone.notes)}
     row["_budget"] = budget
@@ -1235,15 +1251,18 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
     return row
 
 
-def _every(plan) -> int:
-    """In how many nights every workspace layer has trained once (1 for a whole night, 0 for
-    a night that rests)."""
+def _every(plan, language: bool = False) -> int:
+    """In how many nights every workspace layer (``language``: every language layer, when they take
+    turns too) has trained once (1 for a whole night, 0 for a night that rests)."""
     from .partial import PARTIAL, REST
 
     if plan.mode == REST:
         return 0
-    if plan.mode == PARTIAL and plan.layers:
-        return math.ceil(plan.total / len(plan.layers))
+    if plan.mode == PARTIAL:
+        total, tonight = (plan.language_total, plan.language) if language else (plan.total, plan.layers)
+        if total and tonight:
+            return math.ceil(total / len(tonight))
+        return 0 if total else 1
     return 1
 
 
@@ -1291,9 +1310,11 @@ def living(checkpoint, core: Machine, shards, roles, optimizer: str, life_copy: 
     if cfg is None:
         return None
     layers = int(cfg.transformer_layers)
-    start = Rotation.beside(path).start(layers)
+    rotation = Rotation.beside(path)
+    start = rotation.start(layers)
     host = {k: v for k, v in (where or {}).items() if k != "roles"}
     row = _count(cfg, None, core, shards, roles, optimizer, life_copy, start=start,
+                 language_start=rotation.language_next(),
                  where=f"{core.name}" + (" and its core shards" if shards else " alone"), **host)
     out = _public(row)
     out["checkpoint"] = str(path)
@@ -1461,7 +1482,10 @@ def _night_words(row: Dict[str, object]) -> str:
     """How a row's night trains, in a few words."""
     night = row["night"]
     if night["mode"] == "partial":
-        return f"{len(night['layers'])} of its {night['total']} layers a night, all in {night['every']}"
+        language = (f" and {len(night['language'])} of its {night['language_total']} language layers"
+                    if night.get("language_total") else "")
+        every = max(int(night.get("every") or 0), int(night.get("language_every") or 0))
+        return f"{len(night['layers'])} of its {night['total']} layers{language} a night, all in {every}"
     if night["mode"] == "rest":
         return "rests: not one layer fits"
     return "whole, across the core shards" if night["mode"] == "across" else "whole"
@@ -1670,8 +1694,10 @@ def brain_lines(brain: Optional[Dict[str, object]]) -> List[str]:
         out.append(f"  by day: it needs {brain['day_gb']:.0f} GB and this has {brain['device_gb']:.0f}: it cannot "
                    f"live here; it waits, whole, for a machine that holds it")
     if night["mode"] == "partial":
-        out.append(f"  its nights: {night['words']} tonight; every layer trains once in {night['every']} nights, "
-                   f"the others frozen (their optimizer moments kept on disk)")
+        out.append(f"  its nights: {night['words']} tonight; every layer trains once in {night['every']} nights"
+                   + (f" (its language's in {night['language_every']})" if night.get("language_total") else "")
+                   + ", the others frozen (their optimizer moments kept on disk)"
+                   + (f", at {night['rows']} rows a step" if night.get("rows") else ""))
     elif night["mode"] == "rest":
         out.append("  its nights: it rests: nothing trains until the hardware is back")
     else:

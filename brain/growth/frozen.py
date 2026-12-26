@@ -111,22 +111,25 @@ class Frozen:
 
     def describe(self) -> str:
         """The frozen layers in words, for the log."""
-        return (f"{self.plan.trains_words()}; {len(self.plan.frozen)} frozen "
+        language = (f" and {len(self.plan.language_frozen)} language layers" if self.plan.language_total else "")
+        return (f"{self.plan.trains_words()}; {len(self.plan.frozen)} frozen{language} "
                 f"({self.parameters / 1e6:.1f}M parameters, their optimizer moments "
                 f"{len(self.moments)} entries kept off the device)")
 
 
 def freeze(trainer, plan: Optional[NightPlan], checkpoint=None, log: Callable[[str], None] = print
            ) -> Optional[Frozen]:
-    """Freeze tonight's other workspace layers on ``trainer``, and the self cortex's layers
-    paired with them (``partial.paired``; ``plan`` is ``PARTIAL``; any other plan changes
-    nothing and returns None): their parameters stop requiring gradients
+    """Freeze tonight's other workspace layers on ``trainer``, the self cortex's layers paired
+    with them (``partial.paired``), and, where the language's layers take turns too
+    (``plan.language_total``), tonight's other language layers (``budget.language_layers``)
+    (``plan`` is ``PARTIAL``; any other plan changes nothing and returns None): their
+    parameters stop requiring gradients
     and leave the optimizer, so the optimizer never makes moments for them on the device.
     Called on a trainer just built, before it loads its checkpoint (``take`` then keeps their
     moments on disk); on one that already holds their moments, they are moved off the device
     to the CPU. ``checkpoint``: whose rotation moves on when tonight's training is saved."""
     from ..optim import detach_parameters
-    from .budget import self_cortex_layers, workspace_of
+    from .budget import language_layers, self_cortex_layers, workspace_of
     from .partial import paired
 
     if plan is None or plan.mode != PARTIAL:
@@ -145,6 +148,13 @@ def freeze(trainer, plan: Optional[NightPlan], checkpoint=None, log: Callable[[s
     selves = self_cortex_layers(trainer.model)
     params += [p for index in plan.frozen for j in paired(index, count, len(selves))
                for p in selves[j].parameters() if p.requires_grad]
+    if plan.language_total:
+        # The language's layers taking turns too: tonight's others rest, as the workspace's do.
+        spoken = language_layers(trainer.model)
+        if len(spoken) != plan.language_total:
+            raise ValueError(f"tonight's plan is for {plan.language_total} language layers and this brain "
+                             f"has {len(spoken)}")
+        params += [p for index in plan.language_frozen for p in spoken[index].parameters() if p.requires_grad]
     held = {}
     for param in params:
         entry = trainer.optimizer.state.get(param)
@@ -164,15 +174,41 @@ def freeze(trainer, plan: Optional[NightPlan], checkpoint=None, log: Callable[[s
     return holder
 
 
+def fewer_rows(rows: int) -> List[int]:
+    """The rows a step to plan a night at, as many as asked first, then halved down to one: a step's
+    activations shrink with its rows, and a night trains at fewer rather than rest."""
+    out = [max(int(rows), 1)]
+    while out[-1] > 1:
+        out.append(out[-1] // 2)
+    return out
+
+
 def plan_tonight(cfg, device, checkpoint=None, *, life_copy: bool = True, batch: int = 4,
-                 cap_gb: Optional[float] = None, where: str = "") -> NightPlan:
+                 cap_gb: Optional[float] = None, where: str = "", memory: Optional[dict] = None,
+                 optimizer: Optional[str] = None) -> NightPlan:
     """Tonight's plan on this machine alone (``partial.plan_night``), from the budget of the
     brain ``cfg`` describes counted on the meta device (``budget.measure_config``: the
     optimizer the trainer will build here, ``life_copy`` the living brain's weights resident
     beside the night's, ``batch`` rows a step, ``cap_gb`` the owner's limit), and where the
-    rotation stands beside ``checkpoint``. Nothing is loaded and no trainer is built."""
+    rotation stands beside ``checkpoint``. Where nothing fits at ``batch`` rows a step, at fewer
+    (``fewer_rows``): the plan then says its ``rows``, which the night trains at. ``memory`` and
+    ``optimizer``: another machine's, as ``budget.planned_memory`` describes it, instead of this
+    one's. Nothing is loaded and no trainer is built."""
+    import dataclasses
+
     from .budget import measure_config
 
-    budget = measure_config(cfg, device, batch=batch, life_copy=life_copy, cap_gb=cap_gb)
-    start = Rotation.beside(checkpoint).start(budget.layers) if checkpoint is not None else 0
-    return plan_night(budget, start=start, where=where)
+    rotation = Rotation.beside(checkpoint) if checkpoint is not None else None
+    plan = None
+    for rows in fewer_rows(batch):
+        budget = measure_config(cfg, device, batch=rows, life_copy=life_copy, cap_gb=cap_gb, memory=memory,
+                                optimizer=optimizer)
+        start = rotation.start(budget.layers) if rotation is not None else 0
+        plan = plan_night(budget, start=start, where=where,
+                          language_start=rotation.language_next() if rotation is not None else 0)
+        if plan.trains:
+            if rows < int(batch):
+                plan = dataclasses.replace(plan, rows=rows, reason=f"{plan.reason} (at {rows} "
+                                           f"row{'s' if rows != 1 else ''} a step: {batch} do not fit)")
+            return plan
+    return plan

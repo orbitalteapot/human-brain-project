@@ -256,6 +256,11 @@ def test_a_brain_too_big_after_a_machine_goes_trains_less_and_is_never_shrunk(ow
     night = brain["night"]
     assert night["mode"] == "partial" and night["layers"][0] == 5                       # where it stood
     assert 0 < len(night["layers"]) < 24 and night["every"] == -(-24 // len(night["layers"]))
+    # Beside its whole language (speech's 32 inherited layers, reading's 4) not one workspace layer
+    # fits one Spark: its language's layers take turns too, so it never rests.
+    assert night["language_total"] == 36 and 0 < len(night["language"]) < 36, night["reason"]
+    assert "its language's layers take turns too" in night["reason"]
+    assert night["language_every"] == -(-36 // len(night["language"]))
     assert brain["grow"] is None                                    # growth waits
     text = "\n".join(fit.brain_lines(brain))
     assert "never cut down" in text and "every layer trains once in" in text
