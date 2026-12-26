@@ -51,12 +51,14 @@ def test_the_life_trusts_the_owners_checkout_in_its_own_gitconfig(tmp_path):
     # git (2.43 with Ubuntu's fixes, and upstream from 2.45.1) refuses a local clone of a
     # repository another account owns unless the reader's own config trusts it; a
     # `-c safe.directory=...` does not reach the side that reads it. The life's clone and every
-    # pull of the owner's changes into it failed with "dubious ownership".
+    # pull of the owner's changes into it failed with "dubious ownership". The clone is now the
+    # self-change gate's account's (the one that may write it), so that account trusts it.
     out = _dry_accounts(tmp_path).splitlines()
     code = tmp_path / "hbp" / "code"
     trust = next(i for i, line in enumerate(out) if "safe.directory" in line and str(code / ".git") in line)
     clone = next(i for i, line in enumerate(out) if line.startswith("+ ") and " clone " in line and str(code) in line)
-    assert trust < clone and "runuser -u hbp-life" in out[trust] and "git config --global" in out[trust]
+    assert trust < clone and "runuser -u hbp-selfchange" in out[trust] and "git config --global" in out[trust]
+    assert "runuser -u hbp-selfchange" in out[clone]
     for doc in ("docs/setup.md", "docs/operations.md", "deploy/accounts.sh"):
         text = (REPO / doc).read_text()
         assert not re.search(r'-c\s+safe\.directory=["$/]', text), doc

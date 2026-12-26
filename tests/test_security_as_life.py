@@ -153,12 +153,16 @@ def test_the_run_gets_exactly_the_life_units_sandbox(fakes, systemd, monkeypatch
     for setting in ("IPAddressDeny=any",
                     "IPAddressAllow=localhost link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 "
                     "100.64.0.0/10 fc00::/7",
-                    "ProtectSystem=strict", "ProtectHome=yes", "ReadWritePaths=/srv/hbp/life",
+                    "ProtectSystem=strict", "ProtectHome=yes",
+                    # Its code read-only (the self-change gate's), its own folders in it its own.
+                    "ReadOnlyPaths=/srv/hbp/life/human-brain-project",
                     "NoNewPrivileges=yes", "PrivateTmp=yes", "UMask=0077",
                     "InaccessiblePaths=-/srv/hbp/research -/srv/hbp/record -/etc/hbp/record.env",
                     "EnvironmentFile=/etc/hbp/life.env", "WorkingDirectory=/srv/hbp/life/human-brain-project",
                     "ProtectKernelTunables=yes", "ProtectControlGroups=yes", "LockPersonality=yes"):
         assert setting in expected, setting                 # the unit has it, so the run has it
+    assert any(p.startswith("ReadWritePaths=/srv/hbp/life -/srv/hbp/life/human-brain-project/checkpoints ")
+               for p in expected)
     assert any(p.startswith("Environment=") and "HBP_RECORD_SOCKET=/run/hbp-record/record.sock" in p
                and "HOME=/srv/hbp/life" in p for p in expected)
     # What a run must not take: its command line, Restart=always (it would run again), the

@@ -532,3 +532,23 @@ def test_the_gates_process_never_imports_the_package_the_being_can_change(place)
                           env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")})
     assert seen.stdout.strip().splitlines()[-1] == "[]", seen.stdout + seen.stderr
     assert not (place / "ran").exists()
+
+
+def test_the_accounts_check_says_whether_the_life_could_change_its_code(tree):
+    """system_check in the accounts' way: the life's account must not be able to change a file or
+    folder of its clone, nor its home above it (who may write the home may rename the clone); its
+    own folders in the clone are not looked in."""
+    import system_check
+
+    assert system_check.life_code_writable(tree, os.getuid(), {os.getgid()})        # its owner may
+    assert system_check.life_code_writable(tree, 4242, {4242}) == ""                  # another account not
+    os.chmod(tree / "brain" / "helpers.py", 0o646)
+    try:
+        assert system_check.life_code_writable(tree, 4242, {4242}) == str(tree / "brain" / "helpers.py")
+    finally:
+        os.chmod(tree / "brain" / "helpers.py", 0o644)
+    os.chmod(tree.parent, 0o757)
+    try:
+        assert system_check.life_code_writable(tree, 4242, {4242}) == str(tree.parent)
+    finally:
+        os.chmod(tree.parent, 0o755)

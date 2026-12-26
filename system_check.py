@@ -72,7 +72,7 @@ import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 ROOT = Path(__file__).resolve().parent
 OK, FAIL, WARN, SKIP = "ok", "fail", "warn", "skip"
@@ -715,6 +715,40 @@ def check_life_admin(checklist: Checklist, pid: int, life, admin_files: List[Pat
                                           if admin_files else ""))
 
 
+#: The life's clone of the code in the accounts' way (deploy/accounts.sh): the self-change gate's.
+LIFE_CODE = Path("/srv/hbp/life/human-brain-project")
+
+
+def life_code_writable(repo: Path, uid: int, gids: Iterable[int]) -> str:
+    """The first path of the life's code the account ``uid`` (in ``gids``) could change, by owner and
+    mode (its home above it included: who may write the home may rename the clone), or "". The
+    folders it writes in the clone (checkpoints, workspace, corpora, research, experiments) are its
+    own, and not looked in; links are not followed."""
+    from brain.guard.gatekeeper import DATA_FOLDERS
+
+    groups = set(gids)
+
+    def writable(info: os.stat_result) -> bool:
+        return info.st_uid == uid or (info.st_gid in groups and info.st_mode & 0o020) or bool(info.st_mode & 0o002)
+
+    for top in (repo.parent, repo):
+        if writable(os.stat(top)):
+            return str(top)
+    for folder, dirs, files in os.walk(repo, followlinks=False):
+        here = Path(folder)
+        if here == repo:                                   # its own folders: not code
+            dirs[:] = [d for d in dirs if d not in DATA_FOLDERS]
+            files = [f for f in files if f not in DATA_FOLDERS]
+        for name in dirs + files:
+            try:
+                info = os.lstat(here / name)
+            except OSError:
+                continue
+            if not stat.S_ISLNK(info.st_mode) and writable(info):
+                return str(here / name)
+    return ""
+
+
 def check_accounts(checklist: Checklist, record_root: Path = RECORD_ROOT,
                    socket_path: Optional[str] = None, anchors: Optional[Path] = None,
                    owner_paths: Optional[List[Path]] = None, unit_dir: Path = SYSTEM_UNITS,
@@ -722,12 +756,13 @@ def check_accounts(checklist: Checklist, record_root: Path = RECORD_ROOT,
                    process_uid: Callable[[int], Optional[int]] = _process_uid,
                    readable: Callable[..., bool] = readable_by, now: Optional[float] = None,
                    process_args: Callable[[int], List[str]] = _process_args,
-                   admin_files: Optional[List[Path]] = None) -> None:
+                   admin_files: Optional[List[Path]] = None, life_code: Path = LIFE_CODE) -> None:
     """The life under its own account and the record under another (docs/security-review.md,
     H1 and M8): which account the life runs as, what of the owner's it could read, whether
     it holds the world's admin token (``admin_files``: copies to look at, by default its
-    old copy), who owns the record, whom the record's writer lets write, and how old the
-    newest anchor is."""
+    old copy), whether it could change its own code (``life_code``: the self-change gate's
+    account's alone to write), who owns the record, whom the record's writer lets write, and
+    how old the newest anchor is."""
     installed = (Path(unit_dir) / "hbp-life.service").exists()
     contained = in_containers() and not installed
     life = lookup(LIFE_ACCOUNT)
@@ -785,6 +820,14 @@ def check_accounts(checklist: Checklist, record_root: Path = RECORD_ROOT,
                                   f"{', '.join(str(p) for p in paths)}")
             check_life_admin(checklist, pid, life, [LIFE_ADMIN_TOKEN] if admin_files is None else admin_files,
                              process_args, readable)
+            if Path(life_code).is_dir():
+                found = life_code_writable(Path(life_code), life[0], life[1])
+                checklist.add("life's code", FAIL if found else OK,
+                              f"{LIFE_ACCOUNT} could change {found}: a change it kept could write its code past "
+                              "the gate" if found else f"{LIFE_ACCOUNT} can write none of it (the self-change gate's "
+                              "account's alone; its own folders in it excepted)",
+                              "sudo deploy/accounts.sh --owner $USER (its home root's, its clone hbp-selfchange's)"
+                              if found else "")
     record_root = Path(record_root)
     if installed or record_root.exists():
         _check_record_owner(checklist, record_root, life, record_account, readable)

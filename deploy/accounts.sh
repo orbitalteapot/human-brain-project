@@ -10,12 +10,18 @@
 # is written by a small process under another account that the life cannot be.
 #
 #   hbp-life      the life, its trainer and nights, the battery, the device coordinator.
-#                 Home /srv/hbp/life: its own clone of the code (it changes it: self-change),
-#                 checkpoints/, workspace/, corpora/, research/ (the research API's token
-#                 and the page's token only), ~/.config/hbp (the world's being token: what it
-#                 joins its world with; never the admin token), ~/.brain (its devices).
+#                 Home /srv/hbp/life (root's, 0751: it cannot rename or replace what is in
+#                 it): its own clone of the code, which it reads and cannot write (the gate's,
+#                 below), and in it its own checkpoints/, workspace/, corpora/, research/ (the
+#                 research API's token and the page's token only) and experiments/;
+#                 ~/.config/hbp (the world's being token: what it joins its world with; never
+#                 the admin token), ~/.brain (its devices), ~/.cache.
 #                 It cannot read the owner's home, the record, the anchors' key, or the
 #                 world's admin token.
+#   hbp-selfchange  the self-change gate's own process (brain/guard/gatekeeper.py,
+#                 docs/self-change.md): the one account that may write the life's clone of the
+#                 code, which it owns. The life asks it over /run/hbp-selfchange/selfchange.sock;
+#                 it judges a change, tests it contained, commits it or not, and undoes it.
 #   hbp-record    the record's writer (brain/research/recorder.py) and the daily anchor
 #                 push; owns /srv/hbp/research. Home /srv/hbp/record (.ssh: the anchor key).
 #   hbp-research  a group: who may read the record (the owner, the research page).
@@ -84,6 +90,7 @@ RECORD="$HBP_DIR/research"
 RECORD_HOME="$HBP_DIR/record"
 LIFE_HOME="$HBP_DIR/life"
 LIFE_REPO="$LIFE_HOME/human-brain-project"
+GATE_HOME=/var/lib/hbp-selfchange
 ETC=/etc/hbp
 UNITS=/etc/systemd/system
 
@@ -95,6 +102,7 @@ as() {                       # as ACCOUNT command...: run it as that account, ne
     local who="$1"; shift
     local home="$LIFE_HOME"
     [ "$who" = hbp-record ] && home="$RECORD_HOME"
+    [ "$who" = hbp-selfchange ] && home="$GATE_HOME"
     run runuser -u "$who" -- env HOME="$home" "$@"
 }
 write_as() {                 # write_as ACCOUNT MODE PATH < content: written by that account
@@ -109,7 +117,7 @@ if [ -z "$OWNER" ]; then
     echo "whose? --owner NAME (the owner's account; run with sudo and it is the one that ran it)" >&2
     exit 2
 fi
-case "$OWNER" in hbp-life|hbp-record|root) echo "--owner must be the owner's own account, not $OWNER" >&2; exit 2 ;; esac
+case "$OWNER" in hbp-life|hbp-record|hbp-selfchange|root) echo "--owner must be the owner's own account, not $OWNER" >&2; exit 2 ;; esac
 if [ "$DRY" != 1 ] && [ "$(id -u)" != 0 ]; then
     echo "run it as root: sudo $0 --owner $OWNER ..." >&2
     exit 1
@@ -138,6 +146,8 @@ id -u hbp-record >/dev/null 2>&1 || run useradd --system --gid hbp-research --ho
     --shell /usr/sbin/nologin --comment "Human Brain Project (the research record's writer)" hbp-record
 id -u hbp-web >/dev/null 2>&1 || run useradd --system --user-group --home-dir /var/lib/hbp-web \
     --shell /usr/sbin/nologin --comment "Human Brain Project (its computer's web gateway)" hbp-web
+id -u hbp-selfchange >/dev/null 2>&1 || run useradd --system --user-group --home-dir "$GATE_HOME" \
+    --shell /usr/sbin/nologin --comment "Human Brain Project (the self-change gate)" hbp-selfchange
 run usermod -a -G hbp-research "$OWNER"
 # The life is in no group that reads the record (it writes through the writer's socket).
 if [ "$DRY" != 1 ] && grep -qx hbp-research <<< "$(id -nG hbp-life | tr ' ' '\n')"; then
@@ -149,21 +159,31 @@ run install -d -o root -g root -m 0755 "$HBP_DIR"
 run install -d -o hbp-record -g hbp-research -m 2750 "$RECORD"
 run install -d -o hbp-record -g hbp-research -m 0750 "$RECORD_HOME"
 run install -d -o hbp-record -g hbp-research -m 0700 "$RECORD_HOME/.ssh"
-run install -d -o hbp-life -g hbp-life -m 0750 "$LIFE_HOME"
+# The life's home is root's: the life cannot rename or replace what is in it (its clone of the
+# code above all); the gate's account may pass through it to that clone, and no further. Its own
+# folders there are its own.
+run install -d -o root -g hbp-life -m 0751 "$LIFE_HOME"
+for own in .config .brain .cache; do
+    run install -d -o hbp-life -g hbp-life -m 0700 "$LIFE_HOME/$own"
+done
+run install -d -o hbp-selfchange -g hbp-selfchange -m 0700 "$GATE_HOME"
 run install -d -o root -g root -m 0755 "$ETC"
 
-# The life's own clone of the code: it may change it (self-change commits here); the
-# owner's checkout stays the owner's. Updated by the owner with (a merge commit once the life
-# has commits of its own, so git needs a name for it), as the life's account inside its
-# service's sandbox (its hooks and git config are the life's to write; deploy/as_life.py):
-#   $CODE/deploy/as_life.py git -C $LIFE_REPO -c user.name=Owner -c user.email=owner@localhost \
+# The life's own clone of the code: its self-changes are committed here by the self-change
+# gate's own process (hbp-selfchange.service), whose account owns it; the life reads it and
+# cannot write it (docs/self-change.md, "The gate's own process"). The owner's checkout stays
+# the owner's. Updated by the owner with (a merge commit once the life has commits of its own,
+# so git needs a name for it), as the gate's account:
+#   sudo -u hbp-selfchange git -C $LIFE_REPO -c user.name=Owner -c user.email=owner@localhost \
 #       pull --no-rebase --no-edit
 # git reads another account's repository only if the reader trusts it (safe.directory), and
 # for a local clone or pull only from the reader's own ~/.gitconfig (a -c on the command
-# line does not reach the side that reads $CODE): the life trusts the owner's checkout there.
-as hbp-life sh -c 'git config --global --get-all safe.directory 2>/dev/null | grep -qxF "$1" || git config --global --add safe.directory "$1"' sh "$CODE/.git"
+# line does not reach the side that reads $CODE): the gate's account trusts the owner's
+# checkout there. umask 022: what it writes the life may read.
+as hbp-selfchange sh -c 'git config --global --get-all safe.directory 2>/dev/null | grep -qxF "$1" || git config --global --add safe.directory "$1"' sh "$CODE/.git"
 if [ ! -d "$LIFE_REPO/.git" ]; then
-    as hbp-life git clone --quiet --no-local "$CODE" "$LIFE_REPO"
+    run install -d -o hbp-selfchange -g hbp-selfchange -m 0755 "$LIFE_REPO"
+    as hbp-selfchange sh -c 'umask 022; exec git clone --quiet --no-local "$1" "$2"' sh "$CODE" "$LIFE_REPO"
 fi
 
 # ------------------------------------------------------------------ an earlier checkout's data
@@ -189,12 +209,13 @@ if [ -n "$FROM" ]; then
     fi
 fi
 
-for part in checkpoints workspace corpora research; do
-    as hbp-life mkdir -p "$LIFE_REPO/$part"
+# The folders in its clone the life writes: its own (the gate's account cannot read them). Made
+# by root in the gate's clone, where only root and the gate's account can make anything.
+for part in checkpoints workspace corpora research experiments; do
+    run install -d -o hbp-life -g hbp-life -m 0700 "$LIFE_REPO/$part"
 done
-as hbp-life chmod 0700 "$LIFE_REPO/research" "$LIFE_REPO/checkpoints" "$LIFE_REPO/workspace"
-as hbp-life mkdir -p "$LIFE_HOME/.config/hbp" "$LIFE_HOME/.brain"
-as hbp-life chmod 0700 "$LIFE_HOME/.config" "$LIFE_HOME/.config/hbp" "$LIFE_HOME/.brain"
+as hbp-life mkdir -p "$LIFE_HOME/.config/hbp"
+as hbp-life chmod 0700 "$LIFE_HOME/.config/hbp"
 
 # The local copy of the daily anchors (brain/research/anchor.py), beside the record, and the
 # verified prefix they vouch for (brain/research/verified.py): the anchor's units may write
@@ -367,6 +388,7 @@ cat <<EOF
 Done. Next (docs/setup-without-containers.md, step 5: the life's own account):
   sudoedit $ETC/life.env $ETC/record.env                  # WORLD, LIFE_ARGS; ANCHOR_TARGETS
   sudo systemctl enable --now hbp-record.service           # the record's writer
+  sudo systemctl enable --now hbp-selfchange.service       # the self-change gate's own process
   sudo systemctl enable --now hbp-coordinator.service hbp-life.service hbp-research-page.service \\
       hbp-battery.timer hbp-anchor.timer hbp-verify.timer
   sudo systemctl start hbp-anchor.service                  # the first anchor, now (walks every row once)
