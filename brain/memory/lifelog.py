@@ -507,7 +507,7 @@ class LifeLog:
         rows = len(lines)
         if self.count % self.block or rows % self.block:
             raise ValueError("extend_raw takes whole blocks onto a block boundary")
-        lengths = np.fromiter((len(l) for l in lines), dtype=np.uint64, count=rows)
+        lengths = np.fromiter((len(line) for line in lines), dtype=np.uint64, count=rows)
         base = np.uint64(int(self._ends[-1]) if len(self._ends) else 0)
         ends = base + np.cumsum(lengths, dtype=np.uint64)
         self._handles["rows.jsonl"].write(b"".join(lines))

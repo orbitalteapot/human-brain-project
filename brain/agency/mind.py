@@ -926,7 +926,8 @@ class Mind:
         trace: List[Dict[str, object]] = []
         chosen: List[str] = []
 
-        for self._step in range(max(self.max_deliberation, 1)):
+        for step in range(max(self.max_deliberation, 1)):
+            self._step = step                  # the decision log's step within this turn
             self.embody()                      # a part can join or leave mid-turn
             choice = self.decide()
             before = self.confidence()

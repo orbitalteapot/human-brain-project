@@ -258,7 +258,7 @@ def _replay_stream(
             reading.pop(turn)
             barren += 1
             if barren > 2 * len(paths) + 8:
-                raise ValueError("no file in the ordinary corpus is a window long")
+                raise ValueError("no file in the ordinary corpus is a window long") from None
             continue
         if _key(window) in exclude:
             skipped += 1

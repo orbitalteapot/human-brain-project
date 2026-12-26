@@ -251,8 +251,8 @@ class FilmDiary:
 
         lines = sorted(viewing.lines)
         if len(viewing.times) < 2:
-            start = min([l[0] for l in lines] + viewing.times)
-            end = max([l[1] for l in lines] + viewing.times)
+            start = min([line[0] for line in lines] + viewing.times)
+            end = max([line[1] for line in lines] + viewing.times)
             return [(start, end, dialogue_between(lines, start, end + 1e-6))]
         features = torch.stack(viewing.thumbs)
         scenes = segment(features, viewing.times, percentile=self.percentile, min_seconds=self.min_seconds,

@@ -738,20 +738,20 @@ def means_practice(ctx: Context, improver: Improver, target: str, deadline: floa
     ctx.mind.improve()
     if not lived:
         return {"ran": False, "detail": "no time to practise anything"}
-    texts = [l.outcome.text for l in lived] + [l.outcome.self_text for l in lived]
+    texts = [one.outcome.text for one in lived] + [one.outcome.self_text for one in lived]
     report = _learn(ctx, texts, (deadline - time.monotonic()) / 60.0 * 0.85)
-    detail = f"lived {len(lived)} questions ({sum(l.correct for l in lived) / len(lived):.0%} right)"
+    detail = f"lived {len(lived)} questions ({sum(one.correct for one in lived) / len(lived):.0%} right)"
     if report.get("slept"):
         detail += (f", learned from them {report.get('learned', 0.0):+.3f} nats, forgetting "
                    f"{report.get('forgetting', 0.0):+.2%}" + ("" if report.get("kept") else " — sleep's guard undid it"))
         if report.get("kept") and target in (M.CALIBRATION, M.SELF_PREDICTION):
-            meta = P.train_metacognition(ctx.trainer, [l.outcome for l in lived], deadline=deadline,
+            meta = P.train_metacognition(ctx.trainer, [one.outcome for one in lived], deadline=deadline,
                                          seed=ctx.seed)
             detail += f"; confidence trained ({meta.get('meta_reason', '')})"
     else:
         detail += f", did not learn from them: {report.get('reason', '')}"
     return {"ran": True, "detail": detail, "changed": bool(report.get("kept")),
-            "lived": [l.row() for l in lived]}
+            "lived": [one.row() for one in lived]}
 
 
 def means_tune(ctx: Context, improver: Improver, target: str, deadline: float) -> Dict[str, object]:
@@ -1090,7 +1090,7 @@ def lived_tool_session(ctx: Context, improver: Improver, deadline: float,
         cut.append(f"it lived {len(lived)} of {len(items)} questions with its helpers")
     if lived:
         ctx.mind.improve(minimum=1)
-    rows = [l.row() for l in lived]
+    rows = [one.row() for one in lived]
     if ctx.logs is not None and rows:
         path = Path(f"{ctx.logs}.tooluse.jsonl")
         path.parent.mkdir(parents=True, exist_ok=True)

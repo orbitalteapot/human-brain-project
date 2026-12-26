@@ -193,7 +193,7 @@ class Addressee:
                 best = (key, s)
         # What this moment tells it about who talks to whom (after scoring: a moment's
         # lines are judged against the past, and each other's names, not themselves).
-        for i, line in enumerate(lines):
+        for line in lines:
             called = self._vocatives(line.text, line.speaker)
             for who in called:
                 self._called.append((tick, line.speaker, who))

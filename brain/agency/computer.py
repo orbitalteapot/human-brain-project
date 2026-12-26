@@ -395,12 +395,12 @@ class Computer:
             links = result.get("links") or []
             body = str(result.get("text") or "")
             if links:
-                body += "\n\nLinks:\n" + "\n".join(f"[{l['n']}] {l.get('text') or ''} {l.get('url')}".strip()
-                                                 for l in links[:60])
+                body += "\n\nLinks:\n" + "\n".join(
+                    f"[{link['n']}] {link.get('text') or ''} {link.get('url')}".strip() for link in links[:60])
             title = str(result.get("title") or result.get("url") or "")
             if show:
                 self._show({"title": title, "text": body, "url": str(result.get("url") or asked)}, "page",
-                           [str(l.get("url")) for l in links])
+                           [str(link.get("url")) for link in links])
             cut = " (cut short: it was long)" if result.get("truncated") else ""
             first = " ".join(str(result.get("text") or "").split())[:400]
             answer = f"{title} is on your screen{cut}: {first}"

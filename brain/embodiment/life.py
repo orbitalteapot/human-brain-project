@@ -670,11 +670,16 @@ def fading(start: float = 0.8, years: float = 3.0) -> Callable[[float], float]:
     return lambda age: max(start * (1.0 - age / max(years, 1e-9)), 0.0)
 
 
+#: A life's guidance unless it is given one: 0.8 at birth, none at three years. One curve,
+#: shared by every ``Life`` (it keeps nothing).
+GUIDANCE = fading()
+
+
 class Life:
     """Accelerated life for ``trainer``'s brain in ``worlds`` (one being each)."""
 
     def __init__(self, trainer, worlds: Sequence[WorldClient], names: Optional[Sequence[str]] = None,
-                 guidance: Guidance = fading(), seed: int = 0, say_max: int = 24,
+                 guidance: Guidance = GUIDANCE, seed: int = 0, say_max: int = 24,
                  night: Callable[[Observation], bool] = lambda obs: False, body=None):
         """``body``: the body it lives in (``bodies.load``'s argument). A world that does
         not move that body itself is lived in through ``bodied.BodiedWorld``; None: the
@@ -827,7 +832,7 @@ class Life:
         tensors, text and frames, with the critic's ``bootstrap`` and the guidance, and the
         borrowed senses' features stacked over time when it perceived with them."""
         ticks = [[step["records"][row] for step in steps] for row in range(len(self.beings))]
-        for row, being in enumerate(self.beings):
+        for row in range(len(self.beings)):
             for t, step in enumerate(steps):
                 ticks[row][t].world = {k: v[row] for k, v in step["world"].items()}
                 ticks[row][t].text = step["text"][row]

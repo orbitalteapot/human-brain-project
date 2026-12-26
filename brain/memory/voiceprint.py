@@ -401,7 +401,7 @@ class VoicePrints:
 
     def merge(self, keep: str, gone: str) -> None:
         """Fold ``gone``'s prints and scores into ``keep``'s (two records found to be one person)."""
-        for cue, table in self.prints.items():
+        for table in self.prints.values():
             if gone not in table:
                 continue
             moved = table.pop(gone)
