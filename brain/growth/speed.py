@@ -287,6 +287,7 @@ def _night_trainer(cfg, device, offload=None):
     curriculum = Curriculum(cfg)
     curriculum.experience_seconds = cfg.target_experience_seconds
     trainer = LifespanTrainer(Brain(cfg), cfg, torch.device(device), total_steps=10, curriculum=curriculum)
+    trainer.halve_when_full = False          # what does not fit is said, never trained in halves
     installed = _install(offload, trainer)
     if getattr(cfg, "senses", "grown") == "pretrained":
         trainer.sense_features = _Given()
@@ -302,6 +303,14 @@ def _install(offload, trainer):
     if hasattr(installed, "attach_trainer"):
         installed.attach_trainer(trainer)
     return installed
+
+
+def _for_rows(installed, rows: int) -> None:
+    """The offload a measurement installed placed again for steps of ``rows`` rows, as the life
+    places it for its night (``Offload.retarget``: the card that trains the language head keeps
+    room for its training at those rows), so what is timed, and whether it fits, is the life's."""
+    if hasattr(installed, "retarget"):
+        installed.retarget(list(installed.devices), list(installed.models), rows=rows)
 
 
 def _let_go(installed) -> None:
@@ -344,6 +353,7 @@ def time_night(cfg, device="cpu", windows: int = 2, steps: int = 2, offload=None
     cfg = dataclasses.replace(cfg, sequence_length=int(windows), teacher="")
     trainer, installed = _night_trainer(cfg, device, offload)
     try:
+        _for_rows(installed, rows)
         batch = night_batch(cfg, trainer.model.language_production.vocab_size, rows, windows)
         best = _best(lambda: trainer.media_step(batch), steps)
     finally:
@@ -373,6 +383,7 @@ def tune_night(cfg, device="cpu", windows: int = 2, offload=None, choices=TUNE_C
     tried: Dict[int, float] = {}
     try:
         for rows in choices:
+            _for_rows(installed, rows)              # the margin its head's training needs at these rows
             batch = night_batch(cfg, vocab, rows, windows)
             try:
                 seconds = _best(lambda batch=batch: trainer.media_step(batch), 1)
@@ -411,10 +422,12 @@ def tune_infancy(cfg, device="cpu", ticks: int = 2, offload=None, choices=TUNE_C
     torch.manual_seed(0)
     # Random weights, the donor's not read (begin_life would graft them): the time is the same.
     trainer = LifespanTrainer(Brain(cfg), cfg, torch.device(device), total_steps=100, curriculum=Curriculum(cfg))
+    trainer.halve_when_full = False          # what does not fit is said, never trained in halves
     installed = _install(offload, trainer)
     tried: Dict[int, float] = {}
     try:
         for beings in choices:
+            _for_rows(installed, beings)            # each being a row of its step
             worlds = reference_worlds(cfg, beings, 0)
             life = Life(trainer, worlds, names=[f"being-{i}" for i in range(beings)], guidance=0.8)
             try:

@@ -1583,7 +1583,10 @@ class Living:
         from brain import compute
 
         night = model is not self.model
-        offload.retarget(compute.cards_of(self.compute, every_card=night), [])
+        # By night its steps' rows (tuned by ./hbp fit --measure): the card that trains the language
+        # head keeps room for that (brain/offload.py, head_training_bytes); by day nothing trains.
+        rows = max(int(getattr(self.args, "night_rows", 4) or 4), 1) if night else None
+        offload.retarget(compute.cards_of(self.compute, every_card=night), [], rows=rows)
         trainer = getattr(self, "trainer", None)
         if night and trainer is not None and trainer.model is model:
             offload.attach_trainer(trainer)      # what it grows tonight goes to the card at once

@@ -214,6 +214,124 @@ def test_by_night_the_life_computes_its_trainers_slow_copy_on_the_card_and_by_da
         living.close()
 
 
+def _small_donor_on_meta(copies: int = 1):
+    """small-donor's brain (1.32B, the owner's tomorrow) built on the meta device: its layers'
+    sizes without their memory."""
+    from brain import compute
+    from brain.brain import Brain
+    from brain.growth import fit
+    from brain.hardware import sized
+
+    cfg = compute.adapt(fit.new_life("small-donor"), "offload")
+    with sized(cfg) as (counted, _):
+        with torch.device("meta"):
+            return [Brain(counted) for _ in range(copies)]
+
+
+def test_on_an_8gb_card_the_night_leaves_room_for_training_its_language_head(monkeypatch):
+    # A GTX 1080 (8 GB, 7.7 free beside its CUDA context) by night: the night's brain and the
+    # living brain's on it. The head's backward needs its weight's gradient summed over the step
+    # (1 GB in fp32), one chunk's gradient while it is computed (1 GB) and that chunk's logits'
+    # gradient (rows x 64 x 248,320 x 4 bytes); the layers resident beside it must leave that.
+    free = 7.7e9
+    monkeypatch.setattr(offload.Offload, "free_bytes", lambda self, device=None: free)
+    night, living = _small_donor_on_meta(2)
+    units = offload.units_of(night)
+    head = next(u for u in units if isinstance(u, torch.nn.Linear))
+    largest = max(offload.unit_bytes(u) for u in units if u is not head)
+    usable = free * offload.CARD_SHARE - offload.WORKING_BYTES - 2 * largest
+
+    def training(rows):
+        need = offload.head_training_bytes(head, rows)
+        assert need["kept"] == head.weight.numel() * 4
+        assert need["transient"] == need["kept"] + rows * offload.LOGIT_CHUNK * 248_320 * 4
+        return need["kept"] + need["transient"]
+
+    by_day = offload.Offload("cpu").attach(night).attach(living)
+    assert by_day.resident_on[0] + training(4) > usable          # placed as by day, it would run out
+    for rows in (1, 4, 8):
+        card = offload.Offload("cpu", rows=rows).attach(night).attach(living)
+        assert card.head_card == 0 and card.reserved_on[0] == training(rows)
+        assert card.resident_on[0] + training(rows) <= usable, rows
+        # What gradients kept on the card may take leaves the head's chunk its working memory.
+        transient = training(rows) - head.weight.numel() * 4
+        assert card._grad_room() == free - offload.WORKING_BYTES - transient
+        print(f"{rows} rows: {card.describe()}; kept for the head's training {card.reserved_on[0] / 1e9:.2f} GB")
+    assert by_day.head_card is None and by_day.reserved_on == [0.0]       # nothing trains by day
+    import inspect
+
+    from brain.regions.language_production import LanguageProductionCortex
+
+    assert inspect.signature(LanguageProductionCortex.describe_terms).parameters["chunk"].default == offload.LOGIT_CHUNK
+
+
+def test_tuning_the_nights_rows_places_the_brain_as_the_night_does_at_each_size(monkeypatch):
+    made, seen = [], []
+
+    def install(model):
+        made.append(offload.Offload("cpu", stream_dtype=None).attach(model))
+        return made[-1]
+
+    real = speed._best
+
+    def timed(run, repeats):
+        seen.append((made[-1].rows, made[-1].head_card is not None and made[-1].reserved_on[0] > 0))
+        return real(run, repeats)
+
+    monkeypatch.setattr(speed, "_best", timed)
+    speed.tune_night(donor_cfg(), choices=(1, 2), offload=install, log=lambda _: None)
+    assert seen == [(1, True), (2, True)]
+
+
+def test_a_night_step_the_card_cannot_hold_trains_its_rows_in_halves_instead_of_losing_them():
+    import dataclasses
+
+    cfg = dataclasses.replace(donor_cfg(), sequence_length=2, teacher="")
+    trainers = [speed._night_trainer(cfg, "cpu")[0] for _ in range(2)]
+    whole, halves = trainers
+    for trainer in trainers:
+        trainer.halve_when_full = True                   # as the life's night trainer has it
+    batch = speed.night_batch(cfg, whole.model.language_production.vocab_size, 4, 2)
+    from brain.regionparallel.corpus import rows_of
+
+    def card_of_two_rows(module, args):
+        if args[0].shape[0] > 2:
+            raise torch.OutOfMemoryError("CUDA out of memory. Tried to allocate 1.02 GiB")
+
+    head = whole.model.language_production.head
+    hook = head.register_forward_pre_hook(card_of_two_rows)
+    steps = whole.steps
+    torch.manual_seed(11)
+    metrics = whole.step("world", batch)                 # four rows: twice two
+    assert whole.steps == steps + 2 and "loss" in metrics
+    torch.manual_seed(11)
+    for part in (rows_of(batch, 0, 2), rows_of(batch, 2, 4)):
+        halves.step("world", part)
+    for (name, a), b in zip(whole.model.named_parameters(), halves.model.parameters()):
+        assert torch.equal(a, b), name
+    hook.remove()
+    # One row that does not fit fails as it did.
+    hook = head.register_forward_pre_hook(lambda module, args: (_ for _ in ()).throw(
+        torch.OutOfMemoryError("CUDA out of memory")))
+    try:
+        whole.step("world", rows_of(batch, 0, 1))
+    except torch.OutOfMemoryError:
+        pass
+    else:
+        raise AssertionError("one row that does not fit must fail")
+    finally:
+        hook.remove()
+    # Measuring what fits (fit --measure's tuning) is told it does not, never trained in halves.
+    measured = speed._night_trainer(cfg, "cpu")[0]
+    measured.model.language_production.head.register_forward_pre_hook(card_of_two_rows)
+    try:
+        measured.step("world", batch)
+    except torch.OutOfMemoryError:
+        pass
+    else:
+        raise AssertionError("a measurement must hear that four rows do not fit")
+
+
 # ------------------------------------------------------------------ the budget
 def test_a_life_whose_brain_is_in_the_pcs_ram_is_not_budgeted_as_the_spark(monkeypatch, tmp_path):
     # Every life's container mounts its life.env at /etc/hbp/life.env (deploy/compose.yaml), the

@@ -62,6 +62,20 @@ CARD_SHARE = 0.85
 #: Bytes kept free on the card for activations beyond the streaming buffers (a moment's,
 #: or a night step's at one row; an estimate, rounded up).
 WORKING_BYTES = 1.0e9
+#: Positions of speech the language loss computes the head over at once
+#: (``LanguageProductionCortex.describe_terms``' ``chunk``): a night step's logits on the card.
+LOGIT_CHUNK = 64
+
+
+def head_training_bytes(head: nn.Linear, rows: int, dtype: torch.dtype = torch.float32) -> Dict[str, float]:
+    """What training a language ``head`` on the card takes there beside its weights, a night step of
+    ``rows`` rows (its batch is the rows): ``kept``, its weight's gradient summed over the step's
+    chunks (``Offload.keep``); ``transient``, while one chunk's backward runs, that chunk's weight
+    gradient and its logits' gradient (``rows`` x ``LOGIT_CHUNK`` x the vocabulary). In ``dtype``."""
+    size = torch.tensor([], dtype=dtype).element_size()
+    weight = float(head.weight.numel() * size)
+    logits = float(max(int(rows), 1) * LOGIT_CHUNK * head.out_features * size)
+    return {"kept": weight, "transient": weight + logits}
 
 
 def units_of(model: nn.Module) -> List[nn.Module]:
@@ -195,12 +209,14 @@ class Offload:
     ``stream_dtype``: the dtype streamed units cross in (None: their own), always computed in
     ``compute_dtype`` on the card; ``host``: where the masters live (the CPU); ``accumulate``:
     gradients summed on the card over a backward pass and sent home once (``keep``), within
-    ``grad_budget`` bytes (None: what the card has free)."""
+    ``grad_budget`` bytes (None: what the card has free); ``rows``: the rows of the steps that
+    train through it (a night's; None by day, when nothing trains): the card that computes the
+    trained language head keeps room for its training (``head_training_bytes``)."""
 
     def __init__(self, device, budget=None,
                  stream_dtype: Optional[torch.dtype] = torch.bfloat16,
                  compute_dtype: torch.dtype = torch.float32, host="cpu", accumulate: bool = True,
-                 grad_budget: Optional[float] = None):
+                 grad_budget: Optional[float] = None, rows: Optional[int] = None):
         listed = device if isinstance(device, (list, tuple)) else [device]
         #: The cards, in order: each takes a contiguous run of the brain's layers (``attach``).
         self.devices = [torch.device(d) for d in listed]
@@ -211,6 +227,12 @@ class Offload:
         self.budget = budget
         self._budgets: Optional[List[float]] = None
         self.resident_on = [0.0] * len(self.devices)
+        self.rows = None if rows is None else int(rows)
+        #: Each card's room kept for the trained head's summed gradient (``reserved_on``) and its
+        #: working memory beyond ``WORKING_BYTES`` while it trains (``working_on``): ``_train_head``.
+        self.reserved_on = [0.0] * len(self.devices)
+        self.working_on = [0.0] * len(self.devices)
+        self.head_card: Optional[int] = None
         self.units: Dict[int, _Unit] = {}
         self.order: List[int] = []
         #: The models attached, in the order they were (``refresh`` follows them as they grow).
@@ -260,7 +282,24 @@ class Offload:
             else:
                 self._budgets = [max(self.free_bytes(d) * CARD_SHARE - WORKING_BYTES - 2 * largest, 0.0)
                                  for d in self.devices]
-        return [b - r for b, r in zip(self._budgets, self.resident_on)]
+        return [b - r - k for b, r, k in zip(self._budgets, self.resident_on, self.reserved_on)]
+
+    def _train_head(self, unit: nn.Module, card: int, rooms: List[float]) -> int:
+        """The card the trained language head computes on (the first head attached while ``rows``
+        is set: the trainer's, attached before the living brain's), its room for training kept
+        there (``head_training_bytes``: its summed gradient reserved, its working memory counted
+        in what ``keep`` leaves free) and taken from ``rooms``: the first card from ``card`` on that
+        holds the head with it, else the last. Returns that card."""
+        need = head_training_bytes(unit, self.rows, self.compute_dtype)
+        size = unit_bytes(unit, self.compute_dtype)
+        extra = need["kept"] + need["transient"]
+        while card < len(rooms) - 1 and size + extra > rooms[card]:
+            card += 1
+        rooms[card] -= extra
+        self.reserved_on[card] += extra
+        self.working_on[card] += need["transient"]
+        self.head_card = card
+        return card
 
     def attach(self, model: nn.Module) -> "Offload":
         """Wrap the forward of every unit of ``model`` not yet wrapped (``units_of``), the head
@@ -281,6 +320,8 @@ class Offload:
             card = next((i for i, r in enumerate(rooms) if r > 0), len(rooms) - 1)
             for unit in ordered:
                 size = unit_bytes(unit, self.compute_dtype)
+                if self.rows is not None and self.head_card is None and isinstance(unit, nn.Linear):
+                    card = self._train_head(unit, card, rooms)
                 while card < len(rooms) - 1 and size > rooms[card]:
                     card += 1                              # this card is full: the next takes the run
                 resident = size <= rooms[card]
@@ -373,15 +414,18 @@ class Offload:
         if moved:
             torch.autograd.graph.increment_version(moved)
 
-    def retarget(self, devices, models: Sequence[nn.Module]) -> "Offload":
+    def retarget(self, devices, models: Sequence[nn.Module], rows: Optional[int] = None) -> "Offload":
         """Every unit let go, then ``models`` attached again on ``devices`` (the night's cards and
-        the day's are not the same: the world's card is the brain's while every being sleeps).
-        Returns itself."""
+        the day's are not the same: the world's card is the brain's while every being sleeps),
+        for steps of ``rows`` rows (``rows``: a night's; None by day). Returns itself."""
         self.detach()
         listed = devices if isinstance(devices, (list, tuple)) else [devices]
         self.devices = [torch.device(d) for d in listed]
         self.device = self.devices[0]
+        self.rows = None if rows is None else int(rows)
         self.resident_on = [0.0] * len(self.devices)
+        self.reserved_on = [0.0] * len(self.devices)
+        self.working_on = [0.0] * len(self.devices)
         self._sides = {str(d): _cuda_side(d) for d in self.devices}
         for model in models:
             self.attach(model)
@@ -402,6 +446,9 @@ class Offload:
             self._last, self._pending = None, None
             self.resident_bytes = self.streamed_bytes = 0
             self.resident_on = [0.0] * len(self.devices)
+            self.reserved_on = [0.0] * len(self.devices)
+            self.working_on = [0.0] * len(self.devices)
+            self.head_card = None
             self._budgets = None                       # measured again at the next attach
             if self._step_hook is not None:
                 self._step_hook.remove()
@@ -582,7 +629,7 @@ class Offload:
             kept = self._kept.get(id(master))
             if kept is None:
                 size = grad.numel() * grad.element_size()
-                if self._kept_bytes + size > self._grad_room():
+                if size > self._grad_room(grad.device):
                     return False
                 self._kept[id(master)] = [master, grad.detach().clone()]
                 self._kept_bytes += size
@@ -605,13 +652,17 @@ class Offload:
         if self._flush_queued and (self._flush_ref is None or self._flush_ref() is None):
             self._kept, self._kept_bytes, self._flush_queued, self._flush_ref = {}, 0, False, None
 
-    def _grad_room(self) -> float:
-        """Bytes the gradients kept on the card may take: ``grad_budget``, else what the card has
-        free less ``WORKING_BYTES`` (a CPU "device": unbounded)."""
+    def _grad_room(self, device: Optional[torch.device] = None) -> float:
+        """Bytes one more gradient kept on ``device`` (a card of ours) may take now: within
+        ``grad_budget`` less what is kept already, else what that card has free less its working
+        memory (``WORKING_BYTES``, and on the trained head's card that head's chunk gradients,
+        ``working_on``: kept sums never take what a step's backward still needs there; a CPU
+        "device": unbounded)."""
         if self.grad_budget is not None:
-            return self.grad_budget
-        free = min(self.free_bytes(d) for d in self.devices)
-        return max(free - WORKING_BYTES, 0.0) + self._kept_bytes
+            return self.grad_budget - self._kept_bytes
+        device = self.device if device is None else torch.device(device)
+        card = next((i for i, d in enumerate(self.devices) if str(d) == str(device)), 0)
+        return max(self.free_bytes(device) - WORKING_BYTES - self.working_on[card], 0.0)
 
     def _flush(self) -> None:
         """At the end of the backward pass: each gradient kept on the card goes home once, added to
@@ -643,8 +694,11 @@ class Offload:
             resident = sum(1 for e in mine if e.resident)
             cards.append(f"{device}: {resident} layers resident ({self.resident_on[index] / 1e9:.1f} GB)"
                          + (f", {len(mine) - resident} streamed" if len(mine) > resident else ""))
+        training = ("" if self.head_card is None else
+                    f"; {self.reserved_on[self.head_card] / 1e9:.1f} GB of {self.devices[self.head_card]} kept for "
+                    f"training its language head at {self.rows} rows")
         return (f"offload to {'; '.join(cards)} ({self.streamed_bytes / 1e9:.1f} GB streamed in fp32, crossing in "
-                f"{crossing}); computed in fp32 there, the rest of the brain on the CPU")
+                f"{crossing}); computed in fp32 there, the rest of the brain on the CPU{training}")
 
 
 class _Flush:

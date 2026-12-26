@@ -148,10 +148,11 @@ def adapt(cfg, path: str, info: Optional[Dict[str, object]] = None):
     return cfg
 
 
-def offload_for(path: Dict[str, object], every_card: bool = False, log=print):
+def offload_for(path: Dict[str, object], every_card: bool = False, log=print, rows=None):
     """The ``brain.offload.Offload`` a life on the offload path uses: its first card (by day), or
-    ``every_card`` it was given (by night, and in its infancy). None on any other path, or when
-    no card is seen (then it runs on the CPU, and says so); a card that is not there is left out."""
+    ``every_card`` it was given (by night, and in its infancy), for training steps of ``rows`` rows
+    (its infancy's beings; None by day). None on any other path, or when no card is seen (then it
+    runs on the CPU, and says so); a card that is not there is left out."""
     if path.get("path") != "offload":
         return None
     import torch
@@ -166,7 +167,7 @@ def offload_for(path: Dict[str, object], every_card: bool = False, log=print):
     seen = [d for d in devices if d.type != "cuda" or (d.index or 0) < torch.cuda.device_count()]
     if len(seen) < len(devices):
         log(f"[compute] offload: {len(devices) - len(seen)} of its cards not seen here; it uses the others")
-    return Offload(seen if every_card else seen[:1]) if seen else None
+    return Offload(seen if every_card else seen[:1], rows=rows) if seen else None
 
 
 def cards_of(path: Dict[str, object], every_card: bool) -> List[str]:
