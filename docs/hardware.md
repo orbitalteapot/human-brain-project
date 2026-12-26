@@ -172,10 +172,11 @@ the 32 GB one.
 
 * **Computed** (exact for the configuration): every parameter count, on PyTorch's meta
   device (no memory, no download; `brain.hardware.meta_counts`), and so the weights,
-  gradients, EMA target and the episodic stores' tensors. The donors' shapes are the Qwen3.5
-  configurations *as recalled* (`brain.hardware.DONOR_SHAPES`: the 2B's reproduces the
-  4.08B this project counted for `spark-donor` with its body, the 9B's equals `transformers`' own
-  defaults); the run reads the real `config.json` and the plan is recomputed from it by
+  gradients, EMA target and the episodic stores' tensors. The donors' shapes
+  (`brain.hardware.DONOR_SHAPES`) and the frozen senses' (`brain.machines.FROZEN`) were checked
+  field by field against each model's published `config.json` on Hugging Face (December 2026;
+  the 2B's reproduces the 4.08B this project counted for `spark-donor` with its body); the run
+  reads the real `config.json` and the plan is recomputed from it by
   `./hbp check` and `scripts/preflight.py` once the donor is fetched.
 * **Measured here, on this repository's 4-core CPU**: the optimizer's state (torchao's
   8-bit AdamW holds 2.03 bytes a parameter for its two moments; plain AdamW keeps its

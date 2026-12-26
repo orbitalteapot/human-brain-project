@@ -27,9 +27,9 @@ embedding out.
   same size and loader — one spec change away); ``Wav2Vec2ForXVector`` checkpoints
   (worse published SUPERB error); SpeechBrain's ECAPA-TDNN (0.8-0.9% published on
   VoxCeleb1-O, far better, but a new dependency — the upgrade if its owner accepts one).
-* *Licence, as published*: the model card's licence section points (as recalled — the
-  Hugging Face page cannot be reached from where this was written) to the
-  microsoft/UniSpeech repository's LICENSE, which was read on GitHub: **Creative
+* *Licence, as published*: the model card's licence section (read on Hugging Face,
+  December 2026) points to the microsoft/UniSpeech repository's LICENSE, which was read on
+  GitHub: **Creative
   Commons Attribution-ShareAlike 3.0 Unported**. The WavLM code in microsoft/unilm is
   MIT. Using the weights at home is within it; redistributing them, or an adaptation,
   carries the attribution and share-alike terms. Check the card when fetching
