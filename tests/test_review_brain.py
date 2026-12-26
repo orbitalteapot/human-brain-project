@@ -767,3 +767,40 @@ def test_sound_demuxed_after_its_window_closed_is_heard_in_its_own_window(monkey
     quarter = cfg.sample_rate // 2                                   # half a second
     assert [float(first[i * quarter]) for i in range(4)] == pytest.approx([0.1, 0.2, 0.3, 0.4])
     assert [float(second[i * quarter]) for i in range(4)] == pytest.approx([0.5, 0.6, 0.7, 0.8])
+
+
+# ------------------------------------------------------- the mind view's region probe
+def test_the_region_probe_does_not_sync_in_its_hooks(tiny, tmp_path, monkeypatch):
+    """The mind view's probe reduced every hooked module's output to a Python float in the
+    hook itself (``.item()``): on a GPU, a device sync after every region and child module
+    of every moment, conversation and night alike. The hooks keep the reduction on the
+    device, and the snapshot a frame asks for reads them all at once."""
+    import sys
+
+    from brain.interface import InteractionSession
+    from brain.interface.mindview import RegionProbe, regions_of
+    from brain.memory import EpisodicStore, MindState
+
+    session = InteractionSession(
+        Brain(tiny), tiny, torch.device("cpu"), state=MindState(),
+        episodic=EpisodicStore(tiny.model_dim, 64), ear_backend="learned",
+        state_path=tmp_path / "mind.state")
+    probe = RegionProbe(session.model, regions=regions_of(session.model))
+    synced = []
+    for name in ("item", "tolist", "__float__"):
+        real = getattr(torch.Tensor, name)
+
+        def counting(self, *args, _real=real, _name=name, **kwargs):
+            caller = sys._getframe(1).f_code.co_filename
+            if caller.endswith(("mindview.py", "instrumentation.py")):
+                synced.append(_name)
+            return _real(self, *args, **kwargs)
+
+        monkeypatch.setattr(torch.Tensor, name, counting)
+    session.perceive("the cat jumped")
+    assert synced == []                                       # nothing during the moment
+    activity = probe.snapshot()
+    assert len(synced) <= 1                                   # one read for the frame
+    assert activity and all(0.0 <= value <= 1.0 for value in activity.values())
+    assert {"prefrontal_cortex", "hippocampus", "self_system"} <= set(activity)
+    probe.remove()
