@@ -2769,9 +2769,11 @@ def say_card(card: str) -> None:
     plan = machines()
     want = plan.PRESET_FOR_CARD.get(card, "")
     if want:
+        # This machine is enrolled already (./hbp add NAME on the Spark made its join code), so
+        # pairing it again is refused there: the preset is set by itself.
         print(f"\nIts card is {card}: it serves {plan.GPU_PCS[card]['serves']}, for the Spark's {want} preset. "
-              f"On the Spark, ./hbp pair NAME --card {card} (or ./hbp setup spark --preset {want}) makes the "
-              f"life ask for this teacher; ./hbp check there flags it until then.")
+              f"On the Spark, ./hbp setup spark --preset {want} makes the life ask for this teacher (./hbp add "
+              f"NAME --card {card} offers it as a PC is enrolled); ./hbp check there flags it until then.")
 
 
 def core_setup_words(args, gpu_roles: Sequence[str]) -> List[str]:
