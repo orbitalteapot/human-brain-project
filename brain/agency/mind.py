@@ -54,6 +54,14 @@ established is that the wanting changes what it does, and can be measured doing 
 goal but does not pursue it — no goal stream for affect, no goal term in the reward, no
 goal in any prompt.
 
+**An advisor that answers later** (``brain/agency/advisor.py``, docs/advisor.md): a large open
+model at home, held as a consultant whose ``submit`` asks on a thread of its own. Choosing to
+consult it sends the question and goes on at once (it is not consultable while it answers);
+its answer arrives in a later moment (``take_advice``: the life calls it every tick, a turn at
+its start) as words the being perceives marked as the advisor's (``advisor: ...``), kept as
+told, and credited to the advisor and to the consult that asked by what it did to its
+confidence. It is never worded into a reply for it: what to do with it is the policy's.
+
 **Learning from instruments reaches the weights.** What a consulted model says is
 written to episodic memory with its source marked ``told`` — the being knows it heard
 this rather than saw it — and to a learning journal inside the text corpus, so the next
@@ -165,12 +173,22 @@ class Instruments:
         return (texts[0] if texts else "").strip()
 
     def consult(self, question: str, context: str = "", who: Optional[str] = None,
-                max_new_tokens: int = 160) -> Dict[str, str]:
-        """Ask a consultant. Purpose ``consult``: the Mind calls this only under ``consult``."""
+                max_new_tokens: int = 160) -> Dict[str, object]:
+        """Ask a consultant. Purpose ``consult``: the Mind calls this only under ``consult``.
+
+        A consultant that answers later (``submit``: the advisor, ``brain/agency/advisor.py``) is
+        sent the question alone (no context: nothing of the self but what it chose to ask) and
+        this returns at once, ``pending`` (its answer comes through ``Mind.take_advice``) or
+        ``unavailable`` with why; the others answer now."""
         if not self.consultants:
             return {"who": "", "answer": ""}
         name = who if who in self.consultants else next(iter(self.consultants))
         self._note("consult", name)
+        submit = getattr(self.consultants[name], "submit", None)
+        if callable(submit):
+            said = submit(question) or {}
+            return {"who": name, "answer": "", **({"pending": True} if said.get("pending") else
+                                                  {"unavailable": str(said.get("unavailable") or "it did not say")})}
         prompt = (
             "You are being consulted by a developing mind that is trying to learn. "
             "Answer accurately and plainly. If you are unsure, say so.\n"
@@ -644,6 +662,11 @@ class Mind:
         self._body_version: Optional[int] = None
         self._body_seen = 0                     # body events already in its autobiography
         self._asked: str = ""
+        self._asked_later = False               # the consult just made answers later (take_advice)
+        # Questions to advisors that answer later, by advisor: what was asked, the domain it is
+        # judged in, and the consult's place among the rewards the policy has yet to learn from.
+        self._awaiting: Dict[str, Dict[str, object]] = {}
+        self._improvements = 0                  # times ``improve`` has learned from (and cleared) them
         self._heard: str = ""
         self._step = 0
         # How it tunes its core, learned from what each way of training did for it, and
@@ -782,7 +805,11 @@ class Mind:
     def consultable(self) -> List[str]:
         """The consultants it can ask now: those whose part is usable, and those that
         are not a part's (a model on this machine)."""
-        names = list(self.instruments.consultants)
+        consultants = self.instruments.consultants
+        # An advisor that answers later is not offered while it answers, nor for a while after it
+        # did not (``brain/agency/advisor.py``: ``available``).
+        names = [n for n in consultants if not (callable(getattr(consultants[n], "submit", None))
+                                                and getattr(consultants[n], "available", True) is False)]
         if self.body is None:
             return names
         return [n for n in names if self.body.usable(n) is not False]
@@ -898,6 +925,7 @@ class Mind:
         """Hear something, decide what to do about it, and answer."""
         self._account_for_calls_outside_turns()
         self.embody()
+        self.take_advice()                     # what an advisor answered since, heard before this
         calls_at_start = self.instruments.calls
         now = time.time()
         self.thought = None         # >>> think: no thought yet this turn <<<
@@ -951,7 +979,8 @@ class Mind:
             feeling = feeling_now if feeling_now is not None else feeling
             # <<< friendship
             asked, self._asked = self._asked, ""
-            if choice["action"] == "consult" and asked:
+            later, self._asked_later = self._asked_later, False
+            if choice["action"] == "consult" and asked and not later:
                 # The advisor is judged by what its answer did to the self's
                 # confidence — not by the goal term, which no single answer earns.
                 self.advisors.credit(asked, self._advice_domain(), after - before)
@@ -1110,6 +1139,15 @@ class Mind:
                 )
                 reply = self.instruments.consult(question, context=self._context(), who=who)
                 self._asked = reply["who"]
+                if reply.get("pending") or "unavailable" in reply:
+                    # It answers later (take_advice), and is judged then: nothing is learned now.
+                    self._asked_later = True
+                    if reply.get("pending"):
+                        self._awaiting[reply["who"]] = {"question": question, "domain": self._advice_domain(),
+                                                        "slot": len(self._pending_rewards),
+                                                        "generation": self._improvements}
+                        return ""
+                    return f"(the {reply['who']} is unavailable: {reply['unavailable']})"
                 if reply["answer"] and self.body is not None:
                     # How long the answer took, once there is one, refines the prior.
                     model = self.instruments.consultants.get(reply["who"])
@@ -1513,7 +1551,50 @@ class Mind:
         self._pending_states.clear()
         self._pending_actions.clear()
         self._pending_rewards.clear()
+        self._improvements += 1
         return {k: float(v.detach()) for k, v in terms.items()}
+
+    # ------------------------------------------------------------------ advice
+    def take_advice(self) -> List[Dict[str, object]]:
+        """Take in what its advisors that answer later answered since it asked them
+        (``brain/agency/advisor.py``; the life calls this every tick, a turn at its start): each
+        answer perceived as the advisor's words, kept as told, and judged by what it did to its
+        confidence; each failure perceived as that advisor's being unavailable. What came, each
+        ``{"who", "question", "answer", "answered", "gain", "seconds"}``."""
+        out: List[Dict[str, object]] = []
+        for name, model in list(self.instruments.consultants.items()):
+            collect = getattr(model, "collect", None)
+            if not callable(collect) or not callable(getattr(model, "submit", None)):
+                continue
+            for answer in collect() or []:
+                out.append(self._advised(name, answer))
+        return out
+
+    def _advised(self, name: str, answer: Dict[str, object]) -> Dict[str, object]:
+        """One advisor's answer taken in: perceived as its words (``NAME: ...``, as a voice in the
+        house is: never ``me: ...``), remembered as told (``_learn``), and its effect on confidence
+        credited to the advisor and added to the reward of the consult that asked, if the policy
+        has not learned from that one yet. A failure is perceived as such, and judged the same way."""
+        asked = self._awaiting.pop(name, None) or {}
+        question = str(answer.get("question") or asked.get("question") or "")
+        text = str(answer.get("answer") or "").strip()
+        before = self.confidence()
+        if text:
+            self._perceive(f"{name}: {text}")
+            self._learn(question, text, name)
+        else:
+            self.session.perceive(f"(the {name} did not answer: {answer.get('reason') or 'no reason given'})")
+        gain = self.confidence() - before
+        self.advisors.credit(name, str(asked.get("domain") or self._advice_domain()), gain)
+        slot = asked.get("slot")
+        if isinstance(slot, int) and asked.get("generation") == self._improvements \
+                and slot < len(self._pending_rewards):
+            self._pending_rewards[slot] += gain
+        seconds = answer.get("seconds")
+        if text and self.body is not None and isinstance(seconds, (int, float)) and seconds > 0:
+            self._know(name, latency=float(seconds))
+        return {"who": name, "question": question, "answer": text, "answered": bool(text),
+                "gain": round(gain, 6), "seconds": seconds}
 
     def _learn(self, question: str, answer: str, who: str) -> None:
         """Keep what an instrument said — marked as told, not perceived."""

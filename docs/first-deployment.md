@@ -29,14 +29,24 @@ Do that first (step 4).
  │   the page, the door, the writer, the gate              │    │   encoders (fp16), if │
  │ CPU: trains the brain at night; the rest of its moment  │    │   on at home          │
  │   by day; the speech recogniser; the household's models │    │ ./hbp visit: you, in  │
- │ GTX 1080 (card 0): the brain's heaviest layers (offload)│    │   the house           │
- │ GTX 1070 (card 1): the world (Godot), the being's eyes  │    └───────────────────────┘
+ │   its advisor (Qwen3.5-35B-A3B under llama.cpp, 6 cores)│    │   the house           │
+ │ GTX 1080 (card 0): the brain's heaviest layers (offload)│    └───────────────────────┘
+ │ GTX 1070 (card 1): the world (Godot), the being's eyes  │
  └─────────────────────────────────────────────────────────┘
 ```
 
 Where each part runs is kept in **one file**, `~/.config/hbp/placement.json` on the PC (the
 placement plan, [setup.md](setup.md#the-placement-plan)): `./hbp setup` writes a first one,
 `./hbp fit --apply` writes the one it chose, and `./hbp setup`, `up` and `fit` read it.
+
+**Its advisor.** Beside the brain, on the PC's CPU, runs the being's advisor: a large open model
+at home (**Qwen3.5-35B-A3B**, Qwen's own, in llama.cpp's 4-bit k-quant, under llama.cpp's own
+server), which the being may consult when its own policy chooses to. It is sent only the
+question the being composed, has no tools and cannot act; its answer comes later, as words the
+being hears marked as the advisor's, never said for it ([advisor.md](advisor.md)). A mixture of
+experts: ~35B parameters of knowledge, ~3B working on each token, so the old Xeon answers at
+**~14 tokens/s, ~15 s a typical answer** (an estimate until step 4 measures it), with 6 of its 12
+cores and **~22 GB of RAM**. The world never waits for it.
 
 ## What to expect: speed, language, memory
 
@@ -49,7 +59,7 @@ two brains at their real width, their depth and vocabulary extrapolated from sma
 | brain | understands language | this repository's CPU (4 threads, measured) | the PC's CPU alone (estimate) | offloaded to the 1080 (estimate) | a 4 h night |
 |---|---|---|---|---|---|
 | `small-donor` (1.32B, Qwen3.5-0.8B's layers) | yes, as a 0.8B model does | 3.4 s a moment | 1.6 s (AVX2 Xeon), 3.2 s (AVX only) | **~0.16-0.21 s: about real time** | whole: ~11,500-14,700 windows offloaded, ~800-1,600 on the CPU |
-| `spark-donor` (4.08B, Qwen3.5-2B's layers) | yes, better | 5.7 s a moment | 2.7 s (AVX2), 5.4 s (AVX) | ~0.5-0.8 s: 3-4x slower than real time | 3 of its 16 workspace layers a night, all in 6 (the rest of the brain every night), and only with the senses on the laptop: with them on the PC's CPU too its nights rest |
+| `spark-donor` (4.08B, Qwen3.5-2B's layers) | yes, better | 5.7 s a moment | 2.7 s (AVX2), 5.4 s (AVX) | ~0.5-0.8 s: 3-4x slower than real time | 1 of its 16 workspace layers a night with its advisor beside it (3 without), all in 16 (the rest of the brain every night), and only with the senses on the laptop: with them on the PC's CPU too its nights rest |
 
 The PC's CPU: "an old 12-core Xeon at 2.7 GHz" is most likely an E5-2697 v2 (Ivy Bridge: AVX
 without FMA, half the arithmetic of AVX2). `lscpu | grep -o 'avx2\|fma'` says which; `./hbp
@@ -99,6 +109,13 @@ speech start untrained, and the teacher (a 9B model needing a card of Turing or 
 **Memory.** It remembers what it lives (its episodic store), relives the day at night, and
 keeps its days' frames compressed. A 4 h night relives part of a day (the table); the rest is
 kept for later nights and trips.
+
+**The PC's 128 GB, all of it together** (`./hbp fit`'s count, `small-donor`, the senses on the
+laptop): by day **65.6 GB**: the brain (~43 GB with its daily battery's fork and a moment's
+working memory), the speech recogniser (3.7 GB) and the household's models (3.4 GB) on the CPU,
+the containers and the world's process, and the advisor (22.4 GB); by night **69.5 GB**, the
+whole brain training, the advisor's weights (mapped from its file) left resident beside it or
+taken back if the night needs them. Without the laptop: 73.0 and 76.9 GB.
 
 ## 0. Before tomorrow: the machines' software
 
@@ -165,6 +182,15 @@ large-v3-turbo 1.6 GB, WavLM 0.4 GB) and the teacher's weights (Qwen3.5-9B, ~19 
 home, it goes on trips). About 25 GB, 20-60 minutes on a home line. Sizes are the makers'
 published ones, as recalled: what it downloads is what it says.
 
+Then **the advisor's model**, made once ([advisor.md](advisor.md#making-its-file-hbp-fetch)):
+Qwen3.5-35B-A3B's own safetensors (71.9 GB, at a pinned revision), converted and quantized to a
+21 GB GGUF with llama.cpp's own converter and quantizer (its official `full` image, pinned by
+digest, with no network), checked (its header, and it must answer "The capital of Norway is" with
+Oslo), put in place with a manifest, and only then the intermediate and the source safetensors
+removed: they are a cache, downloaded again if the file is ever made anew, and `./hbp fetch` says
+so. It needs ~162 GB free in Docker's volumes at its peak and keeps 21 GB; another hour or two,
+most of it the download.
+
 ## 3. Check before its first moment
 
 ```bash
@@ -173,7 +199,10 @@ published ones, as recalled: what it downloads is what it says.
 
 Among them: "life's compute" (in RAM, offload, its layers on card 0), "life: its own code"
 (read-only to it) and "self-change gate" (the `hbp-selfchange` account, no network): its own
-code changes only through the gate, which runs as its own account.
+code changes only through the gate, which runs as its own account. And its advisor's:
+"advisor's image" (llama.cpp's, pinned), "advisor's model" (made, agreeing with its manifest),
+"advisor's container" (no capabilities, read-only, its own internal network alone) and, once
+the life runs, "advisor answers the life".
 
 ## 4. Measure, and choose the path (before the life has ever started)
 
@@ -185,7 +214,10 @@ code changes only through the gate, which runs as its own account.
 
 `--measure` builds the brain at its real size with random weights, in each path's own image,
 with only that card (nothing of a life is read or written), and prints seconds a moment and
-windows a night for each: the numbers that replace the estimates above. If the offload path
+windows a night for each: the numbers that replace the estimates above. Once step 2 has made its
+model, it also times the advisor with llama.cpp's own `llama-bench` (6 threads, a 200-token
+question and 64 tokens of answer): its tokens a second and a typical answer's seconds replace
+the estimate in fit's line for it. If the offload path
 "did not run" (the life's code in the Pascal image's older PyTorch was never run before
 this, here or anywhere), `--apply` takes the CPU; say what it printed in an issue. Where the path changed, `./hbp
 build` first (the CPU path runs from `hbp:cpu`, PyTorch's CPU build).
@@ -300,6 +332,8 @@ there is deleted when it is home.
 | the house runs fast while it thinks slowly | the world is not in lockstep: `./hbp compose config` shows `WORLD_ARGS` with `--pace lockstep`; `placement.json`'s `"pace": "lockstep"` |
 | its nights "rest" | not one workspace layer fits beside the rest in RAM: the senses on the laptop give back 6 GB; or `./hbp fit` for a smaller brain (a new one), or more RAM |
 | the speech recogniser takes too long | it is on the CPU: give it a card (the laptop's 2060 has no room beside the senses; a second laptop, or a trip) |
+| `./hbp check`: "advisor's model" red | `./hbp fetch` makes it (it says why a step failed: the disk, the download, the sample); its server waits for it meanwhile, and the being finds it unavailable |
+| the advisor's answers take long, or "did not answer" | `./hbp fit --measure` times it; its `"threads"` in `placement.json` (role `advisor`), then `./hbp up` ([advisor.md](advisor.md#where-it-runs-and-how-to-move-it)) |
 | the donor cannot be fetched | `./hbp setup all --preset small-donor-chat`, `./hbp fetch` |
 
 ## What was rehearsed, and what was not
@@ -316,7 +350,9 @@ two brains' speed on this CPU.
 **Not rehearsed** (none of it can run here): the cards themselves (the 1080 computing the
 offload's layers, CUDA streams and pinned memory, the speed it reaches); the Pascal image's
 build and the life's code on its PyTorch 2.7.1; Godot rendering on the 1070 through VirtualGL
-(Pascal has OpenGL 4.6 and Vulkan under the 580 driver, so it is expected to work); Docker,
+(Pascal has OpenGL 4.6 and Vulkan under the 580 driver, so it is expected to work); the
+advisor's model and llama.cpp's server, converter and quantizer (the consult path ran against a
+stand-in that speaks the server's API, `tests/test_advisor.py`; its speed is an estimate); Docker,
 the NVIDIA toolkit, `./hbp up` and `./hbp check` on real containers; the donor's real weights
 (Qwen3.5-0.8B-Base's name and shape are as recalled); the laptop's 2060 as a feature host. Step
 4 measures the first two on the PC before the life starts.

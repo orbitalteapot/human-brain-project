@@ -27,7 +27,12 @@ how its nights train, and where everything runs. Three parts, each a step of the
   cards (``brain/machines.py``): the teacher on the largest card that runs the main image,
   the world on the next, and the cards older than Turing (a GTX 1080) one helper role each,
   inference only — the senses, then the speech recogniser, then the household's models. The
-  Spark holds only what is trained: a part no GPU PC takes is said, never put there.
+  Spark holds only what is trained: a part no GPU PC takes is said, never put there. The
+  advisor (a large open model the being may consult: docs/advisor.md) runs on the CPU and in
+  the RAM of the machine that holds the brain there (``advisor_place``), its threads limited so
+  the brain's moments keep their share, its layers on a card only where one has room the brain
+  and the world do not need; its RAM is counted in that machine's budget and its speed estimated
+  (``brain/growth/speed.py`` ``advisor_speed``).
 * **Which brain fits** (``sizes``). For every preset (the ``-chat`` twins are the same size),
   and the largest that ``./hbp grow`` reaches from the largest preset that fits: what its day
   needs, what its night needs, how a night trains there — the whole brain, across the core
@@ -120,6 +125,7 @@ ROLE_WORDS = {
     "people": "the household's models",
     "gateway": "its computer's web gateway",
     "brain": "the brain's heaviest layers (offload: in fp32, from RAM)",
+    "advisor": "the advisor (a large open model the being may consult)",
 }
 #: Where the brain lives on a machine that holds it in RAM (``Placement.path``), in words.
 HOST_WORDS = {"offload": "the life and its core in RAM, trained by the CPU; its heaviest layers computed on {card}",
@@ -512,6 +518,10 @@ class Placement:
     #: in RAM: brain/compute.py).
     cards: Dict[str, Dict[str, List[str]]] = field(default_factory=dict)
     cpu_roles: Dict[str, List[str]] = field(default_factory=dict)
+    #: The advisor (``advisor_place``): its ``machine``, ``card`` (an index, or ``cpu``), the
+    #: ``model`` and quantization, the ``threads`` it computes with, the RAM (``ram_gb``) and card
+    #: memory (``card_gb``) it holds, and its estimated ``speed``; {} where it is not placed.
+    advisor: Dict[str, object] = field(default_factory=dict)
 
     def as_dict(self) -> Dict[str, object]:
         """The placement, JSON-ready."""
@@ -620,6 +630,7 @@ def place(machine_list: Sequence[Machine]) -> Placement:
                 out.on_core.append(role)
     if "people" not in placed:
         out.phones.append("people")            # on the phones, as before a card older than Turing serves them
+    advisor_place(core, out)
     for m in pcs:
         hosts = [HOSTS[r] for r in out.roles.get(m.name, []) if r in HOSTS]
         world = "world" in out.roles.get(m.name, [])
@@ -724,6 +735,7 @@ def _place_host(core: Machine, counted: Sequence[Machine], out: Placement) -> Pl
         out.cpu_roles.setdefault(core.name, []).append(role)
         out.roles[core.name].append(role)
         out.on_core.append(role)
+    advisor_place(core, out, taken)
     out.roles[core.name].append("gateway")
     if brain is not None:
         out.brain_night = [out.brain_card] + [f"{core.name}:{i}" for i, parts in
@@ -760,6 +772,78 @@ def _place_host(core: Machine, counted: Sequence[Machine], out: Placement) -> Pl
     return out
 
 
+#: What a machine whose card trains the brain keeps in its RAM beside the advisor (the life's
+#: stores and process, the other containers, the system), GB: an estimate.
+ADVISOR_SPARE_GB = 16.0
+
+
+def advisor_place(core: Machine, out: Placement, taken: Optional[Dict[Tuple[str, int], float]] = None) -> None:
+    """Where the advisor runs (``brain.machines.ADVISOR``), into ``out``: on ``core``, the machine
+    that holds the brain. Where it holds the brain in RAM (``taken``: what ``_place_host`` put on
+    each of its cards), on a card of it that has room for all but the advisor's routed experts
+    (llama.cpp's ``--cpu-moe``) beside what it holds, its experts in RAM; on its CPU otherwise (the
+    owner's PC: the 1080 is the brain's, the 1070 the world's). Where a card trains the brain, on
+    the machine's CPU when its RAM holds the advisor with ``ADVISOR_SPARE_GB`` to spare. Never on
+    a Spark (it holds only what is trained), nor on a trip (it stays home). Its threads are half
+    the cores (``brain.machines.advisor_threads``), its speed estimated (``speed.advisor_speed``)."""
+    from . import speed
+
+    if out.trip:
+        return
+    if core.kind == "spark":
+        out.unplaced["advisor"] = ("the Spark holds only what is trained; a PC that holds the brain in its RAM, or "
+                                   f"one with {plans.advisor_gb():.0f} GB of RAM to spare, runs it (docs/advisor.md)")
+        return
+    ram = plans.advisor_gb()
+    if taken is None and (not core.memory or core.memory / GB < ram + ADVISOR_SPARE_GB):
+        out.unplaced["advisor"] = (f"it needs {ram:.0f} GB of RAM beside the life's own "
+                                   f"({core.memory / GIB:.0f} GB here)" if core.memory else
+                                   "this machine's RAM is not known (./hbp fit --with NAME=SPEC describes it)")
+        return
+    threads = plans.advisor_threads(int((core.cpu or {}).get("cores") or 0) or 4)
+    entry: Dict[str, object] = {"machine": core.name, "card": "cpu", "model": plans.ADVISOR,
+                                "quant": plans.ADVISOR_QUANT, "threads": threads, "ram_gb": round(ram, 1),
+                                "card_gb": 0.0}
+    best = None
+    for index, card in enumerate(core.cards if taken is not None else []):
+        used = taken.get((core.name, index), 0.0)
+        usable = card.memory / GB * (1.0 - plans.CARD_HEADROOM)
+        need = plans.advisor_card_gb()
+        # llama.cpp's CUDA 12 image: Maxwell and newer (brain/machines.py ROLE_NEEDS).
+        if math.isinf(used) or plans.refusal("advisor", card.capability) or used + need > usable:
+            continue
+        if best is None or usable - used > best[0]:
+            best = (usable - used, index, need)
+    if best is not None:
+        _, index, need = best
+        taken[(core.name, index)] = taken.get((core.name, index), 0.0) + need
+        out.cards.setdefault(core.name, {}).setdefault(str(index), []).append("advisor")
+        entry.update(card=str(index), card_gb=round(need, 1),
+                     ram_gb=round(ram - need + plans.CUDA_CONTEXT_GB, 1))
+    else:
+        out.cpu_roles.setdefault(core.name, []).append("advisor")
+        if taken is not None:
+            out.on_core.append("advisor")
+    out.roles.setdefault(core.name, []).append("advisor")
+    cpu = core.cpu or {"cores": 4, "ghz": 2.5, "flops_per_cycle": 32}
+    entry["speed"] = speed.advisor_speed(cpu, threads, plans.advisor_counts()["active"])
+    out.advisor = entry
+
+
+def advisor_words(advisor: Dict[str, object]) -> str:
+    """The advisor's placement in a line: its model, where it runs, its threads and memory, and
+    how fast it answers (``advisor_place``'s entry)."""
+    where = "on its CPU" if advisor.get("card") in (None, "cpu") else \
+        f"its layers on card {advisor['card']} ({advisor.get('card_gb')} GB), its experts in RAM"
+    pace = advisor.get("speed") or {}
+    said = (f"the advisor: {str(advisor.get('model')).split('/')[-1]} ({advisor.get('quant')}) {where}, "
+            f"{advisor.get('threads')} threads, {advisor.get('ram_gb')} GB of RAM")
+    if pace:
+        said += (f"; ~{pace['tokens_per_second']:.0f} tokens/s, ~{pace['answer_seconds']:.0f} s a typical answer "
+                 f"({pace.get('how', 'estimated')})")
+    return said
+
+
 def placement_lines(machine_list: Sequence[Machine], placement: Placement) -> List[str]:
     """``place``'s answer in lines for the owner: each machine and its parts (with its card's
     load), then what runs nowhere and the notes."""
@@ -783,6 +867,8 @@ def placement_lines(machine_list: Sequence[Machine], placement: Placement) -> Li
         if m.helper_only() and roles:
             said += ", inference only"
         out.append(f"  {m.name:<{width}}  {said}")
+        if (placement.advisor or {}).get("machine") == m.name:
+            out.append(f"  {'':<{width}}  " + advisor_words(placement.advisor))
     if placement.phones:
         out.append(f"  {'phones':<{width}}  " + ", ".join(ROLE_WORDS[r] for r in placement.phones))
     for role, why in placement.unplaced.items():
@@ -825,6 +911,8 @@ def _host_lines(machine_list: Sequence[Machine], placement: Placement) -> List[s
         cpu = placement.cpu_roles.get(m.name) or []
         if cpu:
             out.append(f"  {'':<{width}}    its CPU: " + "; ".join(ROLE_WORDS[r] for r in cpu))
+        if (placement.advisor or {}).get("machine") == m.name:
+            out.append(f"  {'':<{width}}    " + advisor_words(placement.advisor))
     for role, why in placement.unplaced.items():
         out.append(f"  not placed: {ROLE_WORDS[role]}: {why}")
     out.extend(f"  note: {n}" for n in placement.notes)
@@ -990,7 +1078,23 @@ def _host_neighbours(roles: Sequence[str], on_cpu: Sequence[str]) -> Dict[str, f
                                                               precision="fp32") * GB
     if "people" in on_cpu:
         out["the household's models (llama.cpp)"] = plans.household_gb() * GB
+    if "advisor" in roles:
+        # Its working memory (caches, buffers) is its own day and night; its weights are mapped
+        # from its file and counted by day only (``advisor_mapped_gb``, ``_count``).
+        out[f"the advisor's working memory ({plans.ADVISOR.split('/')[-1]}, llama.cpp)"] = \
+            (plans.advisor_gb() - plans.advisor_gguf_gb()) * GB
     return out
+
+
+def advisor_mapped_gb(on_cpu: bool) -> float:
+    """The advisor's weights in RAM, GB: the whole GGUF on the CPU, its routed experts with its
+    layers on a card. llama.cpp maps them from the file (its default: no --mlock, no --no-mmap), so
+    they are the kernel's page cache: resident while it answers by day, and taken back by the night
+    when the brain's training needs the room (read from disk again at its next answer). ``_count``
+    counts them in the day's need, not the night's."""
+    if on_cpu:
+        return plans.advisor_gguf_gb()
+    return plans.advisor_counts()["experts"] * plans.ADVISOR_BITS / 8 / GB
 
 
 def _speed(preset: Optional[str], cfg, path: str, core: Machine, card: Optional[Dict[str, object]],
@@ -1048,6 +1152,10 @@ def _count(cfg, preset: Optional[str], core: Machine, shards: Sequence[Dict[str,
                              shape["dim"] or cfg.model_dim, cfg=cfg, memory=memory)
     plan = plan_night(budget, start=start, where=where or f"{core.name} alone")
     day, day_counts = day_need(cfg, memory, alone.trainable, "8bit" in alone.optimizer.lower())
+    if host and "advisor" in roles:
+        # Its weights, resident by day (the night takes them back: ``advisor_mapped_gb``).
+        day += advisor_mapped_gb("advisor" in on_cpu) * GB
+        day_counts += "; the advisor's weights, mapped from its file (by day: its night gives them to the brain)"
     night = alone.headroom + sum(alone.neighbours.values()) + sum(alone.resident.values()) + alone.state
     room = core.memory if host else core.device
     lives = day <= room

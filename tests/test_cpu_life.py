@@ -13,8 +13,8 @@ on this machine's CPU (it has no GPU: a CPU "device" stands in for the card):
 * a life lives its day and its night on the CPU (and through the offload stand-in) in the
   reference house, and paces itself to the clock when its world waits for it (lockstep);
 * fit places the owner's machine: the brain in RAM, its layers on the 1080, the world on the
-  1070, the senses on the laptop's 2060 (on the CPU without it), the recogniser and the
-  household's models on the CPU; it counts sizes in RAM, partial nights where the night does not
+  1070, the senses on the laptop's 2060 (on the CPU without it), the recogniser, the
+  household's models and the advisor on the CPU; it counts sizes in RAM, partial nights where the night does not
   fit, and says each size's speed, lockstep and what more RAM holds;
 * ./hbp setup all on that machine writes the placement plan and pins each part to its card in
   the rendered compose (the life's card, the world's), with the Pascal image where it must;
@@ -321,14 +321,15 @@ def test_fit_puts_the_brain_in_ram_and_each_part_on_its_card():
     assert placement.cards["owner"] == {"0": ["brain"], "1": ["world"]}
     assert placement.brain_night == ["owner:0", "owner:1"]                 # the world's card too, by night
     assert placement.cards["laptop"] == {"0": ["senses"]}
-    assert set(placement.cpu_roles["owner"]) == {"asr", "people"} and set(placement.unplaced) == {"teacher"}
+    # The recogniser, the household's models and the advisor (docs/advisor.md) on the PC's CPU.
+    assert set(placement.cpu_roles["owner"]) == {"asr", "people", "advisor"} and set(placement.unplaced) == {"teacher"}
     lines = "\n".join(fit.placement_lines([owner, laptop], placement))
     assert "card 0 GeForce GTX 1080: the brain's heaviest layers" in lines and "card 1 GeForce GTX 1070: the world" in lines
     alone = fit.place([owner])
-    assert set(alone.cpu_roles["owner"]) == {"senses", "asr", "people"}
+    assert set(alone.cpu_roles["owner"]) == {"senses", "asr", "people", "advisor"}
     assert any("senses' encoders on the CPU" in n for n in alone.notes)
     cpu_only = fit.place([fit.parse_spec("owner=cpu:128gb:12x2.7avx")])
-    assert cpu_only.path == "cpu" and cpu_only.cpu_roles["owner"] == ["world", "senses", "asr", "people"]
+    assert cpu_only.path == "cpu" and cpu_only.cpu_roles["owner"] == ["world", "senses", "asr", "people", "advisor"]
 
 
 def machines_plan(card) -> str:

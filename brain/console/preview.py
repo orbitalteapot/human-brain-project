@@ -45,6 +45,8 @@ def part_gb(part: str, card: Optional[Dict[str, object]]) -> float:
         return plans.WORLD_GB["medium"]
     if part == "gateway":
         return 2.0
+    if part == "advisor":                # docs/advisor.md: whole in RAM, or its layers on a card
+        return round(plans.advisor_gb() if card is None else plans.advisor_card_gb(), 1)
     host = {"senses": "features", "teacher": "teacher", "asr": "asr", "people": "people"}.get(part)
     if host is None:
         return 0.0

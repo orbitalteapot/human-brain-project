@@ -7,7 +7,8 @@
 # gateway and the house's SearXNG: on the gateway PC, or beside the life on one machine),
 # web-relay (on the Spark when the gateway runs on another PC: the life's way to it),
 # code-writer (beside the gateway: the writer of its code changes, with the owner's API key),
-# code-relay (on the Spark: the night's narrow way to the code writer), world
+# code-relay (on the Spark: the night's narrow way to the code writer), advisor (beside the life
+# where the placement plan puts it: the being's advisor, llama.cpp's server: docs/advisor.md), world
 # (the Godot world server; people, library), gpu (features, teacher, asr), anchors (the
 # anchors' log on another machine), tools (the owner's commands, run one at a time) and the
 # provision-* services ./hbp runs before `up` (folders, owners, modes, tokens, keys).
@@ -580,6 +581,60 @@ services:
       timeout: 10s
       start_period: 2m
 
+  # ------------------------------------------------------------------ the advisor
+  advisor:
+    # The being's advisor (docs/advisor.md): a large open model (brain/machines.py ADVISOR) under
+    # llama.cpp's own server image, pinned by its release's tag and digest, from the GGUF ./hbp fetch
+    # made. It is asked only when the being's policy chooses to consult it, and is sent only the
+    # question the being composed: it runs with no tools (none are given: llama-server has none
+    # unless told), no UI, no memory of the life; it serves, and begins nothing. Its network holds
+    # the life and itself alone and has no route out. Its threads are half the cores, and it has a
+    # quarter of the life's CPU weight (cpu_shares), so the brain's moments keep their share. The
+    # life joins its network where it runs on this machine (compose.advisor.yaml).
+    image: ${HBP_ADVISOR_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-b13719@sha256:39d531ef01cf30b251ab62fcab590bd8476e8a47f03f371ac6b0830859759365}
+    profiles: [advisor]
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+    tmpfs: ["/tmp:size=64m"]
+    user: "10014:10014"
+    cpu_shares: 256
+    # Until ./hbp fetch has made (and verified) its model, it waits for it rather than failing.
+    entrypoint: ["/bin/sh", "-c", "while [ ! -f \"$$0\" ]; do echo 'no model yet: ./hbp fetch makes it'; sleep 300; done; exec /app/llama-server --model \"$$0\" \"$$@\""]
+    command:
+      - "${HBP_ADVISOR_MODEL:-/srv/hbp/models/advisor/Qwen3.5-35B-A3B-Q4_K_M.gguf}"
+      - "--alias"
+      - "${HBP_ADVISOR_NAME:-Qwen3.5-35B-A3B}"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "${HBP_ADVISOR_PORT:-8090}"
+      - "--threads"
+      - "${HBP_ADVISOR_THREADS:-6}"
+      - "--ctx-size"
+      - "${HBP_ADVISOR_CONTEXT:-8192}"
+      - "--parallel"
+      - "1"
+      - "--reasoning"
+      - "off"
+      - "--no-webui"
+    environment:
+      HOME: /tmp
+    volumes:
+      - models:/srv/hbp/models:ro
+    networks:
+      advisor:
+        aliases: [advisor]
+    stop_grace_period: 10s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:${HBP_ADVISOR_PORT:-8090}/health"]
+      interval: 60s
+      timeout: 10s
+      start_period: 10m
+
   # ------------------------------------------------------------------ the GPU PC
   features:
     <<: *service
@@ -844,6 +899,11 @@ networks:
     internal: true
     ipam:
       config: [{subnet: "${HBP_NET_BACKUP:-10.231.7.0/24}", gateway: "${HBP_BACKUP_GW:-10.231.7.1}"}]
+  advisor:
+    # The life and its advisor alone (no route out): docs/advisor.md.
+    internal: true
+    ipam:
+      config: [{subnet: "${HBP_NET_ADVISOR:-10.231.8.0/24}"}]
   web:
     ipam:
       config: [{subnet: "${HBP_NET_WEB:-10.231.4.0/24}"}]

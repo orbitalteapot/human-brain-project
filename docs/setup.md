@@ -328,7 +328,7 @@ machine's name), from the home network. It asks once per tab for **your console 
 |---|---|---|
 | **Talk** | the life's own conversation page (camera, microphone, what it says) | |
 | **Mind** | the live mind page (its regions, the self, its choices, its tools) | approve or reject its tools, as on `/mind` |
-| **Machines** | every machine as a card: its GPUs (name, memory, compute capability), RAM, CPU, load, health, last report (an absent one greyed, with when it last reported); every part (the life and its brain, the teacher, the senses, the world, the speech recogniser, the household's models, the web gateway, core shards) as a block on the card that runs it | drag a block to another card or machine (or tap it, or press Enter on it, and choose): a preview says what it needs of the memory there, what is free, the brain's seconds a moment against a tick of the world, 0.2 s (real time; slower, the world waits for it), on each way it can be held (resident on a large card, then offload, then the CPU, in that order of preference), how fast it learns there, and what restarts, before you confirm (`./hbp place`); pair a new machine (`./hbp add`: its join code, and what to run on it once) |
+| **Machines** | every machine as a card: its GPUs (name, memory, compute capability), RAM, CPU, load, health, last report (an absent one greyed, with when it last reported); every part (the life and its brain, the teacher, the senses, the world, the speech recogniser, the household's models, its advisor, the web gateway, core shards) as a block on the card that runs it | drag a block to another card or machine (or tap it, or press Enter on it, and choose): a preview says what it needs of the memory there, what is free, the brain's seconds a moment against a tick of the world, 0.2 s (real time; slower, the world waits for it), on each way it can be held (resident on a large card, then offload, then the CPU, in that order of preference), how fast it learns there, and what restarts, before you confirm (`./hbp place`); pair a new machine (`./hbp add`: its join code, and what to run on it once) |
 | **Scale** | `./hbp fit`'s sizes as a chart: each brain's day and night need against what the machine has, whether it fits, its seconds a moment against a tick of the world (0.2 s), how its nights train; the recommended and the largest marked; how fast it learns on each path (world hours an hour by day and in its infancy, night windows an hour: `brain/growth/speed.py`'s figures, estimated or measured) | what-ifs (twice the RAM, another card in a machine, another PC, a Spark, a rented GPU, a machine taken away: `./hbp fit --with/--without`); set the size a new brain is born with (`./hbp fit --apply`); grow the living brain (`./hbp grow`, after its `--plan`) |
 | **Nights** | last night's phases (what each did, kept or undone, cut short), what of the brain trained on a partial night, its changes to its own code; the rotation of layers over the next nights | approve or undo a change of its code (`./hbp changes`) |
 | **Data** | the last good backup and the nights you can go back to, the disk and the days it lasts, where the life is (home, a newborn, or away on a trip) | back up now, send it on a training trip, a newborn to grow up on a rented GPU (`./hbp trip out --infancy`), bring it home |
@@ -545,6 +545,7 @@ machine's own settings decide, as before. Its form (version 1):
   "senses":  {"machine": "laptop", "card": "0", "image": "gpu"},
   "asr":     {"machine": "owner", "card": "cpu"},
   "people":  {"machine": "owner", "card": "cpu"},
+  "advisor": {"machine": "owner", "card": "cpu", "threads": 6},
   "gateway": {"machine": "owner"},
   "teacher": null
  },
@@ -559,10 +560,12 @@ machine's own settings decide, as before. Its form (version 1):
 * `brain`: the machine the life and its core run on and its **mode**: `resident` (a Spark, or a
   card that trains it: Ampere or newer), `offload` (the machine's RAM, its heaviest layers on
   `card`) or `cpu` (RAM and the CPU alone).
-* `roles`: each part (`world`, `senses`, `asr`, `teacher`, `people`, `gateway`) and where: a
-  machine (by its host name, as `./hbp fit` names it) and a `card` (its index as `nvidia-smi`
-  numbers them) or `cpu`; `null` where nothing here runs it. `image` is the image a part on a
-  card runs (`gpu`, or `pascal` for a card older than Turing).
+* `roles`: each part (`world`, `senses`, `asr`, `teacher`, `people`, `advisor`, `gateway`) and
+  where: a machine (by its host name, as `./hbp fit` names it) and a `card` (its index as
+  `nvidia-smi` numbers them) or `cpu`; `null` where nothing here runs it. `image` is the image a
+  part on a card runs (`gpu`, or `pascal` for a card older than Turing). The `advisor` (the being's
+  advisor, a large open model under llama.cpp's server: [advisor.md](advisor.md)) runs where the
+  brain is held, with `threads` of its CPU; on a card, its layers there and its experts in RAM.
 * `shards`: core shards (as `./hbp add NAME --roles core` enrols them); `pace`: `lockstep` where
   the brain thinks a moment slower than a tick (the world waits for it), else `realtime`.
 * `written` and `by`: when it last changed and what changed it (`./hbp setup`, `./hbp fit --apply`,

@@ -285,6 +285,9 @@ MACHINES = {
                                     gateway={"code_writer": {"enabled": True, "model": "test-model"}}),
     "all, cpu, tiny": _cfg("all", "anchors", variant="cpu", spark={"preset": "cpu", "modalities": "text,scene"},
                            anchors={"key": "ssh-ed25519 AAAA test"}),
+    # Its advisor beside the life, on this machine's CPU (docs/advisor.md: the placement plan's role).
+    "all, with its advisor": dict(_cfg("all", gpu=dict(JOINS)), placement={"roles": {"advisor": {
+        "machine": "this", "card": "cpu", "threads": 6}}}),
 }
 
 
@@ -756,7 +759,7 @@ def test_the_machines_cover_every_compose_file_and_profile():
         profiles |= set(hbp.role_profiles(cfg))
     assert files == {p.name for p in (ROOT / "deploy").glob("compose*.yaml")}
     assert profiles >= {"spark", "gate", "gateway", "web-relay", "world", "people", "library", "gpu", "features",
-                        "teacher", "anchors", "core", "code-writer", "code-relay", "robot"}
+                        "teacher", "anchors", "core", "code-writer", "code-relay", "robot", "advisor"}
 
 
 def test_each_cards_plan_serves_the_spark_preset_it_is_for():

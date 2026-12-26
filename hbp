@@ -61,7 +61,7 @@ REPO = Path(__file__).resolve().parent
 DEPLOY = REPO / "deploy"
 COMPOSE = DEPLOY / "compose.yaml"
 ROLES = ("spark", "world", "gpu", "gateway", "anchors", "all")
-NETS = ("life", "page", "record", "web", "world", "relay", "backup")
+NETS = ("life", "page", "record", "web", "world", "relay", "backup", "advisor")
 #: Where the networks' /24s are taken from (each checked against the machine's own routes
 #: and Docker's networks first).
 POOL = ipaddress.ip_network("10.231.0.0/16")
@@ -554,6 +554,9 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
         "HBP_NET_PAGE": nets["page"], "HBP_PAGE_GW": page_gw, "HBP_PAGE_IP": page_ip,
         "HBP_NET_RECORD": nets["record"], "HBP_RECORD_GW": record_gw,
         "HBP_NET_WEB": nets["web"], "HBP_NET_WORLD": nets["world"],
+        # The advisor's own network: the life and its advisor alone, no route out (docs/advisor.md).
+        "HBP_NET_ADVISOR": nets.get("advisor") or "",
+        **(advisor_settings(cfg) if advisor_here(cfg) else {}),
         "HBP_NOT_HOME": ",".join(not_home(cfg, docker_nets)),
         "HBP_HOME_NAMES": cfg["spark"].get("home_names") or "",
         "HBP_WORLD_ALIAS": "world-relay" if single(cfg) else "world",
@@ -689,6 +692,9 @@ def life_env(cfg: dict) -> Dict[str, object]:
                   "--beings", str(int(tuning.get("infancy_beings") or 4))]
     if spark.get("life_args"):
         words += shlex.split(spark["life_args"])
+    if advisor_here(cfg):
+        # Its advisor (docs/advisor.md): a consultant its policy may choose to ask, answering later.
+        words += ["--consult", f"advisor:http://advisor:{machines().ADVISOR_PORT}"]
     if code_relay_on(cfg):
         # Its code changes at night, written by the owner's code writer through the code relay
         # (world/code_relay.py): by night only, within the owner's budget.
@@ -1040,9 +1046,9 @@ class Docker:
 def compose_files(cfg: dict) -> List[Path]:
     """The compose files this machine's settings take, base first, then each overlay that
     applies: the GPU (each part's own card where the placement plan pins them: compose.cards.yaml
-    beside the settings), the life's GPU (through CDI or NVIDIA's runtime hook), one machine, a display,
-    the self-change sandbox, the gateway PC and its code writer, the core link or a core shard, the
-    robot."""
+    beside the settings), the life's GPU (through CDI or NVIDIA's runtime hook), one machine, its
+    advisor's network (where the plan puts the advisor here), a display, the self-change sandbox, the
+    gateway PC and its code writer, the core link or a core shard, the robot."""
     files = [COMPOSE]
     if variant(cfg) == "gpu" and cards_overlay(cfg) is not None:
         # The plan pins each part to a card (or the CPU): its file in place of every card for all.
@@ -1053,6 +1059,8 @@ def compose_files(cfg: dict) -> List[Path]:
             files.append(DEPLOY / ("compose.life-cdi.yaml" if life_gpu(cfg) == "cdi" else "compose.life-gpu.yaml"))
     if single(cfg):
         files.append(DEPLOY / "compose.all.yaml")
+    if advisor_here(cfg):
+        files.append(DEPLOY / "compose.advisor.yaml")      # the life on its advisor's own network
     if cfg["world"].get("display") and "world" in roles_of(cfg):
         files.append(DEPLOY / "compose.display.yaml")
     if sandbox_on(cfg):
@@ -1593,6 +1601,31 @@ def brain_on_host(cfg: dict) -> str:
     return mode if mode in ("offload", "cpu") and "spark" in roles_of(cfg) else ""
 
 
+def advisor_here(cfg: dict) -> Optional[dict]:
+    """The advisor's entry in the placement plan when the plan puts it on this machine beside the
+    life (docs/advisor.md: its server runs where the brain is held, and only the life reaches it),
+    else None."""
+    entry = placed_here(cfg).get("advisor")
+    return entry if entry and "spark" in roles_of(cfg) else None
+
+
+def advisor_settings(cfg: dict) -> Dict[str, object]:
+    """compose.env's settings of the advisor's server (deploy/compose.yaml, service advisor): the
+    image (llama.cpp's own, pinned by digest: its CUDA one where the plan gives it a card), its
+    model's path and name, and its threads (the plan's, else half this machine's cores)."""
+    plan = machines()
+    entry = advisor_here(cfg) or {}
+    images = plan.ADVISOR_RUNTIME["images"]
+    on_card = str(entry.get("card", "cpu")) != "cpu"
+    # The plan's threads; else half this machine's cores (its logical CPUs, two a core, halved).
+    threads = int(entry.get("threads") or plan.advisor_threads((os.cpu_count() or 8) // 2))
+    return {"HBP_ADVISOR_IMAGE": images["server-cuda" if on_card else "server"],
+            "HBP_ADVISOR_MODEL": f"{plan.ADVISOR_DIR}/{plan.advisor_file()}",
+            "HBP_ADVISOR_NAME": plan.ADVISOR.split("/")[-1],
+            "HBP_ADVISOR_THREADS": threads, "HBP_ADVISOR_PORT": plan.ADVISOR_PORT,
+            "HBP_ADVISOR_CONTEXT": plan.ADVISOR_CONTEXT}
+
+
 def card_pins(cfg: dict) -> Dict[str, str]:
     """This machine's services and the card each is pinned to by the plan (an index, or ``cpu``)."""
     return placement_module().card_pins(cfg.get("placement") or {}, here_names(cfg))
@@ -1768,6 +1801,8 @@ def role_profiles(cfg: dict) -> List[str]:
         out.append("spark")
         if sandbox_on(cfg):
             out.append("gate")
+        if advisor_here(cfg):
+            out.append("advisor")             # its advisor's server (docs/advisor.md)
         if lives_in_robot(cfg):
             out.append("robot")
     if "gateway" in roles:
@@ -3143,6 +3178,37 @@ def fit_measure(cfg: Optional[dict], docker: Optional["Docker"], preset: str) ->
     return out
 
 
+def measure_advisor(cfg: Optional[dict], docker: Optional["Docker"], advisor: dict) -> Optional[dict]:
+    """./hbp fit --measure's advisor, where the placement puts it here and its model is made: llama.cpp's
+    own llama-bench in its full image (no network, the model read-only, the plan's threads), reading
+    a 200-token question and writing 64 tokens, twice; its speed as ``speed.advisor_measured`` gives
+    it, or None (not here, not made yet, or it did not run: said)."""
+    if cfg is None or docker is None or not advisor:
+        return None
+    plan = machines()
+    known = {} if docker.dry else advisor_status(docker, advisor_script(cfg))
+    if not docker.dry and not known.get("verified"):
+        print("The advisor is not measured: its model is not made here yet (./hbp fetch makes it).", file=sys.stderr)
+        return None
+    print(f"Measuring the advisor here ({plan.ADVISOR}, {advisor.get('threads')} threads; a minute or two)...",
+          file=sys.stderr, flush=True)
+    command = [*advisor_tool(cfg, "full", models_ro=True), "--bench", "-m", f"{plan.ADVISOR_DIR}/{plan.advisor_file()}",
+               "-p", "200", "-n", "64", "-t", str(advisor.get("threads") or 4), "-r", "2", "-o", "json"]
+    done = docker.run(command, check=False, capture=True)
+    try:
+        bench = json.loads(done.stdout or "[]")
+    except ValueError:
+        bench = []
+    fit_module()
+    from brain.growth import speed
+
+    measured = speed.advisor_measured(bench if isinstance(bench, list) else [])
+    if measured is None and not docker.dry:
+        print(f"The advisor's measurement did not run: {(done.stderr or '').strip()[-300:] or 'no answer'}",
+              file=sys.stderr)
+    return measured
+
+
 def measured_lines(measured: Sequence[dict]) -> List[str]:
     """--measure's answers for the owner: each path's seconds a moment (against the 0.2 s a tick has)
     and windows a night, or why it did not run; the fastest marked."""
@@ -3205,6 +3271,11 @@ def cmd_fit(args) -> int:
         fastest = min((m for m in result["measured"] if "moment" in m), key=lambda m: m["moment"], default=None)
         if fastest is not None and fastest.get("tuning"):
             result["tuning"] = fastest["tuning"]           # the night's rows and the infancy's beings there
+        advisor = result["placement"].get("advisor") or {}
+        here = next((m["name"] for m in result["machines"] if m.get("source") == "here"), "")
+        timed = measure_advisor(cfg, docker, advisor) if advisor.get("machine") == here else None
+        if timed is not None:
+            advisor["speed"] = timed                    # measured here, in place of the estimate
         if fastest is not None and not args.path:
             args.path = "cpu" if fastest["card"] is None else "offload"
             if fastest["card"] is not None:              # the card that measured fastest computes it
@@ -3251,7 +3322,8 @@ def plan_lines(plan: dict) -> List[str]:
         else:
             where = entry.get("card")
             out.append(f"  {part}: {entry.get('machine')}"
-                       + ("" if where is None else ", its CPU" if where == "cpu" else f", card {where}"))
+                       + ("" if where is None else ", its CPU" if where == "cpu" else f", card {where}")
+                       + (f", {entry['threads']} threads" if entry.get("threads") else ""))
     if plan.get("pace"):
         out.append(f"  the world's pace: {plan['pace']}")
     if plan.get("tuning"):
@@ -4732,9 +4804,13 @@ def cmd_fetch(args) -> int:
                             "world/realistic/own_assets.py", "--from", "/hbp-own-assets",
                             "--dir", "/srv/hbp/world-assets"], check=False).returncode
         print("The world loads its assets when it next starts (./hbp compose restart world).")
-    # The images that come from a registry (the door's nginx; the gateway's SearXNG), so that ./hbp up
-    # needs no internet afterwards and the machine can be cut off (./hbp offline).
-    pulls = [*(["door"] if "spark" in roles else []), *(["searxng"] if "gateway" in roles else [])]
+    if advisor_here(cfg):
+        # The advisor's model, made once from its maker's own files with llama.cpp's own tools.
+        code |= fetch_advisor(cfg, home, docker, base)
+    # The images that come from a registry (the door's nginx; the gateway's SearXNG; the advisor's
+    # llama.cpp server), so that ./hbp up needs no internet afterwards and the machine can be cut off.
+    pulls = [*(["door"] if "spark" in roles else []), *(["searxng"] if "gateway" in roles else []),
+             *(["advisor"] if advisor_here(cfg) else [])]
     if pulls:
         code |= docker.run([*compose(cfg, home, role_profiles(cfg)), "pull", *pulls], check=False).returncode
     if "spark" in roles:
@@ -4747,6 +4823,84 @@ def cmd_fetch(args) -> int:
             print(f"\nIts nights' books: {words}" if ok else f"\nWARNING: {words}")
     print("Fetched." if code == 0 else "Something was not fetched: its reason is above.")
     return code
+
+
+# ------------------------------------------------------------------ the advisor's model
+#: The advisor's model's maker of it in the owner's tools container (scripts/advisor_model.py).
+ADVISOR_SCRIPT = ["fetch", "run", "python", "scripts/advisor_model.py"]
+
+
+def advisor_tool(cfg: dict, image: str, models_ro: bool = False) -> List[str]:
+    """A one-off container of one of llama.cpp's own images (``image``: a key of
+    ``ADVISOR_RUNTIME['images']``, pinned by digest) with the models volume, and no network."""
+    volume = f"{cfg['project']}_models:/srv/hbp/models" + (":ro" if models_ro else "")
+    return ["docker", "run", "--rm", "--network", "none", "-v", volume,
+            machines().ADVISOR_RUNTIME["images"][image]]
+
+
+def advisor_script(cfg: dict) -> List[str]:
+    """scripts/advisor_model.py in a one-off container of this machine's image, the models volume
+    read-only and no network: what ./hbp check reads the advisor's model with."""
+    return ["docker", "run", "--rm", "--network", "none", "-v", f"{cfg['project']}_models:/srv/hbp/models:ro",
+            "-w", "/opt/hbp/code", f"hbp:{image_tag(cfg)}", "run", "python", "scripts/advisor_model.py"]
+
+
+def advisor_status(docker: "Docker", script: Sequence[str]) -> dict:
+    """What scripts/advisor_model.py (``script``: the command up to its name) says is in the models
+    volume ({} when it did not say)."""
+    done = docker.run([*script, "status"], check=False, capture=True)
+    lines = [line for line in (done.stdout or "").splitlines() if line.startswith("{")]
+    try:
+        return json.loads(lines[-1]) if lines else {}
+    except ValueError:
+        return {}
+
+
+def fetch_advisor(cfg: dict, home: Path, docker: "Docker", base: Sequence[str]) -> int:
+    """./hbp fetch's advisor (docs/advisor.md): its model made once, unless it is made already. The
+    maker's safetensors at their pinned revision (the tools container, with the internet), then in
+    llama.cpp's own full image, with no network: its converter to an intermediate bf16 GGUF of the
+    text model (no MTP layer, no vision tower), its quantizer to the 4-bit k-quant, its header read
+    and a sample asked of it ("The capital of Norway is": it must say Oslo); only then is it put in
+    place with its manifest, and the intermediate and the source safetensors removed (a cache, said
+    so). Nonzero when any step failed: what was made so far is kept, and the next fetch goes on."""
+    plan = machines()
+    known = {} if docker.dry else advisor_status(docker, [*base, *ADVISOR_SCRIPT])
+    if known.get("verified"):
+        print(f"The advisor's model is made already: {known.get('file')} (./hbp check says it agrees with its manifest).")
+        return 0
+    advisor_model = advisor_maker()
+    where = advisor_model.paths()
+    threads = str(advisor_settings(cfg)["HBP_ADVISOR_THREADS"] * 2)       # the night's CPU: all of it is free
+    print(f"Making the advisor's model, {plan.ADVISOR} in {plan.ADVISOR_QUANT}: about "
+          f"{sum(advisor_model.need_gb().values()):.0f} GB of disk at its peak, {plan.advisor_gguf_gb():.0f} GB "
+          f"kept; an hour or more (the download first).")
+    steps = [("download", [*base, *ADVISOR_SCRIPT, "download"]),
+             ("llama.cpp's image", ["docker", "pull", plan.ADVISOR_RUNTIME["images"]["full"]]),
+             ("convert", [*advisor_tool(cfg, "full"), "--convert", "--outtype", "bf16", "--no-mtp",
+                          "--outfile", where["bf16"], where["source"]]),
+             ("quantize", [*advisor_tool(cfg, "full"), "--quantize", where["bf16"], where["part"],
+                           plan.ADVISOR_QUANT, threads]),
+             ("inspect", [*base, *ADVISOR_SCRIPT, "inspect", where["part"]])]
+    for name, command in steps:
+        print(f"advisor: {name}...", flush=True)
+        if docker.run(command, check=False).returncode != 0:
+            print(f"The advisor's model was not made: its {name} failed (above). Its source is kept (the download "
+                  f"is not repeated); ./hbp fetch again makes it.", file=sys.stderr)
+            return 1
+    sample = docker.run([*advisor_tool(cfg, "full", models_ro=True), "--run-legacy", "-m", where["part"], "-p",
+                         advisor_model.SAMPLE_PROMPT, "-n", "12", "-no-cnv", "--temp", "0", "-t", threads],
+                        check=False, capture=True)
+    said = (sample.stdout or "").strip()
+    if docker.run([*base, *ADVISOR_SCRIPT, "record", "--sample", said or "(nothing)"], check=False).returncode:
+        return 1
+    return docker.run([*base, *ADVISOR_SCRIPT, "clean"], check=False).returncode
+
+
+def advisor_maker():
+    """scripts/advisor_model.py, loaded by its path: where the advisor's model's files are, and the
+    disk its making needs (its own imports: brain/machines.py, standard library)."""
+    return _by_path("hbp_advisor_model", REPO / "scripts" / "advisor_model.py")
 
 
 #: The fix for a Spark whose nights have no books, in ./hbp's words.
@@ -6194,11 +6348,60 @@ def check_spark(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
                f"{status}: home, and a token is wanted" if status == 401 else f"{status}")
 
 
+#: Asked from inside the life's container: does its advisor answer, and what does it serve?
+PROBE_ADVISOR = ("import json, sys, urllib.request\nurl = sys.argv[1]\n"
+                 "opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))\n"
+                 "try:\n    opener.open(url + '/health', timeout=5).read()\n"
+                 "    models = json.loads(opener.open(url + '/v1/models', timeout=5).read())\n"
+                 "    print('answers', (models.get('data') or [{}])[0].get('id', ''))\n"
+                 "except Exception as e:\n    print('silent', e)\n")
+
+
+def check_advisor(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
+    """./hbp check's advisor (docs/advisor.md), where the plan puts it beside the life: llama.cpp's
+    image here (pinned by digest), its model made and agreeing with the manifest ./hbp fetch wrote
+    (size, header), its container hardened (no capabilities, read-only, only its own network, which
+    is internal), and its server answering the life on that network."""
+    plan = machines()
+    image = advisor_settings(cfg)["HBP_ADVISOR_IMAGE"]
+    present = docker.run(["docker", "image", "inspect", image], check=False, capture=True).returncode == 0
+    report.add("advisor's image", present, f"llama.cpp's own server, {plan.ADVISOR_RUNTIME['release']}, pinned by digest"
+               if present else "missing: ./hbp fetch pulls it")
+    known = advisor_status(docker, advisor_script(cfg))
+    made = known.get("manifest") or {}
+    report.add("advisor's model", bool(known.get("verified")),
+               f"{known.get('file')}: {plan.ADVISOR} in {made.get('quant')}, {float(made.get('bytes') or 0) / 1e9:.1f} GB, "
+               f"made {made.get('made')} with llama.cpp {(made.get('llama_cpp') or {}).get('release')}, verified"
+               if known.get("verified") else "; ".join(known.get("problems") or ["not known: ./hbp fetch makes it"]))
+    info = inspect(docker, cfg, home, "advisor")
+    if info is None:
+        report.add("advisor", False, "not running: ./hbp up starts it")
+        return
+    host = info["HostConfig"]
+    networks = sorted((info["NetworkSettings"].get("Networks") or {}).keys())
+    internal = all(json.loads(docker.output(["docker", "network", "inspect", n]))[0].get("Internal")
+                   for n in networks) if networks else False
+    hardened = "ALL" in (host.get("CapDrop") or []) and host.get("ReadonlyRootfs") and \
+        any("no-new-privileges" in o for o in host.get("SecurityOpt") or [])
+    alone = networks == [f"{cfg['project']}_advisor"] and internal
+    report.add("advisor's container", bool(hardened and alone),
+               "no capabilities, read-only, its own network alone (internal: the life and it)" if hardened and alone
+               else f"cap_drop {host.get('CapDrop')}, read-only {host.get('ReadonlyRootfs')}, networks {networks} "
+                    f"(internal: {internal})")
+    if running(cfg, home, docker, "life"):
+        url = f"http://advisor:{plan.ADVISOR_PORT}"
+        out = exec_in(cfg, home, docker, "life", ["python", "-c", PROBE_ADVISOR, url]).stdout.strip()
+        report.add("advisor answers the life", out.startswith("answers"),
+                   f"{url}: {out}" if out else "no answer (its model loads for a minute or two after it starts)")
+
+
 def life_network_row(cfg: dict, networks: Sequence[str], internal: bool) -> Tuple[bool, str]:
     """./hbp check's "life's network": its own internal network, and with core shards the core
     link too (a macvlan on the cable, internal as well: no gateway, nothing past the cable)."""
-    want = sorted([f"{cfg['project']}_life"] + ([f"{cfg['project']}_core"] if core_on_spark(cfg) else []))
-    words = "internal, no route out" + (" (the core link: the cable alone)" if len(want) > 1 else "")
+    want = sorted([f"{cfg['project']}_life"] + ([f"{cfg['project']}_core"] if core_on_spark(cfg) else [])
+                  + ([f"{cfg['project']}_advisor"] if advisor_here(cfg) else []))
+    words = "internal, no route out" + (" (the core link: the cable alone)" if core_on_spark(cfg) else "") \
+        + (" (its advisor's: the two of them alone)" if advisor_here(cfg) else "")
     return internal and sorted(networks) == want, f"{', '.join(networks)}: {words if internal else 'NOT internal'}"
 
 
@@ -7025,6 +7228,8 @@ def cmd_check(args) -> int:
         report.add(f"image {image}", exists, "built" if exists else "missing: ./hbp build")
     if "spark" in roles:
         check_spark(cfg, home, docker, report)
+    if advisor_here(cfg):
+        check_advisor(cfg, home, docker, report)        # its advisor (docs/advisor.md)
     check_kept(cfg, home, docker, report)               # the nightly backup, the disk (docs/data.md)
     if "gpu" in roles:
         check_card(cfg, report)
@@ -7178,7 +7383,7 @@ SERVICES_BY_PROFILE = {
     "code-writer": ("code-writer",), "code-relay": ("code-relay",),
     "world": ("world",), "people": ("people",), "library": ("library",), "gpu": ("asr",),
     "features": ("features",), "teacher": ("teacher",), "anchors": ("anchors",), "core": ("core-shard",),
-    "robot": ("robot",),
+    "robot": ("robot",), "advisor": ("advisor",),
 }
 
 

@@ -1,0 +1,8 @@
+# The being's advisor beside the life (docs/advisor.md): ./hbp adds this file where the placement
+# plan puts the advisor on this machine (the advisor service itself is compose.yaml's, profile
+# advisor). The life joins the advisor's own network, internal, which holds the life and its
+# advisor alone: the one way the life reaches it, and nothing else reaches either through it.
+services:
+  life:
+    networks:
+      advisor: {}

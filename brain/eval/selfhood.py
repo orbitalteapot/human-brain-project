@@ -849,8 +849,10 @@ class InstrumentAudit:
     """Counts every language-model call a :class:`Mind` makes, and why it was made.
 
     Attaches to instances only, so ``mind.py`` is untouched and an un-audited mind
-    pays nothing. It wraps each distinct model's ``generate_text`` and ``complete`` — the
-    two ways a borrowed model produces anything, so a call by any route is counted — the
+    pays nothing. It wraps each distinct model's ``generate_text``, ``complete`` and
+    ``submit`` — the three ways a borrowed model is asked anything (token ids, text, and a
+    question whose answer comes later: the advisor, ``brain/agency/advisor.py``, counted when
+    it is asked, on the thread that chose to ask), so a call by any route is counted — the
     mind's ``_act``, to know which chosen action is running when a call happens, its
     ``turn``, to cut the record into turns whose chosen actions are read back from the
     decision log, and its ``write_change`` where it has one, so a self-change is a record
@@ -883,7 +885,7 @@ class InstrumentAudit:
         setattr(owner, name, make(original))
 
     def attach(self) -> None:
-        """Wrap the mind's borrowed models (``generate_text`` and ``complete``), its
+        """Wrap the mind's borrowed models (``generate_text``, ``complete`` and ``submit``), its
         ``_act``, ``turn`` and, where it has one, ``write_change``. Attaching twice does
         nothing."""
         if self._restore:
@@ -894,10 +896,11 @@ class InstrumentAudit:
             if model is not None and all(model is not seen for seen in models):
                 models.append(model)
         for model in models:
-            # Both ways a borrowed model is run: token ids (``generate_text``) and text
-            # (``complete``, how an aux brain on a phone answers). Counting only the
-            # first let every call to a text-native model pass the audit unseen.
-            for method in ("generate_text", "complete"):
+            # Every way a borrowed model is run: token ids (``generate_text``), text
+            # (``complete``, how an aux brain on a phone answers) and a question it answers
+            # later (``submit``, the advisor). Counting only the first let every call to a
+            # text-native model pass the audit unseen.
+            for method in ("generate_text", "complete", "submit"):
                 if callable(getattr(model, method, None)):
                     self._wrap(model, method, self._counted)
         self._wrap(self.mind, "_act", self._acting_as)

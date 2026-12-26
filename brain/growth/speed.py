@@ -26,6 +26,12 @@ the night from the ratio of a night step to a moment measured at a width that fi
 reference CPU (``REFERENCE``, how it was measured said there), scaled by cores, clock and
 vector width; a card from its published fp32 throughput and PCIe 3.0 x16. Each figure says
 which of the three it is.
+
+**The advisor** (``advisor_speed``, docs/advisor.md): the large open model the being may consult,
+under llama.cpp on the CPU. Tokens a second it reads a question and writes an answer at, from
+its active parameters and llama.cpp's own kernels timed here held to AVX (``ADVISOR_KERNELS``),
+bound by the memory a CPU of its generation reads (``ADVISOR_BANDWIDTH``); ``advisor_measured``
+reads llama-bench's answer where ``./hbp fit --measure`` timed the real model.
 """
 
 from __future__ import annotations
@@ -672,3 +678,89 @@ def learning(speed: Optional[Speed], kind: str) -> Optional[Dict[str, object]]:
     return {"path": speed.path, "day": round(min(TICK_SECONDS / max(speed.moment, 1e-9), 1.0), 2),
             "infancy": round(infancy, 2), "night": int(3600 / max(speed.night_window, 1e-9)), "how": speed.how,
             "moment": round(speed.moment, 3), "night_window": round(speed.night_window, 3)}
+
+
+# ------------------------------------------------------------------ the advisor
+#: llama.cpp's own kernels timed on this repository's machine, the same Xeon as ``REFERENCE``
+#: (Sapphire Rapids class, KVM, taken at 3.3 GHz as there), on 26 December 2026: its
+#: ``test-backend-ops perf -o MUL_MAT`` (llama.cpp built from its source at b13721 with its CPU
+#: kernels held to AVX and F16C, the code its ``ivybridge`` variant runs: no AVX2, no FMA, to
+#: stand for an old Xeon), one thread, a 4,096 x 14,336 weight. GFLOP/s of the weight types a
+#: Q4_K_M model is made of: ``gemv``, one token (generating an answer); ``gemm``, 512 tokens at
+#: once (reading a question). The best of five runs each, the last two with the machine quiet:
+#: shared with other work it was slower by up to a third.
+ADVISOR_KERNELS: Dict[str, object] = {
+    "how": "llama.cpp b13721's test-backend-ops, MUL_MAT held to AVX (its ivybridge variant), 1 thread, "
+           "on this repository's Xeon",
+    "ghz": 3.3, "flops_per_cycle": 16,
+    "gemv": {"q4_K": 50.0, "q6_K": 31.7},
+    "gemm": {"q4_K": 70.7, "q6_K": 60.6},
+}
+#: Share of a Q4_K_M model's active weights llama.cpp quantizes to Q6_K rather than Q4_K (its
+#: quantizer's rule: the attention values, the down projections of the first and last eighth of
+#: the layers and every third between, the output layer). An estimate.
+Q6K_SHARE = 0.3
+#: Memory a CPU's token-by-token generation can read a second, GB/s, by its widest vector, as
+#: a server CPU of that generation's four channels reach at ~70% of their peak: AVX alone (Sandy
+#: and Ivy Bridge-EP, DDR3-1600/1866), AVX2 (Haswell to Cascade Lake, DDR4-2133 to 2933),
+#: AVX-512 (newer, DDR4-3200 and DDR5). Estimates: no machine of the owner's was measured.
+ADVISOR_BANDWIDTH = {16: 40.0, 32: 55.0, 64: 80.0}
+#: Share of that bandwidth generation reaches beside the brain, whose moments read memory too.
+BANDWIDTH_SHARE = 0.65
+#: A typical consultation: the question with the advisor's instruction (tokens), and its answer.
+QUESTION_TOKENS = 200
+ANSWER_TOKENS = 160
+
+
+def _mix(rates: Dict[str, float]) -> float:
+    """GFLOP/s over a Q4_K_M model's weights: Q4_K's and Q6_K's rates mixed by the time each takes
+    (``Q6K_SHARE`` of the weights at Q6_K)."""
+    return 1.0 / ((1.0 - Q6K_SHARE) / rates["q4_K"] + Q6K_SHARE / rates["q6_K"])
+
+
+def advisor_speed(cpu: Dict[str, object], threads: int, active: float, bits: float = 4.88,
+                  question: int = QUESTION_TOKENS, answer: int = ANSWER_TOKENS) -> Dict[str, object]:
+    """The advisor's speed on a CPU (``cores``, ``ghz``, ``flops_per_cycle``) with ``threads``
+    threads, for a model of ``active`` parameters a token at ``bits`` a weight: tokens a second
+    it reads a question at and writes an answer at, and the seconds a typical consultation takes
+    (``question`` tokens read, ``answer`` written). Generating is the slower of two bounds: the
+    arithmetic (2 FLOPs a weight at ``ADVISOR_KERNELS``' one-token rate, scaled by clock and vector
+    width, the threads beyond the first at ``THREAD_EFFICIENCY``) and memory (the active weights
+    read once a token, at ``BANDWIDTH_SHARE`` of ``ADVISOR_BANDWIDTH``); reading, the arithmetic at
+    the 512-token rate. Estimates: ``./hbp fit --measure`` times it for real with llama-bench."""
+    ref = ADVISOR_KERNELS
+    width = int(cpu.get("flops_per_cycle") or 32)
+    scale = max(float(cpu.get("ghz") or 2.5), 0.1) / float(ref["ghz"]) * width / int(ref["flops_per_cycle"])
+    counted = 1 + max(int(threads) - 1, 0) * THREAD_EFFICIENCY
+    flops = 2.0 * float(active) / 1e9                                          # GFLOP a token
+    compute = _mix(ref["gemv"]) * scale * counted / flops                      # tokens/s, arithmetic
+    bandwidth = ADVISOR_BANDWIDTH.get(width, 40.0) * BANDWIDTH_SHARE
+    memory = bandwidth / (float(active) * bits / 8 / 1e9)                       # tokens/s, memory
+    write = min(compute, memory)
+    read = _mix(ref["gemm"]) * scale * counted / flops
+    seconds = question / read + answer / write
+    bound = "memory" if memory < compute else "arithmetic"
+    return {"tokens_per_second": round(write, 1), "prompt_tokens_per_second": round(read, 1),
+            "answer_seconds": round(seconds, 1), "threads": int(threads), "how": "estimated",
+            "note": f"{active / 1e9:.2f}B active parameters a token; writing bound by {bound} "
+                    f"({compute:.0f} tokens/s by arithmetic, {memory:.0f} by memory at {bandwidth:.0f} GB/s); "
+                    f"llama.cpp's kernels measured on this repository's CPU held to AVX, scaled by clock "
+                    f"and vector width (x{scale:.2f}) and {threads} threads; a consultation is {question} "
+                    f"tokens read and {answer} written"}
+
+
+def advisor_measured(bench: List[Dict[str, object]], question: int = QUESTION_TOKENS,
+                     answer: int = ANSWER_TOKENS) -> Optional[Dict[str, object]]:
+    """The advisor's speed from llama-bench's JSON (its ``-o json``: a run reading ``n_prompt``
+    tokens and one writing ``n_gen``, each with ``avg_ts``, tokens a second), as ``advisor_speed``
+    gives it; None when either run is missing."""
+    read = next((float(r["avg_ts"]) for r in bench if int(r.get("n_prompt") or 0) and not int(r.get("n_gen") or 0)),
+                None)
+    write = next((float(r["avg_ts"]) for r in bench if int(r.get("n_gen") or 0) and not int(r.get("n_prompt") or 0)),
+                 None)
+    if not read or not write:
+        return None
+    threads = next((int(r.get("n_threads") or 0) for r in bench), 0)
+    return {"tokens_per_second": round(write, 1), "prompt_tokens_per_second": round(read, 1),
+            "answer_seconds": round(question / read + answer / write, 1), "threads": threads,
+            "how": "measured", "note": f"llama-bench here, {threads} threads"}

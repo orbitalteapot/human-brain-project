@@ -293,6 +293,14 @@ body, asleep, night, place, posture, holding): the brain is not running. In `tal
 `reason` **+** `detail`, `commit`. The gate is protected; it is not edited — the life
 observes its record keeper on the one instance it makes.
 
+**`advice`** — every consultation of its advisor ([advisor.md](../advisor.md)), one row each,
+written by the life when the answer (or its failure) is taken in: `advisor`, `asked` (when it
+was asked), `answered`, `seconds` (wall time: the world never waited for it), `text` (the
+question it asked: sealed, as every person's words), `reply` (the answer: sealed), `chars`,
+`reason` (why it did not answer: busy, slow, down; sealed), `tokens` (`read`, `written`, as
+its server counted them), `model`. A question still under way when the life closes is
+written as unanswered, never left out.
+
 **`code_writer`** — every exchange with the writer of its code changes
 (`world/code_relay.py`, [self-change.md](../self-change.md#who-writes-its-code-changes)), written
 by the code relay's account, which may write these rows and nothing else (the life may not

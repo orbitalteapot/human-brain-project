@@ -123,9 +123,14 @@ def owner_set(now: float) -> Dict[str, object]:
                  cpu={"model": "Intel Core i7", "cores": 6, "ghz": 2.6, "flops_per_cycle": 32}, roles=["encoders"]),
     ]
     placement = {"core": "xeon", "trip": False, "shards": [], "path": "offload", "brain_card": "xeon:0",
-                 "roles": {"xeon": ["life", "brain", "world", "asr", "people", "gateway"], "laptop": ["senses"]},
+                 "roles": {"xeon": ["life", "brain", "world", "asr", "people", "advisor", "gateway"], "laptop": ["senses"]},
                  "cards": {"xeon": {"0": ["brain"], "1": ["world"]}, "laptop": {"0": ["senses"]}},
-                 "cpu_roles": {"xeon": ["asr", "people"]}, "on_core": ["asr", "people"],
+                 "cpu_roles": {"xeon": ["asr", "people", "advisor"]}, "on_core": ["asr", "people", "advisor"],
+                 # Its advisor on the CPU beside the brain (docs/advisor.md), as fit places it.
+                 "advisor": {"machine": "xeon", "card": "cpu", "model": "Qwen/Qwen3.5-35B-A3B", "quant": "Q4_K_M",
+                             "threads": 6, "ram_gb": 22.4, "card_gb": 0.0,
+                             "speed": {"tokens_per_second": 14.5, "prompt_tokens_per_second": 46.7,
+                                       "answer_seconds": 15.3, "threads": 6, "how": "estimated"}},
                  "unplaced": {"teacher": "no card here of Turing or newer holds it (~10 GB): the brain learns without "
                                          "distillation at home, and with it on a training trip (./hbp trip)"},
                  "loads": {}, "phones": [], "notes": [], "why": ""}
@@ -204,7 +209,9 @@ def spark_set(now: float) -> Dict[str, object]:
     ]
     placement = {"core": "spark", "trip": False, "shards": [], "path": "spark", "brain_card": "",
                  "roles": {"spark": ["life"], "gpupc": ["teacher", "senses", "gateway"], "worldpc": ["world", "asr"]},
-                 "cards": {}, "cpu_roles": {}, "on_core": [], "unplaced": {}, "phones": ["people"], "notes": [],
+                 "cards": {}, "cpu_roles": {}, "on_core": [], "phones": ["people"], "notes": [],
+                 "unplaced": {"advisor": "the Spark holds only what is trained; a PC that holds the brain in its RAM, "
+                                         "or one with 22 GB of RAM to spare, runs it (docs/advisor.md)"},
                  "loads": {"gpupc": {"plan": "32gb", "need_gb": 27.4, "usable_gb": 30.9, "fits": True},
                            "worldpc": {"plan": "16gb", "need_gb": 11.2, "usable_gb": 15.5, "fits": True}}, "why": ""}
     rows = [_row("6gb", 0.41, "", 42.3, 44.4, 128.0, layers=4, path="spark"),

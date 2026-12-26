@@ -140,6 +140,165 @@ HOUSEHOLD = {"model": "Qwen/Qwen3-1.7B", "parameters": 1_720_574_976, "bits_per_
                                              "tie_word_embeddings": True}),
              "evidence": "to verify"}
 
+# ------------------------------------------------------------------ the advisor
+#: The being's advisor (docs/advisor.md, brain/agency/advisor.py): a large open model at home that
+#: the being asks a question when its own policy chooses to consult, and whose answer it hears
+#: as the advisor's words. It runs under llama.cpp's own server, on the CPU of the machine that
+#: holds the brain in its RAM, from a GGUF that ``./hbp fetch`` makes once from the maker's own
+#: safetensors with llama.cpp's own converter and quantizer (``ADVISOR_RUNTIME``).
+#:
+#: ``shape``: the text model's shape from each repository's config.json (``text_config``, read on
+#: Hugging Face in December 2026 at ``revision``); ``architecture``: the config's
+#: ``architectures``, which llama.cpp's converter registers (conversion/qwen.py at ``release``:
+#: ``Qwen3_5MoeForConditionalGeneration`` -> ``qwen35moe``, ``Qwen3_5ForConditionalGeneration`` ->
+#: ``qwen35``); ``download_gb``: the repository's files as its file list gives them (the
+#: vision tower and the multi-token-prediction layer included: the converter leaves both out of
+#: the text model, ``--no-mtp``). Counts are exact from the shape (``advisor_counts``); the
+#: parameters it holds agree with the repository's own count, its vision tower and MTP layer aside.
+#: Every layer is Qwen3.5's hybrid: three of each four Gated DeltaNet (linear attention, a fixed
+#: recurrent state per conversation), the fourth gated full attention (the only one with a
+#: key-value cache).
+ADVISOR_MODELS: Dict[str, dict] = {
+    "Qwen/Qwen3.5-35B-A3B": {
+        "kind": "moe", "architecture": "Qwen3_5MoeForConditionalGeneration", "gguf": "qwen35moe",
+        "revision": "2508b2437e382c605eb0fc52b83f5545960f6b4a", "licence": "apache-2.0", "download_gb": 71.9,
+        "shape": {"hidden_size": 2048, "num_hidden_layers": 40, "full_attention_interval": 4,
+                  "num_attention_heads": 16, "num_key_value_heads": 2, "head_dim": 256,
+                  "linear_num_key_heads": 16, "linear_num_value_heads": 32, "linear_key_head_dim": 128,
+                  "linear_value_head_dim": 128, "linear_conv_kernel_dim": 4, "num_experts": 256,
+                  "num_experts_per_tok": 8, "moe_intermediate_size": 512,
+                  "shared_expert_intermediate_size": 512, "vocab_size": QWEN_VOCAB,
+                  "tie_word_embeddings": False}},
+    "Qwen/Qwen3.5-27B": {
+        "kind": "dense", "architecture": "Qwen3_5ForConditionalGeneration", "gguf": "qwen35",
+        "revision": "81a287ca484a5e71148f5beb7f367bb5286d70f9", "licence": "apache-2.0", "download_gb": 55.6,
+        "shape": {"hidden_size": 5120, "num_hidden_layers": 64, "full_attention_interval": 4,
+                  "num_attention_heads": 24, "num_key_value_heads": 4, "head_dim": 256,
+                  "linear_num_key_heads": 16, "linear_num_value_heads": 48, "linear_key_head_dim": 128,
+                  "linear_value_head_dim": 128, "linear_conv_kernel_dim": 4, "intermediate_size": 17408,
+                  "vocab_size": QWEN_VOCAB, "tie_word_embeddings": False}},
+}
+#: The advisor chosen: the mixture of experts, ~35B parameters of knowledge of which ~3B work
+#: on each token, so a CPU reads a tenth of what the dense 27B would make it read per token
+#: (``brain/growth/speed.py`` ``advisor_speed``: ~9x faster on the owner's PC). Change it here,
+#: then ``./hbp fetch`` (docs/advisor.md, "Changing the model").
+ADVISOR = "Qwen/Qwen3.5-35B-A3B"
+#: llama.cpp's 4-bit k-quant, and its average bits a weight (its own table: Llama 3.1 8B,
+#: 8.03B parameters, is 4.9 GB in Q4_K_M; as ``HOUSEHOLD``).
+ADVISOR_QUANT = "Q4_K_M"
+ADVISOR_BITS = 4.88
+#: One conversation slot of 8,192 tokens: a question and its answer are a few hundred.
+ADVISOR_CONTEXT = 8192
+ADVISOR_SLOTS = 1
+#: llama.cpp's compute buffers for a 512-token batch (an estimate) and the server's own process.
+ADVISOR_COMPUTE_GB = 1.0
+#: The port its server listens on, on the advisor's own network (deploy/compose.yaml).
+ADVISOR_PORT = 8090
+#: Where ``./hbp fetch`` keeps its GGUF and the manifest that says how it was made, in the
+#: models volume (read-only to everything that uses it).
+ADVISOR_DIR = "/srv/hbp/models/advisor"
+#: llama.cpp, from its makers only (github.com/ggml-org/llama.cpp, its images on ghcr.io/ggml-org),
+#: pinned: the newest release whose images were published when this was written (``release``;
+#: its source was read to see Qwen3.5 supported: the converter's ``Qwen3_5MoeTextModel``,
+#: ``src/models/qwen35moe.cpp``), each image by its versioned tag and its digest. ``server``:
+#: llama-server alone, for the CPU (built with every x86 CPU variant, AVX alone among them);
+#: ``server-cuda``: the same with CUDA 12 (code for Pascal), for layers on a card; ``full``: its
+#: converter, quantizer, llama-bench and llama-completion, for ``./hbp fetch`` and ``--measure``.
+ADVISOR_RUNTIME: Dict[str, object] = {
+    "release": "b13719",
+    "source": "https://github.com/ggml-org/llama.cpp",
+    "images": {
+        "server": "ghcr.io/ggml-org/llama.cpp:server-b13719"
+                  "@sha256:39d531ef01cf30b251ab62fcab590bd8476e8a47f03f371ac6b0830859759365",
+        "server-cuda": "ghcr.io/ggml-org/llama.cpp:server-cuda-b13719"
+                       "@sha256:06dc57316cfadf981ea168cc95758600125ec78b33ee6fe7617889b843daf809",
+        "full": "ghcr.io/ggml-org/llama.cpp:full-b13719"
+                "@sha256:d99dc226897d26b9aaae291b8e9c06503def9176592dd0dd9104f4cc3950967d",
+        "full-cuda": "ghcr.io/ggml-org/llama.cpp:full-cuda-b13719"
+                     "@sha256:791ae90666f8f02906e604782d519627770d0be32cf954c40fa3dff4f64e54c5",
+    },
+}
+
+
+def advisor_counts(name: str = ADVISOR) -> Dict[str, int]:
+    """Exact counts for advisor ``name`` from its shape (``ADVISOR_MODELS``): ``total``, the
+    parameters of its text model as llama.cpp converts it (no vision tower, no MTP layer);
+    ``active``, those that work on each token (every attention and DeltaNet weight, the experts
+    a token is routed to and the shared expert, the router, the output layer: the embedding is
+    a lookup); ``experts``, the routed experts' parameters (what ``--cpu-moe`` keeps in RAM);
+    ``kv_bytes_per_token``, the fp16 key-value cache of its full-attention layers;
+    ``state_bytes_per_slot``, the DeltaNet layers' fixed recurrent and convolution state (fp32)."""
+    info = ADVISOR_MODELS[name]
+    s = info["shape"]
+    h, layers = s["hidden_size"], s["num_hidden_layers"]
+    full = layers // s["full_attention_interval"]
+    linear = layers - full
+    heads, kv, hd = s["num_attention_heads"], s["num_key_value_heads"], s["head_dim"]
+    keys = s["linear_key_head_dim"] * s["linear_num_key_heads"]
+    values = s["linear_value_head_dim"] * s["linear_num_value_heads"]
+    conv = 2 * keys + values
+    # Gated attention: the query projection also gives the output gate (twice the heads' width).
+    attention = h * heads * hd * 2 + 2 * h * kv * hd + heads * hd * h + 2 * hd
+    deltanet = (h * conv + h * values + 2 * h * s["linear_num_value_heads"] + conv * s["linear_conv_kernel_dim"]
+                + 2 * s["linear_num_value_heads"] + s["linear_value_head_dim"] + values * h)
+    if info["kind"] == "moe":
+        expert = 3 * h * s["moe_intermediate_size"]
+        shared = 3 * h * s["shared_expert_intermediate_size"] + h       # and its gate
+        router = h * s["num_experts"]
+        mlp = s["num_experts"] * expert + shared + router
+        mlp_active = s["num_experts_per_tok"] * expert + shared + router
+        experts = layers * s["num_experts"] * expert
+    else:
+        mlp = mlp_active = 3 * h * s["intermediate_size"]
+        experts = 0
+    vocab = s["vocab_size"] * h
+    total = full * (attention + mlp + 2 * h) + linear * (deltanet + mlp + 2 * h) + h + vocab * (
+        1 if s.get("tie_word_embeddings") else 2)
+    active = full * attention + linear * deltanet + layers * mlp_active + vocab
+    state = linear * (conv * (s["linear_conv_kernel_dim"] - 1) * 4
+                      + s["linear_num_value_heads"] * s["linear_key_head_dim"] * s["linear_value_head_dim"] * 4)
+    return {"total": total, "active": active, "experts": experts,
+            "kv_bytes_per_token": full * 2 * kv * hd * 2, "state_bytes_per_slot": state}
+
+
+def advisor_gguf_gb(name: str = ADVISOR, bits: float = ADVISOR_BITS) -> float:
+    """The advisor's GGUF on disk, GB: its text model at ``bits`` a weight (Q4_K_M's average)."""
+    return advisor_counts(name)["total"] * bits / 8 / GB
+
+
+def advisor_gb(name: str = ADVISOR, context: int = ADVISOR_CONTEXT, slots: int = ADVISOR_SLOTS,
+               bits: float = ADVISOR_BITS) -> float:
+    """What the advisor's server holds in RAM, GB: its weights at ``bits`` a weight, a
+    ``context``-token key-value cache and the DeltaNet state for each of ``slots``
+    conversations, and its compute buffers (``ADVISOR_COMPUTE_GB``)."""
+    counts = advisor_counts(name)
+    cache = slots * (context * counts["kv_bytes_per_token"] + counts["state_bytes_per_slot"])
+    return advisor_gguf_gb(name, bits) + cache / GB + ADVISOR_COMPUTE_GB
+
+
+def advisor_card_gb(name: str = ADVISOR, context: int = ADVISOR_CONTEXT, slots: int = ADVISOR_SLOTS,
+                    bits: float = ADVISOR_BITS) -> float:
+    """What a card holds of the advisor with its layers there and its routed experts kept in RAM
+    (llama.cpp's ``--cpu-moe``), GB: every weight but the experts', the caches, compute buffers and
+    a CUDA context. For a dense model, the whole model (it has no experts to leave behind)."""
+    counts = advisor_counts(name)
+    weights = (counts["total"] - counts["experts"]) * bits / 8 / GB
+    cache = slots * (context * counts["kv_bytes_per_token"] + counts["state_bytes_per_slot"])
+    return weights + cache / GB + ADVISOR_COMPUTE_GB + CUDA_CONTEXT_GB
+
+
+def advisor_file(name: str = ADVISOR, quant: str = ADVISOR_QUANT) -> str:
+    """The advisor's GGUF's file name in ``ADVISOR_DIR``: ``Qwen3.5-35B-A3B-Q4_K_M.gguf``."""
+    return f"{name.split('/')[-1]}-{quant}.gguf"
+
+
+def advisor_threads(cores: int) -> int:
+    """Threads the advisor's server computes with on a machine of ``cores`` physical cores: half
+    of them, two to eight, so the brain's moments keep the rest (its container also has a
+    quarter of the life's CPU weight when both want the CPU: deploy/compose.yaml)."""
+    return max(2, min(8, int(cores or 4) // 2))
+
+
 #: Teachers (brain/teachers.py): dense models of the Qwen3.5 family (a mixture of experts
 #: does not shrink under 4-bit: bitsandbytes leaves fused experts unquantized).
 TEACHERS: Dict[str, dict] = {
@@ -250,6 +409,7 @@ ROLE_NEEDS: Dict[str, Tuple[Capability, str]] = {
     "features": ((5, 0), "the oldest the images' PyTorch runs on"),
     "asr": ((5, 0), "the oldest the images' PyTorch runs on"),
     "people": ((5, 0), "llama.cpp's CUDA 12 server image carries code for 5.0 and newer"),
+    "advisor": ((5, 0), "llama.cpp's CUDA 12 server image carries code for 5.0 and newer"),
     "teacher": ((7, 5), "it runs from the main image, whose PyTorch (CUDA 13.2) has code for 7.5 and newer only"),
     "train": ((7, 5), "training runs from the main image, whose PyTorch (CUDA 13.2) has code for 7.5 and newer only"),
     "core": ((8, 0), "it trains the brain's layers in bf16, which needs Ampere (8.0) or newer"),
@@ -259,7 +419,8 @@ ROLE_NEEDS: Dict[str, Tuple[Capability, str]] = {
 ROLE_ALIASES = {"encoders": "features"}
 #: Each role in words, for a refusal.
 ROLE_WORDS = {"features": "a feature host (the frozen senses)", "asr": "the speech recogniser",
-              "people": "a server of the household's models", "teacher": "the teacher", "core": "a core shard",
+              "people": "a server of the household's models", "advisor": "the advisor's layers",
+              "teacher": "the teacher", "core": "a core shard",
               "life": "the life", "train": "training a sense"}
 #: The roles a card serves inference only for: what a card that cannot train is for.
 HELPER_ROLES = ("features", "asr", "people")
@@ -345,7 +506,7 @@ def refusal(role: str, capability: Optional[Capability]) -> str:
     need, why = ROLE_NEEDS[role]
     if role in ("features", "asr"):
         able = bool(image_for(capability))
-    elif role == "people":
+    elif role in ("people", "advisor"):
         able = capability >= need
     else:                       # the teacher, training, the core and the life: the main image
         able = runs("gpu", capability) and capability >= need

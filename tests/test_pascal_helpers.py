@@ -74,10 +74,11 @@ def test_a_1080_serves_inference_only_and_a_5080_everything():
     pascal = machines.card_abilities((6, 1), 8.59)
     assert pascal["architecture"] == "Pascal" and pascal["image"] == "pascal" and pascal["card"] == "8gb-pascal"
     assert not pascal["trains"] and not pascal["bf16"] and pascal["precision"] == "fp32"
-    assert pascal["roles"] == ["features", "asr", "people"] and set(pascal["refused"]) == {"teacher", "core"}
+    # The advisor's layers too (docs/advisor.md): llama.cpp's CUDA 12 image, as the household's models.
+    assert pascal["roles"] == ["features", "asr", "people", "advisor"] and set(pascal["refused"]) == {"teacher", "core"}
     blackwell = machines.card_abilities((12, 0), 17.18)
     assert blackwell["trains"] and blackwell["bf16"] and blackwell["image"] == "gpu" and blackwell["card"] == "16gb"
-    assert set(blackwell["roles"]) == {"features", "asr", "people", "teacher", "core"} and not blackwell["refused"]
+    assert set(blackwell["roles"]) == {"features", "asr", "people", "advisor", "teacher", "core"} and not blackwell["refused"]
 
 
 def test_the_images_architectures_are_what_their_torch_carries():
