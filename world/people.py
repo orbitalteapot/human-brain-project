@@ -95,8 +95,8 @@ class Character:
     """A person as their role card describes them: name, height, colour and walking speed,
     whether they hold the front door's key, their day (``schedule``: the hour and the plan of
     each part), what they know is inside the containers, their small talk, whether they talk
-    at all, a line on who they are, the role card a model plays them from, their bed and their
-    own model endpoint."""
+    at all, a line on who they are, the role card a model plays them from, their bed, their
+    own model endpoint and their voice (``world/voices.py``: a model, its pitch and pace)."""
 
     name: str
     height: float
@@ -111,6 +111,7 @@ class Character:
     role: str = ""                           # the role card a model plays them from
     bed: Optional[str] = None                # where they sleep, if they live here (furniture id)
     mind: Dict[str, object] = field(default_factory=dict)   # their own model endpoint (url, model)
+    voice: Dict[str, object] = field(default_factory=dict)  # how they sound (model, pitch, pace)
 
 
 # ------------------------------------------------------------------ the household file --
@@ -141,7 +142,8 @@ def character_of(card: Dict[str, object]) -> Character:
         schedule=[(float(h), str(p)) for h, p in card.get("schedule", [])],
         knows_inside={k: list(v) for k, v in dict(card.get("knows_inside", {})).items()},
         small_talk=list(card.get("small_talk", [])), description=str(card.get("description", "")),
-        role=str(card.get("role", "")), bed=card.get("bed") or None, mind=dict(card.get("mind") or {}))
+        role=str(card.get("role", "")), bed=card.get("bed") or None, mind=dict(card.get("mind") or {}),
+        voice=dict(card.get("voice") or {}))
 
 
 def household(path: Optional[os.PathLike] = None) -> List[Character]:

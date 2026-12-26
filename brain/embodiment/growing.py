@@ -144,8 +144,13 @@ def reference_worlds(cfg, beings: int, seed: int = 0, body: Optional[str] = None
     rest the whole house with the household in it. With vision, every one renders.
     ``body``: the body it lives in (``world/bodies``; default the reference body).
     ``house`` (--home / --vary, ``live_in_world.house_options``): the whole-house copies
-    are that home, or varied (docs/houses.md); the kitchen stays the designed one."""
+    are that home, or varied (docs/houses.md); the kitchen stays the designed one. With the
+    voices service (``$HBP_VOICES_URL``, ``world/voices.py``) the household are heard as
+    sound as well as words in every whole-house copy, one cache of their lines for all."""
     from world import World
+    from world.voices import from_env
+
+    voices = from_env()
 
     from .reference import Feeding
 
@@ -161,9 +166,10 @@ def reference_worlds(cfg, beings: int, seed: int = 0, body: Optional[str] = None
 
             out.append(World(seed=seed + index, start="07:00", eyes=renders, view_size=size,
                              place=place_for(house.home, house.vary, house.vary_seed + index, house.vary_level),
-                             people=household_for(house.home), body=body))
+                             people=household_for(house.home), body=body, voices=voices))
         else:
-            out.append(World(seed=seed + index, start="07:00", eyes=renders, view_size=size, body=body))
+            out.append(World(seed=seed + index, start="07:00", eyes=renders, view_size=size, body=body,
+                             voices=voices))
         world = getattr(out[-1], "world", out[-1])
         world.sensors = getattr(cfg, "body_sensors", "") or world.sensors   # its body's sensors
         world.depth = depth
