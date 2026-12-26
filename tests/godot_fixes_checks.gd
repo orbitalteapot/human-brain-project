@@ -11,6 +11,8 @@
 #                         without HOME, an imported home's folder with it
 #   mask                  the reflection cameras' layer mask (eyes.gd, both its functions), and
 #                         the layer a viewer's mirror surface is drawn on
+#   mic                   tones through the visit client's downsampling of the owner's voice to
+#                         16 kHz (visit.gd downsample): how much of each comes out
 extends SceneTree
 
 const WorldScript = preload("res://scripts/world.gd")
@@ -55,6 +57,8 @@ func _main() -> void:
 			out = await _roof(argv[1] if argv.size() > 1 else "")
 		"mask":
 			out = await _mask()
+		"mic":
+			out = _mic()
 		_:
 			out = {"error": "no mode %s" % argv[0]}
 	print("CHECKS " + JSON.stringify(out))
@@ -150,3 +154,38 @@ func _mask() -> Dictionary:
 		surfaces["cull_%d" % slot] = mv.cam.cull_mask
 	return {"outer": Eyes.reflection_mask(), "inner": Eyes.MirrorView.Eyes_reflection_mask(), "made": made,
 		"surfaces": surfaces}
+
+
+## One second of each tone (amplitude 0.5) at 44.1 and 48 kHz, through the visit client's
+## downsampling in pieces of a frame's worth, as the microphone gives it: how many samples
+## come out, the share of the tone's level that comes out (RMS, its first and last 100
+## samples left out), how far the pieces' output differs from the whole second's at once,
+## and how long a second of voice took.
+func _mic() -> Dictionary:
+	var Visit = load("res://scripts/visit.gd")
+	var out := {}
+	for rate: int in [44100, 48000]:
+		for hz: int in [1000, 3000, 9000, 10000, 12000]:
+			var tone := PackedFloat32Array()
+			tone.resize(rate)
+			for i in rate:
+				tone[i] = 0.5 * sin(TAU * hz * i / float(rate))
+			var state := {}
+			var got := PackedFloat32Array()
+			var began := Time.get_ticks_usec()
+			var piece := rate / 60
+			var at := 0
+			while at < rate:
+				got.append_array(Visit.downsample(tone.slice(at, mini(at + piece, rate)), rate, state))
+				at += piece
+			var took := (Time.get_ticks_usec() - began) / 1000.0
+			var whole: PackedFloat32Array = Visit.downsample(tone, rate, {})
+			var differs := 0.0
+			for i in mini(whole.size(), got.size()):
+				differs = maxf(differs, absf(whole[i] - got[i]))
+			var power := 0.0
+			for i in range(100, got.size() - 100):
+				power += got[i] * got[i]
+			var level := sqrt(power / maxf(got.size() - 200, 1)) / (0.5 / sqrt(2.0))
+			out["%d/%d" % [rate, hz]] = {"samples": got.size(), "level": level, "differs": differs, "ms": took}
+	return out

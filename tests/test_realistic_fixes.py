@@ -13,6 +13,8 @@ a Godot 4.3+ binary, ``GODOT_BIN``) in the mode for its fix, and reads the one l
 * The reflection cameras' layer mask is worked out once, from consts.gd's layers, for both of
   eyes.gd's functions and every MirrorView: the same value as before, and no layer numbers
   written out by hand to drift from the constants.
+* The owner's voice is low-passed before the visit client downsamples it to 16 kHz: a tone
+  above 8 kHz no longer folds back into the speech, and one in the speech band passes.
 """
 
 from __future__ import annotations
@@ -228,3 +230,18 @@ def test_no_mirror_layer_is_written_out_by_hand():
     inner = source[source.index("class MirrorView"):]
     assert "1 << (" not in inner and "(1 << 1)" not in inner and "(1 << 19)" not in inner, \
         "MirrorView writes layer numbers out instead of using consts.gd's"
+
+
+# ---------------------------------------------------------------- the owner's voice --
+def test_the_owner_s_voice_is_low_passed_before_it_is_downsampled():
+    out = godot_checks("mic")
+    for rate in (44100, 48000):
+        for hz in (1000, 3000):                          # speech: passes
+            got = out[f"{rate}/{hz}"]
+            assert got["level"] == pytest.approx(1.0, abs=0.03), (rate, hz, got)
+        for hz in (9000, 10000, 12000):                  # above 8 kHz: stopped, not folded back
+            got = out[f"{rate}/{hz}"]
+            assert got["level"] < 0.01, (rate, hz, got)  # 40 dB down at least
+        for got in (out[f"{rate}/{hz}"] for hz in (1000, 3000, 9000, 10000, 12000)):
+            assert abs(got["samples"] - 16000) <= 64, got          # 16 kHz, a filter's length short
+            assert got["differs"] < 1e-5, got                      # pieces as good as the whole
