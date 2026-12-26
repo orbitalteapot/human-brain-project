@@ -3,9 +3,16 @@
 # so the being looks the same in either (tests/test_being_look.py compares them). The look is
 # a Dictionary, as the snapshots carry it:
 #   {"skin": "fair", "hair": "blond", "eyes": "blue", "colors": {"skin": [r, g, b], ...}}
-# A robot body keeps its robot look (humanoid.gd); the people of the house keep their own.
+# A robot body keeps its robot look (humanoid.gd).
+# Everyone else is drawn from the same palette (the file's "colors"; world/being.py Looks):
+# each person of the house in a look of their own, the words their card's "look" chooses in
+# world/household.json (own), anyone else by their name (named), never with the skin and hair
+# of the being or of one of the house. Those looks are how people are drawn (humanoid.gd), not
+# something said of them: only a being's look, and its look-alike's, is shown (shown).
+# tests/looks.json holds both worlds to the same looks.
 extends RefCounted
 
+const People = preload("res://scripts/people.gd")
 const PARTS := ["skin", "hair", "eyes"]
 # world/being.py's Look(), for a checkout without the file.
 const DEFAULT := {"skin": "fair", "hair": "blond", "eyes": "blue",
@@ -13,6 +20,7 @@ const DEFAULT := {"skin": "fair", "hair": "blond", "eyes": "blue",
 
 static var path: String = ""          # --being PATH; default: world/being.json
 static var _look: Dictionary = {}
+static var _palette: Dictionary = {}
 
 
 static func default_path() -> String:
@@ -23,6 +31,7 @@ static func use(path_: String) -> void:
 	# The being file this process reads ("" for world/being.json), read again on next use.
 	path = path_
 	_look = {}
+	_palette = {}
 
 
 static func look() -> Dictionary:
@@ -54,6 +63,123 @@ static func read(file: String) -> Dictionary:
 		out[part] = word
 		out["colors"][part] = [float(rgb[0]), float(rgb[1]), float(rgb[2])]
 	return out
+
+
+static func palette() -> Dictionary:
+	# The colour the being file gives each word, part by part ("colors"), in the file's order:
+	# the one palette everyone is drawn from (world/being.py load_palette). Without a file,
+	# only the default look's own three words.
+	if _palette.is_empty():
+		_palette = read_palette(path if path != "" else default_path())
+	return _palette
+
+
+static func read_palette(file: String) -> Dictionary:
+	var out := {}
+	if not FileAccess.file_exists(file):
+		for part in PARTS:
+			out[part] = {DEFAULT[part]: DEFAULT["colors"][part].duplicate()}
+		return out
+	var data = JSON.parse_string(FileAccess.get_file_as_string(file))
+	var colors = data.get("colors", {}) if data is Dictionary else {}
+	for part in PARTS:
+		var known = colors.get(part, {}) if colors is Dictionary else {}
+		var words := {}
+		if known is Dictionary:
+			for word in known:
+				var rgb = known[word]
+				if str(word) != "about" and rgb is Array and rgb.size() == 3:
+					words[str(word)] = [float(rgb[0]), float(rgb[1]), float(rgb[2])]
+		out[part] = words
+	return out
+
+
+static func in_words(chosen) -> Dictionary:
+	# The look chosen in words ({"skin", "hair", "eyes"}), with the colours the palette gives
+	# them, as a being's look is kept; {} if a word is not in the palette.
+	if not (chosen is Dictionary):
+		return {}
+	var known := palette()
+	var out := {"colors": {}}
+	for part in PARTS:
+		var word := str(chosen.get(part, ""))
+		if not known[part].has(word):
+			return {}
+		out[part] = word
+		out["colors"][part] = known[part][word].duplicate()
+	return out
+
+
+static func _household() -> Array:
+	# The household's cards (scripts/people.gd: --household PATH, else world/household.json);
+	# none, and nothing said, where there is no household file (a visit client on its own).
+	var file: String = People.household_path if People.household_path != "" else People.default_path()
+	return People.household() if FileAccess.file_exists(file) else []
+
+
+static func own(name_: String) -> Dictionary:
+	# A person of the house's own look (their card's "look"), or {} for anyone without one.
+	for card in _household():
+		var chosen = card.get("look", null)
+		if str(card.get("name", "")) == name_ and chosen is Dictionary and not chosen.is_empty():
+			var look_ := in_words(chosen)
+			if look_.is_empty():
+				push_error("the household file: %s's look %s chooses a word the being file's 'colors' does not give; drawn by the name" % [name_, JSON.stringify(chosen)])
+			return look_
+	return {}
+
+
+static func mixed_hash(text: String) -> int:
+	# String.hash (djb2, 32 bits) with its bits mixed (MurmurHash3's finaliser): world/being.py
+	# mixed_hash. A GDScript int is a signed 64-bit one, so the products are kept to 32 bits.
+	var h: int = text.hash()
+	h ^= h >> 16
+	h = _times(h, 0x85ebca6b)
+	h ^= h >> 13
+	h = _times(h, 0xc2b2ae35)
+	return h ^ (h >> 16)
+
+
+static func _times(a: int, b: int) -> int:
+	# a * b modulo 2^32, for a and b under 2^32, without a product past 2^48.
+	return (a * (b & 0xffff) + (((a * (b >> 16)) & 0xffff) << 16)) & 0xffffffff
+
+
+static func named(name_: String) -> Dictionary:
+	# Someone without a look of their own (a visitor), by their name (world/being.py
+	# Looks.named): the skin by mixed_hash's remainder by the number of skins, the hair by what
+	# is left, then the eyes; where that skin and hair are the being's or one of the house's,
+	# the next hair, until they are no one's.
+	var known := palette()
+	var skins: Array = known["skin"].keys()
+	var hairs: Array = known["hair"].keys()
+	var eyes: Array = known["eyes"].keys()
+	if skins.is_empty() or hairs.is_empty() or eyes.is_empty():
+		return {}
+	var taken := {}
+	var faces := [look()]
+	for card in _household():
+		faces.append(in_words(card.get("look", null)))
+	for f in faces:
+		if not f.is_empty():
+			taken[str(f["skin"]) + "|" + str(f["hair"])] = true
+	var tint := mixed_hash(name_)
+	var skin: int = tint % skins.size()
+	tint /= skins.size()
+	var hair: int = tint % hairs.size()
+	tint /= hairs.size()
+	var eye: int = tint % eyes.size()
+	for step in hairs.size():
+		if not taken.has(str(skins[skin]) + "|" + str(hairs[(hair + step) % hairs.size()])):
+			hair = (hair + step) % hairs.size()
+			break
+	return in_words({"skin": skins[skin], "hair": hairs[hair], "eyes": eyes[eye]})
+
+
+static func drawn(name_: String) -> Dictionary:
+	# How someone is drawn who shows no look: their own, else their name's.
+	var own_ := own(name_)
+	return own_ if not own_.is_empty() else named(name_)
 
 
 static func words(look_: Dictionary) -> Dictionary:

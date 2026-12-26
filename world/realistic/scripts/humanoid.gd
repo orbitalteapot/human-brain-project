@@ -8,7 +8,8 @@
 # eyes where its cameras are, its shoulders and arms as long as the file says, and a
 # robot's shell for a robot ("look": "robot"). A being's skin, hair and eyes are its look,
 # world/being.json (scripts/being.gd: the owner's choice, fair, blond and blue-eyed), and so
-# are its look-alike's; anyone else's come from their name.
+# are its look-alike's; a person of the house's are their own (world/household.json), anyone
+# else's come from their name.
 extends CharacterBody3D
 
 const C = preload("res://scripts/consts.gd")
@@ -24,7 +25,7 @@ var skin = Color(0.86, 0.69, 0.57)
 var hair = Color(0.25, 0.17, 0.11)
 var iris = Color(0.18, 0.13, 0.1)
 var look: Dictionary = {}         # a being's look (scripts/being.gd), or a look-alike's copy; {} for anyone else
-var _tint = 0                     # anyone else's skin, hair and trousers, from their name
+var _tint = 0                     # the trousers, from the figure's name
 var _clothes = Color()            # the shirt it was given (a robot's shell covers it)
 var slot = -1                     # view slot: own head hidden from own eyes
 var shape: Dictionary = {}        # API 3: {look, eye_height, shoulder_height, radius, arm_length} (skills.gd)
@@ -95,17 +96,15 @@ func _robot() -> bool:
 
 func _colors() -> void:
 	# Skin, hair, eyes and clothes. A being's skin, hair and eyes are its look (the owner's
-	# choice); anyone else's skin and hair are one of four each, by their name. A robot body
+	# choice); a person of the house's are their own (world/household.json), anyone else's
+	# their name's (scripts/being.gd drawn: the same as the reference world's). A robot body
 	# keeps its robot look, whatever the being's look is.
 	shirt = _clothes
-	skin = [Color(0.87, 0.7, 0.58), Color(0.72, 0.53, 0.4), Color(0.55, 0.38, 0.27), Color(0.93, 0.78, 0.67)][_tint % 4]
-	hair = [Color(0.22, 0.15, 0.1), Color(0.55, 0.4, 0.22), Color(0.12, 0.1, 0.09), Color(0.62, 0.6, 0.58)][(_tint / 4) % 4]
 	trousers = [Color(0.2, 0.22, 0.3), Color(0.35, 0.3, 0.25), Color(0.18, 0.18, 0.2)][(_tint / 16) % 3]
-	iris = Color(0.18, 0.13, 0.1)
-	if not look.is_empty():
-		skin = Being.color(look, "skin", skin)
-		hair = Being.color(look, "hair", hair)
-		iris = Being.color(look, "eyes", iris)
+	var face: Dictionary = look if not look.is_empty() else Being.drawn(display_name)
+	skin = Being.color(face, "skin", Color(0.86, 0.69, 0.57))
+	hair = Being.color(face, "hair", Color(0.25, 0.17, 0.11))
+	iris = Being.color(face, "eyes", Color(0.18, 0.13, 0.1))
 	if _robot():
 		skin = Color(0.07, 0.07, 0.08)          # the face plate and the hands: black
 		shirt = Color(0.9, 0.9, 0.88)           # the shell: white

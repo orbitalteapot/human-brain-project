@@ -1,5 +1,5 @@
 {
-  "about": "How the being looks. The owner chose it: the character is from Norway, so the being has fair skin, blond hair and blue eyes. Both worlds read this file (the reference world, world/being.py; the realistic world, world/realistic/scripts/being.gd), so the being looks the same in either: in its own eyes, in the mirror, to the people who see it, in the owner's view, the snapshots and the replays. The look-alike in the research scenario 'lookalike' copies it. Only the owner edits it; the being cannot (world/ is protected, docs/self-change.md). It is the human body's look: a robot body keeps its robot look (a white shell, a black face plate; docs/body.md). The people of the house keep their own looks.",
+  "about": "How the being looks. The owner chose it: the character is from Norway, so the being has fair skin, blond hair and blue eyes. Both worlds read this file (the reference world, world/being.py; the realistic world, world/realistic/scripts/being.gd), so the being looks the same in either: in its own eyes, in the mirror, to the people who see it, in the owner's view, the snapshots and the replays. The look-alike in the research scenario 'lookalike' copies it. Only the owner edits it; the being cannot (world/ is protected, docs/self-change.md). It is the human body's look: a robot body keeps its robot look (a white shell, a black face plate; docs/body.md). The people of the house have looks of their own, in words from the same 'colors' (world/household.json, each person's 'look'); anyone else (a visitor) is drawn by their name in colours from it too, never exactly the being's look or one of the household's (world/being.py Looks).",
   "version": 1,
 
   "look": {
@@ -10,7 +10,7 @@
   },
 
   "colors": {
-    "about": "What each word looks like: red, green and blue, each 0 to 1. To give the being another look, choose other words above, or add a word here and choose it.",
+    "about": "What each word looks like: red, green and blue, each 0 to 1. To give the being another look, choose other words above, or add a word here and choose it. Everyone is drawn from these: the people of the house by the words their 'look' in world/household.json chooses, anyone else by their name (so a word added here changes how visitors are drawn).",
     "skin": {
       "fair": [0.96, 0.82, 0.74],
       "light": [0.93, 0.78, 0.67],
@@ -21,6 +21,7 @@
     },
     "hair": {
       "blond": [0.88, 0.74, 0.46],
+      "dark blond": [0.72, 0.58, 0.36],
       "light brown": [0.55, 0.4, 0.22],
       "brown": [0.22, 0.15, 0.1],
       "black": [0.12, 0.1, 0.09],
