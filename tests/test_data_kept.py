@@ -713,3 +713,43 @@ def test_hbp_restores_a_chosen_night_settings_first_on_a_new_machine(tmp_path, m
     assert subprocess.run(["sh", "-c", fetch]).returncode == 0
     assert (restored / "human-brain-project" / "checkpoints" / "life.pt").read_bytes() == states["2027-01-05"]
     assert shlex.quote(f"me@nas.lan:{tmp_path / 'nas' / 'hbp'}/2027-01-05/life-home/") in script
+
+
+def test_a_withdrawal_takes_what_it_saw_while_they_were_there_out_of_the_frames(tmp_path, monkeypatch):
+    """The day's frames are kept for good now, and they hold everyone it saw. A person who
+    withdraws is cut from the frames lived while they were there (the lifelog says when), the
+    rest of the segment encoded again and checked; nothing else leaves the archive."""
+    from brain.embodiment import day_frames
+    from brain.memory.lifelog import LifeLog
+    from brain.research import governance
+
+    archive = tmp_path / "archive"
+    monkeypatch.setenv(day_frames.ARCHIVE_ENV, str(archive))
+    spill = tmp_path / "spill" / "kit-ab12"
+    spill.mkdir(parents=True)
+    base = 1_800_000_000.0
+    for n in range(4):                                     # four stretches, an hour apart
+        day_frames.write_stretch(spill, f"0-{n}", n, np.full((5, 3, 8, 8), 40 * n, np.uint8), lead=0,
+                                 day="2027-01-05", t1=base + 3600 * n)
+        day_frames.release(spill, f"0-{n}")
+    assert day_frames.archive(spill, archive)["archived"] == 4
+    memory = tmp_path / "checkpoints" / "memory"
+    log = LifeLog(memory / "lifelog")
+    log.append({"t": base + 3600 - 0.5, "k": "heard", "who": "p7", "text": "hello"})   # their visit
+    log.append({"t": base + 3 * 3600 - 0.5, "k": "heard", "who": "p2", "text": "hi"})   # someone else's
+    log.close()
+    stores = governance.Stores(record=None, checkpoint=tmp_path / "checkpoints" / "life.pt", household=None,
+                               journal=None)
+
+    class Person:
+        pids = ("p7",)
+
+    spans = governance._presence(stores, Person())
+    assert len(spans) == 1 and spans[0][0] <= base + 3600 - 0.5 <= spans[0][1]
+    assert governance._day_frames(spans, dry_run=True) == {"stretches": 1, "frames": 5, "segments": 1}
+    assert governance._day_frames(spans, dry_run=False)["stretches"] == 1
+    (day,) = day_frames.days(archive)
+    held = sorted(s["index"] for e in day.entries() for s in e["stretches"])
+    assert held == [0, 2, 3] and day.check() == []
+    frames = list(day_frames.decode(day.folder / day.entries()[0]["segment"]))
+    assert len(frames) == 15 and abs(int(frames[5].mean()) - 80) <= 4, "the others' frames, as they were (lossy, close)"
