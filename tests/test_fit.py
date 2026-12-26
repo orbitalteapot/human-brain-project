@@ -220,6 +220,10 @@ def test_cards_that_cannot_train_leave_no_core():
     assert placement.core is None and "Ampere" in placement.why
     request = fit.request([], placement)
     assert fit.sizes(request)["rows"] == []
+    # A machine without a GPU runs the plumbing preset; what needs a GPU is said, not placed.
+    plumbing = fit.place([fit.parse_spec("office=cpu:64gb")])
+    assert plumbing.core == "office" and not plumbing.on_core
+    assert set(plumbing.unplaced) == {"teacher", "senses", "asr"}
 
 
 # ------------------------------------------------------------------ a living brain

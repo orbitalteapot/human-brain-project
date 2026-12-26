@@ -523,6 +523,10 @@ def place(machine_list: Sequence[Machine]) -> Placement:
             else:
                 out.unplaced[role] = ("no GPU PC here runs it, and the Spark holds only what is trained "
                                       "(add a GPU PC: ./hbp add NAME)")
+        elif core.kind == "cpu" and role in ("teacher", "senses", "asr"):
+            out.unplaced[role] = "no GPU here (a machine without one runs the cpu preset: the plumbing, not a life)"
+        elif core.kind == "cpu":
+            give(core, role)                    # the reference world, and the gateway: no card to share
         else:
             give(core, role)
             if role != "gateway":
@@ -919,6 +923,8 @@ def sizes_lines(result: Dict[str, object], core: str) -> List[str]:
     beside = _beside(rows)
     if beside:
         out.append(f"  beside the brain on {core}'s card: {beside}")
+    if (result.get("placement") or {}).get("unplaced"):
+        out.append("  (the parts not placed above are not counted)")
     out.append(f"  {'preset':<12} {'size':>6}  {'understands language':<30} {'day':>5} {'night':>6}  "
                f"{'fits':<5} its nights")
     marks: Dict[str, List[str]] = {}
@@ -1044,9 +1050,10 @@ def result_lines(result: Dict[str, object], now: Optional[float] = None) -> List
     out += ["", f"Brain sizes on {placement.core}" + (" (a training trip)" if placement.trip else "") + ":",
             *sizes_lines(result, placement.core)]
     verdict = verdict_lines(result)
-    if verdict:
-        out += ["", *verdict]
     brain = (result.get("sizes") or {}).get("brain")
+    if verdict:
+        # With a living brain the presets are what a new one would be: it keeps its own size.
+        out += ["", *(["For a new brain (the living one keeps its own size, below):"] if brain else []), *verdict]
     if brain:
         out += ["", *brain_lines(brain)]
     return out
