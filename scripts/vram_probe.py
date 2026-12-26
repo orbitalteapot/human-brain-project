@@ -416,9 +416,11 @@ class PeakMeter:
         self.device = device
 
     def reset(self) -> None:
+        """Count the peak afresh from here."""
         torch.cuda.reset_peak_memory_stats(self.device)
 
     def read(self) -> float:
+        """The peak allocated since the last ``reset``, GiB."""
         return torch.cuda.max_memory_allocated(self.device) / 2**30
 
 
@@ -685,6 +687,8 @@ def measure_point(cfg: Config, vocab: int, width: int, length: int, device: torc
 
 
 def activation_config(args) -> Config:
+    """The configuration ``--preset`` and ``--set`` make, as the trainers make it, with the teacher's
+    tokenizer when the preset has a teacher and names no tokenizer of its own."""
     from brain.config import apply_overrides, apply_preset
     from brain.teachers import choose_teacher
 
@@ -729,6 +733,9 @@ def main_activations(args) -> None:
 
 
 def main() -> None:
+    """The command line (the module docstring): with ``--activations``, a preset's activations
+    (``main_activations``); else the search for the largest configuration that fits this card, with
+    ``--write`` saving the winner's config sidecar."""
     if "--activations" in sys.argv[1:]:
         parser = argparse.ArgumentParser(description="Measure a preset's activations at small widths.")
         parser.add_argument("--activations", action="store_true")

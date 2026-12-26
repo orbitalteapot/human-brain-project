@@ -85,6 +85,8 @@ class Refusal:
 
 @dataclass
 class SafetyConfig:
+    """The owner's limits, as ``safety.toml`` gives them (``from_dict`` reads it section by section);
+    what the file leaves out keeps the defaults here, the same as the shipped file's."""
     # motion
     max_speed: float = 0.6
     max_backward_speed: float = 0.2
@@ -129,6 +131,8 @@ class SafetyConfig:
 
     @staticmethod
     def load(path: PathLike = DEFAULT_CONFIG) -> "SafetyConfig":
+        """Read the owner's limits from a TOML file (default: ``world/robot/safety.toml``) and check
+        them."""
         import tomllib
 
         path = Path(path)
@@ -138,6 +142,10 @@ class SafetyConfig:
 
     @staticmethod
     def from_dict(data: Dict[str, Any], source: str = "") -> "SafetyConfig":
+        """The limits from a parsed ``safety.toml``: ``[motion]``, ``[people]``, ``[force]``,
+        ``[heartbeat]``, ``[estop]``, ``[body]``, ``[area]`` (with its ``[[area.keepout]]`` zones),
+        ``[record]`` and the ``[[refuse]]`` list. ``source`` names where they came from, for the record.
+        Raises ``ValueError`` when they would not keep anyone safe (``check``)."""
         cfg = SafetyConfig(source=source)
         motion, people = data.get("motion", {}), data.get("people", {})
         force, beat = data.get("force", {}), data.get("heartbeat", {})
@@ -223,6 +231,7 @@ def check_protected(path: PathLike, repo: Optional[PathLike] = None) -> Optional
 
 # ------------------------------------------------------------------ geometry
 def inside(point: Point, polygon: Sequence[Point]) -> bool:
+    """Whether ``point`` lies inside ``polygon`` (even-odd ray casting)."""
     x, y = point
     result = False
     for (ax, ay), (bx, by) in zip(polygon, list(polygon[1:]) + [polygon[0]]):
@@ -232,6 +241,7 @@ def inside(point: Point, polygon: Sequence[Point]) -> bool:
 
 
 def edge_distance(point: Point, polygon: Sequence[Point]) -> float:
+    """The distance from ``point`` to the nearest edge of ``polygon``, inside or out."""
     x, y = point
     best = math.inf
     for (ax, ay), (bx, by) in zip(polygon, list(polygon[1:]) + [polygon[0]]):
@@ -281,6 +291,7 @@ class SafetyLayer:
 
     # -------------------------------------------------------------- lifecycle
     def start(self) -> None:
+        """Send the body its limits, renew the heartbeat and start the watchdog thread (once)."""
         cfg = self.config
         self.driver.limit(cfg.max_speed, cfg.max_turn_rate, cfg.max_acceleration, cfg.max_grip)
         self.beat()
@@ -290,6 +301,8 @@ class SafetyLayer:
             self._thread.start()
 
     def close(self) -> None:
+        """Stop the watchdog, stop the body and write the record's folded repeats (even if the stop
+        fails)."""
         self._quit.set()
         if self._thread is not None:
             self._thread.join(timeout=2.0)
@@ -309,6 +322,9 @@ class SafetyLayer:
         self.driver.heartbeat(self.config.heartbeat)
 
     def _watch(self) -> None:
+        """The watchdog thread: every ``watch_period`` (at most a fifth of the heartbeat deadline) it
+        reads the hardware emergency stop and checks the brain's heartbeat, stopping the body when
+        either calls for it. An error in a check stops the body too; the thread keeps going."""
         period = max(min(self.config.watch_period, self.config.heartbeat / 5.0), 0.002)
         while not self._quit.wait(period):
             try:
@@ -331,10 +347,12 @@ class SafetyLayer:
 
     @property
     def estopped(self) -> bool:
+        """Whether the emergency stop holds the body now (pressed, or latched until reset)."""
         return self._estop
 
     @property
     def heartbeat_lost(self) -> bool:
+        """Whether the brain missed its heartbeat deadline and has not beaten since."""
         return self._heartbeat_lost
 
     def press_estop(self, source: str = "a person") -> None:
@@ -404,6 +422,7 @@ class SafetyLayer:
         return out
 
     def nearest_person(self) -> float:
+        """The distance to the nearest person or animal either sensor knows of (inf: none)."""
         people = self._people(self._sensing)
         return min((d for _, d in people), default=math.inf)
 
@@ -417,6 +436,9 @@ class SafetyLayer:
         return speed
 
     def _check_people(self, sensing: Sensing) -> None:
+        """Keep to the people rules for this reading: lower the body's speed limit when someone comes
+        within ``slow_distance`` (or the body cannot see all round), stop a walk towards someone within
+        ``stop_distance`` and stop the arm with someone within ``arm_distance``."""
         cfg = self.config
         nearest = self.nearest_person()
         allowed = self._allowed(sensing)
@@ -472,6 +494,9 @@ class SafetyLayer:
         return False
 
     def _check_contacts(self, sensing: Sensing) -> None:
+        """Stop everything on the first unexpected contact above its limit: ``max_person_contact``
+        against a person, ``max_contact`` against anything else. A hand closing on what it grasps
+        (``expected``) is not checked."""
         cfg = self.config
         for contact in sensing.contacts:
             if contact.expected:
@@ -531,13 +556,19 @@ class SafetyLayer:
                          values={"zone": name})
 
     def _check_speed(self, sensing: Sensing) -> None:
+        """Stop the body when it is measured going or turning faster than it may. Just after the limit
+        was lowered (someone came near), the old limit still holds for as long as braking at
+        ``max_acceleration`` takes, plus half a second."""
         speed = math.hypot(*sensing.velocity[:2])
         allowed = self._allowed_speed
+        # How long braking from the old limit to the new one takes at max_acceleration, plus 0.5 s.
         slowing = (self._allowed_before - allowed) / self.config.max_acceleration + 0.5
         if self.clock() - self._allowed_since < slowing:
             allowed = self._allowed_before            # still slowing down to the new limit
         else:
             self._allowed_before = 0.0
+        # A margin over the limit (30 % and 0.1 m/s), so that a measurement's noise or a
+        # controller's brief overshoot does not stop the body.
         if speed > allowed * 1.3 + 0.1:
             self._halt("speed", f"your body went faster than it may ({speed:.2f} m/s); it stopped",
                        values={"speed": round(speed, 3), "allowed": self._allowed_speed})
@@ -546,8 +577,10 @@ class SafetyLayer:
                        values={"turn": round(sensing.velocity[2], 3)})
 
     def _check_hand(self, sensing: Sensing) -> None:
+        """Stop the arm when the hand grips past its limit, and when what it holds is heavier than
+        ``max_payload`` stop the walk and put the thing down (once per thing held)."""
         cfg = self.config
-        if sensing.grip_force > cfg.max_grip * 1.2:
+        if sensing.grip_force > cfg.max_grip * 1.2:     # 20 % over before it stops, as for speed
             self._cancel("arm", "force", f"your hand stopped: it gripped too hard ({sensing.grip_force:.0f} N)",
                          values={"grip": round(sensing.grip_force, 1)})
         if sensing.holding and sensing.payload > cfg.max_payload:
@@ -562,6 +595,10 @@ class SafetyLayer:
             self._overweight = False
 
     def _check_body(self, sensing: Sensing) -> None:
+        """Hold the body still while its own state is unsafe: a motor at ``max_motor_temperature``
+        (until it has cooled by ``cool_by``), the battery at ``critical_battery`` and not charging (it
+        rests until it charges), or a fault it reports (until the fault clears). Each start and end is
+        told to the being."""
         cfg = self.config
         hottest = max(sensing.temperatures.values(), default=-math.inf)
         if hottest >= cfg.max_motor_temperature and "temperature" not in self._holds:
@@ -578,6 +615,7 @@ class SafetyLayer:
             self._halt("battery", self._holds["battery"], values={"battery": round(sensing.battery, 3)})
             if sensing.posture == "standing" and not self._estop:
                 self._command(Skill("rest", origin="safety"))
+        # Released 5 points above the hold, so the battery's noise cannot flip it to and fro.
         elif "battery" in self._holds and (sensing.charging or sensing.battery > cfg.critical_battery + 0.05):
             del self._holds["battery"]
             self._report("battery", "released", "your battery has charge again")
@@ -621,6 +659,12 @@ class SafetyLayer:
         self._running[skill.channel] = skill
 
     def _refusal(self, skill: Skill) -> Optional[Tuple[str, str, Dict[str, Any]]]:
+        """Why ``skill`` must not go on now, as ``(rule, text, values)``, or None when it may. A stop
+        always may. Then, in order: the emergency stop (words may pass; a walk at zero velocity is
+        dropped without a word, ``text`` empty), a lost heartbeat, a hold from the body's own state,
+        the owner's refusal list, an arm skill with someone within ``arm_distance``, reaching into a
+        keep-out zone, walking to a place in one (or outside the home), and moving while carrying
+        more than ``max_payload``."""
         cfg, sensing = self.config, self._sensing
         moving = skill.name != "walk" or any(abs(v) > 1e-9 for v in skill.velocity)
         if skill.name == "stop":
@@ -680,6 +724,11 @@ class SafetyLayer:
         return None
 
     def _limited(self, skill: Skill) -> Skill:
+        """``skill`` changed to keep the limits, in place: the grip force capped at ``max_grip``, a
+        speed fraction kept within 0..1, and a walk's velocity clipped to the allowed speed, stopped
+        when it heads at someone very close or into a keep-out zone, and ramped so it speeds up no
+        faster than ``max_acceleration``. The being is told when a limit changed what it asked: the
+        grip and speed limits at most every 30 s in the same words, a stop each time."""
         cfg = self.config
         if skill.name in ("grasp", "touch", "open", "close", "place"):
             asked = skill.force or cfg.default_grip
@@ -723,6 +772,8 @@ class SafetyLayer:
         return skill
 
     def poll(self) -> List[SkillResult]:
+        """The driver's results since the last poll (``RobotDriver.poll``); a skill that ended no longer
+        counts as running."""
         results = self.driver.poll()
         with self._lock:
             for result in results:
@@ -733,6 +784,7 @@ class SafetyLayer:
         return results
 
     def wait(self, seconds: float) -> None:
+        """Let a tick pass on the body (``RobotDriver.wait``)."""
         self.driver.wait(seconds)
 
     def _cancel(self, channel: str, rule: str, text: str, values: Optional[Dict[str, Any]] = None) -> None:
@@ -775,6 +827,10 @@ class SafetyLayer:
 
     def _report(self, rule: str, action: str, text: str, skill: Optional[Skill] = None,
                 values: Optional[Dict[str, Any]] = None) -> None:
+        """Tell the being ``text`` and keep the decision (``decisions``, ``rules``), and write a
+        ``safety`` row to the record. The same rule, action, skill and target again within
+        ``report_every`` seconds is only counted; the next row written for it says how many
+        (``repeats``)."""
         with self._lock:
             self._events.append(text)
             target = skill.target if skill is not None and skill.target is not None else None

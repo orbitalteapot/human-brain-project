@@ -47,6 +47,7 @@ TINY = dict(model_dim=64, transformer_heads=4, memory_dim=96, transformer_layers
 
 
 def config(options):
+    """The tiny brain (the tests'), or ``--preset``'s, with ``--modalities``; a life needs the scene."""
     from brain import modalities
     from brain.config import Config, apply_preset
 
@@ -60,6 +61,10 @@ def config(options):
 
 
 def live(options, cfg, where: Path, record: bool, state_hz: float):
+    """One run: a fresh life in a fresh world from the seed, ``--warmup`` ticks untimed, then
+    ``--ticks`` as fast as it can, recording or not. Returns its ticks a second, the milliseconds a tick
+    spent inside the record's writer, and, when recording, the rows and bytes of each kind the record
+    holds."""
     import live_in_world
 
     args = SimpleNamespace(
@@ -101,6 +106,9 @@ def live(options, cfg, where: Path, record: bool, state_hz: float):
 
 
 def main(argv=None) -> int:
+    """The command line (the module docstring): a discarded warm-up, then ``--repeats`` rounds of the
+    three runs (not recording, recording at ``--state-hz``, recording each tick) in alternating order,
+    and the medians, the writer's time and the bytes an hour of life writes."""
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--world", default="inprocess", help="inprocess (the reference world) or fake")
@@ -126,7 +134,7 @@ def main(argv=None) -> int:
         for mode in order:
             with tempfile.TemporaryDirectory(prefix="capture-cost-", dir=os.environ.get("TMPDIR")) as where:
                 result = live(options, cfg, Path(where), record=mode != "off",
-                              state_hz=options.state_hz if mode == "on" else 1e9)
+                              state_hz=options.state_hz if mode == "on" else 1e9)   # 1e9 Hz: each tick
             runs[mode].append(result["ticks_per_second"])
             if mode != "off":
                 writing[mode].append(result["write_ms_per_tick"])

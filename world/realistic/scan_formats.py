@@ -34,6 +34,8 @@ SECTION_LABELS = {"livingroom": "living room", "bedroom": "bedroom", "bathroom":
 
 @dataclass
 class Element:
+    """One element of a scan as an oriented box in scan plan coordinates (the module docstring): a wall,
+    door, window, opening, floor or object."""
     kind: str                                  # wall | door | window | opening | floor | object
     category: str                              # an object's category ("sofa"...), else the kind
     centre: Tuple[float, float, float]         # scan plan: x, y, z (z up), metres
@@ -49,6 +51,9 @@ class Element:
 
 @dataclass
 class Scan:
+    """Everything read from one scan file: its elements, its room labels with a plan point in each,
+    where it came from (``source``: format and file), a glTF's named nodes, and the mesh to show in the
+    realistic world, if any."""
     elements: List[Element]
     sections: List[Tuple[str, Tuple[float, float]]] = field(default_factory=list)  # room label, plan point
     source: Dict[str, object] = field(default_factory=dict)
@@ -56,6 +61,7 @@ class Scan:
     mesh_file: Optional[Path] = None           # a mesh to show in the realistic world, if any
 
     def of(self, kind: str) -> List[Element]:
+        """The elements of one kind."""
         return [e for e in self.elements if e.kind == kind]
 
 
@@ -217,12 +223,16 @@ def read_usd(path: Path) -> Scan:
 
 
 # -------------------------------------------------------------------- glTF --
+# glTF's accessor component types (BYTE .. FLOAT) as struct formats and byte sizes, and its
+# accessor types' numbers of components.
 COMPONENTS = {5120: ("b", 1), 5121: ("B", 1), 5122: ("h", 2), 5123: ("H", 2), 5125: ("I", 4), 5126: ("f", 4)}
 WIDTH = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
 
 
 @dataclass
 class Node:
+    """A glTF node with a mesh: its world matrix, its mesh's local bounds and its vertices in world
+    space."""
     name: str
     matrix: np.ndarray                         # local-to-world, 4x4, glTF space (Y up)
     lo: Optional[np.ndarray] = None            # its mesh's local bounds
@@ -231,6 +241,8 @@ class Node:
 
 
 def _trs(node: dict) -> np.ndarray:
+    """A glTF node's local matrix: its ``matrix`` (stored column after column), or its translation,
+    rotation (a quaternion x, y, z, w) and scale composed as T R S."""
     if "matrix" in node:
         return np.asarray(node["matrix"], dtype=np.float64).reshape(4, 4).T
     t = np.asarray(node.get("translation", [0, 0, 0]), dtype=np.float64)
@@ -257,9 +269,9 @@ def read_gltf_nodes(path: Path) -> Dict[str, Node]:
         while offset < length:
             chunk_len, chunk_type = struct.unpack_from("<II", raw, offset)
             chunk = raw[offset + 8: offset + 8 + chunk_len]
-            if chunk_type == 0x4E4F534A:
+            if chunk_type == 0x4E4F534A:                 # "JSON"
                 doc = json.loads(chunk.decode("utf-8"))
-            elif chunk_type == 0x004E4942:
+            elif chunk_type == 0x004E4942:               # "BIN\0"
                 blob = chunk
             offset += 8 + chunk_len
     else:
@@ -338,6 +350,8 @@ def read_gltf(path: Path) -> Scan:
 
 
 def read_scan(path: Path) -> Scan:
+    """The ``Scan`` in a file, read by its ending: RoomPlan JSON, USD/USDZ, or glTF/GLB. Exits with a
+    message for any other file."""
     suffix = Path(path).suffix.lower()
     if suffix == ".json":
         return read_roomplan_json(path)
@@ -373,7 +387,7 @@ def write_glb(path: Path, meshes: Sequence[Dict[str, object]]) -> None:
         pos = corners.reshape(-1, 3).astype(np.float32)
         nrm = np.repeat(normal, 3, axis=0).astype(np.float32)
         idx = np.arange(len(pos), dtype=np.uint32)
-        pv = add_view(pos.tobytes(), 34962)
+        pv = add_view(pos.tobytes(), 34962)                 # ARRAY_BUFFER (34963: ELEMENT_ARRAY_BUFFER)
         doc["accessors"].append({"bufferView": pv, "componentType": 5126, "count": int(len(pos)), "type": "VEC3",
                                  "min": pos.min(axis=0).tolist(), "max": pos.max(axis=0).tolist()})
         pa = len(doc["accessors"]) - 1

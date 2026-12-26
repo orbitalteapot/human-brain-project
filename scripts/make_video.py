@@ -77,6 +77,8 @@ HOUSEHOLD = {"date": "2027-01-21", "start": "16:40", "until": 17.8, "being": (2.
 
 # ------------------------------------------------------------------------ helpers --
 def font(name: str, size: int):
+    """A font by its Inter name (``Inter-Medium``...), else DejaVu (its mono for a ``Mono`` name), else
+    Pillow's own."""
     from PIL import ImageFont
 
     candidates = [f"/usr/share/fonts/opentype/inter/{name}.otf"]
@@ -91,10 +93,12 @@ def font(name: str, size: int):
 
 
 def log(text: str) -> None:
+    """Print a line at once."""
     print(text, flush=True)
 
 
 def free_port() -> int:
+    """A TCP port on this machine that nothing listens on now."""
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
@@ -115,11 +119,14 @@ def stop(process) -> None:
 
 
 def nice(command: list) -> list:
+    """``command`` run ``--nice`` nicer (as it is with ``--nice 0``)."""
     return ["nice", "-n", str(ARGS.nice)] + command if ARGS.nice else command
 
 
 # ------------------------------------------------------------------- stage: godot --
 def godot_command(extra: list, headless: bool = False) -> list:
+    """Godot in the realistic world's project with ``extra`` arguments: headless (the household's
+    world), or drawing with ``--renderer`` at ``SHOT_FPS`` without sound, under Xvfb with ``--xvfb``."""
     from screenshots import godot_binary
 
     godot = ARGS.godot or godot_binary()
@@ -133,6 +140,8 @@ def godot_command(extra: list, headless: bool = False) -> list:
 
 
 def film(shots_dir: Path, names: list, *more: str, log_name: str) -> subprocess.Popen:
+    """Start ``video_scenes.gd`` filming the named shots into ``shots_dir`` (with the ``more`` options),
+    its output into ``<log_name>.log``."""
     command = godot_command(["--script", str(SCENES_GD), "--", str(shots_dir), f"quality={ARGS.quality}",
                              f"fps={SHOT_FPS}", f"length={ARGS.length}"] + list(more) + names)
     out = (shots_dir / f"{log_name}.log").open("w")
@@ -140,10 +149,13 @@ def film(shots_dir: Path, names: list, *more: str, log_name: str) -> subprocess.
 
 
 def made(folder: Path) -> bool:
+    """Whether a shot is finished (its ``shot.json`` written) and ``--force`` does not ask for it again."""
     return (folder / "shot.json").exists() and not ARGS.force
 
 
 def wait(process: subprocess.Popen, what: str) -> None:
+    """Wait for a filming Godot to end (stopping it on Ctrl-C); an exit status other than 0 is said, not
+    raised."""
     try:
         code = process.wait()
     except KeyboardInterrupt:
@@ -154,6 +166,9 @@ def wait(process: subprocess.Popen, what: str) -> None:
 
 
 def render_godot(chosen: list) -> None:
+    """The ``godot`` stage: each camera shot, the being's shots in two passes (the camera's view, then
+    its eyes) and the household's visit, skipping what is made already; ``chosen`` names the shots to
+    make (empty: all)."""
     shots = ARGS.out / "shots"
     shots.mkdir(parents=True, exist_ok=True)
     produces = {"winter-day": ["day-outside", "day-inside"]}
@@ -260,10 +275,12 @@ def visit_shot(shots: Path) -> None:
 
 # -------------------------------------------------------------------- stage: mind --
 def node_command(*args: str) -> list:
+    """``video_pages.cjs`` run by Node with ``args``."""
     return nice(["node", str(PAGES_JS)] + list(args))
 
 
 def node_env() -> dict:
+    """The environment for Node, with ``--node-path`` as ``NODE_PATH`` (where Playwright is)."""
     env = dict(os.environ)
     if ARGS.node_path:
         env["NODE_PATH"] = ARGS.node_path
@@ -271,6 +288,9 @@ def node_env() -> dict:
 
 
 def record_mind() -> None:
+    """The ``mind`` stage: a tiny untrained brain lives in the reference world while a browser records
+    its ``/mind`` page as a line is said to it; its life's folder (its record and page token) is removed
+    afterwards."""
     folder = ARGS.out / "mind"
     if (folder / "mind.json").exists() and not ARGS.force:
         log("mind: made already")
@@ -314,6 +334,8 @@ ILLUSTRATIONS = ["day", "how-it-works", "growing-up", "where-it-runs", "safety"]
 
 
 def render_pages() -> None:
+    """The ``pages`` stage: the README's illustrations as pictures, and two research reports of a
+    made-up life (a visit's report, the milestones)."""
     folder = ARGS.out / "pages"
     folder.mkdir(parents=True, exist_ok=True)
     for name in ILLUSTRATIONS:
@@ -358,6 +380,8 @@ class Captions:
         self.cache = {}
 
     def band(self, text: str, note: str = "", top_band: bool = False):
+        """The caption layer: ``text`` in white and ``note`` in grey under it, centred on a dark band
+        that fades in at the foot (``top_band``: at the top); cached."""
         from PIL import Image, ImageDraw
 
         key = ("band", text, note, top_band)
@@ -390,6 +414,7 @@ class Captions:
         return layer
 
     def tag(self, text: str, right: bool = False, warn: bool = False):
+        """A rounded tag layer at the top left (``right``: the top right; ``warn``: amber); cached."""
         from PIL import Image, ImageDraw
 
         key = ("tag", text, right, warn)
@@ -407,6 +432,7 @@ class Captions:
 
 
 def wrap(text: str, f, width: int) -> list:
+    """``text`` broken into lines no wider than ``width`` pixels in the font ``f``."""
     from PIL import Image, ImageDraw
 
     d = ImageDraw.Draw(Image.new("L", (1, 1)))
@@ -427,6 +453,7 @@ CAP = Captions()
 
 
 def faded(layer, alpha: float):
+    """A layer with its opacity scaled by ``alpha`` (the layer itself at 1)."""
     if alpha >= 0.999:
         return layer
     out = layer.copy()
@@ -471,6 +498,7 @@ class Segment:
         self.peek = duration * 0.5             # its moment on the contact sheet
 
     def write(self, path: Path) -> None:
+        """Draw every frame at ``FPS`` and encode them with ffmpeg into ``path``."""
         command = ["ffmpeg", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
                    "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "veryfast", "-crf", "15",
                    "-pix_fmt", "yuv420p", str(path)]
@@ -487,12 +515,14 @@ class Segment:
 
 
 def load(path: Path):
+    """A picture file, as RGB."""
     from PIL import Image
 
     return Image.open(path).convert("RGB")
 
 
 def shot_frames(name: str):
+    """A Godot shot's folder, its frames in order, and its ``shot.json`` record (empty when missing)."""
     folder = ARGS.out / "shots" / name
     frames = sorted(folder.glob("f*.png"))
     meta = json.loads((folder / "shot.json").read_text()) if (folder / "shot.json").exists() else {}
@@ -513,6 +543,7 @@ def drawn_by() -> tuple:
 
 
 def clock_text(hours: float) -> str:
+    """Hours of the day as ``HH:MM``."""
     minutes = int(round(hours * 60)) % (24 * 60)
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
@@ -654,6 +685,7 @@ def video_segment(name: str, source: Path, ranges: list, chapter: str, captions:
 
 
 def title_segment() -> Segment:
+    """The title card: the hero picture, zooming slowly, over the film's two title lines."""
     from PIL import Image, ImageDraw
 
     hero = load(ROOT / "docs" / "img" / "hero.png")
@@ -737,6 +769,8 @@ def terminal_segment(chapter: str) -> Segment:
 
 
 def end_segment() -> Segment:
+    """The end card: what has run, what has not, what is not claimed and what the film shows, with the
+    repository's address."""
     from PIL import Image, ImageDraw
 
     frame = Image.new("RGB", (W, H), NAVY)
@@ -862,6 +896,8 @@ def scenes() -> list:
 
 
 def assemble() -> None:
+    """The ``assemble`` stage: write each scene's segment, cross-fade them into ``hbp-capabilities.mp4``
+    (a longer fade between scenes than within one) and make the contact sheet."""
     from PIL import Image
 
     work = ARGS.out / "segments"
@@ -879,6 +915,7 @@ def assemble() -> None:
     for k, (path, seg) in enumerate(files):
         inputs += ["-i", str(path)]
         filters.append(f"[{k}:v]settb=AVTB,fps={FPS},format=yuv420p[s{k}]")
+    # Each piece starts ``fade`` seconds before the film so far ends: ``offset`` is that end.
     last = "[s0]"
     offset = files[0][1].duration
     for k in range(1, len(files)):
@@ -920,6 +957,7 @@ ARGS = None
 
 
 def main(argv=None) -> int:
+    """The command line (the module docstring): run the stages asked for, in order."""
     global ARGS
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, default=ROOT / "outputs" / "video")

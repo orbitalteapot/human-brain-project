@@ -42,6 +42,8 @@ WAKING_HOURS_PER_DAY = 16.0
 
 
 def report(index: CorpusIndex, window_seconds: float, windows_per_step: int) -> None:
+    """Print what the index measured: files, hours and terabytes, the years of waking life they are, and
+    how many windows, optimizer steps and days of decoding one pass over them takes."""
     hours = index.hours
     print(f"\n{len(index.entries):,} files · {hours:,.0f} hours · {index.terabytes:.2f} TB")
     if index.incomplete:
@@ -74,6 +76,9 @@ def report(index: CorpusIndex, window_seconds: float, windows_per_step: int) -> 
 
 
 def main() -> None:
+    """The command line (the module docstring): build (or resume) the index, report it, and with
+    ``--write-config`` write the measured lifespan into the checkpoint's config sidecar (refused when it
+    is under an hour)."""
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )

@@ -109,6 +109,7 @@ class Skill:
 
     @property
     def channel(self) -> str:
+        """The part of the body this skill occupies (``CHANNEL``; an unknown skill takes the arm)."""
         return CHANNEL.get(self.name, "arm")
 
 
@@ -225,9 +226,9 @@ class Sensing:
 
 
 class RobotDriver:
-    """A body. Subclasses implement ``connect``, ``sense``, ``start``, ``poll``,
-    ``stop`` (and ``disconnect`` if there is more to it); the rest have safe defaults. Every method may be called from the bridge's
-    thread; ``stop``, ``estop`` and ``heartbeat`` also from the safety watchdog's."""
+    """A body. Subclasses implement ``connect``, ``sense``, ``start``, ``poll``, ``stop`` (and
+    ``disconnect`` if there is more to it); the rest have safe defaults. Every method may be called
+    from the bridge's thread; ``stop``, ``estop`` and ``heartbeat`` also from the safety watchdog's."""
 
     name = "robot"
     #: The skills this body can do (a subset of ``SKILLS``); others are refused.
@@ -237,9 +238,11 @@ class RobotDriver:
 
     # -------------------------------------------------------------- lifecycle
     def connect(self) -> None:                                     # pragma: no cover
+        """Open the connection to the body (a simulator's world, a robot's middleware)."""
         raise NotImplementedError
 
     def disconnect(self) -> None:
+        """Close the connection; the default only stops all motion."""
         self.stop("disconnecting")
 
     # -------------------------------------------------------------- senses
@@ -283,45 +286,59 @@ class RobotDriver:
         time.sleep(max(float(seconds), 0.0))
 
     # ------------------------------------------------- the skills by name
+    # Each starts its skill (``start``) and returns it at once; ``poll`` later says how it ended.
     def walk(self, vx: float, vy: float, wz: float, ttl: float = 0.5) -> Skill:
+        """Hold a body velocity (``vx``, ``vy`` in m/s, ``wz`` in rad/s) for ``ttl`` seconds."""
         return self._go(Skill("walk", velocity=(vx, vy, wz), ttl=ttl))
 
     def walk_to(self, target: Optional[Target] = None, pose: Optional[Pose] = None,
                 speed: float = 1.0) -> Skill:
+        """Walk to a thing (``target``) or a place (``pose``) at a fraction of the allowed speed."""
         return self._go(Skill("walk_to", target=target, pose=pose, speed=speed))
 
     def turn(self, angle: float) -> Skill:
+        """Turn on the spot by ``angle`` radians, positive to the left."""
         return self._go(Skill("turn", angle=angle))
 
     def look_at(self, target: Optional[Target] = None,
                 head: Optional[Tuple[float, float]] = None) -> Skill:
+        """Turn the head towards a thing, or to a head yaw and pitch (body frame)."""
         return self._go(Skill("look_at", target=target, head=head))
 
     def reach(self, target: Target) -> Skill:
+        """Move a hand to the target without closing it."""
         return self._go(Skill("reach", target=target))
 
     def grasp(self, target: Target, force: float = 0.0) -> Skill:
+        """Take hold of the target, closing with ``force`` newtons (0: the driver's default)."""
         return self._go(Skill("grasp", target=target, force=force))
 
     def release(self) -> Skill:
+        """Open the hand and let go of what it holds."""
         return self._go(Skill("release"))
 
     def open(self, target: Target) -> Skill:
+        """Open the target (a door, a drawer)."""
         return self._go(Skill("open", target=target))
 
     def close(self, target: Target) -> Skill:
+        """Close the target."""
         return self._go(Skill("close", target=target))
 
     def sit(self, target: Optional[Target] = None) -> Skill:
+        """Sit down, on the target when one is given."""
         return self._go(Skill("sit", target=target))
 
     def stand(self) -> Skill:
+        """Stand up from sitting or resting."""
         return self._go(Skill("stand"))
 
     def say(self, text: str) -> Skill:
+        """Speak the words aloud."""
         return self._go(Skill("say", text=text))
 
     def play_audio(self, pcm: bytes, rate: int = 16000) -> Skill:
+        """Play PCM16 mono sound through the body's speaker."""
         return self._go(Skill("play_audio", pcm=pcm, rate=rate))
 
     def _go(self, skill: Skill) -> Skill:

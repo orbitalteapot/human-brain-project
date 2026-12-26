@@ -61,13 +61,16 @@ NECK_SPEED = 1.5
 
 @dataclass
 class _Run:
+    """One skill under way on the simulated body: the skill, the tick it started and how many ticks it
+    has had, whether the world was given its verb (``applied``) and its world skill is watched
+    (``watching``), a ``walk_to``'s route (``path``) and the progress mark that tells a blocked walk."""
     skill: Skill
     started: int                       # tick
     ticks: int = 0
     applied: bool = False
     path: List[Tuple[float, float]] = field(default_factory=list)
     last_progress: Tuple[int, float, float] = (0, 0.0, 0.0)
-    before: object = None              # what is checked after a verb is applied
+    before: object = None              # a turn: the heading to reach; a verb: what _judge checks after it
     watching: bool = False             # the world has had its verb: its skill is watched
     world_skill: object = None         # the world's skill doing it (skills.Skill), while it runs
 
@@ -126,6 +129,8 @@ class SimDriver(RobotDriver):
 
     # -------------------------------------------------------------- lifecycle
     def connect(self, name: str = "robot") -> None:
+        """Join the world as ``name`` in the body file's body, give the world's battery its first
+        charge, place the body at ``at``, size its camera and take the first observation."""
         self.agent_name = name
         self._obs = self.world.join(name, "being", body=self.body)      # the body file's body
         cell = self._cell()
@@ -140,6 +145,7 @@ class SimDriver(RobotDriver):
         self._take(self._obs)
 
     def disconnect(self) -> None:
+        """Stop, then leave the world (leaving twice is harmless)."""
         self.stop("disconnecting")
         try:
             self.world.leave(self.agent_name)
@@ -147,6 +153,7 @@ class SimDriver(RobotDriver):
             pass
 
     def rename(self, new: str) -> None:
+        """Call its agent ``new`` in the world too."""
         rename = getattr(self.world, "rename", None)
         if rename is not None:
             rename(self.agent_name, new)
@@ -154,6 +161,7 @@ class SimDriver(RobotDriver):
 
     @property
     def agent(self):
+        """Its agent in the world."""
         return self.world.agent(self.agent_name)
 
     # -------------------------------------------------------------- the one battery
@@ -184,27 +192,39 @@ class SimDriver(RobotDriver):
 
     # -------------------------------------------------------------- the owner's buttons
     def press_estop(self) -> None:
+        """The robot's emergency stop button pressed: everything stops, and ``estop`` reads pressed
+        until ``release_estop``."""
         self.estop_pressed = True
         self.stop("the emergency stop")
 
     def release_estop(self) -> None:
+        """The button released; a latched safety layer still holds the body until a person resets it
+        (``press_reset``)."""
         self.estop_pressed = False
 
     def press_reset(self) -> None:
+        """A person presses the resume button: the next reading says so (``Sensing.reset``), once."""
         self._reset = True
 
     def estop(self) -> bool:
+        """Whether the emergency stop button is pressed."""
         return self.estop_pressed
 
     # -------------------------------------------------------------- commands
     def limit(self, speed: float, turn: float, acceleration: float, grip: float) -> None:
+        """The most the body may do from now on (``RobotDriver.limit``); ``_compose`` keeps the legs to
+        it."""
         with self._lock:
             self._limits = (float(speed), float(turn), float(acceleration), float(grip))
 
     def heartbeat(self, deadline: float) -> None:
+        """Renew the robot's own deadman for ``deadline`` seconds of real time (``wait`` checks it)."""
         self._deadman = time.monotonic() + float(deadline)
 
     def start(self, skill: Skill) -> None:
+        """Begin a skill: refused while the emergency stop is pressed (words excepted). A walk is a
+        velocity held until ``ttl`` seconds of world time pass; any other skill replaces the one on its
+        channel and is carried out tick by tick in ``wait``."""
         with self._lock:
             self.commands.append(skill)
             if self.estop_pressed and skill.name not in ("say", "play_audio"):
@@ -229,6 +249,8 @@ class SimDriver(RobotDriver):
                 self._plan(self._runs[channel])
 
     def stop(self, reason: str = "") -> None:
+        """Stop all motion now: the walk and every running skill end ``cancelled``; the stop is kept in
+        ``stops``."""
         with self._lock:
             self.stops.append((time.monotonic(), reason))
             self._walk = None
@@ -237,6 +259,7 @@ class SimDriver(RobotDriver):
                 self._end(run, "cancelled", reason or "stopped")
 
     def cancel(self, channel: str, reason: str = "") -> None:
+        """Stop the skill on one channel (``all``: every one); cancelling the base stops the walk too."""
         with self._lock:
             if channel in ("base", "all"):
                 self._walk = None
@@ -246,6 +269,7 @@ class SimDriver(RobotDriver):
                     self._end(run, "cancelled", reason or "stopped")
 
     def poll(self) -> List[SkillResult]:
+        """The skills that ended since the last call."""
         with self._lock:
             out, self._results = self._results, []
         return out
@@ -264,6 +288,9 @@ class SimDriver(RobotDriver):
 
     # -------------------------------------------------------------- time
     def wait(self, seconds: float) -> None:
+        """Let ``seconds`` of world time pass, a tick at a time: the deadman is checked, the skills
+        become the world's action, the world steps, the skills' progress is judged and the motors warm.
+        With ``realtime`` each tick also takes a tick of real time."""
         ticks = max(int(round(float(seconds) / TICK_SECONDS)), 1)
         for _ in range(ticks):
             began = time.monotonic()
@@ -282,6 +309,10 @@ class SimDriver(RobotDriver):
 
     # -------------------------------------------------------------- the body moving
     def _compose(self) -> Action:
+        """The world's ``Action`` for this tick from the skills under way: the walk's or the base
+        skill's velocity (held still while the hands work), the arm's verb, the head's turn and the
+        words. The legs keep to the owner's limits and the body file's speeds, and speed up no faster
+        than the allowed acceleration."""
         agent = self.agent
         speed, turn, accel, _ = self._limits
         # The owner's limits, and never more than its legs can: the body file's figures.
@@ -375,13 +406,17 @@ class SimDriver(RobotDriver):
                     heapq.heappush(frontier, (cost + math.dist(points[here], points[nxt]), nxt, path + [nxt]))
 
     def _base(self, run: _Run, agent, speed_limit: float, turn_limit: float):
+        """One tick of a base skill: ``turn`` towards its heading, ``sit``, ``stand`` and ``rest``
+        through the world's verb, ``walk_to`` along its route, slowing as it arrives. Returns the
+        velocity wanted, the verb and its target. A walk that has not moved for 15 ticks fails as
+        blocked, and one past 90 s as too long."""
         skill = run.skill
         run.ticks += 1
         if skill.name == "turn":
             if run.before is None:
                 run.before = agent.heading + skill.angle
             error = _wrap(run.before - agent.heading)
-            if abs(error) < 0.06:
+            if abs(error) < 0.06:                    # within about 3 degrees
                 self._end(run, "succeeded")
                 return (0.0, 0.0, 0.0), "none", None
             return (0.0, 0.0, math.copysign(min(turn_limit * skill.speed, abs(error) / TICK_SECONDS), error)), \
@@ -395,14 +430,16 @@ class SimDriver(RobotDriver):
             return (0.0, 0.0, 0.0), "none", None
         if run.path:
             run.path[-1] = goal                      # a moving target
+        # A place is reached within 0.25 m; a thing within most of the arm's reach, so a hand can get to it.
         arrive = 0.25 if skill.pose is not None else max(agent.reach * 0.8, 0.5)
         if math.dist((agent.x, agent.y), goal) <= arrive:
             self._end(run, "succeeded")
             return (0.0, 0.0, 0.0), "none", None
-        while len(run.path) > 1 and math.dist((agent.x, agent.y), run.path[0]) < 0.35:
+        while len(run.path) > 1 and math.dist((agent.x, agent.y), run.path[0]) < 0.35:   # a waypoint passed
             run.path.pop(0)
         aim = run.path[0] if run.path else goal
         error = _wrap(math.atan2(aim[1] - agent.y, aim[0] - agent.x) - agent.heading)
+        # Steer towards the next point; more than about 50 degrees off, turn on the spot first.
         wz = max(min(error * 2.5, turn_limit), -turn_limit)
         vx = speed_limit * skill.speed * max(0.0, math.cos(error)) if abs(error) < 0.9 else 0.0
         # It slows as it arrives, as a robot's navigation does: never faster than it can stop
@@ -447,6 +484,9 @@ class SimDriver(RobotDriver):
                 "open": getattr(obj, "open", None) if obj is not None else None}
 
     def _judge(self, run: _Run, agent) -> None:
+        """End a skill whose world verb is over: succeeded when the world shows what it was for (more
+        held after a grasp, less after a release or a place, a door open or closed, the posture asked
+        for, a touch the world said nothing against), else failed with the world's words for why."""
         skill, before = run.skill, run.before
         after = self._state_of(skill, agent)
         said = next((e for e in self._events if not e.startswith(("you picked", "you put", "you opened",
@@ -462,6 +502,9 @@ class SimDriver(RobotDriver):
         self._end(run, "succeeded" if ok else "failed", "" if ok else (said or "it did not work"))
 
     def _arm(self, run: _Run, agent) -> Tuple[str, Optional[str]]:
+        """One tick of an arm skill: ``reach`` waits the body's time for a touch, then succeeds when the
+        thing is within reach and not too high; the others go to the world as its verb
+        (``_timed_verb``)."""
         run.ticks += 1
         skill = run.skill
         if skill.name == "reach":
@@ -483,6 +526,9 @@ class SimDriver(RobotDriver):
         return self._timed_verb(run, agent)
 
     def _head(self, run: _Run, agent) -> Tuple[float, float]:
+        """One tick of turning the head towards ``head``'s angles or the target, within the neck's
+        limits and at most ``NECK_SPEED``. Returns the change of gaze for the world's ``look``; the
+        skill succeeds once the head is within 0.03 rad of where it was sent."""
         skill = run.skill
         run.ticks += 1
         if skill.head is not None:
@@ -495,7 +541,7 @@ class SimDriver(RobotDriver):
                 return 0.0, 0.0
             dx, dy = where[0] - agent.x, where[1] - agent.y
             yaw = _wrap(math.atan2(dy, dx) - agent.heading)
-            dz = (where[2] if len(where) > 2 else 0.8) - agent.eye_z
+            dz = (where[2] if len(where) > 2 else 0.8) - agent.eye_z      # no height: about a table's
             pitch = math.atan2(dz, math.hypot(dx, dy))
         yaw = max(min(yaw, agent.gaze_yaw_limit), -agent.gaze_yaw_limit)          # the body's neck
         pitch = max(min(pitch, agent.gaze_pitch_limit), -agent.gaze_pitch_limit)
@@ -532,11 +578,14 @@ class SimDriver(RobotDriver):
         load = {"leg_motors": 0.25 + speed / 1.0, "arm_motors": 0.15 + (0.5 if agent.holding else 0.0)}
         if resting:
             load = {k: 0.0 for k in load}
+        # Warming 0.4 deg C a second per unit of load, cooling by 1 % of the gap to the room a second.
         for part, value in load.items():
             t = self.temperatures[part]
             self.temperatures[part] = t + (0.4 * value - 0.01 * (t - self.ambient)) * dt
 
     def _position_of(self, native: Optional[str]) -> Optional[Tuple[float, float, float]]:
+        """Where the world has the thing, furniture, door or agent the driver names ``native`` (map
+        frame, with a height), or None."""
         if not native:
             return None
         world = self.world
@@ -555,6 +604,10 @@ class SimDriver(RobotDriver):
         return None
 
     def _take(self, obs) -> None:
+        """Keep an observation: its words and sounds until the next reading, its events for ``_judge``,
+        and the contacts the body feels. Another agent touching it presses on the torso with the force
+        of stopping the body's mass within a quarter second; what a hand holds is an expected contact at
+        half the grip limit."""
         self._obs = obs
         self._audio_words.extend(obs.heard)
         self._audio_sounds.extend(obs.sounds)
@@ -576,6 +629,11 @@ class SimDriver(RobotDriver):
 
     # -------------------------------------------------------------- senses
     def sense(self) -> Sensing:
+        """A robot's reading of the world: pose, measured velocity, head, posture (the world's lying is
+        ``resting``), the camera frame with what is truly in view (for the stand-in detector), the words
+        and sounds since the last reading, everyone within ``people_range`` as an all-round sensor finds
+        them, contacts, what the hand holds and how heavy it is, the world's battery, motor heat, faults
+        and the buttons."""
         with self._lock:
             agent = self.agent
             obs = self._obs

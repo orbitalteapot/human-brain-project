@@ -292,6 +292,8 @@ class RobotWorld(WorldClient):
         self.name = name
 
     def join(self, name: str, kind: str = "being", unnamed: bool = False) -> Observation:
+        """The being takes the body: start it if nothing has (``start``), give a body started under
+        another name to this one, and return the first observation. Only a being may join."""
         if kind != "being":
             raise ValueError("a robot body is a being's, not a visitor's")
         if not self.joined:
@@ -304,6 +306,8 @@ class RobotWorld(WorldClient):
         return self._observe(sensing, [])
 
     def rename(self, name: str, new: str) -> None:
+        """Call the body ``new`` from now on: the driver (when it names its body) and the raw sound kept
+        for it follow."""
         rename = getattr(self.driver, "rename", None)
         if rename is not None:
             rename(new)
@@ -312,6 +316,9 @@ class RobotWorld(WorldClient):
         self.name = new
 
     def act(self, name: str, action: Action) -> Observation:
+        """One tick: renew the heartbeat, read the body, send the skills ``action`` asks for through the
+        safety layer, put its look-up's page on its computer, let the tick pass, and return the
+        observation of the body read again."""
         began = time.monotonic()
         self._limited = False
         self.safety.beat()
@@ -341,6 +348,8 @@ class RobotWorld(WorldClient):
         return obs
 
     def leave(self, name: str) -> None:
+        """End the life in the body: close its computer, stop the safety layer and the body, disconnect
+        and close the trace. Each step runs even when one before it fails."""
         if not self.joined:
             return
         self.joined = False
@@ -356,9 +365,11 @@ class RobotWorld(WorldClient):
 
     # ------------------------------------------------------------------ the owner's
     def press_estop(self, source: str = "the owner") -> None:
+        """The owner's software emergency stop: the same as the robot's button (``SafetyLayer``)."""
         self.safety.press_estop(source)
 
     def reset_estop(self, by: str = "the owner") -> bool:
+        """A person resets a latched emergency stop; False while the button is still pressed."""
         return self.safety.reset(by)
 
     # ------------------------------------------------------------------ action -> skills
@@ -411,7 +422,9 @@ class RobotWorld(WorldClient):
             vy = vy if abs(vy) >= DEADBAND[0] else 0.0
             wz = wz if abs(wz) >= DEADBAND[1] else 0.0
             moving = bool(vx or vy or wz)
-            if moving or self._walking:
+            if moving or self._walking:               # a zero walk once, to stop the last one
+                # Held two ticks and a little: renewed every tick it never lapses between them,
+                # and a brain that stops sending stops the body within two.
                 skills.append(Skill("walk", velocity=(vx, vy, wz), ttl=2 * TICK_SECONDS + 0.1))
             self._walking = moving
         look = tuple(action.look or (0.0, 0.0))
@@ -444,6 +457,9 @@ class RobotWorld(WorldClient):
                 vy * strafe / STRAFE_SPEED, wz * turn / TURN_RATE)
 
     def _verb_skill(self, verb: str, target: Optional[Target]) -> Optional[Skill]:
+        """The skill the brain's verb asks for on ``target``, or None for no verb and for one this body
+        does not do (the being is told why). An unknown verb goes on as a skill of its own name, for the
+        safety layer and the body to refuse or do; ``sit`` on itself sits where it is."""
         if verb in ("none", ""):
             return None
         if verb in NOT_THIS_BODY:
@@ -501,7 +517,7 @@ class RobotWorld(WorldClient):
                 self._running.clear()
             elif skill.name != "say":
                 self._running[channel] = skill
-            if len(self._skills) > 400:
+            if len(self._skills) > 400:                # bounded: the oldest half is forgotten
                 for old in list(self._skills)[:200]:
                     del self._skills[old]
         return refusal is not None
@@ -528,6 +544,10 @@ class RobotWorld(WorldClient):
                 ({"rate": audio.rate, "loudness": audio.loudness}, bytes(audio.pcm)))
 
     def _observe(self, sensing: Sensing, results: List[SkillResult]) -> Observation:
+        """The ``Observation`` of a reading: what the camera saw (people among it also go to the safety
+        layer), the events in words (its own, how skills ended, the safety layer's, the body's), the
+        body felt, the clock (the simulator's, else the house's), the words and sounds kept since the
+        last, and the view, depth and calibration when asked for. Writes the trace's row."""
         seen = self.perception.seen(sensing)
         head = sensing.head
         self.safety.note_people([(head[0] + s.bearing, s.distance) for s in seen
@@ -581,6 +601,8 @@ class RobotWorld(WorldClient):
         self._events.extend(self.computer.live(posture, self._asleep, (sensing.pose.x, sensing.pose.y)))
 
     def _result_event(self, result: SkillResult) -> str:
+        """The words the being reads for how one of its skills ended (empty while it runs, when it was
+        cancelled, and for the safety layer's own skills); keeps track of what the hand holds."""
         skill = self._skills.get(result.id)
         if result.status == "succeeded" and result.name in ("release", "place") and \
                 (skill is None or skill.origin == "safety"):
@@ -611,6 +633,8 @@ class RobotWorld(WorldClient):
         return ""                                       # cancelled: the safety layer has said why
 
     def _body_events(self, sensing: Sensing) -> List[str]:
+        """What the body itself tells the being this tick: that it fell, that it dropped what it held,
+        and that the battery is low (once each time it runs low)."""
         out = []
         posture = {"resting": "lying"}.get(sensing.posture, sensing.posture)
         if posture == "fallen" and self._posture != "fallen":
@@ -659,6 +683,10 @@ class RobotWorld(WorldClient):
         return out
 
     def _body(self, sensing: Sensing) -> Body:
+        """The contract's ``Body`` for a reading: pose, posture (resting is the contract's ``lying``),
+        what it holds and touches as the tracker's ids, and the readings felt as energy, warmth, pain
+        and health (``world.sensors.Feeling``), with the need to sleep beside them. A fall is counted as
+        a fault once, as the worlds count it."""
         holding = None
         if sensing.holding:
             holding = self.perception.tracker.id_of(sensing.holding) or self._holding or "something"
@@ -768,6 +796,7 @@ class TraceWriter:
         self.closed = False
 
     def write(self, world: RobotWorld, sensing: Sensing, obs: Observation, results: List[SkillResult]) -> None:
+        """Write one tick's row (to the file, or to ``rows`` without one); nothing after ``close``."""
         if self.closed:
             return
         row = {
@@ -796,6 +825,7 @@ class TraceWriter:
             self.rows.append(row)
 
     def close(self) -> None:
+        """Stop writing and close the file."""
         self.closed = True
         if self.handle is not None:
             self.handle.close()
@@ -804,6 +834,8 @@ class TraceWriter:
 
 # ------------------------------------------------------------------ helpers
 def _driver(kind: str, options: Dict[str, Any], seed: int, view: int) -> RobotDriver:
+    """The driver a configuration's ``[driver] kind`` names: ``sim`` (the simulated body), ``ros2``, or
+    ``package.module:Class``, each built with the section's ``options``."""
     if kind == "sim":
         from .sim_driver import SimDriver
 

@@ -94,6 +94,7 @@ def read_audio(path: Path) -> Tuple[np.ndarray, int]:
 
 
 def record(seconds: float, rate: int = 16_000) -> Tuple[np.ndarray, int]:
+    """``seconds`` from the microphone (``sounddevice``) as mono float32 samples, with their rate."""
     try:
         import sounddevice
     except ImportError as error:
@@ -314,6 +315,10 @@ def sources(args, voice: bool, face: bool, log=print):
 
 
 def main(argv=None) -> int:
+    """The command line (the module docstring): check a researcher's or guest's consent, read the voice
+    samples, the face pictures and the look, enrol the person in the people memory beside ``--state``
+    (as its person, with a warm bond, or as a researcher or guest) and say what it now knows of them.
+    Returns 2 when the registry does not allow them."""
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--name", required=True, help="your name, as you will tell it")

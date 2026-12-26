@@ -39,6 +39,8 @@ def _get(url: str) -> bytes:
 
 
 def asset_name(version: str, plat: str) -> str:
+    """The release file's name for a Godot version on a platform (on Linux, for this machine's
+    processor)."""
     if plat == "windows":
         return f"Godot_v{version}-stable_win64.exe.zip"
     if plat == "linux":
@@ -50,6 +52,7 @@ def asset_name(version: str, plat: str) -> str:
 
 
 def this_platform() -> str:
+    """This machine's platform, as ``asset_name`` names them."""
     return {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
 
 
@@ -65,6 +68,8 @@ def find_binary(root: Path = BIN) -> Optional[Path]:
 
 
 def main(argv=None) -> int:
+    """The command line (the module docstring): download the release, check it against the published
+    SHA-512 and unpack it into ``bin/``. Returns 1 when nothing was installed."""
     parser = argparse.ArgumentParser(description="Download Godot for the realistic world.")
     parser.add_argument("--version", default="latest", help="e.g. 4.4.1 (default: latest stable)")
     parser.add_argument("--platform", default=this_platform(), choices=("linux", "windows", "macos"))

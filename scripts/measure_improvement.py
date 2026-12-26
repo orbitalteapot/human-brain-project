@@ -69,12 +69,15 @@ BOOKS = {"book_a.txt": "the quick brown fox jumps over the lazy dog. the old man
 
 
 def trainer(cfg, seed: int) -> LifespanTrainer:
+    """A tiny brain's trainer from ``seed``: two from one seed are twins, with identical weights."""
     torch.manual_seed(seed)
     return LifespanTrainer(Brain(cfg), cfg, torch.device("cpu"), total_steps=400,
                            curriculum=Curriculum(cfg))
 
 
 def morning(brain, improver, journal, corpus, workspace, args):
+    """One morning's measurement of a brain on the held-out items (``--morning-seed``), with the helpers
+    ``improver`` has made it."""
     config = I.ImproveConfig(n=args.n, eval_windows=args.eval_windows)
     with I.night_context(brain, journal, corpus, checkpoint=None, workspace=workspace,
                          config=config, seed=args.morning_seed) as ctx:
@@ -84,6 +87,9 @@ def morning(brain, improver, journal, corpus, workspace, args):
 
 
 def main() -> int:
+    """The command line (the module docstring): the twin brains live ``--nights`` nights, the treated
+    one improving; then the twin comparison, the means and the lived tool use are printed (and written
+    to ``--out``)."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--nights", type=int, default=4)
     parser.add_argument("--n", type=int, default=24, help="items per domain in every measurement")

@@ -134,6 +134,11 @@ class Ros2Driver(RobotDriver):
 
     # -------------------------------------------------------------- lifecycle
     def connect(self, name: str = "robot") -> None:
+        """Start the ROS 2 node: publishers for velocity, the speed limit, the heartbeat and speech; a
+        subscription per configured sensor topic keeping its newest message; action clients for
+        navigation, the head, the gripper and each configured skill; and a thread spinning them. A
+        missing action server is warned about, not fatal: its skill fails when asked. ``name`` is not
+        used (the node is ``hbp_robot_bridge``)."""
         import rclpy
         from rclpy.action import ActionClient
         from rclpy.executors import MultiThreadedExecutor
@@ -213,6 +218,7 @@ class Ros2Driver(RobotDriver):
                 node.get_logger().warn(f"no action server for {key}: that skill will fail")
 
     def disconnect(self) -> None:
+        """Stop the body, then shut the node down."""
         self.stop("disconnecting")
         if self.node is not None:
             self._executor.shutdown()
@@ -230,10 +236,15 @@ class Ros2Driver(RobotDriver):
             self._pcm.extend(bytes(message.data))
 
     def estop(self) -> bool:
+        """Whether the robot's ``estop`` topic last said pressed (False before its first message)."""
         message = self._latest.get("estop")
         return bool(message.data) if message is not None else False
 
     def sense(self) -> Sensing:
+        """The newest message of each topic as one ``Sensing``: the pose from tf, the velocity from
+        odometry, the head's joint angles, posture, the camera, the words and raw sound since the last
+        call, people all round, the robot's own detections, contact forces, the wrist's load, battery,
+        faults and temperatures (diagnostics), and the e-stop and resume buttons."""
         with self._lock:
             latest = dict(self._latest)
             words, self._words = self._words, []
@@ -267,12 +278,13 @@ class Ros2Driver(RobotDriver):
         sensing.contacts = contacts
         wrist = latest.get("wrist")
         if wrist is not None:
+            # A load pulls the wrist down (-z): newtons over g are kilograms; past 50 g it holds something.
             sensing.payload = max(-wrist.wrench.force.z / 9.81, 0.0)
             sensing.holding = "held" if sensing.payload > 0.05 else None
         battery = latest.get("battery")
         if battery is not None:
             sensing.battery = float(battery.percentage)
-            sensing.charging = int(battery.power_supply_status) == 1
+            sensing.charging = int(battery.power_supply_status) == 1     # POWER_SUPPLY_STATUS_CHARGING
         diagnostics = latest.get("diagnostics")
         if diagnostics is not None:
             for status in diagnostics.status:
@@ -297,17 +309,21 @@ class Ros2Driver(RobotDriver):
 
             t = self._tf.lookup_transform(self.map_frame, self.base_frame, Time())
             q = t.transform.rotation
-            heading = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+            heading = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))   # yaw
             return Pose(t.transform.translation.x, t.transform.translation.y, heading)
         except Exception:  # noqa: BLE001 — not localised yet: the safety layer's area rules see (0, 0)
             return Pose()
 
     def _camera(self, latest: Dict[str, Any], head: Tuple[float, float]) -> Optional[CameraFrame]:
+        """The newest colour image (``rgb8`` or ``bgr8``; another encoding gives no colour) and aligned
+        depth (``16UC1`` millimetres or ``32FC1`` metres) as a ``CameraFrame``, its field of view from
+        the camera's intrinsics when known; None before the first image."""
         image, info = latest.get("color"), latest.get("camera_info")
         if image is None:
             return None
-        hfov = vfov = math.radians(69.0)
+        hfov = vfov = math.radians(69.0)          # until camera_info: a common RGB-D camera's width
         if info is not None and info.k[0] > 0:
+            # k is the intrinsic matrix row by row: k[0] = fx, k[4] = fy (pixels).
             hfov = 2.0 * math.atan(info.width / (2.0 * info.k[0]))
             vfov = 2.0 * math.atan(info.height / (2.0 * info.k[4]))
         color = bytes(image.data) if image.encoding == "rgb8" else None
@@ -328,6 +344,9 @@ class Ros2Driver(RobotDriver):
                            head=head, stamp=time.monotonic())
 
     def _detections(self, message) -> Optional[List[Detection]]:
+        """The robot's own detector's ``Detection3DArray`` as ``Detection``\\ s: each one's best
+        hypothesis, placed by its box's centre in the camera's optical frame (x right, y down, z ahead);
+        None when the robot runs no detector."""
         if message is None:
             return None
         out = []
@@ -338,12 +357,15 @@ class Ros2Driver(RobotDriver):
             p = detection.bbox.center.position                       # camera optical frame
             distance = math.sqrt(p.x * p.x + p.y * p.y + p.z * p.z)
             out.append(Detection(kind=best.hypothesis.class_id, confidence=float(best.hypothesis.score),
+                                 # bearing positive left, elevation positive up: against x and y
                                  bearing=math.atan2(-p.x, p.z), elevation=math.atan2(-p.y, math.hypot(p.x, p.z)),
                                  distance=distance, track=detection.id or None))
         return out
 
     # -------------------------------------------------------------- commands
     def limit(self, speed: float, turn: float, acceleration: float, grip: float) -> None:
+        """Keep the limits for the skills' goals and send the speed limit to the navigation stack (in
+        m/s, not a percentage)."""
         self._limits = (float(speed), float(turn), float(acceleration), float(grip))
         if self.node is not None:
             message = self._types["SpeedLimit"]()
@@ -352,6 +374,8 @@ class Ros2Driver(RobotDriver):
             self._pub["speed_limit"].publish(message)
 
     def heartbeat(self, deadline: float) -> None:
+        """Publish the heartbeat for the robot's own deadman, the deadline in its ``frame_id``
+        (``deadline=0.600``)."""
         if self.node is None:
             return
         message = self._types["Header"]()
@@ -360,6 +384,9 @@ class Ros2Driver(RobotDriver):
         self._pub["heartbeat"].publish(message)
 
     def start(self, skill: Skill) -> None:
+        """Begin a skill: a stop stops everything; a walk is published as a velocity; words go to the
+        speaker and succeed at once; any other replaces the skill on its channel and goes to its action
+        server as a goal (and fails at once when no goal can be built for it)."""
         if skill.name == "stop":
             self.stop("asked to stop")
             return
@@ -384,6 +411,12 @@ class Ros2Driver(RobotDriver):
             self._channel[skill.channel] = skill.id
 
     def _goal(self, skill: Skill):
+        """The action client's key and the goal for ``skill``: a configured skill action, its goal
+        fields filled from the configuration's templates (``{native}``, ``{kind}``, ``{force}``,
+        ``{text}``, ``{speed}``); else navigation for ``walk_to`` (stopping ``approach`` metres short of
+        a thing), a spin for ``turn``, the head for ``look_at`` (a point 2 m away along a head angle)
+        and the gripper for ``grasp`` and ``release``. Raises ``LookupError`` for a skill no server does
+        or a target with no known place."""
         if f"skill:{skill.name}" in self._clients:
             spec = self.skill_actions[skill.name]
             goal = self._action_types[f"skill:{skill.name}"].Goal()
@@ -443,6 +476,7 @@ class Ros2Driver(RobotDriver):
         pose.header.stamp = self.node.get_clock().now().to_msg()
         pose.pose.position.x, pose.pose.position.y = float(position[0]), float(position[1])
         pose.pose.position.z = float(position[2]) if len(position) > 2 else 0.0
+        # A rotation by ``heading`` about z, as a quaternion.
         pose.pose.orientation.z, pose.pose.orientation.w = math.sin(heading / 2.0), math.cos(heading / 2.0)
         return pose
 
@@ -452,6 +486,8 @@ class Ros2Driver(RobotDriver):
         self._pub["cmd_vel"].publish(message)
 
     def poll(self) -> List[SkillResult]:
+        """Skills that ended since the last call: goals the robot refused, and those whose result came
+        back, judged by ``_judge``."""
         with self._lock:
             for ident, (skill, future, started) in list(self._goals.items()):
                 handle = future.result() if future.done() else None
@@ -491,6 +527,8 @@ class Ros2Driver(RobotDriver):
         self._results.append(SkillResult(ident, skill.name, status, reason, _tid(skill), seconds))
 
     def cancel(self, channel: str, reason: str = "") -> None:
+        """Cancel the goals on ``channel`` (``all``: every one), each ending ``cancelled``; stopping the
+        base also sends a zero velocity."""
         with self._lock:
             idents = [i for c, i in self._channel.items() if channel in (c, "all")]
             for ident in idents:
@@ -503,6 +541,7 @@ class Ros2Driver(RobotDriver):
             self._twist(0.0, 0.0, 0.0)
 
     def stop(self, reason: str = "") -> None:
+        """Send a zero velocity and cancel every goal."""
         if self.node is not None:
             self._twist(0.0, 0.0, 0.0)
         self.cancel("all", reason or "stopped")

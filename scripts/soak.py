@@ -107,15 +107,20 @@ class SimClock:
         return self._sim + dt.timedelta(seconds=(time.monotonic() - self._real) * self.ratio)
 
     def now(self) -> dt.datetime:
+        """The simulated time now."""
         with self._lock:
             return self._current()
 
     def set_ratio(self, ratio: float) -> None:
+        """Run simulated time at ``ratio`` simulated seconds a real second from now on, from the time it
+        is now."""
         with self._lock:
             self._sim, self._real, self.ratio = self._current(), time.monotonic(), float(ratio)
 
     @contextlib.contextmanager
     def paused(self):
+        """A context in which simulated time stands still (pauses nest); it runs on from where it
+        stopped."""
         with self._lock:
             if not self._paused:
                 self._sim = self._current()
@@ -151,6 +156,8 @@ class LogTap:
         threading.excepthook = self._thread_exception
 
     def line(self, text: str) -> None:
+        """Write one complete line to the log and count it by the trouble it looks like (the soak's own
+        progress lines are not counted)."""
         with self._lock:
             self.file.write(text)
             if text.startswith(("[soak] night", "[soak] day")):
@@ -167,6 +174,7 @@ class LogTap:
         print(f"[soak] exception in thread {getattr(info.thread, 'name', '?')}:\n{text}", file=sys.stderr)
 
     def take(self) -> Dict[str, Any]:
+        """The day's trouble counts and sample lines, cleared for the next day."""
         with self._lock:
             out = {"counts": dict(self.counts), "samples": {k: list(v) for k, v in self.samples.items()}}
             self.counts.clear()
@@ -174,16 +182,19 @@ class LogTap:
         return out
 
     def close(self) -> None:
+        """Give back the standard streams and the thread exception hook, and close the log."""
         sys.stdout, sys.stderr = self.stdout, self.stderr
         threading.excepthook = self._excepthook
         self.file.close()
 
 
 class _Stream:
+    """A standard stream that writes where it did and hands each complete line to the ``LogTap`` too."""
     def __init__(self, tap: LogTap, original):
         self.tap, self.original, self._pending = tap, original, ""
 
     def write(self, text: str) -> int:
+        """Write ``text`` through, and pass on the complete lines among what has come so far."""
         self.original.write(text)
         self._pending += text
         if "\n" in self._pending:
@@ -192,16 +203,20 @@ class _Stream:
         return len(text)
 
     def flush(self) -> None:
+        """Flush the stream underneath."""
         self.original.flush()
 
     def isatty(self) -> bool:
+        """Never a terminal: what is written also goes into the log file."""
         return False
 
     def fileno(self) -> int:
+        """The descriptor of the stream underneath (for code that writes to it directly)."""
         return self.original.fileno()
 
 
 def say(text: str) -> None:
+    """Print one of the soak's own lines (``[soak] ...``) at once."""
     print(f"[soak] {text}", flush=True)
 
 
@@ -385,6 +400,8 @@ def watched(living) -> Dict[str, Any]:
 
 
 def object_types(top: int = 25) -> Dict[str, int]:
+    """The ``top`` most numerous kinds of Python object alive (after a collection), with ``_all``: them
+    all."""
     gc.collect()
     counts = collections.Counter(type(o).__name__ for o in gc.get_objects())
     counts["_all"] = sum(counts.values())
@@ -401,6 +418,8 @@ class RecordReader:
         self.offsets: Dict[str, int] = {}
 
     def new_rows(self) -> List[Dict[str, Any]]:
+        """The rows appended to the record's day files since the last call (complete lines only), each
+        with its size in ``_bytes``; a file rewritten smaller (forgetting) is read again from its start."""
         rows = []
         for path in sorted((self.root / "days").glob("*.jsonl")):
             start = self.offsets.get(path.name, 0)
@@ -451,9 +470,11 @@ class Served:
 
     @property
     def url(self) -> str:
+        """Where the API is served."""
         return f"http://127.0.0.1:{self.port}"
 
     def stop(self) -> None:
+        """Ask the server to exit and wait for its thread (up to 15 s)."""
         self.server.should_exit = True
         self.thread.join(timeout=15)
 
@@ -476,6 +497,9 @@ def forget_served_apps() -> None:
 
 # ------------------------------------------------------------------ the soak
 class Soak:
+    """The soak itself (the module docstring): its folders under ``--out``, the simulated clock, the
+    life with its research API, and the results of the day being lived (``day``) until they are
+    measured."""
     def __init__(self, opts):
         self.opts = opts
         self.out = Path(opts.out).resolve()
@@ -512,6 +536,9 @@ class Soak:
 
     # -------------------------------------------------------------- set-up
     def prepare(self) -> None:
+        """Set up a fresh home under ``--out``: the books and the film library, a new tiny brain's
+        checkpoint, a clone of this repository for the gate, the writer process with ``--recorder``, and
+        the two researchers registered with their consent."""
         import torch
 
         from brain import Brain
@@ -550,6 +577,8 @@ class Soak:
             assert code == 0, f"could not register {name}"
 
     def args(self):
+        """The life's command line, as ``live_in_world.py`` parses it, for the soak's life (the
+        in-process world, its research record, the night compressed into ``--night-minutes``)."""
         import live_in_world
 
         argv = ["--world", "inprocess", "--checkpoint", str(self.ck), "--state", str(self.state),
@@ -564,6 +593,8 @@ class Soak:
 
     # -------------------------------------------------------------- the writer process
     def start_recorder(self) -> None:
+        """Start the record's writer process on ``rec.sock`` (its output in ``recorder.log``) and wait
+        for its socket; raises when it does not come up within a minute."""
         if self.socket.exists():
             self.socket.unlink()
         log = open(self.out / "recorder.log", "a")
@@ -581,6 +612,7 @@ class Soak:
         say(f"the record's writer runs as pid {self.recorder.pid}")
 
     def stop_recorder(self) -> None:
+        """Stop the writer process (SIGTERM, then a kill after 30 s)."""
         if self.recorder is None:
             return
         self.recorder.send_signal(signal.SIGTERM)
@@ -616,6 +648,9 @@ class Soak:
 
     # -------------------------------------------------------------- the life
     def start_life(self) -> None:
+        """Start the life in the soak's one world (kept across restarts, on the simulated clock), its
+        night on that clock and the self-change attempts inside its improve phase, and serve its
+        research API; a client of the API is kept for the day's work."""
         import torch
 
         import live_in_world
@@ -646,6 +681,8 @@ class Soak:
         say(f"living as {living.being.name}; research API on {self.served.url}")
 
     def stop_life(self, reason: str) -> None:
+        """Save the life and close it, then stop its API and its record (even when saving fails), and
+        let go of what FastAPI's caches keep of it."""
         living = self.living
         if living is None:
             return
@@ -665,6 +702,8 @@ class Soak:
 
     # -------------------------------------------------------------- self-change at night
     def _with_selfchange(self, phases: Dict[str, Callable]) -> Dict[str, Callable]:
+        """The night's phases with the improve phase wrapped: the self-change attempts run first, inside
+        its budget, and the improve phase gets the time left (at least 3 s)."""
         improve = phases.get("improve")
         if improve is None:
             return phases
@@ -682,6 +721,10 @@ class Soak:
         return phases
 
     def selfchange_attempts(self) -> None:
+        """One night's attempts through the gate, on the clone: on odd nights a new test of its own
+        (applied) and a rewrite of the record's chain (refused: a protected file); on even nights the
+        oldest applied change undone and a test that fails (rejected). What the gate decided goes into
+        the day's results."""
         from brain.guard.selfchange import SelfChange
 
         self.night_number += 1
@@ -725,6 +768,10 @@ class Soak:
 
     # -------------------------------------------------------------- the day's work
     def battery(self) -> None:
+        """The daily battery (``protocol battery``) on a fork of the newest checkpoint, its measures
+        delivered into the live record through the API. Its night window is set twelve hours from the
+        house's real clock, so that it is never refused as night-time, and it may run until nearly the
+        same time tomorrow."""
         from brain.research import protocol as P
         from brain.research.targets import battery_command
 
@@ -745,6 +792,7 @@ class Soak:
         self.day["battery"] = {"code": code, "seconds": round(time.monotonic() - began, 1)}
 
     def anchor(self) -> None:
+        """Append the record's newest hash to the 'other machine' folder, then check the anchors."""
         from brain.research.anchor import Folder, check, default_local, push
 
         began = time.monotonic()
@@ -754,6 +802,9 @@ class Soak:
                               "said": (said + said2)[-2:]}
 
     def protocol(self) -> None:
+        """Run the day's protocol (the next of ``PROTOCOLS``; ``film-together`` only with a library) at
+        smoke length on a fork of the life's checkpoint, saved first; a failure is logged and the day
+        goes on."""
         from brain.research import protocol as P
         from brain.research.fork import Experiment, Source
         from brain.research.targets import ForkTarget, life_snapshot
@@ -778,9 +829,11 @@ class Soak:
         self.day["protocol"] = result
 
     def name_it(self) -> None:
+        """Its owner gives it its name."""
         self.visit("Owner", "your name is Nova")
 
     def visit(self, who: str, text: str) -> None:
+        """``who`` comes into the world (if not there), stands 0.8 m from the being and says ``text``."""
         world, me = self.world, self.living.being.name
         if who not in world.names:
             world.join(who, "visitor")
@@ -789,10 +842,15 @@ class Soak:
         world.say(who, text)
 
     def leave(self, who: str) -> None:
+        """``who`` leaves the world, if there."""
         if who in self.world.names:
             self.world.leave(who)
 
     def begin_session(self) -> None:
+        """The day's visit begins through the API: a session with the researchers still taking part
+        (learned from on odd days, not on even days) and a ``start`` marker. After the withdrawal, the
+        one who withdrew is first asked into a session, which must be refused; whether it was goes into
+        the day's results."""
         from brain.research.client import ResearchAPIError
 
         people = [STAYS] + ([] if self.withdrawn else [LEAVES])
@@ -818,6 +876,8 @@ class Soak:
         self.day["sessions"]["learn"] = learn
 
     def during_session(self) -> None:
+        """One tick of the visit: every ``--talk-every`` ticks the next researcher says their next line,
+        and every fifth time the state and alerts are polled, as a page would."""
         session = self.session
         if session is None:
             return
@@ -832,11 +892,14 @@ class Soak:
             self.client.alerts()
 
     def mid_session(self) -> None:
+        """The visit's ``middle`` marker, and a note."""
         if self.session is not None:
             self.client.mark("middle", note="halfway")
             self.client.note("it watched the window for a while")
 
     def end_session(self) -> None:
+        """The visit ends: an ``end`` marker, the session ended (or found already ended by a welfare
+        rule), the researchers leave the world, and the session's results are kept."""
         from brain.research.client import ResearchAPIError
 
         session, self.session = self.session, None
@@ -879,6 +942,8 @@ class Soak:
         say(f"withdrawal: code {code}; their name or words still found in {found or 'nothing'}")
 
     def scan_for_leaver(self) -> Dict[str, List[str]]:
+        """Every file in every store (the registry aside) that still holds the name or the words of the
+        one who withdrew, by store (the first eight of each)."""
         needles = [LEAVES.encode()] + [line.encode() for line in LEAVER_LINES]
         found: Dict[str, List[str]] = {}
         places = {"record": self.record_root, "checkpoints": self.ck.parent, "journal": self.journal.parent,
@@ -900,6 +965,8 @@ class Soak:
 
     # -------------------------------------------------------------- living a day
     def agenda(self, date: dt.date) -> List:
+        """The day's work at its simulated times, in order: ``(when, name, work, pause the clock)``;
+        with its naming on day 1 and the withdrawal on ``--withdraw-day``."""
         at = lambda h, m=0: dt.datetime.combine(date, dt.time(h, m))          # noqa: E731
         items = [(at(7), "battery", self.battery, True), (at(8), "anchor", self.anchor, True),
                  (at(10), "session", self.begin_session, False), (at(10, 30), "mid", self.mid_session, False),
@@ -969,6 +1036,8 @@ class Soak:
 
     # -------------------------------------------------------------- measuring
     def measure(self) -> Dict[str, Any]:
+        """Measure the day just lived with the clock paused (the module docstring's list), append it to
+        ``days.jsonl`` and say the headline numbers; returns the row."""
         from brain.research.record import verify
 
         living = self.living
@@ -1050,6 +1119,8 @@ class Soak:
         return row
 
     def night_summary(self, nights: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """The night from its rows: each phase's minutes against its budget, those over it (by more than
+        10 % and 3 s), and what the night's report kept and saved."""
         phases = {}
         over = []
         for data in nights:
@@ -1066,6 +1137,9 @@ class Soak:
 
     # -------------------------------------------------------------- the whole soak
     def run(self) -> int:
+        """The whole soak (``_run``) with its output logged; whatever happens, the life and the writer
+        process are stopped and the log closed. Returns 0 when the record's chain and its anchors check
+        out."""
         self.out.mkdir(parents=True, exist_ok=True)
         self.tap = LogTap(self.out / "soak.log")
         try:
@@ -1079,6 +1153,9 @@ class Soak:
                 self.tap.close()
 
     def _run(self) -> int:
+        """Prepare, grow, then live day after day (each one measured) until ``--days`` or ``--hours``
+        are spent; then stop, check the record's chain and anchors, and write ``summary.json`` and the
+        table."""
         from brain.research.record import verify
 
         say(f"soak in {self.out}: day {self.opts.day_minutes} min, night {self.opts.night_minutes} min, "
@@ -1122,6 +1199,7 @@ class Soak:
 
 # ------------------------------------------------------------------ the table
 def write_table(out: Path) -> str:
+    """The days in ``days.jsonl`` as a Markdown table, written to ``table.md``; returns it."""
     days = [json.loads(line) for line in (out / "days.jsonl").read_text().splitlines() if line.strip()]
     days = [d for d in days if d.get("day")]
     head = ("| day | wall min | RSS MB (trimmed) | fds | thr | ticks/s | awake ticks | record MB | lifelog MB | "
@@ -1155,6 +1233,7 @@ def write_table(out: Path) -> str:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """The command line's options."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, required=True, help="where everything goes (data, logs, the table)")
     parser.add_argument("--hours", type=float, default=2.5, help="wall-clock budget; the day in progress finishes")
@@ -1174,6 +1253,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
+    """The command line (the module docstring); ``--table`` only writes the table. SIGTERM stops a soak
+    as Ctrl-C does."""
     opts = build_parser().parse_args(argv)
     if opts.table:
         print(write_table(Path(opts.out)))

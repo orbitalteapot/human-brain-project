@@ -32,6 +32,8 @@ pd.set_option("display.max_columns", 12)
 
 
 def main(argv=None) -> int:
+    """The worked example (the module docstring), step by step, printed as it goes; everything it writes
+    goes under ``--out``, which it replaces."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--out", type=Path, default=Path("outputs/research-example"),
                         help="where the synthetic record, the export and the reports go (replaced)")

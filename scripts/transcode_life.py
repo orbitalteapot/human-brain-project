@@ -68,8 +68,8 @@ that serves vision.
 decodes a frame, so no video is transcoded at all: each file becomes its 16 kHz mono
 sound in an MP4 with no video stream (15-30 MB an hour at 32-64 kbit/s AAC — 2.5-5 TB
 for the 175,000-hour life, against ~14 TB at 128p), with the transcript beside it, which
-is everything a hearing-only brain's loader reads. With ``--modalities text`` there is nothing to transcode: that brain lives by
-reading, and refuses here.
+is everything a hearing-only brain's loader reads. With ``--modalities text`` there is
+nothing to transcode: that brain lives by reading, and refuses here.
 
 This is lossy and it does not touch the originals. Keep them.
 """
@@ -112,20 +112,26 @@ def archive_estimate(height: int, hours: float = LIFE_HOURS) -> float:
     pixels**0.75 at a fixed CRF from the measured 128p figure, plus the audio."""
     video = VIDEO_BYTES_PER_HOUR_128 * ((height / 128) ** 2) ** 0.75
     return hours * (video + AUDIO_BYTES_PER_HOUR)
+
+
+#: Links the archive might be shipped over, and their bytes a second (``shipping_warning``).
 LINKS = (("1 GbE", 125e6), ("10 GbE", 1.25e9), ("Wi-Fi", 40e6))
 #: Shipped bytes held for devices at once (each in flight until its result is back).
 MAX_INFLIGHT_BYTES = 2 << 30
 
 
 def ffmpeg_available() -> bool:
+    """Whether ``ffmpeg`` is on the PATH."""
     return shutil.which("ffmpeg") is not None
 
 
 def target_for(source: Path, root: Path, out: Path) -> Path:
+    """Where a source file's transcoded copy goes: the same place under ``out``, as ``.mp4``."""
     return (out / source.relative_to(root)).with_suffix(".mp4")
 
 
 def partial_for(destination: Path) -> Path:
+    """The temporary name a transcode is written under until it is checked and moved into place."""
     return destination.with_suffix(".part.mp4")
 
 
@@ -188,6 +194,7 @@ def _probe_ffmpeg(path: Path) -> Dict[str, Optional[int]]:
 
 
 def has_audio(source: Path) -> Optional[bool]:
+    """Whether the source has a sound stream; None when it cannot be probed here."""
     try:
         return probe(source)["rate"] is not None
     except Exception:
@@ -347,6 +354,8 @@ class Progress:
         self.errors: List[dict] = []
 
     def add(self, result: dict, device: str, source_bytes: int) -> None:
+        """Count one finished file, done by ``device`` from ``source_bytes`` read; a failure is kept for
+        the report."""
         self.done += 1
         if result.get("error"):
             self.failed += 1
@@ -359,6 +368,7 @@ class Progress:
         row["out"] += result.get("bytes", 0)
 
     def due(self) -> bool:
+        """Whether a progress line is due (every ``every`` seconds, and at the last file)."""
         now = time.time()
         if now - self.last >= self.every or self.done == self.total:
             self.last = now
@@ -366,6 +376,8 @@ class Progress:
         return False
 
     def line(self) -> str:
+        """One progress line: done and left, failures, files a minute, hours left, and each device's
+        pace."""
         elapsed = max(time.time() - self.started, 1e-6)
         rate = self.done / elapsed
         left = self.total - self.done
@@ -380,6 +392,7 @@ class Progress:
                 + (f" · {per}" if per else ""))
 
     def table(self) -> str:
+        """Each device's files, bytes in and out, and pace, as a table."""
         elapsed = max(time.time() - self.started, 1e-6)
         rows = [f"  {'device':<16} {'files':>7} {'in GB':>9} {'out GB':>8} "
                 f"{'files/min':>9} {'MB/s in':>8}"]
@@ -391,6 +404,7 @@ class Progress:
 
 
 def report_failures(errors: Sequence[dict]) -> None:
+    """Print the files that failed (the first ten, and how many more); nothing when none did."""
     if not errors:
         return
     print(f"  {len(errors):,} failed (a re-run tries them again):")
@@ -511,6 +525,7 @@ def run_distributed(files: List[Path], args, coordinator) -> List[dict]:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """The command line's options."""
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -552,6 +567,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[Sequence[str]] = None, *, coordinator=None) -> int:
+    """The command line (the module docstring): check the options and ffmpeg, then transcode every file
+    here (``run_local``) or here and on the enrolled devices (``run_distributed``), and report. Returns
+    1 when any file failed. ``coordinator``: a running one to use (the tests'); else ``--distributed``
+    starts the owner's."""
     args = build_parser().parse_args(argv)
     from brain.config import parse_modalities
 

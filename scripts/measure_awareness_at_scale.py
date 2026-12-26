@@ -282,6 +282,10 @@ def in_training_auroc(felt_path: Path, steps: int) -> Optional[dict]:
 # ------------------------------------------------------------------ the battery
 def injection(trainer, cfg, film: Path, senses: bool, seed: int, moments, null_draws: int,
               trained) -> dict:
+    """The injection test on one brain, senses on or off: trials at ``moments`` of every kind in every
+    stream, scored by ``brain/eval/awareness.py`` (``trained``: the kinds it trained on, told apart from
+    the held-out ones). Keeps each trial's disturbance reading, clean and injected, and the readers'
+    out-of-fold scores, for ``record``."""
     session = session_for(trainer, cfg, film, senses)
     trials = injection_trials(session, moments, kinds=KINDS, strength=1.0, seed=seed)
     result = injection_awareness(trials, seed=seed, null_draws=null_draws, trained_kinds=trained,
@@ -328,6 +332,8 @@ def conversation(trainer, cfg, film: Path, seed: int, decisions: int = 120, max_
 
 def evaluate(trainer, cfg, data, seed: int, moments, null_draws: int, both_senses: bool,
              decisions: int, max_turns: int, log=print) -> dict:
+    """The battery on one brain: injection with the senses on (and off, when ``both_senses``), then the
+    conversation and its three tests; each part's time and result lines are logged."""
     trained = tuple(cfg.introspection_kinds) if cfg.introspection_rate > 0 else ()
     out = {}
     for senses in ((True, False) if both_senses else (True,)):
@@ -346,6 +352,10 @@ def evaluate(trainer, cfg, data, seed: int, moments, null_draws: int, both_sense
 
 
 def run(args) -> int:
+    """``train``: train one seed (resuming from its checkpoint, within ``--hours``), run the battery on
+    it and on its untrained twin, and write ``seed-N.json`` (``seed-N.partial.json`` once the trained
+    half is done). With the hidden ``--until`` (the tests'), it returns after training while steps
+    remain."""
     torch.set_num_threads(args.threads)
     out = Path(args.out)
     data = write_data(out / "data", args.film_seconds)
@@ -430,6 +440,7 @@ def record(paths: Sequence[Path], root: Path, pause: float = 0.002) -> dict:
 
 
 def main(argv=None) -> int:
+    """The command line: ``train`` (``run``) or ``record``."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     t = sub.add_parser("train", help="train one seed (resuming), then run the battery on it and on it untrained")

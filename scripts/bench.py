@@ -97,6 +97,7 @@ def best(run: Callable[[], None], repeats: int, clock: Clock) -> float:
 
 
 def say(text: str) -> None:
+    """Print a line at once (each part takes a while: its lines show as they come)."""
     print(text, flush=True)
 
 
@@ -115,6 +116,7 @@ def make_config(args):
 
 
 def new_checkpoint(cfg, device, folder: Path) -> Path:
+    """A new brain of ``cfg``'s saved as a life's first checkpoint under ``folder``; returns its path."""
     import torch
 
     from brain import Brain
@@ -155,6 +157,8 @@ def make_living(args, cfg, device, folder: Path):
 
 # ------------------------------------------------------------------ parts
 def bench_world(args, clock: Clock) -> Dict[str, Any]:
+    """The ``world`` part: ticks a second of the reference world in each case (the module docstring),
+    the best of ``--repeats`` runs, each after 50 untimed ticks to settle in."""
     from world import Action, World
 
     cases = [
@@ -187,6 +191,8 @@ def bench_world(args, clock: Clock) -> Dict[str, Any]:
 
 
 def bench_life(args, clock: Clock, device) -> Dict[str, Any]:
+    """The ``life`` part: milliseconds a life's tick takes end to end after 30 untimed ticks, with the
+    world's and the brain's share in wall time."""
     cfg = make_config(args)
     folder = Path(tempfile.mkdtemp(prefix="bench-life-", dir=args.tmp))
     living = make_living(args, cfg, device, folder)
@@ -205,6 +211,8 @@ def bench_life(args, clock: Clock, device) -> Dict[str, Any]:
 
 
 def bench_accelerated(args, clock: Clock, device) -> Dict[str, Any]:
+    """The ``accelerated`` part: seconds one accelerated step takes with ``--beings`` copies of the
+    house, the clock swept from morning to evening across the steps."""
     import torch
 
     from brain import Brain
@@ -236,6 +244,9 @@ def bench_accelerated(args, clock: Clock, device) -> Dict[str, Any]:
 
 
 def bench_night(args, device) -> Dict[str, Any]:
+    """The ``night`` part: a life lives ``--night-ticks`` ticks and is told ``TOLD`` (in its journal);
+    then each phase of its night runs on its share of ``--night-minutes``. Gives each phase's budget,
+    wall and CPU seconds, and its summary."""
     import torch
 
     from brain.embodiment.night import EMBODIED_PHASES
@@ -271,6 +282,8 @@ def bench_night(args, device) -> Dict[str, Any]:
 
 
 def godot_binary(given: Optional[str]) -> Optional[str]:
+    """The Godot binary to run: ``given``, else ``$GODOT_BIN``, ``godot`` or ``godot4`` on the PATH,
+    else the one ``get_godot.py`` put in ``world/realistic/bin``; None when there is none."""
     candidates = [given, os.environ.get("GODOT_BIN"), shutil.which("godot"), shutil.which("godot4")]
     sys.path.insert(0, str(REPO / "world" / "realistic"))
     try:
@@ -286,6 +299,9 @@ def godot_binary(given: Optional[str]) -> Optional[str]:
 
 
 def bench_godot(args) -> Dict[str, Any]:
+    """The ``godot`` part: the realistic world started headless in lockstep (or under ``xvfb-run`` with
+    a view) and a being acting at once: ticks a second, the median act, and the world's own step and
+    observation times from its ``TIMING`` lines. Skipped without a Godot binary."""
     from world.api import Action
     from world.realistic_client import RealisticWorld
 
@@ -365,6 +381,8 @@ def _listening(port: int) -> bool:
 
 # ------------------------------------------------------------------ main
 def main(argv: Optional[List[str]] = None) -> int:
+    """The command line (the module docstring): run the parts asked for, print their numbers, and write
+    them to ``--json`` as well when asked."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("parts", nargs="*", choices=PARTS, default=[],
                         help=f"what to measure (default: all of {', '.join(PARTS)})")
