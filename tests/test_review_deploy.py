@@ -1023,3 +1023,59 @@ def test_after_a_move_the_old_machines_copy_is_never_acted_on_as_the_life(tmp_pa
     removed = {c[-1] for c in real.ran if c[:3] == ["docker", "volume", "rm"]}
     assert removed == {"hbp_life-home", "hbp_selfchange-state", "hbp_record", "hbp_record-home"}   # the gateway's kept
     assert volumes.moved_away(home)["brain"]["to"] == "bigbox"                    # still never started here
+
+
+# ------------------------------------------------------------------ the world, moved off a one-machine install
+def test_a_world_moved_off_one_machine_is_reached_through_the_door(tmp_path, monkeypatch):
+    """On one machine (./hbp setup all) the life reaches its world beside it by name, and nothing could
+    point it elsewhere: after ./hbp move world BIGBOX the world's containers were kept down here, the door
+    had no relay (one machine: no world target), the life's ``world`` named the one beside it that no
+    longer ran, and ./hbp visit and the speech recogniser kept to this machine: the life had no world. Now
+    the move checks first that the machine resolves to a home address (else it refuses, saying the command
+    that gives it), records it (``spark.world``), and ./hbp up here makes the life reach it through the door,
+    the speech recogniser answer the home network, ./hbp visit go there, and the nightly backup leave the
+    copy kept here out."""
+    pytest.importorskip("yaml")
+    import test_wiring
+    from brain.console import volumes
+
+    cfg = _set_up_the_pc(tmp_path, monkeypatch)
+    home = tmp_path / "hbp"
+
+    def resolver(table):
+        def resolve(host, port):
+            if host not in table:
+                raise OSError("no such name")
+            return [(2, 1, 6, "", (table[host], port))]
+        return resolve
+
+    # Refused, saying how, where the machine does not resolve to the home network from here.
+    for table in ({}, {"bigbox": "93.184.216.34"}):
+        address, why = volumes.world_address(cfg, "bigbox", resolver(table))
+        assert not address and "./hbp setup all --world ADDRESS" in why and "./hbp move world bigbox" in why
+    assert volumes.world_address(cfg, "bigbox", resolver({"bigbox": "192.168.1.30"})) == ("bigbox", "")
+    _run(tmp_path, monkeypatch, "setup", "all", "--world", "192.168.1.30", "--no-build")       # its address given
+    cfg = hbp.load(home)
+    assert volumes.world_address(cfg, "bigbox", resolver({"192.168.1.30": "192.168.1.30"})) == ("192.168.1.30", "")
+    before = test_wiring.render(dict(cfg, _home=str(home)), home)
+    assert before["services"]["asr"]["ports"] == ["127.0.0.1:8300:8300"]
+
+    # Moved (the move's own steps here: the settings, then ./hbp up).
+    volumes.mark_moved(home, "world", "bigbox", "w1")
+    volumes.after_world_move(hbp, home, "192.168.1.30")
+    cfg = hbp.load(home)
+    cfg["_home"] = str(home)
+    deployed = test_wiring.render(cfg, home)
+    gateway = hbp.net_hosts(cfg["nets"]["life"])[0]
+    assert f"listen {gateway}:8800; allow {cfg['nets']['life']}; deny all; proxy_pass 192.168.1.30:8800;" in deployed["door"]
+    life = deployed["services"]["life"]
+    assert deployed["env"]["HBP_WORLD_ALIAS"] == "world" and f"world:{gateway}" in life["extra_hosts"]
+    assert life["environment"]["WORLD"] == "ws://world:8800"
+    assert deployed["services"]["asr"]["ports"] == ["0.0.0.0:8300:8300"]      # the world there asks it
+    assert hbp.visit_world(cfg) == "192.168.1.30:8800"
+    assert "world-home" not in hbp.backup_volumes(cfg)
+    cfg["backup"]["to"] = "kari@nas:/b"
+    assert "compose.backup-world.yaml" not in [p.name for p in hbp.compose_files(cfg)]
+    _, ran = _run(tmp_path, monkeypatch, "up")
+    up = next(c for c in ran if "up" in c and "-d" in c)
+    assert "world=0" in up and "people=0" in up and "life=0" not in up

@@ -22,7 +22,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from . import move as MV
 from .. import placement as P
@@ -478,10 +478,48 @@ def scale_away(home: Path) -> List[str]:
     return words
 
 
-def moving_note(role: str, machine: str) -> Optional[str]:
+def world_address(cfg: dict, machine: str, resolve=None) -> Tuple[str, str]:
+    """Where the life will reach its world once it moves to ``machine`` (``./hbp move world``): through
+    the door, at that machine's address on the home network, ``spark.world`` (``./hbp setup all --world
+    ADDRESS``) or else its name; ``(address, "")``, or ``("", why)`` when it does not resolve here to an
+    address on the home network (a move then would leave the life without its world)."""
+    import ipaddress
+    import socket
+
+    resolve = resolve or socket.getaddrinfo
+    given = str((cfg.get("spark") or {}).get("world") or "").strip() or machine
+    host = given.split("://", 1)[-1].split("/", 1)[0]
+    host = host[1:].split("]", 1)[0] if host.startswith("[") else (host.rsplit(":", 1)[0] if host.count(":") == 1 else host)
+    try:
+        found = {str(info[4][0]) for info in resolve(host, 8800)}
+    except (OSError, UnicodeError):
+        found = set()
+    home = [a for a in found if ipaddress.ip_address(a.split("%")[0]).is_private
+            and not ipaddress.ip_address(a.split("%")[0]).is_loopback]
+    if home:
+        return given, ""
+    return "", (f"the life reaches a world on another machine through the door, at that machine's address on the "
+                f"home network, and {host} {'is not on the home network from here' if found else 'does not resolve here'}"
+                f": give its address first (./hbp setup all --world ADDRESS, or ./hbp setup spark --world ADDRESS), "
+                f"then ./hbp move world {machine} again")
+
+
+def after_world_move(H, home: Path, address: str) -> None:
+    """Once the world lives on another machine: this machine's settings name it (``spark.world``: the
+    door's relay to it, the life's way there, ./hbp visit), written before ./hbp up applies them."""
+    cfg = H.load(home)
+    cfg["spark"]["world"] = address
+    H.save(cfg, home)
+
+
+def moving_note(role: str, machine: str, address: str = "") -> Optional[str]:
     """What else a move of ``role`` to ``machine`` asks of the owner, in words (or None)."""
     if role == "brain":
         return (f"{machine} is the main machine from now on: the console, the door and the devices' link are there. "
                 f"Each enrolled device's join code names the old address: pair them again from {machine} "
                 f"(./hbp add NAME there), and point the world PC at it.")
+    if role == "world":
+        return (f"the life reaches its world on {machine} through the door now ({address or machine}:8800; ./hbp up "
+                f"here applied it). Visit it: ./hbp visit {address or machine}. Its speech recogniser stays here: on "
+                f"{machine}, ./hbp setup world --asr THIS_MACHINE'S_ADDRESS, then ./hbp up there.")
     return None

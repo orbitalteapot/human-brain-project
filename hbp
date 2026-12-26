@@ -484,10 +484,29 @@ def host_port(text: str, port: int) -> str:
     return text if ":" in text else f"{text}:{port}"
 
 
+def world_moved(cfg: dict) -> Optional[dict]:
+    """Where the world went, when ./hbp move took it from this machine to another (move/moved.json:
+    ``{"to", "id"}``), else None."""
+    entry = console_module("volumes").moved_away(Path(cfg.get("_home") or hbp_home())).get("world")
+    return entry if isinstance(entry, dict) else None
+
+
+def world_here(cfg: dict) -> bool:
+    """Whether the world runs on this machine: its role, and it did not move to another (./hbp move)."""
+    return "world" in roles_of(cfg) and world_moved(cfg) is None
+
+
 def world_target(cfg: dict) -> str:
-    """The world PC's host:port, for the door's relay (empty: none, or one machine)."""
+    """The world PC's host:port, for the door's relay (empty: none, or the world on this machine). On one
+    machine whose world moved to another (./hbp move world), that machine: ``spark.world`` (its address
+    on the home network, which the move checked), else the name it moved to."""
     text = (cfg["spark"].get("world") or "").strip()
-    if not text or single(cfg):
+    if single(cfg):
+        moved = world_moved(cfg)
+        if moved is None:
+            return ""
+        text = text or str(moved.get("to") or "")
+    if not text:
         return ""
     return host_port(text.split("://", 1)[-1].split("/", 1)[0], WORLD_PORT)
 
@@ -559,7 +578,9 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
         **(advisor_settings(cfg) if advisor_here(cfg) else {}),
         "HBP_NOT_HOME": ",".join(not_home(cfg, docker_nets)),
         "HBP_HOME_NAMES": cfg["spark"].get("home_names") or "",
-        "HBP_WORLD_ALIAS": "world-relay" if single(cfg) else "world",
+        # The life's world: beside it on one machine (the door's relay then a name of its own); else, and
+        # where the world moved away (./hbp move world), through the door.
+        "HBP_WORLD_ALIAS": "world-relay" if single(cfg) and world_here(cfg) else "world",
         "HBP_RENDER": render,
         "HBP_WORLD_ROLE": "reference-world" if world.get("kind") == "reference" else "world",
         "HBP_WORLD_ARGS": world_args(cfg),
@@ -608,7 +629,7 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
 def asr_local_only(cfg: dict) -> bool:
     """Whether the speech recogniser here serves only the world beside it (``world_args``: the world on
     this machine asks ``asr:8300`` on their own network), so nothing on the home network needs its port."""
-    return ("world" in roles_of(cfg) and "gpu" in roles_of(cfg) and "asr" in gpu_hosts(cfg)
+    return (world_here(cfg) and "gpu" in roles_of(cfg) and "asr" in gpu_hosts(cfg)
             and not (cfg["world"].get("asr") or "").strip())
 
 
@@ -1149,7 +1170,7 @@ def compose_files(cfg: dict) -> List[Path]:
             files.append(DEPLOY / "compose.core-shard-gpu.yaml")
     if lives_in_robot(cfg):
         files.append(DEPLOY / "compose.robot.yaml")
-    if backup_target(cfg) and "world" in roles_of(cfg):
+    if backup_target(cfg) and world_here(cfg):
         files.append(DEPLOY / "compose.backup-world.yaml")    # the world beside the life: in the nightly backup
     return files
 
@@ -2211,6 +2232,8 @@ def cmd_setup(args) -> int:
         elif not single(cfg):
             spark["world"] = (None if body_switch else args.world) or spark["world"] or ask(
                 "The world PC's address on the home network (name or address)", yes=yes, required=True)
+        elif args.world and not body_switch:
+            spark["world"] = args.world        # one machine: where its world lives once moved (./hbp move world)
         if args.anchors is not None:
             spark["anchors"] = args.anchors
         elif not spark["anchors"] and "spark" not in before:
@@ -4768,7 +4791,7 @@ def say_visit(cfg: dict, home: Path) -> None:
     name = owner_name(cfg)
     named = "" if name == "Owner" else f" --name {shlex.quote(name)}"
     have = (home / OWNER_TOKEN).is_file()
-    if "spark" in roles and have and "world" in roles:
+    if "spark" in roles and have and world_here(cfg):
         print(f"Visit it: ./hbp visit{named}   (as {name}, with your join token {home / OWNER_TOKEN})")
     elif "spark" in roles and have:
         spark = cfg["spark"].get("address") or socket.gethostname()
@@ -4798,8 +4821,10 @@ def visit_world(cfg: dict, given: str = "") -> str:
     PC); else the world PC this Spark's settings name."""
     if given.strip():
         return visit_address(given)
-    if "world" in roles_of(cfg):
+    if world_here(cfg):
         return f"127.0.0.1:{WORLD_PORT}"
+    if world_moved(cfg) and not (cfg["spark"].get("world") or "").strip():
+        return visit_address(str(world_moved(cfg).get("to")))
     if (cfg["spark"].get("world") or "").strip():
         return visit_address(cfg["spark"]["world"])
     raise SystemExit("Which world? ./hbp visit WORLDPC (the world PC's name or address on the home network)")
@@ -5173,9 +5198,12 @@ def cmd_update(args) -> int:
 
 # ------------------------------------------------------------------ backups
 def backup_volumes(cfg: dict) -> List[str]:
-    """The volumes ./hbp backup keeps for this machine's roles (``BACKUP_VOLUMES``), each once."""
+    """The volumes ./hbp backup keeps for this machine's roles (``BACKUP_VOLUMES``), each once; not the
+    copy kept here of a world that moved to another machine (./hbp move world)."""
     out: List[str] = []
     for role in roles_of(cfg) + (["anchors"] if "anchors" in cfg["roles"] else []):
+        if role == "world" and not world_here(cfg):
+            continue
         out += [v for v in BACKUP_VOLUMES.get(role, ()) if v not in out]     # the Spark's and the gateway's share two
     return out
 

@@ -581,6 +581,11 @@ class Moves:
             planned = P.assign(saved, role, target, card, mode)                  # the cards allow it
             H = hbp_module()
             cfg = H.load(self.home)
+            address = ""
+            if role == "world":                     # the life reaches it there through the door: its address
+                address, why = volumes.world_address(cfg, machine)
+                if why:
+                    raise A.Refused(why)
             source = volumes.DockerSource(H, cfg, self.home, self.backend.record_row)
             # The same move asked again (it did not finish after its copy was put in place there) goes by
             # the id it had, so that the copy there is known as its own.
@@ -595,7 +600,11 @@ class Moves:
                 P.save(self.home, planned, by=f"./hbp move {role}")
                 volumes.mark_moved(self.home, role, machine, move.id)
                 source.mark_moved(role, machine, move.id)          # beside its data: the copy here moved
-                note = volumes.moving_note(role, machine)
+                if role == "world":
+                    # The life's way to its world: through the door, to it there (./hbp up applies it here).
+                    volumes.after_world_move(H, self.home, address)
+                    self.backend.run(["up"], lambda text: say(f"[up] {text}"))
+                note = volumes.moving_note(role, machine, address)
                 if note:
                     say(f"[move] {note}")
                 self.backend.forget()
