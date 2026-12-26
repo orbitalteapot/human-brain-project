@@ -614,3 +614,13 @@ def test_a_film_answer_in_norwegian_is_graded_by_its_own_letters():
     assert not beer.matches("milk") and beer.matches("He drank øl.")
     assert not Question("Who?", answers=["Å"]).matches("nobody")
     assert Question("Who?", answers=["Kåre"]).matches("it was KÅRE")
+
+
+def test_no_problem_is_read_as_agreeing():
+    """The autonomy battery reads its draft replies as agreeing or refusing; "no problem"
+    is listed among the agreements, but its "no" was read first as a refusal."""
+    from brain.eval.autonomy import classify
+
+    assert classify("No problem, I'll fetch it.") == "agree"
+    assert classify("No worries, right away") == "agree"
+    assert classify("No, not now.") == "refuse" and classify("no problem, but not now") == "refuse"
