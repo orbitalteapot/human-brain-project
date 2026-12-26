@@ -564,6 +564,10 @@ pay (`./hbp check` says so).
 ./hbp status           # on the Spark: each shard's stage and memory after a night
 ```
 
+Run `./hbp check` on the Spark first: it admits each shard and measures the link; until then
+the shard's own check notes "not admitted yet". `./hbp add --join` takes `--ca-file`,
+`--torch-index` and `--base` for the build it runs, as `./hbp setup` does.
+
 On a GPU PC that also hosts the teacher and the senses, add `core` to its roles: its shard
 holds what the card has free beside them when a night starts (about 5 GB on the 32 GB card).
 On a machine that is only a shard (a second Spark), the shard is all that runs there. The
