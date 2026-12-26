@@ -342,7 +342,8 @@ this machine (USER@HOST: taken off), with --link-dest (an unchanged file a hard 
 before's, not itemized), --delete, --files-from, --dry-run, --checksum, and --itemize-changes'
 lines, and --exclude=PATTERN (rsync's: from the top with "/", "*" within a name, "/" at the end a
 folder and all in it). FAKE_CORRUPT=NAME: a file whose path ends so is damaged on the backup after it
-is copied; FAKE_GROW=NAME: a source file whose path ends so is written to again as it is copied."""
+is copied; FAKE_GROW=NAME: a source file whose path ends so is written to again as it is copied;
+FAKE_CHMOD=NAME: a source file whose path ends so has its mode changed just after it is copied."""
 import hashlib, json, os, re, shutil, sys
 args = sys.argv[1:]
 with open(os.environ["FAKE_LOG"], "a") as log:
@@ -405,6 +406,11 @@ for rel in rels:
     if not os.path.isfile(s) or excluded(rel):
         continue
     if os.path.isfile(d) and same(s, d):
+        mode = os.stat(s).st_mode & 0o7777
+        if mode != os.stat(d).st_mode & 0o7777:              # the same bytes, another mode: attributes only
+            print(".f...p..... " + rel)
+            if not dry:
+                os.chmod(d, mode)
         continue
     if dry:
         print((">f.st...... " if os.path.exists(d) else ">f+++++++++ ") + rel)
@@ -421,6 +427,8 @@ for rel in rels:
     if os.environ.get("FAKE_CORRUPT") and rel.endswith(os.environ["FAKE_CORRUPT"]):
         with open(d, "r+b") as handle:
             handle.write(b"XX")
+    if os.environ.get("FAKE_CHMOD") and rel.endswith(os.environ["FAKE_CHMOD"]):
+        os.chmod(s, 0o600 if os.stat(s).st_mode & 0o077 else 0o644)
     if os.environ.get("FAKE_GROW") and rel.endswith(os.environ["FAKE_GROW"]):
         with open(s, "ab") as handle:
             handle.write(b"written as it was copied\n")
@@ -452,6 +460,7 @@ def standins(tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_LOG", str(log))
     monkeypatch.delenv("FAKE_CORRUPT", raising=False)
     monkeypatch.delenv("FAKE_GROW", raising=False)
+    monkeypatch.delenv("FAKE_CHMOD", raising=False)
     return lambda: [json.loads(line) for line in log.read_text().splitlines()]
 
 
@@ -793,4 +802,22 @@ def test_the_nightly_backup_never_holds_the_houses_keys_and_tokens_but_keeps_the
     night = tmp_path / "nas" / "hbp" / outcome["name"]
     assert [rel for rel in secrets if (night / rel).exists()] == [], "no key nor token on the backup"
     assert all((night / rel).read_text() == "kept" for rel in kept)
+
+
+def test_a_mode_changed_while_it_was_copied_is_said_as_such_not_as_a_broken_file(tmp_path, standins, monkeypatch):
+    """A file whose bytes reached the backup whole but whose mode changed as it was copied (the life
+    made it its own alone, say) differs from the source only in an attribute: rsync's check says
+    so (``.f...p``). It failed the night as "not what was sent"; it is set again, and said."""
+    import datetime as dt
+
+    from brain import backup
+
+    _sources(tmp_path / "sources")
+    monkeypatch.setenv("FAKE_CHMOD", "rows.jsonl")
+    outcome = _job(tmp_path, lambda: dt.datetime(2027, 1, 5, 5, 20).timestamp(), full=True).run()
+    assert outcome["ok"], outcome.get("problem")
+    assert outcome["checks"]["attributes set again (the same bytes)"] == 1
+    assert "attributes still differ" not in outcome["checks"]
+    assert backup._itemized(".f...p..... a/b\n>f.st...... a/c\n.f..t...... a/d\n") == [
+        ("a/b", True), ("a/c", False), ("a/d", True)]
 
