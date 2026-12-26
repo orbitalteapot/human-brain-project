@@ -213,7 +213,7 @@ def test_every_traced_connection_is_drawn_once_on_the_human_brain(tiny, which):
         stubs = {stub for pairs, stub in lines if pair in pairs and stub is not None}
         assert len(whole) == 1 or (not whole and stubs), (pair, whole, stubs)
         if not whole and "margin" not in stubs:
-            assert stubs == {"lateral", "medial"}, (pair, "a stub at each end, one in each view")
+            assert stubs == {"lateral", "medial", "between"}, (pair, "a tick at each end, and listed between the views")
     # and each line is in the view both its ends are in
     for view, links in out.lines.items():
         for link in links:
@@ -233,7 +233,21 @@ def test_the_human_brain_is_legible_no_words_overlap_or_overflow(theme, narrow):
     labels = re.findall(r'<g data-label="([^"]*)" data-view="([^"]*)">', svg.render())
     assert {k for k, _ in labels} >= {r["name"] for r in _committed()["regions"]} - set(
         brain_anatomy_draw.layout(_committed()).margin)
-    assert not svg.moved, f"labels the table's spot could not hold: {svg.moved}"
+    assert not svg.moved, f"labels with no clear spot: {svg.moved}"
+
+
+@pytest.mark.parametrize("narrow", [False, True], ids=["side-by-side", "narrow"])
+def test_no_label_sits_on_a_line(narrow):
+    """Text on a line: every label's words (the regions', the nuclei's, the landmarks', what is
+    outside the brain) against every line drawn in the views (the tracts, the fans, the ticks, the
+    loops, the mouth's, and every other label's leader). The night's candidates, faint and dotted
+    under everything, are the one kind words may sit over."""
+    svg = brain_anatomy_draw.draw_anatomy(_committed(), "light", narrow)
+    lines = [(points, owner) for points, owner in svg.courses if owner != "night"]
+    assert len(lines) > 100 and len(svg.labels) > 40
+    on = sorted({(key, text, owner) for box, text, key in svg.labels for points, owner in lines
+                 if owner != f"leader:{key}" and brain_anatomy_draw.course_crosses(points, box)})
+    assert not on, f"{len(on)} labels on a line: {on[:12]}"
 
 
 def test_a_region_the_table_does_not_know_yet_is_placed_by_its_area():
