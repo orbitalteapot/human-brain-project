@@ -212,6 +212,24 @@ class Brain(nn.Module):
         return self.hippocampus.initial_memory(batch_size, device)
 
     # ------------------------------------------------------------------ a moment
+    def _perceived(self, senses: Dict[str, object], target_regions: Optional[nn.Module]
+                   ) -> Optional[torch.Tensor]:
+        """This moment as the world model is trained to predict it (``LifespanTrainer``'s
+        target: ``continuity.perceived_target``): the senses and the scene through
+        ``target_regions`` (the EMA copy; None: this brain's own modules), the workspace over
+        perception alone. None where it cannot be had (borrowed senses, or a moment without
+        the brainstem's inputs)."""
+        from .interface.continuity import perceived_target
+
+        needed = ("text", "sensors", "telemetry", "drives", "age_fraction", "language_gate")
+        if any(senses.get(name) is None for name in needed):
+            return None
+        return perceived_target(
+            self, self.cfg, video=senses.get("video"), audio=senses.get("audio"), text=senses["text"],
+            sensors=senses["sensors"], telemetry=senses["telemetry"], drives=senses["drives"],
+            age_fraction=senses["age_fraction"], language_gate=senses["language_gate"],
+            regions=target_regions, world=senses.get("world"))
+
     def moment(
         self,
         *,
@@ -219,6 +237,7 @@ class Brain(nn.Module):
         narrative_state: Optional[torch.Tensor] = None,
         speak: bool = True,
         previous_prediction: Optional[torch.Tensor] = None,
+        target_regions: Optional[nn.Module] = None,
         appraise: Optional[Callable[[Dict[str, torch.Tensor]], Dict[str, object]]] = None,
         own_answer: bool = True,
         observe: bool = True,
@@ -241,7 +260,12 @@ class Brain(nn.Module):
            self's regions and the self cortex (``_selfhood``); the basal ganglia choose from
            memory, the cingulate, the default mode and dopamine; the hypothalamus regulates.
         2. the cerebellum predicts the next moment, and how wrong its last prediction was
-           (``prediction_error``, with its graph: what a step by day would learn from);
+           (``prediction_error``, with its graph: what a step by day would learn from),
+           graded against this moment as the world model is trained to predict it
+           (``perceived``: ``continuity.perceived_target``, perception alone through
+           ``target_regions``, the EMA copy, the scene included in a body; the brain's own
+           modules without one; the online workspace only where that cannot be had: borrowed
+           senses);
         3. the association cortex binds words to objects (``associate``);
         4. Broca's area writes (``speak`` with a ``text_target``) or judges its own attempt at
            the words it perceived (``own_answer``): what metacognition reads;
@@ -284,7 +308,11 @@ class Brain(nn.Module):
         outputs["predicted_next"] = self.cerebellum.predict_next_passive(
             outputs.get("cerebellum_input", memory))                 # connectome
         if previous_prediction is not None and previous_prediction.shape == outputs["workspace"].shape:
-            outputs["prediction_error"] = self.cerebellum.surprise(previous_prediction, outputs["workspace"])
+            actual = self._perceived(senses, target_regions)
+            if actual is None or actual.shape != previous_prediction.shape:
+                actual = outputs["workspace"]
+            outputs["perceived"] = actual
+            outputs["prediction_error"] = self.cerebellum.surprise(previous_prediction, actual)
             outputs["surprise"] = outputs["prediction_error"].detach()
         else:
             outputs["surprise"] = outputs["workspace"].new_zeros(outputs["workspace"].shape[0]).float()

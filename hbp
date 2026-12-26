@@ -584,6 +584,9 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
         "HBP_RENDER": render,
         "HBP_WORLD_ROLE": "reference-world" if world.get("kind") == "reference" else "world",
         "HBP_WORLD_ARGS": world_args(cfg),
+        # The household's voices for the life's own reference house (its infancy), where the voices
+        # service is beside it on one machine (compose.all.yaml puts it on the life's network).
+        "HBP_VOICES_URL": VOICES_URL if single(cfg) else "",
         "HBP_DISPLAY": world.get("display") or ":0",
         "HBP_ANCHOR_TARGETS": "--ssh hbp-anchor@anchors" if anchors_target(cfg) else "",
         "HBP_ANCHOR_KEY": cfg["anchors"].get("key") or "",
@@ -624,6 +627,10 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
         "HBP_CODE_WRITER_PORT": CODE_WRITER_PORT,
         "HBP_GATEWAY_FROM": ",".join(cfg["gateway"].get("from") or []) if gateway_mode(cfg) == "remote" else "",
     }
+
+
+#: The household's voices service (world/voices.py), as the world (and, on one machine, the life) reaches it.
+VOICES_URL = "http://voices:8320"
 
 
 def asr_local_only(cfg: dict) -> bool:
@@ -669,8 +676,9 @@ def write_joins(cfg: dict, home: Path) -> List[Path]:
 def world_args(cfg: dict) -> str:
     """The world server's extra arguments (HBP_WORLD_ARGS): where it sends speech to be
     recognised (the ASR host beside it when this machine is its GPU PC too and the owner named none;
-    never for the reference world, which hears typed words only), its library, lockstep and medium
-    quality where the placement plan says so, and the owner's own ``world.args``."""
+    never for the reference world, which hears typed words only), its library, the household's voices
+    (the Godot world), lockstep and medium quality where the placement plan says so, and the owner's
+    own ``world.args``."""
     world = cfg["world"]
     words = []
     asr = (world.get("asr") or "").strip()
@@ -682,6 +690,8 @@ def world_args(cfg: dict) -> str:
         words += ["--asr", asr]
     if world.get("library"):
         words += ["--library", "http://library:8810"]
+    if world.get("kind") != "reference":                   # the household's voices (world/voices.py)
+        words += ["--voices", VOICES_URL]
     plan = cfg.get("placement") or {}
     if plan.get("pace") == "lockstep":
         # The brain thinks a moment slower than a tick (placement.json): the world waits for it.
@@ -5014,6 +5024,11 @@ def cmd_fetch(args) -> int:
                             "world/realistic/own_assets.py", "--from", "/hbp-own-assets",
                             "--dir", "/srv/hbp/world-assets"], check=False).returncode
         print("The world loads its assets when it next starts (./hbp compose restart world).")
+    if "world" in roles:
+        # The household's voices (world/voices.py, docs/voices.md): Piper from its makers' release and
+        # their voices from rhasspy/piper-voices, every file checked against its SHA-256.
+        code |= docker.run([*base, "fetch", "run", "python", "-m", "world.voices", "fetch", "--root",
+                            "/srv/hbp/models/voices"], check=False).returncode
     if advisor_here(cfg):
         # The advisor's model, made once from its maker's own files with llama.cpp's own tools.
         code |= fetch_advisor(cfg, home, docker, base)
@@ -7541,6 +7556,8 @@ def cmd_check(args) -> int:
         check_offline(cfg, home, docker, report)
     if lives_in_robot(cfg):
         check_robot(cfg, home, docker, report)
+    if "world" in roles:
+        check_voices(cfg, home, docker, report)          # the household's voices (docs/voices.md)
     for service in [s for p in role_profiles(cfg) for s in SERVICES_BY_PROFILE.get(p, ())]:
         if service == "life":
             continue
@@ -7589,6 +7606,32 @@ def cmd_check(args) -> int:
         print("\n./hbp check: " + ("all green." if not code else
                                     "not green yet: each red line above has its fix under it, or in its words."))
     return code
+
+
+PROBE_VOICES = ("import json, sys, urllib.request\ntry:\n    with urllib.request.urlopen(sys.argv[1] + '/health', "
+                "timeout=10) as a:\n        print('answers', json.load(a))\nexcept OSError as e:\n    print('no answer', e)\n")
+
+
+def check_voices(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
+    """./hbp check's voices (docs/voices.md): the synthesiser and the household's voices in the
+    models volume, every file agreeing with its SHA-256 again (world/voices.py status, in a one-off
+    container of this machine's image with no network), and the service answering the world."""
+    done = docker.run(["docker", "run", "--rm", "--network", "none", "-v",
+                       f"{cfg['project']}_models:/srv/hbp/models:ro", "-w", "/opt/hbp/code", f"hbp:{image_tag(cfg)}",
+                       "run", "python", "-m", "world.voices", "status", "--root", "/srv/hbp/models/voices"],
+                      check=False, capture=True)
+    lines = [line for line in (done.stdout or "").splitlines() if line.startswith("{")]
+    try:
+        found = json.loads(lines[-1]) if lines else {}
+    except ValueError:
+        found = {}
+    report.add("voices", bool(found.get("ok")),
+               f"Piper {found.get('runtime')} and {len(found.get('voices') or [])} voices, every file checked"
+               if found.get("ok") else "; ".join((found.get("problems") or ["not known"])[:3])
+               + ": ./hbp fetch fetches them")
+    if running(cfg, home, docker, "world"):
+        out = exec_in(cfg, home, docker, "world", ["python", "-c", PROBE_VOICES, VOICES_URL]).stdout.strip()
+        report.add("voices answer the world", out.startswith("answers"), f"{VOICES_URL}: {out or 'no answer'}")
 
 
 #: The checks of the life's devices: its teacher's host, its feature hosts, its aux brains; and
@@ -7706,7 +7749,7 @@ SERVICES_BY_PROFILE = {
     "spark": ("life", "writer", "page", "door", "web-names", "record-jobs"),
     "gateway": ("web-net", "gateway", "searxng"), "web-relay": ("web-relay",),
     "code-writer": ("code-writer",), "code-relay": ("code-relay",),
-    "world": ("world",), "people": ("people",), "library": ("library",), "gpu": ("asr",),
+    "world": ("world", "voices"), "people": ("people",), "library": ("library",), "gpu": ("asr",),
     "features": ("features",), "teacher": ("teacher",), "anchors": ("anchors",), "core": ("core-shard",),
     "robot": ("robot",), "advisor": ("advisor",),
 }

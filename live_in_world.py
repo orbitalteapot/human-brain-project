@@ -106,6 +106,9 @@ def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False, body: O
         except ImportError as error:
             raise SystemExit(f"--world inprocess needs world.World ({error}); "
                              f"use --world fake") from error
+        from world.voices import from_env              # the household's voices ($HBP_VOICES_URL)
+
+        voices = from_env()
         if house is not None and (house.home or house.vary):  # docs/houses.md: a home, or varied
             from world.homes import household_for, place_for
 
@@ -114,10 +117,10 @@ def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False, body: O
                                         place=place_for(house.home, house.vary, house.vary_seed + i,
                                                         house.vary_level),
                                         people=household_for(house.home), body=body,
-                                        sensors=sensors, depth=depth)
+                                        sensors=sensors, depth=depth, voices=voices)
         return lambda i: _construct(World, seed=seed + i, clock="real" if realtime else "sim",
                                     eyes=renders, view_size=max(cfg.image_size, 64), body=body,
-                                    sensors=sensors, depth=depth)
+                                    sensors=sensors, depth=depth, voices=voices)
     try:
         # A world served elsewhere — the realistic world (Godot) or the reference server,
         # which speak one protocol. Its client reconnects and takes the body back.
@@ -1281,7 +1284,7 @@ class Living:
                 session.see(frame)
                 # What the view holds, as the world (or the robot's face detector) says: people, things.
                 session.percepts = (list(obs.seen), dict(getattr(obs, "camera", None) or {}))
-            self._hear_sound()                                          # life: the owner's voice
+            self._hear_sound()                                          # life: voices, as sound
             # Words someone in the house said; a film's lines are heard (perceived below)
             # but not answered: nobody on a screen is talking to it.
             spoken = [h for h in obs.heard
@@ -1648,8 +1651,9 @@ class Living:
                 "brain_ms": 1000 * t["brain_seconds"] / n}
 
     def _hear_sound(self) -> None:
-        """The owner's voice as sound (a world that sends it, to a brain that hears):
-        PCM16 the world delivered with this observation goes to its ear."""
+        """Voices as sound (a world that sends them, to a brain that hears): the owner's, and
+        the household's (``world/voices.py``). PCM16 the world delivered with this
+        observation goes to its ear, as loud as it was where it stands."""
         if "hearing" not in self.cfg.modalities:
             return
         chunks = getattr(self.world, "audio", {}).pop(self.being.name, None)

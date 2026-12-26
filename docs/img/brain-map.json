@@ -7795,6 +7795,31 @@
    ]
   },
   {
+   "from": "locus_coeruleus",
+   "to": "prefrontal_cortex",
+   "via": "PrefrontalCortex.forward",
+   "arg": "stream_gain",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    9
+   ],
+   "shapes": {
+    "1": [
+     9
+    ],
+    "2": [
+     9
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
    "from": "prefrontal_cortex",
    "to": "hippocampus",
    "via": "Hippocampus.forward",
@@ -10401,6 +10426,48 @@
    ]
   },
   {
+   "from": "anterior_cingulate",
+   "to": "prefrontal_cortex",
+   "via": "PrefrontalCortex.forward",
+   "arg": "control_gain",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
+   "from": "anterior_cingulate",
+   "to": "prefrontal_cortex",
+   "via": "PrefrontalCortex.forward",
+   "arg": "control_shift",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "2": [
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    2
+   ]
+  },
+  {
    "from": "hippocampus",
    "to": "hippocampus",
    "via": "Hippocampus.forward",
@@ -12499,6 +12566,9 @@
    "scene_cortex->prefrontal_cortex|PrefrontalCortex.forward|extra_padding|0|0": [
     11
    ],
+   "locus_coeruleus->prefrontal_cortex|PrefrontalCortex.forward|stream_gain|0|0": [
+    9
+   ],
    "prefrontal_cortex->hippocampus|Hippocampus.forward|workspace_latent|0|0": [
     48
    ],
@@ -12822,6 +12892,12 @@
    ],
    "default_mode->prefrontal_cortex|PrefrontalCortex.forward|self_tokens|1|0": [
     5,
+    48
+   ],
+   "anterior_cingulate->prefrontal_cortex|PrefrontalCortex.forward|control_gain|0|0": [
+    48
+   ],
+   "anterior_cingulate->prefrontal_cortex|PrefrontalCortex.forward|control_shift|0|0": [
     48
    ],
    "hippocampus->hippocampus|Hippocampus.forward|memory|1|0": [

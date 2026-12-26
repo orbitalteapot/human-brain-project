@@ -227,19 +227,13 @@ class InteractionSession:
             # used to score this moment's prediction of the next against this moment, which
             # is a prediction of the future graded against the present. The first moment of
             # a conversation has nothing predicted, so nothing to be surprised by.
-            previous = self._predicted_next
-            if previous is not None and previous.shape == outputs["workspace"].shape:
-                # >>> continuity: graded against the moment as the world model was trained to
-                # predict it (perception alone, through its target modules); the online
-                # workspace, memory and all, only where that cannot be had (borrowed senses).
-                actual = self.continuity.target(self.model, carried, video=video, audio=audio,
-                                                text=tokens, sensors=sensors, language_gate=gate)
-                if actual is None or actual.shape != previous.shape:
-                    actual = outputs["workspace"]
-                # <<< continuity
-                surprise = float(self.model.cerebellum.surprise(previous, actual).mean())
-            else:
-                surprise = 0.0
+            # >>> continuity: graded in the moment (``Brain.moment``) against the moment as the
+            # world model was trained to predict it: perception alone, through its target
+            # modules, the scene included in a body; the online workspace, memory and all,
+            # only where that cannot be had (borrowed senses).
+            error = outputs.get("prediction_error")
+            surprise = float(error.detach().float().mean()) if error is not None else 0.0
+            # <<< continuity
             self.last_surprise = surprise          # what an autonomous moment feels (brain/autonomy)
             self._predicted_next = outputs["predicted_next"].detach()
 
@@ -311,6 +305,7 @@ class InteractionSession:
             mask_audio=False,
             previous=self.state.sources,                         # connectome
             previous_prediction=self._predicted_next,
+            target_regions=self.continuity.life.target,                  # continuity
             speak=False,
             own_answer=float(gate.reshape(-1)[0]) > 0.0,
             appraise=appraise,

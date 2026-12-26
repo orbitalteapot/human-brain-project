@@ -387,3 +387,51 @@ def test_on_a_briefly_trained_brain_conversation_feels_within_training(tiny, vid
     surprise = table["surprise"]
     assert abs(surprise["talk_median"] - surprise["train_median"]) < 0.12, \
         "\n".join(drift_lines(table, "surprise has drifted further than dropout explains"))
+
+
+def test_an_embodied_brains_surprise_is_graded_against_its_scene_as_training_predicts_it():
+    """A brain with a body is trained to predict the next workspace with the scene's tokens in
+    it (``LifespanTrainer._target_workspace``: ``embodied.target_tokens``); the life graded its
+    surprise against a target without them, so its surprise (curiosity, event boundaries,
+    arousal) was measured against a moment the world model never learned to predict."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from brain.embodiment.fake_world import FakeWorld
+    from brain.embodiment.life import Being
+    from brain.embodiment.senses import Perceiver, stack
+    from brain.data.tokenizer import tokenizer_for
+    from test_embodiment import tiny as embodied
+
+    cfg = embodied("text,hearing,vision,scene", dropout=0.0)
+    torch.manual_seed(0)
+    trainer = LifespanTrainer(Brain(cfg), cfg, torch.device("cpu"), total_steps=10,
+                              curriculum=Curriculum(cfg))
+    trainer.model.eval()
+    trainer.target.eval()
+    being = Being("kit", FakeWorld(seed=1, render=True), perceiver=Perceiver(cfg.scene_objects))
+    being.join()
+    moments = [being.perceive(cfg)]
+    world = stack(moments, tokenizer_for(cfg), cfg)
+    torch.manual_seed(3)
+    inputs = dict(
+        video=being.video(cfg).unsqueeze(0), audio=torch.randn(1, cfg.audio_samples) * 0.1,
+        text=torch.randint(1, 200, (1, cfg.text_tokens)), sensors=torch.zeros(1, cfg.sensor_dim),
+        telemetry=trainer._telemetry(1), drives=trainer._drives_for(1),
+        age_fraction=torch.full((1, 1), 0.4), language_gate=torch.ones(1, 1))
+    with torch.no_grad():
+        expected = trainer._target_workspace(**inputs, world=world)
+        blind = trainer._target_workspace(**inputs)
+        assert not torch.allclose(expected, blind), "the scene is part of what it predicts"
+        assert torch.allclose(perceived_target(trainer.model, cfg, regions=trainer.target, world=world,
+                                               **inputs), expected, atol=1e-6)
+        # A conversation in a body (its session given the world) grades against the same: its
+        # own modules standing in for the EMA copy, which equals them here.
+        trainer.target.update(trainer.model, momentum=0.0)
+        session = InteractionSession(trainer.model, cfg, torch.device("cpu"))
+        carried = session.continuity.inputs(session.state, 1, torch.device("cpu"), cfg.torch_dtype)
+        graded = session.continuity.target(trainer.model, carried, video=inputs["video"], audio=inputs["audio"],
+                                           text=inputs["text"], sensors=inputs["sensors"],
+                                           language_gate=inputs["language_gate"], world=world)
+        own = trainer._target_workspace(**{**inputs, "telemetry": carried["telemetry"],
+                                           "drives": carried["drives"], "age_fraction": carried["age_fraction"]},
+                                        world=world)
+        assert torch.allclose(graded, own, atol=1e-6)

@@ -1,7 +1,8 @@
 """One snapshot of everything worth seeing: the brain, the self, its choices, its helpers.
 
 The page at ``/mind`` polls ``/api/mind`` and draws what this returns. Every number is
-read from something measured — the regions' activity through forward hooks, the self's
+read from something measured — how much each region's output changed since the last
+moment against its usual change (forward hooks, ``RegionProbe``), the self's
 interoceptive state, the policy's own distribution, the Mind's records — and nothing is
 computed here for the sake of the picture. When a piece is absent (no Mind, no enrolled
 devices, nothing perceived yet) it is reported absent rather than drawn as zero — and a
@@ -20,8 +21,6 @@ import time
 from collections import deque
 from pathlib import Path
 from typing import Deque, Dict, List, Optional
-
-import torch
 
 # Where each region sits on the map, roughly as information flows: senses on the left,
 # the workspace and memory in the middle, the self and choosing on the right. The edges
@@ -75,7 +74,9 @@ EDGES: List[List[str]] = [
     # prediction
     ["prefrontal_cortex", "cerebellum"],          # surprise: the guess against the workspace
     ["cerebellum", "locus_coeruleus"],            # surprise -> noradrenaline
-    # the felt state (insula), next moment: the self tokens, the relay, the nuclei, the cingulate
+    # the felt state (insula), next moment: the self tokens, the relay, the nuclei, the cingulate;
+    # the body's state relayed to it by the thalamus
+    ["thalamus", "insula"], ["insula", "hypothalamus"],
     ["insula", "prefrontal_cortex"], ["insula", "thalamus"], ["insula", "vta"],
     ["insula", "locus_coeruleus"], ["insula", "basal_forebrain"], ["insula", "anterior_cingulate"],
     ["insula", "parietal"], ["insula", "temporoparietal"], ["insula", "self_cortex"],
@@ -97,10 +98,11 @@ EDGES: List[List[str]] = [
     ["default_mode", "basal_ganglia"], ["default_mode", "language_production"],
     # the neuromodulators' broadcast
     ["vta", "basal_ganglia"], ["locus_coeruleus", "prefrontal_cortex"],
-    ["prefrontal_cortex", "locus_coeruleus"], ["basal_forebrain", "thalamus"],
+    ["basal_forebrain", "thalamus"],
     # choosing and the relay: the basal ganglia's loop through the thalamus
     ["basal_ganglia", "thalamus"],
     ["hypothalamus", "brainstem"],                # the regulated drives, next moment
+    ["hypothalamus", "basal_ganglia"],            # drives and felt needs pull on choosing
     # asking and speaking
     ["visual_cortex", "inquiry"], ["prefrontal_cortex", "language_production"],
     # only a conversation's loop (LIVE_EDGES)
@@ -136,6 +138,7 @@ EMBODIED_EDGES: List[List[str]] = [
     ["scene_cortex", "prefrontal_cortex"], ["prefrontal_cortex", "motor_cortex"],
     ["hippocampus", "motor_cortex"], ["scene_cortex", "motor_cortex"],
     ["scene_cortex", "cerebellum"],               # the efference model reads the things and body
+    ["hypothalamus", "motor_cortex"],             # drives and felt needs pull on acting
     # the action sent, as the world answers it: its efference copy, next moment
     ["motor_cortex", "cerebellum"], ["motor_cortex", "scene_cortex"],
 ]
@@ -157,29 +160,9 @@ def edges_of(brain) -> List[List[str]]:
 # <<< embodiment
 
 
-def _activity(value: object) -> Optional[torch.Tensor]:
-    """A hook output's mean magnitude as a 0-dim float32 tensor on its own device (tensor,
-    dict — its ``latent`` when it has one — or list, averaged over the tensors in it), or
-    None when it holds no tensor. Never read here: that is what would sync the device."""
-    if torch.is_tensor(value):
-        if not value.is_floating_point() and not value.is_complex():
-            value = value.float()
-        return value.detach().float().abs().mean() if value.numel() else None
-    if isinstance(value, dict):
-        if "latent" in value:
-            return _activity(value["latent"])
-        value = list(value.values())
-    if isinstance(value, (list, tuple)):
-        parts = [part for part in (_activity(v) for v in value) if part is not None]
-        if not parts:
-            return None
-        device = parts[0].device
-        return torch.stack([part.to(device) for part in parts]).mean()
-    return None
-
-
 class RegionProbe:
-    """Activity of each region, measured where its work actually runs.
+    """How much each region's output changed since the last moment, against its usual change,
+    measured where its work actually runs.
 
     ``BrainProbe`` hooks each region's ``forward``. Several regions do their work
     through other methods — the self's regions through the self-loop's ``observe`` and their
@@ -188,54 +171,53 @@ class RegionProbe:
     ``predict_next_passive``, association through its projectors — so their
     ``forward`` never runs and a forward-only probe reads them as idle, which a picture
     would then show as a quiet self. Here each region's own module *and* its direct
-    submodules are hooked, and a region reports the latest of whichever ran.
+    submodules are hooked, and each part is read by how much its output changed since it
+    last ran, against its own usual change (``brain.instrumentation.ChangeMeter``: a running
+    mean and variance, the change as a z-score squashed to 0..1). A region reads as the
+    most changed of its parts that ran since the last snapshot (its last reading if none
+    did): steady low, a sudden change high. The regions are those it is given (the map's,
+    ``regions_of``): a region added there is read with no change here.
 
     A region nothing has measured is absent from the snapshot, never zero: the page
     draws it as "not measured", because idle and unobserved are different claims.
-    Values are normalized to each region's decaying recent peak, as BrainProbe does.
     """
 
-    def __init__(self, brain, regions=REGIONS, smoothing: float = 0.98):
-        # What each hook kept: a tensor on the device that ran the region, not a number —
-        # reading it would sync the device after every module of every moment. The
-        # snapshot a frame asks for reads them all at once.
-        self._raw: Dict[str, torch.Tensor] = {}
-        self._peak: Dict[str, float] = {}
-        self._smoothing = smoothing
+    def __init__(self, brain, regions=REGIONS, window: int = 100):
+        # What each hook keeps is on the device that ran the region, not a number — reading
+        # it would sync the device after every module of every moment. The snapshot a frame
+        # asks for reads them all at once.
+        from ..instrumentation import ChangeMeter
+
+        self._meter = ChangeMeter(window=window)
+        self._parts: Dict[str, List[tuple]] = {}
+        self._shown: Dict[str, float] = {}
         self._handles = []
         for name in regions:
             module = getattr(brain, name, None)
-            if module is None:
+            if module is None or not hasattr(module, "register_forward_hook"):
                 continue
-            for part in [module, *module.children()]:
-                self._handles.append(part.register_forward_hook(self._hook(name)))
+            for index, part in enumerate([module, *module.children()]):
+                self._parts.setdefault(name, []).append((name, index))
+                self._handles.append(part.register_forward_hook(self._hook((name, index))))
 
-    def _hook(self, name: str):
+    def _hook(self, key: tuple):
         def hook(_module, _inputs, output) -> None:
-            value = _activity(output)
-            if value is not None:
-                self._raw[name] = value
+            self._meter.feed(key, output)
         return hook
 
     def snapshot(self) -> Dict[str, float]:
-        """Each measured region's latest activity, scaled to 0..1 by its own decaying peak. Regions
-        nothing has measured yet are left out (so is one whose last reading was NaN). The readings
-        are taken off their devices here, one transfer per device."""
-        names = list(self._raw)
-        values: Dict[str, float] = {}
-        for device in {self._raw[n].device for n in names}:
-            here = [n for n in names if self._raw[n].device == device]
-            for name, value in zip(here, torch.stack([self._raw[n] for n in here]).tolist()):
-                values[name] = value
-        out: Dict[str, float] = {}
-        for name in names:
-            value = values[name]
-            if value != value:                    # NaN guard
-                continue
-            peak = max(self._peak.get(name, 1e-6) * self._smoothing, value, 1e-6)
-            self._peak[name] = peak
-            out[name] = min(value / peak, 1.0)
-        return out
+        """Each measured region's change since the last moment against its usual change, 0..1
+        (see the class). Regions nothing has measured yet are left out. The changes are taken off
+        their devices here, one transfer per device."""
+        fresh = self._meter.read()
+        read = self._meter.values()
+        for name, parts in self._parts.items():
+            now = [fresh[key] for key in parts if key in fresh]
+            if now:
+                self._shown[name] = max(now)
+            elif name not in self._shown and any(key in read for key in parts):
+                self._shown[name] = max(read[key] for key in parts if key in read)
+        return dict(self._shown)
 
     def remove(self) -> None:
         """Take every hook off the brain."""

@@ -11,6 +11,8 @@
 #   by default; auto: the real sun there with a date, the reference day without one)
 #   --mind URL --mind-model NAME --mind-key-env VAR
 #   --asr URL --scenario NAME --scenario-options JSON --admin-token TOKEN --admin-token-file PATH
+#   --voices URL (the people's voices: python -m world.voices serve, on the home network; each
+#   person's line is heard as sound too, from where they stand: scripts/voices.gd)
 #   --library URL (the owner's library service: python -m world.library serve) --quit-after SECONDS
 #   --snapshots DIR [--snapshots-rate HZ] [--snapshots-when always|session] [--snapshots-max-gb 20]
 #   (scripts/snapshots.gd; the max bounds the sessions the being's token may begin)
@@ -124,6 +126,8 @@ func _ready() -> void:
 	add_child(world)
 	world.lockstep = opts["lockstep"]
 	world.setup(opts)
+	if args.has("voices"):          # the people's voices (scripts/voices.gd)
+		world.use_voices(str(args["voices"]))
 	if args.has("snapshots"): world.add_child(load("res://scripts/snapshots.gd").new().setup(world, args))  # --snapshots DIR
 	net = NetServer.new()
 	net.name = "Net"

@@ -62,7 +62,7 @@ records three things:
   - on the preset's own brain at full size on the meta device, so every shape is one the
     preset computes.
 
-  Both runs must record the same connections, and they do: 179 of them, between 134 pairs
+  Both runs must record the same connections, and they do: 182 of them, between 136 pairs
   of nodes. They also build the workspace's sequence in the same order.
 - **The JSON.** [`img/brain-map.json`](img/brain-map.json) holds all of it. The pictures,
   the four below and the human brain above, are drawn from that file by

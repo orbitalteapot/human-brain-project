@@ -145,7 +145,9 @@ whether it forgot anything else. It undoes the sleep if it forgot more than 2%.
 ## Watching it live
 
 `python live.py` (or the web server any interface starts) serves **`/mind`**: the
-regions lit by their measured activity, the self's affect and confidence over recent
+regions lit by how much each one's output changed this moment against how much it usually
+changes (a running mean and variance, the change as a z-score squashed to 0..1: steady is
+low, a sudden change high; `brain/instrumentation.py`), the self's affect and confidence over recent
 moments, what the policy weighed and chose, what each advisor's answers did to its
 confidence, its goal, the conversation, its memories marked *told* or *seen*, its body
 (this machine and your enrolled devices, what each offers it and whether it can use it

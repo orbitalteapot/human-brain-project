@@ -67,6 +67,9 @@ class Being:
     #: Which body it lives in (``bodies.load``'s argument). None: the body its world says
     #: it moves (a ``BodiedWorld``, ``body_change.py``), else the human body.
     body: Optional[object] = None
+    #: Its ear in a world with voices (``hearing.Ear``: ``Life`` gives a brain that hears
+    #: one); None: its moments' sound is silence, as before.
+    ear: Optional[object] = None
 
     @property
     def build(self) -> List[float]:
@@ -91,9 +94,14 @@ class Being:
         return self.observation
 
     def perceive(self, cfg) -> Moment:
-        """This moment as it perceives it: the observation featurized from its own body, and the
-        frame its eyes see (a film's frame while it watches one) added to its views."""
+        """This moment as it perceives it: the observation featurized from its own body, the
+        frame its eyes see (a film's frame while it watches one) added to its views, and, with
+        an ear, the sound its world sent since mixed into what it hears (``hearing.listen``)."""
         self.perceiver.build = self.build
+        if self.ear is not None:
+            from .hearing import listen
+
+            listen(self, self.ear)
         moment = self.perceiver.moment(self.observation, self.last_action, self.last_kind,
                                        self.last_agency)
         frame = frame_of(self.observation, cfg) if "vision" in cfg.modalities else None
@@ -111,6 +119,12 @@ class Being:
         for index, frame in enumerate(frames):
             out[count - len(frames) + index] = frame
         return out
+
+    def sound(self, cfg) -> torch.Tensor:
+        """Its moment's audio window, ``[audio_samples]``: its ear's, or silence without one."""
+        if self.ear is not None:
+            return self.ear.tensor()
+        return torch.zeros(cfg.audio_samples)
 
     def send(self, action: Action, kind: str) -> Observation:
         """Send an action to its world (what to watch, read or listen to filled in when left open)
@@ -250,7 +264,7 @@ def encode_inputs(cfg, device, tokenizer, moments: Sequence[Moment], beings: Seq
     world.update({k: v.to(device) for k, v in empathy.stack(moments, beings, tokenizer, cfg).items()})
     inputs = dict(
         video=torch.stack([b.video(cfg) for b in beings]).to(device, dtype) if sees else None,
-        audio=torch.zeros(batch, cfg.audio_samples, device=device, dtype=dtype) if hears else None,
+        audio=torch.stack([b.sound(cfg) for b in beings]).to(device, dtype) if hears else None,
         text=tokens, sensors=torch.zeros(batch, cfg.sensor_dim, device=device, dtype=dtype),
         telemetry=telemetry.to(device, dtype), drives=drives.to(device, dtype),
         age_fraction=age.to(device, dtype),
@@ -370,6 +384,7 @@ class TickRecord:
     text: Optional[torch.Tensor] = None
     video: Optional[torch.Tensor] = None
     frame: Optional[torch.Tensor] = None      # the newest frame, bytes (Recorder)
+    audio: Optional[torch.Tensor] = None      # the moment's audio window (an ear's: ``Life``)
 
 
 def live_tick(being: Being, moment: Moment, sent: Action, chosen: Dict[str, torch.Tensor],
@@ -442,7 +457,14 @@ def collate(ticks: Sequence[Sequence[TickRecord]], bootstrap: torch.Tensor, cfg,
         "guidance": guidance,
     }
     if "hearing" in cfg.modalities:
-        batch["audio"] = torch.zeros(count, length, cfg.audio_samples)
+        # What its ear heard (``Life``: a world with voices), silence where a tick has none.
+        audio = torch.zeros(count, length, cfg.audio_samples)
+        for b, row in enumerate(ticks):
+            for t, tick in enumerate(row):
+                if getattr(tick, "audio", None) is not None:
+                    audio[b, t] = tick.audio.float()
+        batch["audio"] = audio
+        batch["audio_present"] = audio.ne(0).any(-1)
     if "vision" in cfg.modalities:
         if any(t.video is None for row in ticks for t in row):
             # Borrowed senses carrying the features it perceived with (``Life.rollout``): no
@@ -816,6 +838,10 @@ class Life:
                        for name, world in zip(names, worlds)]
         for being in self.beings:
             being.join()
+            if "hearing" in self.cfg.modalities:          # the household's voices, as sound
+                from .hearing import Ear
+
+                being.ear = Ear(self.cfg)
         self.guidance = guidance
         self.rng = random.Random(seed)
         self.say_max = say_max
@@ -891,7 +917,9 @@ class Life:
             # self-loop keeps between moments is left as it was: training lives these moments
             # again, and it is there that they count.
             with model.self_system.kept():
-                outputs = live_moment(model, inputs, predicted)
+                # Its surprise graded as the trainer's world model learns it: the EMA copy.
+                outputs = live_moment(model, inputs, predicted,
+                                      target_regions=getattr(trainer, "target", None))
             memory, previous = outputs["memory"], outputs.get("sources")
             felt, predicted = outputs["interoception_next"], outputs["predicted_next"]
             drives = (drives + 0.01 * outputs["drive_delta"].float()).clamp(0.0, 1.0)
@@ -905,6 +933,7 @@ class Life:
                           "world": {k: v.cpu() for k, v in world.items()}, "text": tokens.cpu(),
                           "video": inputs["video"].cpu() if inputs["video"] is not None and not seen
                           else None,
+                          "audio": inputs["audio"].float().cpu() if inputs["audio"] is not None else None,
                           "features": None if features is None else {
                               m: {k: v.cpu() for k, v in part.items()}
                               for m, part in features.items()}})
@@ -957,6 +986,7 @@ class Life:
                 ticks[row][t].world = {k: v[row] for k, v in step["world"].items()}
                 ticks[row][t].text = step["text"][row]
                 ticks[row][t].video = None if step["video"] is None else step["video"][row]
+                ticks[row][t].audio = None if step.get("audio") is None else step["audio"][row]
         batch = collate(ticks, bootstrap, self.cfg, self.trainer.tokenizer.pad_id,
                         streams=[b.stream for b in self.beings],
                         chunks=[b.chunk for b in self.beings],

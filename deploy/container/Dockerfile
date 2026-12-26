@@ -120,7 +120,7 @@ RUN --mount=type=secret,id=ca,required=false set -eu; \
 # process (brain/guard/gatekeeper.py), the one account that may write the life's code.
 RUN set -eu; \
     groupadd --system --gid 10100 hbp-research; \
-    for spec in hbp-life:10001 hbp-web:10003 hbp-gate:10005 hbp-code-relay:10006 hbp-code-writer:10007 hbp-selfchange:10008 hbp-world:10010 hbp-host:10011 hbp-people:10012 hbp-library:10013; do \
+    for spec in hbp-life:10001 hbp-web:10003 hbp-gate:10005 hbp-code-relay:10006 hbp-code-writer:10007 hbp-selfchange:10008 hbp-world:10010 hbp-host:10011 hbp-people:10012 hbp-library:10013 hbp-voices:10015; do \
         name="${spec%%:*}"; id="${spec##*:}"; \
         groupadd --system --gid "$id" "$name"; \
         useradd --system --uid "$id" --gid "$id" --home-dir "/srv/hbp/${name#hbp-}" --no-create-home \

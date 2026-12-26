@@ -336,7 +336,10 @@ hippocampus recalls; the insula's feeling tokens with what the self cortex made 
 the workspace under noradrenaline and the cingulate's control; the hippocampus's trace; the
 anterior insula, the amygdala's fast route, the TPJ, the parietal cortex, the cingulate's
 control, the self cortex and the default mode; the basal ganglia choose; the hypothalamus
-regulates; the cerebellum predicts and is scored; the association cortex binds; Broca's
+regulates; the cerebellum predicts and is scored against this moment as the world model is
+trained to predict it (perception alone, through the EMA copy the caller gives as
+`target_regions`, a body's scene included: `continuity.perceived_target`; the online
+workspace only with borrowed senses); the association cortex binds; Broca's
 area speaks or judges its own attempt at the words; the self-loop (parietal agency,
 cingulate metacognition and introspection, the nuclei's errors, the amygdala's appraisal,
 the LC's exploration, the insula's felt state for the next moment); the inquiry cortex asks.
@@ -345,8 +348,9 @@ It is the one function every lived moment goes through: `InteractionSession.perc
 conversation, and every tick of the life in its world, `live_in_world.py`), the practice and
 infancy lives (`brain/embodiment/life.py`'s `live_moment`), the brain map's trace, speed's
 measurement (`brain/growth/speed.py`) and the evaluators. A caller that measures something
-only it can (a conversation's surprise against its target, curiosity's progress, the body)
-gives it through `appraise`. A trainer that scores the output cortex itself may turn a step
+only it can (curiosity's progress, its drives, the body) gives it through `appraise`; the
+surprise is the moment's own (`prediction_error`), graded as above, so a conversation and a
+practice life feel the error their world model learns from. A trainer that scores the output cortex itself may turn a step
 off; the default is the whole brain. `tests/test_anatomy.py` hooks every parameter and
 buffer of every region in the map's table and fails if one of them does not run in the live
 session or in the practice life; the connectome alone may stay silent there (no pathway

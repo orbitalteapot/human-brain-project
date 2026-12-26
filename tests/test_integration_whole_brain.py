@@ -230,14 +230,24 @@ def test_narrative_state_reaches_the_workspace(brain, cfg):
 def test_surprise_drives_both_curiosity_and_segmentation(brain, cfg):
     """One signal, two consumers — they cannot disagree about what was surprising."""
     # Surprise is how wrong the previous moment's prediction was about this one (what
-    # training scores), so the prediction is carried from one think to the next.
+    # training scores), so the prediction is carried from one think to the next; this moment
+    # is the one the world model is trained to predict: perception alone, as the target sees
+    # it (``continuity.perceived_target``; here the brain's own modules), not the workspace
+    # with memory and the self in it.
+    from brain.interface.continuity import perceived_target
+
     inputs = senses(cfg)
     with torch.no_grad():
         before = brain.think(text_target=inputs["text"], **inputs)
         outputs = brain.think(text_target=inputs["text"],
                               previous_prediction=before["predicted_next"], **inputs)
-    expected = brain.cerebellum.surprise(before["predicted_next"], outputs["workspace"])
+        target = perceived_target(brain, cfg, **{k: inputs[k] for k in (
+            "video", "audio", "text", "sensors", "telemetry", "drives", "age_fraction", "language_gate")})
+    assert torch.equal(outputs["perceived"], target)
+    expected = brain.cerebellum.surprise(before["predicted_next"], target)
     assert torch.allclose(outputs["surprise"], expected)
+    assert not torch.allclose(outputs["surprise"],
+                              brain.cerebellum.surprise(before["predicted_next"], outputs["workspace"]))
 
 
 def test_gradients_cross_between_regions(cfg):

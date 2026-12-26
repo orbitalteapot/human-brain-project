@@ -194,6 +194,11 @@ removed: they are a cache, downloaded again if the file is ever made anew, and `
 so. It needs ~162 GB free in Docker's volumes at its peak and keeps 21 GB; another hour or two,
 most of it the download.
 
+And **the household's voices** ([voices.md](voices.md)): Piper 1.9.2 from its makers' release
+and five official voices from `rhasspy/piper-voices`, about 450 MB, every file checked against
+its SHA-256 before it is put in place. The `voices` service waits for them, and the household
+are heard as words until they are there.
+
 ## 3. Check before its first moment
 
 ```bash

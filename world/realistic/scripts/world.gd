@@ -3,6 +3,8 @@
 #   1. the clock moves on;  2. people decide;  3. every present body's action is applied
 #   (verb, words, gaze, turn, walk with collisions);  4. needs, lights, fire;
 #   5. sounds and speech travel to every listener (walls attenuate);  6. people look.
+# With --voices a person's line is heard as sound too, once its voice has made it
+# (scripts/voices.gd, deliver_voice): the tick never waits for it.
 # Observations are built from the state after the tick plus everything heard, sounded and
 # felt since that body's last observation, so a being that thinks slowly misses no words.
 # Bodies are CharacterBody3D humanoids colliding with the real geometry; sight is computed
@@ -68,6 +70,7 @@ var people: Dictionary = {}      # agent id -> Person
 var log_entries: Array = []      # [tick, agent id, verb, target, result]
 var transcript: Array = []       # [tick, speaker name, text]
 var heard_audio: Dictionary = {} # agent id -> [ {speaker, rate, loudness, bearing, pcm} ]
+var voices = null                # the people's voices (--voices URL: scripts/voices.gd), or none
 var _speech: Array = []
 var _noises: Array = []
 var _next_id = 1
@@ -1988,6 +1991,8 @@ func _say(a, text: String, source: String = "", confidence = null) -> void:
 	if said["source"] == "speech" and typeof(confidence) in [TYPE_INT, TYPE_FLOAT]:
 		said["confidence"] = snappedf(clampf(float(confidence), 0.0, 1.0), 0.001)
 	_speech.append(said)
+	if voices != null and a.kind == "person":
+		voices.speak(a, cleaned, float(origin[1]))     # its sound comes when it is made
 	a.speaking_until = tick + maxi(2, int(cleaned.split(" ", false).size() / 2.5 / C.TICK_SECONDS))
 	transcript.append([tick, a.name, cleaned])
 	if transcript.size() > 200:
@@ -2154,18 +2159,44 @@ static func _from(heard: Dictionary, said: Dictionary) -> Dictionary:
 ## and walls (an extension beside the contract's Heard text; see the protocol doc).
 func deliver_audio(speaker_name: String, pcm: PackedByteArray, rate: int) -> void:
 	var s = agent(speaker_name)
-	if s == null:
-		return
+	if s != null:
+		_sound_from(s, pcm, rate, 1.0)
+
+
+## A person's voice as sound (scripts/voices.gd: their line, made), from where they stand now,
+## as loud as the line was said ("!" is louder): heard as the owner's voice is. A speaker who
+## has left is heard no more.
+func deliver_voice(speaker_id: String, pcm: PackedByteArray, rate: int, source: float) -> void:
+	var s = agents.get(speaker_id, null)
+	if s != null and s.present:
+		_sound_from(s, pcm, rate, source)
+
+
+## A voice's sound from ``s`` to every being in earshot but itself: attenuated by distance and
+## walls (``loudness``), from where (``bearing``), named only to a being that knows them, through
+## its own ears (Sensors.hear_audio, API 3); a sleeper hears only what would wake it.
+func _sound_from(s, pcm: PackedByteArray, rate: int, source: float) -> void:
 	for l in agents.values():
 		if not l.present or l.kind != "being" or l.id == s.id:
 			continue
-		var level = loudness(s.x, s.y, l.x, l.y, 1.0)
+		var level = loudness(s.x, s.y, l.x, l.y, source)
 		if level < C.SOUND_LOUDNESS or (l.asleep and level < C.WAKE_LOUDNESS):
 			continue
 		var bearing = _bearing(l, s.x, s.y)
-		heard_audio.get_or_add(l.id, []).append({"speaker": speaker_name if l.known.has(s.id) else "",
+		heard_audio.get_or_add(l.id, []).append({"speaker": s.name if l.known.has(s.id) else "",
 			"rate": rate, "loudness": C.r4(level), "bearing": C.r4(bearing),
 			"pcm": Sensors.hear_audio(self, s, l, pcm, rate)})          # API 3: its room, its ears
+
+
+## The people's voices through the voices service at ``url`` (--voices; scripts/voices.gd):
+## a person's line is heard as sound as well as words from then on.
+func use_voices(url: String) -> void:
+	if voices != null:
+		voices.queue_free()
+	voices = load("res://scripts/voices.gd").new()
+	voices.name = "Voices"
+	add_child(voices)
+	voices.setup(self, url)
 
 
 # ------------------------------------------------------------------------ needs --

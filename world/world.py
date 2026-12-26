@@ -11,7 +11,8 @@ One tick is ``TICK_SECONDS`` of world time. In a tick, in this order:
 3. every present body's action is applied, in the order bodies joined: its verb, its
    words, its gaze, its turn, then its walk (with collision);
 4. lights, fire and weather; every being's needs;
-5. sounds and speech travel to every listener (walls attenuate);
+5. sounds and speech travel to every listener (walls attenuate); a person's line is heard
+   as words at once and, with voices (``voices``), as sound once its voice has made it;
 6. people look around (each every fifth tick, staggered) and update their beliefs.
 
 An observation is built when it is asked for, from the state after the tick, plus
@@ -75,6 +76,8 @@ FALL_CHANCE = 0.25
 #: them for ever: docs/soak.md, G). 600 is two minutes of world time with something heard
 #: every tick; a client observes at least every few seconds, so it loses nothing.
 UNOBSERVED_KEEP = 600
+#: Pieces of a voice's sound kept for a being that has not taken them (``audio``), newest last.
+AUDIO_KEEP = 32
 
 
 #: A head's radius (metres), as the eyes draw it (``world/eyes.py``): the face's box.
@@ -339,6 +342,11 @@ class World(WorldClient):
     locale: where the house is (``world/locale.py``; ``world/locale.json`` by default).
     sun: ``"auto"`` (the real sun with a date, the reference day without), ``"reference"``
         or ``"solar"`` (a dateless world's day N drawn as day 172 + N of the year).
+    voices: the people's voices (``world.voices.Voices``): a line a person says is heard as
+        words at once, as ever, and as sound once its voice has made it (the world never waits
+        for it), from where they stand, as loud as their words there (distance and walls). A
+        being takes the sound from ``audio[name]`` as ``(meta, PCM16 bytes)`` pieces, as from
+        the realistic world's client. None: words only.
     """
 
     def __init__(self, seed: int = 0, clock: str = "sim", start: str = "07:00", day: int = 1,
@@ -347,7 +355,7 @@ class World(WorldClient):
                  now: Optional[Callable[[], dt.datetime]] = None, mind=None, library=None,
                  activities: bool = True, media_frames: int = 224, household=None,
                  body: Optional[str] = None, sensors=None, depth: bool = False,
-                 date=None, locale=None, look=None, sun: str = "auto"):
+                 date=None, locale=None, look=None, sun: str = "auto", voices=None):
         if clock not in ("sim", "real"):
             raise ValueError("clock is 'sim' or 'real'")
         if sun not in ("auto", "reference", "solar"):
@@ -405,6 +413,11 @@ class World(WorldClient):
         self._next_id = 1
         self._speech: List[Speech] = []
         self._noises: List[Noise] = []
+        # The people's voices: lines whose sound is being made, and what each being heard of
+        # them and has not taken yet (by its name, as the realistic world's client keeps it).
+        self.voices = voices
+        self._voicing: List[Tuple[object, str, float, float, float]] = []
+        self.audio: Dict[str, List[Tuple[Dict[str, object], bytes]]] = {}
         self.transcript: Deque[Tuple[int, str, str]] = deque(maxlen=200)
         self.log: Deque[Tuple[int, str, str, Optional[str], str]] = deque(maxlen=200_000)
         self._build_geometry()
@@ -758,6 +771,8 @@ class World(WorldClient):
         if new != agent.name and new in self.names:
             raise ValueError(f"someone called {new} is already in the world")
         self.names.pop(agent.name, None)
+        if agent.name in self.audio:
+            self.audio[new] = self.audio.pop(agent.name)
         agent.name = new
         self.names[new] = agent.id
         self.unnamed.discard(agent.id)
@@ -788,6 +803,7 @@ class World(WorldClient):
         if name not in self.names:
             return
         agent = self.agents.pop(self.names.pop(name))
+        self.audio.pop(name, None)
         if self.activities is not None:
             self.activities.forget(agent)
         self.unnamed.discard(agent.id)
@@ -838,6 +854,7 @@ class World(WorldClient):
         if self.activities is not None:
             self.activities.tick()                   # API 2: films, pages, the ball, the stove
         self._deliver()
+        self._voice()
         for person in self.people.values():
             person.after_tick()
         for agent in self.agents.values():
@@ -1758,6 +1775,9 @@ class World(WorldClient):
 
     # ------------------------------------------------------------------ speech --
     def _say(self, agent: Agent, text: str, source: str = "") -> None:
+        """Words said this tick, from its head: every run of white space one space, at most
+        500 characters, louder when they end with "!". They travel at the end of the tick
+        (``_deliver``); a person's are given to their voice too (``voices``: ``_voice``)."""
         text = " ".join(text.split())[:500]
         if not text:
             return
@@ -1768,6 +1788,11 @@ class World(WorldClient):
                                    source or SOURCE_OF_KIND.get(agent.kind, "world")))
         agent.speaking_until = self.tick + max(2, int(len(text.split()) / 2.5 / TICK_SECONDS))
         self.transcript.append((self.tick, agent.name, text))
+        if self.voices is not None and agent.kind == "person":
+            person = self.people.get(agent.id)
+            line = self.voices.line(text, getattr(getattr(person, "character", None), "voice", None))
+            if line is not None:
+                self._voicing.append((line, agent.id, x, y, loudness))
 
     def say(self, name: str, text: str) -> None:
         """Make someone speak this tick (scenarios, the owner's page): the world's line."""
@@ -1859,6 +1884,40 @@ class World(WorldClient):
                     listener.sounds[("voice", speech.speaker)] = Sound("voice", _r(bearing), _r(distance), _r(level))
         self._noises = []
         self._speech = []
+
+    def _voice(self) -> None:
+        """The people's lines whose sound is ready by now, heard by every being present that
+        is near enough, from where the speaker stands now (where they said it, if they have
+        gone): as loud as their words would be there (``loudness``: distance and walls),
+        from where (``bearing``), and named only for a being that knows them. A sleeper hears
+        only what is loud enough to wake it; a line too quiet is not heard. Lines not yet
+        made wait for a later tick: the world never waits for a voice."""
+        waiting = []
+        for line, speaker_id, x, y, loudness in self._voicing:
+            if not line.done():
+                waiting.append((line, speaker_id, x, y, loudness))
+                continue
+            sound = None if line.cancelled() or line.exception() is not None else line.result()
+            if not sound:
+                continue
+            pcm, rate = sound
+            speaker = self.agents.get(speaker_id)
+            if speaker is not None and speaker.present:
+                x, y = speaker.x, speaker.y
+            for listener in self.agents.values():
+                if not listener.present or listener.kind != "being" or listener.id == speaker_id:
+                    continue
+                level = self.loudness(x, y, listener.x, listener.y, loudness)
+                if level < SOUND_LOUDNESS or (listener.asleep and level < WAKE_LOUDNESS):
+                    continue
+                distance = math.hypot(x - listener.x, y - listener.y)
+                bearing = self._bearing(listener, x, y) if distance > 1e-6 else 0.0
+                known = speaker is not None and speaker_id in listener.known
+                heard = self.audio.setdefault(listener.name, [])
+                heard.append(({"speaker": speaker.name if known else "", "rate": rate, "loudness": _r(level),
+                               "bearing": _r(bearing), "distance": _r(distance), "voice": True}, pcm))
+                del heard[:-AUDIO_KEEP]
+        self._voicing = waiting
 
     # ------------------------------------------------------------------- needs --
     def _indoor(self, x: float, y: float) -> bool:

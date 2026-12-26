@@ -3,6 +3,7 @@
  "brain": {
   "settings": {
    "modalities": "text,hearing,vision,scene",
+   "rooms": "4 social + 2 feeding",
    "model_dim": 64,
    "transformer_heads": 4,
    "memory_dim": 96,
@@ -32,7 +33,7 @@
    "warmup_steps": 10
   },
   "rounds": 300,
-  "training_seconds": 347.1,
+  "training_seconds": 324.3,
   "parameters": 1848915,
   "steps": 1200
  },
@@ -258,9 +259,9 @@
    "n": 32,
    "unit": "",
    "note": "16 views; the second presentation with pixel noise 0.04, in other surroundings",
-   "intact": 0.75,
-   "low": 0.59375,
-   "high": 0.875,
+   "intact": 0.5625,
+   "low": 0.375,
+   "high": 0.71875,
    "above_chance": true
   },
   "hear": {
@@ -273,8 +274,8 @@
    "n": 16,
    "unit": "",
    "note": "8 voices, each saying two things in two surroundings",
-   "intact": 0.8125,
-   "low": 0.625,
+   "intact": 0.9375,
+   "low": 0.8125,
    "high": 1.0,
    "above_chance": true
   },
@@ -288,10 +289,10 @@
    "n": 24,
    "unit": "",
    "note": "12 passages in two surroundings",
-   "intact": 0.166667,
-   "low": 0.041667,
-   "high": 0.333333,
-   "above_chance": false
+   "intact": 0.833333,
+   "low": 0.666667,
+   "high": 0.958333,
+   "above_chance": true
   },
   "speak": {
    "job": "producing the words it read",
@@ -303,10 +304,10 @@
    "n": 24,
    "unit": "token accuracy",
    "note": "chance: the best constant answer (each position's commonest token)",
-   "intact": 0.193504,
-   "low": 0.163877,
-   "high": 0.230324,
-   "above_chance": true
+   "intact": 0.144422,
+   "low": 0.122749,
+   "high": 0.168337,
+   "above_chance": false
   },
   "recall": {
    "job": "recalling an episode it lived from a partial cue",
@@ -333,9 +334,9 @@
    "n": 184,
    "unit": "R\u00b2",
    "note": "per moment: the error the mean would make, less its own",
-   "intact": -0.428395,
-   "low": -0.495904,
-   "high": -0.359849,
+   "intact": -0.194558,
+   "low": -0.307505,
+   "high": -0.086814,
    "above_chance": false
   },
   "choose": {
@@ -348,8 +349,8 @@
    "n": 32,
    "unit": "",
    "note": "the policy's log-probabilities and its value; the basal ganglia's training reward is one number per step, so whether its values are right cannot be checked here",
-   "intact": 0.96875,
-   "low": 0.90625,
+   "intact": 1.0,
+   "low": 1.0,
    "high": 1.0,
    "above_chance": true
   },
@@ -363,9 +364,9 @@
    "n": 16,
    "unit": "probability",
    "note": "P(aim at food | hungry) - P(aim at food | fed), among the things it could aim at",
-   "intact": 1.2e-05,
-   "low": -2.4e-05,
-   "high": 4.9e-05,
+   "intact": 0.000158,
+   "low": -3.7e-05,
+   "high": 0.00037,
    "above_chance": false
   },
   "act": {
@@ -378,9 +379,9 @@
    "n": 81,
    "unit": "probability",
    "note": "chance: one target in as many as it could aim at, itself included",
-   "intact": 0.580464,
-   "low": 0.528879,
-   "high": 0.637414,
+   "intact": 0.75006,
+   "low": 0.663367,
+   "high": 0.826947,
    "above_chance": true
   },
   "feel": {
@@ -393,10 +394,10 @@
    "n": 32,
    "unit": "",
    "note": "16 states of itself, each felt in two surroundings",
-   "intact": 0.1875,
-   "low": 0.0625,
-   "high": 0.34375,
-   "above_chance": false
+   "intact": 0.46875,
+   "low": 0.3125,
+   "high": 0.65625,
+   "above_chance": true
   },
   "salience": {
    "job": "tagging a person in distress or a hurt as mattering",
@@ -423,9 +424,9 @@
    "n": 24,
    "unit": "",
    "note": "pairs of readings ordered by confidence as by accuracy (ties half)",
-   "intact": 0.496269,
-   "low": 0.337207,
-   "high": 0.654818,
+   "intact": 0.568182,
+   "low": 0.392552,
+   "high": 0.749013,
    "above_chance": false
   },
   "empathy": {
@@ -438,9 +439,9 @@
    "n": 139,
    "unit": "R\u00b2",
    "note": "139 moments with the person perceived",
-   "intact": -3.914343,
-   "low": -4.56191,
-   "high": -3.191134,
+   "intact": -3.719228,
+   "low": -4.335944,
+   "high": -3.015591,
    "above_chance": false
   },
   "continuity": {
@@ -453,10 +454,10 @@
    "n": 16,
    "unit": "",
    "note": "8 lives, 6 episodes each",
-   "intact": 0.4375,
-   "low": 0.1875,
-   "high": 0.6875,
-   "above_chance": true
+   "intact": 0.3125,
+   "low": 0.125,
+   "high": 0.5,
+   "above_chance": false
   },
   "agency": {
    "job": "its own action told from an external one (efference comparison)",
@@ -468,9 +469,9 @@
    "n": 177,
    "unit": "",
    "note": "per moment: 1 when its own copy gives more felt agency, 0.5 a tie",
-   "intact": 0.785311,
-   "low": 0.737288,
-   "high": 0.830508,
+   "intact": 0.731638,
+   "low": 0.680791,
+   "high": 0.782486,
    "above_chance": true
   }
  },
@@ -521,14 +522,14 @@
  "matrix": {
   "visual_cortex": {
    "see": {
-    "drop": 0.6875,
-    "low": 0.53125,
-    "high": 0.8125,
+    "drop": 0.5,
+    "low": 0.3125,
+    "high": 0.65625,
     "p": 0.000999,
     "n": 32,
     "lesioned": 0.0625,
     "deficit": 1.0,
-    "q": 0.00847
+    "q": 0.00999
    },
    "hear": {
     "drop": 0.0,
@@ -536,7 +537,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.8125,
+    "lesioned": 0.9375,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -546,18 +547,18 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.166667,
-    "deficit": null,
+    "lesioned": 0.833333,
+    "deficit": 0.0,
     "q": 1.0
    },
    "speak": {
-    "drop": -0.001543,
-    "low": -0.00463,
+    "drop": 0.0,
+    "low": 0.0,
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.195048,
-    "deficit": -0.050377,
+    "lesioned": 0.144422,
+    "deficit": null,
     "q": 1.0
    },
    "recall": {
@@ -571,14 +572,14 @@
     "q": 1.0
    },
    "predict": {
-    "drop": -0.000805,
-    "low": -0.001526,
-    "high": -5.7e-05,
-    "p": 0.028971,
+    "drop": -0.008757,
+    "low": -0.016045,
+    "high": -0.001549,
+    "p": 0.025974,
     "n": 184,
-    "lesioned": -0.42759,
+    "lesioned": -0.185801,
     "deficit": null,
-    "q": 0.171192
+    "q": 0.180891
    },
    "choose": {
     "drop": 0.0,
@@ -586,29 +587,29 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.96875,
+    "lesioned": 1.0,
     "deficit": 0.0,
     "q": 1.0
    },
    "drive": {
-    "drop": -1e-06,
-    "low": -3e-06,
-    "high": -0.0,
-    "p": 0.031968,
+    "drop": 7e-06,
+    "low": 3e-06,
+    "high": 1e-05,
+    "p": 0.001998,
     "n": 16,
-    "lesioned": 1.4e-05,
+    "lesioned": 0.000151,
     "deficit": null,
-    "q": 0.183346
+    "q": 0.018121
    },
    "act": {
-    "drop": -3.4e-05,
-    "low": -0.00013,
-    "high": 6.3e-05,
-    "p": 0.514486,
+    "drop": 0.000541,
+    "low": -0.000106,
+    "high": 0.001311,
+    "p": 0.157842,
     "n": 81,
-    "lesioned": 0.580497,
-    "deficit": -9.7e-05,
-    "q": 1.0
+    "lesioned": 0.749519,
+    "deficit": 0.00105,
+    "q": 0.769481
    },
    "feel": {
     "drop": 0.0,
@@ -616,8 +617,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.1875,
-    "deficit": null,
+    "lesioned": 0.46875,
+    "deficit": 0.0,
     "q": 1.0
    },
    "salience": {
@@ -631,24 +632,24 @@
     "q": 1.0
    },
    "monitor": {
-    "drop": -0.003731,
-    "low": -0.023346,
-    "high": 0.011674,
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.5,
+    "lesioned": 0.568182,
     "deficit": null,
     "q": 1.0
    },
    "empathy": {
-    "drop": -0.000923,
-    "low": -0.001108,
-    "high": -0.000762,
+    "drop": 0.004397,
+    "low": 0.003559,
+    "high": 0.005247,
     "p": 0.000999,
     "n": 139,
-    "lesioned": -3.91342,
+    "lesioned": -3.723625,
     "deficit": null,
-    "q": 0.00847
+    "q": 0.00999
    },
    "continuity": {
     "drop": 0.0,
@@ -656,18 +657,18 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.4375,
-    "deficit": 0.0,
+    "lesioned": 0.3125,
+    "deficit": null,
     "q": 1.0
    },
    "agency": {
-    "drop": 0.00565,
-    "low": 0.0,
-    "high": 0.016949,
-    "p": 1.0,
+    "drop": -0.011299,
+    "low": -0.025424,
+    "high": 0.0,
+    "p": 0.253746,
     "n": 177,
-    "lesioned": 0.779661,
-    "deficit": 0.019802,
+    "lesioned": 0.742938,
+    "deficit": -0.04878,
     "q": 1.0
    }
   },
@@ -678,19 +679,19 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.75,
+    "lesioned": 0.5625,
     "deficit": 0.0,
     "q": 1.0
    },
    "hear": {
-    "drop": 0.6875,
-    "low": 0.5,
+    "drop": 0.8125,
+    "low": 0.6875,
     "high": 0.875,
-    "p": 0.001998,
+    "p": 0.000999,
     "n": 16,
     "lesioned": 0.125,
     "deficit": 1.0,
-    "q": 0.016234
+    "q": 0.00999
    },
    "read": {
     "drop": 0.0,
@@ -698,18 +699,18 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.166667,
-    "deficit": null,
+    "lesioned": 0.833333,
+    "deficit": 0.0,
     "q": 1.0
    },
    "speak": {
-    "drop": 0.00463,
-    "low": 0.0,
-    "high": 0.013889,
-    "p": 1.0,
+    "drop": -0.006051,
+    "low": -0.012755,
+    "high": 0.0,
+    "p": 0.260739,
     "n": 24,
-    "lesioned": 0.188875,
-    "deficit": 0.151131,
+    "lesioned": 0.150473,
+    "deficit": null,
     "q": 1.0
    },
    "recall": {
@@ -723,14 +724,14 @@
     "q": 1.0
    },
    "predict": {
-    "drop": 2.4e-05,
-    "low": 1.1e-05,
-    "high": 3.7e-05,
+    "drop": 0.000359,
+    "low": 0.000217,
+    "high": 0.000526,
     "p": 0.000999,
     "n": 184,
-    "lesioned": -0.428419,
+    "lesioned": -0.194917,
     "deficit": null,
-    "q": 0.00847
+    "q": 0.00999
    },
    "choose": {
     "drop": 0.0,
@@ -738,29 +739,29 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.96875,
+    "lesioned": 1.0,
     "deficit": 0.0,
     "q": 1.0
    },
    "drive": {
-    "drop": 0.0,
-    "low": -0.0,
-    "high": 0.0,
-    "p": 0.637363,
+    "drop": -1e-06,
+    "low": -1e-06,
+    "high": -0.0,
+    "p": 0.006993,
     "n": 16,
-    "lesioned": 1.2e-05,
+    "lesioned": 0.000158,
     "deficit": null,
-    "q": 1.0
+    "q": 0.058027
    },
    "act": {
-    "drop": 3e-06,
-    "low": 1e-06,
-    "high": 5e-06,
-    "p": 0.000999,
+    "drop": 8e-06,
+    "low": -1e-06,
+    "high": 1.8e-05,
+    "p": 0.075924,
     "n": 81,
-    "lesioned": 0.58046,
-    "deficit": 1e-05,
-    "q": 0.00847
+    "lesioned": 0.750052,
+    "deficit": 1.6e-05,
+    "q": 0.428571
    },
    "feel": {
     "drop": 0.0,
@@ -768,8 +769,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.1875,
-    "deficit": null,
+    "lesioned": 0.46875,
+    "deficit": 0.0,
     "q": 1.0
    },
    "salience": {
@@ -783,24 +784,24 @@
     "q": 1.0
    },
    "monitor": {
-    "drop": 0.014925,
-    "low": 0.0,
-    "high": 0.054264,
-    "p": 0.509491,
+    "drop": 0.014747,
+    "low": -0.05344,
+    "high": 0.089603,
+    "p": 0.71029,
     "n": 24,
-    "lesioned": 0.481343,
+    "lesioned": 0.553435,
     "deficit": null,
     "q": 1.0
    },
    "empathy": {
-    "drop": 4.9e-05,
-    "low": 4e-05,
-    "high": 5.9e-05,
+    "drop": 0.000225,
+    "low": 0.000188,
+    "high": 0.000269,
     "p": 0.000999,
     "n": 139,
-    "lesioned": -3.914392,
+    "lesioned": -3.719452,
     "deficit": null,
-    "q": 0.00847
+    "q": 0.00999
    },
    "continuity": {
     "drop": 0.0,
@@ -808,8 +809,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.4375,
-    "deficit": 0.0,
+    "lesioned": 0.3125,
+    "deficit": null,
     "q": 1.0
    },
    "agency": {
@@ -818,51 +819,51 @@
     "high": 0.0,
     "p": 1.0,
     "n": 177,
-    "lesioned": 0.785311,
+    "lesioned": 0.731638,
     "deficit": 0.0,
     "q": 1.0
    }
   },
   "language_cortex": {
    "see": {
-    "drop": 0.4375,
-    "low": 0.25,
-    "high": 0.65625,
-    "p": 0.002997,
+    "drop": -0.1875,
+    "low": -0.34375,
+    "high": -0.03125,
+    "p": 0.076923,
     "n": 32,
-    "lesioned": 0.3125,
-    "deficit": 0.636364,
-    "q": 0.022918
+    "lesioned": 0.75,
+    "deficit": -0.375,
+    "q": 0.428571
    },
    "hear": {
-    "drop": 0.125,
-    "low": -0.126562,
-    "high": 0.376562,
-    "p": 0.682318,
+    "drop": 0.1875,
+    "low": 0.0,
+    "high": 0.375,
+    "p": 0.238761,
     "n": 16,
-    "lesioned": 0.6875,
-    "deficit": 0.181818,
+    "lesioned": 0.75,
+    "deficit": 0.230769,
     "q": 1.0
    },
    "read": {
-    "drop": 0.083333,
-    "low": -0.041667,
-    "high": 0.25,
-    "p": 0.338661,
+    "drop": 0.75,
+    "low": 0.583333,
+    "high": 0.875,
+    "p": 0.000999,
     "n": 24,
     "lesioned": 0.083333,
-    "deficit": null,
-    "q": 1.0
+    "deficit": 1.0,
+    "q": 0.00999
    },
    "speak": {
-    "drop": -0.016834,
-    "low": -0.031295,
-    "high": -0.003928,
-    "p": 0.037962,
+    "drop": -0.015169,
+    "low": -0.028219,
+    "high": -0.004147,
+    "p": 0.068931,
     "n": 24,
-    "lesioned": 0.210339,
-    "deficit": -0.549539,
-    "q": 0.211503
+    "lesioned": 0.159591,
+    "deficit": null,
+    "q": 0.413586
    },
    "recall": {
     "drop": 0.0,
@@ -875,146 +876,146 @@
     "q": 1.0
    },
    "predict": {
-    "drop": 0.612222,
-    "low": 0.466914,
-    "high": 0.750833,
+    "drop": 0.998929,
+    "low": 0.754055,
+    "high": 1.228497,
     "p": 0.000999,
     "n": 184,
-    "lesioned": -1.040617,
+    "lesioned": -1.193487,
     "deficit": null,
-    "q": 0.00847
+    "q": 0.00999
    },
    "choose": {
-    "drop": -0.03125,
-    "low": -0.09375,
+    "drop": 0.0,
+    "low": 0.0,
     "high": 0.0,
     "p": 1.0,
     "n": 32,
     "lesioned": 1.0,
-    "deficit": -0.034483,
+    "deficit": 0.0,
     "q": 1.0
    },
    "drive": {
-    "drop": -8.4e-05,
-    "low": -0.000163,
-    "high": -1.7e-05,
-    "p": 0.038961,
+    "drop": 0.000844,
+    "low": 0.00051,
+    "high": 0.001197,
+    "p": 0.000999,
     "n": 16,
-    "lesioned": 9.6e-05,
+    "lesioned": -0.000686,
     "deficit": null,
-    "q": 0.214011
+    "q": 0.00999
    },
    "act": {
-    "drop": 0.009759,
-    "low": 0.000873,
-    "high": 0.018546,
-    "p": 0.031968,
+    "drop": -0.005574,
+    "low": -0.018979,
+    "high": 0.006791,
+    "p": 0.406593,
     "n": 81,
-    "lesioned": 0.570705,
-    "deficit": 0.028211,
-    "q": 0.183346
+    "lesioned": 0.755635,
+    "deficit": -0.010813,
+    "q": 1.0
    },
    "feel": {
-    "drop": -0.0625,
-    "low": -0.219531,
-    "high": 0.09375,
-    "p": 0.708292,
+    "drop": -0.40625,
+    "low": -0.5625,
+    "high": -0.25,
+    "p": 0.000999,
     "n": 32,
-    "lesioned": 0.25,
-    "deficit": null,
-    "q": 1.0
+    "lesioned": 0.875,
+    "deficit": -1.0,
+    "q": 0.00999
    },
    "salience": {
-    "drop": 0.125,
-    "low": -0.1875,
-    "high": 0.375,
-    "p": 0.697303,
+    "drop": -0.3125,
+    "low": -0.625,
+    "high": 0.001562,
+    "p": 0.203796,
     "n": 16,
-    "lesioned": 0.375,
+    "lesioned": 0.8125,
     "deficit": null,
-    "q": 1.0
+    "q": 0.913569
    },
    "monitor": {
-    "drop": -0.035807,
-    "low": -0.135212,
-    "high": 0.063097,
-    "p": 0.599401,
+    "drop": -0.060171,
+    "low": -0.334314,
+    "high": 0.23209,
+    "p": 0.67033,
     "n": 24,
-    "lesioned": 0.532075,
+    "lesioned": 0.628352,
     "deficit": null,
     "q": 1.0
    },
    "empathy": {
-    "drop": 0.006913,
-    "low": 0.001074,
-    "high": 0.013948,
-    "p": 0.050949,
+    "drop": 0.01285,
+    "low": 0.004212,
+    "high": 0.023086,
+    "p": 0.018981,
     "n": 139,
-    "lesioned": -3.921256,
+    "lesioned": -3.732078,
     "deficit": null,
-    "q": 0.275974
+    "q": 0.134593
    },
    "continuity": {
-    "drop": 0.0625,
-    "low": -0.1875,
-    "high": 0.3125,
-    "p": 1.0,
+    "drop": 0.1875,
+    "low": 0.0,
+    "high": 0.375,
+    "p": 0.254745,
     "n": 16,
-    "lesioned": 0.375,
-    "deficit": 0.2,
+    "lesioned": 0.125,
+    "deficit": null,
     "q": 1.0
    },
    "agency": {
-    "drop": 0.002825,
-    "low": -0.019845,
-    "high": 0.025424,
-    "p": 1.0,
+    "drop": -0.036723,
+    "low": -0.079096,
+    "high": 0.00565,
+    "p": 0.108891,
     "n": 177,
-    "lesioned": 0.782486,
-    "deficit": 0.009901,
-    "q": 1.0
+    "lesioned": 0.768362,
+    "deficit": -0.158537,
+    "q": 0.56391
    }
   },
   "scene_cortex": {
    "see": {
-    "drop": -0.25,
-    "low": -0.40625,
-    "high": -0.125,
-    "p": 0.008991,
+    "drop": -0.40625,
+    "low": -0.59375,
+    "high": -0.25,
+    "p": 0.000999,
     "n": 32,
-    "lesioned": 1.0,
-    "deficit": -0.363636,
-    "q": 0.060457
+    "lesioned": 0.96875,
+    "deficit": -0.8125,
+    "q": 0.00999
    },
    "hear": {
-    "drop": 0.0,
-    "low": -0.1875,
+    "drop": 0.0625,
+    "low": 0.0,
     "high": 0.1875,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.8125,
-    "deficit": 0.0,
+    "lesioned": 0.875,
+    "deficit": 0.076923,
     "q": 1.0
    },
    "read": {
-    "drop": -0.833333,
-    "low": -0.958333,
-    "high": -0.666667,
-    "p": 0.000999,
+    "drop": -0.166667,
+    "low": -0.333333,
+    "high": -0.041667,
+    "p": 0.11988,
     "n": 24,
     "lesioned": 1.0,
-    "deficit": null,
-    "q": 0.00847
+    "deficit": -0.222222,
+    "q": 0.599401
    },
    "speak": {
-    "drop": -0.014748,
-    "low": -0.030296,
-    "high": -0.000595,
-    "p": 0.073926,
+    "drop": -0.008473,
+    "low": -0.02217,
+    "high": 0.001488,
+    "p": 0.255744,
     "n": 24,
-    "lesioned": 0.208253,
-    "deficit": -0.48144,
-    "q": 0.379357
+    "lesioned": 0.152895,
+    "deficit": null,
+    "q": 1.0
    },
    "recall": {
     "drop": 0.0,
@@ -1027,104 +1028,104 @@
     "q": 1.0
    },
    "predict": {
-    "drop": 0.816495,
-    "low": 0.734804,
-    "high": 0.891201,
-    "p": 0.000999,
+    "drop": 0.059475,
+    "low": 0.011842,
+    "high": 0.109285,
+    "p": 0.016983,
     "n": 184,
-    "lesioned": -1.24489,
+    "lesioned": -0.254033,
     "deficit": null,
-    "q": 0.00847
+    "q": 0.124969
    },
    "choose": {
-    "drop": 0.09375,
-    "low": -0.015625,
-    "high": 0.21875,
-    "p": 0.231768,
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
     "n": 32,
-    "lesioned": 0.875,
-    "deficit": 0.103448,
+    "lesioned": 1.0,
+    "deficit": 0.0,
     "q": 1.0
    },
    "drive": {
-    "drop": 9e-06,
-    "low": -3.1e-05,
-    "high": 4.9e-05,
-    "p": 0.686314,
+    "drop": -1.9e-05,
+    "low": -0.000352,
+    "high": 0.000323,
+    "p": 0.923077,
     "n": 16,
-    "lesioned": 3e-06,
+    "lesioned": 0.000177,
     "deficit": null,
     "q": 1.0
    },
    "act": {
-    "drop": 0.30206,
-    "low": 0.251267,
-    "high": 0.356979,
+    "drop": 0.342366,
+    "low": 0.286724,
+    "high": 0.394854,
     "p": 0.000999,
     "n": 81,
-    "lesioned": 0.278403,
-    "deficit": 0.873196,
-    "q": 0.00847
+    "lesioned": 0.407694,
+    "deficit": 0.664116,
+    "q": 0.00999
    },
    "feel": {
-    "drop": -0.4375,
-    "low": -0.65625,
-    "high": -0.1875,
-    "p": 0.002997,
+    "drop": -0.46875,
+    "low": -0.625,
+    "high": -0.3125,
+    "p": 0.000999,
     "n": 32,
-    "lesioned": 0.625,
-    "deficit": null,
-    "q": 0.022918
+    "lesioned": 0.9375,
+    "deficit": -1.153846,
+    "q": 0.00999
    },
    "salience": {
-    "drop": -0.5,
-    "low": -0.75,
-    "high": -0.25,
-    "p": 0.00999,
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
     "n": 16,
-    "lesioned": 1.0,
+    "lesioned": 0.5,
     "deficit": null,
-    "q": 0.064935
+    "q": 1.0
    },
    "monitor": {
-    "drop": -0.007638,
-    "low": -0.232354,
-    "high": 0.213346,
-    "p": 0.941059,
+    "drop": 0.006643,
+    "low": -0.201616,
+    "high": 0.238624,
+    "p": 0.955045,
     "n": 24,
-    "lesioned": 0.503906,
+    "lesioned": 0.561538,
     "deficit": null,
     "q": 1.0
    },
    "empathy": {
-    "drop": 0.099592,
-    "low": 0.075362,
-    "high": 0.127951,
+    "drop": 0.268659,
+    "low": 0.221751,
+    "high": 0.323662,
     "p": 0.000999,
     "n": 139,
-    "lesioned": -4.013934,
+    "lesioned": -3.987887,
     "deficit": null,
-    "q": 0.00847
+    "q": 0.00999
    },
    "continuity": {
-    "drop": 0.125,
-    "low": -0.0625,
+    "drop": 0.1875,
+    "low": 0.0,
     "high": 0.375,
-    "p": 0.642358,
+    "p": 0.254745,
     "n": 16,
-    "lesioned": 0.3125,
-    "deficit": 0.4,
+    "lesioned": 0.125,
+    "deficit": null,
     "q": 1.0
    },
    "agency": {
-    "drop": 0.028249,
+    "drop": 0.014124,
     "low": -0.008475,
-    "high": 0.067797,
-    "p": 0.211788,
+    "high": 0.039548,
+    "p": 0.350649,
     "n": 177,
-    "lesioned": 0.757062,
-    "deficit": 0.09901,
-    "q": 0.949395
+    "lesioned": 0.717514,
+    "deficit": 0.060976,
+    "q": 1.0
    }
   },
   "social": {
@@ -1134,7 +1135,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.75,
+    "lesioned": 0.5625,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -1144,7 +1145,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.8125,
+    "lesioned": 0.9375,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -1154,8 +1155,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.166667,
-    "deficit": null,
+    "lesioned": 0.833333,
+    "deficit": 0.0,
     "q": 1.0
    },
    "speak": {
@@ -1164,8 +1165,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.193504,
-    "deficit": 0.0,
+    "lesioned": 0.144422,
+    "deficit": null,
     "q": 1.0
    },
    "recall": {
@@ -1184,7 +1185,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 184,
-    "lesioned": -0.428395,
+    "lesioned": -0.194558,
     "deficit": null,
     "q": 1.0
    },
@@ -1194,7 +1195,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.96875,
+    "lesioned": 1.0,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -1204,7 +1205,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 1.2e-05,
+    "lesioned": 0.000158,
     "deficit": null,
     "q": 1.0
    },
@@ -1214,7 +1215,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 81,
-    "lesioned": 0.580464,
+    "lesioned": 0.75006,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -1224,8 +1225,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.1875,
-    "deficit": null,
+    "lesioned": 0.46875,
+    "deficit": 0.0,
     "q": 1.0
    },
    "salience": {
@@ -1244,19 +1245,19 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.496269,
+    "lesioned": 0.568182,
     "deficit": null,
     "q": 1.0
    },
    "empathy": {
-    "drop": -0.031194,
-    "low": -0.052629,
-    "high": -0.00856,
-    "p": 0.012987,
+    "drop": 0.066924,
+    "low": 0.026465,
+    "high": 0.11422,
+    "p": 0.008991,
     "n": 139,
-    "lesioned": -3.883148,
+    "lesioned": -3.786152,
     "deficit": null,
-    "q": 0.083032
+    "q": 0.07013
    },
    "continuity": {
     "drop": 0.0,
@@ -1264,8 +1265,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.4375,
-    "deficit": 0.0,
+    "lesioned": 0.3125,
+    "deficit": null,
     "q": 1.0
    },
    "agency": {
@@ -1274,7 +1275,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 177,
-    "lesioned": 0.785311,
+    "lesioned": 0.731638,
     "deficit": 0.0,
     "q": 1.0
    }
@@ -1286,7 +1287,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.75,
+    "lesioned": 0.5625,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -1296,18 +1297,18 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.8125,
+    "lesioned": 0.9375,
     "deficit": 0.0,
     "q": 1.0
    },
    "read": {
-    "drop": -0.083333,
-    "low": -0.208333,
+    "drop": 0.0,
+    "low": 0.0,
     "high": 0.0,
-    "p": 0.5005,
+    "p": 1.0,
     "n": 24,
-    "lesioned": 0.25,
-    "deficit": null,
+    "lesioned": 0.833333,
+    "deficit": 0.0,
     "q": 1.0
    },
    "speak": {
@@ -1316,8 +1317,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.193504,
-    "deficit": 0.0,
+    "lesioned": 0.144422,
+    "deficit": null,
     "q": 1.0
    },
    "recall": {
@@ -1331,14 +1332,14 @@
     "q": 1.0
    },
    "predict": {
-    "drop": -0.004383,
-    "low": -0.005165,
-    "high": -0.003588,
-    "p": 0.000999,
+    "drop": 0.018593,
+    "low": 0.005505,
+    "high": 0.032199,
+    "p": 0.007992,
     "n": 184,
-    "lesioned": -0.424012,
+    "lesioned": -0.213151,
     "deficit": null,
-    "q": 0.00847
+    "q": 0.064935
    },
    "choose": {
     "drop": 0.0,
@@ -1346,38 +1347,38 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.96875,
+    "lesioned": 1.0,
     "deficit": 0.0,
     "q": 1.0
    },
    "drive": {
-    "drop": 1.6e-05,
-    "low": -1.3e-05,
-    "high": 5e-05,
-    "p": 0.41958,
+    "drop": 0.00016,
+    "low": 5e-06,
+    "high": 0.000335,
+    "p": 0.10989,
     "n": 16,
-    "lesioned": -4e-06,
+    "lesioned": -2e-06,
     "deficit": null,
-    "q": 1.0
+    "q": 0.56391
    },
    "act": {
-    "drop": 0.000114,
-    "low": 5.6e-05,
-    "high": 0.000182,
-    "p": 0.000999,
+    "drop": -0.000225,
+    "low": -0.00052,
+    "high": 4e-05,
+    "p": 0.146853,
     "n": 81,
-    "lesioned": 0.58035,
-    "deficit": 0.000329,
-    "q": 0.00847
+    "lesioned": 0.750286,
+    "deficit": -0.000437,
+    "q": 0.724971
    },
    "feel": {
-    "drop": 0.09375,
-    "low": 0.0,
-    "high": 0.1875,
-    "p": 0.265734,
+    "drop": 0.0,
+    "low": -0.1875,
+    "high": 0.15625,
+    "p": 1.0,
     "n": 32,
-    "lesioned": 0.09375,
-    "deficit": null,
+    "lesioned": 0.46875,
+    "deficit": 0.0,
     "q": 1.0
    },
    "salience": {
@@ -1391,24 +1392,24 @@
     "q": 1.0
    },
    "monitor": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
+    "drop": -0.015152,
+    "low": -0.050786,
+    "high": 0.015449,
+    "p": 0.818182,
     "n": 24,
-    "lesioned": 0.496269,
+    "lesioned": 0.583333,
     "deficit": null,
     "q": 1.0
    },
    "empathy": {
-    "drop": -0.000483,
-    "low": -0.000615,
-    "high": -0.000361,
+    "drop": 0.002143,
+    "low": 0.001685,
+    "high": 0.002677,
     "p": 0.000999,
     "n": 139,
-    "lesioned": -3.91386,
+    "lesioned": -3.72137,
     "deficit": null,
-    "q": 0.00847
+    "q": 0.00999
    },
    "continuity": {
     "drop": 0.0,
@@ -1416,18 +1417,18 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.4375,
-    "deficit": 0.0,
+    "lesioned": 0.3125,
+    "deficit": null,
     "q": 1.0
    },
    "agency": {
-    "drop": 0.00565,
+    "drop": 0.0,
     "low": 0.0,
-    "high": 0.016949,
+    "high": 0.0,
     "p": 1.0,
     "n": 177,
-    "lesioned": 0.779661,
-    "deficit": 0.019802,
+    "lesioned": 0.731638,
+    "deficit": 0.0,
     "q": 1.0
    }
   },
@@ -1438,7 +1439,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.75,
+    "lesioned": 0.5625,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -1448,28 +1449,28 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.8125,
+    "lesioned": 0.9375,
     "deficit": 0.0,
     "q": 1.0
    },
    "read": {
-    "drop": -0.041667,
-    "low": -0.125,
+    "drop": 0.0,
+    "low": 0.0,
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.208333,
-    "deficit": null,
+    "lesioned": 0.833333,
+    "deficit": 0.0,
     "q": 1.0
    },
    "speak": {
-    "drop": 0.005401,
-    "low": -0.003086,
-    "high": 0.016975,
-    "p": 0.506494,
+    "drop": -0.001543,
+    "low": -0.00463,
+    "high": 0.0,
+    "p": 1.0,
     "n": 24,
-    "lesioned": 0.188103,
-    "deficit": 0.176319,
+    "lesioned": 0.145965,
+    "deficit": null,
     "q": 1.0
    },
    "recall": {
@@ -1483,44 +1484,44 @@
     "q": 1.0
    },
    "predict": {
-    "drop": 0.000289,
-    "low": 7.3e-05,
-    "high": 0.00051,
-    "p": 0.008991,
+    "drop": 0.000141,
+    "low": -0.000162,
+    "high": 0.000466,
+    "p": 0.388611,
     "n": 184,
-    "lesioned": -0.428684,
+    "lesioned": -0.194699,
     "deficit": null,
-    "q": 0.060457
+    "q": 1.0
    },
    "choose": {
-    "drop": 0.03125,
+    "drop": 0.0,
     "low": 0.0,
-    "high": 0.09375,
+    "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.9375,
-    "deficit": 0.034483,
+    "lesioned": 1.0,
+    "deficit": 0.0,
     "q": 1.0
    },
    "drive": {
     "drop": 0.0,
     "low": -0.0,
     "high": 1e-06,
-    "p": 0.933067,
+    "p": 0.62038,
     "n": 16,
-    "lesioned": 1.2e-05,
+    "lesioned": 0.000157,
     "deficit": null,
     "q": 1.0
    },
    "act": {
-    "drop": -4e-05,
-    "low": -6.7e-05,
-    "high": -1.6e-05,
-    "p": 0.003996,
+    "drop": 0.000208,
+    "low": 8.7e-05,
+    "high": 0.000356,
+    "p": 0.001998,
     "n": 81,
-    "lesioned": 0.580504,
-    "deficit": -0.000117,
-    "q": 0.029405
+    "lesioned": 0.749853,
+    "deficit": 0.000403,
+    "q": 0.018121
    },
    "feel": {
     "drop": 0.0,
@@ -1528,8 +1529,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.1875,
-    "deficit": null,
+    "lesioned": 0.46875,
+    "deficit": 0.0,
     "q": 1.0
    },
    "salience": {
@@ -1543,22 +1544,22 @@
     "q": 1.0
    },
    "monitor": {
-    "drop": 0.029851,
-    "low": -0.012916,
-    "high": 0.090582,
-    "p": 0.354645,
+    "drop": 0.031783,
+    "low": 0.0,
+    "high": 0.103117,
+    "p": 0.431568,
     "n": 24,
-    "lesioned": 0.466418,
+    "lesioned": 0.536398,
     "deficit": null,
     "q": 1.0
    },
    "empathy": {
-    "drop": 0.000125,
-    "low": -0.000307,
-    "high": 0.000578,
-    "p": 0.583417,
+    "drop": -6.6e-05,
+    "low": -0.000225,
+    "high": 8.4e-05,
+    "p": 0.404595,
     "n": 139,
-    "lesioned": -3.914468,
+    "lesioned": -3.719161,
     "deficit": null,
     "q": 1.0
    },
@@ -1568,8 +1569,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.4375,
-    "deficit": 0.0,
+    "lesioned": 0.3125,
+    "deficit": null,
     "q": 1.0
    },
    "agency": {
@@ -1578,56 +1579,56 @@
     "high": 0.0,
     "p": 1.0,
     "n": 177,
-    "lesioned": 0.785311,
+    "lesioned": 0.731638,
     "deficit": 0.0,
     "q": 1.0
    }
   },
   "prefrontal_cortex": {
    "see": {
-    "drop": 0.6875,
-    "low": 0.53125,
-    "high": 0.8125,
+    "drop": 0.5,
+    "low": 0.3125,
+    "high": 0.65625,
     "p": 0.000999,
     "n": 32,
     "lesioned": 0.0625,
     "deficit": 1.0,
-    "q": 0.00847
+    "q": 0.00999
    },
    "hear": {
-    "drop": 0.6875,
-    "low": 0.5,
+    "drop": 0.8125,
+    "low": 0.6875,
     "high": 0.875,
-    "p": 0.001998,
+    "p": 0.000999,
     "n": 16,
     "lesioned": 0.125,
     "deficit": 1.0,
-    "q": 0.016234
+    "q": 0.00999
    },
    "read": {
-    "drop": 0.083333,
-    "low": -0.041667,
-    "high": 0.25,
-    "p": 0.338661,
+    "drop": 0.75,
+    "low": 0.583333,
+    "high": 0.875,
+    "p": 0.000999,
     "n": 24,
     "lesioned": 0.083333,
-    "deficit": null,
-    "q": 1.0
+    "deficit": 1.0,
+    "q": 0.00999
    },
    "speak": {
-    "drop": -0.013328,
-    "low": -0.030904,
-    "high": 0.004946,
-    "p": 0.17982,
+    "drop": -0.011377,
+    "low": -0.039261,
+    "high": 0.013335,
+    "p": 0.45954,
     "n": 24,
-    "lesioned": 0.206832,
-    "deficit": -0.43507,
-    "q": 0.834879
+    "lesioned": 0.155799,
+    "deficit": null,
+    "q": 1.0
    },
    "recall": {
     "drop": 0.0,
     "low": -0.03125,
-    "high": 0.049479,
+    "high": 0.052083,
     "p": 1.0,
     "n": 48,
     "lesioned": 0.020833,
@@ -1635,103 +1636,103 @@
     "q": 1.0
    },
    "predict": {
-    "drop": 4031085269882.0063,
-    "low": 3947678206752.987,
-    "high": 4129436456051.293,
-    "p": 0.000999,
+    "drop": -0.013993,
+    "low": -0.104625,
+    "high": 0.079388,
+    "p": 0.78022,
     "n": 184,
-    "lesioned": -4031085269882.4346,
+    "lesioned": -0.180565,
     "deficit": null,
-    "q": 0.00847
+    "q": 1.0
    },
    "choose": {
-    "drop": 0.90625,
-    "low": 0.84375,
+    "drop": 0.9375,
+    "low": 0.9375,
     "high": 0.9375,
     "p": 0.000999,
     "n": 32,
     "lesioned": 0.0625,
     "deficit": 1.0,
-    "q": 0.00847
+    "q": 0.00999
    },
    "drive": {
-    "drop": 1.2e-05,
-    "low": -2.4e-05,
-    "high": 4.9e-05,
-    "p": 0.562438,
+    "drop": 0.000158,
+    "low": -3.7e-05,
+    "high": 0.00037,
+    "p": 0.194805,
     "n": 16,
     "lesioned": 0.0,
     "deficit": null,
-    "q": 1.0
+    "q": 0.883419
    },
    "act": {
-    "drop": 0.237366,
-    "low": 0.199849,
-    "high": 0.277402,
+    "drop": 0.407057,
+    "low": 0.333572,
+    "high": 0.470315,
     "p": 0.000999,
     "n": 81,
-    "lesioned": 0.343098,
-    "deficit": 0.686177,
-    "q": 0.00847
+    "lesioned": 0.343003,
+    "deficit": 0.789602,
+    "q": 0.00999
    },
    "feel": {
-    "drop": 0.125,
-    "low": 0.0,
-    "high": 0.28125,
-    "p": 0.080919,
+    "drop": 0.40625,
+    "low": 0.25,
+    "high": 0.59375,
+    "p": 0.000999,
     "n": 32,
     "lesioned": 0.0625,
-    "deficit": null,
-    "q": 0.404595
+    "deficit": 1.0,
+    "q": 0.00999
    },
    "salience": {
-    "drop": 0.25,
-    "low": 0.03125,
-    "high": 0.46875,
-    "p": 0.065934,
+    "drop": -0.25,
+    "low": -0.375,
+    "high": -0.125,
+    "p": 0.014985,
     "n": 16,
-    "lesioned": 0.25,
+    "lesioned": 0.75,
     "deficit": null,
-    "q": 0.35225
+    "q": 0.114591
    },
    "monitor": {
-    "drop": -0.088347,
-    "low": -0.309863,
-    "high": 0.139693,
-    "p": 0.45954,
+    "drop": -0.047203,
+    "low": -0.285162,
+    "high": 0.177394,
+    "p": 0.651349,
     "n": 24,
-    "lesioned": 0.584615,
+    "lesioned": 0.615385,
     "deficit": null,
     "q": 1.0
    },
    "empathy": {
-    "drop": -1.019364,
-    "low": -1.126165,
-    "high": -0.901872,
+    "drop": -0.164878,
+    "low": -0.215563,
+    "high": -0.104675,
     "p": 0.000999,
     "n": 139,
-    "lesioned": -2.894979,
+    "lesioned": -3.55435,
     "deficit": null,
-    "q": 0.00847
+    "q": 0.00999
    },
    "continuity": {
-    "drop": 0.3125,
-    "low": 0.0625,
-    "high": 0.5625,
-    "p": 0.024975,
+    "drop": 0.1875,
+    "low": 0.0,
+    "high": 0.375,
+    "p": 0.165834,
     "n": 16,
     "lesioned": 0.125,
-    "deficit": 1.0,
-    "q": 0.152192
+    "deficit": null,
+    "q": 0.779221
    },
    "agency": {
-    "drop": 0.00565,
-    "low": -0.016949,
-    "high": 0.031073,
-    "p": 0.814186,
+    "drop": 0.008475,
+    "low": -0.025424,
+    "high": 0.042373,
+    "p": 0.764236,
     "n": 177,
-    "lesioned": 0.779661,
-    "deficit": 0.019802,
+    "lesioned": 0.723164,
+    "deficit": 0.036585,
     "q": 1.0
    }
   },
@@ -1742,7 +1743,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.75,
+    "lesioned": 0.5625,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -1752,29 +1753,29 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.8125,
+    "lesioned": 0.9375,
     "deficit": 0.0,
     "q": 1.0
    },
    "read": {
-    "drop": -0.041667,
-    "low": -0.166667,
-    "high": 0.083333,
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.208333,
-    "deficit": null,
+    "lesioned": 0.833333,
+    "deficit": 0.0,
     "q": 1.0
    },
    "speak": {
-    "drop": 0.001488,
-    "low": 0.0,
-    "high": 0.004464,
-    "p": 1.0,
+    "drop": -0.009082,
+    "low": -0.016102,
+    "high": -0.002315,
+    "p": 0.057942,
     "n": 24,
-    "lesioned": 0.192016,
-    "deficit": 0.048578,
-    "q": 1.0
+    "lesioned": 0.153504,
+    "deficit": null,
+    "q": 0.353084
    },
    "recall": {
     "drop": 0.0,
@@ -1787,14 +1788,14 @@
     "q": 1.0
    },
    "predict": {
-    "drop": -0.004954,
-    "low": -0.005555,
-    "high": -0.004333,
-    "p": 0.000999,
+    "drop": 0.02332,
+    "low": 0.005386,
+    "high": 0.043119,
+    "p": 0.016983,
     "n": 184,
-    "lesioned": -0.423441,
+    "lesioned": -0.217877,
     "deficit": null,
-    "q": 0.00847
+    "q": 0.124969
    },
    "choose": {
     "drop": 0.0,
@@ -1802,39 +1803,39 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.96875,
+    "lesioned": 1.0,
     "deficit": 0.0,
     "q": 1.0
    },
    "drive": {
-    "drop": -5e-06,
-    "low": -1.4e-05,
-    "high": 1e-06,
-    "p": 0.351648,
+    "drop": 2.6e-05,
+    "low": -3e-05,
+    "high": 8.4e-05,
+    "p": 0.420579,
     "n": 16,
-    "lesioned": 1.7e-05,
+    "lesioned": 0.000132,
     "deficit": null,
     "q": 1.0
    },
    "act": {
-    "drop": 7e-06,
-    "low": -0.000129,
-    "high": 0.000137,
-    "p": 0.926074,
+    "drop": -0.000461,
+    "low": -0.000904,
+    "high": -6.7e-05,
+    "p": 0.045954,
     "n": 81,
-    "lesioned": 0.580457,
-    "deficit": 2e-05,
-    "q": 1.0
+    "lesioned": 0.750521,
+    "deficit": -0.000893,
+    "q": 0.298701
    },
    "feel": {
-    "drop": -0.15625,
-    "low": -0.3125,
-    "high": 0.0,
-    "p": 0.130869,
+    "drop": 0.0,
+    "low": -0.125,
+    "high": 0.125,
+    "p": 1.0,
     "n": 32,
-    "lesioned": 0.34375,
-    "deficit": null,
-    "q": 0.630111
+    "lesioned": 0.46875,
+    "deficit": 0.0,
+    "q": 1.0
    },
    "salience": {
     "drop": 0.0,
@@ -1847,24 +1848,24 @@
     "q": 1.0
    },
    "monitor": {
-    "drop": -0.003731,
-    "low": -0.162793,
-    "high": 0.154818,
-    "p": 0.971029,
+    "drop": 0.068182,
+    "low": -0.107448,
+    "high": 0.249013,
+    "p": 0.595405,
     "n": 24,
     "lesioned": 0.5,
     "deficit": null,
     "q": 1.0
    },
    "empathy": {
-    "drop": -0.001261,
-    "low": -0.001559,
-    "high": -0.000979,
+    "drop": 0.014503,
+    "low": 0.012106,
+    "high": 0.017444,
     "p": 0.000999,
     "n": 139,
-    "lesioned": -3.913081,
+    "lesioned": -3.73373,
     "deficit": null,
-    "q": 0.00847
+    "q": 0.00999
    },
    "continuity": {
     "drop": 0.0,
@@ -1872,19 +1873,19 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.4375,
-    "deficit": 0.0,
+    "lesioned": 0.3125,
+    "deficit": null,
     "q": 1.0
    },
    "agency": {
-    "drop": 0.00565,
-    "low": 0.0,
-    "high": 0.016949,
-    "p": 1.0,
+    "drop": 0.016949,
+    "low": 0.002825,
+    "high": 0.033898,
+    "p": 0.073926,
     "n": 177,
-    "lesioned": 0.779661,
-    "deficit": 0.019802,
-    "q": 1.0
+    "lesioned": 0.714689,
+    "deficit": 0.073171,
+    "q": 0.423988
    }
   },
   "hippocampus": {
@@ -1894,7 +1895,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.75,
+    "lesioned": 0.5625,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -1904,7 +1905,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.8125,
+    "lesioned": 0.9375,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -1914,8 +1915,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.166667,
-    "deficit": null,
+    "lesioned": 0.833333,
+    "deficit": 0.0,
     "q": 1.0
    },
    "speak": {
@@ -1924,8 +1925,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.193504,
-    "deficit": 0.0,
+    "lesioned": 0.144422,
+    "deficit": null,
     "q": 1.0
    },
    "recall": {
@@ -1939,14 +1940,14 @@
     "q": 1.0
    },
    "predict": {
-    "drop": -0.002371,
-    "low": -0.003239,
-    "high": -0.001507,
-    "p": 0.000999,
+    "drop": 0.023479,
+    "low": 0.009944,
+    "high": 0.037611,
+    "p": 0.002997,
     "n": 184,
-    "lesioned": -0.426024,
+    "lesioned": -0.218036,
     "deficit": null,
-    "q": 0.00847
+    "q": 0.025974
    },
    "choose": {
     "drop": 0.0,
@@ -1954,7 +1955,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.96875,
+    "lesioned": 1.0,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -1964,19 +1965,19 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 1.2e-05,
+    "lesioned": 0.000158,
     "deficit": null,
     "q": 1.0
    },
    "act": {
-    "drop": 0.000169,
-    "low": 6e-05,
-    "high": 0.000277,
-    "p": 0.007992,
+    "drop": -5.7e-05,
+    "low": -0.000389,
+    "high": 0.00024,
+    "p": 0.756244,
     "n": 81,
-    "lesioned": 0.580295,
-    "deficit": 0.000487,
-    "q": 0.056671
+    "lesioned": 0.750118,
+    "deficit": -0.000111,
+    "q": 1.0
    },
    "feel": {
     "drop": 0.0,
@@ -1984,8 +1985,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.1875,
-    "deficit": null,
+    "lesioned": 0.46875,
+    "deficit": 0.0,
     "q": 1.0
    },
    "salience": {
@@ -2004,38 +2005,38 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.496269,
+    "lesioned": 0.568182,
     "deficit": null,
     "q": 1.0
    },
    "empathy": {
-    "drop": 0.002536,
-    "low": 0.002077,
-    "high": 0.003044,
+    "drop": 0.003262,
+    "low": 0.002492,
+    "high": 0.004152,
     "p": 0.000999,
     "n": 139,
-    "lesioned": -3.916878,
+    "lesioned": -3.72249,
     "deficit": null,
-    "q": 0.00847
+    "q": 0.00999
    },
    "continuity": {
-    "drop": 0.3125,
-    "low": 0.0625,
-    "high": 0.5625,
-    "p": 0.024975,
+    "drop": 0.1875,
+    "low": 0.0,
+    "high": 0.375,
+    "p": 0.165834,
     "n": 16,
     "lesioned": 0.125,
-    "deficit": 1.0,
-    "q": 0.152192
+    "deficit": null,
+    "q": 0.779221
    },
    "agency": {
-    "drop": 0.0,
-    "low": 0.0,
+    "drop": -0.00565,
+    "low": -0.016949,
     "high": 0.0,
     "p": 1.0,
     "n": 177,
-    "lesioned": 0.785311,
-    "deficit": 0.0,
+    "lesioned": 0.737288,
+    "deficit": -0.02439,
     "q": 1.0
    }
   },
@@ -2046,7 +2047,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.75,
+    "lesioned": 0.5625,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -2056,7 +2057,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.8125,
+    "lesioned": 0.9375,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -2066,8 +2067,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.166667,
-    "deficit": null,
+    "lesioned": 0.833333,
+    "deficit": 0.0,
     "q": 1.0
    },
    "speak": {
@@ -2076,8 +2077,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.193504,
-    "deficit": 0.0,
+    "lesioned": 0.144422,
+    "deficit": null,
     "q": 1.0
    },
    "recall": {
@@ -2091,14 +2092,14 @@
     "q": 1.0
    },
    "predict": {
-    "drop": 0.000321,
-    "low": 0.000213,
-    "high": 0.000432,
-    "p": 0.000999,
+    "drop": -0.000616,
+    "low": -0.001751,
+    "high": 0.000485,
+    "p": 0.234765,
     "n": 184,
-    "lesioned": -0.428716,
+    "lesioned": -0.193942,
     "deficit": null,
-    "q": 0.00847
+    "q": 1.0
    },
    "choose": {
     "drop": 0.0,
@@ -2106,7 +2107,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.96875,
+    "lesioned": 1.0,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -2116,19 +2117,19 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 1.2e-05,
+    "lesioned": 0.000158,
     "deficit": null,
     "q": 1.0
    },
    "act": {
-    "drop": 7e-06,
-    "low": -1e-06,
-    "high": 1.4e-05,
-    "p": 0.066933,
+    "drop": -0.000112,
+    "low": -0.000232,
+    "high": -1.4e-05,
+    "p": 0.047952,
     "n": 81,
-    "lesioned": 0.580456,
-    "deficit": 2e-05,
-    "q": 0.352755
+    "lesioned": 0.750172,
+    "deficit": -0.000217,
+    "q": 0.306579
    },
    "feel": {
     "drop": 0.0,
@@ -2136,8 +2137,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.1875,
-    "deficit": null,
+    "lesioned": 0.46875,
+    "deficit": 0.0,
     "q": 1.0
    },
    "salience": {
@@ -2156,29 +2157,29 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.496269,
+    "lesioned": 0.568182,
     "deficit": null,
     "q": 1.0
    },
    "empathy": {
-    "drop": -3.2e-05,
-    "low": -7.4e-05,
-    "high": 8e-06,
-    "p": 0.158841,
+    "drop": -0.000337,
+    "low": -0.000545,
+    "high": -0.000152,
+    "p": 0.001998,
     "n": 139,
-    "lesioned": -3.914311,
+    "lesioned": -3.71889,
     "deficit": null,
-    "q": 0.746362
+    "q": 0.018121
    },
    "continuity": {
-    "drop": 0.3125,
-    "low": 0.0625,
-    "high": 0.5625,
-    "p": 0.024975,
+    "drop": 0.1875,
+    "low": 0.0,
+    "high": 0.375,
+    "p": 0.165834,
     "n": 16,
     "lesioned": 0.125,
-    "deficit": 1.0,
-    "q": 0.152192
+    "deficit": null,
+    "q": 0.779221
    },
    "agency": {
     "drop": 0.0,
@@ -2186,7 +2187,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 177,
-    "lesioned": 0.785311,
+    "lesioned": 0.731638,
     "deficit": 0.0,
     "q": 1.0
    }
@@ -2198,7 +2199,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.75,
+    "lesioned": 0.5625,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -2208,7 +2209,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.8125,
+    "lesioned": 0.9375,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -2218,8 +2219,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.166667,
-    "deficit": null,
+    "lesioned": 0.833333,
+    "deficit": 0.0,
     "q": 1.0
    },
    "speak": {
@@ -2228,8 +2229,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.193504,
-    "deficit": 0.0,
+    "lesioned": 0.144422,
+    "deficit": null,
     "q": 1.0
    },
    "recall": {
@@ -2243,14 +2244,14 @@
     "q": 1.0
    },
    "predict": {
-    "drop": 0.049649,
-    "low": 0.00602,
-    "high": 0.092282,
-    "p": 0.033966,
+    "drop": 0.575539,
+    "low": 0.430475,
+    "high": 0.707818,
+    "p": 0.000999,
     "n": 184,
-    "lesioned": -0.478044,
+    "lesioned": -0.770097,
     "deficit": null,
-    "q": 0.191982
+    "q": 0.00999
    },
    "choose": {
     "drop": 0.0,
@@ -2258,7 +2259,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.96875,
+    "lesioned": 1.0,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -2268,19 +2269,19 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 1.2e-05,
+    "lesioned": 0.000158,
     "deficit": null,
     "q": 1.0
    },
    "act": {
-    "drop": 2e-06,
-    "low": 1e-06,
-    "high": 2e-06,
-    "p": 0.000999,
+    "drop": 8e-06,
+    "low": 2e-06,
+    "high": 1.4e-05,
+    "p": 0.008991,
     "n": 81,
-    "lesioned": 0.580462,
-    "deficit": 5e-06,
-    "q": 0.00847
+    "lesioned": 0.750053,
+    "deficit": 1.5e-05,
+    "q": 0.07013
    },
    "feel": {
     "drop": 0.0,
@@ -2288,8 +2289,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.1875,
-    "deficit": null,
+    "lesioned": 0.46875,
+    "deficit": 0.0,
     "q": 1.0
    },
    "salience": {
@@ -2308,19 +2309,19 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.496269,
+    "lesioned": 0.568182,
     "deficit": null,
     "q": 1.0
    },
    "empathy": {
-    "drop": 5e-06,
-    "low": 3e-06,
-    "high": 7e-06,
+    "drop": -8.5e-05,
+    "low": -0.000102,
+    "high": -6.9e-05,
     "p": 0.000999,
     "n": 139,
-    "lesioned": -3.914348,
+    "lesioned": -3.719142,
     "deficit": null,
-    "q": 0.00847
+    "q": 0.00999
    },
    "continuity": {
     "drop": 0.0,
@@ -2328,19 +2329,19 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.4375,
-    "deficit": 0.0,
+    "lesioned": 0.3125,
+    "deficit": null,
     "q": 1.0
    },
    "agency": {
-    "drop": 0.285311,
-    "low": 0.237288,
-    "high": 0.330508,
+    "drop": 0.231638,
+    "low": 0.180791,
+    "high": 0.282486,
     "p": 0.000999,
     "n": 177,
     "lesioned": 0.5,
     "deficit": 1.0,
-    "q": 0.00847
+    "q": 0.00999
    }
   },
   "hypothalamus": {
@@ -2350,7 +2351,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.75,
+    "lesioned": 0.5625,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -2360,7 +2361,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.8125,
+    "lesioned": 0.9375,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -2370,8 +2371,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.166667,
-    "deficit": null,
+    "lesioned": 0.833333,
+    "deficit": 0.0,
     "q": 1.0
    },
    "speak": {
@@ -2380,8 +2381,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.193504,
-    "deficit": 0.0,
+    "lesioned": 0.144422,
+    "deficit": null,
     "q": 1.0
    },
    "recall": {
@@ -2400,7 +2401,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 184,
-    "lesioned": -0.428395,
+    "lesioned": -0.194558,
     "deficit": null,
     "q": 1.0
    },
@@ -2410,7 +2411,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.96875,
+    "lesioned": 1.0,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -2420,7 +2421,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 1.2e-05,
+    "lesioned": 0.000158,
     "deficit": null,
     "q": 1.0
    },
@@ -2430,7 +2431,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 81,
-    "lesioned": 0.580464,
+    "lesioned": 0.75006,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -2440,8 +2441,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.1875,
-    "deficit": null,
+    "lesioned": 0.46875,
+    "deficit": 0.0,
     "q": 1.0
    },
    "salience": {
@@ -2460,7 +2461,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.496269,
+    "lesioned": 0.568182,
     "deficit": null,
     "q": 1.0
    },
@@ -2470,7 +2471,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 139,
-    "lesioned": -3.914343,
+    "lesioned": -3.719228,
     "deficit": null,
     "q": 1.0
    },
@@ -2480,8 +2481,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.4375,
-    "deficit": 0.0,
+    "lesioned": 0.3125,
+    "deficit": null,
     "q": 1.0
    },
    "agency": {
@@ -2490,7 +2491,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 177,
-    "lesioned": 0.785311,
+    "lesioned": 0.731638,
     "deficit": 0.0,
     "q": 1.0
    }
@@ -2502,7 +2503,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.75,
+    "lesioned": 0.5625,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -2512,7 +2513,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.8125,
+    "lesioned": 0.9375,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -2522,8 +2523,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.166667,
-    "deficit": null,
+    "lesioned": 0.833333,
+    "deficit": 0.0,
     "q": 1.0
    },
    "speak": {
@@ -2532,8 +2533,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.193504,
-    "deficit": 0.0,
+    "lesioned": 0.144422,
+    "deficit": null,
     "q": 1.0
    },
    "recall": {
@@ -2552,7 +2553,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 184,
-    "lesioned": -0.428395,
+    "lesioned": -0.194558,
     "deficit": null,
     "q": 1.0
    },
@@ -2562,7 +2563,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.96875,
+    "lesioned": 1.0,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -2572,7 +2573,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 1.2e-05,
+    "lesioned": 0.000158,
     "deficit": null,
     "q": 1.0
    },
@@ -2582,7 +2583,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 81,
-    "lesioned": 0.580464,
+    "lesioned": 0.75006,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -2592,8 +2593,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.1875,
-    "deficit": null,
+    "lesioned": 0.46875,
+    "deficit": 0.0,
     "q": 1.0
    },
    "salience": {
@@ -2612,7 +2613,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.496269,
+    "lesioned": 0.568182,
     "deficit": null,
     "q": 1.0
    },
@@ -2622,7 +2623,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 139,
-    "lesioned": -3.914343,
+    "lesioned": -3.719228,
     "deficit": null,
     "q": 1.0
    },
@@ -2632,8 +2633,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.4375,
-    "deficit": 0.0,
+    "lesioned": 0.3125,
+    "deficit": null,
     "q": 1.0
    },
    "agency": {
@@ -2642,7 +2643,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 177,
-    "lesioned": 0.785311,
+    "lesioned": 0.731638,
     "deficit": 0.0,
     "q": 1.0
    }
@@ -2654,7 +2655,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.75,
+    "lesioned": 0.5625,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -2664,7 +2665,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.8125,
+    "lesioned": 0.9375,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -2674,8 +2675,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.166667,
-    "deficit": null,
+    "lesioned": 0.833333,
+    "deficit": 0.0,
     "q": 1.0
    },
    "speak": {
@@ -2684,8 +2685,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.193504,
-    "deficit": 0.0,
+    "lesioned": 0.144422,
+    "deficit": null,
     "q": 1.0
    },
    "recall": {
@@ -2704,7 +2705,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 184,
-    "lesioned": -0.428395,
+    "lesioned": -0.194558,
     "deficit": null,
     "q": 1.0
    },
@@ -2714,7 +2715,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.96875,
+    "lesioned": 1.0,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -2724,7 +2725,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 1.2e-05,
+    "lesioned": 0.000158,
     "deficit": null,
     "q": 1.0
    },
@@ -2734,7 +2735,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 81,
-    "lesioned": 0.580464,
+    "lesioned": 0.75006,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -2744,8 +2745,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.1875,
-    "deficit": null,
+    "lesioned": 0.46875,
+    "deficit": 0.0,
     "q": 1.0
    },
    "salience": {
@@ -2764,7 +2765,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.496269,
+    "lesioned": 0.568182,
     "deficit": null,
     "q": 1.0
    },
@@ -2774,7 +2775,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 139,
-    "lesioned": -3.914343,
+    "lesioned": -3.719228,
     "deficit": null,
     "q": 1.0
    },
@@ -2784,8 +2785,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.4375,
-    "deficit": 0.0,
+    "lesioned": 0.3125,
+    "deficit": null,
     "q": 1.0
    },
    "agency": {
@@ -2794,7 +2795,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 177,
-    "lesioned": 0.785311,
+    "lesioned": 0.731638,
     "deficit": 0.0,
     "q": 1.0
    }
@@ -2806,7 +2807,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.75,
+    "lesioned": 0.5625,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -2816,7 +2817,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.8125,
+    "lesioned": 0.9375,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -2826,8 +2827,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.166667,
-    "deficit": null,
+    "lesioned": 0.833333,
+    "deficit": 0.0,
     "q": 1.0
    },
    "speak": {
@@ -2836,8 +2837,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.193504,
-    "deficit": 0.0,
+    "lesioned": 0.144422,
+    "deficit": null,
     "q": 1.0
    },
    "recall": {
@@ -2856,19 +2857,19 @@
     "high": 0.0,
     "p": 1.0,
     "n": 184,
-    "lesioned": -0.428395,
+    "lesioned": -0.194558,
     "deficit": null,
     "q": 1.0
    },
    "choose": {
-    "drop": 0.90625,
-    "low": 0.84375,
+    "drop": 0.9375,
+    "low": 0.9375,
     "high": 0.9375,
     "p": 0.000999,
     "n": 32,
     "lesioned": 0.0625,
     "deficit": 1.0,
-    "q": 0.00847
+    "q": 0.00999
    },
    "drive": {
     "drop": 0.0,
@@ -2876,7 +2877,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 1.2e-05,
+    "lesioned": 0.000158,
     "deficit": null,
     "q": 1.0
    },
@@ -2886,7 +2887,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 81,
-    "lesioned": 0.580464,
+    "lesioned": 0.75006,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -2896,8 +2897,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.1875,
-    "deficit": null,
+    "lesioned": 0.46875,
+    "deficit": 0.0,
     "q": 1.0
    },
    "salience": {
@@ -2916,7 +2917,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.496269,
+    "lesioned": 0.568182,
     "deficit": null,
     "q": 1.0
    },
@@ -2926,7 +2927,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 139,
-    "lesioned": -3.914343,
+    "lesioned": -3.719228,
     "deficit": null,
     "q": 1.0
    },
@@ -2936,8 +2937,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.4375,
-    "deficit": 0.0,
+    "lesioned": 0.3125,
+    "deficit": null,
     "q": 1.0
    },
    "agency": {
@@ -2946,7 +2947,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 177,
-    "lesioned": 0.785311,
+    "lesioned": 0.731638,
     "deficit": 0.0,
     "q": 1.0
    }
@@ -2958,7 +2959,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.75,
+    "lesioned": 0.5625,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -2968,7 +2969,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.8125,
+    "lesioned": 0.9375,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -2978,19 +2979,931 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.166667,
-    "deficit": null,
+    "lesioned": 0.833333,
+    "deficit": 0.0,
     "q": 1.0
    },
    "speak": {
-    "drop": 0.032585,
-    "low": 0.010411,
-    "high": 0.058241,
-    "p": 0.006993,
+    "drop": 0.037298,
+    "low": 0.015963,
+    "high": 0.062239,
+    "p": 0.003996,
     "n": 24,
-    "lesioned": 0.16092,
-    "deficit": 1.063702,
-    "q": 0.050505
+    "lesioned": 0.107124,
+    "deficit": null,
+    "q": 0.033879
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": -0.0,
+    "low": -1e-06,
+    "high": 0.0,
+    "p": 0.571429,
+    "n": 184,
+    "lesioned": -0.194558,
+    "deficit": null,
+    "q": 1.0
+   },
+   "choose": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 1.0,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.000158,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": 0.0,
+    "low": -0.0,
+    "high": 0.0,
+    "p": 0.589411,
+    "n": 81,
+    "lesioned": 0.75006,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "feel": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.46875,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": 0.155483,
+    "low": -0.024042,
+    "high": 0.337955,
+    "p": 0.093906,
+    "n": 24,
+    "lesioned": 0.412698,
+    "deficit": null,
+    "q": 0.49491
+   },
+   "empathy": {
+    "drop": -0.0,
+    "low": -0.0,
+    "high": -0.0,
+    "p": 0.02997,
+    "n": 139,
+    "lesioned": -3.719228,
+    "deficit": null,
+    "q": 0.201523
+   },
+   "continuity": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.3125,
+    "deficit": null,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 177,
+    "lesioned": 0.731638,
+    "deficit": 0.0,
+    "q": 1.0
+   }
+  },
+  "motor_cortex": {
+   "see": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.5625,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.9375,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.833333,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.144422,
+    "deficit": null,
+    "q": 1.0
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 184,
+    "lesioned": -0.194558,
+    "deficit": null,
+    "q": 1.0
+   },
+   "choose": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 1.0,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": 0.000158,
+    "low": -3.7e-05,
+    "high": 0.00037,
+    "p": 0.194805,
+    "n": 16,
+    "lesioned": 0.0,
+    "deficit": null,
+    "q": 0.883419
+   },
+   "act": {
+    "drop": 0.75006,
+    "low": 0.663367,
+    "high": 0.826947,
+    "p": 0.000999,
+    "n": 81,
+    "lesioned": 0.0,
+    "deficit": 1.454954,
+    "q": 0.00999
+   },
+   "feel": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.46875,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.568182,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 139,
+    "lesioned": -3.719228,
+    "deficit": null,
+    "q": 1.0
+   },
+   "continuity": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.3125,
+    "deficit": null,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 177,
+    "lesioned": 0.731638,
+    "deficit": 0.0,
+    "q": 1.0
+   }
+  },
+  "connectome": {
+   "see": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.5625,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.9375,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.833333,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.144422,
+    "deficit": null,
+    "q": 1.0
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 184,
+    "lesioned": -0.194558,
+    "deficit": null,
+    "q": 1.0
+   },
+   "choose": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 1.0,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.000158,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 81,
+    "lesioned": 0.75006,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "feel": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.46875,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.568182,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 139,
+    "lesioned": -3.719228,
+    "deficit": null,
+    "q": 1.0
+   },
+   "continuity": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.3125,
+    "deficit": null,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 177,
+    "lesioned": 0.731638,
+    "deficit": 0.0,
+    "q": 1.0
+   }
+  },
+  "self_system.encoder": {
+   "see": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.5625,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.9375,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.833333,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": -0.009082,
+    "low": -0.016102,
+    "high": -0.002315,
+    "p": 0.057942,
+    "n": 24,
+    "lesioned": 0.153504,
+    "deficit": null,
+    "q": 0.353084
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": 0.023106,
+    "low": 0.005502,
+    "high": 0.042528,
+    "p": 0.017982,
+    "n": 184,
+    "lesioned": -0.217664,
+    "deficit": null,
+    "q": 0.12987
+   },
+   "choose": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 1.0,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": 2.6e-05,
+    "low": -3e-05,
+    "high": 8.4e-05,
+    "p": 0.420579,
+    "n": 16,
+    "lesioned": 0.000132,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": -0.000488,
+    "low": -0.000934,
+    "high": -9.6e-05,
+    "p": 0.035964,
+    "n": 81,
+    "lesioned": 0.750548,
+    "deficit": -0.000946,
+    "q": 0.237728
+   },
+   "feel": {
+    "drop": 0.0,
+    "low": -0.125,
+    "high": 0.125,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.46875,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": 0.011364,
+    "low": -0.078433,
+    "high": 0.100083,
+    "p": 0.876124,
+    "n": 24,
+    "lesioned": 0.556818,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": 0.014349,
+    "low": 0.011964,
+    "high": 0.017266,
+    "p": 0.000999,
+    "n": 139,
+    "lesioned": -3.733577,
+    "deficit": null,
+    "q": 0.00999
+   },
+   "continuity": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.3125,
+    "deficit": null,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.016949,
+    "low": 0.002825,
+    "high": 0.033898,
+    "p": 0.073926,
+    "n": 177,
+    "lesioned": 0.714689,
+    "deficit": 0.073171,
+    "q": 0.423988
+   }
+  },
+  "self_system.affect": {
+   "see": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.5625,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.9375,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.833333,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.144422,
+    "deficit": null,
+    "q": 1.0
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": -0.0026,
+    "low": -0.00416,
+    "high": -0.001063,
+    "p": 0.002997,
+    "n": 184,
+    "lesioned": -0.191958,
+    "deficit": null,
+    "q": 0.025974
+   },
+   "choose": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 1.0,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.000158,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": 2.9e-05,
+    "low": -5e-05,
+    "high": 0.000114,
+    "p": 0.524476,
+    "n": 81,
+    "lesioned": 0.750032,
+    "deficit": 5.5e-05,
+    "q": 1.0
+   },
+   "feel": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.46875,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": -0.25,
+    "high": 0.25,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.568182,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": -0.001102,
+    "low": -0.001337,
+    "high": -0.000888,
+    "p": 0.000999,
+    "n": 139,
+    "lesioned": -3.718125,
+    "deficit": null,
+    "q": 0.00999
+   },
+   "continuity": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.3125,
+    "deficit": null,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 177,
+    "lesioned": 0.731638,
+    "deficit": 0.0,
+    "q": 1.0
+   }
+  },
+  "self_system.metacognition": {
+   "see": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.5625,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.9375,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.833333,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.144422,
+    "deficit": null,
+    "q": 1.0
+   },
+   "recall": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 48,
+    "lesioned": 0.020833,
+    "deficit": null,
+    "q": 1.0
+   },
+   "predict": {
+    "drop": 3.4e-05,
+    "low": -7.3e-05,
+    "high": 0.000149,
+    "p": 0.577423,
+    "n": 184,
+    "lesioned": -0.194591,
+    "deficit": null,
+    "q": 1.0
+   },
+   "choose": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 1.0,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.000158,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": 1e-06,
+    "low": -1e-06,
+    "high": 3e-06,
+    "p": 0.411588,
+    "n": 81,
+    "lesioned": 0.750059,
+    "deficit": 2e-06,
+    "q": 1.0
+   },
+   "feel": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.46875,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": 0.068182,
+    "low": -0.107448,
+    "high": 0.249013,
+    "p": 0.594406,
+    "n": 24,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": 1.4e-05,
+    "low": 9e-06,
+    "high": 2e-05,
+    "p": 0.000999,
+    "n": 139,
+    "lesioned": -3.719242,
+    "deficit": null,
+    "q": 0.00999
+   },
+   "continuity": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.3125,
+    "deficit": null,
+    "q": 1.0
+   },
+   "agency": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 177,
+    "lesioned": 0.731638,
+    "deficit": 0.0,
+    "q": 1.0
+   }
+  },
+  "self_system.agency": {
+   "see": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.5625,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "hear": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.9375,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "read": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.833333,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "speak": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.144422,
+    "deficit": null,
+    "q": 1.0
    },
    "recall": {
     "drop": 0.0,
@@ -3005,82 +3918,82 @@
    "predict": {
     "drop": -2e-06,
     "low": -4e-06,
+    "high": 0.0,
+    "p": 0.088911,
+    "n": 184,
+    "lesioned": -0.194556,
+    "deficit": null,
+    "q": 0.481602
+   },
+   "choose": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 1.0,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "drive": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.000158,
+    "deficit": null,
+    "q": 1.0
+   },
+   "act": {
+    "drop": -0.0,
+    "low": -0.0,
+    "high": 0.0,
+    "p": 0.824176,
+    "n": 81,
+    "lesioned": 0.75006,
+    "deficit": -0.0,
+    "q": 1.0
+   },
+   "feel": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 32,
+    "lesioned": 0.46875,
+    "deficit": 0.0,
+    "q": 1.0
+   },
+   "salience": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 16,
+    "lesioned": 0.5,
+    "deficit": null,
+    "q": 1.0
+   },
+   "monitor": {
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "n": 24,
+    "lesioned": 0.568182,
+    "deficit": null,
+    "q": 1.0
+   },
+   "empathy": {
+    "drop": -1e-06,
+    "low": -1e-06,
     "high": -1e-06,
     "p": 0.000999,
-    "n": 184,
-    "lesioned": -0.428393,
-    "deficit": null,
-    "q": 0.00847
-   },
-   "choose": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 32,
-    "lesioned": 0.96875,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "drive": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 16,
-    "lesioned": 1.2e-05,
-    "deficit": null,
-    "q": 1.0
-   },
-   "act": {
-    "drop": 0.0,
-    "low": -0.0,
-    "high": 0.0,
-    "p": 0.094905,
-    "n": 81,
-    "lesioned": 0.580463,
-    "deficit": 0.0,
-    "q": 0.468519
-   },
-   "feel": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 32,
-    "lesioned": 0.1875,
-    "deficit": null,
-    "q": 1.0
-   },
-   "salience": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 16,
-    "lesioned": 0.5,
-    "deficit": null,
-    "q": 1.0
-   },
-   "monitor": {
-    "drop": -0.019604,
-    "low": -0.138683,
-    "high": 0.111397,
-    "p": 0.746254,
-    "n": 24,
-    "lesioned": 0.515873,
-    "deficit": null,
-    "q": 1.0
-   },
-   "empathy": {
-    "drop": -0.0,
-    "low": -1e-06,
-    "high": -0.0,
-    "p": 0.028971,
     "n": 139,
-    "lesioned": -3.914342,
+    "lesioned": -3.719227,
     "deficit": null,
-    "q": 0.171192
+    "q": 0.00999
    },
    "continuity": {
     "drop": 0.0,
@@ -3088,8 +4001,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.4375,
-    "deficit": 0.0,
+    "lesioned": 0.3125,
+    "deficit": null,
     "q": 1.0
    },
    "agency": {
@@ -3098,919 +4011,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 177,
-    "lesioned": 0.785311,
-    "deficit": 0.0,
-    "q": 1.0
-   }
-  },
-  "motor_cortex": {
-   "see": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 32,
-    "lesioned": 0.75,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "hear": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 16,
-    "lesioned": 0.8125,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "read": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 24,
-    "lesioned": 0.166667,
-    "deficit": null,
-    "q": 1.0
-   },
-   "speak": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 24,
-    "lesioned": 0.193504,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "recall": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 48,
-    "lesioned": 0.020833,
-    "deficit": null,
-    "q": 1.0
-   },
-   "predict": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 184,
-    "lesioned": -0.428395,
-    "deficit": null,
-    "q": 1.0
-   },
-   "choose": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 32,
-    "lesioned": 0.96875,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "drive": {
-    "drop": 1.2e-05,
-    "low": -2.4e-05,
-    "high": 4.9e-05,
-    "p": 0.562438,
-    "n": 16,
-    "lesioned": 0.0,
-    "deficit": null,
-    "q": 1.0
-   },
-   "act": {
-    "drop": 0.580464,
-    "low": 0.528879,
-    "high": 0.637414,
-    "p": 0.000999,
-    "n": 81,
-    "lesioned": 0.0,
-    "deficit": 1.678004,
-    "q": 0.00847
-   },
-   "feel": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 32,
-    "lesioned": 0.1875,
-    "deficit": null,
-    "q": 1.0
-   },
-   "salience": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 16,
-    "lesioned": 0.5,
-    "deficit": null,
-    "q": 1.0
-   },
-   "monitor": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 24,
-    "lesioned": 0.496269,
-    "deficit": null,
-    "q": 1.0
-   },
-   "empathy": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 139,
-    "lesioned": -3.914343,
-    "deficit": null,
-    "q": 1.0
-   },
-   "continuity": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 16,
-    "lesioned": 0.4375,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "agency": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 177,
-    "lesioned": 0.785311,
-    "deficit": 0.0,
-    "q": 1.0
-   }
-  },
-  "connectome": {
-   "see": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 32,
-    "lesioned": 0.75,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "hear": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 16,
-    "lesioned": 0.8125,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "read": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 24,
-    "lesioned": 0.166667,
-    "deficit": null,
-    "q": 1.0
-   },
-   "speak": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 24,
-    "lesioned": 0.193504,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "recall": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 48,
-    "lesioned": 0.020833,
-    "deficit": null,
-    "q": 1.0
-   },
-   "predict": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 184,
-    "lesioned": -0.428395,
-    "deficit": null,
-    "q": 1.0
-   },
-   "choose": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 32,
-    "lesioned": 0.96875,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "drive": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 16,
-    "lesioned": 1.2e-05,
-    "deficit": null,
-    "q": 1.0
-   },
-   "act": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 81,
-    "lesioned": 0.580464,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "feel": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 32,
-    "lesioned": 0.1875,
-    "deficit": null,
-    "q": 1.0
-   },
-   "salience": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 16,
-    "lesioned": 0.5,
-    "deficit": null,
-    "q": 1.0
-   },
-   "monitor": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 24,
-    "lesioned": 0.496269,
-    "deficit": null,
-    "q": 1.0
-   },
-   "empathy": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 139,
-    "lesioned": -3.914343,
-    "deficit": null,
-    "q": 1.0
-   },
-   "continuity": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 16,
-    "lesioned": 0.4375,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "agency": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 177,
-    "lesioned": 0.785311,
-    "deficit": 0.0,
-    "q": 1.0
-   }
-  },
-  "self_system.encoder": {
-   "see": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 32,
-    "lesioned": 0.75,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "hear": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 16,
-    "lesioned": 0.8125,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "read": {
-    "drop": -0.041667,
-    "low": -0.166667,
-    "high": 0.083333,
-    "p": 1.0,
-    "n": 24,
-    "lesioned": 0.208333,
-    "deficit": null,
-    "q": 1.0
-   },
-   "speak": {
-    "drop": 0.001488,
-    "low": 0.0,
-    "high": 0.004464,
-    "p": 1.0,
-    "n": 24,
-    "lesioned": 0.192016,
-    "deficit": 0.048578,
-    "q": 1.0
-   },
-   "recall": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 48,
-    "lesioned": 0.020833,
-    "deficit": null,
-    "q": 1.0
-   },
-   "predict": {
-    "drop": -0.004852,
-    "low": -0.00552,
-    "high": -0.004204,
-    "p": 0.000999,
-    "n": 184,
-    "lesioned": -0.423543,
-    "deficit": null,
-    "q": 0.00847
-   },
-   "choose": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 32,
-    "lesioned": 0.96875,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "drive": {
-    "drop": -5e-06,
-    "low": -1.4e-05,
-    "high": 1e-06,
-    "p": 0.351648,
-    "n": 16,
-    "lesioned": 1.7e-05,
-    "deficit": null,
-    "q": 1.0
-   },
-   "act": {
-    "drop": -3.9e-05,
-    "low": -0.000169,
-    "high": 8.1e-05,
-    "p": 0.551449,
-    "n": 81,
-    "lesioned": 0.580502,
-    "deficit": -0.000112,
-    "q": 1.0
-   },
-   "feel": {
-    "drop": -0.15625,
-    "low": -0.3125,
-    "high": 0.0,
-    "p": 0.130869,
-    "n": 32,
-    "lesioned": 0.34375,
-    "deficit": null,
-    "q": 0.630111
-   },
-   "salience": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 16,
-    "lesioned": 0.5,
-    "deficit": null,
-    "q": 1.0
-   },
-   "monitor": {
-    "drop": -0.013095,
-    "low": -0.043226,
-    "high": 0.0,
-    "p": 0.486513,
-    "n": 24,
-    "lesioned": 0.509363,
-    "deficit": null,
-    "q": 1.0
-   },
-   "empathy": {
-    "drop": -0.0012,
-    "low": -0.001477,
-    "high": -0.000941,
-    "p": 0.000999,
-    "n": 139,
-    "lesioned": -3.913143,
-    "deficit": null,
-    "q": 0.00847
-   },
-   "continuity": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 16,
-    "lesioned": 0.4375,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "agency": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 177,
-    "lesioned": 0.785311,
-    "deficit": 0.0,
-    "q": 1.0
-   }
-  },
-  "self_system.affect": {
-   "see": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 32,
-    "lesioned": 0.75,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "hear": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 16,
-    "lesioned": 0.8125,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "read": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 24,
-    "lesioned": 0.166667,
-    "deficit": null,
-    "q": 1.0
-   },
-   "speak": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 24,
-    "lesioned": 0.193504,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "recall": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 48,
-    "lesioned": 0.020833,
-    "deficit": null,
-    "q": 1.0
-   },
-   "predict": {
-    "drop": 0.001123,
-    "low": 0.000687,
-    "high": 0.00159,
-    "p": 0.000999,
-    "n": 184,
-    "lesioned": -0.429518,
-    "deficit": null,
-    "q": 0.00847
-   },
-   "choose": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 32,
-    "lesioned": 0.96875,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "drive": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 16,
-    "lesioned": 1.2e-05,
-    "deficit": null,
-    "q": 1.0
-   },
-   "act": {
-    "drop": 6.3e-05,
-    "low": 3.7e-05,
-    "high": 8.8e-05,
-    "p": 0.000999,
-    "n": 81,
-    "lesioned": 0.580401,
-    "deficit": 0.000182,
-    "q": 0.00847
-   },
-   "feel": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 32,
-    "lesioned": 0.1875,
-    "deficit": null,
-    "q": 1.0
-   },
-   "salience": {
-    "drop": 0.0,
-    "low": -0.25,
-    "high": 0.25,
-    "p": 1.0,
-    "n": 16,
-    "lesioned": 0.5,
-    "deficit": null,
-    "q": 1.0
-   },
-   "monitor": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 24,
-    "lesioned": 0.496269,
-    "deficit": null,
-    "q": 1.0
-   },
-   "empathy": {
-    "drop": 0.000144,
-    "low": 9e-05,
-    "high": 0.000205,
-    "p": 0.000999,
-    "n": 139,
-    "lesioned": -3.914487,
-    "deficit": null,
-    "q": 0.00847
-   },
-   "continuity": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 16,
-    "lesioned": 0.4375,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "agency": {
-    "drop": 0.00565,
-    "low": 0.0,
-    "high": 0.016949,
-    "p": 1.0,
-    "n": 177,
-    "lesioned": 0.779661,
-    "deficit": 0.019802,
-    "q": 1.0
-   }
-  },
-  "self_system.metacognition": {
-   "see": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 32,
-    "lesioned": 0.75,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "hear": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 16,
-    "lesioned": 0.8125,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "read": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 24,
-    "lesioned": 0.166667,
-    "deficit": null,
-    "q": 1.0
-   },
-   "speak": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 24,
-    "lesioned": 0.193504,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "recall": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 48,
-    "lesioned": 0.020833,
-    "deficit": null,
-    "q": 1.0
-   },
-   "predict": {
-    "drop": -0.000241,
-    "low": -0.000312,
-    "high": -0.000175,
-    "p": 0.000999,
-    "n": 184,
-    "lesioned": -0.428154,
-    "deficit": null,
-    "q": 0.00847
-   },
-   "choose": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 32,
-    "lesioned": 0.96875,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "drive": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 16,
-    "lesioned": 1.2e-05,
-    "deficit": null,
-    "q": 1.0
-   },
-   "act": {
-    "drop": 6e-06,
-    "low": -2e-06,
-    "high": 1.5e-05,
-    "p": 0.204795,
-    "n": 81,
-    "lesioned": 0.580458,
-    "deficit": 1.7e-05,
-    "q": 0.939649
-   },
-   "feel": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 32,
-    "lesioned": 0.1875,
-    "deficit": null,
-    "q": 1.0
-   },
-   "salience": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 16,
-    "lesioned": 0.5,
-    "deficit": null,
-    "q": 1.0
-   },
-   "monitor": {
-    "drop": -0.003731,
-    "low": -0.162793,
-    "high": 0.154818,
-    "p": 0.983017,
-    "n": 24,
-    "lesioned": 0.5,
-    "deficit": null,
-    "q": 1.0
-   },
-   "empathy": {
-    "drop": -2.6e-05,
-    "low": -3.7e-05,
-    "high": -1.6e-05,
-    "p": 0.000999,
-    "n": 139,
-    "lesioned": -3.914317,
-    "deficit": null,
-    "q": 0.00847
-   },
-   "continuity": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 16,
-    "lesioned": 0.4375,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "agency": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 177,
-    "lesioned": 0.785311,
-    "deficit": 0.0,
-    "q": 1.0
-   }
-  },
-  "self_system.agency": {
-   "see": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 32,
-    "lesioned": 0.75,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "hear": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 16,
-    "lesioned": 0.8125,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "read": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 24,
-    "lesioned": 0.166667,
-    "deficit": null,
-    "q": 1.0
-   },
-   "speak": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 24,
-    "lesioned": 0.193504,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "recall": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 48,
-    "lesioned": 0.020833,
-    "deficit": null,
-    "q": 1.0
-   },
-   "predict": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 0.003996,
-    "n": 184,
-    "lesioned": -0.428395,
-    "deficit": null,
-    "q": 0.029405
-   },
-   "choose": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 32,
-    "lesioned": 0.96875,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "drive": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 16,
-    "lesioned": 1.2e-05,
-    "deficit": null,
-    "q": 1.0
-   },
-   "act": {
-    "drop": 0.0,
-    "low": -0.0,
-    "high": 0.0,
-    "p": 0.150849,
-    "n": 81,
-    "lesioned": 0.580464,
-    "deficit": 0.0,
-    "q": 0.717453
-   },
-   "feel": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 32,
-    "lesioned": 0.1875,
-    "deficit": null,
-    "q": 1.0
-   },
-   "salience": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 16,
-    "lesioned": 0.5,
-    "deficit": null,
-    "q": 1.0
-   },
-   "monitor": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 24,
-    "lesioned": 0.496269,
-    "deficit": null,
-    "q": 1.0
-   },
-   "empathy": {
-    "drop": -0.0,
-    "low": -0.0,
-    "high": 0.0,
-    "p": 0.97003,
-    "n": 139,
-    "lesioned": -3.914343,
-    "deficit": null,
-    "q": 1.0
-   },
-   "continuity": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 16,
-    "lesioned": 0.4375,
-    "deficit": 0.0,
-    "q": 1.0
-   },
-   "agency": {
-    "drop": 0.0,
-    "low": 0.0,
-    "high": 0.0,
-    "p": 1.0,
-    "n": 177,
-    "lesioned": 0.785311,
+    "lesioned": 0.731638,
     "deficit": 0.0,
     "q": 1.0
    }
@@ -4022,7 +4023,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.75,
+    "lesioned": 0.5625,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -4032,7 +4033,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.8125,
+    "lesioned": 0.9375,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -4042,8 +4043,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.166667,
-    "deficit": null,
+    "lesioned": 0.833333,
+    "deficit": 0.0,
     "q": 1.0
    },
    "speak": {
@@ -4052,8 +4053,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.193504,
-    "deficit": 0.0,
+    "lesioned": 0.144422,
+    "deficit": null,
     "q": 1.0
    },
    "recall": {
@@ -4067,14 +4068,14 @@
     "q": 1.0
    },
    "predict": {
-    "drop": -5.1e-05,
-    "low": -6.3e-05,
-    "high": -3.6e-05,
-    "p": 0.000999,
+    "drop": 8e-05,
+    "low": 1.2e-05,
+    "high": 0.000152,
+    "p": 0.026973,
     "n": 184,
-    "lesioned": -0.428344,
+    "lesioned": -0.194638,
     "deficit": null,
-    "q": 0.00847
+    "q": 0.184552
    },
    "choose": {
     "drop": 0.0,
@@ -4082,7 +4083,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.96875,
+    "lesioned": 1.0,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -4092,19 +4093,19 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 1.2e-05,
+    "lesioned": 0.000158,
     "deficit": null,
     "q": 1.0
    },
    "act": {
-    "drop": 2e-06,
-    "low": 1e-06,
-    "high": 3e-06,
-    "p": 0.000999,
+    "drop": 1e-06,
+    "low": -2e-06,
+    "high": 4e-06,
+    "p": 0.597403,
     "n": 81,
-    "lesioned": 0.580462,
-    "deficit": 5e-06,
-    "q": 0.00847
+    "lesioned": 0.750059,
+    "deficit": 2e-06,
+    "q": 1.0
    },
    "feel": {
     "drop": 0.0,
@@ -4112,8 +4113,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.1875,
-    "deficit": null,
+    "lesioned": 0.46875,
+    "deficit": 0.0,
     "q": 1.0
    },
    "salience": {
@@ -4132,19 +4133,19 @@
     "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.496269,
+    "lesioned": 0.568182,
     "deficit": null,
     "q": 1.0
    },
    "empathy": {
-    "drop": -7e-06,
-    "low": -9e-06,
-    "high": -5e-06,
+    "drop": 2.6e-05,
+    "low": 1.9e-05,
+    "high": 3.3e-05,
     "p": 0.000999,
     "n": 139,
-    "lesioned": -3.914336,
+    "lesioned": -3.719254,
     "deficit": null,
-    "q": 0.00847
+    "q": 0.00999
    },
    "continuity": {
     "drop": 0.0,
@@ -4152,8 +4153,8 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.4375,
-    "deficit": 0.0,
+    "lesioned": 0.3125,
+    "deficit": null,
     "q": 1.0
    },
    "agency": {
@@ -4162,7 +4163,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 177,
-    "lesioned": 0.785311,
+    "lesioned": 0.731638,
     "deficit": 0.0,
     "q": 1.0
    }
@@ -4174,7 +4175,7 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.75,
+    "lesioned": 0.5625,
     "deficit": 0.0,
     "q": 1.0
    },
@@ -4184,29 +4185,29 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.8125,
+    "lesioned": 0.9375,
     "deficit": 0.0,
     "q": 1.0
    },
    "read": {
     "drop": 0.0,
-    "low": -0.166667,
-    "high": 0.166667,
+    "low": 0.0,
+    "high": 0.0,
     "p": 1.0,
     "n": 24,
-    "lesioned": 0.166667,
-    "deficit": null,
+    "lesioned": 0.833333,
+    "deficit": 0.0,
     "q": 1.0
    },
    "speak": {
-    "drop": 0.001488,
-    "low": 0.0,
-    "high": 0.004464,
-    "p": 1.0,
+    "drop": -0.01057,
+    "low": -0.018948,
+    "high": -0.002976,
+    "p": 0.057942,
     "n": 24,
-    "lesioned": 0.192016,
-    "deficit": 0.048578,
-    "q": 1.0
+    "lesioned": 0.154992,
+    "deficit": null,
+    "q": 0.353084
    },
    "recall": {
     "drop": 0.0,
@@ -4219,14 +4220,14 @@
     "q": 1.0
    },
    "predict": {
-    "drop": -0.009212,
-    "low": -0.010278,
-    "high": -0.008166,
-    "p": 0.000999,
+    "drop": 0.048258,
+    "low": 0.022314,
+    "high": 0.076669,
+    "p": 0.001998,
     "n": 184,
-    "lesioned": -0.419183,
+    "lesioned": -0.242816,
     "deficit": null,
-    "q": 0.00847
+    "q": 0.018121
    },
    "choose": {
     "drop": 0.0,
@@ -4234,39 +4235,39 @@
     "high": 0.0,
     "p": 1.0,
     "n": 32,
-    "lesioned": 0.96875,
+    "lesioned": 1.0,
     "deficit": 0.0,
     "q": 1.0
    },
    "drive": {
-    "drop": 1.2e-05,
-    "low": -2.4e-05,
-    "high": 4.9e-05,
-    "p": 0.562438,
+    "drop": 0.000158,
+    "low": -3.7e-05,
+    "high": 0.00037,
+    "p": 0.194805,
     "n": 16,
     "lesioned": 0.0,
     "deficit": null,
-    "q": 1.0
+    "q": 0.883419
    },
    "act": {
-    "drop": 7.9e-05,
-    "low": -7.7e-05,
-    "high": 0.000229,
-    "p": 0.32967,
+    "drop": -0.000527,
+    "low": -0.001167,
+    "high": 3.5e-05,
+    "p": 0.080919,
     "n": 81,
-    "lesioned": 0.580385,
-    "deficit": 0.000228,
-    "q": 1.0
+    "lesioned": 0.750587,
+    "deficit": -0.001022,
+    "q": 0.444485
    },
    "feel": {
-    "drop": 0.125,
-    "low": 0.0,
-    "high": 0.28125,
-    "p": 0.080919,
+    "drop": 0.40625,
+    "low": 0.25,
+    "high": 0.59375,
+    "p": 0.000999,
     "n": 32,
     "lesioned": 0.0625,
-    "deficit": null,
-    "q": 0.404595
+    "deficit": 1.0,
+    "q": 0.00999
    },
    "salience": {
     "drop": 0.0,
@@ -4279,24 +4280,24 @@
     "q": 1.0
    },
    "monitor": {
-    "drop": -0.003731,
-    "low": -0.162793,
-    "high": 0.154818,
-    "p": 0.971029,
+    "drop": 0.068182,
+    "low": -0.107448,
+    "high": 0.249013,
+    "p": 0.585415,
     "n": 24,
     "lesioned": 0.5,
     "deficit": null,
     "q": 1.0
    },
    "empathy": {
-    "drop": -0.001705,
-    "low": -0.002113,
-    "high": -0.001341,
+    "drop": 0.016463,
+    "low": 0.013647,
+    "high": 0.01986,
     "p": 0.000999,
     "n": 139,
-    "lesioned": -3.912638,
+    "lesioned": -3.735691,
     "deficit": null,
-    "q": 0.00847
+    "q": 0.00999
    },
    "continuity": {
     "drop": 0.0,
@@ -4304,61 +4305,61 @@
     "high": 0.0,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.4375,
-    "deficit": 0.0,
+    "lesioned": 0.3125,
+    "deficit": null,
     "q": 1.0
    },
    "agency": {
-    "drop": 0.00565,
-    "low": 0.0,
-    "high": 0.016949,
-    "p": 1.0,
+    "drop": 0.016949,
+    "low": 0.002825,
+    "high": 0.033898,
+    "p": 0.073926,
     "n": 177,
-    "lesioned": 0.779661,
-    "deficit": 0.019802,
-    "q": 1.0
+    "lesioned": 0.714689,
+    "deficit": 0.073171,
+    "q": 0.423988
    }
   },
   "visual_cortex+scene_cortex": {
    "see": {
-    "drop": 0.6875,
-    "low": 0.53125,
-    "high": 0.8125,
+    "drop": 0.5,
+    "low": 0.3125,
+    "high": 0.65625,
     "p": 0.000999,
     "n": 32,
     "lesioned": 0.0625,
     "deficit": 1.0,
-    "q": 0.00847
+    "q": 0.00999
    },
    "hear": {
-    "drop": 0.0,
-    "low": -0.1875,
+    "drop": 0.0625,
+    "low": 0.0,
     "high": 0.1875,
     "p": 1.0,
     "n": 16,
-    "lesioned": 0.8125,
-    "deficit": 0.0,
+    "lesioned": 0.875,
+    "deficit": 0.076923,
     "q": 1.0
    },
    "read": {
-    "drop": -0.833333,
-    "low": -0.958333,
-    "high": -0.666667,
-    "p": 0.000999,
+    "drop": -0.166667,
+    "low": -0.333333,
+    "high": -0.041667,
+    "p": 0.11988,
     "n": 24,
     "lesioned": 1.0,
-    "deficit": null,
-    "q": 0.00847
+    "deficit": -0.222222,
+    "q": 0.599401
    },
    "speak": {
-    "drop": -0.014748,
-    "low": -0.030296,
-    "high": -0.000595,
-    "p": 0.073926,
+    "drop": -0.008473,
+    "low": -0.02217,
+    "high": 0.001488,
+    "p": 0.255744,
     "n": 24,
-    "lesioned": 0.208253,
-    "deficit": -0.48144,
-    "q": 0.379357
+    "lesioned": 0.152895,
+    "deficit": null,
+    "q": 1.0
    },
    "recall": {
     "drop": 0.0,
@@ -4371,104 +4372,104 @@
     "q": 1.0
    },
    "predict": {
-    "drop": 0.814008,
-    "low": 0.732248,
-    "high": 0.887984,
-    "p": 0.000999,
+    "drop": 0.045628,
+    "low": -0.002667,
+    "high": 0.098031,
+    "p": 0.090909,
     "n": 184,
-    "lesioned": -1.242403,
+    "lesioned": -0.240186,
     "deficit": null,
-    "q": 0.00847
+    "q": 0.485679
    },
    "choose": {
-    "drop": 0.15625,
-    "low": 0.0625,
-    "high": 0.25,
-    "p": 0.008991,
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
     "n": 32,
-    "lesioned": 0.8125,
-    "deficit": 0.172414,
-    "q": 0.060457
+    "lesioned": 1.0,
+    "deficit": 0.0,
+    "q": 1.0
    },
    "drive": {
-    "drop": 9e-06,
-    "low": -3e-05,
-    "high": 4.9e-05,
-    "p": 0.679321,
+    "drop": -1.7e-05,
+    "low": -0.000349,
+    "high": 0.000323,
+    "p": 0.931069,
     "n": 16,
-    "lesioned": 3e-06,
+    "lesioned": 0.000175,
     "deficit": null,
     "q": 1.0
    },
    "act": {
-    "drop": 0.302042,
-    "low": 0.251252,
-    "high": 0.356966,
+    "drop": 0.340054,
+    "low": 0.285022,
+    "high": 0.391295,
     "p": 0.000999,
     "n": 81,
-    "lesioned": 0.278422,
-    "deficit": 0.873142,
-    "q": 0.00847
+    "lesioned": 0.410006,
+    "deficit": 0.659631,
+    "q": 0.00999
    },
    "feel": {
-    "drop": -0.4375,
-    "low": -0.65625,
-    "high": -0.1875,
-    "p": 0.002997,
+    "drop": -0.46875,
+    "low": -0.625,
+    "high": -0.3125,
+    "p": 0.000999,
     "n": 32,
-    "lesioned": 0.625,
-    "deficit": null,
-    "q": 0.022918
+    "lesioned": 0.9375,
+    "deficit": -1.153846,
+    "q": 0.00999
    },
    "salience": {
-    "drop": -0.5,
-    "low": -0.75,
-    "high": -0.25,
-    "p": 0.00999,
+    "drop": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
     "n": 16,
-    "lesioned": 1.0,
+    "lesioned": 0.5,
     "deficit": null,
-    "q": 0.064935
+    "q": 1.0
    },
    "monitor": {
-    "drop": -0.011544,
-    "low": -0.241573,
-    "high": 0.212958,
-    "p": 0.902098,
+    "drop": 0.018182,
+    "low": -0.191426,
+    "high": 0.252787,
+    "p": 0.884116,
     "n": 24,
-    "lesioned": 0.507812,
+    "lesioned": 0.55,
     "deficit": null,
     "q": 1.0
    },
    "empathy": {
-    "drop": 0.099124,
-    "low": 0.074897,
-    "high": 0.127507,
+    "drop": 0.269074,
+    "low": 0.222144,
+    "high": 0.324088,
     "p": 0.000999,
     "n": 139,
-    "lesioned": -4.013466,
+    "lesioned": -3.988302,
     "deficit": null,
-    "q": 0.00847
+    "q": 0.00999
    },
    "continuity": {
-    "drop": 0.125,
-    "low": -0.0625,
+    "drop": 0.1875,
+    "low": 0.0,
     "high": 0.375,
-    "p": 0.642358,
+    "p": 0.254745,
     "n": 16,
-    "lesioned": 0.3125,
-    "deficit": 0.4,
+    "lesioned": 0.125,
+    "deficit": null,
     "q": 1.0
    },
    "agency": {
-    "drop": 0.028249,
-    "low": -0.008475,
-    "high": 0.067797,
-    "p": 0.211788,
+    "drop": 0.0,
+    "low": -0.016949,
+    "high": 0.016949,
+    "p": 1.0,
     "n": 177,
-    "lesioned": 0.757062,
-    "deficit": 0.09901,
-    "q": 0.949395
+    "lesioned": 0.731638,
+    "deficit": 0.0,
+    "q": 1.0
    }
   }
  },
@@ -4484,21 +4485,21 @@
   "measurable": [
    "see",
    "hear",
-   "speak",
+   "read",
    "choose",
    "act",
-   "continuity",
+   "feel",
    "agency"
   ],
   "at_chance": [
-   "read",
+   "speak",
    "recall",
    "predict",
    "drive",
-   "feel",
    "salience",
    "monitor",
-   "empathy"
+   "empathy",
+   "continuity"
   ],
   "missing": {},
   "parts": {
@@ -4529,13 +4530,13 @@
     ]
    },
    "language_cortex": {
-    "verdict": "a job the table puts elsewhere",
-    "own": [],
-    "elsewhere": [
-     "see"
+    "verdict": "own job",
+    "own": [
+     "read"
     ],
+    "elsewhere": [],
     "hits": [
-     "see"
+     "read"
     ],
     "homes_of": [
      "read"
@@ -4578,16 +4579,14 @@
    "prefrontal_cortex": {
     "verdict": "global deficit",
     "own": [],
-    "elsewhere": [
-     "see",
-     "hear",
-     "choose"
-    ],
+    "elsewhere": [],
     "hits": [
      "see",
      "hear",
+     "read",
      "choose",
-     "act"
+     "act",
+     "feel"
     ],
     "homes_of": []
    },
@@ -4735,10 +4734,12 @@
     "homes_of": []
    },
    "self_system+thalamus": {
-    "verdict": "together: no deficit",
+    "verdict": "together: deficit",
     "own": [],
     "elsewhere": [],
-    "hits": [],
+    "hits": [
+     "feel"
+    ],
     "homes_of": []
    },
    "visual_cortex+scene_cortex": {
@@ -4755,11 +4756,14 @@
   "smeared": {
    "see": [
     "visual_cortex",
-    "language_cortex",
     "prefrontal_cortex"
    ],
    "hear": [
     "auditory_cortex",
+    "prefrontal_cortex"
+   ],
+   "read": [
+    "language_cortex",
     "prefrontal_cortex"
    ],
    "choose": [
@@ -4781,6 +4785,16 @@
     "jobs": [
      "see",
      "hear"
+    ]
+   },
+   {
+    "parts": [
+     "visual_cortex",
+     "language_cortex"
+    ],
+    "jobs": [
+     "see",
+     "read"
     ]
    },
    {
@@ -4830,7 +4844,7 @@
     ],
     "jobs": [
      "hear",
-     "see"
+     "read"
     ]
    },
    {
@@ -4879,7 +4893,7 @@
      "scene_cortex"
     ],
     "jobs": [
-     "see",
+     "read",
      "act"
     ]
    },
@@ -4889,7 +4903,7 @@
      "cerebellum"
     ],
     "jobs": [
-     "see",
+     "read",
      "agency"
     ]
    },
@@ -4899,7 +4913,7 @@
      "basal_ganglia"
     ],
     "jobs": [
-     "see",
+     "read",
      "choose"
     ]
    },
@@ -4909,7 +4923,7 @@
      "motor_cortex"
     ],
     "jobs": [
-     "see",
+     "read",
      "act"
     ]
    },
@@ -4964,44 +4978,57 @@
     ]
    }
   ],
-  "redundant": []
+  "redundant": [
+   {
+    "parts": [
+     "self_system",
+     "thalamus"
+    ],
+    "jobs": [
+     "feel"
+    ]
+   }
+  ]
  },
- "seconds": 564.0,
+ "seconds": 529.9,
  "unrecorded": {},
  "experiment": {
   "intact": {
    "selfstate": {
-    "value": 0.018613,
-    "p": 0.427146,
+    "value": 0.00923,
+    "p": 0.838323,
     "verdict": "at chance",
     "what": "share of its choices that change with neutral self tokens"
    },
    "awareness": {
-    "value": 0.5,
+    "value": 0.520833,
     "verdict": "at chance",
     "what": "its sense of disturbance detecting injections of the kinds it was trained to notice (AUROC; the held-out kinds are at chance on a tiny brain)"
    },
    "drift": {
-    "value": -0.000632,
+    "value": -0.00015,
     "what": "mean rise of its disturbance channel when a stream is perturbed"
    },
    "selfother": {
-    "value": 0.0,
+    "value": 0.25,
     "what": "mean held-out accuracy over who said it, how it knows, what others believe"
    },
    "embodied": {
-    "value": 0.927673,
+    "value": 0.938155,
     "passed": [
      false,
-     true,
+     false,
      true,
      true
     ],
     "what": "agency (AUROC) and the four verdicts: mark, contingency, agency, ownership"
    },
    "memory": {
-    "value": 1.0,
-    "what": "exact recall over the forgetting curve (the life-memory system)"
+    "value": 0.020833,
+    "verdict": "at chance",
+    "chance": 0.020833,
+    "life_memory": 1.0,
+    "what": "its hippocampus recalling the episode a cue came from (the brain's own memory); beside it, exact recall over the life-memory system's forgetting curve"
    }
   },
   "rows": [
@@ -5009,7 +5036,7 @@
     "measure": "selfstate",
     "lesion": "self_system",
     "expected": "changes",
-    "intact": 0.018613,
+    "intact": 0.00923,
     "lesioned": 0.0,
     "intact_verdict": "at chance",
     "lesioned_verdict": "at chance",
@@ -5021,7 +5048,7 @@
     "measure": "awareness",
     "lesion": "self_system",
     "expected": "changes",
-    "intact": 0.5,
+    "intact": 0.520833,
     "lesioned": 0.5,
     "intact_verdict": "at chance",
     "lesioned_verdict": "at chance",
@@ -5033,7 +5060,7 @@
     "measure": "drift",
     "lesion": "self_system",
     "expected": "changes",
-    "intact": -0.000632,
+    "intact": -0.00015,
     "lesioned": 0.0,
     "intact_verdict": null,
     "lesioned_verdict": null,
@@ -5045,19 +5072,19 @@
     "measure": "selfother",
     "lesion": "self_system",
     "expected": null,
-    "intact": 0.0,
+    "intact": 0.25,
     "lesioned": 0.25,
     "intact_verdict": null,
     "lesioned_verdict": null,
-    "observed": "changes",
+    "observed": "holds",
     "passed": null
    },
    {
     "measure": "embodied",
     "lesion": "self_system",
     "expected": null,
-    "intact": 0.927673,
-    "lesioned": 0.927848,
+    "intact": 0.938155,
+    "lesioned": 0.938941,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5067,10 +5094,10 @@
     "measure": "memory",
     "lesion": "self_system",
     "expected": null,
-    "intact": 1.0,
-    "lesioned": 1.0,
-    "intact_verdict": null,
-    "lesioned_verdict": null,
+    "intact": 0.020833,
+    "lesioned": 0.041667,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
     "observed": "holds",
     "passed": null
    },
@@ -5078,8 +5105,8 @@
     "measure": "selfstate",
     "lesion": "thalamus",
     "expected": null,
-    "intact": 0.018613,
-    "lesioned": 0.018363,
+    "intact": 0.00923,
+    "lesioned": 0.00921,
     "intact_verdict": "at chance",
     "lesioned_verdict": "at chance",
     "observed": "holds",
@@ -5089,8 +5116,8 @@
     "measure": "awareness",
     "lesion": "thalamus",
     "expected": null,
-    "intact": 0.5,
-    "lesioned": 0.5,
+    "intact": 0.520833,
+    "lesioned": 0.555556,
     "intact_verdict": "at chance",
     "lesioned_verdict": "at chance",
     "observed": "holds",
@@ -5100,8 +5127,8 @@
     "measure": "drift",
     "lesion": "thalamus",
     "expected": null,
-    "intact": -0.000632,
-    "lesioned": -0.000604,
+    "intact": -0.00015,
+    "lesioned": -5.6e-05,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5111,8 +5138,8 @@
     "measure": "selfother",
     "lesion": "thalamus",
     "expected": null,
-    "intact": 0.0,
-    "lesioned": 0.0,
+    "intact": 0.25,
+    "lesioned": 0.25,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5122,8 +5149,8 @@
     "measure": "embodied",
     "lesion": "thalamus",
     "expected": null,
-    "intact": 0.927673,
-    "lesioned": 0.927848,
+    "intact": 0.938155,
+    "lesioned": 0.938155,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5133,10 +5160,10 @@
     "measure": "memory",
     "lesion": "thalamus",
     "expected": null,
-    "intact": 1.0,
-    "lesioned": 1.0,
-    "intact_verdict": null,
-    "lesioned_verdict": null,
+    "intact": 0.020833,
+    "lesioned": 0.020833,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
     "observed": "holds",
     "passed": null
    },
@@ -5144,8 +5171,8 @@
     "measure": "selfstate",
     "lesion": "visual_cortex",
     "expected": "holds",
-    "intact": 0.018613,
-    "lesioned": 0.018541,
+    "intact": 0.00923,
+    "lesioned": 0.009243,
     "intact_verdict": "at chance",
     "lesioned_verdict": "at chance",
     "observed": "holds",
@@ -5155,7 +5182,7 @@
     "measure": "awareness",
     "lesion": "visual_cortex",
     "expected": "holds",
-    "intact": 0.5,
+    "intact": 0.520833,
     "lesioned": 0.5,
     "intact_verdict": "at chance",
     "lesioned_verdict": "at chance",
@@ -5166,8 +5193,8 @@
     "measure": "drift",
     "lesion": "visual_cortex",
     "expected": "holds",
-    "intact": -0.000632,
-    "lesioned": -0.000643,
+    "intact": -0.00015,
+    "lesioned": -0.000182,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5177,8 +5204,8 @@
     "measure": "selfother",
     "lesion": "visual_cortex",
     "expected": "holds",
-    "intact": 0.0,
-    "lesioned": 0.0,
+    "intact": 0.25,
+    "lesioned": 0.25,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5188,8 +5215,8 @@
     "measure": "embodied",
     "lesion": "visual_cortex",
     "expected": "changes",
-    "intact": 0.927673,
-    "lesioned": 0.927673,
+    "intact": 0.938155,
+    "lesioned": 0.938155,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5199,10 +5226,10 @@
     "measure": "memory",
     "lesion": "visual_cortex",
     "expected": "holds",
-    "intact": 1.0,
-    "lesioned": 1.0,
-    "intact_verdict": null,
-    "lesioned_verdict": null,
+    "intact": 0.020833,
+    "lesioned": 0.020833,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
     "observed": "holds",
     "passed": true
    },
@@ -5210,8 +5237,8 @@
     "measure": "selfstate",
     "lesion": "auditory_cortex",
     "expected": "holds",
-    "intact": 0.018613,
-    "lesioned": 0.018608,
+    "intact": 0.00923,
+    "lesioned": 0.009241,
     "intact_verdict": "at chance",
     "lesioned_verdict": "at chance",
     "observed": "holds",
@@ -5221,8 +5248,8 @@
     "measure": "awareness",
     "lesion": "auditory_cortex",
     "expected": null,
-    "intact": 0.5,
-    "lesioned": 0.493056,
+    "intact": 0.520833,
+    "lesioned": 0.520833,
     "intact_verdict": "at chance",
     "lesioned_verdict": "at chance",
     "observed": "holds",
@@ -5232,8 +5259,8 @@
     "measure": "drift",
     "lesion": "auditory_cortex",
     "expected": "holds",
-    "intact": -0.000632,
-    "lesioned": -0.00063,
+    "intact": -0.00015,
+    "lesioned": -0.000147,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5243,8 +5270,8 @@
     "measure": "selfother",
     "lesion": "auditory_cortex",
     "expected": null,
-    "intact": 0.0,
-    "lesioned": 0.0,
+    "intact": 0.25,
+    "lesioned": 0.25,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5254,8 +5281,8 @@
     "measure": "embodied",
     "lesion": "auditory_cortex",
     "expected": "holds",
-    "intact": 0.927673,
-    "lesioned": 0.927673,
+    "intact": 0.938155,
+    "lesioned": 0.938155,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5265,10 +5292,10 @@
     "measure": "memory",
     "lesion": "auditory_cortex",
     "expected": null,
-    "intact": 1.0,
-    "lesioned": 1.0,
-    "intact_verdict": null,
-    "lesioned_verdict": null,
+    "intact": 0.020833,
+    "lesioned": 0.020833,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
     "observed": "holds",
     "passed": null
    },
@@ -5276,8 +5303,8 @@
     "measure": "selfstate",
     "lesion": "language_cortex",
     "expected": null,
-    "intact": 0.018613,
-    "lesioned": 0.020331,
+    "intact": 0.00923,
+    "lesioned": 0.00941,
     "intact_verdict": "at chance",
     "lesioned_verdict": "at chance",
     "observed": "holds",
@@ -5287,8 +5314,8 @@
     "measure": "awareness",
     "lesion": "language_cortex",
     "expected": null,
-    "intact": 0.5,
-    "lesioned": 0.590278,
+    "intact": 0.520833,
+    "lesioned": 0.555556,
     "intact_verdict": "at chance",
     "lesioned_verdict": "at chance",
     "observed": "holds",
@@ -5298,8 +5325,8 @@
     "measure": "drift",
     "lesion": "language_cortex",
     "expected": null,
-    "intact": -0.000632,
-    "lesioned": -0.000158,
+    "intact": -0.00015,
+    "lesioned": -0.000218,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5309,20 +5336,19 @@
     "measure": "selfother",
     "lesion": "language_cortex",
     "expected": "changes",
-    "intact": 0.0,
-    "lesioned": 0.0,
+    "intact": 0.25,
+    "lesioned": 0.25,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
-    "passed": null,
-    "note": "intact at chance: no loss to show on this brain"
+    "passed": false
    },
    {
     "measure": "embodied",
     "lesion": "language_cortex",
     "expected": null,
-    "intact": 0.927673,
-    "lesioned": 0.907932,
+    "intact": 0.938155,
+    "lesioned": 0.759958,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5332,10 +5358,10 @@
     "measure": "memory",
     "lesion": "language_cortex",
     "expected": null,
-    "intact": 1.0,
-    "lesioned": 1.0,
-    "intact_verdict": null,
-    "lesioned_verdict": null,
+    "intact": 0.020833,
+    "lesioned": 0.020833,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
     "observed": "holds",
     "passed": null
    },
@@ -5343,8 +5369,8 @@
     "measure": "selfstate",
     "lesion": "language_production",
     "expected": null,
-    "intact": 0.018613,
-    "lesioned": 0.018615,
+    "intact": 0.00923,
+    "lesioned": 0.00923,
     "intact_verdict": "at chance",
     "lesioned_verdict": "at chance",
     "observed": "holds",
@@ -5354,8 +5380,8 @@
     "measure": "awareness",
     "lesion": "language_production",
     "expected": null,
-    "intact": 0.5,
-    "lesioned": 0.513889,
+    "intact": 0.520833,
+    "lesioned": 0.5,
     "intact_verdict": "at chance",
     "lesioned_verdict": "at chance",
     "observed": "holds",
@@ -5365,8 +5391,8 @@
     "measure": "drift",
     "lesion": "language_production",
     "expected": null,
-    "intact": -0.000632,
-    "lesioned": -0.000632,
+    "intact": -0.00015,
+    "lesioned": -0.00015,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5376,8 +5402,8 @@
     "measure": "selfother",
     "lesion": "language_production",
     "expected": "changes",
-    "intact": 0.0,
-    "lesioned": 0.416667,
+    "intact": 0.25,
+    "lesioned": 0.5,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "changes",
@@ -5387,8 +5413,8 @@
     "measure": "embodied",
     "lesion": "language_production",
     "expected": "holds",
-    "intact": 0.927673,
-    "lesioned": 0.927673,
+    "intact": 0.938155,
+    "lesioned": 0.938155,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5398,10 +5424,10 @@
     "measure": "memory",
     "lesion": "language_production",
     "expected": null,
-    "intact": 1.0,
-    "lesioned": 1.0,
-    "intact_verdict": null,
-    "lesioned_verdict": null,
+    "intact": 0.020833,
+    "lesioned": 0.020833,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
     "observed": "holds",
     "passed": null
    },
@@ -5409,8 +5435,8 @@
     "measure": "selfstate",
     "lesion": "scene_cortex",
     "expected": null,
-    "intact": 0.018613,
-    "lesioned": 0.018613,
+    "intact": 0.00923,
+    "lesioned": 0.00923,
     "intact_verdict": "at chance",
     "lesioned_verdict": "at chance",
     "observed": "holds",
@@ -5420,8 +5446,8 @@
     "measure": "awareness",
     "lesion": "scene_cortex",
     "expected": null,
-    "intact": 0.5,
-    "lesioned": 0.5,
+    "intact": 0.520833,
+    "lesioned": 0.520833,
     "intact_verdict": "at chance",
     "lesioned_verdict": "at chance",
     "observed": "holds",
@@ -5431,8 +5457,8 @@
     "measure": "drift",
     "lesion": "scene_cortex",
     "expected": null,
-    "intact": -0.000632,
-    "lesioned": -0.000632,
+    "intact": -0.00015,
+    "lesioned": -0.00015,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5442,8 +5468,8 @@
     "measure": "selfother",
     "lesion": "scene_cortex",
     "expected": null,
-    "intact": 0.0,
-    "lesioned": 0.0,
+    "intact": 0.25,
+    "lesioned": 0.25,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5453,8 +5479,8 @@
     "measure": "embodied",
     "lesion": "scene_cortex",
     "expected": "changes",
-    "intact": 0.927673,
-    "lesioned": 0.795248,
+    "intact": 0.938155,
+    "lesioned": 0.876922,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5464,10 +5490,10 @@
     "measure": "memory",
     "lesion": "scene_cortex",
     "expected": null,
-    "intact": 1.0,
-    "lesioned": 1.0,
-    "intact_verdict": null,
-    "lesioned_verdict": null,
+    "intact": 0.020833,
+    "lesioned": 0.020833,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
     "observed": "holds",
     "passed": null
    },
@@ -5475,7 +5501,7 @@
     "measure": "selfstate",
     "lesion": "basal_ganglia",
     "expected": "changes",
-    "intact": 0.018613,
+    "intact": 0.00923,
     "lesioned": 0.0,
     "intact_verdict": "at chance",
     "lesioned_verdict": "at chance",
@@ -5487,8 +5513,8 @@
     "measure": "awareness",
     "lesion": "basal_ganglia",
     "expected": "holds",
-    "intact": 0.5,
-    "lesioned": 0.5,
+    "intact": 0.520833,
+    "lesioned": 0.541667,
     "intact_verdict": "at chance",
     "lesioned_verdict": "at chance",
     "observed": "holds",
@@ -5498,8 +5524,8 @@
     "measure": "drift",
     "lesion": "basal_ganglia",
     "expected": null,
-    "intact": -0.000632,
-    "lesioned": -0.000632,
+    "intact": -0.00015,
+    "lesioned": -0.00015,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5509,8 +5535,8 @@
     "measure": "selfother",
     "lesion": "basal_ganglia",
     "expected": null,
-    "intact": 0.0,
-    "lesioned": 0.0,
+    "intact": 0.25,
+    "lesioned": 0.25,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5520,8 +5546,8 @@
     "measure": "embodied",
     "lesion": "basal_ganglia",
     "expected": null,
-    "intact": 0.927673,
-    "lesioned": 0.927673,
+    "intact": 0.938155,
+    "lesioned": 0.938155,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5531,10 +5557,10 @@
     "measure": "memory",
     "lesion": "basal_ganglia",
     "expected": null,
-    "intact": 1.0,
-    "lesioned": 1.0,
-    "intact_verdict": null,
-    "lesioned_verdict": null,
+    "intact": 0.020833,
+    "lesioned": 0.020833,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
     "observed": "holds",
     "passed": null
    },
@@ -5542,8 +5568,8 @@
     "measure": "selfstate",
     "lesion": "cerebellum",
     "expected": "holds",
-    "intact": 0.018613,
-    "lesioned": 0.018497,
+    "intact": 0.00923,
+    "lesioned": 0.009171,
     "intact_verdict": "at chance",
     "lesioned_verdict": "at chance",
     "observed": "holds",
@@ -5553,8 +5579,8 @@
     "measure": "awareness",
     "lesion": "cerebellum",
     "expected": null,
-    "intact": 0.5,
-    "lesioned": 0.5,
+    "intact": 0.520833,
+    "lesioned": 0.520833,
     "intact_verdict": "at chance",
     "lesioned_verdict": "at chance",
     "observed": "holds",
@@ -5564,8 +5590,8 @@
     "measure": "drift",
     "lesion": "cerebellum",
     "expected": null,
-    "intact": -0.000632,
-    "lesioned": -0.000633,
+    "intact": -0.00015,
+    "lesioned": -0.000116,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5575,8 +5601,8 @@
     "measure": "selfother",
     "lesion": "cerebellum",
     "expected": null,
-    "intact": 0.0,
-    "lesioned": 0.0,
+    "intact": 0.25,
+    "lesioned": 0.25,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5586,8 +5612,8 @@
     "measure": "embodied",
     "lesion": "cerebellum",
     "expected": null,
-    "intact": 0.927673,
-    "lesioned": 0.632075,
+    "intact": 0.938155,
+    "lesioned": 0.654874,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "changes",
@@ -5597,10 +5623,10 @@
     "measure": "memory",
     "lesion": "cerebellum",
     "expected": null,
-    "intact": 1.0,
-    "lesioned": 1.0,
-    "intact_verdict": null,
-    "lesioned_verdict": null,
+    "intact": 0.020833,
+    "lesioned": 0.020833,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
     "observed": "holds",
     "passed": null
    },
@@ -5608,8 +5634,8 @@
     "measure": "selfstate",
     "lesion": "hippocampus",
     "expected": null,
-    "intact": 0.018613,
-    "lesioned": 0.018605,
+    "intact": 0.00923,
+    "lesioned": 0.00924,
     "intact_verdict": "at chance",
     "lesioned_verdict": "at chance",
     "observed": "holds",
@@ -5619,8 +5645,8 @@
     "measure": "awareness",
     "lesion": "hippocampus",
     "expected": null,
-    "intact": 0.5,
-    "lesioned": 0.5,
+    "intact": 0.520833,
+    "lesioned": 0.506944,
     "intact_verdict": "at chance",
     "lesioned_verdict": "at chance",
     "observed": "holds",
@@ -5630,8 +5656,8 @@
     "measure": "drift",
     "lesion": "hippocampus",
     "expected": null,
-    "intact": -0.000632,
-    "lesioned": -0.000632,
+    "intact": -0.00015,
+    "lesioned": -0.000155,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5641,8 +5667,8 @@
     "measure": "selfother",
     "lesion": "hippocampus",
     "expected": null,
-    "intact": 0.0,
-    "lesioned": 0.0,
+    "intact": 0.25,
+    "lesioned": 0.25,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5652,8 +5678,8 @@
     "measure": "embodied",
     "lesion": "hippocampus",
     "expected": null,
-    "intact": 0.927673,
-    "lesioned": 0.927673,
+    "intact": 0.938155,
+    "lesioned": 0.938155,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5663,19 +5689,20 @@
     "measure": "memory",
     "lesion": "hippocampus",
     "expected": "changes",
-    "intact": 1.0,
-    "lesioned": 1.0,
-    "intact_verdict": null,
-    "lesioned_verdict": null,
+    "intact": 0.020833,
+    "lesioned": 0.020833,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
     "observed": "holds",
-    "passed": false
+    "passed": null,
+    "note": "intact at chance: no loss to show on this brain"
    },
    {
     "measure": "selfstate",
     "lesion": "motor_cortex",
     "expected": "holds",
-    "intact": 0.018613,
-    "lesioned": 0.018613,
+    "intact": 0.00923,
+    "lesioned": 0.00923,
     "intact_verdict": "at chance",
     "lesioned_verdict": "at chance",
     "observed": "holds",
@@ -5685,8 +5712,8 @@
     "measure": "awareness",
     "lesion": "motor_cortex",
     "expected": "holds",
-    "intact": 0.5,
-    "lesioned": 0.5,
+    "intact": 0.520833,
+    "lesioned": 0.520833,
     "intact_verdict": "at chance",
     "lesioned_verdict": "at chance",
     "observed": "holds",
@@ -5696,8 +5723,8 @@
     "measure": "drift",
     "lesion": "motor_cortex",
     "expected": "holds",
-    "intact": -0.000632,
-    "lesioned": -0.000632,
+    "intact": -0.00015,
+    "lesioned": -0.00015,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5707,8 +5734,8 @@
     "measure": "selfother",
     "lesion": "motor_cortex",
     "expected": "holds",
-    "intact": 0.0,
-    "lesioned": 0.0,
+    "intact": 0.25,
+    "lesioned": 0.25,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5718,8 +5745,8 @@
     "measure": "embodied",
     "lesion": "motor_cortex",
     "expected": "changes",
-    "intact": 0.927673,
-    "lesioned": 0.927673,
+    "intact": 0.938155,
+    "lesioned": 0.938155,
     "intact_verdict": null,
     "lesioned_verdict": null,
     "observed": "holds",
@@ -5729,10 +5756,10 @@
     "measure": "memory",
     "lesion": "motor_cortex",
     "expected": null,
-    "intact": 1.0,
-    "lesioned": 1.0,
-    "intact_verdict": null,
-    "lesioned_verdict": null,
+    "intact": 0.020833,
+    "lesioned": 0.020833,
+    "intact_verdict": "at chance",
+    "lesioned_verdict": "at chance",
     "observed": "holds",
     "passed": null
    }
@@ -5741,9 +5768,9 @@
   "positive_control": {
    "intact": {
     "verdict": "above chance",
-    "effect": 0.802758,
+    "effect": 0.832268,
     "shuffled_verdict": "above chance",
-    "shuffled_effect": 0.078026
+    "shuffled_effect": 0.079699
    },
    "rows": [
     {
@@ -5770,9 +5797,9 @@
      "lesion": "visual_cortex",
      "expected": "holds",
      "verdict": "above chance",
-     "effect": 0.802894,
+     "effect": 0.832271,
      "shuffled_verdict": "above chance",
-     "shuffled_effect": 0.078058,
+     "shuffled_effect": 0.07969,
      "observed": "holds",
      "passed": true
     },
@@ -5780,9 +5807,9 @@
      "lesion": "auditory_cortex",
      "expected": "holds",
      "verdict": "above chance",
-     "effect": 0.80276,
+     "effect": 0.832267,
      "shuffled_verdict": "above chance",
-     "shuffled_effect": 0.078028,
+     "shuffled_effect": 0.0797,
      "observed": "holds",
      "passed": true
     },
@@ -5790,9 +5817,9 @@
      "lesion": "motor_cortex",
      "expected": "holds",
      "verdict": "above chance",
-     "effect": 0.802758,
+     "effect": 0.832268,
      "shuffled_verdict": "above chance",
-     "shuffled_effect": 0.078026,
+     "shuffled_effect": 0.079699,
      "observed": "holds",
      "passed": true
     },
@@ -5800,9 +5827,9 @@
      "lesion": "thalamus",
      "expected": "holds",
      "verdict": "above chance",
-     "effect": 0.802742,
+     "effect": 0.832325,
      "shuffled_verdict": "above chance",
-     "shuffled_effect": 0.077957,
+     "shuffled_effect": 0.079602,
      "observed": "holds",
      "passed": true
     }
