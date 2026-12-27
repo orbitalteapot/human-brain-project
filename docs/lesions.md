@@ -185,6 +185,17 @@ moment from the one that came in 71% of the pairs over the day on round four's b
 which compares arousal (it reads the memory beside the surprise) and the noradrenaline after it,
 stands at 0.56.
 
+**The bench is to carry what a life carries.** Its replay passes each moment's memory, felt state,
+prediction, episodes and narrative on to the next, but not the anatomy's state (`previous`, a
+moment's `sources`: the basal ganglia's last choice, which gates the thalamic relay, the anterior
+cingulate's control, what the self cortex made of itself, and whatever the connectome's pathways
+read). Training and the life pass it on (`Life.rollout`, `LifespanTrainer.step`), so every probe
+that reads the replay (and `surprise`, which branches from it) measured the brain in a state it
+never lives in: each moment relayed as if nothing had been chosen a moment before. That is a fault
+of the measurement, whichever way it moves the scores: on round four's brain carrying it moved
+`predict` from −0.14 to −0.32. The bench carries it from round five on, and round five's table
+gives the 900-round brain's probes both ways.
+
 ## Results after round four (the sixth round)
 
 Round four gave the striatum the moment's words (the workspace's word tokens, `BasalGanglia.
