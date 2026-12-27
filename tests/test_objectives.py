@@ -288,6 +288,39 @@ def test_the_readout_heads_and_the_striatums_values_all_learn():
     assert any(n.startswith("prefrontal_cortex.readout_heads.text") for n in reached)
 
 
+def test_the_self_loop_feels_each_rows_own_surprise_in_a_lived_step():
+    """From the second window on, the novelty the self-loop appraises is this window's world-model
+    error, row by row (``surprise`` of the last window's prediction against this one): not the
+    last step's mean, one number for every row, which the memory could foretell."""
+    trainer = trainer_for(tiny())
+    felt, errors = [], []
+    observe = trainer.model.self_system.observe
+    surprise = trainer.model.cerebellum.surprise
+
+    def spy_observe(memory, **kwargs):
+        felt.append(kwargs["surprise"].detach().clone())
+        return observe(memory, **kwargs)
+
+    def spy_surprise(predicted, actual):
+        found = surprise(predicted, actual)
+        errors.append(found.detach().clone())
+        return found
+    trainer.model.self_system.observe = spy_observe
+    trainer.model.cerebellum.surprise = spy_surprise
+    life = life_for(trainer, count=3)
+    batch = life.rollout()
+    felt.clear()
+    errors.clear()
+    trainer._last_surprise = 7.0
+    trainer.step("world", batch)
+    length = trainer.cfg.sequence_length
+    assert len(felt) == length and len(errors) == length - 1
+    assert torch.equal(felt[0], torch.full((3,), 7.0))           # no prediction of the first yet
+    for window in range(1, length):
+        assert torch.equal(felt[window], errors[window - 1])
+    assert any(float(f.std()) > 0 for f in felt[1:])
+
+
 def test_the_covariance_term_counts_only_as_far_as_a_step_can_decorrelate():
     from brain.losses import decorrelatable_share
 

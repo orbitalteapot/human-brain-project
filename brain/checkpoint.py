@@ -275,7 +275,9 @@ ADDED_SINCE = ("anterior_cingulate.introspection.",
                # body's options (docs/training.md)
                "prefrontal_cortex.readout_heads.", "basal_ganglia.option_", "cerebellum.contrast.",
                # the nuclei's gains where they survive the workspace's norm
-               "locus_coeruleus.integration", "basal_ganglia.from_words.")
+               "locus_coeruleus.integration", "basal_ganglia.from_words.",
+               # round five (docs/training.md): the locus coeruleus's drive of arousal
+               "locus_coeruleus.arousal")
 
 
 # >>> anatomy: the self's parts became regions of their own (docs/brain-anatomy.md). A checkpoint
@@ -407,7 +409,10 @@ QUIET_FOR_A_LIFE = ("default_mode.to_workspace.", "default_mode.to_choice.", "de
                     # at more than anything else, until it learns; docs/training.md)
                     "basal_ganglia.option_query.",
                     # the striatum's input from the moment's words, as the workspace holds them
-                    "basal_ganglia.from_words.")
+                    "basal_ganglia.from_words.",
+                    # the locus coeruleus's drive of arousal: a life that gains it feels what it
+                    # did until it learns one
+                    "locus_coeruleus.arousal")
 
 
 def quiet_new_pathways(state_dict: Dict[str, torch.Tensor],

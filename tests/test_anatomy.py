@@ -308,6 +308,28 @@ def test_the_affect_is_anchored_to_the_nuclei(tiny_map):
     assert torch.equal(targets["arousal"], brain.locus_coeruleus.phasic(torch.tensor([2.0, -2.0])))
 
 
+def test_arousal_rises_with_the_locus_coeruleuss_burst(tiny_map):
+    """Arousal is the appraisal's, around the burst (``LocusCoeruleus.arouse``): from the same
+    memory, the more unexpected moment is the more arousing, and the drive is the burst's z-score.
+    Without the drive (zero: a life that gains it) arousal is the appraisal's alone, as it was."""
+    torch.manual_seed(0)
+    brain = Brain(tiny_map).eval()
+    lc, system = brain.locus_coeruleus, brain.self_system
+    assert float(lc.arousal.detach()) == 1.0
+    memory = torch.randn(1, tiny_map.memory_dim).expand(2, -1)
+    novelty = lc.phasic(torch.tensor([3.0, -1.0]))
+    flat = dict(goal_congruence=torch.zeros(2), certainty=torch.full((2,), 0.5), control=torch.zeros(2))
+    z = (torch.tensor([3.0, -1.0]) - lc.surprise_mean) / lc.surprise_var.sqrt()
+    assert torch.allclose(lc.arouse(novelty), z, atol=1e-4)
+    with torch.no_grad():
+        driven = system.appraise(memory, novelty=novelty, **flat)["arousal"]
+        own = brain.amygdala.appraise(memory, novelty=novelty, **flat)["arousal"]
+        lc.arousal.zero_()
+        quiet = system.appraise(memory, novelty=novelty, **flat)["arousal"]
+    assert float(driven[0] - driven[1]) > 0.5 > abs(float(own[0] - own[1]))
+    assert torch.equal(quiet, own)
+
+
 # ------------------------------------------------------------------ the loops
 def _twice(brain, cfg, **change):
     """A second moment from the same first, with ``change`` made to what was carried."""

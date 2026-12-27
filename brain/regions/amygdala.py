@@ -57,9 +57,11 @@ class Amygdala(nn.Module):
                 "salience": nn.Linear(model_dim, 1),       # how salient the moment is
             })
 
-    def appraise(self, memory: torch.Tensor, **appraisals: torch.Tensor) -> Dict[str, torch.Tensor]:
-        """The slow appraisal (``AffectCore.appraise``): valence, arousal, the outlets."""
-        return self.affect.appraise(memory, **appraisals)
+    def appraise(self, memory: torch.Tensor, arousal_drive: Optional[torch.Tensor] = None,
+                 **appraisals: torch.Tensor) -> Dict[str, torch.Tensor]:
+        """The slow appraisal (``AffectCore.appraise``): valence, arousal (around the locus
+        coeruleus's burst, ``arousal_drive``, when it is given), the outlets."""
+        return self.affect.appraise(memory, arousal_drive=arousal_drive, **appraisals)
 
     def perceive(self, tokens: torch.Tensor, spans: Dict[str, Tuple[int, int]]) -> Optional[Dict[str, torch.Tensor]]:
         """The fast route over this moment's workspace ``tokens`` ``[B, T, D]``: ``salience``

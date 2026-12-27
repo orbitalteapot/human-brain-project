@@ -15,10 +15,10 @@ and each number changes *how* its targets compute rather than *what* they receiv
     (``basal_ganglia.policy_loss``).
 ``LocusCoeruleus`` (``locus_coeruleus``: noradrenaline)
     Unexpected uncertainty: surprise against its own running baseline (``phasic``,
-    ``surprise_mean``/``surprise_var``), the arousal the amygdala is anchored to.
-    Broadcast: adaptive gain on the workspace's input streams (Aston-Jones & Cohen 2005;
-    Servan-Schreiber, Printz & Cohen 1990) and the exploration temperature of choosing
-    (``explore``: the head the affect core used to hold).
+    ``surprise_mean``/``surprise_var``), the arousal the amygdala is anchored to, and its drive
+    of that arousal (``arouse``). Broadcast: adaptive gain on the workspace's input streams
+    (Aston-Jones & Cohen 2005; Servan-Schreiber, Printz & Cohen 1990) and the exploration
+    temperature of choosing (``explore``: the head the affect core used to hold).
 ``BasalForebrain`` (``basal_forebrain``: acetylcholine)
     Expected uncertainty: how unsure it already knows it is (Yu & Dayan 2005). Broadcast:
     the precision of the senses at the thalamic relay — more weight on what arrives when
@@ -136,8 +136,8 @@ class VentralTegmental(Float32Scales, nn.Module):
 
 
 class LocusCoeruleus(Float32Scales, nn.Module):
-    """Noradrenaline: surprise against its baseline, the exploration temperature, and adaptive
-    gain on the workspace's streams."""
+    """Noradrenaline: surprise against its baseline, its drive of arousal, the exploration
+    temperature, and adaptive gain on the workspace's streams."""
 
     SCALES = ("surprise_mean", "surprise_var")
 
@@ -154,6 +154,11 @@ class LocusCoeruleus(Float32Scales, nn.Module):
         # Adaptive gain where it survives the workspace's norm: on how much the workspace's own
         # integration of the moment moves its readout (``readout_gain``); zero, a gain of one.
         self.integration = nn.Parameter(torch.zeros(()))
+        # Its phasic burst's drive of arousal (``arouse``): one in a new brain, so arousal rises
+        # with the surprise from the start; zero in a life that gains it (``checkpoint.
+        # QUIET_FOR_A_LIFE``), which then feels what it did. A constant: it draws nothing from
+        # the generator, so every weight made after it is as it was.
+        self.arousal = nn.Parameter(torch.ones(()))
 
     @torch.no_grad()
     def phasic(self, surprise: torch.Tensor) -> torch.Tensor:
@@ -169,6 +174,17 @@ class LocusCoeruleus(Float32Scales, nn.Module):
             mean = self.surprise_mean.to(surprise.device, torch.float32)
             var = self.surprise_var.to(surprise.device, torch.float32)
             return torch.sigmoid((surprise - mean) / var.sqrt())
+
+    def arouse(self, phasic: torch.Tensor) -> torch.Tensor:
+        """The phasic burst's drive of arousal, ``[B]`` float32: ``arousal x logit(phasic)``, the
+        burst's z-score against the baseline, added to what the amygdala's appraisal makes of
+        arousal before its sigmoid (``AffectCore``). The locus coeruleus is the arousal system
+        (Aston-Jones & Cohen 2005; Sara 2009); the appraisal reads the memory beside the
+        surprise, and a memory that changes with the moment carried the arousal it gave, so it
+        did not rise at the unexpected (docs/training.md, round five). With this the appraisal
+        shapes arousal around the burst, and a silenced locus coeruleus takes the burst away."""
+        p = phasic.detach().float().clamp(1e-6, 1.0 - 1e-6)
+        return self.arousal.float() * torch.log(p / (1.0 - p))
 
     def level(self, felt: Optional[torch.Tensor]) -> Optional[torch.Tensor]:
         """Noradrenaline at the start of a moment, ``[B]`` in [-1, 1]: the felt surprise of the
