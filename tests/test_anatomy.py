@@ -58,8 +58,8 @@ NEW += ("basal_ganglia.word_attention.",)
 #: token what it says of how it is is spoken from beside its write (zero at first).
 NEW += ("default_mode.felt_now.",)
 #: And the world model's (round six): how much its prediction stands on the trace of the place (one in
-#: a new brain, zero in a life that gains it), the usual moment and its errors' precision (buffers).
-NEW += ("cerebellum.place_gain", "cerebellum.usual", "cerebellum.error_")
+#: a new brain, zero in a life that gains it) and the usual moment a new place begins from (a buffer).
+NEW += ("cerebellum.place_gain", "cerebellum.usual")
 
 
 @pytest.fixture(scope="module")

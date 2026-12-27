@@ -12,11 +12,6 @@ here, an exponential trace once it has seen enough of them, beginning from the u
 docs/training.md, round six: the world model). A forward model that read the memory alone, fitted
 to the six rooms it lived in, predicted their mean in a room it had not lived in.
 
-Its surprise is the error weighed by how precise its predictions usually are in each direction
-(the inverse of the running covariance of its errors as it lives, Feldman & Friston 2010): an error
-where it is always wrong (whether someone will speak) surprises less than one where it is usually
-right (the room).
-
 The slot predictor looks several windows ahead rather than one. Slot identity is carried
 across frames, so consecutive slots are nearly identical by construction; a one-step
 objective is satisfied by the identity function and then supplies a gradient that pushes
@@ -39,16 +34,9 @@ from ..config import Config, born_width
 PLACE_RATE = 0.1
 #: How many moments the usual moment counts for when a place is new (``Cerebellum.place``).
 PLACE_PRIOR = 1.0
-#: The least rate of the running means of the usual moment and of the errors' covariance, per update
-#: (a running mean of every update until there have been a hundred).
+#: The least rate of the usual moment's running mean, per update (a running mean of every update
+#: until there have been a hundred).
 USUAL_RATE = 0.01
-#: The errors' covariance is shrunk toward its mean variance as if by this many errors of that
-#: variance in every direction, times the width (Ledoit & Wolf 2004): a few errors cannot make a
-#: direction they never moved in look infinitely precise.
-SHRINK_ERRORS = 1.0
-#: Errors seen before the surprise is weighed by their precision (the plain mean squared error
-#: before: a brain that has not trained, or a life from before it, computes what it did).
-PRECISE_AFTER = 64
 
 
 class Cerebellum(nn.Module):
@@ -106,16 +94,10 @@ class Cerebellum(nn.Module):
         # which predicts what it did until it learns to). Made without drawing on the random stream,
         # so every weight above is as it was.
         self.place_gain = nn.Parameter(torch.ones(()))
-        # The usual moment (a new place's trace begins from it), learnt in training (``observe``),
-        # and, for a brain that lives in a world, its errors' running covariance and precision as it
-        # lives (``observe_errors``; a brain without a body has no lived moments to learn them from,
-        # and its surprise is the plain squared error), each with how many it has seen.
+        # The usual moment of the places it has lived in (a new place's trace begins from it), and
+        # how many updates it has had: learnt in training (``observe``), kept with the brain.
         self.register_buffer("usual", torch.zeros(dim))
         self.register_buffer("usual_seen", torch.zeros(()))
-        if modalities.embodied(cfg):
-            self.register_buffer("error_covariance", torch.zeros(dim, dim))
-            self.register_buffer("error_precision", torch.eye(dim))
-            self.register_buffer("error_seen", torch.zeros(()))
 
     #: How strongly the correction on the trace of the place shrinks toward nothing, per unit of the
     #: learning rate, on top of the optimizer's own decay (``LifespanTrainer._shrink_correction``):
@@ -188,50 +170,16 @@ class Cerebellum(nn.Module):
 
     @torch.no_grad()
     def observe(self, perceived: torch.Tensor) -> None:
-        """Training's moments, ``perceived`` ``(n, model_dim)``, into the usual moment a new place's
-        trace begins from: a running mean of every update until ``1 / USUAL_RATE`` of them,
-        exponential after."""
+        """Moments it lived (``perceived`` ``(n, model_dim)``, a lived stretch's in training) into the
+        usual moment a new place's trace begins from: a running mean of every update until
+        ``1 / USUAL_RATE`` of them, exponential after. A film is not a place it lives in."""
         perceived = perceived.detach().float().reshape(-1, self.usual.shape[0])
         if perceived.shape[0]:
             self.usual_seen += 1
             rate = max(1.0 / float(self.usual_seen), USUAL_RATE)
             self.usual.lerp_(perceived.mean(0).to(self.usual.device), rate)
 
-    @torch.no_grad()
-    def observe_errors(self, errors: torch.Tensor) -> None:
-        """Its prediction errors as it lives them (``(n, model_dim)``: the moment that came less the
-        prediction, in a lived moment, ``Life.rollout``) into their running covariance and its
-        precision (``surprise``): a running mean of every error until ``1 / USUAL_RATE`` updates,
-        exponential after. Lived moments, not training's: training's errors carry its dropout and
-        its senses' masks, which no moment it lives has, so a precision learnt from them made a
-        conversation's surprise smaller than any training's (``tests/test_continuity.py``)."""
-        if getattr(self, "error_seen", None) is None:
-            return
-        errors = errors.detach().float().reshape(-1, self.usual.shape[0]).to(self.error_covariance.device)
-        if not errors.shape[0]:
-            return
-        dim = errors.shape[-1]
-        first = float(self.error_seen) == 0.0
-        self.error_seen += errors.shape[0]
-        rate = 1.0 if first else max(errors.shape[0] / float(self.error_seen), USUAL_RATE)
-        self.error_covariance.lerp_(errors.T @ errors / errors.shape[0], rate)
-        # Shrunk toward its mean variance (``SHRINK_ERRORS``), and scaled so that errors equally
-        # spread in every direction weigh what they always did.
-        variance = self.error_covariance.diagonal().mean().clamp_min(1e-8)
-        count = min(float(self.error_seen), 1.0 / USUAL_RATE * errors.shape[0])
-        shrink = SHRINK_ERRORS * dim / (SHRINK_ERRORS * dim + count)
-        covariance = (1.0 - shrink) * self.error_covariance + shrink * variance * torch.eye(
-            dim, device=errors.device)
-        self.error_precision.copy_(torch.linalg.inv(covariance) * variance)
-
     def surprise(self, predicted: torch.Tensor, actual: torch.Tensor) -> torch.Tensor:
-        """Per-sample prediction error — the signal curiosity and segmentation read: the squared
-        error weighed by its precision (``observe_errors``), the plain squared error before it has
-        seen ``PRECISE_AFTER`` errors."""
+        """Per-sample prediction error — the signal curiosity and segmentation read."""
         # Over the width it was born at (a brain grown wider computes what it did: growth/width.py).
-        error = predicted.float() - actual.float()
-        seen = getattr(self, "error_seen", None)
-        if seen is None or float(seen) < PRECISE_AFTER:
-            return error.pow(2).sum(dim=-1) / born_width(self.cfg)
-        weighed = error @ self.error_precision.to(error.device)
-        return (weighed * error).sum(dim=-1) / born_width(self.cfg)
+        return (predicted.float() - actual.float()).pow(2).sum(dim=-1) / born_width(self.cfg)

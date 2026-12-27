@@ -963,9 +963,6 @@ class Life:
                 # Its surprise graded as the trainer's world model learns it: the EMA copy.
                 outputs = live_moment(model, inputs, predicted,
                                       target_regions=getattr(trainer, "target", None))
-            if predicted is not None and torch.is_tensor(outputs.get("perceived")):
-                # How precise its predictions usually are, as it lives them (``Cerebellum.surprise``).
-                model.cerebellum.observe_errors(outputs["perceived"].float() - predicted.float())
             memory, previous = outputs["memory"], outputs.get("sources")
             felt, predicted = outputs["interoception_next"], outputs["predicted_next"]
             # >>> epistemic: what it does with its mind, drawn from its policy; the next moment

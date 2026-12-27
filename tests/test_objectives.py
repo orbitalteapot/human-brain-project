@@ -423,9 +423,6 @@ def test_training_carries_the_trace_of_the_place_from_stretch_to_stretch():
     assert len(kept) == 2 and all(place is not None for place in kept.values())
     assert all(float(seen) == PLACE_PRIOR + length for _, seen in kept.values())
     assert float(cerebellum.usual.abs().sum()) > 0 and float(cerebellum.usual_seen) == 1
-    # How precise its predictions are is learnt from the moments it lives (each after the first of a
-    # stretch, every being), not from training's, which carry its dropout and masks.
-    assert float(cerebellum.error_seen) == 2 * (length - 1)
     starts = []
     resumed = trainer._resumed_places
 
@@ -482,37 +479,6 @@ def test_the_bench_perceives_through_the_slow_copy_as_a_life_does():
     with torch.no_grad():
         bench.replay()
     assert handed and all(regions is trainer.target for regions in handed)
-
-
-def test_surprise_weighs_an_error_by_how_precise_its_predictions_usually_are():
-    """Once it has seen enough of its errors as it lives, an error where its predictions are always
-    loose (one direction, here) surprises it less than one as large where they are usually right
-    (Feldman & Friston 2010); before that, and in a life from before it, the plain squared error."""
-    from brain.regions.cerebellum import PRECISE_AFTER
-
-    torch.manual_seed(0)
-    cfg = tiny()
-    cerebellum = Brain(cfg).cerebellum
-    dim = cfg.model_dim
-    loose, tight = torch.zeros(dim), torch.zeros(dim)
-    loose[0], tight[1] = 1.0, 1.0
-    zero = torch.zeros(1, dim)
-    plain = cerebellum.surprise(3 * loose.unsqueeze(0), zero)
-    assert torch.allclose(plain, cerebellum.surprise(3 * tight.unsqueeze(0), zero))
-    generator = torch.Generator().manual_seed(0)
-    for _ in range(PRECISE_AFTER // 16 + 4):
-        errors = 0.3 * torch.randn(16, dim, generator=generator)
-        errors[:, 0] *= 10.0                                   # always wrong this way
-        cerebellum.observe_errors(errors)
-    assert float(cerebellum.surprise(3 * loose.unsqueeze(0), zero)) < \
-        0.2 * float(cerebellum.surprise(3 * tight.unsqueeze(0), zero))
-    # Errors as loose in every direction weigh what they always did.
-    fresh = Brain(cfg).cerebellum
-    for _ in range(PRECISE_AFTER // 16 + 4):
-        fresh.observe_errors(torch.randn(64 * 16, dim, generator=generator))
-    error = torch.randn(4, dim, generator=generator)
-    assert torch.allclose(fresh.surprise(error, torch.zeros(4, dim)),
-                          error.pow(2).sum(-1) / dim, rtol=0.25)
 
 
 def test_the_covariance_term_counts_only_as_far_as_a_step_can_decorrelate():

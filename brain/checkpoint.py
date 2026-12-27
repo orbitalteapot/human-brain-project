@@ -281,9 +281,8 @@ ADDED_SINCE = ("anterior_cingulate.introspection.",
                # round five (docs/training.md): the locus coeruleus's drive of arousal
                "locus_coeruleus.arousal",
                # round six (docs/training.md, the world model): how much the cerebellum's prediction
-               # stands on the trace of the place, the usual moment and how precise its predictions
-               # usually are
-               "cerebellum.place_gain", "cerebellum.usual", "cerebellum.error_")
+               # stands on the trace of the place, and the usual moment a new place begins from
+               "cerebellum.place_gain", "cerebellum.usual")
 
 
 # >>> anatomy: the self's parts became regions of their own (docs/brain-anatomy.md). A checkpoint
