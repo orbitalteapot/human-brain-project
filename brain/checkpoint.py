@@ -406,7 +406,7 @@ QUIET_FOR_A_LIFE = ("default_mode.to_workspace.", "default_mode.to_choice.", "de
                     # the striatum's values of the body's options (zero: worth nothing to aim
                     # at more than anything else, until it learns; docs/training.md)
                     "basal_ganglia.option_query.",
-                    # the striatum's input from the language cortex
+                    # the striatum's input from the moment's words, as the workspace holds them
                     "basal_ganglia.from_words.")
 
 
