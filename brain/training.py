@@ -1504,6 +1504,10 @@ class LifespanTrainer:
                 self.narrative.next_event_loss(events, result=narrative_result),
             )
 
+            # How unsteady its sight was this step moves its baseline once, after every moment of
+            # the step was read against the same one (``BasalForebrain.observe``).
+            if self.model.training and getattr(self.model, "basal_forebrain", None) is not None:
+                self.model.basal_forebrain.observe([state.get("slot_instability") for state in states])
             workspaces = torch.stack([state["workspace"] for state in states], dim=1)
             variance, covariance = variance_covariance(workspaces.reshape(-1, self.cfg.model_dim))
 

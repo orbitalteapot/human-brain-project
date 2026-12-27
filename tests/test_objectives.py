@@ -440,10 +440,12 @@ def test_acetylcholine_follows_how_unsteady_sight_is():
     from brain.regions.neuromodulators import BasalForebrain
     from brain.selfhood import InteroceptiveState
 
-    nucleus = BasalForebrain(("vision", "hearing", "interoception")).train()
+    nucleus = BasalForebrain(("vision", "hearing", "interoception"))
+    before = nucleus.uncertainty({"slot_instability": torch.full((2, 3), 0.1)})
+    nucleus.uncertainty({"slot_instability": torch.full((2, 3), 0.9)})
+    assert torch.equal(before, nucleus.uncertainty({"slot_instability": torch.full((2, 3), 0.1)}))  # it only reads
     for _ in range(200):                                   # its baseline: ordinary steadiness
-        nucleus.uncertainty({"slot_instability": torch.full((4, 3), 0.1)})
-    nucleus.eval()
+        nucleus.observe([torch.full((4, 3), 0.1), None])
     felt = InteroceptiveState().to_tensor(2)
     steady = nucleus.level(felt, nucleus.uncertainty({"slot_instability": torch.full((2, 3), 0.1)}))
     noisy = nucleus.level(felt, nucleus.uncertainty({"slot_instability": torch.full((2, 3), 0.5)}))

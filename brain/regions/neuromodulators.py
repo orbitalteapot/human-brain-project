@@ -231,19 +231,27 @@ class BasalForebrain(Float32Scales, nn.Module):
     def uncertainty(self, seen: Optional[dict]) -> Optional[torch.Tensor]:
         """How unsteady what it sees is this moment, ``[B]`` float32: its slots' instability across
         the window's frames (noise, a blur, a moving scene make it high), against this being's own
-        running baseline (learnt only while training), as a z-score. None without sight."""
+        running baseline (``observe``), as a z-score. None without sight. It only reads the
+        baseline: a step cut into micro-batches computes what it does whole."""
         instability = None if not seen else seen.get("slot_instability")
         if instability is None or not self.seeing:
             return None
         value = instability.detach().float().reshape(instability.shape[0], -1).mean(-1)
-        with torch.no_grad():
-            if self.training:
-                level = float(value.mean())
-                delta = level - float(self.uncertainty_mean)
-                self.uncertainty_mean.add_(0.01 * delta)
-                self.uncertainty_var.mul_(0.99).add_(0.01 * delta * delta).clamp_(min=1e-6)
         mean = self.uncertainty_mean.to(value.device)
         return (value - mean) / self.uncertainty_var.to(value.device).sqrt()
+
+    @torch.no_grad()
+    def observe(self, instabilities: Sequence[Optional[torch.Tensor]]) -> None:
+        """The running baseline of how unsteady sight is, moved toward a training step's moments
+        (``instabilities``: each window's slot instability; ``LifespanTrainer`` calls it once a
+        step, after the step, so every moment of the step was read against the same baseline)."""
+        values = [v.detach().float().reshape(v.shape[0], -1).mean(-1) for v in instabilities if v is not None]
+        if not values or not self.seeing:
+            return
+        level = float(torch.cat(values).mean())
+        delta = level - float(self.uncertainty_mean)
+        self.uncertainty_mean.add_(0.01 * delta)
+        self.uncertainty_var.mul_(0.99).add_(0.01 * delta * delta).clamp_(min=1e-6)
 
     def level(self, felt: Optional[torch.Tensor], unsteady: Optional[torch.Tensor] = None
               ) -> Optional[torch.Tensor]:
