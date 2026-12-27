@@ -601,13 +601,13 @@ def test_the_striatum_hears_the_words_the_language_cortex_hands_on_and_nothing_i
                   telemetry=torch.zeros(2, cfg.telemetry_dim), drives=torch.zeros(2, cfg.drive_dim),
                   age_fraction=torch.zeros(2, 1), language_gate=torch.ones(2, 1),
                   **window(batch, 0, torch.device("cpu")))
-    with torch.no_grad():
-        model.encode(**inputs)
+    model.encode(**inputs)                              # with its graph: is the line one way?
     for hook in hooks:
         hook.remove()
     _, words, padding = got["heard"]
     language = got["language"]
-    assert torch.equal(words, language["tokens"])
+    # Read, not taught: its choices' errors stay at the striatum's synapses.
+    assert language["tokens"].requires_grad and torch.equal(words, language["tokens"]) and not words.requires_grad
     assert torch.equal(padding, language["padding_mask"] | language["empty"].unsqueeze(1))
     assert padding[1].all() and not padding[0].all()
     assert float(got["out"][0].abs().sum()) > 0 and torch.all(got["out"][1] == 0)

@@ -824,9 +824,12 @@ class Brain(nn.Module):
             # A moment with no words keeps one zeroed column open for the language cortex's own
             # attention (``LanguageCortex.forward``'s ``empty``): to the striatum it is silence.
             # Its tokens as the language cortex made them: how open the gate into the workspace
-            # is says how much it perceives, not which words they were.
+            # is says how much it perceives, not which words they were. Read without teaching it:
+            # what the striatum learns from its choices is learnt at its own synapses. Taught
+            # through this line, the policy made 54% of the language cortex's gradient in a lived
+            # step and 46% in a film's (where its argmax is credited, not drawn).
             silent = language.get("empty")
-            which = which(striatal, language["tokens"],
+            which = which(striatal, language["tokens"].detach(),
                           text_padding if silent is None else text_padding | silent.unsqueeze(1))
         else:
             which = None
