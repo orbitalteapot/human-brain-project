@@ -148,8 +148,10 @@ class AutonomyLoop:
         Without one, this moment's passive prediction against its own workspace. ``segment``:
         False when the segmenter has already heard it (the session's own, which it shares)."""
         if surprise is None:
-            predicted = self.model.cerebellum.predict_next_passive(
-                outputs.get("cerebellum_input", outputs["memory"]))  # connectome
+            predicted = outputs.get("predicted_next")
+            if predicted is None:
+                predicted = self.model.cerebellum.predict_next_passive(
+                    outputs.get("cerebellum_input", outputs["memory"]))  # connectome
             surprise = float(self.model.cerebellum.surprise(predicted, outputs["workspace"]).mean())
         self.last_surprise = float(surprise)
         self.curiosity.observe(stream, self.last_surprise)

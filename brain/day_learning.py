@@ -515,6 +515,9 @@ class DayLearner:
             return
         memory = outputs.get("memory")
         source = outputs.get("cerebellum_input", memory)
+        if torch.is_tensor(source) and torch.is_tensor(outputs.get("place")):
+            # All it read: the memory and the trace of the place.
+            source = self.model.cerebellum.reads(source, outputs["place"])
         rows = int(source.shape[0]) if torch.is_tensor(source) else 0
         self.moments += 1
         self.since += 1

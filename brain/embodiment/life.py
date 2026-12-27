@@ -906,6 +906,17 @@ class Life:
                 narrative[row] = stored[2].to(device, narrative.dtype)
         return memory, narrative
 
+    def _places(self) -> Optional[Dict[str, torch.Tensor]]:
+        """Each being's trace of its place where its life's last stretch left it, as the anatomy's
+        state carries it (``Cerebellum.place``; ``LifespanTrainer._resumed_places``), or None."""
+        from ..brain import CARRY
+
+        stretch = {"stream": [b.stream for b in self.beings], "chunk": [b.chunk for b in self.beings]}
+        trace, seen = self.trainer._resumed_places(stretch, len(self.beings))
+        if trace is None:
+            return None
+        return {f"{CARRY}place": trace, f"{CARRY}place_seen": seen}
+
     @torch.no_grad()
     def rollout(self, length: Optional[int] = None) -> Dict[str, object]:
         """Live ``length`` ticks (``sequence_length``) and return them as a batch."""
@@ -915,7 +926,10 @@ class Life:
         model.eval()
         memory, narrative = self._start()
         drives = trainer._drives_for(len(self.beings)).clone()
-        previous = felt = predicted = None
+        felt = predicted = None
+        # The trace of the place it lives in (``Cerebellum.place``), where its last stretch left it;
+        # the rest of the anatomy's state starts afresh each stretch, as training's step does.
+        previous = self._places()
         guidance = self.guidance_now()
         steps: List[Dict[str, object]] = []
         # >>> epistemic: what it did with its mind last moment, and what that brings now

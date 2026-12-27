@@ -6,6 +6,16 @@ prediction error: curiosity, which rewards the rate at which it falls, and event
 segmentation, which closes an episode when it spikes, and arousal rises with it (the locus
 coeruleus's burst).
 
+The next moment is predicted where it is lived: as a correction, read from the memory, on a slow
+trace of the moment as perceived in this place (``place``: a running mean of the moments perceived
+here, an exponential trace once it has seen enough of them, beginning from the usual moment;
+docs/training.md, round six: the world model). A forward model that read the memory alone, fitted
+to the six rooms it lived in, predicted their mean in a room it had not lived in.
+
+Its surprise is the error weighed by how precise its predictions usually are in each direction
+(the inverse of its errors' running covariance, Feldman & Friston 2010): an error where it is always
+wrong (whether someone will speak) surprises less than one where it is usually right (the room).
+
 The slot predictor looks several windows ahead rather than one. Slot identity is carried
 across frames, so consecutive slots are nearly identical by construction; a one-step
 objective is satisfied by the identity function and then supplies a gradient that pushes
@@ -17,8 +27,27 @@ from __future__ import annotations
 import torch
 import torch.nn as nn
 
+from typing import Optional, Tuple
+
 from .. import modalities
 from ..config import Config, born_width
+
+#: The least rate at which the trace of the place follows the moment, per moment: a running mean of
+#: the moments perceived here until it has seen ``1 / PLACE_RATE`` of them, an exponential trace after
+#: (a tenth: about the last ten moments of this place).
+PLACE_RATE = 0.1
+#: How many moments the usual moment counts for when a place is new (``Cerebellum.place``).
+PLACE_PRIOR = 1.0
+#: The least rate of the running means of the usual moment and of the errors' covariance, per update
+#: (a running mean of every update until there have been a hundred).
+USUAL_RATE = 0.01
+#: The errors' covariance is shrunk toward its mean variance as if by this many errors of that
+#: variance in every direction, times the width (Ledoit & Wolf 2004): a few errors cannot make a
+#: direction they never moved in look infinitely precise.
+SHRINK_ERRORS = 1.0
+#: Errors seen before the surprise is weighed by their precision (the plain mean squared error
+#: before: a brain that has not trained, or a life from before it, computes what it did).
+PRECISE_AFTER = 64
 
 
 class Cerebellum(nn.Module):
@@ -71,16 +100,71 @@ class Cerebellum(nn.Module):
             from ..nn import projection_head
 
             self.contrast = projection_head(dim)
+        # The place (docs/training.md, round six): the trace of the moment as perceived here is what
+        # the prediction stands on (``place_gain``: one in a new brain, zero in a life that gains it,
+        # which predicts what it did until it learns to). Made without drawing on the random stream,
+        # so every weight above is as it was.
+        self.place_gain = nn.Parameter(torch.ones(()))
+        # The usual moment (a new place's trace begins from it) and the errors' running covariance,
+        # with how many of each it has seen: learnt in training (``observe``), kept with the brain.
+        self.register_buffer("usual", torch.zeros(dim))
+        self.register_buffer("usual_seen", torch.zeros(()))
+        self.register_buffer("error_covariance", torch.zeros(dim, dim))
+        self.register_buffer("error_precision", torch.eye(dim))
+        self.register_buffer("error_seen", torch.zeros(()))
+
+    #: How strongly the correction on the trace of the place shrinks toward nothing, per unit of the
+    #: learning rate, on top of the optimizer's own decay (``LifespanTrainer._shrink_correction``):
+    #: fitted without it to the rooms it lived in, the correction moved the prediction away from
+    #: the trace of a room it had not (docs/training.md, round six).
+    DECAY = 10.0
+
+    def correction_parameters(self) -> list:
+        """What ``DECAY`` shrinks: the forward model's residual blocks and its head, weights and
+        biases (the correction on the trace of the place)."""
+        return [p for module in (self.forward_model, self.passive_world_model) for p in module.parameters()]
 
     def _deliberate(self, memory: torch.Tensor) -> torch.Tensor:
         for block in self.forward_model:
             memory = memory + block(memory)
         return memory
 
-    def predict_next_passive(self, memory: torch.Tensor) -> torch.Tensor:
-        """The predicted next workspace state ``(batch, model_dim)`` from ``memory`` ``(batch,
-        memory_dim)``, through the residual forward-model blocks and the world-model head."""
-        return self.passive_world_model(self._deliberate(memory))
+    def place(self, trace: Optional[torch.Tensor], seen: Optional[torch.Tensor],
+              perceived: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+        """The trace of the moment as perceived in this place, ``perceived`` ``(batch, model_dim)``
+        taken in: ``(trace, seen)``, with how many moments it has seen here (``(batch, 1)``). A new
+        place (``trace`` None, or not this batch's) begins from the usual moment, counted as
+        ``PLACE_PRIOR`` moments; each moment moves it by ``1 / seen``, never less than
+        ``PLACE_RATE``. No gradient: it is what was perceived, not how."""
+        perceived = perceived.detach().float()
+        rows = perceived.shape[0]
+        if trace is None or seen is None or trace.shape != perceived.shape or seen.shape[0] != rows:
+            trace = self.usual.float().unsqueeze(0).expand(rows, -1)
+            seen = torch.full((rows, 1), PLACE_PRIOR, device=perceived.device)
+        trace, seen = trace.detach().float().to(perceived.device), seen.detach().float().to(perceived.device)
+        seen = seen.reshape(rows, 1) + 1.0
+        rate = (1.0 / seen).clamp_min(PLACE_RATE)
+        return trace + rate * (perceived - trace), seen.clamp_max(1.0 / PLACE_RATE)
+
+    def reads(self, memory: torch.Tensor, trace: torch.Tensor) -> torch.Tensor:
+        """Everything the forward model reads as one row, ``(batch, memory_dim + model_dim)``: the
+        memory (with its graph) and the trace of the place (without). For a caller that keeps what
+        it read (the day's learning, training's contrast); ``predict_next_passive`` takes it as its
+        ``memory``."""
+        return torch.cat([memory, trace.detach().to(memory.dtype)], dim=-1)
+
+    def predict_next_passive(self, memory: torch.Tensor, place: Optional[torch.Tensor] = None) -> torch.Tensor:
+        """The predicted next workspace state ``(batch, model_dim)``: the trace of the place
+        (``place``, times ``place_gain``) and the memory ``(batch, memory_dim)`` through the
+        residual forward-model blocks and the world-model head, a correction on it. ``memory`` may
+        be both as one row (``reads``); without a place, it is read as in a place it knows nothing
+        of: the usual moment."""
+        width = int(self.cfg.memory_dim)
+        if place is None and memory.shape[-1] == width + int(self.cfg.model_dim):
+            memory, place = memory[..., :width], memory[..., width:]
+        predicted = self.passive_world_model(self._deliberate(memory))
+        anchor = self.usual if place is None else place.detach()
+        return predicted + self.place_gain.to(predicted.dtype) * anchor.to(predicted.dtype)
 
     def predict_slots(self, slots: torch.Tensor, steps: int = 1) -> torch.Tensor:
         """Predict slot state ``steps`` windows ahead (1-indexed)."""
@@ -91,14 +175,48 @@ class Cerebellum(nn.Module):
         return self.slot_dynamics[steps - 1](slots)
 
     def predictor_parameters(self) -> list:
-        """The predictor of the next moment — the residual blocks and the world-model head —
-        and nothing else: the group a small step by day trains from its prediction error
-        (``Brain.day_learning_groups``). The slot dynamics and a body's efference model are
-        not in it."""
+        """The predictor of the next moment — the residual blocks, the world-model head and how much
+        it stands on the place — and nothing else: the group a small step by day trains from its
+        prediction error (``Brain.day_learning_groups``). The slot dynamics and a body's efference
+        model are not in it."""
         return [p for module in (self.forward_model, self.passive_world_model)
-                for p in module.parameters()]
+                for p in module.parameters()] + [self.place_gain]
+
+    @torch.no_grad()
+    def observe(self, perceived: torch.Tensor, errors: Optional[torch.Tensor] = None) -> None:
+        """Training's moments, ``perceived`` ``(n, model_dim)``, into the usual moment, and its
+        prediction ``errors`` (``(m, model_dim)``) into their running covariance and its precision
+        (``surprise``). Running means of every update until ``1 / USUAL_RATE`` of them, exponential
+        after."""
+        perceived = perceived.detach().float().reshape(-1, self.usual.shape[0])
+        if perceived.shape[0]:
+            self.usual_seen += 1
+            rate = max(1.0 / float(self.usual_seen), USUAL_RATE)
+            self.usual.lerp_(perceived.mean(0).to(self.usual.device), rate)
+        if errors is None or not errors.numel():
+            return
+        errors = errors.detach().float().reshape(-1, self.usual.shape[0]).to(self.error_covariance.device)
+        dim = errors.shape[-1]
+        first = float(self.error_seen) == 0.0
+        self.error_seen += errors.shape[0]
+        rate = 1.0 if first else max(errors.shape[0] / float(self.error_seen), USUAL_RATE)
+        self.error_covariance.lerp_(errors.T @ errors / errors.shape[0], rate)
+        # Shrunk toward its mean variance (``SHRINK_ERRORS``), and scaled so that errors equally
+        # spread in every direction weigh what they always did.
+        variance = self.error_covariance.diagonal().mean().clamp_min(1e-8)
+        count = min(float(self.error_seen), 1.0 / USUAL_RATE * errors.shape[0])
+        shrink = SHRINK_ERRORS * dim / (SHRINK_ERRORS * dim + count)
+        covariance = (1.0 - shrink) * self.error_covariance + shrink * variance * torch.eye(
+            dim, device=errors.device)
+        self.error_precision.copy_(torch.linalg.inv(covariance) * variance)
 
     def surprise(self, predicted: torch.Tensor, actual: torch.Tensor) -> torch.Tensor:
-        """Per-sample prediction error — the signal curiosity and segmentation read."""
+        """Per-sample prediction error — the signal curiosity and segmentation read: the squared
+        error weighed by its precision (``observe``), the plain squared error before it has seen
+        ``PRECISE_AFTER`` errors."""
         # Over the width it was born at (a brain grown wider computes what it did: growth/width.py).
-        return (predicted.float() - actual.float()).pow(2).sum(dim=-1) / born_width(self.cfg)
+        error = predicted.float() - actual.float()
+        if float(self.error_seen) < PRECISE_AFTER:
+            return error.pow(2).sum(dim=-1) / born_width(self.cfg)
+        weighed = error @ self.error_precision.to(error.device)
+        return (weighed * error).sum(dim=-1) / born_width(self.cfg)
