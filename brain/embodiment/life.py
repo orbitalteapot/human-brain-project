@@ -956,6 +956,13 @@ class Life:
             chose = epistemic.choose(outputs, mind_rng)
             previous = epistemic.carry(previous, chose)
             world["epistemic"] = chose.clone()
+            # What meeting this moment's situation earned (``epistemic.paid``), its own reward beside
+            # the body's: the policy over its mind learns from it, the body's aim from what the body
+            # did. Judged by the moment it was met in, before anything moves: paid after the
+            # moment's actions were sent, a question asked of someone who then stepped out of view
+            # was paid nothing (8% of the questions met in the lesion study's life).
+            world["epistemic_reward"] = torch.tensor(epistemic.paid(situations, chose, self.beings,
+                                                                    getattr(trainer, "episodic", None)))
             # <<< epistemic
             # >>> day learning: this moment's errors kept, and a small step of the two day
             # groups when one is due (brain/day_learning.py); accelerated, nothing waits for it
@@ -972,11 +979,6 @@ class Life:
             # of frames were 1.2 GB for 4 beings, twice over once collated.
             seen = features is not None and "vision" in features
             records = self._live(moments, actions, chosen, guidance, outputs)
-            # epistemic: what meeting this moment's situation earned (``epistemic.paid``), its own
-            # reward beside the body's: the policy over its mind learns from it, the body's aim
-            # from what the body did
-            world["epistemic_reward"] = torch.tensor(epistemic.paid(situations, chose, self.beings,
-                                                                    getattr(trainer, "episodic", None)))
             steps.append({"records": records,
                           "world": {k: v.cpu() for k, v in world.items()}, "text": tokens.cpu(),
                           "video": inputs["video"].cpu() if inputs["video"] is not None and not seen

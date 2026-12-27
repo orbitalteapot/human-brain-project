@@ -636,6 +636,39 @@ def test_a_lived_choice_is_scored_under_the_distribution_it_was_drawn_from():
     assert torch.allclose(film["policy"], -(chosen * (progress - value)).mean(), atol=1e-6)
 
 
+def test_a_question_met_is_paid_by_who_was_there_when_it_was_asked(monkeypatch):
+    """A question comes only with someone in view, and asking it pays when someone is there to answer.
+    It was judged after the moment's actions were sent, so a question asked of someone who then
+    stepped out of view, or whom it turned from, was paid nothing: 5 of 60 questions met on the lesion
+    study's life (docs/training.md, round six continued)."""
+    from brain.embodiment import epistemic
+    from brain.embodiment.life import Life
+    from brain.regions.basal_ganglia import ACTIONS
+
+    cfg = tiny()
+    life = life_for(trainer_for(cfg), count=2)
+    gone = {"now": False}
+    live = Life._live
+
+    def leaving(self, *args, **kwargs):
+        """The moment's actions sent, and everyone it could have asked out of view."""
+        gone["now"] = True
+        return live(self, *args, **kwargs)
+
+    def words(*args, **kwargs):
+        gone["now"] = False                             # a new moment: they are back in view
+        return {}
+
+    monkeypatch.setattr(Life, "_live", leaving)
+    monkeypatch.setattr(epistemic, "words", words)
+    monkeypatch.setattr(epistemic, "_someone", lambda being: not gone["now"])
+    monkeypatch.setattr(epistemic, "situation", lambda rng, beings, silent=None: ["question"] * len(beings))
+    monkeypatch.setattr(epistemic, "choose", lambda outputs, generator: torch.full(
+        (outputs["policy"]["probabilities"].shape[0],), ACTIONS.index("ask")))
+    batch = life.rollout()
+    assert torch.all(batch["world"]["epistemic_reward"] == epistemic.PAID)
+
+
 def test_the_striatum_hears_the_words_the_language_cortex_hands_on_and_nothing_in_silence():
     """Which words were said reach the striatum as the language cortex hands them on, one token per
     word piece, never its padding: the workspace's pool of them, an average over the sentence once
