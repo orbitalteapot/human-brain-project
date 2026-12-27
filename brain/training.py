@@ -55,7 +55,6 @@ from .losses import (
     masked_contrastive_loss,
     masked_reconstruction_loss,
     variance_covariance,
-    world_error,
 )
 from .curiosity import Curiosity
 from . import modalities
@@ -1479,7 +1478,7 @@ class LifespanTrainer:
                 )
                 predicted = self.model.cerebellum.predict_next_passive(
                     states[index].get("cerebellum_input", states[index]["memory"]))  # connectome
-                accumulate("world", world_error(predicted, target))   # the error surprise reads
+                accumulate("world", F.smooth_l1_loss(predicted, target))
                 surprise[:, index] = self.model.cerebellum.surprise(predicted, target).detach()
                 predictions.append(predicted)
                 nexts.append(target)
@@ -1647,8 +1646,8 @@ class LifespanTrainer:
             # stops a noisy stream capturing attention forever.
             streams = batch.get("stream")
             key = (streams[0] if isinstance(streams, (list, tuple)) else "media") or "media"
-            world_now = float(totals.get("world", torch.zeros(())).detach()) / max(count - 1, 1)
-            self._learning_progress = self.curiosity.observe(str(key), world_now)
+            world_error = float(totals.get("world", torch.zeros(())).detach()) / max(count - 1, 1)
+            self._learning_progress = self.curiosity.observe(str(key), world_error)
             self._last_self_state = self_state.detach().cpu()
             self._last_surprise = float(surprise[:, :-1].mean()) if surprise.shape[1] > 1 else 0.0
             self._remember_streams(batch, memory, narrative, length)

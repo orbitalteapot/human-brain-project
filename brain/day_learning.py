@@ -77,8 +77,6 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from .losses import world_error
-
 #: The owner's choices (``--day-learning``): learn by day; keep what was learned but learn
 #: nothing new; learn nothing and let a kept delta go.
 MODES = ("on", "frozen", "off")
@@ -627,7 +625,7 @@ class DayLearner:
                 weights = None if self.direct(name) else self._masters(name)
             predicted = call(inputs) if weights is None else torch.func.functional_call(call, weights, (inputs,))
             if name == "cerebellum" and night:
-                out[name] = world_error(predicted.float(), targets.float())     # as the trainer's
+                out[name] = F.smooth_l1_loss(predicted.float(), targets.float())
             elif name == "cerebellum":
                 out[name] = self.model.cerebellum.surprise(predicted, targets).mean()
             else:

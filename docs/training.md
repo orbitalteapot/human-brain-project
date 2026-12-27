@@ -256,6 +256,70 @@ zero at first); the foresight adds what the efference copy of what its body is d
 guided: `training.executed_verbs`); the lesion study's brain keeps its self-loop's running scales.
 What each did is in [lesions.md](lesions.md#results-after-round-four-the-sixth-round).
 
+### Round five: the world model
+
+The cerebellum's prediction of the next moment scored below a prediction that never changes
+(`predict` −0.18 and −0.14 at 900 rounds). Taken apart on round four's 900-round brain, on 4,800
+pairs from its own lived stretches (nothing learned) and on the probes' bench:
+
+- **The pairing is right.** Training and the probe pair a window's prediction with the next
+  window's moment, through the same perception; on the same inputs the trainer's target and the
+  probe's differ by at most 0.18 in any element of a vector of norm 8.9. The prediction the bench
+  reads is the predictor applied to the memory it carries.
+- **The bench is not off its distribution.** In the social rooms consecutive moments differ as
+  much in training as on the bench (squared distance 60 and 65, cosine 0.62 and 0.59). The
+  moment as the world model is graded (the EMA copy's workspace readout) is made almost wholly
+  by the scene: another being's frames move it by 0.0003 (its norm is 8.9), another being's scene
+  by 6.3, and a voice starting or stopping, or a thing coming into view or leaving it, by more
+  than its norm. Training's R² (+0.36) came from the kitchens and from telling rooms apart;
+  within a social room the trained predictor did worse than the room's own mean, in training
+  as on the bench. Neither the context the bench carries (telemetry, drives, age), eval mode, the
+  life's episodic store, a warm memory nor its rooms being new moved the bench's R² by more than
+  0.03 (in its training rooms: −0.20); the caregiver acting every tick costs about 0.07, and the
+  first tick of a day has an error twice the variance.
+- **The next moment barely follows from this one.** A strongly regularised linear readout of
+  what the cerebellum reads (the hippocampus's trace) explains 7% of a tick's change in
+  training; cross-validated across the bench's beings, the next moment is predictable at R²
+  +0.06 from the trace and +0.13 from the moment as perceived now.
+- **The cerebellum is below a ridge readout of its own input everywhere** (by about 0.17): its
+  predictions follow the present (in training, R² against this moment equals R² against the
+  next) and spread too far (shrinking them toward their mean by 0.4 would score +0.06 on the
+  bench). Two parts of how it learned pull that way. It was trained on **smooth L1**, linear
+  beyond an error of 1, whose minimum is near a median: where the next moment flips between
+  kinds it commits to the commonest, which scores below the mean; every reader of the prediction
+  grades it by squared error. And the **contrast**'s gradient reaches the prediction through its
+  critic (three times the world term's on the world-model head in a lived step), rewarding
+  predictions that tell moments apart: fine-tuned 120 rounds at a constant 3e-4, round four's
+  brain scores −0.22 as it is and −0.12 without the contrast (one run each).
+
+**Tried and taken back:** the world term as half the squared error, smooth L1's quadratic branch
+for every size of error (in the lived and the film step, the connectome round and the night's
+replay of the day's predictions; by day the predictor already learns from its surprise, a
+squared error). On round four's frozen inputs it was worth 0.02 to 0.05 on the bench, and a
+test showed smooth L1 committing to the commonest of two kinds (R² −0.18 against the mean) where
+the squared error predicts the expectation (0.00). Trained 900 rounds (seed 0, 1,486 s), it made
+things worse: `predict` −0.43 (late ticks −0.35; the predictions' norm 7.4 where it was 6.0, as
+spread as before: shrinking them by 0.39 would score +0.04), `surprise` 0.38 (0.56), `hear` 0.25
+(0.75), `see` 0.16 (0.31); `read` rose to 0.38 (0.00). Larger errors pull harder on what the
+cerebellum reads, and the moment it reads is shaped by them. One seed; the change was reverted.
+
+**What reads the error.** The `surprise` probe asks whether arousal is higher after another room's
+moment than after the one that came. On round four's brain the prediction error itself is larger
+for the other room's moment in 71% of the pairs over the day (57% on the brain trained with the
+squared error), while the probe (arousal, and noradrenaline the moment after) stands at 0.56:
+arousal (`AffectModel`) reads the memory
+beside the normalised surprise, and another room's moment changes both, so most of the loss is
+between the error and arousal, not in the world model. Curiosity's learning progress reads the
+world term per stream (`totals["world"]`), the error the world model is trained on.
+
+**Left:** the trace is a poor basis for the next moment. A predictor that also reads the moment as
+perceived (the cortico-pontine input, along the existing prefrontal → cerebellum line), fitted
+online to round four's frozen inputs, scores −0.09 on the bench where one reading the trace alone
+scores −0.16 (with the squared error, −0.04 against −0.11). The 900-round run above shows what
+frozen inputs leave out: whatever trains the predictor also shapes what it reads. The contrast
+was kept (the objectives test holds it in a lived step); whether it should reach the prediction
+is open.
+
 ### Sources
 
 - Bardes A, Ponce J, LeCun Y (2022) VICReg: variance-invariance-covariance regularization for

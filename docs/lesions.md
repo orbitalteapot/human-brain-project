@@ -168,6 +168,23 @@ The findings use these thresholds, set in `lesions.py`:
 | **held redundantly** | only parts lesioned together (`a+b`) cost it |
 | **double dissociation** | A costs J and spares K (deficit < 0.10, or not significant), B costs K and spares J |
 
+## Round five: what `predict` can show on this bench
+
+Round five took the world model apart ([training.md](training.md#round-five-the-world-model)).
+What the probe measures here: 92% of the bench's variance in the moment is within a being's
+24-tick day, and the moment (the EMA copy's workspace readout, made almost wholly by the scene)
+moves by more than its norm when a voice starts or stops or a thing comes into view. Consecutive
+moments in the social rooms differ as much in training as on the bench, so the bench is not off
+the world model's distribution; cross-validated across its beings, its next moment is
+predictable at R² about +0.06 from what the cerebellum reads and +0.13 from the moment as
+perceived. The cerebellum's −0.14 comes from predictions that follow the present and spread too
+far (shrunk by 0.4 they would score +0.06). A world term of half the squared error was tried at
+900 rounds and taken back: `predict` −0.43, `surprise` 0.38, `hear` 0.25, `read` 0.38 (one seed;
+the matrix was not kept in `img/`). For `surprise`, the error itself already tells another room's
+moment from the one that came in 71% of the pairs over the day on round four's brain; the probe,
+which compares arousal (it reads the memory beside the surprise) and the noradrenaline after it,
+stands at 0.56.
+
 ## Results after round four (the sixth round)
 
 Round four gave the striatum the moment's words (the workspace's word tokens, `BasalGanglia.
