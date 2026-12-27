@@ -140,8 +140,12 @@ class LanguageProductionCortex(nn.Module):
         which is the same bottleneck that made word-to-object binding impossible on the
         input side. Passing the workspace tokens lets a description attend to the
         particular object or the particular word it is about.
+
+        ``state`` ``[B, D]``, or ``[B, K, D]`` for a state written as several tokens (what it says
+        of how it is: ``DefaultMode``'s ``report``), each projected alike.
         """
-        projected = self.state_proj(state).unsqueeze(1)
+        projected = self.state_proj(state)
+        projected = projected.unsqueeze(1) if projected.dim() == 2 else projected
         if context is None or context.numel() == 0:
             return projected
         return torch.cat([self.context_proj(context), projected], dim=1)

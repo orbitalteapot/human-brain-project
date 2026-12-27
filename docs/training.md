@@ -503,6 +503,76 @@ learn six rooms' worth of it; and the anterior cingulate's control, carried over
 (lesions.md, round five), so a probe of a whole day measures that loop beyond the three moments
 it is ever trained over.
 
+### Round six: saying how it is
+
+Round five left the report saying only how glad it was (`selfreport` 0.68 on the striatum's
+900-round brain, 0.60 on the world model's, no lesion counting). Taken apart on those brains,
+on 96 felt states of the probe's kind (AUC of its readiness per attribute; hunger 0.56, tired
+0.64, unsure 0.80, glad 1.00 on the first, 0.55, 0.65, 0.53, 1.00 on the second):
+
+| Where | What was found |
+|---|---|
+| The reading | Its readiness was summed over the whole statement, and most of it was not the choice. For hunger the bytes after the first ("ungry" against "ot hungry") spread three times as far as the choice ("h" against "n") and followed valence (r −0.75). "i am sure" and "i am sad" began with the same letter: the two readout directions there had a cosine of 0.68, and the choice for unsure followed valence (r +0.90) |
+| The write it reads | The body's channels reached the default mode's write as a ripple. In the probe's quiet moment a unit of energy moved it 0.2, of rest 0.24, of confidence 1.6, of valence 3.7 (its norm 9). In lived moments its norm was 18 and its spread 9.3, the insula's feeling 8.5 of that and the readout 2.7, and a unit of energy moved it 0.1. The default mode's read of the channels (`interoceptive`) was where its initialisation put it: its energy column moves the write 0.26 a unit after 900 rounds, about what it was born with. A ridge read standardises every direction and finds energy (0.97); Broca's area reads the write as one token through a norm, and does not |
+| The labels | The felt state's confidence and valence are the self-loop's, one value for a step's six rows (their spread within a step 0.000): glad and unsure had one label a step. Unsure, its confidence below 0.5, was true in 99% of the reports of a 400-round training (88% at 900 rounds); hunger in 20%, tiredness in 25%, none of it in the first 140 rounds |
+| The signal | It reaches: in a lived step the report's gradient is 96–98% of the whole gradient on Broca's area and 70–94% on the default mode's projections (a 300-round brain) |
+
+**What the reading can learn, given the states.** Trained on the probe's own kind of states alone
+(balanced, every channel independent; only the default mode and Broca's area learning, 32 a
+step, from the world model's 900-round brain), the report as it was reached hunger 0.67 and
+tired 0.63 in 300 steps at 3e-4; with the default mode's read of the felt state twenty times as
+large, 0.95 and 0.98; at 1e-3 and 800 steps, 0.98 and 0.96 as it was. With its read of the felt
+state on a token of its own beside the write, 0.99 and 0.93 in 300 steps at 1e-3 (0.75 and 0.88
+as it was); six a step, 0.98 and 0.97 by step 500. So the reading can be learnt, slowly, and the
+size at which the body reaches it is what makes it slow.
+
+**What the study's training gives it.** Trained from scratch for 300 rounds, the report did not
+learn hunger or tiredness even on its own training moments: on round five's code 0.55, 0.60,
+0.46, 1.00 on the probe's kind of states; with a first version of the changes below (each answer
+its own letter, unsure against a running mean, the balance, and the default mode's existing read
+of the felt state as the second token), 0.53, 0.39, 0.41 (unsure against its usual), 0.95. Given
+the probe's own kind of states
+in its cue-conflict moment every step (a screen, not a training to keep), 0.50 and 0.40, and on
+those very training moments 0.51 and 0.54: six such states a step, beside the six it lives, are a
+fortieth of what the reading needs. Fine-tuned 150 rounds with only the report learning and only
+lived steps, 0.46 and 0.70 on its training moments: the other objectives were not what stopped it.
+
+**Changed.**
+
+- **Each answer its own choice.** "i am certain" is the opposite of "i am unsure", so after
+  "i am " every statement begins with a letter no other begins with; a test holds it.
+- **Unsure against its usual.** Being unsure is its felt confidence below how sure it usually is
+  where it says how it is: a running median of the felt confidence of the lived moments it
+  reports in (`InteroceptiveMonitor.usual`, kept with the self-loop's scales; a mean sat above two
+  values in three). The `selfreport` probe asks the same of its states
+  ([lesions.md](lesions.md#the-probes), committed before it was run).
+- **A rare answer counts as much.** Each answer of the report counts by how rare it has been
+  (`report.ReportShares`, a running share per attribute; weights 0.5/share and 0.5/(1 − share),
+  the share held within 0.1 and 0.9).
+- **Its felt state on a token of its own.** What it says of how it is is spoken from two prefix
+  tokens: the default mode's write into speech as before, and its read of the felt state's
+  channels, each against how it usually feels (`RunningStandardiser` over its life, rate 1e-4)
+  and squashed (`tanh(z/2)`), through a new linear layer, zero at first
+  (`DefaultMode.felt_now`, `felt_token`). Broca's area normalises each prefix token on its own, so
+  how hungry it is is no longer a ripple on the feeling. A test trains a new default mode and
+  Broca's area on moments whose readout and feeling vary as lived ones do: summed into the write,
+  hunger stays at chance (0.52 after 200 steps); on its own token, 1.00 by step 150.
+- **The states it says how it is in come from its life.** The cue-conflict moment's felt state is
+  no longer another row's: each of its channels is drawn on its own from the felt states it has
+  said how it is in, a uniform sample over its life (`report.LivedStates`, a reservoir of 2,048).
+  A step's rows are six beings at one moment, sharing one valence and one confidence; drawn so,
+  every combination of what its life has felt comes up, and no channel can answer for another.
+- **Rehearsal** (tried, see below): each row also says how it felt in eight more drawn states,
+  from its read of each beside this moment's write, held (`LifespanTrainer._rehearsed`).
+
+**Tried and taken back.** Reading the report only at the letter after "i am " (its log-odds, the
+rest of the statement left out, so no attribute's answer is diluted by its length): from a trained
+brain it learnt as fast; trained from scratch for 300 rounds nothing was learnt, glad included,
+on the training moments (0.4 to 0.8 at round 300; on the probe's kind of states hunger 0.47,
+tired 0.61 to 0.64, glad 1.00). The default mode's standardiser at its usual rate (0.01): it
+followed the last few steps, so a step's felt state read as how it had changed lately, and glad,
+which holds for whole stretches, fell to chance on the training moments.
+
 ### Sources
 
 - Bardes A, Ponce J, LeCun Y (2022) VICReg: variance-invariance-covariance regularization for

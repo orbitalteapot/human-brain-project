@@ -54,6 +54,9 @@ NEW += ("prefrontal_cortex.readout_heads.", "basal_ganglia.option_", "cerebellum
 #: And round five's: the striatum's attention over which words it hears (its output starts at zero,
 #: ``checkpoint.QUIET_FOR_A_LIFE``; its query, keys and running scales start as a new brain's).
 NEW += ("basal_ganglia.word_attention.",)
+#: And round six's: the default mode's read of the felt state against how it usually feels, the
+#: token what it says of how it is is spoken from beside its write (zero at first).
+NEW += ("default_mode.felt_now.",)
 
 
 @pytest.fixture(scope="module")
@@ -199,8 +202,9 @@ def test_what_starts_new_starts_as_the_identity(tiny_map):
 
 # ------------------------------------------------------------------ no dead parameters
 def _moment_losses(brain, cfg, out, inputs):
-    """The losses a lived moment serves: choosing, speaking, the self-loop's (the fast route's and
-    the self-model's among them), the cerebellum's error and dopamine's, reading feelings."""
+    """The losses a lived moment serves: choosing, speaking (and saying how it is), the self-loop's
+    (the fast route's and the self-model's among them), the cerebellum's error and dopamine's,
+    reading feelings."""
     target = inputs["text"]
     loss = F.cross_entropy(out["action_logits"], torch.zeros(out["action_logits"].shape[0], dtype=torch.long))
     loss = loss + out["value"].pow(2).mean()
@@ -215,6 +219,9 @@ def _moment_losses(brain, cfg, out, inputs):
     for head in brain.prefrontal_cortex.readout_heads.values():    # the readout's objective's heads
         loss = loss + head(out["workspace"]).float().pow(2).mean()
     loss = loss + brain.cerebellum.contrast(out["predicted_next"]).float().pow(2).mean()  # CPC's critic
+    if out.get("self_report") is not None:                     # what it says of how it is, spoken
+        said = brain.language_production(out["self_report"], target)[:, : target.shape[1]]
+        loss = loss + F.cross_entropy(said.reshape(-1, said.shape[-1]), target.reshape(-1))
     if out.get("self_foresight") is not None:                  # its foresight, learnt over a stretch
         doing = torch.ones(out["self_foresight"].shape[0], dtype=torch.long)   # with its efference copy
         loss = loss + brain.default_mode.acted(out["self_foresight"], doing).float().pow(2).mean()

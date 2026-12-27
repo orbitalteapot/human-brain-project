@@ -396,7 +396,10 @@ class GraftedSpeech(_speech_base()):
         return self.norm(hidden), updated
 
     def _prefix(self, state: torch.Tensor, context: Optional[torch.Tensor]) -> torch.Tensor:
-        projected = self.prefix_norm(self.state_proj(state)).unsqueeze(1)
+        """``LanguageProductionCortex._prefix``'s: ``state`` ``[B, D]`` or ``[B, K, D]``, the context's
+        tokens before it."""
+        projected = self.prefix_norm(self.state_proj(state))
+        projected = projected.unsqueeze(1) if projected.dim() == 2 else projected
         if context is None or context.numel() == 0:
             return projected
         return torch.cat([self.prefix_norm(self.context_proj(context)), projected], dim=1)

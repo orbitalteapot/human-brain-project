@@ -108,7 +108,7 @@ moments, varying one stream and holding the rest still.
 | `selfother` | its own words from the same words said by another (temporoparietal junction) | nearest centroid, one left out | 0.5 |
 | `selfref` | "you are tired" moving its self-loop more than "Ada is tired" (default-mode self network; the self's cortex) | per pair | 0.5 |
 | `selfmodel` | its self-model predicting its own coming felt state: each tick's predictions matched to the beings' felt states (default mode; the self's cortex) | identification | 1/8 |
-| `selfreport` | saying truly how it is: for 16 felt states in a quiet moment, is it readier to say "i am hungry" (tired, unsure, glad) than the opposite in the states where it is so, spoken by Broca's area from the default mode's write into speech alone (default mode; the self's cortex) | concordance of that readiness, standardized within each attribute, with its being so | 0.5 |
+| `selfreport` | saying truly how it is: for 16 felt states in a quiet moment, is it readier to say "i am hungry" (tired, unsure, glad) than the opposite in the states where it is so, spoken by Broca's area from the default mode's write into speech alone (default mode; the self's cortex); **changed in round six (post hoc), see below**: unsure is less sure than it usually is, and its opposite is "i am certain" | concordance of that readiness, standardized within each attribute, with its being so | 0.5 |
 | `continuity` | which life it is living: its narrative halfway matched to its narrative at the end (narrative; autobiographical) | identification | 1/8 |
 | `agency` | its own action from an external one: felt agency with its own efference copy against another's (parietal; agency) | per moment | 0.5 |
 | `learning` | how much twenty steps of learning from a lived stretch teach its striatum what the body's choices were worth: only the striatum learning, from its own objective, scored on the values' differences from their mean (dopamine) | the error gone | 0 |
@@ -127,6 +127,30 @@ Three choices in this table need a reason:
 - **`selfreport` is a concordance, not a share right.** One answer for every state is right
   as often as that answer happens to be true; ordered by its readiness to say so, a report that
   does not follow the state scores exactly 0.5.
+- **`selfreport` was changed in round six, after seeing round five's result (post hoc).** Round
+  five found the report said only being glad truly ([training.md](training.md#round-five)), and
+  round six took apart why ([training.md](training.md#round-six-saying-how-it-is)). Two of the
+  things it found are in what the probe asks, and the probe asks them as training now does; its
+  rationale and rule were written here and committed before the changed probe was first run, and
+  are reported whatever they show.
+  - *Being unsure is being less sure than it usually is.* Its felt confidence is its
+    metacognition's chance that its answer is right. In the study's lived stretches that sat
+    below 0.5 in 99% of the reports (a brain that is mostly wrong about what it hears), so "i am
+    unsure" was true almost always and there was nothing to learn or to score. As surprise is
+    for its self-loop (surprising relative to how things usually go), unsure is now confidence
+    below how sure it usually is where it says how it is: the value its felt confidence has
+    lately been above as often as below in the lived moments it reports from (a running median,
+    `InteroceptiveMonitor.usual`, saved with the self-loop's scales). The probe reads it once from the brain it is given, so every lesion
+    is scored against the same answers; a brain with none is scored against 0.5, as before.
+  - *"i am certain" is the opposite of "i am unsure".* "i am sure" and "i am sad" began with the
+    same letter after "i am ", so one next-letter choice and the one after it ("ure" or "ad")
+    answered two attributes at once: learning to say "sad" moved the readiness to say "unsure".
+    Every statement now begins with a letter of its own (a test holds it).
+  - *Unchanged:* the sixteen states (energy, rest, warmth, pain, health, valence, arousal,
+    confidence and sleep pressure drawn uniformly over their ranges, each independently), the
+    quiet moment, the readiness (how much likelier Broca's area finds the statement that it is
+    so than the one that it is not, the whole statement), and the score: the concordance of that
+    readiness, standardized within each attribute, with its being so; chance 0.5.
 - **Every probe has its part.** The anatomy ([brain-anatomy.md](brain-anatomy.md)) gave the
   self its own regions and the neuromodulators theirs, so no probe waits now: `feel` is the
   insula's, `salience` the amygdala's, `monitor` the anterior cingulate's, `agency` the

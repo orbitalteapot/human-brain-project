@@ -52,6 +52,11 @@ ENGAGED_GAIN = 0.5
 LIVE_SCALE = 0.5
 #: The default mode's projections that write into what already worked.
 LIVE = ("to_workspace", "to_choice", "to_speech")
+#: How fast its sense of how it usually feels (``DefaultMode.usual``) follows each moment, once it
+#: has seen enough of them: about the last ten thousand moments it has lived. At the standardiser's
+#: usual 0.01 it followed the last few steps, and a step's felt state then read as how it had
+#: changed lately; glad and sad, which hold for whole stretches, were lost.
+USUAL_RATE = 1e-4
 
 
 def _live(layer: nn.Linear) -> nn.Linear:
@@ -90,6 +95,21 @@ class DefaultMode(nn.Module):
             # from the workspace's feeling tokens, where how hungry or tired it is was faint
             # (a held-out linear read of hunger from it, 0.66 AUC, of valence 0.99).
             self.interoceptive = _live(nn.Linear(channels, model_dim))
+        # What it says of how it is reads the felt state's channels once more, on a token of its
+        # own beside the write into speech (``forward``'s ``report``): each channel against how it
+        # usually feels (its mean and spread over its life, ``RunningStandardiser``, slow so that
+        # how hungry it is stays a level and not how much hungrier than a moment ago) and
+        # squashed, so every channel shares a range and none rides on a constant or swamps the
+        # rest by its size (as the monitor squashes what it normalizes). Zero at first, a new
+        # pathway; on a generator of its own.
+        from ..selfhood.introspection import RunningStandardiser
+
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed((torch.initial_seed() + 0x5E1F) % 2**63)
+            self.felt_now = nn.Linear(channels, model_dim)
+        nn.init.zeros_(self.felt_now.weight)
+        nn.init.zeros_(self.felt_now.bias)
+        self.usual = RunningStandardiser(channels, momentum=USUAL_RATE)
         # Its foresight: the change in each channel of its felt state over the next ``FORESIGHT``
         # moments (hunger rising, tiredness building), from what it knows of itself now. Scored
         # when that moment comes (``LifespanTrainer._foresight``); only a brain with a body lives
@@ -109,6 +129,13 @@ class DefaultMode(nn.Module):
             nn.init.zeros_(self.foresee_act.bias)
         else:
             self.foresee = self.foresee_act = None
+
+    def felt_token(self, state: torch.Tensor) -> torch.Tensor:
+        """Its read of the felt state's channels ``state`` ``[B, channels]`` against how it usually
+        feels, ``[B, D]``: the token what it says of how it is is spoken from beside its write into
+        speech (``forward``'s ``report``, before the gain)."""
+        usual = self.usual(state.float().reshape(-1, state.shape[-1])).reshape(state.shape)
+        return self.felt_now(torch.tanh(0.5 * usual).to(self.felt_now.weight.dtype))
 
     def acted(self, foresight: torch.Tensor, verbs: Optional[torch.Tensor]) -> torch.Tensor:
         """``foresight`` ``[B, channels]`` with what the efference copy of the action its body is
@@ -137,7 +164,9 @@ class DefaultMode(nn.Module):
         """From the self cortex's ``tokens`` and ``readout`` (and, read beside it, the anterior
         insula's ``felt`` vector ``[B, D]`` and the felt ``state`` ``[B, channels]`` the insula
         carries): ``prediction`` ``[B, channels]``, ``workspace`` ``[B, Q, D]`` (for the next moment's
-        self tokens), ``choice`` ``[B, M]``, ``speech`` ``[B, D]``, and the ``gain`` they carry."""
+        self tokens), ``choice`` ``[B, M]``, ``speech`` ``[B, D]``, ``report`` ``[B, 2, D]`` (what it
+        says of how it is spoken from: that write, and its read of the felt state's channels against
+        how it usually feels; ``[B, 1, D]`` without a felt state), and the ``gain`` they carry."""
         dtype = self.predict.weight.dtype
         tokens, readout = cortex["tokens"].to(dtype), cortex["readout"].to(dtype)
         feeling = None
@@ -151,6 +180,15 @@ class DefaultMode(nn.Module):
         known = readout if feeling is None else readout + feeling
         gain = self.gain(engaged, thinking).to(readout.device, dtype)
         speech = self.to_speech(readout) if feeling is None else self.to_speech(readout) + feeling
+        # What it says of how it is (``selfhood/report.py``) is spoken from the same write and, on a
+        # token of its own beside it, its read of the felt state's channels against how it usually
+        # feels: summed into the write, how hungry or tired it is moved it by a hundredth of its
+        # length (energy 0.1 a unit in a write of norm 18 in a lived moment, the insula's feeling
+        # 8.5 of its spread), and Broca's area, which reads each prefix token through a norm, did
+        # not learn to hear it (docs/training.md, round six).
+        report = speech.unsqueeze(1)
+        if state is not None and getattr(self, "felt_now", None) is not None:
+            report = torch.stack([speech, self.felt_token(state).to(speech.dtype)], dim=1)
         return {
             "prediction": self.predict(known),
             # what it knows of itself now, kept until the moment its foresight is about comes
@@ -159,6 +197,7 @@ class DefaultMode(nn.Module):
             "workspace": self.to_workspace(tokens) * gain[:, None, None],
             "choice": self.to_choice(known) * gain[:, None],
             "speech": speech * gain[:, None],
+            "report": report * gain[:, None, None],
             "gain": gain,
         }
 

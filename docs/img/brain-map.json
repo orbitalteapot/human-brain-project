@@ -103,9 +103,9 @@
   "vocab_size": 248320
  },
  "totals": {
-  "parameters": 5068539911,
-  "trainable": 5068539911,
-  "grown": 1126819303,
+  "parameters": 5068591111,
+  "trainable": 5068591111,
+  "grown": 1126870503,
   "inherited": 3941720608,
   "frozen_in_brain": 0,
   "frozen_off_spark": 822700000,
@@ -6254,11 +6254,11 @@
    "band": "self",
    "does": "the self-model; writes into the self tokens, choosing and speech",
    "uncatalogued": false,
-   "parameters": 14839152,
-   "grown": 14839152,
+   "parameters": 14890352,
+   "grown": 14890352,
    "inherited": 0,
    "frozen": 0,
-   "trainable": 14839152,
+   "trainable": 14890352,
    "status": "grown",
    "where": "Spark",
    "stacks": [],
@@ -6375,6 +6375,23 @@
      "status": "grown"
     },
     {
+     "name": "felt_now.weight",
+     "shape": [
+      2048,
+      24
+     ],
+     "parameters": 49152,
+     "status": "grown"
+    },
+    {
+     "name": "felt_now.bias",
+     "shape": [
+      2048
+     ],
+     "parameters": 2048,
+     "status": "grown"
+    },
+    {
      "name": "foresee.weight",
      "shape": [
       24,
@@ -6451,6 +6468,20 @@
      "describe": "Linear 24 \u2192 2048",
      "parameters": 51200,
      "status": "grown"
+    },
+    {
+     "path": "felt_now",
+     "type": "Linear",
+     "describe": "Linear 24 \u2192 2048",
+     "parameters": 51200,
+     "status": "grown"
+    },
+    {
+     "path": "usual",
+     "type": "RunningStandardiser",
+     "describe": "RunningStandardiser",
+     "parameters": 0,
+     "status": "empty"
     },
     {
      "path": "foresee",
@@ -13109,6 +13140,10 @@
     "speech": [
      2048
     ],
+    "report": [
+     2,
+     2048
+    ],
     "gain": []
    }
   },
@@ -13504,7 +13539,7 @@
   }
  ],
  "meta_answers": {
-  "a number read as 1": 20,
+  "a number read as 1": 22,
   "a yes/no read as no": 14,
   "the log-mel measured on the CPU from a silent window": 2,
   "unique() of the decoded frames returned as they are": 2
