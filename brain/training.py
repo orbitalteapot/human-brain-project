@@ -1888,9 +1888,10 @@ class LifespanTrainer:
         In a stretch of life (``batch``'s ``world`` carries ``epistemic``: what it did with its
         mind each moment, drawn from its policy, and with the consequence that has in life,
         ``brain/embodiment/epistemic.py``), the action credited is the one it took and the reward
-        what that choice earned in the moment's situation (``epistemic.paid``) plus the striatum's
-        value of the next moment (one step of temporal difference): an actor-critic over what it
-        does with its mind, its error the VTA's.
+        what that choice earned in the moment's situation (``epistemic.paid``), against the
+        striatum's value of the moment (temporal difference at a discount of zero: the choice pays
+        in that moment or not at all): an actor-critic over what it does with its mind, its error
+        the VTA's.
 
         Elsewhere (a film) the reward is a scalar for the whole step: with one intrinsic signal
         and no consequence there is nothing finer to attribute, and it moves the policy toward
@@ -1910,12 +1911,14 @@ class LifespanTrainer:
             # What its choices of mind earned (``epistemic.paid``): the body's reward is the body's
             # aim's to learn from, and beside eating's (up to 3) a met question's 0.5 was noise.
             rewards = lived.get("epistemic_reward", lived["reward"]).to(value.device).float()
-            # One step of temporal difference: what this choice earned, and what the striatum
-            # values the next moment at (the last one bootstrapped from itself). A choice of mind
-            # pays in the moment it meets its situation; a whole stretch's return would credit it
-            # with the situations that came after it, which it did nothing to meet.
-            following = torch.cat([value[:, 1:], value[:, -1:]], dim=1).detach().float()
-            reward = (rewards + self.cfg.motor_discount * following).to(value.dtype)
+            # Dopamine's error with no bootstrap (temporal difference at a discount of zero): what
+            # this choice earned against what the striatum expected of the moment. A choice of mind
+            # pays in the moment it meets its situation, or not at all. Bootstrapped from the next
+            # moment's value, a choice that changed how the next moment is valued (thinking runs
+            # the default mode at full strength) was credited with that, and over 900 rounds the
+            # policy settled on thinking whatever it heard (0.99); a whole stretch's return had
+            # credited each choice with the situations after it.
+            reward = rewards.to(value.dtype)
 
         # Affect's third outlet: how widely to explore. A frightened or bored being
         # should not weigh its options the same way an engaged one does, and scaling
