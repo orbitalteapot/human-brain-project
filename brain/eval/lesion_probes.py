@@ -225,7 +225,8 @@ class Bench:
 
     def __init__(self, brain, cfg, narrative=None, seed: int = 0, beings: int = 8, ticks: int = 24,
                  episode: int = 4, items: int = 16, age_fraction: float = 0.3, learning_steps: int = 20,
-                 target=None, context: Optional[Dict[str, torch.Tensor]] = None):
+                 target=None, context: Optional[Dict[str, torch.Tensor]] = None,
+                 stability_steps: Optional[int] = None):
         from ..data.tokenizer import tokenizer_for
 
         self.brain, self.cfg, self.narrative = brain, cfg, narrative
@@ -240,6 +241,8 @@ class Bench:
         self.count, self.ticks, self.episode, self.items = int(beings), int(ticks), int(episode), int(items)
         self.age_fraction = float(age_fraction)
         self.learning_steps = int(learning_steps)
+        #: ``learning_stability``'s steps (``STABILITY_STEPS`` unless given).
+        self.stability_steps = int(STABILITY_STEPS if stability_steps is None else stability_steps)
         self.tokenizer = tokenizer_for(cfg)
         self.device = next(brain.parameters()).device
         self.dtype = cfg.torch_dtype
@@ -1254,17 +1257,12 @@ class _Indifferent:
         return 0.0
 
 
-def probe_learning(bench: Bench) -> Dict[str, Any]:
-    """How much a few lived steps teach it what things are worth: a stretch it lives (four beings,
-    two of them hungry in a kitchen), and the striatum's values of what each body went for against
-    the return that followed (``brain/embodiment/objective.py``'s ``striatal_error``), before and
-    after ``learning_steps`` (20) steps of learning from that stretch (the trainer's own world step at
-    the learning rate without warm-up, with only the striatum's objective counted and only the
-    striatum learning: a fresh optimizer's first steps on every objective move everything, and
-    what is asked is what the values learn). The error is taken on the values' differences from their mean over the
-    stretch, so a constant teaching signal, which can shift every value alike, cannot lower it:
-    what is learned is which is worth more. Per moment, the error gone (dopamine: its error is
-    the teaching signal)."""
+def _striatum_learning(bench: Bench, rate: float):
+    """``(trainer, held, taken)`` for the probes of the striatum's value learning (``learning``,
+    ``learning_stability``): a stretch it lives (``held``: four beings, two of them hungry in a
+    kitchen), a trainer whose only learning is the striatum's, from its own objective, in plain
+    gradient steps of ``rate``, and ``taken()``: the striatum's values of what each body went for on
+    that stretch and the returns that followed, measured without learning."""
     import copy
 
     from ..curriculum import Curriculum
@@ -1286,7 +1284,7 @@ def probe_learning(bench: Bench) -> Dict[str, Any]:
     # Plain gradient steps (``VALUE_RATE``): a fresh Adam's first steps are a learning rate's
     # worth on every weight whatever its gradient, which overshoots values already near what they
     # learn toward; a gradient step moves each as far as its error asks.
-    trainer.optimizer = torch.optim.SGD([p for p in brain.parameters() if p.requires_grad], lr=VALUE_RATE)
+    trainer.optimizer = torch.optim.SGD([p for p in brain.parameters() if p.requires_grad], lr=rate)
     trainer.scheduler = torch.optim.lr_scheduler.LambdaLR(trainer.optimizer, lambda step: 1.0)
     trainer._trainable = [p for p in brain.parameters() if p.requires_grad]
     trainer.objective_scale = {"*": 0.0, "striatum": 1.0}
@@ -1316,6 +1314,24 @@ def probe_learning(bench: Bench) -> Dict[str, Any]:
             trainer._optimize = optimize
         return getattr(trainer, "striatal_taken", None)
 
+    return trainer, held, taken
+
+
+def probe_learning(bench: Bench) -> Dict[str, Any]:
+    """How much a few lived steps teach it what things are worth: a stretch it lives (four beings,
+    two of them hungry in a kitchen), and the striatum's values of what each body went for against
+    the return that followed (``brain/embodiment/objective.py``'s ``striatal_error``), before and
+    after ``learning_steps`` (20) steps of learning from that stretch (the trainer's own world step at
+    the learning rate without warm-up, with only the striatum's objective counted and only the
+    striatum learning: a fresh optimizer's first steps on every objective move everything, and
+    what is asked is what the values learn). The error is taken on the values' differences from their mean over the
+    stretch, so a constant teaching signal, which can shift every value alike, cannot lower it:
+    what is learned is which is worth more. Per moment, the error gone (dopamine: its error is
+    the teaching signal)."""
+    import copy
+
+    trainer, held, taken = _striatum_learning(bench, VALUE_RATE)
+
     def error(values: torch.Tensor, returns: torch.Tensor) -> torch.Tensor:
         return ((returns - returns.mean()) - (values - values.mean())).pow(2)
 
@@ -1331,6 +1347,48 @@ def probe_learning(bench: Bench) -> Dict[str, Any]:
     return _score(values, 0.0, unit="squared error",
                   note=f"{bench.learning_steps} lived steps; the striatum's error on its values' differences")
 
+
+
+#: ``learning_stability``'s step and its number of steps (added after round four, post hoc:
+#: docs/lesions.md): six times ``VALUE_RATE``, the step at which round four saw the striatum's
+#: learning run away with the VTA silenced (-0.29 at 20 steps, -70 at 60) and stay put intact
+#: (-0.02), and twice ``learning``'s steps, the values taken at the half and at the end.
+STABILITY_RATE = 0.3
+STABILITY_STEPS = 40
+
+
+def probe_learning_stability(bench: Bench) -> Dict[str, Any]:
+    """Whether learning from dopamine's error settles (added after round four's result, post hoc;
+    docs/lesions.md says why and gives this rule, written before it was first run): the stretch and
+    the striatum-only learning of ``learning``, at a step six times larger (``STABILITY_RATE``), for
+    ``stability_steps`` (40) steps; the striatum's value of what each body went for at the start, at
+    the half and at the end. Per moment, the share of its value's movement made in the first half:
+    ``|v_half - v_0| / (|v_half - v_0| + |v_end - v_half|)``, 0.5 where it did not move at all, 0
+    where it ran past any number. A teaching signal that is the error closes as the values reach
+    what follows, so its learning slows and the share is above 0.5; one that is the same whatever
+    happened (a constant: what a silenced VTA gives) moves the values as far in the second half as
+    in the first, or farther, and a striatum that does not learn does not move them: 0.5 is chance."""
+    import copy
+
+    trainer, held, taken = _striatum_learning(bench, STABILITY_RATE)
+    first = taken()
+    if first is None:
+        raise Missing("this brain's striatum gives no values of what its body goes for")
+    half = bench.stability_steps // 2
+    for _ in range(half):
+        trainer.step("world", copy.copy(held))
+    middle = taken()
+    for _ in range(bench.stability_steps - half):
+        trainer.step("world", copy.copy(held))
+    last = taken()
+    early = (middle[0] - first[0]).double().abs().reshape(-1)
+    late = (last[0] - middle[0]).double().abs().reshape(-1)
+    share = torch.full_like(early, 0.5)
+    moved = (early + late) > 1e-12
+    share[moved] = early[moved] / (early[moved] + late[moved])
+    share[~(torch.isfinite(early) & torch.isfinite(late))] = 0.0          # it ran past any number
+    return _score(share.tolist(), 0.5, note=f"{bench.stability_steps} lived steps at {STABILITY_RATE}; "
+                  "the share of each value's movement made in the first half")
 
 #: Every probe, in the order the matrix shows them.
 PROBES: Tuple[Probe, ...] = (
@@ -1367,6 +1425,9 @@ PROBES: Tuple[Probe, ...] = (
           ("parietal", "agency"), probe_agency),
     Probe("learning", "learning what things are worth from a few lived steps (value learning)",
           ("dopamine", "ventral tegmental", "substantia nigra"), probe_learning, costly=True),
+    Probe("learning_stability", "value learning from its error settling rather than running away "
+          "(added after round four, post hoc)",
+          ("dopamine", "ventral tegmental", "substantia nigra"), probe_learning_stability, costly=True),
     Probe("surprise", "arousal rising at the unexpected", ("noradrenaline", "norepinephrine",
                                                            "locus coeruleus"), probe_surprise),
     Probe("gain", "seeing through noise (sensory gain under uncertainty)",

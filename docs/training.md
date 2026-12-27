@@ -256,6 +256,49 @@ zero at first); the foresight adds what the efference copy of what its body is d
 guided: `training.executed_verbs`); the lesion study's brain keeps its self-loop's running scales.
 What each did is in [lesions.md](lesions.md#results-after-round-four-the-sixth-round).
 
+### Round five
+
+| Found | Done |
+|---|---|
+| The striatum's words (round four's `from_words`, on the mean of the workspace's word tokens) told it *whether* something was said, not *which*: on round four's 900-round brain, four situations heard over eight scenes were told apart at 0.00 by that mean (chance 0.25; nearest centroid, one left out), and at 0.00 by each word token alone. The workspace's stack adds the whole moment to every token: a word token leaving it carried the scene at twenty times the words' spread. The same tokens as they *enter* the stack (the text pool's) tell the four apart at 1.00 | the striatum **attends over the word tokens as they enter the workspace's stack** (`BasalGanglia.hear`, `WordAttention`; the workspace returns them as `words`): standardized against the words it usually hears (`RunningStandardiser`: as the workspace takes them in they are almost one vector, the four situations a hundredth of its length apart), heads whose query is one of their own plus one read from the striatum's input, keys and values in a space of at most `HEAD_RANK`, the output zero at first; on the workspace-to-striatum line the map already drew. A step abandoned for memory puts back the running scales its forward pass moved (`_life_snapshot`) |
+| Saying how it is: only being glad was said truly | **not changed; the route is there and the reading is not** (below) |
+| `learning` shows no job for dopamine, and round four's sweep showed one elsewhere | a new probe, `learning_stability` (added after that result, its rule committed before it ran: [lesions.md](lesions.md#the-probes)). It measured nothing: no body in the stretch both probes learn from goes for anything, so no value moves, and `learning`'s 0.00 in every round is that ([lesions.md](lesions.md#results-after-round-five-the-seventh-round)) |
+
+**What the striatum now receives, and what it chose.** On the 900-round brain trained on this
+round's code, what the new route hands the striatum tells the four situations apart at 1.00 (a
+spread of 0.019 between them, none within), and the old route with it at 0.00 (its scene's
+spread 0.30). But its choice does not follow which: thinking at 0.51 whichever situation it
+hears (0.78 hearing nothing), replay 0.21, reading 0.08, asking 0.02; with the new route
+silenced (its output its mean) the same to two decimals, and with the VTA silenced too. On a
+300-round pilot of a first version (values the standardized tokens themselves) the route's
+spread was 0.49 and the choice leaned the right way for two of the four (reading 0.59 when a
+page was held out against 0.40 to 0.52 otherwise; thinking 0.37 at a puzzle against 0.27 to
+0.36); a 300-round pilot of this version, trained with the crossing tried below, leaned nowhere (replay 0.45 to 0.49 for all four; the route's spread 0.18). One
+seed each. Two things are left, and neither is the route: the workspace's text pool hardly tells
+these sentences apart (as they enter the stack they differ by 0.033 of a token's length 7.8 at
+900 rounds, 0.074 on round four's brain), so against everything else it hears in a life they are
+small; and the policy settles on one action for whatever it hears (thinking 0.99 in round three,
+replay 0.91 in round four, thinking 0.51 here).
+
+**Saying how it is: where hunger and tiredness are lost.** On 96 felt states of the probe's
+kind, a held-out linear read (ridge, four folds, AUC) of whether it is hungry or tired from each
+stage on the 900-round brain: the anterior insula's feeling 0.56 and 0.76, the self cortex's
+readout 0.97 and 0.98, the default mode's write into speech 0.97 and 0.99 (its own reading of
+the felt state's channels, `DefaultMode.interoceptive`, 0.99 and 1.00). The body's channels reach
+what the default mode speaks from. Broca's area does not read them from it: its readiness to say
+"i am hungry" is 0.56 and "i am tired" 0.64 (unsure 0.80, glad 1.00), and every attribute's
+readiness follows valence (r −0.73 for hunger, −0.46 for tired, against −0.09 with energy and
+−0.34 with rest); with valence held at 0 it is 0.49 and 0.55. Round four's brain was the same
+(the write into speech 0.98 and 0.99, the report 0.64 and 0.40, every readiness 0.7 to 0.9 with
+valence). In the lived stretches it learns from, hunger is true in 20% of the reports and
+tiredness in 25% (none in the first 40 rounds: rest falls below 0.5 only after about 140), being
+unsure in 99%, glad in 47%. Crossing the body's channels in from yet another row than the rest
+of the felt state in the cue-conflict moment, so how glad a row was could not tell whether it was
+hungry, was tried at 300 rounds and taken back: hunger 0.46 and tired 0.55 against 0.58 and 0.62
+without it. What is left is the reading: four two-way choices made from one distribution over
+the next byte after "i am ", which valence, the one attribute true half the time and every
+moment, has learnt to move.
+
 ### Round five: the world model
 
 The cerebellum's prediction of the next moment scored below a prediction that never changes

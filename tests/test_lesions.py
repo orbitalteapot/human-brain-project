@@ -114,6 +114,7 @@ def test_probes_wait_for_the_parts_the_map_does_not_have_yet(made):
     assert set(homes["empathy"]) == {"social", "temporoparietal"}
     assert homes["selfother"] == ["temporoparietal"] and set(homes["selfref"]) == {"self_cortex", "default_mode"}
     assert homes["learning"] == ["vta"] and homes["surprise"] == ["locus_coeruleus"]
+    assert homes["learning_stability"] == ["vta"]                  # added after round four (post hoc)
     assert homes["gain"] == ["basal_forebrain"]
     # A part that names another's work in passing ("the cerebellum's prediction", "the basal
     # ganglia's loop") is not given that part's job.
@@ -393,6 +394,16 @@ def test_the_learning_probe_trains_a_copy_and_leaves_the_brain_as_it_was(made):
     before = _state(brain)
     score = bench.score(P.BY_NAME["learning"])
     assert len(score["values"]) == len(P.PASSAGES) and score["chance"] == 0.0
+    assert all(torch.equal(before[k], v) for k, v in _state(brain).items())
+
+
+def test_the_learning_stability_probe_scores_shares_and_leaves_the_brain_as_it_was(made):
+    brain, narrative, cfg, _ = made
+    bench = P.Bench(brain, cfg, narrative, beings=2, ticks=6, stability_steps=2)
+    before = _state(brain)
+    score = bench.score(P.BY_NAME["learning_stability"])
+    assert len(score["values"]) == len(P.PASSAGES) and score["chance"] == 0.5
+    assert all(0.0 <= v <= 1.0 for v in score["values"])            # the first half's share of the movement
     assert all(torch.equal(before[k], v) for k, v in _state(brain).items())
 
 

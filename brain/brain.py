@@ -810,11 +810,18 @@ class Brain(nn.Module):
         choice_input = choice_input + (selfhood["control"]["choice"] + selfhood["default_mode"]["choice"]
                                        + motivation["choice"]).to(choice_input.dtype)
         # and the words of the moment, as the workspace holds them (zero at first)
+        striatal = choice_input
         heard_words = getattr(self.basal_ganglia, "words", None)
         if heard_words is not None and "text" in workspace["spans"]:
             start, stop = workspace["spans"]["text"]
             choice_input = choice_input + heard_words(
                 workspace["tokens"][:, start:stop].mean(1)).to(choice_input.dtype)
+        # and which words they were: its attention over them as they enter the workspace's stack,
+        # queried from its own input (zero at first)
+        which = getattr(self.basal_ganglia, "hear", None)
+        which = None if which is None else which(striatal, workspace.get("words"))
+        if which is not None:
+            choice_input = choice_input + which.to(choice_input.dtype)
         vigor = self.vta.invigorate(dopamine, choice_input.dtype)
         if vigor is not None:
             choice_input = choice_input * vigor

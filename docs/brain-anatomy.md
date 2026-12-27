@@ -221,7 +221,7 @@ reading, the workspace and the self cortex):
 | Preset | Self cortex | Its parameters | Share of the brain's parameters | Share of cortical layers | The self's small regions | The brain |
 |---|---|---|---|---|---|---|
 | `small-donor` (the owner's PC) | 12 donor layers | 253M | 16.0% | 12 of 52 (23%) | 23.4M (1.5%) | 1.58B (1.33B before) |
-| `spark-donor` | 16 | 932M | 18.4% | 16 of 60 (27%) | 80.5M (1.6%) | 5.06B (4.08B) |
+| `spark-donor` | 16 | 932M | 18.4% | 16 of 60 (27%) | 80.5M (1.6%) | 5.07B (4.08B) |
 | `spark-max` | 8 (its 16 shared evenly with the workspace) | 919M | 11.3% | 8 of 52 (15%) | 121.5M (1.5%) | 8.16B (8.06B) |
 
 `spark-max` was already the largest brain whose night fits the Spark's 128 GB (with

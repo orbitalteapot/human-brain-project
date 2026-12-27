@@ -740,7 +740,7 @@ PRESETS = {
                    "temporal_encoder_layers": 2, "borrowed_hearing_layers": 3,
                    "cerebellum_layers": 2, "narrative_layers": 4, "self_cortex_layers": 24},
         "batch_size": 10,
-        "note": "5.97B trainable, all of it core but ~0.5B of sense above frozen DINOv2-B "
+        "note": "5.98B trainable, all of it core but ~0.5B of sense above frozen DINOv2-B "
                 "and Whisper-turbo (on feature hosts); a 24-layer workspace and a self cortex as deep "
                 "· <=116 GB of 128 · 160 windows/step (320s of continuous experience)",
     },
@@ -754,7 +754,7 @@ PRESETS = {
     # them evenly spaced, and the self cortex 16 more chosen the same way (as deep as the
     # workspace: the share of cortex the self's networks take in a human brain,
     # docs/brain-anatomy.md); the rest of the brain is grown at that width. Counted on the
-    # meta device: 5.06B trainable with the full 248k vocabulary and the body a life
+    # meta device: 5.07B trainable with the full 248k vocabulary and the body a life
     # gives it, 3.94B of it inherited (4.08B and 3.03B before the self had a cortex);
     # the life's peak ~95 GB of 128. The donor's config is read when the run starts (the
     # width follows it) and the real figures printed.
@@ -766,7 +766,7 @@ PRESETS = {
                    "narrative_layers": 4, "self_cortex_layers": 16,
                    "language_init": "donor:Qwen/Qwen3.5-2B-Base"},
         "batch_size": 10,
-        "note": "5.06B trainable with its body (3.94B inherited from Qwen3.5-2B-Base, the plain model: "
+        "note": "5.07B trainable with its body (3.94B inherited from Qwen3.5-2B-Base, the plain model: "
                 "speech its 24 layers, reading 4, the workspace 16, the self cortex 16; the self's "
                 "regions around it grown) · senses above frozen DINOv2-B and Whisper-turbo (on "
                 "feature hosts) · <=96 GB of 128 · 160 windows/step",

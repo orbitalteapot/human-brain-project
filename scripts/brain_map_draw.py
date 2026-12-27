@@ -963,8 +963,8 @@ def draw_mind(data: Dict[str, Any], theme: str) -> Svg:
         dict(name="basal_ganglia", x=24, w=300, title="Choosing · basal ganglia", kind=m.kind("basal_ganglia"),
              lines=[(f"action head: MLP {M} → {M // 2} → {len(actions)} · value head: {M} → {M // 4} → 1", "ink"),
                     (f"{len(actions)} actions: " + ", ".join(actions), "ink2"),
-                    *([(f"in: the {dims(m.shape('prefrontal_cortex', 'basal_ganglia')[:1])} options the body "
-                        f"could aim at, from the workspace, {dims(m.shape('prefrontal_cortex', 'basal_ganglia'))}; "
+                    *([(f"in: the {dims(m.shape('prefrontal_cortex', 'basal_ganglia', 'options')[:1])} options the body "
+                        f"could aim at, from the workspace, {dims(m.shape('prefrontal_cortex', 'basal_ganglia', 'options'))}; "
                         f"out: a value for each, to the motor cortex", "in",
                         [pair("prefrontal_cortex", "basal_ganglia"), pair("basal_ganglia", "motor_cortex")])]
                       if m.has("prefrontal_cortex", "basal_ganglia") and m.has("basal_ganglia", "motor_cortex")

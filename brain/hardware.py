@@ -358,7 +358,7 @@ def training_memory(cfg, batch: int, eight_bit: bool = True, encoders_here: bool
 #: (Qwen/Qwen3.5-0.8B-Base, -2B-Base, -4B-Base and -9B, December 2026): width, feed-forward,
 #: layers, attention and key/value heads, linear-attention heads, tied embeddings. The 2B's
 #: reproduces the project's count for ``spark-donor`` (4.08B with the body a life gives it,
-#: 3.99B without, before the self had a cortex of its own; 5.06B with it).
+#: 3.99B without, before the self had a cortex of its own; 5.07B with it).
 #: ``brain.hardware.sized`` prefers a cached config to this table whenever there is one.
 DONOR_SHAPES = {
     # The family's smallest (``small-donor``; also the small cards' teacher in

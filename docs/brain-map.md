@@ -225,9 +225,9 @@ attention layer, so the workspace has 12 of one kind and 4 of the other.
 
 | | spark-donor | spark-max |
 |---|---|---|
-| In the brain, on the Spark | 5.06B | 8.16B |
+| In the brain, on the Spark | 5.07B | 8.16B |
 | of which inherited from the donor | 3.94B (78%) | 6.44B (79%) |
-| of which grown | 1.12B | 1.72B |
+| of which grown | 1.13B | 1.72B |
 | Frozen on a GPU PC: vision, hearing, speaker | 0.82B | 1.04B |
 | Teacher, a GPU PC (training only) | 9B | 27B |
 

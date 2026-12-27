@@ -705,6 +705,9 @@ def test_a_session_open_too_long_or_over_a_night_the_life_missed_is_ended(tmp_pa
     assert living._learning is True                                    # neither learn:false one is left
     assert set(living.research.record.open_sessions) == {began["fresh"]}
     living.args.research_max_session_hours = 0.05                      # 3 minutes: fresh is too long now
+    # The next look is due a minute after the one at the start; set it from now, so a start
+    # slowed past a minute by a loaded machine does not make the look due already.
+    living._stale_at = time.monotonic() + 60.0
     living.run(ticks=1)
     assert set(living.research.record.open_sessions) == {began["fresh"]}  # looked for once a minute
     living._stale_at = 0.0
