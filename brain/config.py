@@ -377,6 +377,10 @@ class Config:
     # The anterior cingulate's confidence scored by the Brier score (``LifespanTrainer.
     # _confidence_brier``): calibrated and resolved at once, so higher for its better answers.
     confidence_brier_weight: float = 0.10
+    # The cingulate's confidence in its own reading, scored per passage against how many of its
+    # next words it got right (``LifespanTrainer._reading_confidence``): answers whose
+    # correctness varies with what it knows, where the film's are wrong alike.
+    reading_confidence_weight: float = 0.5
 
     # Introspection (``brain/selfhood/introspection.py``, ``docs/introspection.md``).
     # On this fraction of training moments, row by row, one stream entering the

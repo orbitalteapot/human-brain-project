@@ -78,6 +78,17 @@ def _sequence_evidence(logits: torch.Tensor) -> torch.Tensor:
     return flat.reshape(batch, length, -1).mean(dim=1)
 
 
+def reading_errors(logits: torch.Tensor, target: torch.Tensor, real: torch.Tensor) -> torch.Tensor:
+    """``[B, 2]``: the error it felt reading ``target`` ``[B, T]`` with its predictions ``logits``
+    ``[B, T, V]`` over the ``real`` positions: its mean surprisal at the words that came (nats), the
+    error signal the cingulate monitors, as ``Metacognition``'s extra evidence (the second column
+    zero). Not whether its best guess was the word: that is the accuracy it is to judge."""
+    log_p = F.log_softmax(logits.float(), dim=-1).gather(-1, target.unsqueeze(-1)).squeeze(-1)
+    count = real.sum(1).clamp_min(1).float()
+    surprisal = -(log_p * real).sum(1) / count
+    return torch.stack([surprisal, torch.zeros_like(surprisal)], dim=-1)
+
+
 class Metacognition(nn.Module):
     """Predicts whether its own current answer is correct.
 

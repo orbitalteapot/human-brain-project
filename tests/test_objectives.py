@@ -137,7 +137,7 @@ def test_a_text_and_a_speech_step_name_their_objectives(text_dir, speech_dir):
     seen = watched(trainer)
     trainer.step("text", next(iter(DataLoader(TextCorpusDataset(text_dir, cfg, sequence_length=2),
                                               batch_size=2))))
-    assert set(seen[-1][0]) == {"reading"}
+    assert set(seen[-1][0]) == {"reading", "self.reading_confidence"}
     trainer.step("speech", next(iter(DataLoader(SpeechCorpusDataset(speech_dir, cfg), batch_size=2,
                                                 collate_fn=SpeechCorpusDataset.collate))))
     assert set(seen[-1][0]) == {"speech_ctc", "hearing_reconstruction"}
@@ -541,3 +541,38 @@ def test_what_it_does_with_its_mind_has_its_consequence_in_a_lived_stretch():
     seen = watched(trainer)
     trainer.step("world", batch)
     assert "policy" in seen[-1][0]
+
+
+# ------------------------------------------------------------------ confidence in its own reading
+def test_the_cingulate_is_scored_on_how_much_of_its_own_reading_was_right(text_dir):
+    from brain.selfhood.metacognition import prediction_evidence
+
+    cfg = tiny()
+    trainer = trainer_for(cfg)
+    seen = watched(trainer)
+    trainer.step("text", next(iter(DataLoader(TextCorpusDataset(text_dir, cfg, sequence_length=2), batch_size=2))))
+    terms = seen[-1][0]
+    assert "self.reading_confidence" in terms
+    # Only the cingulate learns from it: the reading it judges is its own, detached.
+    broca = trainer.model.language_production
+    tokens = torch.randint(1, 200, (2, 12))
+    term = trainer._reading_confidence(broca.language_hidden(tokens), broca.head, tokens)
+    named = [(n, p) for n, p in trainer.model.named_parameters() if p.requires_grad]
+    grads = torch.autograd.grad(term, [p for _, p in named], allow_unused=True)
+    reached = {n for (n, _), g in zip(named, grads) if g is not None}
+    assert reached and all(n.startswith("anterior_cingulate.metacognition.") for n in reached)
+    # Scored against how much was right: a sure, right reading costs nothing; a sure, wrong one all.
+    meta = trainer.model.anterior_cingulate.metacognition
+    head = nn.Linear(cfg.model_dim, 8)
+    tokens = torch.tensor([[1, 2, 3, 4, 5]] * 2)
+    hidden = torch.zeros(2, 5, cfg.model_dim)
+    with torch.no_grad():
+        for parameter in meta.head.parameters():
+            parameter.zero_()
+        meta.head[-1].bias.fill_(20.0)                   # sure of itself, whatever the evidence
+        head.weight.zero_()
+        head.bias.zero_()
+        head.bias[2:6] = 10.0                            # predicts one of the right words
+    assert float(prediction_evidence(head(hidden[:, :-1])).shape[-1]) > 0
+    cost = float(trainer._reading_confidence(hidden, head, tokens))
+    assert 0.0 < cost <= 1.0

@@ -2203,6 +2203,9 @@ class LifespanTrainer:
             named = {"reading": self.cfg.text_language_weight * loss}
             if distilled is not None:
                 named["distillation"] = gate * self.cfg.distillation_weight * distilled
+            sure = self._reading_confidence(hidden, broca.head, tokens)
+            if sure is not None:
+                named["self.reading_confidence"] = self.cfg.reading_confidence_weight * sure
             scaled = self.objective_total(named)
 
         grad_norm = self._optimize_terms(scaled, named)
@@ -2291,6 +2294,42 @@ class LifespanTrainer:
         if self.regions is not None:
             self.regions.check()        # a sense lost at the last step pauses this one
         return self._text_step(batch)
+
+    #: How many of a passage's last positions the cingulate's reading confidence is scored on.
+    READING_CONFIDENCE_SPAN = 32
+
+    def _reading_confidence(self, hidden: torch.Tensor, head, tokens: torch.Tensor) -> Optional[torch.Tensor]:
+        """The anterior cingulate's confidence in its own reading, scored by the Brier score against
+        how much of it was right (Brier 1950): for each passage its confidence, from the evidence of
+        its own next-word predictions (``prediction_evidence``: how peaked they were) and of the
+        errors it made reading them (``reading_errors``: what the cingulate monitors, Gehring et al.
+        1993; Carter et al. 1998) over the passage's last ``READING_CONFIDENCE_SPAN`` positions,
+        against the share of those words it predicted. A familiar passage it gets right, a new one not: answers whose correctness
+        varies with what it knows, so confidence has something to be right about. Only the
+        cingulate learns from it (the reading is detached). None without a cingulate."""
+        cingulate = getattr(self.model, "anterior_cingulate", None)
+        meta = getattr(cingulate, "metacognition", None)
+        if meta is None or tokens.shape[1] < 2:
+            return None
+        from .selfhood.metacognition import prediction_evidence, reading_errors
+
+        span = min(self.READING_CONFIDENCE_SPAN, tokens.shape[1] - 1)
+        with torch.no_grad():
+            logits = head(hidden[:, -span - 1:-1].detach()).float()
+            target = tokens[:, -span:]
+            pad = int(getattr(self.tokenizer, "pad_id", 0))
+            real = target.ne(pad)
+            right = (logits.argmax(-1).eq(target) & real).sum(1).float() / real.sum(1).clamp_min(1)
+            evidence = prediction_evidence(logits)
+            errors = reading_errors(logits, target, real)
+        keep = real.any(1)
+        if not bool(keep.any()):
+            return None
+        dtype = next(meta.parameters()).dtype
+        memory = torch.zeros(tokens.shape[0], meta.head[0].in_features - evidence.shape[-1] - meta.extra_evidence,
+                             device=tokens.device, dtype=dtype)
+        sure = meta(memory, evidence=evidence.to(dtype), extra=errors.to(dtype))["confidence"].float()
+        return ((sure - right) ** 2)[keep].mean()
 
     def _speech_elsewhere(self, batch: Dict[str, object]) -> Dict[str, float]:
         """A speech step on hearing trained elsewhere: it reads the utterances from its

@@ -736,12 +736,42 @@ def probe_speak(bench: Bench) -> Dict[str, Any]:
 
 
 def probe_monitor(bench: Bench) -> Dict[str, Any]:
-    """Confidence following its own accuracy: the concordance of its confidence with how many of
-    a passage's tokens it got right, over the passages in both surroundings."""
+    """Confidence following its own accuracy: as it reads each passage (some it met in its life,
+    some it never did), how many of the passage's next words it predicts, and the anterior
+    cingulate's confidence in that reading from the evidence of its own predictions (how peaked
+    they were) and of the errors it made (``LifespanTrainer._reading_confidence`` is how it learns
+    it); the concordance of the
+    one with the other over the passages. (Speaking a passage back through the workspace, its
+    accuracy did not vary with what it knew: every passage at the best constant answer's level.)"""
+    from ..selfhood.metacognition import prediction_evidence, reading_errors
+
     bench.need_body()
-    found = _passages(bench)
+    brain = bench.brain
+    meta = getattr(getattr(brain, "anterior_cingulate", None), "metacognition", None)
+    if meta is None:
+        raise Missing("this brain has no anterior cingulate to be confident with")
+
+    def run():
+        tokens = torch.stack([bench.tokenizer.encode(p) for p in PASSAGES]).to(bench.device)
+        pad = int(getattr(bench.tokenizer, "pad_id", 0))
+        broca = brain.language_production
+        with torch.no_grad():
+            logits = broca.head(broca.language_hidden(tokens)[:, :-1]).float()
+        target = tokens[:, 1:]
+        real = target.ne(pad)
+        accuracy = (logits.argmax(-1).eq(target) & real).sum(1).float() / real.sum(1).clamp_min(1)
+        evidence = torch.cat([prediction_evidence(logits[row:row + 1, : max(int(real[row].sum()), 1)])
+                              for row in range(logits.shape[0])])
+        errors = reading_errors(logits, target, real)
+        dtype = next(meta.parameters()).dtype
+        width = meta.head[0].in_features - evidence.shape[-1] - meta.extra_evidence
+        memory = torch.zeros(tokens.shape[0], width, device=bench.device, dtype=dtype)
+        with torch.no_grad():
+            confidence = meta(memory, evidence=evidence.to(dtype), extra=errors.to(dtype))["confidence"].float()
+        return {"confidence": confidence.cpu(), "accuracy": accuracy.cpu()}
+    found = bench.cached("monitor", run)
     return _score(found["confidence"], 0.5, statistic="concordance", labels=found["accuracy"],
-                  note="pairs of readings ordered by confidence as by accuracy (ties half)")
+                  note=f"{len(PASSAGES)} passages read; pairs ordered by confidence as by accuracy (ties half)")
 
 
 def probe_feel(bench: Bench) -> Dict[str, Any]:
