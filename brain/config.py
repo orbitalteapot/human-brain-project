@@ -354,9 +354,12 @@ class Config:
     # Intrinsically motivated action selection, and knowing what is worth asking about.
     # Both are small: they shape where attention goes, and should not be competing with
     # the objectives that build the representation attention is spent on.
-    # 0.5 since its actions have consequences in a lived stretch (``brain/embodiment/epistemic.py``):
-    # at 0.05 three hundred rounds left it as flat as it began.
-    policy_weight: float = 0.5
+    policy_weight: float = 0.05
+    # In a lived stretch, where its actions have consequences and each is credited with its own
+    # (``brain/embodiment/epistemic.py``): at 0.05 three hundred rounds left it as flat as it
+    # began. Elsewhere (a film, a night) the step's one learning-progress number stays at
+    # ``policy_weight``.
+    lived_policy_weight: float = 0.5
     # How much the policy is kept from settling on one action before what pays has shown itself.
     policy_entropy_weight: float = 0.01
     inquiry_weight: float = 0.05

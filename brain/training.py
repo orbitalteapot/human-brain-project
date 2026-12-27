@@ -1570,7 +1570,10 @@ class LifespanTrainer:
             # progress, the policy picks where to attend, agency measures what that
             # changed, and appraisal turns it into affect that biases the next choice.
             policy = self._policy_loss(states, self_observations, batch)
-            term("policy", self.cfg.policy_weight * policy["total"])
+            lived_choices = isinstance(batch, dict) and isinstance(batch.get("world"), dict) \
+                and "epistemic" in batch["world"]
+            term("policy", (self.cfg.lived_policy_weight if lived_choices else self.cfg.policy_weight)
+                 * policy["total"])
             self_metrics["policy"] = float(policy["policy"].detach())
             self_metrics["value_baseline"] = float(policy["value"].detach())
             self_metrics["policy_entropy"] = float(policy["entropy"].detach())
