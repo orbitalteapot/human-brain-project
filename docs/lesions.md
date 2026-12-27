@@ -168,6 +168,78 @@ The findings use these thresholds, set in `lesions.py`:
 | **held redundantly** | only parts lesioned together (`a+b`) cost it |
 | **double dissociation** | A costs J and spares K (deficit < 0.10, or not significant), B costs K and spares J |
 
+## Results after round three (the fifth round)
+
+Round two's 900-round matrix lost the temporoparietal junction's reading of feelings and
+hearing. Neither was round two's training: the striatum's need-relief layer had been built
+from the brain's own random generator, shifting every weight made after it in a new brain and
+every seeded life (fixed in 5cef574). Round two's code with that fixed reads feelings at 0.41
+and hears at 0.62 at 900 rounds (the "corrected" column). Round three then gave the anterior
+cingulate its own reading to judge, the policy situations where one action pays, each being
+in a batch its own felt surprise, and the self-model a foresight a dozen moments ahead
+([training.md](training.md#round-three-what-was-left)). The 900-round matrix is
+[`img/lesions-900.json`](img/lesions-900.json) (2.02M parameters, 1,077 s of training). The
+1,500-round matrix was not rerun.
+
+| Probe | Its part | 900, round two | 900, round two corrected | 900, round three | Chance |
+|---|---|---|---|---|---|
+| `see` | visual cortex | **0.41** | — | **0.28** | 0.06 |
+| `hear` | auditory cortex | 0.25 | 0.62 | **0.88** | 0.12 |
+| `read` | reading | **0.58** | — | **0.38** | 0.08 |
+| `predict` | cerebellum | −0.41 | — | −0.18 | 0.00 |
+| `choose` | basal ganglia | **0.94** | — | **1.00** | 0.06 |
+| `drive` | hypothalamus | **0.04** | — | **0.05** | 0.00 |
+| `act` | motor cortex | **0.81** | — | **0.75** | 0.23 |
+| `feel` | insula | **0.78** | — | **0.91** | 0.06 |
+| `salience` | amygdala | 0.50 | — | 0.12 | 0.50 |
+| `monitor` | anterior cingulate | 0.36 | — | **0.88** | 0.50 |
+| `empathy` | temporoparietal junction | −0.01 | 0.41 | **0.43** | 0.00 |
+| `selfother` | temporoparietal junction | **1.00** | — | **1.00** | 0.50 |
+| `selfref` | self cortex, default mode | 0.70 | — | 0.10 | 0.50 |
+| `selfmodel` | self cortex, default mode | 0.12 | — | **0.62** | 0.12 |
+| `selfreport` | self cortex, default mode | **0.71** | 0.71 | 0.56 | 0.50 |
+| `continuity` | self cortex, default mode, narrative | 0.25 | — | 0.25 | 0.12 |
+| `agency` | parietal cortex | **0.71** | — | **0.78** | 0.50 |
+| `learning` | dopamine | −0.02 | — | −0.01 | 0.00 |
+| `surprise` | noradrenaline | 0.50 | — | 0.59 | 0.50 |
+| `gain` | acetylcholine | 0.19 | — | **0.28** | 0.06 |
+
+**Own jobs at 900 rounds**: the auditory cortex (`hear` 1.00), the insula (`feel` 1.00), **the
+anterior cingulate (`monitor` 1.00)**, the parietal cortex (`agency` 1.00), the temporoparietal
+junction (`empathy` 1.23), the hypothalamus (`drive` 1.10), the basal ganglia (`choose`) and the
+motor cortex (`act`). Seeing and reading are above chance but shared with the workspace.
+
+**Each self region's job, or why it has none.**
+
+- **The anterior cingulate has its job.** It judges its own reading: over two dozen passages,
+  some met in its life and some never, its confidence follows how much of each it predicted
+  (0.88), and with it silenced the confidence says nothing (0.50, q 0.02).
+- **The temporoparietal junction reads feelings again** (0.43; −0.10 with it silenced).
+- **The insula and the hypothalamus keep theirs.**
+- **The default mode and the self cortex have none a lesion finds at 900 rounds.** Saying how
+  it is is at 0.56 (0.71 in round two; 0.50 with the default mode silenced), and its foresight
+  a dozen moments ahead matches the beings' felt states at 0.62, no better than an onlooker who
+  takes each to stay as it is (0.64): the foresight is what makes the default mode's update
+  (0.93 of it), but on the bench's day, where the caregiver feeds and beds the beings within
+  the twelve ticks, what it learnt of how its body goes does not beat staying as it is.
+- **Dopamine has none.** `learning` stays at chance (−0.01).
+- **Noradrenaline has none.** Each being now feels its own surprise, but after another room's
+  moment noradrenaline does not rise measurably (`surprise` 0.59; 0.56 with the locus
+  coeruleus silenced). A gain on each workspace block was tried and taken back: across
+  machines the workspace's later blocks run on the core shards, which carry no per-row gain.
+- **Acetylcholine has none** a lesion finds (`gain` 0.28, 0.38 with it silenced).
+- **The policy** on this brain settled on thinking whatever it heard (0.99): its credit was
+  bootstrapped from the next moment's value, and thinking changes how the next moment is
+  valued. Credited with no bootstrap (3db4703, after this study), a 300-round brain goes for
+  the actions that pay in some situation (read 0.44, think 0.30, replay 0.19) and almost never
+  for those that never pay, but not yet for each when its own situation is said.
+
+**The experiment's measures** (900 rounds): **its self-state now drives its choices**: 0.67 of
+its choices change with neutral self tokens (p 0.002; at chance in every earlier study, 0.002 to
+0.02); its sense of disturbance stays at chance (AUROC 0.49); self/other's held-out accuracy is
+0.42; the embodied agency passes (AUROC 0.91); its hippocampus's recall is at chance. 17 of the
+measures' 22 expected lesion effects hold.
+
 ## Results after round two (the fourth round)
 
 The third round (below) left the anterior cingulate, the self cortex, the default mode and the

@@ -142,6 +142,7 @@ it (`self_system.metacognition`, `.monitor` ...) reaches the region it is in now
 | **mPFC → striatum** | the default mode's `to_choice` (zero) into the striatum's input | Haber & Knutson 2010 |
 | **mPFC → the workspace's self tokens** | the default mode's `to_workspace` (zero), added to the insula's feeling tokens next moment | the DMN's reentrant projections; Northoff et al. 2006 |
 | **mPFC → speech** | the default mode's `to_speech` (zero), added to the state speech's prefix is made from | the mPFC's projections to Broca's region in self-referential speech (Kelley et al. 2002) |
+| **mPFC → foresight** | the default mode's foresight of the change in its felt state over the next twelve moments (`DefaultMode.foresee`), scored when they come | Buckner & Carroll 2007 (self-projection) |
 | **Insula → mPFC** | the anterior insula's felt vector (`DefaultMode.feeling`, low-rank in a wide brain) and the felt state's own channels it carries (`DefaultMode.interoceptive`) read beside the self cortex's readout: into what the default mode predicts and chooses, and straight into what it says (zero for a life from before) | Craig 2009; Menon & Uddin 2010 |
 | **Hypothalamus → striatum (incentive salience)** | the striatum's value of each option adds what it would relieve of the needs now unmet (`BasalGanglia.option_relief` × `Hypothalamus.needs_of`): food is worth more the hungrier it is (zero at first) | Berridge 2004; Zhang et al. 2009 |
 | **Dopamine → striatum** | `1 + vigor · DA` per feature on the striatum's input (the identity at first); in training, dopamine's error teaches the striatum's values (`VentralTegmental.teach`) | Niv et al. 2007; Schultz et al. 1997; Reynolds, Hyland & Wickens 2001 |
@@ -507,9 +508,11 @@ forms before a night).
   them inert there ([lesions.md](lesions.md#results-after-the-objectives-the-third-round)). So
   each also acts after the workspace, before its final norm, where a gain survives:
   noradrenaline on how much the readout takes from what the workspace integrated, acetylcholine
-  on how much of the senses' own tokens join it. Noradrenaline's gain on attention's sharpness
-  (its logits' temperature) is not built: the workspace's donor layers run their own attention
-  and take no temperature or mask from outside.
+  on how much of the senses' own tokens join it. A gain on what each workspace block adds to the
+  stream (attention's sharpness, from outside the donor's blocks) was tried and taken back:
+  across machines the later blocks run on the core shards, which carry no per-row gain.
+  Noradrenaline is read from the felt surprise, which each being in a batch now feels for itself
+  (it had been the batch's mean).
 - **Serotonin is not added.** Its best-supported computational roles — patience and the
   discounting of delayed reward, aversive prediction (Doya 2002; Dayan & Huys 2009) — have
   nothing to act on here: the policy has no discount factor and the being no punishment
@@ -549,6 +552,7 @@ forms before a night).
   cognitive control. *Psychol Rev* 108:624-652.
 - Buckner RL, Andrews-Hanna JR, Schacter DL (2008) The brain's default network. *Ann N Y
   Acad Sci* 1124:1-38.
+- Buckner RL, Carroll DC (2007) Self-projection and the brain. *Trends Cogn Sci* 11:49-57.
 - Buzsáki G (1989) Two-stage model of memory trace formation. *Neuroscience* 31:551-570.
 - Craig AD (2002) How do you feel? Interoception: the sense of the physiological condition
   of the body. *Nat Rev Neurosci* 3:655-666.

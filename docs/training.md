@@ -223,6 +223,31 @@ still the smallest of all (0.04): in a stretch of life it is now credited per ac
 it gets hardly depends on which action it took (in the rooms the reward with someone in view
 is +0.08 to +0.16 whatever it did, alone −0.01 to +0.10).
 
+### Round three: what was left
+
+**Two regressions that were not.** Round two's 900-round study found the temporoparietal
+junction's reading of feelings lost and hearing at chance. Both came from a generator shift:
+the striatum's need-relief layer (`option_relief`) was built from the brain's own random
+generator, so every weight made after it in a new brain, and every seeded life, shifted.
+Built on a generator of its own (5cef574), round two's code reads feelings at 0.22, 0.47 and
+0.41 at 300, 600 and 900 rounds (−0.16 with the junction silenced) and hears at 0.62, 0.94 and
+0.62 (chance with the auditory cortex silenced). Round three is judged against that.
+
+| Found | Done |
+|---|---|
+| The cingulate's Brier gradient sat near its floor (0.006): the film's words described back were wrong alike, and the probe's passages spoken back came out at the best constant answer's accuracy whatever it knew | it judges **its own reading** (`LifespanTrainer._reading_confidence`): in every text step, over a passage's last 32 words, how many it predicted, against its confidence from the evidence of its own predictions and the surprisal it felt reading them (`metacognition.reading_errors`; the error signal the cingulate monitors, Gehring et al. 1993; Carter et al. 1998), Brier-scored, weight 0.5 (`reading_confidence_weight`). The `monitor` probe asks the same of the study's passages, some met in its life and some never |
+| What it did with its mind hardly changed what it got | **situations** where one action pays (`epistemic.SITUATIONS`): a question with someone in view to answer (asking), a page held out (reading), "where did you leave it?" (replaying an episode kept), a puzzle (thinking). What its choice earned is its own reward, apart from the body's; one step of temporal difference, its advantage dopamine's error; weighed 0.5 in a lived stretch (`lived_policy_weight`; `policy_weight` 0.05 for the film's and the night's one number a step) |
+| What its mind brought (a page, advice, an episode) took the place of what it heard | it joins what it heard, and comes alone only into a moment it heard nothing |
+| Noradrenaline did not rise after the unexpected: the felt state carried **one surprise for the whole batch**, its mean, so each being in a lived stretch felt the others' average | each row now feels its own (`InteroceptiveMonitor.rows`); a batch of one feels what it did. A gain on each workspace block's contribution was tried and taken back: across machines the workspace's later layers run on the core shards, which carry no per-row gain |
+| The self-model was at chance: the next moment's felt state barely differs from this one's | its **foresight** (`DefaultMode.foresee`): the change in its felt state over the next twelve moments, scored when they come (`LifespanTrainer._foresight`), weight 0.5. The `selfmodel` probe scores it beside an onlooker who takes each being to stay as it is |
+
+**The audit after round three**, on the 900-round brain: the cingulate's reading confidence is
+a small part of its update (norm 0.10), and its confidence on the passages follows its accuracy
+(the lesion study); the default mode's update is its foresight's (+0.93); the self cortex's its
+report's (+1.00); the VTA's the policy's (+0.77) and the basal ganglia's the striatum's (+0.70)
+and the policy's (+0.35). The text step's reading makes most of the brain's update (0.83), as
+it does whenever the audit samples a text step from a brain that reads well.
+
 ### Sources
 
 - Bardes A, Ponce J, LeCun Y (2022) VICReg: variance-invariance-covariance regularization for
@@ -233,6 +258,8 @@ is +0.08 to +0.16 whatever it did, alone −0.01 to +0.10).
 - Brier GW (1950) Verification of forecasts expressed in terms of probability. *Mon Weather Rev*
   78:1-3.
 - Burges C, Shaked T, Renshaw E, et al. (2005) Learning to rank using gradient descent. *ICML*.
+- Carter CS, Braver TS, Barch DM, Botvinick MM, Noll D, Cohen JD (1998) Anterior cingulate cortex,
+  error detection, and the online monitoring of performance. *Science* 280:747-749.
 - Chen T, Kornblith S, Norouzi M, Hinton G (2020) A simple framework for contrastive learning of
   visual representations. *ICML*.
 - Chen Z, Badrinarayanan V, Lee C-Y, Rabinovich A (2018) GradNorm: gradient normalization for
@@ -242,6 +269,8 @@ is +0.08 to +0.16 whatever it did, alone −0.01 to +0.10).
 - Fleming SM, Lau HC (2014) How to measure metacognition. *Front Hum Neurosci* 8:443.
 - Frederick S, Loewenstein G (1999) Hedonic adaptation. In Kahneman D, Diener E, Schwarz N (eds)
   *Well-being*. Russell Sage.
+- Gehring WJ, Goss B, Coles MGH, Meyer DE, Donchin E (1993) A neural system for error detection
+  and compensation. *Psychol Sci* 4:385-390.
 - Geirhos R, Jacobsen J-H, Michaelis C, et al. (2020) Shortcut learning in deep neural networks.
   *Nat Mach Intell* 2:665-673.
 - Kendall A, Gal Y, Cipolla R (2018) Multi-task learning using uncertainty to weigh losses for
