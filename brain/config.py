@@ -367,9 +367,9 @@ class Config:
     # The world model's prediction told apart from the other next moments (contrastive predictive
     # coding): a world model that predicts the average moment pays for it.
     world_contrast_weight: float = 0.25
-    # The anterior cingulate's confidence ordering its answers as their correctness does
-    # (``LifespanTrainer._confidence_ranking``): metacognitive sensitivity beside calibration.
-    confidence_ranking_weight: float = 0.10
+    # The anterior cingulate's confidence scored by the Brier score (``LifespanTrainer.
+    # _confidence_brier``): calibrated and resolved at once, so higher for its better answers.
+    confidence_brier_weight: float = 0.10
 
     # Introspection (``brain/selfhood/introspection.py``, ``docs/introspection.md``).
     # On this fraction of training moments, row by row, one stream entering the

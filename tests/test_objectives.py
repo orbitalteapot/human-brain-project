@@ -353,25 +353,24 @@ def test_dopamine_is_the_striatums_teaching_signal():
 
 
 # ------------------------------------------------------------------ the cingulate's ranking
-def test_confidence_is_asked_to_order_answers_as_their_correctness_does():
+def test_confidence_is_scored_by_a_proper_rule_that_ranks_and_calibrates():
     trainer = trainer_for(tiny())
-    logit = torch.tensor([2.0, -1.0, 0.0], requires_grad=True)
-    observations = [{"metacognition": {"logit": logit}, "correct": torch.tensor([0.9, 0.1, 0.5]),
-                     "labelled": torch.tensor([True, True, True])}]
-    loss = trainer._confidence_ranking(observations)
-    loss.backward()
-    assert float(loss) < 0.2                          # already ordered: little to learn
-    wrong = torch.tensor([-1.0, 2.0, 0.0], requires_grad=True)
-    reversed_loss = trainer._confidence_ranking(
-        [{"metacognition": {"logit": wrong}, "correct": torch.tensor([0.9, 0.1, 0.5]),
-          "labelled": torch.tensor([True, True, True])}])
-    reversed_loss.backward()
-    assert float(reversed_loss) > float(loss) and float(wrong.grad[0]) < 0 < float(wrong.grad[1])
-    # Answers that are all as right as each other, or unlabelled, ask nothing.
-    assert trainer._confidence_ranking([{"metacognition": {"logit": logit}, "correct": torch.full((3,), 0.5),
-                                         "labelled": torch.tensor([True, True, True])}]) is None
-    assert trainer._confidence_ranking([{"metacognition": {"logit": logit}, "correct": torch.tensor([0.9, 0.1, 0.5]),
-                                         "labelled": torch.tensor([False, False, False])}]) is None
+    right = torch.tensor([0.9, 0.1, 0.5])
+    labelled = torch.tensor([True, True, True])
+
+    def brier(logit):
+        logit = logit.clone().requires_grad_(True)
+        loss = trainer._confidence_brier([{"metacognition": {"logit": logit}, "correct": right,
+                                           "labelled": labelled}])
+        loss.backward()
+        return float(loss), logit.grad
+    ordered, _ = brier(torch.logit(right))                      # calibrated, and so ordered
+    flat, _ = brier(torch.zeros(3))                             # the same for every answer
+    reversed_, grad = brier(torch.logit(torch.tensor([0.1, 0.9, 0.5])))      # better and worse swapped
+    assert ordered < 1e-6 < flat < reversed_
+    assert float(grad[0]) < 0 < float(grad[1])                  # the better answer's goes up
+    assert trainer._confidence_brier([{"metacognition": {"logit": torch.zeros(3)}, "correct": right,
+                                       "labelled": torch.zeros(3, dtype=torch.bool)}]) is None
 
 
 # ------------------------------------------------------------------ more moods
