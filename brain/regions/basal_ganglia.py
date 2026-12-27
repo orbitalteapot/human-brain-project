@@ -36,6 +36,7 @@ and value come out in float32.
 
 from __future__ import annotations
 
+import math
 from typing import Dict, Optional, Tuple
 
 import torch
@@ -75,6 +76,54 @@ def mask_actions(logits: torch.Tensor, unavailable=LIVE_ONLY) -> torch.Tensor:
     return logits.masked_fill(mask, -1e4)
 
 
+class WordAttention(nn.Module):
+    """The striatum's attention over the words the workspace holds (``BasalGanglia.hear``).
+
+    The word tokens are standardized against the words it usually hears (a running mean and
+    spread, learnt while training: ``RunningStandardiser``). As the workspace takes them in, they
+    are almost all the same vector, its pool's learnt queries under a norm: the four situations
+    differed by a hundredth of a token's length, and a layer learning from them would move
+    a hundred times slower along what tells them apart than along what never changes. Each head's
+    query is one of its own plus one read from the striatum's state; keys and values are the
+    tokens in a space of ``HEAD_RANK`` at most (a wide brain's striatum needs no layer's worth of
+    weights to tell a few sentences apart); what the heads find is mapped into the striatum's
+    input by ``out``, zero at first.
+    """
+
+    def __init__(self, state_dim: int, token_dim: int, heads: int):
+        super().__init__()
+        from ..nn import HEAD_RANK
+        from ..selfhood.introspection import RunningStandardiser
+
+        width = min(token_dim, HEAD_RANK)
+        self.heads = heads if heads > 0 and width % heads == 0 else 1
+        self.standardise = RunningStandardiser(token_dim)
+        self.probe = nn.Parameter(torch.randn(width) * 0.02)
+        self.query = nn.Linear(state_dim, width)
+        self.key = nn.Linear(token_dim, width)
+        self.value = nn.Linear(token_dim, width)
+        self.out = nn.Linear(width, state_dim)
+        nn.init.zeros_(self.out.weight)
+        nn.init.zeros_(self.out.bias)
+
+    def forward(self, state: torch.Tensor, words: torch.Tensor) -> torch.Tensor:
+        """``[B, state_dim]``: what the heads find in ``words`` ``[B, T, token_dim]``, queried from
+        ``state`` ``[B, state_dim]``, mapped into the striatum's input."""
+        dtype = self.out.weight.dtype
+        batch, count = words.shape[:2]
+        heads, width = self.heads, self.probe.shape[0]
+        tokens = self.standardise(words.to(dtype)).to(dtype)
+
+        def split(x: torch.Tensor) -> torch.Tensor:
+            """``[B, T, width]`` to ``[B, heads, T, width / heads]``."""
+            return x.view(batch, x.shape[1], heads, width // heads).transpose(1, 2)
+
+        query = split((self.probe + self.query(state.to(dtype))).unsqueeze(1))
+        weights = torch.softmax(query @ split(self.key(tokens)).transpose(-1, -2)
+                                / math.sqrt(width // heads), dim=-1)
+        return self.out((weights @ split(self.value(tokens))).reshape(batch, width))
+
+
 class BasalGanglia(nn.Module):
     """Action selection over ``ACTIONS``: an action head and a value head (the policy gradient's
     baseline) read the memory state. Trained by ``policy_loss`` with learning progress as the
@@ -100,6 +149,14 @@ class BasalGanglia(nn.Module):
             self.from_words = nn.Linear(cfg.model_dim, dim)
         nn.init.zeros_(self.from_words.weight)
         nn.init.zeros_(self.from_words.bias)
+        # Which words: the mean of the workspace's word tokens carried the scene, not the sentence
+        # (four situations over eight scenes were told apart at 0.00 by it, chance 0.25), so the
+        # striatum attends over the word tokens as they enter the workspace's stack, a query from
+        # its own state and one of its own (``hear``). Its output is zero at first; drawn from a
+        # generator of its own.
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed((torch.initial_seed() + 0xB62) % 2**63)
+            self.word_attention = WordAttention(dim, cfg.model_dim, cfg.transformer_heads)
         # >>> the body's choice (a brain with a body only): what each thing it could aim at is
         # worth to it now (``option_values``), the striatum's action values over the motor
         # cortex's options. Drawn from a generator of its own, so every other weight of a new
@@ -136,6 +193,15 @@ class BasalGanglia(nn.Module):
         if latent is None:
             return None
         return self.from_words(latent.to(self.from_words.weight.dtype))
+
+    def hear(self, state: torch.Tensor, words: Optional[torch.Tensor]) -> Optional[torch.Tensor]:
+        """``[B, memory_dim]``: the striatum's input from which words were said — its attention over
+        ``words`` ``[B, Tw, model_dim]`` (the workspace's word tokens as they enter its stack) from
+        its input ``state`` ``[B, memory_dim]``; None without words or in a brain made before it."""
+        attention = getattr(self, "word_attention", None)
+        if words is None or attention is None or words.shape[1] == 0:
+            return None
+        return attention(state, words)
 
     @property
     def dtype(self) -> torch.dtype:

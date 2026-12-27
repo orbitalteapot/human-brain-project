@@ -51,6 +51,9 @@ NEW = tuple(p for p in ADDED_SINCE if p.split(".")[0] in {
 #: What is new with the training objectives since (docs/training.md): the readout's heads, the
 #: striatum's values of the body's options, the world model's contrast critic.
 NEW += ("prefrontal_cortex.readout_heads.", "basal_ganglia.option_", "cerebellum.contrast.")
+#: And round five's: the striatum's attention over which words it hears (its output starts at zero,
+#: ``checkpoint.QUIET_FOR_A_LIFE``; its query, keys and running scales start as a new brain's).
+NEW += ("basal_ganglia.word_attention.",)
 
 
 @pytest.fixture(scope="module")

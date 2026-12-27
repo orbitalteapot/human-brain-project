@@ -436,7 +436,7 @@ def test_preflight_says_where_the_encoders_run():
         rows = {item: (status, detail) for status, item, detail, _ in report.rows}
         assert expect in rows["frozen encoders"][1]
         assert ("feature hosts" in rows) == (not here)
-        assert "5.97B trainable" in rows["senses"][1]
+        assert "5.98B trainable" in rows["senses"][1]
 
 
 def test_transcoding_offers_448p_and_224p_and_estimates_the_archive():

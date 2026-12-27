@@ -103,9 +103,9 @@
   "vocab_size": 248320
  },
  "totals": {
-  "parameters": 5067291398,
-  "trainable": 5067291398,
-  "grown": 1125570790,
+  "parameters": 5068539910,
+  "trainable": 5068539910,
+  "grown": 1126819302,
   "inherited": 3941720608,
   "frozen_in_brain": 0,
   "frozen_off_spark": 822700000,
@@ -2764,11 +2764,11 @@
    "band": "choosing",
    "does": "the policy over its eight actions, and their value",
    "uncatalogued": false,
-   "parameters": 12364558,
-   "grown": 12364558,
+   "parameters": 13613070,
+   "grown": 13613070,
    "inherited": 0,
    "frozen": 0,
-   "trainable": 12364558,
+   "trainable": 13613070,
    "status": "grown",
    "where": "Spark",
    "stacks": [],
@@ -2859,6 +2859,82 @@
      "status": "grown"
     },
     {
+     "name": "word_attention.probe",
+     "shape": [
+      128
+     ],
+     "parameters": 128,
+     "status": "grown"
+    },
+    {
+     "name": "word_attention.query.weight",
+     "shape": [
+      128,
+      2816
+     ],
+     "parameters": 360448,
+     "status": "grown"
+    },
+    {
+     "name": "word_attention.query.bias",
+     "shape": [
+      128
+     ],
+     "parameters": 128,
+     "status": "grown"
+    },
+    {
+     "name": "word_attention.key.weight",
+     "shape": [
+      128,
+      2048
+     ],
+     "parameters": 262144,
+     "status": "grown"
+    },
+    {
+     "name": "word_attention.key.bias",
+     "shape": [
+      128
+     ],
+     "parameters": 128,
+     "status": "grown"
+    },
+    {
+     "name": "word_attention.value.weight",
+     "shape": [
+      128,
+      2048
+     ],
+     "parameters": 262144,
+     "status": "grown"
+    },
+    {
+     "name": "word_attention.value.bias",
+     "shape": [
+      128
+     ],
+     "parameters": 128,
+     "status": "grown"
+    },
+    {
+     "name": "word_attention.out.weight",
+     "shape": [
+      2816,
+      128
+     ],
+     "parameters": 360448,
+     "status": "grown"
+    },
+    {
+     "name": "word_attention.out.bias",
+     "shape": [
+      2816
+     ],
+     "parameters": 2816,
+     "status": "grown"
+    },
+    {
      "name": "option_query.weight",
      "shape": [
       128,
@@ -2930,6 +3006,13 @@
      "type": "Linear",
      "describe": "Linear 2048 \u2192 2816",
      "parameters": 5769984,
+     "status": "grown"
+    },
+    {
+     "path": "word_attention",
+     "type": "WordAttention",
+     "describe": "WordAttention (standardise, query, key, value, \u2026)",
+     "parameters": 1248512,
      "status": "grown"
     },
     {
@@ -8922,6 +9005,134 @@
   {
    "from": "anterior_cingulate",
    "to": "basal_ganglia",
+   "via": "BasalGanglia.hear",
+   "arg": "state",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2816
+   ],
+   "shapes": {
+    "1": [
+     2816
+    ],
+    "2": [
+     2816
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "default_mode",
+   "to": "basal_ganglia",
+   "via": "BasalGanglia.hear",
+   "arg": "state",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2816
+   ],
+   "shapes": {
+    "1": [
+     2816
+    ],
+    "2": [
+     2816
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "hippocampus",
+   "to": "basal_ganglia",
+   "via": "BasalGanglia.hear",
+   "arg": "state",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2816
+   ],
+   "shapes": {
+    "1": [
+     2816
+    ],
+    "2": [
+     2816
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "hypothalamus",
+   "to": "basal_ganglia",
+   "via": "BasalGanglia.hear",
+   "arg": "state",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2816
+   ],
+   "shapes": {
+    "1": [
+     2816
+    ],
+    "2": [
+     2816
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "prefrontal_cortex",
+   "to": "basal_ganglia",
+   "via": "BasalGanglia.hear",
+   "arg": "words",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    32,
+    2048
+   ],
+   "shapes": {
+    "1": [
+     32,
+     2048
+    ],
+    "2": [
+     32,
+     2048
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "anterior_cingulate",
+   "to": "basal_ganglia",
    "via": "BasalGanglia.forward",
    "arg": "memory",
    "delayed": false,
@@ -12757,6 +12968,10 @@
     "tokens": [
      98,
      2048
+    ],
+    "words": [
+     32,
+     2048
     ]
    }
   },
@@ -12879,6 +13094,15 @@
   {
    "region": "basal_ganglia",
    "via": "BasalGanglia.words",
+   "outputs": {
+    "out": [
+     2816
+    ]
+   }
+  },
+  {
+   "region": "basal_ganglia",
+   "via": "BasalGanglia.hear",
    "outputs": {
     "out": [
      2816
@@ -13240,7 +13464,7 @@
   }
  ],
  "meta_answers": {
-  "a number read as 1": 18,
+  "a number read as 1": 20,
   "a yes/no read as no": 14,
   "the log-mel measured on the CPU from a silent window": 2,
   "unique() of the decoded frames returned as they are": 2
@@ -13533,6 +13757,22 @@
     24
    ],
    "prefrontal_cortex->basal_ganglia|BasalGanglia.words|latent|0|0": [
+    48
+   ],
+   "anterior_cingulate->basal_ganglia|BasalGanglia.hear|state|0|0": [
+    40
+   ],
+   "default_mode->basal_ganglia|BasalGanglia.hear|state|0|0": [
+    40
+   ],
+   "hippocampus->basal_ganglia|BasalGanglia.hear|state|0|0": [
+    40
+   ],
+   "hypothalamus->basal_ganglia|BasalGanglia.hear|state|0|0": [
+    40
+   ],
+   "prefrontal_cortex->basal_ganglia|BasalGanglia.hear|words|0|0": [
+    6,
     48
    ],
    "anterior_cingulate->basal_ganglia|BasalGanglia.forward|memory|0|0": [
