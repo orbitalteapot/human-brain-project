@@ -180,13 +180,14 @@ def new_mask(shape, runs, device) -> List[torch.Tensor]:
 # ------------------------------------------------------------------ growing one module
 @dataclasses.dataclass
 class Changed:
-    """One tensor grown: where it lives, its runs, and what to restore it to."""
+    """One tensor grown, or one size attribute changed: where it lives, its runs, and what to restore
+    it to."""
 
     module: nn.Module
     name: str
     runs: list
-    kind: str                      # parameter | buffer
-    restore: Optional[torch.Tensor] = None     # a compensated tensor's old value (norms)
+    kind: str                      # parameter | buffer | attribute
+    restore: Optional[object] = None     # a compensated tensor's old value (norms); an attribute's
 
 
 def _generator(name: str, seed: int) -> torch.Generator:
@@ -311,6 +312,8 @@ def grow_module(module: nn.Module, reference: nn.Module, path: str, dim: int, wi
                 or not isinstance(value, (int, float, tuple, bool)):
             continue
         if getattr(module, key, None) != value and hasattr(module, key):
+            # Its heads, sizes and the like, as the wider module has them (taken back with its tensors).
+            changed.append(Changed(module, key, [], "attribute", getattr(module, key)))
             setattr(module, key, value)
     return changed
 
@@ -326,10 +329,67 @@ def _swiglu_down(module, path) -> bool:
     return isinstance(module, nn.Linear) and path.endswith("down_proj") and ".ffn" in "." + path
 
 
+#: Heads made again as a pair in the current widening (``factor_heads``): ``(parent, name, old, new)``,
+#: filled by ``grow_tree`` and taken back by ``unfactor_heads``.
+SWAPPED: List[Tuple[nn.Module, str, nn.Module, nn.Module]] = []
+
+
+def factor_heads(model: nn.Module, reference: nn.Module, seed: int = 0) -> List[Tuple[nn.Module, str, nn.Module, nn.Module]]:
+    """Where the wider brain's training head is a rank-wide pair (``nn.projection_head`` in a brain wider
+    than its rank) and ``model``'s a full ``Linear`` (a brain no wider than the rank, grown past it):
+    the ``Linear`` made, in place, the pair at its own width that computes exactly what it did — the
+    first map the identity onto its first rows (its other rows small and random, so they can learn),
+    the second its weight and bias in its first columns (the rest zero). The pair then grows as any
+    map. Returns what was swapped, to take back (``unfactor_heads``)."""
+    swapped = []
+    references = dict(reference.named_modules())
+    for path, module in list(model.named_modules()):
+        other = references.get(path)
+        if not (isinstance(module, nn.Linear) and isinstance(other, nn.Sequential) and len(other) == 2
+                and all(isinstance(m, nn.Linear) for m in other)):
+            continue
+        rank, wide_in = int(other[0].out_features), int(module.in_features)
+        if rank < wide_in:
+            raise Refused(f"{path}: a head {wide_in} wide cannot become one of rank {rank} as it was")
+        weight = module.weight.detach()
+        first = nn.Linear(wide_in, rank, bias=False).to(device=weight.device, dtype=weight.dtype)
+        second = nn.Linear(rank, int(module.out_features), bias=module.bias is not None).to(
+            device=weight.device, dtype=weight.dtype)
+        generator = _generator(path + ".factor", seed)
+        spread = float(weight.float().std()) * NOISE if weight.numel() > 1 else 0.0
+        with torch.no_grad():
+            first.weight.zero_()
+            first.weight[:wide_in, :wide_in] = torch.eye(wide_in, dtype=weight.dtype, device=weight.device)
+            if rank > wide_in:
+                first.weight[wide_in:] = (torch.randn((rank - wide_in, wide_in), generator=generator)
+                                          * spread).to(first.weight)
+            second.weight.zero_()
+            second.weight[:, :wide_in] = weight
+            if module.bias is not None:
+                second.bias.copy_(module.bias.detach())
+        first.weight.requires_grad_(module.weight.requires_grad)
+        second.requires_grad_(module.weight.requires_grad)
+        pair = nn.Sequential(first, second)
+        parent_path, _, name = path.rpartition(".")
+        parent = model.get_submodule(parent_path) if parent_path else model
+        setattr(parent, name, pair)
+        swapped.append((parent, name, module, pair))
+    return swapped
+
+
+def unfactor_heads(swapped: Sequence[Tuple[nn.Module, str, nn.Module, nn.Module]]) -> None:
+    """The full heads ``factor_heads`` replaced, back in their places."""
+    for parent, name, old, _ in reversed(list(swapped)):
+        setattr(parent, name, old)
+
+
 def grow_tree(model: nn.Module, reference: nn.Module, dim: int, width: int, seed: int = 0,
               prefix: str = "", layouts: Optional[Dict[str, Dict[int, Tuple]]] = None) -> List[Changed]:
     """Every module of ``model`` grown to its counterpart in ``reference`` (by name), the dimension
-    ``dim`` -> ``width`` laid out by ``layouts`` where it is concatenated (``LAYOUTS``: the width's)."""
+    ``dim`` -> ``width`` laid out by ``layouts`` where it is concatenated (``LAYOUTS``: the width's);
+    a full training head whose counterpart is a rank-wide pair made one first (``factor_heads``,
+    recorded in ``SWAPPED``)."""
+    SWAPPED.extend(factor_heads(model, reference, seed))
     ratio = dim / width
     references = dict(reference.named_modules())
     parts = roles(model)
@@ -344,8 +404,12 @@ def grow_tree(model: nn.Module, reference: nn.Module, dim: int, width: int, seed
 
 
 def take_back(changed: Sequence[Changed], born_norms: Sequence[Tuple[nn.Module, float, type, int]]) -> None:
-    """Every grown tensor narrowed to its old place (and a compensated one to its old value)."""
+    """Every grown tensor narrowed to its old place (and a compensated one to its old value), and every
+    size attribute changed with them as it was."""
     for item in reversed(list(changed)):
+        if item.kind == "attribute":
+            setattr(item.module, item.name, item.restore)
+            continue
         table = item.module._parameters if item.kind == "parameter" else item.module._buffers
         tensor = table[item.name]
         old = item.restore if item.restore is not None else narrow(tensor.detach(), item.runs)
@@ -562,13 +626,16 @@ def widen_brain(model: nn.Module, cfg, width: int, seed: int = 0, check: bool = 
     floor = rounding_floor(model, probe, before) if check else None
     norms = norms_of(model)
     NORMS.clear()
+    SWAPPED.clear()
     changed = grow_tree(model, reference_brain(wide), dim, int(width), seed)
+    swapped = list(SWAPPED)
     wide.width_norms = merged_norms(cfg, NORMS)
     set_fields(configs, wide)
     changed += redraw_connectome(model, wide)
 
     def undo() -> None:
         take_back(changed, norms)
+        unfactor_heads(swapped)
         set_fields(configs, old)
     if check:
         after = outputs_of(model, probe)
@@ -576,12 +643,107 @@ def widen_brain(model: nn.Module, cfg, width: int, seed: int = 0, check: bool = 
         if problems:
             undo()
             raise Refused("the wider brain did not compute what it did: " + "; ".join(problems[:6]))
+    undo.swapped = swapped  # type: ignore[attr-defined]
     return wide, changed, undo
 
 
-def _moments(optimizer, changed: Sequence[Changed]) -> int:
+def held_modules(trainer) -> List[Tuple[str, nn.Module]]:
+    """The modules a trainer holds besides its brain, slow copy, narrative and teacher (its negative
+    banks for contrast, a readout's, a world model's, and whatever comes next), found by looking at
+    what it holds rather than listed: every ``nn.Module`` among its attributes, or in a dict, list
+    or tuple of them, with no parameter of the brain's."""
+    owned = {id(t) for part in ("model", "target", "narrative") if isinstance(getattr(trainer, part, None), nn.Module)
+             for t in [*getattr(trainer, part).parameters(), *getattr(trainer, part).buffers()]}
+    out: List[Tuple[str, nn.Module]] = []
+    for key, value in vars(trainer).items():
+        if key in ("model", "target", "narrative", "teacher") or key.startswith("__"):
+            continue
+        items = (list(value.items()) if isinstance(value, dict) else
+                 list(enumerate(value)) if isinstance(value, (list, tuple)) else [(None, value)])
+        for sub, item in items:
+            if isinstance(item, nn.Module) and not any(id(t) in owned for t in [*item.parameters(), *item.buffers()]):
+                out.append((key if sub is None else f"{key}.{sub}", item))
+    return out
+
+
+def grow_held(trainer, dim: int, width: int) -> List[Changed]:
+    """Every tensor of the trainer's own modules (``held_modules``) whose last axis is the width
+    (a bank of past states or projections, ``(entries, dim)``): grown to ``width``, the new channels
+    zero (the brain's are zero at the moment of growth, so every stored entry is still what the
+    brain would give). A bank whose last axis only happens to equal the width would grow too; the
+    trainer holds none (``tests/test_growing_up_wider.py`` checks against a trainer made wide)."""
+    changed: List[Changed] = []
+    for _, holder in held_modules(trainer):
+        for module in holder.modules():
+            for kind, table in (("parameter", module._parameters), ("buffer", module._buffers)):
+                for name, tensor in list(table.items()):
+                    if tensor is None or tensor.dim() < 1 or tensor.shape[-1] != int(dim):
+                        continue
+                    shape = tuple(tensor.shape[:-1]) + (int(width),)
+                    runs = [[(0, 0, n)] for n in tensor.shape[:-1]] + [[(0, 0, int(dim))]]
+                    grown = torch.zeros(shape, dtype=tensor.dtype, device=tensor.device)
+                    grown[..., :int(dim)] = tensor.detach()
+                    if kind == "parameter":
+                        tensor.data = grown
+                    else:
+                        module._buffers[name] = grown
+                    changed.append(Changed(module, name, runs, kind))
+    return changed
+
+
+def train_pairs(trainer, swapped: Sequence[Tuple[nn.Module, str, nn.Module, nn.Module]]) -> Callable[[], None]:
+    """The optimizer and the trainer's clipping list training each factored head's pair where its full
+    head was trained (its weight's place taken by both maps' weights, its bias's by the second's; the
+    pair's moments start at none); returns how to put the full heads back in their places, with the
+    moments they had. The group names (a checkpoint's layout) follow both ways."""
+    optimizer = getattr(trainer, "optimizer", None)
+    if optimizer is None or not swapped:
+        return lambda: None
+    instead: Dict[int, List[nn.Parameter]] = {}
+    back: Dict[int, List[nn.Parameter]] = {}
+    kept: Dict[nn.Parameter, dict] = {}
+    for _, _, old, pair in swapped:
+        first, second = pair[0], pair[1]
+        instead[id(old.weight)] = [first.weight, second.weight]
+        back[id(first.weight)], back[id(second.weight)] = [old.weight], []
+        if old.bias is not None:
+            instead[id(old.bias)] = [second.bias]
+            back[id(second.bias)] = [old.bias]
+        kept.update({p: optimizer.state.pop(p) for p in old.parameters() if p in optimizer.state})
+
+    def replace(mapping: Dict[int, List[nn.Parameter]]) -> None:
+        for group in optimizer.param_groups:
+            group["params"] = [q for p in group["params"] for q in mapping.get(id(p), [p])]
+        if hasattr(trainer, "_trainable"):
+            trainer._trainable = [q for p in trainer._trainable for q in mapping.get(id(p), [p])]
+        if hasattr(trainer, "_name_groups"):
+            trainer._group_names = trainer._name_groups(optimizer.param_groups)
+
+    replace(instead)
+
+    def undo() -> None:
+        for _, _, _, pair in swapped:
+            for p in pair.parameters():
+                optimizer.state.pop(p, None)
+        replace(back)
+        optimizer.state.update(kept)
+    return undo
+
+
+def _plain(state: dict, shape: Sequence[int]) -> bool:
+    """A parameter's optimizer state is plain moments of ``shape``: every tensor in it (but a step
+    count) of that shape, in floats — plain AdamW's, and bitsandbytes' for a parameter too small to
+    quantize. An 8-bit state is not (bitsandbytes' codes, block scales and code maps; torchao's
+    quantized tensors): it cannot be laid out or narrowed entry by entry."""
+    return all(not torch.is_tensor(v) or v.numel() <= 1 or
+               (type(v) is torch.Tensor and tuple(v.shape) == tuple(shape) and v.is_floating_point())
+               for v in state.values())
+
+
+def _moments(optimizer, changed: Sequence[Changed], kept: Optional[dict] = None) -> int:
     """The optimizer's moments of every grown parameter laid out as it was grown (new entries: a
-    first moment of zero, a second of the tensor's mean); a state that is not plain restarts.
+    first moment of zero, a second of the tensor's mean); a state that is not plain (``_plain``)
+    restarts, kept in ``kept`` (by parameter) for the undo to give back (``narrow_moments``).
     Returns how many restarted."""
     from .ops import SECOND_MOMENTS
 
@@ -595,9 +757,11 @@ def _moments(optimizer, changed: Sequence[Changed]) -> int:
         state = optimizer.state.get(param)
         if not state:
             continue
-        plain = all(not torch.is_tensor(v) or v.numel() <= 1 or type(v) is torch.Tensor for v in state.values())
-        if not plain:
-            optimizer.state.pop(param, None)
+        old = tuple(sum(n for _, _, n in axis) for axis in item.runs)
+        if not _plain(state, old):
+            popped = optimizer.state.pop(param, None)
+            if kept is not None and popped is not None:
+                kept[param] = popped
             restarted += 1
             continue
         for key, value in list(state.items()):
@@ -612,6 +776,30 @@ def _moments(optimizer, changed: Sequence[Changed]) -> int:
             out[torch.meshgrid(*news, indexing="ij")] = value[torch.meshgrid(*olds, indexing="ij")]
             state[key] = out
     return restarted
+
+
+def narrow_moments(optimizer, changed: Sequence[Changed], kept: Optional[dict] = None) -> None:
+    """``_moments`` undone, before the parameters are narrowed (``take_back``): every grown parameter's
+    plain moments narrowed to its old entries, so the optimizer steps it at its old shape (before any
+    step, exactly the moments it had). A state that is not plain (an 8-bit one, made at the wider
+    shape by a step since) cannot be narrowed: it goes, and the state the growth restarted (``kept``)
+    comes back as it was, or the optimizer starts it again at the old shape."""
+    if optimizer is None:
+        return
+    for item in changed:
+        if item.kind != "parameter":
+            continue
+        param = item.module._parameters[item.name]
+        state = optimizer.state.get(param)
+        if state:
+            if _plain(state, tuple(param.shape)):
+                for key, value in list(state.items()):
+                    if torch.is_tensor(value) and value.numel() > 1:
+                        state[key] = narrow(value, item.runs)
+            else:
+                optimizer.state.pop(param, None)
+        if kept and param in kept:
+            optimizer.state[param] = kept.pop(param)
 
 
 def pad_store(store, width: int) -> int:
@@ -670,6 +858,9 @@ def widen(trainer, width: int, budget=None, stores: Sequence = (), people: Seque
         wide, changed, undo_model = widen_brain(trainer.model, cfg, width, seed)
     except Refused as refused:
         raise OpsRefused(str(refused)) from None
+    # Heads made pairs as they crossed their rank (``factor_heads``): trained in their full heads' place.
+    rejoin = train_pairs(trainer, getattr(undo_model, "swapped", ()))
+    SWAPPED.clear()
     target = getattr(trainer, "target", None)
     norms_now = cfg.width_norms
     target_changed: List[Changed] = []
@@ -694,7 +885,12 @@ def widen(trainer, width: int, budget=None, stores: Sequence = (), people: Seque
         narrative_changed = grow_tree(narrative, narrative_reference, dim, int(width), seed, prefix="narrative")
         cfg.width_norms = merged_norms(cfg, NORMS)
     NORMS.clear()
-    restarted = _moments(getattr(trainer, "optimizer", None), changed + narrative_changed)
+    side_swapped = list(SWAPPED)                  # the slow copy's heads, made pairs as the brain's were
+    SWAPPED.clear()
+    # The trainer's own banks of past states (its negatives for contrast), found, not listed.
+    held_changed = grow_held(trainer, dim, int(width))
+    kept: dict = {}                               # 8-bit states the growth restarted, for the undo
+    restarted = _moments(getattr(trainer, "optimizer", None), changed + narrative_changed, kept)
     held = [s for s in dict.fromkeys([getattr(trainer, "episodic", None), *stores]) if s is not None]
     padded = [(store, pad_store(store, int(width))) for store in held]
     saved = [(memory, dict(memory.vectors)) for memory in people]
@@ -703,8 +899,11 @@ def widen(trainer, width: int, budget=None, stores: Sequence = (), people: Seque
                           for pid, v in memory.vectors.items()}
 
     def undo() -> None:
+        narrow_moments(getattr(trainer, "optimizer", None), changed + narrative_changed, kept)
         undo_model()
-        take_back(target_changed + narrative_changed, side_norms)
+        rejoin()
+        take_back(target_changed + narrative_changed + held_changed, side_norms)
+        unfactor_heads(side_swapped)
         for store, old_width in padded:
             narrow_store(store, old_width)
         for memory, vectors in saved:

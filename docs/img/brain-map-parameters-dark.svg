@@ -195,14 +195,14 @@
 <g data-node="prefrontal_cortex">
 <text x="28.0" y="486.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Workspace</text>
 <text x="220.0" y="486.0" font-size="12" fill="#9198a1" text-anchor="start">prefrontal cortex (lateral; the global w…</text>
-<text x="470.0" y="486.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">949.2M</text>
+<text x="470.0" y="486.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">950.8M</text>
 <text x="544.0" y="486.0" font-size="12" fill="#f0f6fc" text-anchor="start">915.5M</text>
-<text x="618.0" y="486.0" font-size="12" fill="#f0f6fc" text-anchor="start">33.7M</text>
+<text x="618.0" y="486.0" font-size="12" fill="#f0f6fc" text-anchor="start">35.3M</text>
 <rect x="684.0" y="477.0" width="34.1" height="10.0" rx="2" fill="#9887ef"/>
 <rect x="718.1" y="477.0" width="1.3" height="10.0" rx="2" fill="#00a888"/>
-<text x="863.0" y="486.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">945.1M</text>
+<text x="863.0" y="486.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">947.1M</text>
 <text x="937.0" y="486.0" font-size="12" fill="#f0f6fc" text-anchor="start">892.5M</text>
-<text x="1011.0" y="486.0" font-size="12" fill="#f0f6fc" text-anchor="start">52.6M</text>
+<text x="1011.0" y="486.0" font-size="12" fill="#f0f6fc" text-anchor="start">54.6M</text>
 <rect x="1077.0" y="477.0" width="33.2" height="10.0" rx="2" fill="#9887ef"/>
 <rect x="1110.2" y="477.0" width="2.0" height="10.0" rx="2" fill="#00a888"/>
 </g>
@@ -236,13 +236,13 @@
 <g data-node="cerebellum">
 <text x="28.0" y="580.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Prediction</text>
 <text x="220.0" y="580.0" font-size="12" fill="#9198a1" text-anchor="start">cerebellum</text>
-<text x="470.0" y="580.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">208.5M</text>
+<text x="470.0" y="580.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">209.0M</text>
 <text x="544.0" y="580.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
-<text x="618.0" y="580.0" font-size="12" fill="#f0f6fc" text-anchor="start">208.5M</text>
+<text x="618.0" y="580.0" font-size="12" fill="#f0f6fc" text-anchor="start">209.0M</text>
 <rect x="684.0" y="571.0" width="7.8" height="10.0" rx="2" fill="#00a888"/>
-<text x="863.0" y="580.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">317.4M</text>
+<text x="863.0" y="580.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">318.1M</text>
 <text x="937.0" y="580.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
-<text x="1011.0" y="580.0" font-size="12" fill="#f0f6fc" text-anchor="start">317.4M</text>
+<text x="1011.0" y="580.0" font-size="12" fill="#f0f6fc" text-anchor="start">318.1M</text>
 <rect x="1077.0" y="571.0" width="11.8" height="10.0" rx="2" fill="#00a888"/>
 </g>
 <g data-node="hippocampus">
@@ -369,13 +369,13 @@
 <g data-node="basal_ganglia">
 <text x="28.0" y="866.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">Choosing</text>
 <text x="220.0" y="866.0" font-size="12" fill="#9198a1" text-anchor="start">basal ganglia (striatum: the policy and…</text>
-<text x="470.0" y="866.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">6.0M</text>
+<text x="470.0" y="866.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">6.6M</text>
 <text x="544.0" y="866.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
-<text x="618.0" y="866.0" font-size="12" fill="#f0f6fc" text-anchor="start">6.0M</text>
+<text x="618.0" y="866.0" font-size="12" fill="#f0f6fc" text-anchor="start">6.6M</text>
 <rect x="684.0" y="857.0" width="1.0" height="10.0" rx="2" fill="#00a888"/>
-<text x="863.0" y="866.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">9.0M</text>
+<text x="863.0" y="866.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">9.7M</text>
 <text x="937.0" y="866.0" font-size="12" fill="#f0f6fc" text-anchor="start">·</text>
-<text x="1011.0" y="866.0" font-size="12" fill="#f0f6fc" text-anchor="start">9.0M</text>
+<text x="1011.0" y="866.0" font-size="12" fill="#f0f6fc" text-anchor="start">9.7M</text>
 <rect x="1077.0" y="857.0" width="1.0" height="10.0" rx="2" fill="#00a888"/>
 </g>
 <text x="28.0" y="892.0" font-size="11" font-weight="700" fill="#9198a1" text-anchor="start">OUTPUT</text>
@@ -421,7 +421,7 @@
 <text x="544.0" y="1020.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">3.94B</text>
 <text x="618.0" y="1020.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">1.12B</text>
 <text x="684.0" y="1020.0" font-size="12" fill="#9198a1" text-anchor="start">all trainable; 78% inherited</text>
-<text x="863.0" y="1020.0" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">8.15B</text>
+<text x="863.0" y="1020.0" font-size="13" font-weight="700" fill="#f0f6fc" text-anchor="start">8.16B</text>
 <text x="937.0" y="1020.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">6.44B</text>
 <text x="1011.0" y="1020.0" font-size="12.5" font-weight="600" fill="#f0f6fc" text-anchor="start">1.72B</text>
 <text x="1077.0" y="1020.0" font-size="12" fill="#9198a1" text-anchor="start">all trainable; 79% inherited</text>

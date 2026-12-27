@@ -339,9 +339,12 @@ def _grow_trainer(trainer, kind: str, size: int, budget, seed: int):
                             layouts=MEMORY_LAYOUTS)
         cfg.width_norms = W.merged_norms(cfg, W.NORMS)
         W.NORMS.clear()
-    restarted = W._moments(getattr(trainer, "optimizer", None), changed)
+    # The narrative's moments too (it is trained beside the brain); the slow copy has none.
+    kept: dict = {}                               # 8-bit states the growth restarted, for the undo
+    restarted = W._moments(getattr(trainer, "optimizer", None), changed + side, kept)
 
     def undo() -> None:
+        W.narrow_moments(getattr(trainer, "optimizer", None), changed + side, kept)
         undo_model()
         if kind == "memory_width":
             W.take_back(side, side_norms)

@@ -507,6 +507,48 @@ def test_the_practice_life_learns_by_day_within_its_stretches():
                 assert torch.allclose(param, anchor + change, atol=1e-6)
 
 
+class _Silent(torch.optim.Optimizer):
+    """An optimizer that writes its weights without a word to autograd (as an 8-bit or a fused one
+    does): their version never moves."""
+
+    def __init__(self, params, lr=1e-2):
+        super().__init__(params, {"lr": lr})
+
+    @torch.no_grad()
+    def step(self, closure=None):
+        for group in self.param_groups:
+            for param in group["params"]:
+                param.data.add_(group["lr"])
+
+
+def test_a_change_no_version_shows_is_adopted_all_the_same():
+    brain = _brain()
+    day = _trained(brain, steps=3)
+    delta = {name: [d.clone() for d in group.delta] for name, group in day.groups.items()}
+    params = [p for group in day.groups.values() for p in group.params]
+    versions = [p._version for p in params]
+    _Silent(params).step()                                         # an optimizer: its step hook sees it
+    assert [p._version for p in params] == versions
+    assert len(day._touched) == len(params)
+    params[0].data.mul_(1.01)                                      # a write no hook sees: the values do
+    with torch.no_grad():
+        for group in day.groups.values():
+            day._adopt(group)
+    for name, group in day.groups.items():
+        for kept, now in zip(delta[name], group.delta):
+            assert torch.equal(kept, now)                          # the day's delta is still the day's
+        for param, anchor, change in zip(group.params, group.anchor, group.delta):
+            assert torch.allclose(param, anchor + change, atol=1e-6)
+    assert not day._touched
+    # Dropped, the day's delta goes and what the others changed stays.
+    expected = [(p.detach() - d).clone() for group in day.groups.values() for p, d in zip(group.params, group.delta)]
+    day.held["cerebellum"].rows.clear()
+    day.held["critic"].rows.clear()
+    assert not day.night()["kept"]
+    for param, wanted in zip(params, expected):
+        assert torch.allclose(param, wanted, atol=1e-6)
+
+
 def _living(tmp_path, *extra):
     import live_in_world
 

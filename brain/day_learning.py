@@ -67,6 +67,7 @@ import math
 import os
 import random
 import time
+import weakref
 from collections import deque
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -85,6 +86,9 @@ GROUPS = ("cerebellum", "critic")
 SUFFIX = ".day.pt"
 #: Its format; a sidecar of another is let go.
 VERSION = 1
+#: Every this many elements of a large parameter are compared when the day looks whether something
+#: else changed it (``DayLearner._adopt``); a parameter of up to ``WHOLE`` elements is compared whole.
+SAMPLE, WHOLE = 97, 65536
 
 
 @dataclass
@@ -288,7 +292,11 @@ class DayLearner:
         #: a session steps whenever a step is due (a conversation: no world waits).
         self.paced = False
         self.groups: Dict[str, _Group] = {}
+        #: Parameters of ours another optimizer stepped since the day last looked (``_watch``).
+        self._touched: set = set()
+        self._hook = None
         self._bind()
+        self._watch()
         #: What earlier nights folded into the weights and no checkpoint has saved yet (the night
         #: saved nothing, or was abandoned): ``{group: {"delta", "anchor", "live"}}``, kept beside
         #: the checkpoint so that a restart on that checkpoint takes it back (``restore``).
@@ -401,17 +409,80 @@ class DayLearner:
         self._clear_buffer()
         self.began = time.time()
 
+    def _watch(self) -> None:
+        """See every optimizer step from now on (``torch.optim``'s global step hook, held by a weak
+        reference, as ``brain/offload.py`` does): a step of another optimizer over a parameter of
+        ours (the Mind's policy, the infancy's trainer) is noted (``_touched``), whatever the
+        optimizer: an 8-bit or fused one writes its weights without moving their version."""
+        from torch.optim.optimizer import register_optimizer_step_post_hook
+
+        mine = weakref.ref(self)
+
+        def stepped(optimizer, args, kwargs) -> None:
+            learner = mine()
+            if learner is not None:
+                learner._stepped(optimizer)
+
+        self._hook = register_optimizer_step_post_hook(stepped)
+
+    def _stepped(self, optimizer) -> None:
+        """After ``optimizer`` stepped: the parameters of ours it holds are noted as changed by
+        something else (the day's own optimizers step the deltas, never the parameters)."""
+        ours = {id(p) for group in self.groups.values() for p in group.params}
+        for group in getattr(optimizer, "param_groups", ()):
+            for param in group.get("params", ()):
+                if id(param) in ours:
+                    self._touched.add(id(param))
+
+    def __del__(self):
+        hook = getattr(self, "_hook", None)
+        if hook is not None:
+            hook.remove()
+
+    @staticmethod
+    def _differs(left: torch.Tensor, right: torch.Tensor) -> bool:
+        """Whether two tensors of one shape differ: compared whole up to ``WHOLE`` elements, else
+        every ``SAMPLE``-th element (an optimizer's step moves nearly every one)."""
+        a, b = left.detach().reshape(-1), right.detach().reshape(-1)
+        if a.numel() > WHOLE:
+            a, b = a[::SAMPLE], b[::SAMPLE]
+        return not torch.equal(a, b)
+
+    def _moved(self, group: _Group, index: int) -> bool:
+        """Whether something other than the day changed a parameter since the day last wrote it:
+        its version moved (an in-place write autograd saw), an optimizer stepped it (``_touched``),
+        or its values are no longer what the day left (``master = anchor + delta``, exactly as
+        the day computed it; for a parameter held at another precision, its float32 copy cast
+        back), so that no optimizer and no write can change it unseen."""
+        param, master = group.params[index], group.master[index]
+        if param._version != group.written[index] or id(param) in self._touched:
+            return True
+        if master.data_ptr() != param.data_ptr():
+            return self._differs(param, master.to(param.dtype))
+        anchor, delta = group.anchor[index].reshape(-1), group.delta[index].reshape(-1)
+        if anchor.numel() > WHOLE:
+            anchor, delta = anchor[::SAMPLE], delta[::SAMPLE]
+        return self._differs(master.detach().reshape(-1)[::SAMPLE] if master.numel() > WHOLE else master,
+                             anchor + delta)
+
     def _adopt(self, group: _Group) -> None:
         """(No grad.) Where something else changed a parameter since the day last wrote it (the
-        Mind's policy learning from turns, the infancy's trainer, a night's load), the change is
-        the night's weights', not the day's: a float32 copy takes the parameter again and the
-        anchor moves with it (``anchor = master - delta``), so the delta stays what the day did."""
+        Mind's policy learning from turns, the infancy's trainer, a night's load: ``_moved``), the
+        change is the night's weights', not the day's: a float32 copy takes the parameter again
+        and the anchor moves with it (``anchor = master - delta``), so the delta stays what the
+        day did. The weights are then made again from the two (``master = anchor + delta``, within
+        a rounding of what they were), so that what the day left holds exactly again."""
         for index, (param, master) in enumerate(zip(group.params, group.master)):
-            if param._version != group.written[index]:
+            if self._moved(group, index):
+                anchor, delta = group.anchor[index], group.delta[index]
                 if master.data_ptr() != param.data_ptr():
                     master.copy_(param.detach().float())
-                torch.sub(master.detach(), group.delta[index], out=group.anchor[index])
+                torch.sub(master.detach(), delta, out=anchor)
+                torch.add(anchor, delta, out=master)
+                if master.data_ptr() != param.data_ptr():
+                    param.copy_(master.to(param.dtype))
                 group.written[index] = param._version
+                self._touched.discard(id(param))
 
     def size(self) -> Dict[str, float]:
         """The delta's norm per group as a share of the norm of the weights the night left."""
@@ -720,6 +791,9 @@ class DayLearner:
         the weights as they are. Returns the decision with its numbers (a ``night`` row's
         ``report``: ``kept``, ``dropped``, ``errors``, ``delta``, ``steps``...), its ``summary`` in
         words, and ``kept`` (whether anything kept changed the brain)."""
+        with torch.no_grad():                      # the night's weights as they are now
+            for group in self.groups.values():
+                self._adopt(group)
         errors = self.held_out_errors()
         size = self.size()
         kept, dropped, why = [], [], {}
@@ -913,6 +987,8 @@ class DayLearner:
             target.copy_(value)
         for master, anchor, value in zip(group.master, group.anchor, group.delta):
             torch.sub(master.detach(), value, out=anchor)
+            torch.add(anchor, value, out=master)                # what the day left, exactly
+        self._commit(group)
         group.anchor_print = str(today.get("anchor") or group.anchor_print)
         group.reference = float(today.get("reference") or group.reference)
         group.written = [p._version for p in group.params]

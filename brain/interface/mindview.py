@@ -103,6 +103,7 @@ EDGES: List[List[str]] = [
     ["basal_ganglia", "thalamus"],
     ["hypothalamus", "brainstem"],                # the regulated drives, next moment
     ["hypothalamus", "basal_ganglia"],            # drives and felt needs pull on choosing
+    ["prefrontal_cortex", "basal_ganglia"],       # the striatum values each option the workspace holds
     # asking and speaking
     ["visual_cortex", "inquiry"], ["prefrontal_cortex", "language_production"],
     # only a conversation's loop (LIVE_EDGES)
@@ -139,6 +140,7 @@ EMBODIED_EDGES: List[List[str]] = [
     ["hippocampus", "motor_cortex"], ["scene_cortex", "motor_cortex"],
     ["scene_cortex", "cerebellum"],               # the efference model reads the things and body
     ["hypothalamus", "motor_cortex"],             # drives and felt needs pull on acting
+    ["basal_ganglia", "motor_cortex"],            # those values join the motor cortex's choice of target
     # the action sent, as the world answers it: its efference copy, next moment
     ["motor_cortex", "cerebellum"], ["motor_cortex", "scene_cortex"],
 ]

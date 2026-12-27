@@ -6,6 +6,11 @@
 * made again from its config and loaded, it computes what the widened one did;
 * a trainer's brain widens with its slow copy, narrative, optimizer moments and stores; it trains
   after, and its new channels learn; undone, it is exactly as it was;
+* every tensor with an axis of the width grows, wherever it sits (found, not listed): grown past a
+  training head's rank (``nn.HEAD_RANK``), the brain, its slow copy, its narrative and the trainer's
+  own banks have exactly the tensors a brain and trainer made at the new width have, the full heads
+  made rank-wide pairs that compute what they did and are trained in their place; 8-bit optimizer
+  state (bitsandbytes' codes and code maps) restarts rather than being laid out as a moment;
 * a width that is not wider, or whose heads do not divide, is refused.
 """
 
@@ -32,11 +37,11 @@ from brain.training import LifespanTrainer  # noqa: E402
 
 
 @contextlib.contextmanager
-def tiny256():
-    """The brain map's tiny brain at width 256 (its donor's hidden size 256, four heads)."""
+def tiny256(size: int = 256):
+    """The brain map's tiny brain at width ``size`` (its donor's hidden size the same, four heads)."""
     donor, tiny = dict(brain_map.TINY_DONOR), dict(brain_map.TINY)
-    brain_map.TINY_DONOR["hidden"] = 256
-    brain_map.TINY.update(model_dim=256, transformer_heads=4)
+    brain_map.TINY_DONOR["hidden"] = size
+    brain_map.TINY.update(model_dim=size, transformer_heads=4)
     try:
         with brain_map.preset_config("tiny") as (cfg, _):
             yield cfg
@@ -101,6 +106,90 @@ def trainer():
     return LifespanTrainer(Brain(cfg), cfg, torch.device("cpu"), total_steps=50, curriculum=Curriculum(cfg))
 
 
+def shapes(module) -> dict:
+    return {k: tuple(v.shape) for k, v in module.state_dict().items()}
+
+
+def test_every_region_grown_past_a_heads_rank_is_what_a_brain_made_that_wide_is():
+    """The brain map's tiny brain (every region: senses, a body and its striatum's option values,
+    the readout's heads, the world model's critic) from 64 to 192, past the 128 a training head is
+    full up to: every tensor is the one a brain made at 192 has, by name and shape."""
+    from brain.nn import HEAD_RANK
+
+    with tiny256(64) as cfg:
+        torch.manual_seed(0)
+        model = Brain(cfg).eval()
+        assert isinstance(model.cerebellum.contrast, torch.nn.Linear) and 64 < HEAD_RANK < 192
+        assert model.basal_ganglia.option_key.in_features == 64
+        wide, _, undo = width.widen_brain(model, cfg, 192)          # computes what it did, or refused
+        assert shapes(model) == shapes(Brain(wide))
+        assert sorted(name for _, name, _, _ in undo.swapped) == ["audio", "contrast", "slots", "text"]
+        assert isinstance(model.cerebellum.contrast, torch.nn.Sequential)
+        undo()
+        assert isinstance(model.cerebellum.contrast, torch.nn.Linear) and cfg.model_dim == 64
+
+
+def test_every_tensor_at_the_width_grows_wherever_it_sits(trainer, text_dir):
+    """A trainer from 64 to 192: its brain, slow copy, narrative and own banks (found, not listed)
+    have the tensors a trainer made at 192 has; the optimizer trains exactly the brain's parameters,
+    the pairs where their full heads were; undone, everything is as it was; grown again, it trains."""
+    from brain.data import TextCorpusDataset
+    from torch.utils.data import DataLoader
+
+    rows = iter(DataLoader(TextCorpusDataset(text_dir, trainer.cfg, sequence_length=2), batch_size=2))
+    trainer.step("text", next(rows))
+    before = {k: v.clone() for k, v in trainer.model.state_dict().items()}
+    moments = {id(p): {k: v.clone() for k, v in s.items() if torch.is_tensor(v)}
+               for p, s in trainer.optimizer.state.items()}
+    names = list(trainer._group_names)
+    held = {name: shapes(module) for name, module in width.held_modules(trainer)}
+    assert set(held) >= {"world_queue", "readout_queues.text", "audiovisual_queue", "grounding_queue"}
+    growth = width.widen(trainer, 192)
+    wide = dataclasses.replace(trainer.cfg)
+    torch.manual_seed(0)
+    made = LifespanTrainer(Brain(wide), wide, torch.device("cpu"), total_steps=50, curriculum=Curriculum(wide))
+    assert shapes(trainer.model) == shapes(made.model)
+    assert shapes(trainer.target) == shapes(made.target) and shapes(trainer.narrative) == shapes(made.narrative)
+    assert {n: shapes(m) for n, m in width.held_modules(trainer)} == {n: shapes(m) for n, m in width.held_modules(made)}
+    trained = [p for g in trainer.optimizer.param_groups for p in g["params"]]
+    assert len(trained) == len({id(p) for p in trained})
+    assert {id(p) for p in trained} == {id(p) for p in trainer.model.parameters() if p.requires_grad} | {
+        id(p) for p in trainer.narrative.parameters() if p.requires_grad}
+    assert trainer._group_names == made._group_names
+    growth.take_back()
+    assert set(trainer.model.state_dict()) == set(before)
+    assert all(torch.equal(before[k], v) for k, v in trainer.model.state_dict().items())
+    assert {name: shapes(module) for name, module in width.held_modules(trainer)} == held
+    assert list(trainer._group_names) == names
+    again = {id(p): s for p, s in trainer.optimizer.state.items()}
+    assert again.keys() == moments.keys() and all(
+        torch.equal(v, again[i][k]) for i, kept in moments.items() for k, v in kept.items())
+    width.widen(trainer, 192)
+    for _ in range(2):
+        assert torch.isfinite(torch.tensor(trainer.step("text", next(rows))["loss"]))
+
+
+def eight_bit(p) -> dict:
+    """A parameter's state as bitsandbytes keeps it: codes into a code map, each block of 256 scaled."""
+    blocks = (p.numel() + 255) // 256
+    return {"step": 1, "state1": torch.zeros(p.shape, dtype=torch.uint8), "state2": torch.zeros(p.shape, dtype=torch.uint8),
+            "qmap1": torch.randn(256), "qmap2": torch.rand(256), "absmax1": torch.rand(blocks), "absmax2": torch.rand(blocks)}
+
+
+def test_an_8bit_state_restarts_rather_than_being_laid_out_as_a_moment(trainer):
+    """bitsandbytes keeps a parameter's moments as 8-bit codes into a code map, scaled per block
+    (``brain/optim.py``): none of it is a moment of the parameter's shape to lay out, so it restarts.
+    Undone after a step made it a state at the wider shape, that state cannot be narrowed (its codes
+    would, its blocks' scales would not): it goes, and the state it had comes back as it was."""
+    p = trainer.model.language_production.embedding.weight
+    trainer.optimizer.state[p] = had = eight_bit(p)
+    growth = width.widen(trainer, 96)
+    assert growth.restarted == 1 and p not in trainer.optimizer.state and "8-bit" in growth.detail
+    trainer.optimizer.state[p] = eight_bit(p)                   # what a step at 96 would leave
+    growth.take_back()
+    assert trainer.optimizer.state[p] is had and had["state1"].shape == p.shape
+
+
 def test_a_trainer_widens_trains_and_its_new_channels_learn(trainer, text_dir):
     from brain.data import TextCorpusDataset
     from brain.memory import EpisodicStore
@@ -127,6 +216,8 @@ def test_a_trainer_widens_trains_and_its_new_channels_learn(trainer, text_dir):
     assert trainer.cfg.model_dim == 64 and store.dim == 64
     after = trainer.model.state_dict()
     assert set(after) == set(before) and all(after[k].shape == before[k].shape for k in before)
+    # Undone (the continuity guard's way), the night trains on: its sizes and moments as they were.
+    assert torch.isfinite(torch.tensor(trainer.step("text", next(rows))["loss"]))
 
 
 def test_undone_before_training_it_is_exactly_as_it_was(trainer):
