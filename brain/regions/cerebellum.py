@@ -77,12 +77,18 @@ class Cerebellum(nn.Module):
 
             self.contrast = projection_head(dim)
         # The pons: the moment as perceived (the workspace's readout) into what the forward model
-        # reads, beside the trace. Zero, so a brain computes what it did until it learns a use for
-        # it; drawn from a generator of its own all the same, so every other weight is as it was.
+        # reads, beside the trace. In a wide brain through a bottleneck (``HEAD_RANK``): a full
+        # matrix there cost the 16 GB preset more than it had, and what the next moment takes from
+        # this one is little. Its last matrix is zero, so a brain computes what it did until it
+        # learns a use for it; drawn from a generator of its own, so every other weight is as it was.
+        from ..nn import HEAD_RANK
+
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed((torch.initial_seed() + 0x9055) % 2**63)
-            self.pons = nn.Linear(dim, cfg.memory_dim, bias=False)
-        nn.init.zeros_(self.pons.weight)
+            self.pons = (nn.Linear(dim, cfg.memory_dim, bias=False) if dim <= HEAD_RANK else
+                         nn.Sequential(nn.Linear(dim, HEAD_RANK, bias=False),
+                                       nn.Linear(HEAD_RANK, cfg.memory_dim, bias=False)))
+        nn.init.zeros_((self.pons if isinstance(self.pons, nn.Linear) else self.pons[-1]).weight)
 
     #: How strongly the forward model's weight matrices (and the pons's) shrink, per unit of the
     #: learning rate, on top of the optimizer's own decay (``LifespanTrainer._shrink_forward_model``).
@@ -102,8 +108,8 @@ class Cerebellum(nn.Module):
         ``perceived`` (the workspace's readout of this moment, ``[batch, model_dim]``). The moment
         is read without its graph: the world model's error teaches the pons what to take from it,
         not how the moment is perceived."""
-        weight = self.pons.weight
-        return memory + self.pons(perceived.detach().to(weight.dtype)).to(memory.dtype)
+        dtype = next(self.pons.parameters()).dtype
+        return memory + self.pons(perceived.detach().to(dtype)).to(memory.dtype)
 
     def shrinking(self) -> list:
         """The weight matrices ``DECAY`` shrinks: the forward model's (its residual blocks and its

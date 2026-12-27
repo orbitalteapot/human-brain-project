@@ -412,8 +412,9 @@ QUIET_FOR_A_LIFE = ("default_mode.to_workspace.", "default_mode.to_choice.", "de
                     # the striatum's input from the moment's words, as the workspace holds them
                     "basal_ganglia.from_words.",
                     # the locus coeruleus's drive of arousal: a life that gains it feels what it
-                    # did until it learns one; and the pons (zero in a new brain too)
-                    "locus_coeruleus.arousal", "cerebellum.pons.")
+                    # did until it learns one; and the pons (zero in a new brain too), its last
+                    # matrix only in a wide brain (both zero would leave neither a gradient)
+                    "locus_coeruleus.arousal", "cerebellum.pons.weight", "cerebellum.pons.1.")
 
 
 def quiet_new_pathways(state_dict: Dict[str, torch.Tensor],

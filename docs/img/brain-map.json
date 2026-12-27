@@ -103,9 +103,9 @@
   "vocab_size": 248320
  },
  "totals": {
-  "parameters": 5067291398,
-  "trainable": 5067291398,
-  "grown": 1125570790,
+  "parameters": 5067913991,
+  "trainable": 5067913991,
+  "grown": 1126193383,
   "inherited": 3941720608,
   "frozen_in_brain": 0,
   "frozen_off_spark": 822700000,
@@ -4110,11 +4110,11 @@
    "band": "relay",
    "does": "surprise: arousal's anchor, gain on the workspace, exploration",
    "uncatalogued": false,
-   "parameters": 525,
-   "grown": 525,
+   "parameters": 526,
+   "grown": 526,
    "inherited": 0,
    "frozen": 0,
-   "trainable": 525,
+   "trainable": 526,
    "status": "grown",
    "where": "Spark",
    "stacks": [],
@@ -4129,6 +4129,12 @@
     },
     {
      "name": "integration",
+     "shape": [],
+     "parameters": 1,
+     "status": "grown"
+    },
+    {
+     "name": "arousal",
      "shape": [],
      "parameters": 1,
      "status": "grown"
@@ -4176,6 +4182,14 @@
      "describe": "",
      "parameters": 1,
      "status": "grown"
+    },
+    {
+     "path": "arousal",
+     "type": "Parameter",
+     "shape": [],
+     "describe": "",
+     "parameters": 1,
+     "status": "grown"
     }
    ]
   },
@@ -4188,11 +4202,11 @@
    "band": "self",
    "does": "predicts the next workspace; its error is surprise",
    "uncatalogued": false,
-   "parameters": 209008887,
-   "grown": 209008887,
+   "parameters": 209631479,
+   "grown": 209631479,
    "inherited": 0,
    "frozen": 0,
-   "trainable": 209008887,
+   "trainable": 209631479,
    "status": "grown",
    "where": "Spark",
    "stacks": [],
@@ -4426,6 +4440,24 @@
      "status": "grown"
     },
     {
+     "name": "pons.0.weight",
+     "shape": [
+      128,
+      2048
+     ],
+     "parameters": 262144,
+     "status": "grown"
+    },
+    {
+     "name": "pons.1.weight",
+     "shape": [
+      2816,
+      128
+     ],
+     "parameters": 360448,
+     "status": "grown"
+    },
+    {
      "name": "efference.null",
      "shape": [
       2816
@@ -4581,6 +4613,13 @@
      "type": "Sequential",
      "describe": "MLP 2048 \u2192 128 \u2192 2048",
      "parameters": 526336,
+     "status": "grown"
+    },
+    {
+     "path": "pons",
+     "type": "Sequential",
+     "describe": "MLP 2048 \u2192 128 \u2192 2816",
+     "parameters": 622592,
      "status": "grown"
     },
     {
@@ -9436,7 +9475,7 @@
   {
    "from": "hippocampus",
    "to": "cerebellum",
-   "via": "Cerebellum.predict_next_passive",
+   "via": "Cerebellum.reads",
    "arg": "memory",
    "delayed": false,
    "return": false,
@@ -9449,6 +9488,31 @@
     ],
     "2": [
      2816
+    ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "prefrontal_cortex",
+   "to": "cerebellum",
+   "via": "Cerebellum.reads",
+   "arg": "perceived",
+   "delayed": false,
+   "return": false,
+   "shape": [
+    2048
+   ],
+   "shapes": {
+    "1": [
+     2048
+    ],
+    "2": [
+     2048
     ]
    },
    "batched": true,
@@ -9925,6 +9989,25 @@
     "2": [
      2816
     ]
+   },
+   "batched": true,
+   "dtype": "float32",
+   "moments": [
+    1,
+    2
+   ]
+  },
+  {
+   "from": "locus_coeruleus",
+   "to": "amygdala",
+   "via": "Amygdala.appraise",
+   "arg": "arousal_drive",
+   "delayed": false,
+   "return": false,
+   "shape": [],
+   "shapes": {
+    "1": [],
+    "2": []
    },
    "batched": true,
    "dtype": "float32",
@@ -12954,6 +13037,15 @@
   },
   {
    "region": "cerebellum",
+   "via": "Cerebellum.reads",
+   "outputs": {
+    "out": [
+     2816
+    ]
+   }
+  },
+  {
+   "region": "cerebellum",
    "via": "Cerebellum.predict_next_passive",
    "outputs": {
     "out": [
@@ -13037,6 +13129,13 @@
   {
    "region": "locus_coeruleus",
    "via": "LocusCoeruleus.phasic",
+   "outputs": {
+    "out": []
+   }
+  },
+  {
+   "region": "locus_coeruleus",
+   "via": "LocusCoeruleus.arouse",
    "outputs": {
     "out": []
    }
@@ -13601,8 +13700,11 @@
     9,
     9
    ],
-   "hippocampus->cerebellum|Cerebellum.predict_next_passive|memory|0|0": [
+   "hippocampus->cerebellum|Cerebellum.reads|memory|0|0": [
     40
+   ],
+   "prefrontal_cortex->cerebellum|Cerebellum.reads|perceived|0|0": [
+    48
    ],
    "visual_cortex->association|AssociationCortex.ground_words_to_objects|object_slots|0|0": [
     4,
@@ -13661,6 +13763,7 @@
    "hippocampus->amygdala|Amygdala.appraise|memory|0|0": [
     40
    ],
+   "locus_coeruleus->amygdala|Amygdala.appraise|arousal_drive|0|0": [],
    "locus_coeruleus->amygdala|Amygdala.appraise|novelty|0|0": [],
    "vta->amygdala|Amygdala.appraise|goal_congruence|0|0": [],
    "anterior_cingulate->amygdala|Amygdala.appraise|certainty|0|0": [],
