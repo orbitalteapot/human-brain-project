@@ -240,6 +240,10 @@ def load(cache: Path):
     torch.manual_seed(0)
     brain = Brain(cfg)
     load_compatible(brain, payload["model"])
+    # And its self-loop's running scales, as the life carries them: a fresh loop is in its
+    # warm-up, where every felt surprise is the ordinary 0.5, so nothing the probes ask of it
+    # (noradrenaline after the unexpected) could follow its own surprise.
+    brain.self_system.load_state(payload.get("self_system", {}) or {})
     brain.eval()
     life = Life.from_checkpoint(payload, cfg, torch.device("cpu"), model=brain, target=False)
     return brain, life.narrative, cfg, payload, trained
