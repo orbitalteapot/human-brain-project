@@ -112,8 +112,9 @@ def shapes(module) -> dict:
 
 def test_every_region_grown_past_a_heads_rank_is_what_a_brain_made_that_wide_is():
     """The brain map's tiny brain (every region: senses, a body and its striatum's option values,
-    the readout's heads, the world model's critic) from 64 to 192, past the 128 a training head is
-    full up to: every tensor is the one a brain made at 192 has, by name and shape."""
+    the readout's heads, the world model's critic, the default mode's reading of the insula's
+    feeling) from 64 to 192, past the 128 a training head is full up to: every tensor is the one a
+    brain made at 192 has, by name and shape."""
     from brain.nn import HEAD_RANK
 
     with tiny256(64) as cfg:
@@ -123,7 +124,7 @@ def test_every_region_grown_past_a_heads_rank_is_what_a_brain_made_that_wide_is(
         assert model.basal_ganglia.option_key.in_features == 64
         wide, _, undo = width.widen_brain(model, cfg, 192)          # computes what it did, or refused
         assert shapes(model) == shapes(Brain(wide))
-        assert sorted(name for _, name, _, _ in undo.swapped) == ["audio", "contrast", "slots", "text"]
+        assert sorted(name for _, name, _, _ in undo.swapped) == ["audio", "contrast", "feeling", "slots", "text"]
         assert isinstance(model.cerebellum.contrast, torch.nn.Sequential)
         undo()
         assert isinstance(model.cerebellum.contrast, torch.nn.Linear) and cfg.model_dim == 64
