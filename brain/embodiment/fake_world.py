@@ -49,7 +49,7 @@ from typing import Deque, Dict, List, Optional, Tuple
 from world.api import (TICK_SECONDS, VERBS, Action, Body, Heard, Observation, Seen, Sound,
                        WorldClient)
 from world.geometry import wrap as _wrap
-from world.moods import Mood
+from world.moods import NEWS_SECONDS, SETTLE_SECONDS, Mood
 
 #: Where this fake had to choose a convention the contract does not fix. Each one is a
 #: thing to check when the brain meets the real world (``world/``).
@@ -168,7 +168,11 @@ class Person:
         self.active = True
         # >>> friendship: her mood (world/moods.py) on its own random stream, so the
         # room's draws are the same with it as without; the rest only with ``social``
-        self.mood = Mood.of(seed=1000 + int(getattr(world, "seed", 0)))
+        self.mood = Mood.of(seed=1000 + int(getattr(world, "seed", 0)),
+                            set_point=getattr(world, "temperament", None),
+                            news_seconds=getattr(world, "mood_news", None) or NEWS_SECONDS,
+                            answer_spacing=getattr(world, "mood_spacing", 0.0) or 0.0,
+                            settle_seconds=getattr(world, "mood_settle", None) or SETTLE_SECONDS)
         self.social = random.Random(2000 + int(getattr(world, "seed", 0)))
         self.reliability = 0.8               # how often she keeps her word
         self.asking: Optional[Dict[str, object]] = None     # a request she made of the being
@@ -404,10 +408,23 @@ class FakeWorld(WorldClient):
                  person: bool = True, person_moves: float = 0.02, chatter: float = 0.01,
                  mirror: str = "live", delay: int = 15, ambient: float = 0.38,
                  regrow: int = 50, things: Optional[Tuple[str, ...]] = None, depth: bool = False,
-                 social: bool = False, asks: float = 0.004):
+                 social: bool = False, asks: float = 0.004, temperament: Optional[float] = None,
+                 mood_news: Optional[float] = None, mood_spacing: float = 0.0,
+                 mood_settle: Optional[float] = None):
         self.rng = random.Random(seed)
         self.seed = seed
         self.social = social             # friendship: Ada's social life (her mood is always)
+        # Who she is: her resting mood (``temperament``, -1 .. 1; None: drawn as anyone's) and
+        # how often something unseen in her day moves it (``mood_news``, seconds; None: as
+        # anyone's). A room of a low or a moody Ada is how the being meets more moods than the
+        # mostly content one (world/moods.py).
+        self.temperament = temperament
+        self.mood_news = mood_news
+        # How long being answered takes to lift her again (``Mood.answer_spacing``; 0: every
+        # answer does, so a room where she talks all day keeps her near delight).
+        self.mood_spacing = mood_spacing
+        # How fast she comes back to her resting mood, seconds to halfway (None: as anyone).
+        self.mood_settle = mood_settle
         self.asks = asks                 # her chance per tick of asking the being for something
         self.size = size
         self.render = render

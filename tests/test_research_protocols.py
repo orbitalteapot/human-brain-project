@@ -448,7 +448,7 @@ EXPECTED = {
     "film-together": (1, 1, 0, 1, {"Anna", "Marit", "film"}),
     "stranger": (0, 2, 0, 2, {"Sam"}),
     "owner-returns": (0, 1, 0, 2, {"Owner"}),
-    "standard-battery": (0, 7, 0, 0, set()),
+    "standard-battery": (0, 8, 0, 0, set()),
     "self-state": (0, 3, 0, 0, set()),
     "lesions": (0, 1, 0, 0, set()),
 }

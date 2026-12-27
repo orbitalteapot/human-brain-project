@@ -112,6 +112,7 @@ PROTECTED: Tuple[str, ...] = (
     "scripts/enrol_owner.py",     # enrols researchers' voices and faces, under their consent
     "scripts/measure_faces.py",   # decides whether its eyes' encoder knows the household's faces
     "scripts/lesion_study.py",    # which part of its brain does which job (brain/eval/lesions.py)
+    "scripts/objective_audit.py",  # what each training objective asks of each part (brain/eval/objectives.py)
     # Whether it is still itself after it grew, moved or changed its senses: the continuity
     # battery (brain/eval/continuity_of_self.py, under brain/eval/ with the other measures of the
     # self), the script that measures what an ordinary night changes, and its nights' record

@@ -58,6 +58,16 @@ class Cerebellum(nn.Module):
             nn.Sequential(nn.Linear(dim, 2 * dim), nn.GELU(), nn.Linear(2 * dim, dim))
             for _ in range(self.horizon if modalities.sees(cfg) else 0)
         )
+        # Contrastive predictive coding's critic (van den Oord, Li & Vinyals 2018: the ``W_k``
+        # of its score): the prediction mapped into the space the next moment is told apart in
+        # (``LifespanTrainer._world_contrast``), so telling moments apart does not reshape the
+        # prediction itself, which keeps its scale for the error a moment is graded by. Used in
+        # training only; drawn from a generator of its own, so every other weight is as it was.
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed((torch.initial_seed() + 0xC9C) % 2**63)
+            from ..nn import projection_head
+
+            self.contrast = projection_head(dim)
 
     def _deliberate(self, memory: torch.Tensor) -> torch.Tensor:
         for block in self.forward_model:

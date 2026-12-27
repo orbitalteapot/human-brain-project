@@ -107,9 +107,10 @@ moments, varying one stream and holding the rest still.
 | `empathy` | how the person feels (bonds; empathy) | R² against her mood | 0 |
 | `selfother` | its own words from the same words said by another (temporoparietal junction) | nearest centroid, one left out | 0.5 |
 | `selfref` | "you are tired" moving its self-loop more than "Ada is tired" (default-mode self network; the self's cortex) | per pair | 0.5 |
+| `selfmodel` | its self-model predicting its own coming felt state: each tick's predictions matched to the beings' felt states (default mode; the self's cortex) | identification | 1/8 |
 | `continuity` | which life it is living: its narrative halfway matched to its narrative at the end (narrative; autobiographical) | identification | 1/8 |
 | `agency` | its own action from an external one: felt agency with its own efference copy against another's (parietal; agency) | per moment | 0.5 |
-| `learning` | how much a few lived steps teach it (dopamine) | share of its speech loss gone | 0 |
+| `learning` | how much a few steps of learning from a lived stretch teach its striatum what the body's choices were worth: only the striatum learning, from its own objective, scored on the values' differences from their mean (dopamine) | the error gone | 0 |
 | `surprise` | arousal rising when the next moment is another room's (noradrenaline) | per pair | 0.5 |
 | `gain` | seeing through heavy noise (acetylcholine) | identification of noisy views | 1/16 |
 
@@ -161,7 +162,127 @@ The findings use these thresholds, set in `lesions.py`:
 | **held redundantly** | only parts lesioned together (`a+b`) cost it |
 | **double dissociation** | A costs J and spares K (deficit < 0.10, or not significant), B costs K and spares J |
 
-## Results on the trained tiny brain
+## Results after the objectives (the third round)
+
+The rewired brain's study (below) found the senses leaving the workspace's readout, a nearly
+flat policy, and no job for the anterior cingulate, the temporoparietal junction, the self
+cortex, the default mode or the three nuclei. The training was then audited objective by
+objective and changed ([training.md](training.md#what-each-objective-asks-of-the-brain)): the
+readout is asked to carry each sense, with a cue-conflict moment; the world model's prediction
+is told apart from the other next moments; the covariance term counts only as far as a step can
+decorrelate; the striatum learns what the body's options are worth, taught by dopamine's error;
+the cingulate is asked to order its answers by how right they were; the rooms' people have more
+moods. The study was rerun on that training, at 300 and 900 rounds (2.01M parameters; 328 s and
+1,004 s of training). The 300-round brain is the study's ([`img/lesions.json`](img/lesions.json)
+and the heatmap, with the experiment's measures); the 900-round matrix is
+[`img/lesions-900.json`](img/lesions-900.json). Two probes are new or changed for it: `selfmodel`
+(the default mode's self-model) and `learning` (now the learning of value, dopamine's job, not
+of speech, which was Broca's).
+
+**What the intact brain does above chance**, before (the rewired brain's study) and after:
+
+| Probe | Its part | 300 before | 300 after | 900 before | 900 after | Chance |
+|---|---|---|---|---|---|---|
+| `see` | visual cortex | **0.28** | 0.09 | 0.19 | **0.34** | 0.06 |
+| `hear` | auditory cortex | 0.12 | 0.38 (interval from 0.12) | 0.19 | **0.62** | 0.13 |
+| `read` | reading | 0.25 | **0.50** | **0.54** | **0.58** | 0.08 |
+| `predict` | cerebellum | −0.13 | −0.29 | −0.31 | −0.39 | 0 |
+| `choose` | basal ganglia | **1.00** | **1.00** | **0.94** | **1.00** | 0.06 |
+| `drive` | hypothalamus | 0.00 | −0.00 | −0.00 | −0.00 | 0 |
+| `act` | motor cortex | **0.70** | **0.71** | **0.69** | **0.68** | 0.23 |
+| `feel` | insula | 0.16 | **0.28** | **0.66** | **0.50** | 0.06 |
+| `salience` | amygdala | 0.50 | 0.50 | **0.94** | 0.69 | 0.50 |
+| `monitor` | anterior cingulate | 0.57 | 0.42 | 0.60 | 0.60 | 0.50 |
+| `empathy` | temporoparietal junction | −3.80 | **0.28** | −3.96 | **0.44** | 0 |
+| `selfother` | temporoparietal junction | **1.00** | **0.85** | **1.00** | **1.00** | 0.50 |
+| `selfref` | self cortex, default mode | 0.60 | 0.70 | 0.40 | 0.00 | 0.50 |
+| `selfmodel` | self cortex, default mode | — | 0.06 | — | 0.14 | 0.13 |
+| `continuity` | self cortex, default mode, narrative | 0.31 | 0.00 | **0.50** | 0.13 | 0.13 |
+| `agency` | parietal cortex | **0.78** | **0.79** | **0.70** | **0.74** | 0.50 |
+| `learning` | dopamine | (speech) −0.01 | (value) −0.09 | (speech) **0.13** | (value) 0.01 | 0 |
+| `surprise` | noradrenaline | 0.44 | 0.44 | 0.50 | 0.38 | 0.50 |
+| `gain` | acetylcholine | 0.12 | 0.12 | 0.12 | **0.25** | 0.06 |
+
+(`speak` 0.17 and 0.13 and `recall` 0.02 and 0.04, at chance as before.)
+
+**Own jobs**, by the matrix's rule (q < 0.05, deficit ≥ 0.25, and 0.25 above its other deficits):
+
+| Part | 300 before | 300 after | 900 before | 900 after |
+|---|---|---|---|---|
+| visual cortex | — | — | — | **see** (1.00) |
+| auditory cortex | — | — | — | **hear** (1.00) |
+| reading | — | **read** (1.00) | **read** | **read** (1.00) |
+| insula | — | (feel 1.00, q ≥ 0.05) | **feel** | **feel** (1.00) |
+| amygdala | — | — | **salience** | — |
+| anterior cingulate | — | — | — | — |
+| parietal cortex | **agency** | **agency** (1.00) | **agency** | **agency** (1.00) |
+| temporoparietal junction | — | **empathy** (1.30) | — | **empathy** (1.43) |
+| self cortex, default mode | — | — | — | — |
+| dopamine, noradrenaline, acetylcholine | — | — | — | — |
+| basal ganglia | **choose** | **choose** | **choose** | **choose** |
+| motor cortex | **act** | **act** | **act** | **act** |
+
+The workspace is a hub (a global deficit at 900); the thalamus costs `see` and `hear` at 900 (it
+relays them); the scene cortex costs `act`; the cerebellum shares `agency` with the parietal cortex.
+
+**What it says.**
+
+- **The senses are back in the readout, and are the senses' jobs again.** At 900 rounds seeing,
+  hearing and reading are all above chance where hearing and seeing had fallen to chance, and
+  each is its own cortex's job. At 300 rounds reading is, hearing is near chance (its interval
+  starts at chance) and seeing is not: the readout's objective holds the senses better the longer
+  it trains, where without it they were lost the longer it trained.
+- **The temporoparietal junction has its own job**: reading how the person feels, at both
+  lengths (R² 0.28 and 0.44, from −3.8 and −4.0), lost entirely without it. Its reading had
+  saturated near +1 on rooms where Ada was delighted all day.
+- **The insula's felt state** is its own job at 900 rounds, as before.
+- **The anterior cingulate has none.** It is now asked to order its answers by how right they
+  were, and on the steps it trains on it partly does (its ranking loss is 0.47, where 0.69 is no
+  ordering at all), but on the probes' passages its confidence does not follow its accuracy
+  (0.42 and 0.60, at chance). In the
+  film's steps the ranking and the calibration objectives conflict (cosine −0.9): most answers
+  there are wrong alike.
+- **The self cortex and the default mode have none.** Their self-model does not tell the beings'
+  coming felt states apart (0.06 and 0.14 against 0.13), and statements about itself move its
+  self-loop less than statements about Ada (0.00 at 900). Their self-prediction loss is small
+  (0.003) because the felt state it predicts barely changes within a moment; their update is now
+  mostly the readout's objective reaching them through what they write into the workspace (the
+  audit: 0.62 and 0.70 of their update).
+- **The three nuclei have none**, each for a reason the audit or the code shows:
+  - dopamine: the striatum's values are now taught by its error (the VTA's update went from
+    2e-5 to 0.002), but a few steps of learning from a stretch do not lower the values' error
+    on which option was worth more (0.01 and −0.09, at chance), so there is nothing for a lesion
+    to take. Silencing it made the values worse in a check on the 300-round brain (−0.53 against
+    −0.09), which the matrix cannot count against an intact score at chance.
+  - noradrenaline and acetylcholine: their gains multiply a stream's tokens before the
+    workspace, which normalises each token before attending (a pre-norm transformer): a token's
+    scale cannot change what the readout reads. Knocking every such gain to zero left every
+    readout probe exactly as it was. And acetylcholine is read from the felt confidence the
+    probes' stimuli share, so it is the same for every one of them. `surprise` stays at chance:
+    the world model's prediction is still worse than the mean (`predict` −0.29 and −0.39), so
+    its error does not single out the unexpected moment.
+- **The policy is still nearly flat over the basal ganglia's eight actions** (its top action
+  0.17 at 300 and 0.14 at 900, as before): those actions have no consequence in training. Where
+  outcomes do differ, in what the body goes for, the striatum's values now count: food is worth
+  0.44 to 1.35 more than the other things in view. But they value it whether or not it is hungry
+  (0.04 to 0.05 more when hungry), so `drive` stays at 0; the motor cortex aims at food 88-93% of
+  the time either way. A hungry body still learns to walk to food and eat it
+  (`tests/test_embodiment.py`: 0.7-1.0 of the trials across seeds, a random policy 0.0).
+- **The world model** is still worse than the mean on the probes' day (`predict` −0.29 and
+  −0.39). Telling the next moment apart through a critic of its own kept its predictions' scale
+  (scored on the prediction itself, the contrast had pushed it to −0.9 to −1.4), but it did not
+  lift it above the mean.
+
+**Does a self region change which choice wins?** At 900 rounds the insula changes the basal
+ganglia's winner in 7% of moments and its lean by 0.002; every other self region and nucleus in
+at most 1%.
+
+**The experiment's measures** (300 rounds, after): self-state, awareness and self/other at
+chance; drift with no rise; the embodied sense of agency and ownership pass and are carried by
+the parietal cortex; recognising its own voice is carried by the auditory cortex and the insula;
+the positive control finds the effect (0.70) and loses it with the insula.
+
+## Results on the rewired brain, before the objectives
 
 These are results on the rewired brain ([brain-anatomy.md](brain-anatomy.md)): 28 regions,
 1.98M parameters, the self in its own regions, and three neuromodulators. It was trained as
@@ -175,10 +296,9 @@ and one of speech. Three lengths were trained side by side on the shared machine
 | 900 | 1,490 s | 1,624 s |
 | 1,500 | 2,332 s | 1,494 s |
 
-The 300-round brain is the study's: [`img/lesions.json`](img/lesions.json) and the heatmap.
-The longer runs are in [`img/lesions-900.json`](img/lesions-900.json) and
-[`img/lesions-1500.json`](img/lesions-1500.json). The 900-round run's embodied measures
-predate the fix that reads agency through the parietal cortex (below).
+Their JSON was replaced by the third round's at 300 and 900 rounds;
+[`img/lesions-1500.json`](img/lesions-1500.json) is still this round's. The 900-round run's
+embodied measures predate the fix that reads agency through the parietal cortex (below).
 
 **Which jobs the intact brain does above chance**, at each length (the intact score, its 95%
 interval when above chance, and chance):
@@ -321,17 +441,29 @@ far a choice leaned. But it does so in a policy that has almost no preference to
 | | Old wiring | New wiring |
 |---|---|---|
 | Measurable jobs | see, hear, read, choose, act, feel, agency | see, choose, act, selfother, agency |
-| Hearing, reading | own jobs (0.94, 0.83) | at chance (0.12, 0.25) |
+| Hearing, reading | own jobs (0.94, 0.83) | at chance (0.12, 0.25): not the rewiring (below) |
 | The felt state | held redundantly by the self and the thalamus (0.47) | at chance at 300; the insula's alone from 900 |
 | Agency | the cerebellum's, though the table said the self's | the parietal cortex's own job, shared with the cerebellum |
 | Telling its words from another's | waiting for a part | 1.00, carried by the workspace and the scene, not the temporoparietal junction |
 | Does a self part change which action wins? | no part did | 3% at 300 rounds (insula, anterior cingulate), 10 to 58% at 900 to 1,500 in a nearly flat policy |
 
+**Why hearing and reading fell: not the rewiring.** Both wirings were trained again under the
+same loop, rooms and seed, the readout's identification measured every 50 rounds. Both start at
+1.0 (a random readout keeps everything) and lose the senses as they train: by round 300 the old
+wiring's readout told voices, passages and views apart at 0.31, 0.08 and 0.13, the new wiring's
+at 0.50, 0.42 and 0.31. At every level below the readout (each sense's own latent, the
+workspace's own tokens of it) both stayed at 1.00. Knocking out what the rewiring added on the
+way in (noradrenaline's and acetylcholine's gains) changed nothing; the insula's relay passes the
+thalamus's vector as it is, and the token order is the one it was. The first study's 0.94 and
+0.83 were one run of a readout that nothing held: the objective audit found nothing asking it to
+keep the senses (training.md), and the third round's objective does.
+
 ## The experiment's measures under lesions
 
 Do the experiment's measures see the parts they should, and ignore the parts they should not?
 Each measure was run through `brain/research/batteries.py` on a fresh session, intact and under
-twelve lesions, on the 300-round brain. A row is **pass** when the measure moved as it should.
+twelve lesions, on the rewired brain's 300-round brain (the third round's are summarised above,
+and its rows are in [`img/lesions.json`](img/lesions.json)). A row is **pass** when the measure moved as it should.
 "Moved" means its verdict changed, or its number moved by more than 0.2. A row is
 **untestable** when the measure should have changed but the intact brain was at chance, so
 there was nothing to lose.
@@ -406,6 +538,18 @@ In the second round, on the new wiring:
 | No probe could say whether a part changes which choice wins | | `choices` beside the matrix: flips and lean | `tests/test_lesions.py` |
 | The embodied measures' agency was not the parietal cortex's | they made the comparison themselves | they compare through the parietal cortex; the harness silences a region's static methods too | `tests/test_lesions.py` |
 | `carried_by` called a failing or at-chance result "not theirs", or even the insula's when a lesion moved its p | | nothing above chance to carry, first | `tests/test_lesions.py` |
+
+In the third round, on the training (training.md):
+
+| Found | What it was | Done | Test |
+|---|---|---|---|
+| Hearing and reading at chance at 300 rounds after the rewiring | not the rewiring: the same loss under the same training on the old wiring (above) | the readout's objective | `tests/test_objectives.py` |
+| The senses lost from the readout as training lengthens | nothing asked the readout to keep them, and in a world the scene says what is in view and what was said | `readout_senses`, with a cue-conflict moment | `tests/test_objectives.py` |
+| The world model near-constant | a smooth-L1 target met by the average moment | `world_contrast`, through a critic of its own | `tests/test_objectives.py`, `tests/test_anatomy.py` |
+| The policy flat, hunger not steering aim | one reward per step for every action; the basal ganglia had no say in what the body went for | the striatum's values of the body's options, taught by dopamine's error | `tests/test_objectives.py`, `tests/test_embodiment.py` |
+| Empathy below the mean | her mood delighted all day in the rooms it trained in | rooms of four temperaments, habituating lifts | `tests/test_objectives.py` |
+| `learning` measured speech's learning | Broca's job, not dopamine's | the learning of value | `tests/test_lesions.py` |
+| The neuromodulators' gains inert | a gain on a token before a pre-norm workspace cannot change what it reads | not done: found, reported here | |
 
 ## What a tiny brain can and cannot show
 

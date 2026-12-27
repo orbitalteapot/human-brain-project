@@ -106,6 +106,17 @@ class PrefrontalCortex(nn.Module):
             name = "percepts-first" if getattr(self.workspace, "causal", False) else "legacy"
         self.order_name = name
         self.order = WORKSPACE_ORDERS[name]
+        # What the readout must carry of each sense (``LifespanTrainer._readout_senses``): one
+        # head per sense stream it has, the readout mapped into that sense's own space. Used in
+        # training only; drawn from a generator of its own, so every other weight of a new
+        # brain is what it was.
+        senses = (("slots",) if modalities.sees(cfg) else ()) + \
+            (("audio",) if modalities.hears(cfg) else ()) + ("text",)
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed((torch.initial_seed() + 0x5E) % 2**63)
+            from ..nn import projection_head
+
+            self.readout_heads = nn.ModuleDict({stream: projection_head(dim) for stream in senses})
 
     def _tagged(self, tokens: torch.Tensor, stream: str) -> torch.Tensor:
         index = self.STREAMS.index(stream)

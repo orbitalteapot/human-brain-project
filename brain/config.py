@@ -356,6 +356,20 @@ class Config:
     # the objectives that build the representation attention is spent on.
     policy_weight: float = 0.05
     inquiry_weight: float = 0.05
+    # The hypothalamus's forecast of how much progress a situation affords, against the
+    # progress then measured (``LifespanTrainer.media_step``'s ``drive`` objective). It was
+    # a literal 0.05 in the step; now a setting like the others.
+    drive_forecast_weight: float = 0.05
+    # What the workspace's readout must carry of each sense (``LifespanTrainer._readout_senses``):
+    # the readout tells its moments apart by what each sense brought, contrastively. Without it
+    # the readout kept the slow scene and lost the senses (docs/lesions.md).
+    readout_senses_weight: float = 1.0
+    # The world model's prediction told apart from the other next moments (contrastive predictive
+    # coding): a world model that predicts the average moment pays for it.
+    world_contrast_weight: float = 0.25
+    # The anterior cingulate's confidence ordering its answers as their correctness does
+    # (``LifespanTrainer._confidence_ranking``): metacognitive sensitivity beside calibration.
+    confidence_ranking_weight: float = 0.10
 
     # Introspection (``brain/selfhood/introspection.py``, ``docs/introspection.md``).
     # On this fraction of training moments, row by row, one stream entering the
@@ -402,6 +416,9 @@ class Config:
     # (``world/sensors.py``: ideal, current, optimus_like); "" for the ideal senses.
     body_sensors: str = ""
     motor_weight: float = 0.10       # the actor-critic objective over its own actions
+    # The striatum's values of what the body could aim at, taught by dopamine's error
+    # (``brain/embodiment/objective.py``'s ``_striatum``).
+    striatum_weight: float = 0.5
     efference_weight: float = 0.10   # the cerebellum's prediction from its efference copy
     imitation_weight: float = 0.50   # copying the caregiver, while one guides it
     motor_entropy: float = 0.01

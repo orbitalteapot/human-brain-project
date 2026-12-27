@@ -417,12 +417,14 @@ def test_a_brain_gains_a_body_keeping_its_core(tmp_path, capsys):
     loaded, skipped, missing = load_compatible(body, payload["model"])
     # A body brings its own regions and the parts of others that read it: the parietal
     # cortex's input from its efference copy, the temporoparietal junction's reading of
-    # how someone feels (docs/brain-anatomy.md).
+    # how someone feels (docs/brain-anatomy.md), the striatum's values of what the body could
+    # aim at (docs/training.md).
     assert not skipped and all(m.startswith(("scene_cortex.", "motor_cortex.",
                                              "cerebellum.efference.",
                                              "social.",                       # friendship
                                              "parietal.efference_in.",
-                                             "temporoparietal.feeling")) for m in missing)
+                                             "temporoparietal.feeling",
+                                             "basal_ganglia.option_")) for m in missing)
     assert "GAINS scene" in capsys.readouterr().out
 
 

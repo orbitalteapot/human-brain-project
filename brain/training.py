@@ -46,8 +46,11 @@ from .hardware import optimizer_state_bytes
 from .data.tokenizer import ByteTokenizer, tokenizer_for
 from .ema import EmaTarget
 from .losses import (
+    NegativeQueue,
     PairedQueue,
     bits_per_byte,
+    contrastive_loss,
+    decorrelatable_share,
     effective_rank,
     masked_contrastive_loss,
     masked_reconstruction_loss,
@@ -263,6 +266,13 @@ class LifespanTrainer:
         self.grounding_queue = (
             PairedQueue(cfg.model_dim, cfg.negative_queue_size).to(device)
             if self.sees else None)
+        # Past moments' senses, the readout's negatives (``_readout_senses``), and past next
+        # moments, the world model's (``_world_contrast``): one bank each, filled on a generator
+        # of their own, so the trainer's random draws are what they were.
+        with torch.random.fork_rng(devices=[]):
+            self.readout_queues = {stream: NegativeQueue(cfg.model_dim, cfg.negative_queue_size).to(device)
+                                   for stream in ("slots", "audio", "text")}
+            self.world_queue = NegativeQueue(cfg.model_dim, cfg.negative_queue_size).to(device)
 
         groups = parameter_groups(self.model, cfg.weight_decay)
         groups[0]["params"] += [
@@ -323,6 +333,10 @@ class LifespanTrainer:
         self.steps = 0
         self.drives: Optional[torch.Tensor] = None
         self.metrics: Dict[str, float] = {}
+        # Each objective's scale by name (``objective_total``): empty, every one counts as
+        # weighted. The step's named objectives, while it optimizes (``_optimize_terms``).
+        self.objective_scale: Dict[str, float] = {}
+        self.objective_terms: Optional[Dict[str, torch.Tensor]] = None
 
         # Where each film has got to: stream id -> (next expected chunk, memory,
         # narrative state). This is what lets the being watch a film *as a film* rather
@@ -521,6 +535,30 @@ class LifespanTrainer:
             text_padding=text_padding,
             **embodied.target_tokens(regions, kwargs.get("world")),   # embodiment
         )["latent"]
+
+    def objective_total(self, terms: Dict[str, torch.Tensor]) -> torch.Tensor:
+        """The loss a step optimizes: its named, weighted objectives summed, each times its
+        ``objective_scale`` (1 unless set: the objective audit's fork-run ablation sets one to 0,
+        ``brain/eval/objectives.py``). ``"*"`` in it scales every objective it does not name."""
+        scale = self.objective_scale
+        default = scale.get("*")
+        total = None
+        for name, value in terms.items():
+            factor = scale[name] if name in scale else default
+            weighted = value * float(factor) if factor is not None else value
+            total = weighted if total is None else total + weighted
+        if total is None:
+            return torch.zeros((), device=self.device)
+        return total
+
+    def _optimize_terms(self, loss: torch.Tensor, terms: Dict[str, torch.Tensor]) -> float:
+        """``_optimize``, with the step's named objectives (``objective_terms``) held while it
+        runs, for whatever watches the step (the objective audit wraps ``_optimize``)."""
+        self.objective_terms = terms
+        try:
+            return self._optimize(loss)
+        finally:
+            self.objective_terms = None
 
     def _optimize(self, loss: torch.Tensor) -> float:
         """Backpropagate ``loss`` and take one optimizer step: the gradients unscaled, clipped to
@@ -1157,6 +1195,8 @@ class LifespanTrainer:
 
         totals: Dict[str, torch.Tensor] = {}
         states = []
+        unseens = []           # per window: rows shown another row's content (None: none)
+        crossed = None         # the readout's cue-conflict moment (``_crossed``)
         self_observations = []
         # Carried across windows and across steps, like the memory trace: how the being
         # was a moment ago is part of how it perceives the next moment.
@@ -1196,30 +1236,35 @@ class LifespanTrainer:
                 planted_in = (planting.planted_in(self.model.prefrontal_cortex)
                               if planting is not None else nullcontext())
                 window_drives.append(drives.detach())
+                window_inputs = dict(
+                    video=None if video is None else video[:, index].to(dtype),
+                    audio=None if audio is None else audio[:, index].to(dtype),
+                    text=text[:, index],
+                    sensors=sensors[:, index].to(dtype),
+                    telemetry=telemetry.to(dtype),
+                    drives=drives.to(dtype),
+                    age_fraction=age.to(dtype),
+                    language_gate=gate,
+                    memory=memory,
+                    episodic_store=store,
+                    narrative=narrative,
+                    # The self-state measured at the *previous* window. It has to be the
+                    # previous one: the current window's surprise is not knowable until
+                    # after it has been perceived, and feeding a state derived from this
+                    # step's own output would close a loop with no time in it.
+                    interoception=self_state,
+                    affect_gain=affect_gain,
+                    decode_visual=True,
+                    **({"features": sources.window(features, index)} if self.borrowed else {}),
+                    previous=previous,                                   # connectome
+                    **embodied.window(batch, index, self.device),        # embodiment
+                )
                 with planted_in:
-                    current = perceive(
-                        video=None if video is None else video[:, index].to(dtype),
-                        audio=None if audio is None else audio[:, index].to(dtype),
-                        text=text[:, index],
-                        sensors=sensors[:, index].to(dtype),
-                        telemetry=telemetry.to(dtype),
-                        drives=drives.to(dtype),
-                        age_fraction=age.to(dtype),
-                        language_gate=gate,
-                        memory=memory,
-                        episodic_store=store,
-                        narrative=narrative,
-                        # The self-state measured at the *previous* window. It has to be the
-                        # previous one: the current window's surprise is not knowable until
-                        # after it has been perceived, and feeding a state derived from this
-                        # step's own output would close a loop with no time in it.
-                        interoception=self_state,
-                        affect_gain=affect_gain,
-                        decode_visual=True,
-                        **({"features": sources.window(features, index)} if self.borrowed else {}),
-                        previous=previous,                                   # connectome
-                        **embodied.window(batch, index, self.device),        # embodiment
-                    )
+                    current = perceive(**window_inputs)
+                if index == length - 1 and not remote and "world" in window_inputs:
+                    # The readout's cue-conflict moment (``_crossed``): this window again with
+                    # each sense from another row, the world's scene its own.
+                    crossed = self._crossed(window_inputs, current, index)
                 perturbed = torch.zeros(batch_size, dtype=torch.bool)
                 stream = torch.zeros(batch_size, dtype=torch.long)
                 # Rows shown another row's content (``foreign``, only when it is among
@@ -1236,6 +1281,7 @@ class LifespanTrainer:
                     if bool(planting.foreign.any()):
                         unseen = planting.foreign.to(self.device)
                 states.append(current)
+                unseens.append(unseen)
                 memory = current["memory"]
                 previous = current.get("sources")                        # connectome
 
@@ -1393,6 +1439,7 @@ class LifespanTrainer:
             # target. Both the loss and the surprise that segments episodes come from
             # here, which is why the two are always consistent.
             surprise = torch.zeros(batch_size, length, device=self.device)
+            predictions, nexts = [], []
             for index in range(length - 1):
                 target = self._target_workspace(
                     window=index + 1,
@@ -1411,6 +1458,8 @@ class LifespanTrainer:
                     states[index].get("cerebellum_input", states[index]["memory"]))  # connectome
                 accumulate("world", F.smooth_l1_loss(predicted, target))
                 surprise[:, index] = self.model.cerebellum.surprise(predicted, target).detach()
+                predictions.append(predicted)
+                nexts.append(target)
 
             # Slot dynamics across *windows*, not frames. Within a window slot identity
             # is chained, so a one-step objective would be solved by the identity map;
@@ -1451,31 +1500,51 @@ class LifespanTrainer:
             variance, covariance = variance_covariance(workspaces.reshape(-1, self.cfg.model_dim))
 
             count = float(length)
+            # Every objective by name, weighted (``objective_terms``): what the step sums, and
+            # what the objective audit (``brain/eval/objectives.py``) takes apart. A term with
+            # nothing to score this step (a sense it was made without, no words) is absent.
+            terms: Dict[str, torch.Tensor] = {}
+
+            def term(name: str, value) -> None:
+                if torch.is_tensor(value):
+                    terms[name] = value
+
             # Grown vision rebuilds pixels; borrowed vision rebuilds the frozen features.
             # A sense it was made without contributes no term (``.get``: none ran).
             seeing = (self.cfg.feature_reconstruction_weight * totals.get("features", 0.0)
                       if self.borrowed else
                       self.cfg.pixel_reconstruction_weight * totals.get("pixels", 0.0))
-            loss = (
-                seeing / count
-                + self.cfg.audio_reconstruction_weight * totals.get("audio_recon", 0.0) / count
-                + self.cfg.world_loss_weight * totals.get("world", 0.0) / max(count - 1, 1)
-                + self.cfg.slot_dynamics_weight * totals.get("slots", 0.0)
-                + self.cfg.audiovisual_alignment_weight * totals.get("audio_visual", 0.0) / count
-                + self.cfg.memory_reconstruction_weight * totals["memory_recall"] / count
-                + self.cfg.mask_entropy_weight * totals.get("mask_entropy", 0.0) / count
-                + self.cfg.slot_usage_weight * totals.get("slot_usage", 0.0) / count
-                + self.cfg.variance_weight * variance
-                + self.cfg.covariance_weight * covariance
-                + self.cfg.narrative_weight * totals.get("narrative", 0.0)
-                + self.cfg.identity_weight * totals.get("identity", 0.0) / count
-            )
+            term("seeing", seeing / count)
+            term("hearing_reconstruction",
+                 self.cfg.audio_reconstruction_weight * totals.get("audio_recon", 0.0) / count)
+            term("world", self.cfg.world_loss_weight * totals.get("world", 0.0) / max(count - 1, 1))
+            if predictions:
+                term("world_contrast", self.cfg.world_contrast_weight
+                     * self._world_contrast(torch.cat(predictions), torch.cat(nexts)))
+            readout = self._readout_senses(states, unseens, audio_present, text_present,
+                                           words=grounding_gate > 0.0, crossed=crossed)
+            if readout is not None:
+                term("readout_senses", self.cfg.readout_senses_weight * readout)
+            term("slots", self.cfg.slot_dynamics_weight * totals.get("slots", 0.0))
+            term("audio_visual",
+                 self.cfg.audiovisual_alignment_weight * totals.get("audio_visual", 0.0) / count)
+            term("memory_recall", self.cfg.memory_reconstruction_weight * totals["memory_recall"] / count)
+            term("mask_entropy", self.cfg.mask_entropy_weight * totals.get("mask_entropy", 0.0) / count)
+            term("slot_usage", self.cfg.slot_usage_weight * totals.get("slot_usage", 0.0) / count)
+            term("workspace_variance", self.cfg.variance_weight * variance)
+            # A step's moments can decorrelate at most as many of the workspace's dimensions as
+            # there are moments less one: with fewer, the covariance term cannot reach zero and
+            # pulls against the variance term (the objective audit: cosine -0.7 to -1.0 between
+            # the two). It counts for the share of the dimensions the step can decorrelate.
+            term("workspace_covariance", self.cfg.covariance_weight * covariance
+                 * decorrelatable_share(workspaces.shape[0] * workspaces.shape[1], self.cfg.model_dim))
+            term("narrative", self.cfg.narrative_weight * totals.get("narrative", 0.0))
+            term("identity", self.cfg.identity_weight * totals.get("identity", 0.0) / count)
 
             # The self-objectives. Each is skipped when its label is absent rather than
             # faked, so a silent window trains no prosody head and an unscoreable step
             # trains no confidence head.
-            self_loss, self_metrics = self._self_losses(self_observations, states)
-            loss = loss + self_loss
+            _, self_metrics = self._self_losses(self_observations, states, terms=terms)
 
             # Curiosity chooses. The policy over epistemic actions is trained by the
             # learning progress its choices produced, with the value head as baseline —
@@ -1483,7 +1552,7 @@ class LifespanTrainer:
             # progress, the policy picks where to attend, agency measures what that
             # changed, and appraisal turns it into affect that biases the next choice.
             policy = self._policy_loss(states, self_observations)
-            loss = loss + self.cfg.policy_weight * policy["total"]
+            term("policy", self.cfg.policy_weight * policy["total"])
             self_metrics["policy"] = float(policy["policy"].detach())
             self_metrics["value_baseline"] = float(policy["value"].detach())
             self_metrics["policy_entropy"] = float(policy["entropy"].detach())
@@ -1500,22 +1569,23 @@ class LifespanTrainer:
             )
             expected = torch.stack([s_["expected_progress"].mean() for s_ in states])
             accumulate("drive", F.smooth_l1_loss(expected.float(), progress_target))
-            loss = loss + 0.05 * totals["drive"]
+            term("drive", self.cfg.drive_forecast_weight * totals["drive"])
             self_metrics["drive_forecast"] = float(totals["drive"].detach())
 
             inquiry = self._inquiry_loss(states, surprise)
-            loss = loss + self.cfg.inquiry_weight * inquiry
+            term("inquiry", self.cfg.inquiry_weight * inquiry)
             self_metrics["inquiry"] = float(inquiry.detach())
             if grounding_gate > 0.0:
-                loss = loss + grounding_gate * (
-                    self.cfg.speech_grounding_weight * totals.get("grounding", 0.0) / count
-                    + self.cfg.speech_production_weight * totals["production"] / count
-                )
+                term("grounding", grounding_gate * self.cfg.speech_grounding_weight
+                     * totals.get("grounding", 0.0) / count)
+                term("production", grounding_gate * self.cfg.speech_production_weight
+                     * totals["production"] / count)
             # embodiment: acting, imitating and the efference copy's predictions, for
             # moments lived in a world (nothing for any other batch).
-            loss = loss + embodied.objective(self, states, batch, self_metrics)
+            embodied.objective(self, states, batch, self_metrics, terms=terms)
+            loss = self.objective_total(terms)
 
-        grad_norm = self._optimize(loss)
+        grad_norm = self._optimize_terms(loss, terms)
         connectomics.end(self, probe)    # connectome: the step's evidence
 
         with torch.no_grad():
@@ -1583,6 +1653,108 @@ class LifespanTrainer:
             **(self.regions.metrics() if remote and self.regions is not None else {}),
         }
 
+    def _world_contrast(self, predicted: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        """The world model's prediction against the next moment it was for, among the other next
+        moments of the step and past ones (``world_queue``): contrastive predictive coding (van den
+        Oord, Li & Vinyals 2018), on unit vectors, so predicting the average moment wins nothing.
+        The prediction is scored through the cerebellum's critic (``Cerebellum.contrast``, CPC's
+        ``W_k``), so the contrast does not inflate or bend the prediction it grades surprise by.
+        The target takes no gradient. (A variance term on the predictions, VICReg's, was tried
+        beside it and left out: spread that does not follow the moment only adds to the error.)"""
+        target = target.detach()
+        critic = getattr(self.model.cerebellum, "contrast", None)
+        scored = critic(predicted) if critic is not None else predicted
+        contrast = contrastive_loss(scored, target, self.WORLD_TEMPERATURE, self.world_queue.negatives())
+        self.world_queue.enqueue(target)
+        return contrast
+
+    #: The world model's and the readout's contrastive temperature.
+    WORLD_TEMPERATURE = 0.1
+
+    #: The senses' token sets ``Brain.encode`` takes when they were computed elsewhere (``seen`` and
+    #: ``heard``), by the names a moment's outputs give them.
+    SEEN = (("latent", "video"), ("slots_last", "slots_last"), ("slots_mean", "slots_mean"),
+            ("slot_instability", "slot_instability"), ("identity_summary", "identity_summary"))
+    HEARD = (("latent", "audio"), ("frames", "audio_frames"), ("padding_mask", "audio_padding"),
+             ("prosody", "prosody"))
+
+    def _crossed(self, inputs: Dict[str, object], current: Dict[str, torch.Tensor], index: int):
+        """A cue-conflict moment for the readout (Geirhos et al. 2020, "Shortcut learning in deep
+        neural networks"): window ``index`` of a lived stretch perceived again by the brain after the
+        senses (the workspace and everything after it), each row with its own body, memory, felt
+        state and scene but its sight, its sound and its words each from another row (three
+        different shifts, so each sense has to be read from itself). In a world the scene names
+        what is in view and what was said, so a readout that kept the scene could tell its moments
+        apart without the senses; here only the senses can. ``(window, readout, {stream: rows})``:
+        the readout ``[B, D]`` and, per sense, which row it came from; None for fewer than three
+        rows or a sense computed elsewhere."""
+        rows = int(current["workspace"].shape[0])
+        if rows < 3 or self.borrowed:
+            return None
+        order = torch.arange(rows, device=current["workspace"].device)
+        source = {"slots": order.roll(1), "audio": order.roll(2), "text": order.roll(3 if rows > 3 else 1)}
+        def taken(names, rows_from):
+            return {key: None if current.get(name) is None else current[name][rows_from].detach()
+                    for key, name in names}
+
+        seen = taken(self.SEEN, source["slots"]) if "video" in current else None
+        heard = taken(self.HEARD, source["audio"]) if "audio" in current else None
+        moment = dict(inputs, video=None, audio=None, seen=seen, heard=heard, decode_visual=False,
+                      text=inputs["text"][source["text"]])
+        if (seen is None) != (self.model.visual_cortex is None) or \
+                (heard is None) != (self.model.auditory_cortex is None):
+            return None
+        out = self.model.encode(**moment)
+        return index, out["workspace"], source
+
+    def _readout_senses(self, states, unseen, audio_present, text_present, words: bool,
+                        crossed=None):
+        """What the workspace's readout must carry of each sense: the readout of each moment,
+        through the workspace's head for that sense (``readout_heads``), told apart from the step's
+        other moments and past ones (``readout_queues``) by what that sense brought this moment
+        (its latent, which takes no gradient here): InfoNCE (van den Oord et al. 2018; Chen et al.
+        2020's projection heads). The readout is what memory, the world model and choosing read;
+        without this nothing asked it to keep the senses, and the slow, predictable scene took its
+        place (docs/lesions.md). Each sense where it was present: sight every moment it sees,
+        hearing where there was sound, words where words were perceived; a row shown another
+        row's content (introspection's ``foreign``) leaves. The mean over the senses, or None."""
+        heads = getattr(self.model.prefrontal_cortex, "readout_heads", None)
+        if not heads or not states:
+            return None
+        rows = states[0]["workspace"].shape[0]
+        device = states[0]["workspace"].device
+        readout = torch.cat([state["workspace"] for state in states])            # window-major
+        clean = torch.cat([torch.ones(rows, dtype=torch.bool, device=device) if u is None
+                           else ~u.to(device) for u in unseen])
+
+        def present(mask):
+            return torch.cat([mask[:, t].to(device, torch.bool) for t in range(len(states))]) & clean
+
+        streams = []
+        if "slots" in heads and "video" in states[0]:
+            streams.append(("slots", "video", clean))
+        if "audio" in heads and "audio" in states[0] and audio_present is not None:
+            streams.append(("audio", "audio", present(audio_present)))
+        if "text" in heads and words:
+            streams.append(("text", "text", present(text_present)))
+        losses = []
+        for stream, key, mask in streams:
+            target = torch.cat([state[key] for state in states]).detach()
+            anchors = heads[stream](readout)
+            if crossed is not None:
+                # The cue-conflict moment: its readout against the sense of the row it was given.
+                window, conflicted, source = crossed
+                rows_of = slice(window * rows, (window + 1) * rows)
+                anchors = torch.cat([anchors, heads[stream](conflicted)])
+                target = torch.cat([target, target[rows_of][source[stream]]])
+                mask = torch.cat([mask, mask[rows_of][source[stream]]])
+            queue = self.readout_queues[stream]
+            losses.append(masked_contrastive_loss(anchors, target, mask,
+                                                  self.WORLD_TEMPERATURE, queue.negatives()))
+            if bool(mask.any()):
+                queue.enqueue(target[: len(states) * rows][mask[: len(states) * rows]])
+        return sum(losses) / len(losses) if losses else None
+
     def _policy_loss(self, states, observations=None):
         """Advantage-weighted policy gradient rewarded by learning progress.
 
@@ -1621,6 +1793,7 @@ class LifespanTrainer:
             value.reshape(-1),
             action.reshape(-1),
             reward.reshape(-1),
+            teach=self.model.vta.teach if getattr(self.model, "vta", None) is not None else None,
         )
 
     def _inquiry_loss(self, states, surprise: Optional[torch.Tensor] = None):
@@ -1664,19 +1837,23 @@ class LifespanTrainer:
             total = total + worth_loss(question, resolved)
         return total / max(len(states) - 1, 1)
 
-    def _self_losses(self, observations, states):
+    def _self_losses(self, observations, states, terms: Optional[Dict[str, torch.Tensor]] = None):
         """Score every self-objective that has a label available this step.
 
         The labels all come from the being's own next moment: the agency model is
         scored against the memory state it actually arrived in, the appraisal forecast
         against the appraisal that actually followed, and the prosody head against the
         mel the ear actually heard. Nothing here needs an annotation.
+
+        ``terms``: each self-objective's weighted mean over the windows is put in it by name
+        (``self.confidence`` ...), as ``objective_total`` sums them.
         """
         total = torch.zeros((), device=self.device)
         merged: Dict[str, float] = {}
         if not observations:
             return total, merged
 
+        collected: Dict[str, torch.Tensor] = {}
         for index, observation in enumerate(observations):
             following = states[index + 1] if index + 1 < len(states) else None
             value, metrics = self.model.self_system.losses(
@@ -1690,10 +1867,47 @@ class LifespanTrainer:
                 perturbed=observation.get("perturbed"),
                 perturbed_stream=observation.get("perturbed_stream"),
                 labelled=observation.get("labelled"),
+                terms=collected,
             )
             total = total + value
             merged = metrics
+        if terms is not None:
+            for name, value in collected.items():
+                terms[name] = value / max(len(observations), 1)
+            ranking = self._confidence_ranking(observations)
+            if ranking is not None:
+                terms["self.discrimination"] = self.cfg.confidence_ranking_weight * ranking
         return total / max(len(observations), 1), merged
+
+    def _confidence_ranking(self, observations) -> Optional[torch.Tensor]:
+        """The anterior cingulate's confidence ordering its answers as their correctness orders them:
+        over every pair of the step's labelled answers (every window, every row) whose share of
+        right tokens differs by more than ``RANKING_MARGIN``, a logistic loss on the difference of
+        their confidence logits (a pairwise ranking loss, Burges et al. 2005). The confidence loss
+        asks each answer's confidence to match its correctness on average (calibration); this asks
+        it to tell its better answers from its worse ones (metacognitive sensitivity, the type-2
+        AUROC of Fleming & Lau 2014), which is what a monitor of its own performance is for. None
+        with fewer than two such answers."""
+        logits, correct = [], []
+        for observation in observations:
+            meta, right, labelled = (observation.get("metacognition"), observation.get("correct"),
+                                     observation.get("labelled"))
+            if meta is None or right is None or labelled is None or not bool(labelled.any()):
+                continue
+            keep = labelled.reshape(-1).to(meta["logit"].device, torch.bool)
+            logits.append(meta["logit"].reshape(-1)[keep].float())
+            correct.append(right.reshape(-1).to(meta["logit"].device)[keep].float())
+        if not logits:
+            return None
+        logit, right = torch.cat(logits), torch.cat(correct).detach()
+        better = (right.unsqueeze(1) - right.unsqueeze(0)) > self.RANKING_MARGIN
+        if not bool(better.any()):
+            return None
+        difference = logit.unsqueeze(1) - logit.unsqueeze(0)
+        return F.softplus(-difference[better]).mean()
+
+    #: How much better one answer must be than another for its confidence to be asked to be higher.
+    RANKING_MARGIN = 0.05
 
     @torch.no_grad()
     def _remember_self(self, observations) -> None:
@@ -1896,12 +2110,13 @@ class LifespanTrainer:
             hidden = broca.language_hidden(tokens)
             terms = reading_losses(hidden, broca.head, tokens, teacher=targets)
             loss = terms["language_model"]
-            scaled = self.cfg.text_language_weight * loss
             distilled = terms.get("distillation")
+            named = {"reading": self.cfg.text_language_weight * loss}
             if distilled is not None:
-                scaled = scaled + gate * self.cfg.distillation_weight * distilled
+                named["distillation"] = gate * self.cfg.distillation_weight * distilled
+            scaled = self.objective_total(named)
 
-        grad_norm = self._optimize(scaled)
+        grad_norm = self._optimize_terms(scaled, named)
         self._taught = targets is not None             # for the night teacher's governor (step)
         surprisal = float(loss.detach())
         self._remember_reading(tokens, surprisal)
@@ -1966,12 +2181,11 @@ class LifespanTrainer:
                 terms = sense_tokens.speech_objectives(
                     self.model.auditory_cortex, encoded, text, audio_lengths, text_lengths)
             hearing, reconstruction = terms["ctc"], terms["audio_recon"]
-            loss = (
-                self.cfg.hearing_weight * hearing
-                + self.cfg.audio_reconstruction_weight * reconstruction
-            )
+            named = {"speech_ctc": self.cfg.hearing_weight * hearing,
+                     "hearing_reconstruction": self.cfg.audio_reconstruction_weight * reconstruction}
+            loss = self.objective_total(named)
 
-        grad_norm = self._optimize(loss)
+        grad_norm = self._optimize_terms(loss, named)
         heard_surprisal = float(hearing.detach())
         self._remember_heard(batch, encoded, heard_surprisal)
         self._hearing_threshold = 0.99 * self._hearing_threshold + 0.01 * heard_surprisal

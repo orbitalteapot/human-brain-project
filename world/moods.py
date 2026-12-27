@@ -68,19 +68,37 @@ class Mood:
     arousal: float = 0.3
     seed: int = 0
     rng: random.Random = field(default=None, repr=False)   # type: ignore[assignment]
+    #: Seconds between unseen good or bad things in their day, on average (``NEWS_SECONDS``;
+    #: a moodier person's day has more of them).
+    news_seconds: float = NEWS_SECONDS
+    #: Seconds within which being answered again lifts them no further (0: every answer lifts):
+    #: a lift habituates (Frederick & Loewenstein 1999), so a chatty afternoon is not bliss.
+    answer_spacing: float = 0.0
+    #: Their own clock, the seconds their mood has lived (``step``), and when an answer last lifted it.
+    clock: float = 0.0
+    lifted_at: float = -1e9
+    #: Seconds over which their mood returns halfway to its resting value (``SETTLE_SECONDS``;
+    #: a person who gets over things quickly has fewer).
+    settle_seconds: float = SETTLE_SECONDS
 
     def __post_init__(self) -> None:
         if self.rng is None:
             self.rng = random.Random(self.seed)
 
     @classmethod
-    def of(cls, seed: int, set_point: Optional[float] = None) -> "Mood":
+    def of(cls, seed: int, set_point: Optional[float] = None,
+           news_seconds: float = NEWS_SECONDS, answer_spacing: float = 0.0,
+           settle_seconds: float = SETTLE_SECONDS) -> "Mood":
         """A person's mood on its own random stream, from ``seed``: their resting mood is
         ``set_point`` when given, else drawn between -0.05 and 0.4 (most people a little
-        content), and the mood starts there."""
+        content), and the mood starts there; ``news_seconds``: how often something unseen
+        happens in their day; ``answer_spacing``: how long being answered takes to lift them
+        again; ``settle_seconds``: how fast they come back to their resting mood."""
         rng = random.Random(seed)
         point = rng.uniform(-0.05, 0.4) if set_point is None else float(set_point)
-        return cls(set_point=point, valence=point, arousal=0.3, seed=seed, rng=rng)
+        return cls(set_point=point, valence=point, arousal=0.3, seed=seed, rng=rng,
+                   news_seconds=float(news_seconds), answer_spacing=float(answer_spacing),
+                   settle_seconds=float(settle_seconds))
 
     # ---------------------------------------------------------------- moving
     def feel(self, change: float, arousal: float = 0.1) -> None:
@@ -91,16 +109,21 @@ class Mood:
     def step(self, seconds: float, hunger: float = 0.0, fatigue: float = 0.0) -> None:
         """Time passes: back toward their resting mood, pulled down by their needs, and
         now and then something unseen happens."""
-        settle = 1.0 - math.exp(-seconds * math.log(2.0) / SETTLE_SECONDS)
+        self.clock += float(seconds)
+        settle = 1.0 - math.exp(-seconds * math.log(2.0) / self.settle_seconds)
         target = self.set_point - 0.4 * max(hunger, 0.0) - 0.3 * max(fatigue, 0.0)
         self.valence += (target - self.valence) * settle
         self.arousal += (0.3 - self.arousal) * settle
-        if self.rng.random() < seconds / NEWS_SECONDS:
+        if self.rng.random() < seconds / self.news_seconds:
             self.feel(self.rng.choice((-1.0, 1.0)) * self.rng.uniform(0.25, 0.45), 0.3)
 
     # The things the world knows happened to them.
     def answered(self) -> None:
-        """They spoke to the being and it answered: a small lift."""
+        """They spoke to the being and it answered: a small lift (none again within
+        ``answer_spacing`` seconds of the last)."""
+        if self.clock - self.lifted_at < self.answer_spacing:
+            return
+        self.lifted_at = self.clock
         self.feel(0.05, 0.02)
 
     def ignored(self) -> None:

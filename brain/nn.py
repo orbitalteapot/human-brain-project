@@ -45,6 +45,20 @@ import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
 
+#: The rank of a training head's projection in a brain wider than it (``projection_head``).
+HEAD_RANK = 128
+
+
+def projection_head(dim: int, rank: int = HEAD_RANK) -> nn.Module:
+    """A training objective's projection head from ``dim`` to ``dim``: a full ``Linear`` in a brain
+    no wider than ``rank``, and through a ``rank``-wide bottleneck in a wider one (``2 dim rank``
+    parameters, not ``dim**2``: at a life's width a full head per objective would cost its night
+    the memory of a layer). Contrastive heads need little rank (Chen et al. 2020 project to 128)."""
+    if dim <= rank:
+        return nn.Linear(dim, dim)
+    return nn.Sequential(nn.Linear(dim, rank, bias=False), nn.Linear(rank, dim))
+
+
 class RMSNorm(nn.Module):
     """Root-mean-square normalization, computed in fp32."""
 

@@ -422,6 +422,7 @@ class SelfSystem(nn.Module):
         perturbed: Optional[torch.Tensor] = None,
         perturbed_stream: Optional[torch.Tensor] = None,
         labelled: Optional[torch.Tensor] = None,
+        terms: Optional[Dict[str, torch.Tensor]] = None,
     ) -> Tuple[torch.Tensor, Dict[str, float]]:
         """Every self-objective that has a label available this step.
 
@@ -438,10 +439,20 @@ class SelfSystem(nn.Module):
         real labels; the others (a window with no words to describe) are left out of the
         confidence and error-forecast losses, and with no labelled row both are skipped.
         None: every row is labelled.
+
+        ``terms``: when given, each objective's weighted value is added to it under its name
+        (``self.confidence`` ...), so a trainer can see, scale or audit each one apart
+        (``brain/eval/objectives.py``); the total is the same.
         """
         device = observation["affect"]["valence"].device
         total = torch.zeros((), device=device)
         metrics: Dict[str, float] = {}
+
+        def counted(name: str, weighted: torch.Tensor) -> torch.Tensor:
+            if terms is not None:
+                key = f"self.{name}"
+                terms[key] = terms[key] + weighted if key in terms else weighted
+            return weighted
 
         meta = observation["metacognition"]
         logit = expected = None
@@ -455,12 +466,12 @@ class SelfSystem(nn.Module):
                     actual_error = actual_error.reshape(-1).to(logit.device)[keep]
         if logit is not None and logit.numel():
             value = confidence_loss(logit, correct)
-            total = total + self.weights.confidence * value
+            total = total + counted("confidence", self.weights.confidence * value)
             metrics["self_confidence"] = float(value.detach())
 
             if actual_error is not None:
                 value = error_forecast_loss(expected, actual_error)
-                total = total + self.weights.error_forecast * value
+                total = total + counted("error_forecast", self.weights.error_forecast * value)
                 metrics["self_error_forecast"] = float(value.detach())
 
         if (mel is not None or prosody is not None) and "prosody" in observation["affect"]:
@@ -470,7 +481,7 @@ class SelfSystem(nn.Module):
                 observation["affect"]["prosody"], mel, mel_mask, speech_present,
                 target=prosody,
             )
-            total = total + self.weights.prosody * value
+            total = total + counted("prosody", self.weights.prosody * value)
             metrics["self_prosody"] = float(value.detach())
 
         previous = observation["previous_appraisal"]
@@ -481,16 +492,16 @@ class SelfSystem(nn.Module):
                 observation["affect"]["appraisal_forecast"],
                 observation["affect"]["appraisal"],
             )
-            total = total + self.weights.appraisal_forecast * value
+            total = total + counted("appraisal_forecast", self.weights.appraisal_forecast * value)
             metrics["self_appraisal"] = float(value.detach())
 
         targets = observation.get("affect_targets")
         if targets is not None:
             value = affect_anchor_loss(observation["affect"], targets)
-            total = total + self.weights.affect_anchor * value
+            total = total + counted("affect_anchor", self.weights.affect_anchor * value)
             metrics["self_affect_anchor"] = float(value.detach())
             value = salience_loss(observation["affect"], targets)
-            total = total + self.weights.salience * value
+            total = total + counted("salience", self.weights.salience * value)
             metrics["self_salience"] = float(value.detach())
 
         introspection = observation.get("introspection")
@@ -498,7 +509,7 @@ class SelfSystem(nn.Module):
             stream = perturbed_stream if perturbed_stream is not None else \
                 torch.zeros_like(perturbed, dtype=torch.long)
             value = introspection_loss(introspection, perturbed, stream)
-            total = total + self.weights.introspection * value
+            total = total + counted("introspection", self.weights.introspection * value)
             metrics["self_introspection"] = float(value.detach())
             metrics["self_disturbance"] = float(introspection["disturbance"].detach().float().mean())
 
@@ -507,7 +518,7 @@ class SelfSystem(nn.Module):
             # The amygdala's fast route against how strongly the moment was then felt.
             value = F.mse_loss(fast.float().reshape(-1),
                                salience_target(targets).detach().reshape(-1).to(fast.device))
-            total = total + self.weights.fast_salience * value
+            total = total + counted("fast_salience", self.weights.fast_salience * value)
             metrics["self_fast_salience"] = float(value.detach())
 
         predicted = observation.get("self_prediction")
@@ -516,12 +527,12 @@ class SelfSystem(nn.Module):
             from ..regions.default_mode import self_prediction_loss
 
             value = self_prediction_loss(predicted, observation["tensor"])
-            total = total + self.weights.self_prediction * value
+            total = total + counted("prediction", self.weights.self_prediction * value)
             metrics["self_prediction"] = float(value.detach())
 
         if actual_next_memory is not None:
             value = agency_loss(observation["agency"], actual_next_memory)
-            total = total + self.weights.agency * value
+            total = total + counted("agency", self.weights.agency * value)
             metrics["self_agency"] = float(value.detach())
             with torch.no_grad():
                 # Reported, never optimized. Rewarding control directly would teach the

@@ -1,0 +1,405 @@
+"""The objective audit (``brain/eval/objectives.py``) and the objectives it took apart.
+
+These hold:
+
+* a training step's loss is its named objectives summed (``objective_terms``), each one by
+  name, the self's apart; an objective scaled to zero leaves the step's gradient exactly as
+  if it were not there; the hypothalamus's forecast is weighted by its setting, not a literal;
+* the audit's arithmetic: norms per region, shares that sum to one, a conflict where two
+  objectives pull apart, on gradients known by hand;
+* the audit runs on a real step of a brain with a body, and nothing is learned from it;
+* the fork-run ablation drops the objective it names, from the same start.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+
+import pytest
+import torch
+import torch.nn as nn
+from torch.utils.data import DataLoader
+
+from brain.brain import Brain
+from brain.config import Config
+from brain.curriculum import Curriculum
+from brain.data import TextCorpusDataset
+from brain.embodiment.fake_world import FakeWorld
+from brain.embodiment.life import Life
+from brain.eval import objectives as O
+from brain.training import LifespanTrainer
+
+
+def tiny(made: str = "text,scene", **changes) -> Config:
+    cfg = dataclasses.replace(
+        Config(), modalities=made, model_dim=32, transformer_heads=4, memory_dim=48,
+        transformer_layers=1, frame_encoder_layers=1, temporal_encoder_layers=1, auditory_layers=1,
+        text_encoder_layers=1, language_production_layers=1, narrative_layers=1, video_frames=2,
+        num_object_slots=3, image_size=32, patch_size=8, workspace_audio_tokens=4,
+        workspace_text_tokens=4, workspace_memory_tokens=2, text_tokens=16, param_dtype="fp32",
+        sequence_length=3, scene_objects=6, negative_queue_size=32, warmup_steps=2,
+        lifetime_experience_hours=1.0, dropout=0.0)
+    return dataclasses.replace(cfg, **changes)
+
+
+def trainer_for(cfg: Config) -> LifespanTrainer:
+    torch.manual_seed(0)
+    trainer = LifespanTrainer(Brain(cfg), cfg, torch.device("cpu"), total_steps=100,
+                              curriculum=Curriculum(cfg))
+    trainer.curriculum.experience_seconds = cfg.target_experience_seconds * 0.9
+    return trainer
+
+
+def life_for(trainer, count: int = 2) -> Life:
+    worlds = [FakeWorld(seed=i, render="vision" in trainer.cfg.modalities, social=True) for i in range(count)]
+    return Life(trainer, worlds, guidance=0.5)
+
+
+def watched(trainer):
+    """Every step's named objectives as it optimizes, and the loss it optimized."""
+    seen = []
+    optimize = trainer._optimize
+
+    def spy(loss):
+        seen.append(({k: v for k, v in (trainer.objective_terms or {}).items()}, loss))
+        return optimize(loss)
+    trainer._optimize = spy
+    return seen
+
+
+# ------------------------------------------------------------------ the named objectives
+def test_a_lived_step_is_its_named_objectives_summed():
+    trainer = trainer_for(tiny())
+    seen = watched(trainer)
+    life_for(trainer).step()
+    terms, loss = seen[-1]
+    for name in ("world", "memory_recall", "policy", "drive", "motor", "imitation", "self.agency",
+                 "self.prediction", "workspace_variance"):
+        assert name in terms, name
+    assert torch.allclose(trainer.objective_total(terms), loss)
+    assert torch.allclose(sum(terms.values()), loss, rtol=1e-5, atol=1e-6)
+    assert trainer.objective_terms is None             # held only while it optimizes
+
+
+def test_the_drive_forecast_is_weighted_by_its_setting():
+    a, b = trainer_for(tiny()), trainer_for(tiny(drive_forecast_weight=0.5))
+    found = []
+    for trainer in (a, b):
+        seen = watched(trainer)
+        torch.manual_seed(5)
+        life_for(trainer).step()
+        found.append(seen[-1][0]["drive"].detach())
+    assert float(found[0]) > 0
+    assert torch.allclose(found[1], found[0] * 10.0, rtol=1e-4)
+
+
+def test_an_objective_scaled_to_zero_leaves_the_gradient_without_it():
+    cfg = tiny()
+    trainer = trainer_for(cfg)
+    params = [p for p in trainer.model.parameters() if p.requires_grad]
+    grads = {}
+
+    def take(loss):
+        terms = trainer.objective_terms
+        full = torch.autograd.grad(loss, params, retain_graph=True, allow_unused=True)
+        world = torch.autograd.grad(terms["world"], params, retain_graph=True, allow_unused=True)
+        grads["without"] = [None if f is None else f - (w if w is not None else 0.0)
+                            for f, w in zip(full, world)]
+        trainer.optimizer.zero_grad(set_to_none=True)
+        return 0.0
+    trainer._optimize = take
+    torch.manual_seed(1)
+    life_for(trainer).step()
+    expected = grads["without"]
+
+    scaled = trainer_for(cfg)
+    scaled.objective_scale = {"world": 0.0}
+
+    def take_scaled(loss):
+        grads["scaled"] = torch.autograd.grad(loss, params_scaled, retain_graph=True, allow_unused=True)
+        scaled.optimizer.zero_grad(set_to_none=True)
+        return 0.0
+    params_scaled = [p for p in scaled.model.parameters() if p.requires_grad]
+    scaled._optimize = take_scaled
+    torch.manual_seed(1)
+    life_for(scaled).step()
+    for e, g in zip(expected, grads["scaled"]):
+        if e is None or g is None:
+            continue
+        assert torch.allclose(e, g, rtol=1e-4, atol=1e-5)
+
+
+def test_a_text_and_a_speech_step_name_their_objectives(text_dir, speech_dir):
+    from brain.data import SpeechCorpusDataset
+
+    cfg = tiny("text,hearing", sequence_length=2)
+    trainer = trainer_for(cfg)
+    seen = watched(trainer)
+    trainer.step("text", next(iter(DataLoader(TextCorpusDataset(text_dir, cfg, sequence_length=2),
+                                              batch_size=2))))
+    assert set(seen[-1][0]) == {"reading"}
+    trainer.step("speech", next(iter(DataLoader(SpeechCorpusDataset(speech_dir, cfg), batch_size=2,
+                                                collate_fn=SpeechCorpusDataset.collate))))
+    assert set(seen[-1][0]) == {"speech_ctc", "hearing_reconstruction"}
+
+
+# ------------------------------------------------------------------ the arithmetic
+class Toy(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.left = nn.Linear(2, 1, bias=False)
+        self.right = nn.Linear(2, 1, bias=False)
+
+
+def test_the_audit_arithmetic_on_gradients_known_by_hand():
+    toy = Toy()
+    regions = {"left": [("left.weight", toy.left.weight)], "right": [("right.weight", toy.right.weight)]}
+    sample = O.Sample(regions, size=1 << 10)
+    w, v = toy.left.weight, toy.right.weight
+    terms = {"a": 3.0 * w.sum(),                 # grad (3, 3) in left
+             "b": -1.0 * w.sum() + 2.0 * v.sum(),  # grad (-1, -1) in left, (2, 2) in right
+             "c": 4.0 * v[0, 0]}                   # grad (4, 0) in right
+    step = O.step_gradients(terms, regions, sample)
+    step["source"] = "toy"
+    report = O.summarize([step])
+    a, b = report["objectives"]["a"], report["objectives"]["b"]
+    assert a["norm"] == pytest.approx(18 ** 0.5)
+    assert b["regions"]["left"]["norm"] == pytest.approx(2 ** 0.5)
+    assert b["regions"]["right"]["norm"] == pytest.approx(8 ** 0.5)
+    # Left's update is (2, 2): a's projection 12/8, b's -4/8.
+    assert report["regions"]["left"]["share"]["a"] == pytest.approx(1.5)
+    assert report["regions"]["left"]["share"]["b"] == pytest.approx(-0.5)
+    for region in report["regions"].values():
+        assert sum(region["share"].values()) == pytest.approx(1.0)
+    cosine = {(r["a"], r["b"]): r["cosine"] for r in report["cosines"]["toy"]}
+    assert cosine[("a", "b")] == pytest.approx(-6 / (18 ** 0.5 * 10 ** 0.5))
+    assert ("a", "b") in {(r["a"], r["b"]) for r in report["conflicts"]["toy"]}
+    assert cosine[("a", "c")] == pytest.approx(0.0)        # different regions: orthogonal
+    assert O.lines(report) and O.summary(report)["largest"]
+
+
+def test_a_sampled_region_estimates_its_dot_products_without_bias():
+    big = nn.Linear(64, 64, bias=False)
+    regions = {"big": [("big.weight", big.weight)]}
+    exact = O.Sample(regions, size=1 << 20)
+    torch.manual_seed(3)
+    g1, g2 = torch.randn(64, 64), torch.randn(64, 64)
+    g2 = 0.6 * g1 + 0.8 * g2
+    terms = {"x": (big.weight * g1).sum(), "y": (big.weight * g2).sum()}
+    truth = O.step_gradients(terms, regions, exact)["gram"]["big"][("x", "y")]
+    estimates = [O.step_gradients(terms, regions, O.Sample(regions, size=1024, seed=s))["gram"]["big"][("x", "y")]
+                 for s in range(30)]
+    assert abs(sum(estimates) / len(estimates) - truth) < 0.1 * abs(truth)
+
+
+# ------------------------------------------------------------------ on a brain
+def test_the_audit_of_a_lived_step_learns_nothing():
+    trainer = trainer_for(tiny())
+    before = {k: v.detach().clone() for k, v in trainer.model.named_parameters()}
+    capture = O.Capture(trainer, learn=False)
+    life = life_for(trainer)
+    with capture.watching():
+        capture.step("world", life.step)
+    assert all(torch.equal(before[k], v) for k, v in trainer.model.named_parameters())
+    assert trainer.steps == 0
+    report = capture.report()
+    assert report["steps"] == 1 and report["sources"] == ["world"]
+    assert report["objectives"]["imitation"]["norm"] > 0
+    assert "motor_cortex" in report["objectives"]["imitation"]["regions"]
+    assert report["regions"]["basal_ganglia"]["share"]          # the policy reaches its region
+    for region in report["regions"].values():
+        if region["share"] and region["norm"] > 0:
+            assert sum(region["share"].values()) == pytest.approx(1.0, abs=1e-4)
+
+
+def test_the_fork_run_ablation_drops_what_it_names():
+    cfg = tiny()
+
+    def make():
+        trainer = trainer_for(cfg)
+        life = life_for(trainer)
+        return trainer, life.step
+
+    def measure(trainer):
+        return {"scale": float(trainer.objective_scale.get("imitation", 1.0))}
+    result = O.ablation(make, ["imitation"], rounds=1, measure=measure, log=lambda line: None)
+    assert result["baseline"]["measures"]["scale"] == 1.0
+    assert result["dropped"]["imitation"]["measures"]["scale"] == 0.0
+    assert result["dropped"]["imitation"]["change"]["scale"] == -1.0
+    assert "imitation" in result["baseline"]["losses"]
+
+
+# ------------------------------------------------------------------ the readout and the world model
+def test_the_readout_is_asked_for_each_sense_even_when_the_scene_disagrees():
+    cfg = tiny("text,hearing,vision,scene")
+    trainer = trainer_for(cfg)
+    seen = watched(trainer)
+    crossed = []
+    make = trainer._crossed
+
+    def spy(inputs, current, index):
+        found = make(inputs, current, index)
+        crossed.append(found)
+        return found
+    trainer._crossed = spy
+    life = life_for(trainer, count=4)
+    life.step()
+    terms = seen[-1][0]
+    assert "readout_senses" in terms and "world_contrast" in terms
+    (found,) = crossed
+    window, readout, source = found
+    assert window == cfg.sequence_length - 1 and readout.shape == (4, cfg.model_dim)
+    rows = torch.arange(4)
+    # each sense from another row, and from a different one for each sense
+    assert all(not torch.equal(source[s], rows) for s in source)
+    assert len({tuple(v.tolist()) for v in source.values()}) == 3
+
+
+def test_the_readout_heads_and_the_striatums_values_all_learn():
+    cfg = tiny("text,hearing,vision,scene")
+    trainer = trainer_for(cfg)
+    new = {n: p for n, p in trainer.model.named_parameters()
+           if n.startswith(("prefrontal_cortex.readout_heads.", "basal_ganglia.option_", "cerebellum.contrast."))}
+    assert any(n.startswith("prefrontal_cortex.readout_heads.slots") for n in new)
+    assert any(n.startswith("basal_ganglia.option_query") for n in new)
+    reached = set()
+    optimize = trainer._optimize
+
+    def take(loss):
+        trainer.optimizer.zero_grad(set_to_none=True)
+        loss.backward(retain_graph=True)
+        reached.update(n for n, p in new.items() if p.grad is not None and float(p.grad.abs().sum()) > 0)
+        return optimize(loss)
+    trainer._optimize = take
+    life = life_for(trainer, count=4)
+    for _ in range(3):
+        life.step()
+    # Words and sound come and go in a room: those heads learn whenever there were some.
+    missing = sorted(set(n for n in new if not n.startswith(("prefrontal_cortex.readout_heads.audio",
+                                                             "prefrontal_cortex.readout_heads.text")))
+                     - reached)
+    assert not missing, missing
+    assert any(n.startswith("prefrontal_cortex.readout_heads.text") for n in reached)
+
+
+def test_the_covariance_term_counts_only_as_far_as_a_step_can_decorrelate():
+    from brain.losses import decorrelatable_share
+
+    assert decorrelatable_share(6, 64) == pytest.approx(5 / 64)
+    assert decorrelatable_share(65, 64) == 1.0
+    assert decorrelatable_share(1, 64) == 0.0
+
+
+# ------------------------------------------------------------------ the striatum and dopamine
+def test_the_striatums_values_reach_what_the_body_aims_at_and_an_old_life_is_unchanged():
+    from brain.checkpoint import quiet_new_pathways
+
+    cfg = tiny()
+    trainer = trainer_for(cfg)
+    life = life_for(trainer)
+    batch = life.rollout()
+    model = trainer.model
+    model.eval()
+    from brain.embodiment.objective import window
+    inputs = dict(video=None, audio=None, text=batch["text"][:, 0],
+                  sensors=batch["sensors"][:, 0], telemetry=torch.zeros(2, cfg.telemetry_dim),
+                  drives=torch.zeros(2, cfg.drive_dim), age_fraction=torch.zeros(2, 1),
+                  language_gate=torch.ones(2, 1), **window(batch, 0, torch.device("cpu")))
+    with torch.no_grad():
+        out = model.encode(**inputs)
+        values = out["striatal_values"]
+        assert values.shape[1] == 2 + cfg.scene_objects and torch.all(values[:, 0] == 0)
+        with_values = model.motor_cortex(out)["target_logits"]
+        without = model.motor_cortex({k: v for k, v in out.items() if k != "striatal_values"})["target_logits"]
+        valid = with_values > -1e3
+        assert torch.allclose(with_values[valid], (without + values)[valid], atol=1e-5)
+        # A life from before has them at zero: it aims as it did.
+        state = {k: v for k, v in model.state_dict().items() if not k.startswith("basal_ganglia.option_")}
+        quiet = quiet_new_pathways(state, model.state_dict())
+        assert {k for k in quiet if k.startswith("basal_ganglia.")} == {
+            "basal_ganglia.option_query.weight", "basal_ganglia.option_query.bias"}
+        model.load_state_dict({**model.state_dict(), **quiet})
+        assert torch.all(model.encode(**inputs)["striatal_values"] == 0)
+
+
+def test_dopamine_is_the_striatums_teaching_signal():
+    trainer = trainer_for(tiny())
+    seen = watched(trainer)
+    calls = []
+    teach = trainer.model.vta.teach
+
+    def spy(outcome, expected):
+        calls.append(outcome.shape)
+        return teach(outcome, expected)
+    trainer.model.vta.teach = spy
+    life_for(trainer).step()
+    terms = seen[-1][0]
+    assert "striatum" in terms and calls
+    error = trainer.striatal_error
+    assert error.shape == (2, trainer.cfg.sequence_length) and torch.isfinite(error).all()
+    # Silenced to a constant, the teaching signal moves every value alike: nothing about which.
+    trainer.model.vta.teach = lambda outcome, expected: torch.full_like(outcome.float(), 0.3)
+    params = [p for p in trainer.model.basal_ganglia.parameters()]
+    grads = {}
+
+    def take(loss):
+        grads["g"] = torch.autograd.grad(trainer.objective_terms["striatum"], params, allow_unused=True,
+                                         retain_graph=True)
+        trainer.optimizer.zero_grad(set_to_none=True)
+        return 0.0
+    trainer._optimize = take
+    life_for(trainer).step()
+    assert any(g is not None and float(g.abs().sum()) > 0 for g in grads["g"])
+
+
+# ------------------------------------------------------------------ the cingulate's ranking
+def test_confidence_is_asked_to_order_answers_as_their_correctness_does():
+    trainer = trainer_for(tiny())
+    logit = torch.tensor([2.0, -1.0, 0.0], requires_grad=True)
+    observations = [{"metacognition": {"logit": logit}, "correct": torch.tensor([0.9, 0.1, 0.5]),
+                     "labelled": torch.tensor([True, True, True])}]
+    loss = trainer._confidence_ranking(observations)
+    loss.backward()
+    assert float(loss) < 0.2                          # already ordered: little to learn
+    wrong = torch.tensor([-1.0, 2.0, 0.0], requires_grad=True)
+    reversed_loss = trainer._confidence_ranking(
+        [{"metacognition": {"logit": wrong}, "correct": torch.tensor([0.9, 0.1, 0.5]),
+          "labelled": torch.tensor([True, True, True])}])
+    reversed_loss.backward()
+    assert float(reversed_loss) > float(loss) and float(wrong.grad[0]) < 0 < float(wrong.grad[1])
+    # Answers that are all as right as each other, or unlabelled, ask nothing.
+    assert trainer._confidence_ranking([{"metacognition": {"logit": logit}, "correct": torch.full((3,), 0.5),
+                                         "labelled": torch.tensor([True, True, True])}]) is None
+    assert trainer._confidence_ranking([{"metacognition": {"logit": logit}, "correct": torch.tensor([0.9, 0.1, 0.5]),
+                                         "labelled": torch.tensor([False, False, False])}]) is None
+
+
+# ------------------------------------------------------------------ more moods
+def test_a_rooms_person_can_be_low_or_cheerful_moody_and_quick_to_settle():
+    from world.moods import Mood
+
+    low, high = FakeWorld(seed=3, temperament=-0.5), FakeWorld(seed=3, temperament=0.6)
+    assert low.person.mood.valence == -0.5 and high.person.mood.valence == 0.6
+    assert FakeWorld(seed=3).person.mood.set_point == Mood.of(seed=1003).set_point   # as anyone, by default
+    mood = Mood.of(seed=1, set_point=0.0, answer_spacing=60.0, settle_seconds=30.0)
+    mood.answered()
+    lifted = mood.valence
+    mood.answered()                                    # again within the minute: no further lift
+    assert lifted == pytest.approx(0.05) and mood.valence == lifted
+    mood.step(61.0)
+    mood.answered()
+    assert mood.valence > 0.0 and mood.lifted_at == mood.clock
+    everyone = Mood.of(seed=1, set_point=0.0)
+    everyone.answered()
+    everyone.answered()
+    assert everyone.valence == pytest.approx(0.10)     # by default every answer lifts, as it did
+
+
+def test_an_objective_scale_can_keep_one_objective_alone():
+    trainer = trainer_for(tiny())
+    terms = {"world": torch.tensor(2.0), "imitation": torch.tensor(3.0), "striatum": torch.tensor(5.0)}
+    assert float(trainer.objective_total(terms)) == 10.0
+    trainer.objective_scale = {"*": 0.0, "striatum": 1.0}
+    assert float(trainer.objective_total(terms)) == 5.0
+    trainer.objective_scale = {"imitation": 0.5}
+    assert float(trainer.objective_total(terms)) == 8.5

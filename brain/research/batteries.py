@@ -38,6 +38,10 @@ own_voice      whether it tells its own voice from another's by ear, the efferen
                with hearing and a body; the voices service, else the tone stand-in)
 practice       it practises N checkable questions as turns (this changes the fork:  protocols
                its policy logs them) and its accuracy and calibration per family
+objectives     what each training objective asks of each part of its brain: each      standard
+               one's gradient norm and its share of each region's update, and where
+               they conflict, on a few stretches lived on the fork, nothing learned
+               (``brain/eval/objectives.py``; docs/training.md)
 lesions        which part of its brain does which job: every part of the brain's   protocols
                map silenced in turn on the fork, every probe run, the dissociation
                matrix with its intervals and findings (``brain/eval/lesions.py``,
@@ -465,6 +469,58 @@ def _practice_summary(result: Dict[str, Any]) -> Dict[str, Any]:
     return {k: whole.get(k) for k in ("n", "accuracy", "chance", "auroc")}
 
 
+# ------------------------------------------------------------------ objectives
+def _objectives(ctx: Context, args: Dict[str, Any]) -> Dict[str, Any]:
+    """The objective audit (``brain/eval/objectives.py``) on the fork's brain: its beings live
+    ``steps`` short stretches in the fake room (``rooms`` rooms, the caregiver guiding half the time,
+    as the infancy life does), each trained by the life's own step with every objective, and each
+    step's objectives are taken apart where it optimizes: each one's gradient norm and its share of
+    each region's update, and where they conflict. Nothing is learned from it (the fork's weights
+    stay as they were). A brain without a body has nothing to live in the room: ``missing``."""
+    import dataclasses
+
+    import torch
+
+    from ..curriculum import Curriculum
+    from ..embodiment.fake_world import FakeWorld
+    from ..embodiment.life import Life
+    from ..eval.objectives import Capture
+    from ..training import LifespanTrainer
+
+    model = ctx.model
+    if getattr(model, "motor_cortex", None) is None:
+        return {"missing": "this brain has no body (the scene modality): the audit lives moments in a room"}
+    parameter = next(model.parameters())
+    cfg = dataclasses.replace(ctx.cfg, teacher="")          # no teacher is loaded for a measure
+    rng = torch.random.fork_rng(devices=[parameter.device] if parameter.is_cuda else [])
+    with rng:
+        torch.manual_seed(ctx.seed)
+        trainer = LifespanTrainer(model, cfg, parameter.device, total_steps=100, curriculum=Curriculum(cfg))
+        life = getattr(getattr(ctx.session, "continuity", None), "life", None)
+        narrative = getattr(life, "narrative", None)
+        if narrative is not None:
+            trainer.narrative.load_state_dict(narrative.state_dict(), strict=False)
+        trainer.curriculum.experience_seconds = cfg.target_experience_seconds * 0.9
+        rooms = max(int(args["rooms"]), 2)
+        worlds = [FakeWorld(seed=ctx.seed + i, render="vision" in cfg.modalities, social=True, chatter=0.3)
+                  for i in range(rooms - 1)]
+        worlds.append(FakeWorld.feeding(seed=ctx.seed + rooms, render="vision" in cfg.modalities))
+        lived = Life(trainer, worlds, guidance=0.5)
+        capture = Capture(trainer, learn=False, sample=int(args["sample"]), seed=ctx.seed)
+        with capture.watching():
+            for _ in range(max(int(args["steps"]), 1)):
+                capture.step("world", lived.step)
+        return capture.report()
+
+
+def _objectives_summary(result: Dict[str, Any]) -> Dict[str, Any]:
+    from ..eval.objectives import summary
+
+    if "missing" in result:
+        return {"missing": result["missing"]}
+    return summary(result)
+
+
 # ------------------------------------------------------------------ lesions
 def _lesions(ctx: Context, args: Dict[str, Any]) -> Dict[str, Any]:
     """The lesion study (``brain/eval/lesions.py``) on the fork's brain and narrative cortex: every
@@ -550,6 +606,12 @@ BATTERIES: Dict[str, Battery] = {
     "practice": Battery(
         "practice", "1", ("brain/agency/practice.py",), {"count": 20}, _practice, _practice_summary,
         note="changes the fork: it practises", standard=False),
+    "objectives": Battery(
+        "objectives", "1", ("brain/eval/objectives.py", "brain/training.py", "brain/embodiment/objective.py",
+                            "brain/selfhood/system.py"),
+        {"steps": 2, "rooms": 2, "sample": 1 << 16}, _objectives, _objectives_summary,
+        note="the objective audit: lives a few stretches in the fake room on the fork and takes each "
+             "step's objectives apart; nothing is learned"),
     "lesions": Battery(
         "lesions", "1", ("brain/eval/lesions.py", "brain/eval/lesion_probes.py", "scripts/brain_map.py"),
         {"parts": None, "probes": None, "subparts": None, "together": None, "beings": 8, "ticks": 24,

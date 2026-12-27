@@ -29,6 +29,160 @@ off"`, then `./hbp up`). A research session that asked not to be learned from (`
 freezes it while it is open, as does a protocol with `day_learning = false`; a fork's is frozen
 unless its protocol says `day_learning = true`.
 
+## What each objective asks of the brain
+
+A training step (`LifespanTrainer.media_step`, and a stretch of life through it) sums some
+thirty objectives. Which part of the brain learns which job depends on which of them reach
+it, how hard, and whether they pull together. The lesion study ([lesions.md](lesions.md))
+says which part does which job; the **objective audit** says why.
+
+**How the loss is made.** Each step keeps its objectives by name (`objective_terms`:
+`world`, `memory_recall`, `imitation`, `self.confidence` ...), each already weighted, and
+optimizes their sum (`objective_total`). Any one can be scaled (`objective_scale`, 1 unless
+set): the audit's ablation sets one to 0. The hypothalamus's forecast weight, a literal 0.05 in
+the step, is the setting `drive_forecast_weight`.
+
+**The audit** (`brain/eval/objectives.py`) takes each step apart where it optimizes: each
+objective is differentiated alone, and it reports
+
+- each objective's gradient **norm**, over the brain and per region (the regions of the
+  brain's map, by its own rule);
+- its **share** of each region's update: its gradient's projection on the summed gradient,
+  over the summed gradient's squared norm (the shares of a region add up to 1; a negative
+  share pulls against the rest);
+- the **conflicts**: the cosine between two objectives' gradients, per kind of step (a
+  negative cosine means improving one worsens the other to first order; Yu et al. 2020);
+- the **fork-run ablation**: the same short training from the same saved brain, once with
+  every objective and once without each, and the lesion study's probes after.
+
+```bash
+OMP_NUM_THREADS=1 nice -n 10 python scripts/objective_audit.py --cache /tmp/lesions       # the table
+python scripts/objective_audit.py --cache /tmp/lesions --ablate imitation,world --rounds 30
+```
+
+It goes into the research record every day as a `measure` row (the `objectives` battery, in
+the standard battery after the night): the fork's beings live a couple of stretches in the fake
+room and each step is taken apart, nothing learned. Norms are exact; the dot products behind
+shares and cosines are exact in a region of up to 2^18 parameters and estimated on a fixed
+random sample of that many in a larger one (an unbiased estimate).
+
+### What the audit found in the training, and what was changed
+
+On the lesion study's 300-round brain (`scripts/objective_audit.py`, six rounds, nothing
+learned), the objectives that make most of the update:
+
+| Objective | Norm | Share of the brain's update | Where most (share of that region's update) |
+|---|---|---|---|
+| `imitation` (copying the caregiver) | 5.39 | +0.54 | motor cortex +0.97, workspace +0.89, scene cortex +0.69 |
+| `reading` (the text step) | 2.89 | +0.17 | speech +0.97, lexicon +0.96 |
+| `identity` | 1.82 | +0.13 | visual cortex +0.66 |
+| `workspace_covariance` | 1.40 | +0.00 | workspace −0.04, insula +0.75 |
+| `world` (the world model) | 0.33 | −0.00 | workspace −0.05, cerebellum +0.12 |
+| `memory_recall` | 0.09 | +0.00 | hippocampus +0.08 |
+| `self.prediction` (the default mode's self-model) | 0.07 | +0.00 | self cortex +0.92, default mode +0.93 |
+| `policy` (the basal ganglia) | 0.0015 | +0.00 | basal ganglia +1.00 |
+| `drive` (the hypothalamus's forecast) | 0.004 | −0.00 | hypothalamus +0.01 |
+
+The self's regions and the nuclei, by what makes their update: the insula, `workspace_covariance`
++0.75 and `imitation` +0.62; the anterior cingulate, `self.introspection` +0.62; the TPJ,
+`empathy` +1.00; the self cortex and the default mode, `self.prediction` +0.92; the VTA, `policy`
+(norm 2e-5); the locus coeruleus, `production` and `imitation` (0.009); the basal forebrain,
+`production` (2e-4). The strongest conflict: `workspace_covariance` against `workspace_variance`,
+cosine −0.72 in lived steps and −1.00 in the film's.
+
+What it showed, and what was done:
+
+| Found | Why it mattered | Done |
+|---|---|---|
+| Nothing asks the workspace's readout to keep the senses: `world` and `memory_recall`, the only objectives that need them there, are a fifth and a fiftieth of `imitation`'s norm | the readout lost sight, hearing and reading as training went on, while every sense and the workspace's own tokens of it still told every stimulus apart (1.00); the scene names what is in view and what was said, so a readout that kept the scene lost nothing it was scored on | `readout_senses`: the readout, through a head per sense, tells its moments apart by each sense's own latent (InfoNCE; van den Oord et al. 2018, with SimCLR's projection heads, Chen et al. 2020), and once a step a **cue-conflict moment** (Geirhos et al. 2020): the last window perceived again with each sense from another row and the scene its own, so only the senses can answer. Weight 1.0 |
+| The world model predicts nearly the same for every moment (its predictions' variance 0.02 against the next moment's 0.21) | a smooth-L1 target is met by the average moment; the surprise a moment feels, and arousal, then hardly depend on the moment | `world_contrast`: the prediction, through a critic of its own (CPC's `W_k`), is told apart from the other next moments (contrastive predictive coding). The smooth-L1 target and the prediction error a moment is graded by are unchanged. A variance term on the predictions (VICReg's) was tried and left out: spread that does not follow the moment only adds to the error |
+| `workspace_covariance` against `workspace_variance`, cosine −0.7 to −1.0 | VICReg's covariance term (Bardes, Ponce & LeCun 2022) cannot reach zero with fewer moments than dimensions (6 or 18 moments, 64 dimensions here; a few dozen and 2,048 in the life); it then pulls against the variance term. The ablation: without it the readout told views and voices apart better (see +0.28, hear +0.62 over 30 rounds) | it counts for the share of the dimensions the step can decorrelate, `(moments − 1) / dim` (`losses.decorrelatable_share`) |
+| The policy's gradient is 0.0015, the VTA's 2e-5 | the basal ganglia's reward was one number per step, the same for every action, credited to the action it would have taken anyway; they had no say in what the body went for | **the striatum's values of the body's options** (`BasalGanglia.option_values`): from its input, which carries the hypothalamus's pull of drives and felt needs, the value of aiming at its body and at each thing in view, added to the motor cortex's target logits; learned from what aiming at it was then worth (the return), by a semi-gradient TD step (Sutton & Barto 2018) whose error is **the VTA's teaching signal** (`VentralTegmental.teach`; Schultz, Dayan & Montague 1997). The epistemic policy's advantage comes from it too |
+| The cingulate's confidence is trained only to be calibrated (`self.confidence`, norm 0.025) | it did not order its answers by how right they were (`monitor` 0.57-0.60) | `self.discrimination`: a pairwise ranking loss over the step's answers (Burges et al. 2005): the answer with more of its tokens right should have the higher confidence (metacognitive sensitivity, Fleming & Lau 2014). Weight 0.10 |
+| `empathy` reaches the TPJ alone, and its reading is 0.98 at every moment | in the rooms it trains in Ada was lifted by every answer, every few ticks, and spent 76-89% of her day above 0.9 | rooms whose person is low or cheerful (`temperament`), with more news, lifts that habituate (once a minute) and a faster settling (`world/moods.py`, `FakeWorld`; Frederick & Loewenstein 1999) |
+
+**The weights.** Uncertainty weighting (Kendall, Gal & Cipolla 2018) and GradNorm (Chen et al.
+2018) were the options. Neither is used: uncertainty weighting needs every objective to be a
+likelihood, and about a third here are not (policy gradients and semi-gradient TD terms that go
+negative, contrastive terms); GradNorm would equalise the norms, shrinking `imitation` five-fold
+and raising the policy's a thousand-fold, and the ablation gave no reason to: without
+`imitation` the readout kept the senses no better (see −0.09, hear −0.19 over 30 rounds), and
+the motor cortex's aim was worse. A weight changed only where the audit showed one mattered:
+the covariance term's, by what a step can decorrelate; the new objectives' are settings
+(`readout_senses_weight` 1.0, `world_contrast_weight` 0.25, `striatum_weight` 0.5,
+`confidence_ranking_weight` 0.10, `drive_forecast_weight` 0.05).
+
+**A life that gains them.** Every new objective is a loss term with its own gradient, applied
+from the next night. Every new parameter (the readout's heads, the striatum's option values, the
+world model's critic) is drawn on a generator of its own, carried by name in the optimizer
+(`checkpoint.ADDED_SINCE`); the option values start at zero for a life from before
+(`QUIET_FOR_A_LIFE`), so it aims as it did, and a brain from before the anatomy still computes
+its two moments to the bit (`tests/test_anatomy.py`). Day learning is unchanged: the cerebellum's
+predictor learns by day from the same prediction error, against the same target; what that
+target, the readout, carries now includes more of the senses.
+
+### After: the audit of the new training
+
+The same audit on the 300-round brain trained with these objectives (`scripts/objective_audit.py`,
+six rounds, nothing learned):
+
+| Objective | Norm | Share of the brain's update | Where most (share of that region's update) |
+|---|---|---|---|
+| `readout_senses` | 18.6 | +0.86 | workspace +0.90, reading +1.02, visual cortex +0.84, cingulate +0.88 |
+| `imitation` | 6.71 | +0.03 | motor cortex +0.92, workspace +0.01 |
+| `world` | 4.03 | +0.04 | workspace +0.08, hippocampus +0.28 |
+| `world_contrast` | 1.64 | +0.01 | cerebellum +0.41, scene cortex +0.11 |
+| `striatum` | 0.33 | +0.00 | basal ganglia +0.65 (the VTA: +0.64 of its update) |
+| `empathy` | 0.66 | +0.00 | TPJ +1.00 |
+| `self.discrimination` | 0.10 | +0.00 | cingulate |
+| `policy` | 0.005 | −0.00 | |
+| `self.prediction` | 0.23 | +0.00 | self cortex +0.03, default mode +0.08 |
+
+What changed, and what it costs:
+
+- The objectives that need the senses in the readout now make most of the workspace's update
+  (`readout_senses` +0.90, `world` +0.08; `imitation` +0.01 from +0.89), and the lesion study
+  finds seeing, hearing and reading above chance and each its own cortex's job at 900 rounds
+  ([lesions.md](lesions.md#results-after-the-objectives-the-third-round)).
+- **It dominates too much.** At weight 1.0 `readout_senses` makes 0.86 of the whole brain's
+  update and reaches the self's regions through what they write into the workspace: 0.98 of the
+  insula's update, 0.88 of the cingulate's, 0.62 and 0.70 of the self cortex's and the default
+  mode's, 0.85 of the locus coeruleus's. At 0.25 two runs of 300 rounds kept the senses and a
+  third lost them; between the two, a weight that keeps them without shaping the self's regions
+  is not yet found. This is the first thing to tune next.
+- The VTA now learns from something (norm 0.002, from 2e-5: the striatum's values through its
+  gain on the striatum's input), and the basal ganglia's update is the striatum's (+0.65).
+- The covariance term still points against the variance term (cosine −0.92 and −0.70: a cosine
+  does not change with a weight), but counts for a quarter or a twelfth of what it did.
+- New conflicts: `self.confidence` against `self.discrimination` in the film's steps (−0.90:
+  most answers there are wrong alike, so calibration asks for less confidence everywhere and the
+  ranking for more on the few right ones); `readout_senses` against `workspace_variance` (−0.68).
+
+### Sources
+
+- Bardes A, Ponce J, LeCun Y (2022) VICReg: variance-invariance-covariance regularization for
+  self-supervised learning. *ICLR*.
+- Burges C, Shaked T, Renshaw E, et al. (2005) Learning to rank using gradient descent. *ICML*.
+- Chen T, Kornblith S, Norouzi M, Hinton G (2020) A simple framework for contrastive learning of
+  visual representations. *ICML*.
+- Chen Z, Badrinarayanan V, Lee C-Y, Rabinovich A (2018) GradNorm: gradient normalization for
+  adaptive loss balancing in deep multitask networks. *ICML*.
+- Fleming SM, Lau HC (2014) How to measure metacognition. *Front Hum Neurosci* 8:443.
+- Frederick S, Loewenstein G (1999) Hedonic adaptation. In Kahneman D, Diener E, Schwarz N (eds)
+  *Well-being*. Russell Sage.
+- Geirhos R, Jacobsen J-H, Michaelis C, et al. (2020) Shortcut learning in deep neural networks.
+  *Nat Mach Intell* 2:665-673.
+- Kendall A, Gal Y, Cipolla R (2018) Multi-task learning using uncertainty to weigh losses for
+  scene geometry and semantics. *CVPR*.
+- Reynolds JNJ, Hyland BI, Wickens JR (2001) A cellular mechanism of reward-related learning.
+  *Nature* 413:67-70.
+- Schultz W, Dayan P, Montague PR (1997) A neural substrate of prediction and reward. *Science*
+  275:1593-1599.
+- Sutton RS, Barto AG (2018) *Reinforcement Learning: An Introduction*, 2nd ed. MIT Press.
+- van den Oord A, Li Y, Vinyals O (2018) Representation learning with contrastive predictive
+  coding. arXiv:1807.03748.
+- Yu T, Kumar S, Gupta A, et al. (2020) Gradient surgery for multi-task learning. *NeurIPS*.
+
 ## At the terminal: aux brains, its body, and several machines
 
 **Aux brains.** Phones and CPU-only PCs can run small models (llama.cpp under Termux,
