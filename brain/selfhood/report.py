@@ -108,8 +108,11 @@ def report_loss(speech, state: torch.Tensor, truth: torch.Tensor, tokenizer,
         index = ATTRIBUTES.index(attribute)
         _, yes, no = STATEMENTS[index]
         tokens = _encoded(tokenizer, [yes, no], state.device)
-        both = tokens.unsqueeze(0).expand(rows, -1, -1).reshape(rows * 2, -1)
-        likelihood = _log_likelihood(speech, state.repeat_interleave(2, dim=0), both, pad).reshape(rows, 2)
+        # Each statement over the rows on its own, not the two side by side: a step's rows are what
+        # it was cut to fit (a night step that does not fit trains in halves), and twice as many
+        # rows in Broca's area at once would not fit where the rows do.
+        likelihood = torch.stack([_log_likelihood(speech, state, said.unsqueeze(0).expand(rows, -1), pad)
+                                  for said in tokens], dim=1)
         true = truth[:, index].to(likelihood.device).long()
         # Per token where they differ: summed over the ten or so tokens after "i am ", the two
         # likelihoods drift nats apart, and a two-way choice between them saturates with a
@@ -136,10 +139,8 @@ def preference(speech, state: torch.Tensor, tokenizer) -> torch.Tensor:
     out = []
     for _, yes, no in STATEMENTS:
         tokens = _encoded(tokenizer, [yes, no], state.device)
-        both = tokens.unsqueeze(0).expand(rows, -1, -1)
-        said = _log_likelihood(speech, state.repeat_interleave(2, dim=0), both.reshape(rows * 2, -1), pad)
-        said = said.reshape(rows, 2)
-        out.append(said[:, 0] - said[:, 1])
+        said = [_log_likelihood(speech, state, statement.unsqueeze(0).expand(rows, -1), pad) for statement in tokens]
+        out.append(said[0] - said[1])
     return torch.stack(out, dim=-1)
 
 
