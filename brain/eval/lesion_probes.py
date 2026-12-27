@@ -210,7 +210,7 @@ class Bench:
     outputs (``cached``, computed once per ``condition``)."""
 
     def __init__(self, brain, cfg, narrative=None, seed: int = 0, beings: int = 8, ticks: int = 24,
-                 episode: int = 4, items: int = 16, age_fraction: float = 0.3, learning_steps: int = 3,
+                 episode: int = 4, items: int = 16, age_fraction: float = 0.3, learning_steps: int = 20,
                  target=None, context: Optional[Dict[str, torch.Tensor]] = None):
         from ..data.tokenizer import tokenizer_for
 
@@ -1101,7 +1101,7 @@ def probe_learning(bench: Bench) -> Dict[str, Any]:
     """How much a few lived steps teach it what things are worth: a stretch it lives (four beings,
     two of them hungry in a kitchen), and the striatum's values of what each body went for against
     the return that followed (``brain/embodiment/objective.py``'s ``striatal_error``), before and
-    after ``learning_steps`` steps of learning from that stretch (the trainer's own world step at
+    after ``learning_steps`` (20) steps of learning from that stretch (the trainer's own world step at
     the learning rate without warm-up, with only the striatum's objective counted and only the
     striatum learning: a fresh optimizer's first steps on every objective move everything, and
     what is asked is what the values learn). The error is taken on the values' differences from their mean over the
