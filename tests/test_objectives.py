@@ -289,27 +289,6 @@ def test_the_world_contrast_reaches_what_the_cerebellum_read_and_not_its_predict
     assert found["critic"] > 0 and found["memory"] > 0 and found["world on head"] > 0
 
 
-def test_the_forward_model_shrinks_toward_its_bias_after_each_step():
-    """After each optimizer step the forward model's weight matrices and the pons's shrink by the
-    learning rate times ``Cerebellum.DECAY``; its biases, and every other weight, are left."""
-    trainer = trainer_for(tiny())
-    cerebellum = trainer.model.cerebellum
-    with torch.no_grad():
-        cerebellum.pons.weight.fill_(0.5)
-    shrinking = {id(p) for p in cerebellum.shrinking()}
-    assert id(cerebellum.pons.weight) in shrinking
-    assert all(p.ndim > 1 for p in cerebellum.shrinking())
-    assert {id(p) for p in cerebellum.passive_world_model.parameters() if p.ndim > 1} <= shrinking
-    before = {n: p.detach().clone() for n, p in trainer.model.named_parameters()}
-    rate = trainer.optimizer.param_groups[0]["lr"] * cerebellum.DECAY
-    trainer._shrink_forward_model()
-    for name, p in trainer.model.named_parameters():
-        if id(p) in shrinking:
-            assert torch.allclose(p, before[name] * (1.0 - rate)), name
-        else:
-            assert torch.equal(p, before[name]), name
-
-
 def test_the_readout_heads_and_the_striatums_values_all_learn():
     cfg = tiny("text,hearing,vision,scene")
     trainer = trainer_for(cfg)

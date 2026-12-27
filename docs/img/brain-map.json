@@ -103,9 +103,9 @@
   "vocab_size": 248320
  },
  "totals": {
-  "parameters": 5067913991,
-  "trainable": 5067913991,
-  "grown": 1126193383,
+  "parameters": 5067291399,
+  "trainable": 5067291399,
+  "grown": 1125570791,
   "inherited": 3941720608,
   "frozen_in_brain": 0,
   "frozen_off_spark": 822700000,
@@ -4202,11 +4202,11 @@
    "band": "self",
    "does": "predicts the next workspace; its error is surprise",
    "uncatalogued": false,
-   "parameters": 209631479,
-   "grown": 209631479,
+   "parameters": 209008887,
+   "grown": 209008887,
    "inherited": 0,
    "frozen": 0,
-   "trainable": 209631479,
+   "trainable": 209008887,
    "status": "grown",
    "where": "Spark",
    "stacks": [],
@@ -4440,24 +4440,6 @@
      "status": "grown"
     },
     {
-     "name": "pons.0.weight",
-     "shape": [
-      128,
-      2048
-     ],
-     "parameters": 262144,
-     "status": "grown"
-    },
-    {
-     "name": "pons.1.weight",
-     "shape": [
-      2816,
-      128
-     ],
-     "parameters": 360448,
-     "status": "grown"
-    },
-    {
      "name": "efference.null",
      "shape": [
       2816
@@ -4613,13 +4595,6 @@
      "type": "Sequential",
      "describe": "MLP 2048 \u2192 128 \u2192 2048",
      "parameters": 526336,
-     "status": "grown"
-    },
-    {
-     "path": "pons",
-     "type": "Sequential",
-     "describe": "MLP 2048 \u2192 128 \u2192 2816",
-     "parameters": 622592,
      "status": "grown"
     },
     {
@@ -9475,7 +9450,7 @@
   {
    "from": "hippocampus",
    "to": "cerebellum",
-   "via": "Cerebellum.reads",
+   "via": "Cerebellum.predict_next_passive",
    "arg": "memory",
    "delayed": false,
    "return": false,
@@ -9488,31 +9463,6 @@
     ],
     "2": [
      2816
-    ]
-   },
-   "batched": true,
-   "dtype": "float32",
-   "moments": [
-    1,
-    2
-   ]
-  },
-  {
-   "from": "prefrontal_cortex",
-   "to": "cerebellum",
-   "via": "Cerebellum.reads",
-   "arg": "perceived",
-   "delayed": false,
-   "return": false,
-   "shape": [
-    2048
-   ],
-   "shapes": {
-    "1": [
-     2048
-    ],
-    "2": [
-     2048
     ]
    },
    "batched": true,
@@ -13037,15 +12987,6 @@
   },
   {
    "region": "cerebellum",
-   "via": "Cerebellum.reads",
-   "outputs": {
-    "out": [
-     2816
-    ]
-   }
-  },
-  {
-   "region": "cerebellum",
    "via": "Cerebellum.predict_next_passive",
    "outputs": {
     "out": [
@@ -13700,11 +13641,8 @@
     9,
     9
    ],
-   "hippocampus->cerebellum|Cerebellum.reads|memory|0|0": [
+   "hippocampus->cerebellum|Cerebellum.predict_next_passive|memory|0|0": [
     40
-   ],
-   "prefrontal_cortex->cerebellum|Cerebellum.reads|perceived|0|0": [
-    48
    ],
    "visual_cortex->association|AssociationCortex.ground_words_to_objects|object_slots|0|0": [
     4,

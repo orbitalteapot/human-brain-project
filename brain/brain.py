@@ -894,17 +894,13 @@ class Brain(nn.Module):
             values = self.basal_ganglia.option_values(choice_input, options, needs)
             output["striatal_values"] = torch.cat([values.new_zeros(batch, 1), values], dim=1)
         social.finish(self, output, world)               # friendship: how they seem to feel
-        # What the cerebellum reads: the trace and, through the pons, the moment as perceived.
-        reads = self.cerebellum.reads(new_memory, workspace_latent)
         # >>> connectome: what is read outside encode, and this moment's sources
         if wiring is not None:
             wiring.finish(self, output, seen=seen, heard=heard,
                           reading=text_latent if gate_value > 0.0 else None,
                           narrative=narrative, self_tokens=self_tokens, new_memory=new_memory,
-                          choice_input=choice_input, unavailable=unavailable, cerebellum_reads=reads)
+                          choice_input=choice_input, unavailable=unavailable)
         # <<< connectome
-        else:
-            output["cerebellum_input"] = reads
         # >>> anatomy: what the moment hands on, and the self's readings
         self._finish_selfhood(output, selfhood, choice_input, action_logits,
                               dopamine, noradrenaline, acetylcholine)

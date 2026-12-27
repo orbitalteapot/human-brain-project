@@ -619,24 +619,10 @@ class LifespanTrainer:
             # lowered its scale): nothing was learned, so the schedule, the slow copy and
             # the count of steps stay where they are.
             return float(norm)
-        self._shrink_forward_model()
         self.scheduler.step()
         self.target.update(self.model)
         self.steps += 1
         return float(norm)
-
-    @torch.no_grad()
-    def _shrink_forward_model(self) -> None:
-        """The cerebellum's forward model shrinks toward its bias after each step, ``Cerebellum.DECAY``
-        times this step's learning rate beyond the optimizer's own decay (decoupled, as AdamW's):
-        ridge regression's shrinkage, for a forward model that has to say what comes next in rooms
-        it has not lived in (docs/training.md, round five)."""
-        cerebellum = getattr(self.model, "cerebellum", None)
-        if cerebellum is None or not hasattr(cerebellum, "shrinking"):
-            return
-        rate = float(self.optimizer.param_groups[0]["lr"]) * float(cerebellum.DECAY)
-        for weight in cerebellum.shrinking():
-            weight.mul_(1.0 - min(rate, 1.0))
 
     def _optimize_split(self, loss: Optional[torch.Tensor],
                         elsewhere: Optional[Dict[str, float]] = None) -> float:
@@ -663,7 +649,6 @@ class LifespanTrainer:
                 if param.grad is not None:
                     param.grad.mul_(coefficient)
         self.optimizer.step()
-        self._shrink_forward_model()
         self.scheduler.step()
         self.target.update(self.model)
         self.steps += 1
@@ -692,7 +677,6 @@ class LifespanTrainer:
                     param.grad.mul_(coefficient)
         rates = [group["lr"] for group in self.optimizer.param_groups]
         self.optimizer.step()
-        self._shrink_forward_model()
         self.scheduler.step()
         self.target.update(self.model)
         self.steps += 1
