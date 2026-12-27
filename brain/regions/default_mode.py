@@ -40,6 +40,8 @@ from typing import Dict, Optional
 import torch
 import torch.nn as nn
 
+from ..nn import projection_head
+
 #: What its projections out are scaled by while it is engaged with the world (1 at rest).
 ENGAGED_GAIN = 0.5
 
@@ -73,9 +75,12 @@ class DefaultMode(nn.Module):
         # moment (AI -> mPFC: Craig 2009; Menon & Uddin 2010): live in a new brain, as the
         # projections out are; zero for a life that gains it (``checkpoint.QUIET_FOR_A_LIFE``), so
         # it computes what it did. On a generator of its own: every other weight is as it was.
+        # Through a low-rank bottleneck in a wide brain (``nn.projection_head``): a feeling has few
+        # dimensions, and a full matrix would add a layer's worth of weights for it.
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed((torch.initial_seed() + 0xD5E) % 2**63)
-            self.feeling = _live(nn.Linear(model_dim, model_dim))
+            self.feeling = projection_head(model_dim)
+            _live(self.feeling if isinstance(self.feeling, nn.Linear) else self.feeling[-1])
 
     @staticmethod
     def gain(engaged: torch.Tensor, thinking: Optional[torch.Tensor]) -> torch.Tensor:
