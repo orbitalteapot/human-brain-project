@@ -359,9 +359,19 @@ cerebellum's mean surprise, the temporoparietal and motor scales. The config rec
 one did.
 
 **What grows with it**: the slow target, the optimizer's moments (in place; new entries a zero
-first moment and the tensor's mean second), the trainer's narrative cortex, the episodic stores
-(zero-padded: cosine recall finds what it found), the people memory's tokens, the offload units.
-Undo narrows every tensor back and restores what was compensated.
+first moment and the tensor's mean second; an 8-bit optimizer's codes and code maps are not moments
+of the tensor's shape, so they restart, and say so), the trainer's narrative cortex, the trainer's
+own banks of past states (its negatives for contrast: the readout's, the world model's, sight and
+sound's, grounding's; zero-padded), the episodic stores (zero-padded: cosine recall finds what it
+found), the people memory's tokens, the offload units. Nothing is listed: every tensor whose shape
+at the wider config differs is grown, and every module the trainer holds besides its brain is
+searched for banks the width wide. A training head that is full in a brain up to 128 wide and a
+rank-128 pair in a wider one (`nn.projection_head`: the readout's heads, the world model's critic)
+is made, as the brain crosses 128, the pair that computes what the full head did (the identity
+into its first rows, the head's weights out of them), and trained where the head was. Undo narrows
+every tensor and moment back, puts back every size it changed (heads, features) and every full
+head, and restores what was compensated, so a night whose growth the continuity guard undid
+trains on.
 
 **It checks itself before it is kept**: `Brain.moment` on probe moments before and after (every
 region's outputs, the self's, memory's, speech's, action's), each output equal on its old
@@ -373,8 +383,10 @@ its logits ~4.1e-4 and the widening moved them ~4.5e-4.
 **Measured** (`tests/test_growing_up_wider.py`): the tiny map brain with every region, borrowed
 senses, a body, the donor's hybrid layers and the self cortex, widened 256 -> 384: no difference
 through `Brain.moment` on real moments, the brain rebuilt from its config identical, the trainer
-widened, trained, its new channels learning, and the undo exact. On the battery the width is a
-function-preserving step like `deepen`.
+widened, trained, its new channels learning, and the undo exact (moments too) and trained on after.
+Widened 64 -> 192, past the heads' rank, the tiny map brain and the trainer have exactly the tensors
+(by name and shape) a brain and trainer made at 192 have: the test a new module with the width in
+it, missed, fails. On the battery the width is a function-preserving step like `deepen`.
 
 **The last two dimensions** (`brain/growth/dimensions.py`, `tests/test_growing_up_dimensions.py`).
 *The memory's width* grows by the same operation, a reference brain at the wider memory giving
