@@ -567,10 +567,11 @@ def test_silencing_the_insula_or_the_self_cortex_costs_choosing_and_speaking(tmp
     assert apart(*insula) == (0.0, 0.0), "the felt state reaches nothing but through the insula"
     for felt in range(2):
         choice, speech = apart(intact[felt], cortex[felt])
-        # They read the self cortex: its choices move without it as far as the felt state's
-        # least measurable change (a few rounds in, its speech only a little: the self cortex
-        # has barely learnt yet). Not a share of how far the felt state moves them: since the
-        # striatum learns what the body's options are worth and the readout keeps the senses,
-        # the felt state moves its choices five times as far as before (0.0026 in total
-        # variation, from 0.0005) while the self cortex moves them as far as it did (0.0002).
-        assert choice > 1e-4 and speech > 0.0, (choice, speech, follows)
+        # They read the self cortex: its choices move without it by a tenth or more of how far
+        # the felt state moves them (a few rounds in, its speech only a little: the self cortex
+        # has barely learnt yet). With the striatum valuing the body's options the felt state
+        # moved its choices five times as far as before (0.0026 in total variation) and the
+        # self cortex no further (0.0002, 0.08 of it); since its choices have consequences in a
+        # stretch of life and the default mode reads the insula's feeling to say how it is,
+        # the self cortex moves them 0.0005 of the felt state's 0.0031 (0.16).
+        assert choice > 0.1 * follows[0] and speech > 0.0, (choice, speech, follows)
