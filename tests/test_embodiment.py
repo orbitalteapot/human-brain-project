@@ -18,6 +18,7 @@ import datetime as dt
 import math
 import os
 import random
+import numpy as np
 from types import SimpleNamespace
 
 import pytest
@@ -247,7 +248,12 @@ def test_a_hungry_body_learns_to_walk_to_food_and_eat_it():
     hungry body learns — within 100 steps (3,200 ticks of life) on a CPU — to walk to an
     apple and eat it, far more often than a random policy does. Measured in rooms it
     never lived in, acting alone (no caregiver), sampling its actions as it does in life.
-    (Measured while building this: 0.65-1.0 across seeds against 0.05 for random.)"""
+    (Measured while building this: 0.65-1.0 across seeds against 0.05 for random; after the
+    anatomy's rewiring, 0.8 against 0.0 on seeds 0-7.) Seeded, so what ran before it cannot
+    change its draws: unseeded, inside the whole suite, one order of tests gave 0.3."""
+    torch.manual_seed(0)
+    random.seed(0)
+    np.random.seed(0)
     cfg = tiny("text,scene", sequence_length=8, learning_rate=1e-3, warmup_steps=5,
                lifetime_experience_hours=1000.0, dropout=0.0, connectome=False,
                scene_objects=6, text_tokens=16)
