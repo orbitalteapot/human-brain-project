@@ -132,6 +132,7 @@ it (`self_system.metacognition`, `.monitor` ...) reaches the region it is in now
 | **Cerebellum → parietal (felt agency)** | the efference model's predictions with and without the action, compared with what was felt, by `parietal.felt_agency` | Frith, Blakemore & Wolpert 2000; Blakemore, Wolpert & Frith 2002 |
 | **Cortico-basal ganglia-thalamo-cortical loop** | the last choice's probabilities, through `thalamus.gate` (zero at first), set a gain on each relayed stream next moment | Alexander, DeLong & Strick 1986; the striatum's output disinhibits the thalamic nuclei of the channel it selects |
 | **ACC → striatum** | the cingulate's control, through `to_choice` (zero), added to the striatum's input now | Haber & Knutson 2010 (cortico-striatal projections from ACC); Shenhav et al. 2013 |
+| **Wernicke's area → striatum** | which words it heard: the striatum's attention over the language cortex's word tokens, each taken against the sentence it came in (`basal_ganglia.word_attention`, its output zero at first); until round six it read the workspace's pool of them, an average that carried the sentence at 0.4% of its length ([training.md](training.md#round-six-the-choice-follows-what-it-hears)) | Yeterian & Van Hoesen 1978 (temporal cortex to the caudate); Haber 2003 |
 | **ACC → prefrontal control** | the control of the last moment as a gain and shift per channel on the workspace's input (`to_workspace`, the identity at first) | Botvinick et al. 2001; Shenhav et al. 2013: the ACC signals the need for control and lateral PFC exerts it |
 | **Insula → ACC → prefrontal / striatum** | the anterior insula's felt vector is the control's first input | Craig 2009; Medford & Critchley 2010; Menon & Uddin 2010 (the salience network) |
 | **Amygdala → hippocampus** | salience weights which moments close an episode and how strongly it is kept (existing); the fast route predicts it | McGaugh 2004 |
@@ -582,6 +583,8 @@ forms before a night).
 - Frith CD, Frith U (2006) The neural basis of mentalizing. *Neuron* 50:531-534.
 - Gehring WJ, Goss B, Coles MGH, Meyer DE, Donchin E (1993) A neural system for error
   detection and compensation. *Psychol Sci* 4:385-390.
+- Haber SN (2003) The primate basal ganglia: parallel and integrative networks. *J Chem
+  Neuroanat* 26:317-330.
 - Haber SN, Knutson B (2010) The reward circuit: linking primate anatomy and human imaging.
   *Neuropsychopharmacology* 35:4-26.
 - Haggard P, Wolpert DM (2005) Disorders of body scheme. In Freund H-J et al. (eds) *Higher-
@@ -625,6 +628,8 @@ forms before a night).
   Cogn Sci* 9:585-594.
 - Wolpert DM, Miall RC, Kawato M (1998) Internal models in the cerebellum. *Trends Cogn Sci*
   2:338-347.
+- Yeterian EH, Van Hoesen GW (1978) Cortico-striate projections in the rhesus monkey: the
+  organization of certain cortico-caudate connections. *Brain Res* 139:43-63.
 - Yeo BTT, Krienen FM, Sepulcre J, et al. (2011) The organization of the human cerebral
   cortex estimated by intrinsic functional connectivity. *J Neurophysiol* 106:1125-1165.
 - Yu AJ, Dayan P (2005) Uncertainty, neuromodulation, and attention. *Neuron* 46:681-692.

@@ -77,17 +77,26 @@ def mask_actions(logits: torch.Tensor, unavailable=LIVE_ONLY) -> torch.Tensor:
 
 
 class WordAttention(nn.Module):
-    """The striatum's attention over the words the workspace holds (``BasalGanglia.hear``).
+    """The striatum's attention over the words it heard, one token per word piece as the language
+    cortex hands them on (``BasalGanglia.hear``).
 
-    The word tokens are standardized against the words it usually hears (a running mean and
-    spread, learnt while training: ``RunningStandardiser``). As the workspace takes them in, they
-    are almost all the same vector, its pool's learnt queries under a norm: the four situations
-    differed by a hundredth of a token's length, and a layer learning from them would move
-    a hundred times slower along what tells them apart than along what never changes. Each head's
-    query is one of its own plus one read from the striatum's state; keys and values are the
-    tokens in a space of ``HEAD_RANK`` at most (a wide brain's striatum needs no layer's worth of
-    weights to tell a few sentences apart); what the heads find is mapped into the striatum's
-    input by ``out``, zero at first.
+    Each word token is taken against the mean of the words it was said with, then standardized
+    against the words it usually hears (a running mean and spread, learnt while training from the
+    tokens of words, never of the padding after them or of a silent moment: ``RunningStandardiser``).
+    Each head's query is one of its own plus one read from the striatum's state; keys and values are
+    the tokens in a space of ``HEAD_RANK`` at most (a wide brain's striatum needs no layer's worth of
+    weights to tell a few sentences apart); the padding is never attended to, and a moment with no
+    words gives nothing. What the heads find is mapped into the striatum's input by ``out``, zero
+    at first.
+
+    Until round six it attended over the workspace's word tokens: the language cortex's tokens
+    pooled by the workspace's few learnt queries, an average over the sentence. On round five's
+    900-round brain the four situations' sentences differed there by 0.4% of those tokens' length
+    (3% once standardized). The language cortex's own word tokens are nearly one vector too (a
+    feature's spread 0.05 of a length of 8), but standardized against words, word differs from word
+    by more than a token's length. A policy learning on-policy from the situations' reward on that
+    brain's frozen inputs told none of the four apart in 600 updates from the pooled tokens, and
+    three of the four within 300 from the language cortex's (docs/training.md, round six).
     """
 
     def __init__(self, state_dim: int, token_dim: int, heads: int):
@@ -106,22 +115,37 @@ class WordAttention(nn.Module):
         nn.init.zeros_(self.out.weight)
         nn.init.zeros_(self.out.bias)
 
-    def forward(self, state: torch.Tensor, words: torch.Tensor) -> torch.Tensor:
-        """``[B, state_dim]``: what the heads find in ``words`` ``[B, T, token_dim]``, queried from
-        ``state`` ``[B, state_dim]``, mapped into the striatum's input."""
+    def forward(self, state: torch.Tensor, words: torch.Tensor,
+                padding: Optional[torch.Tensor] = None) -> torch.Tensor:
+        """``[B, state_dim]``: what the heads find in ``words`` ``[B, T, token_dim]`` (``padding``
+        ``[B, T]``, true where there is no word: never attended to), queried from ``state``
+        ``[B, state_dim]``, mapped into the striatum's input; zero for a row with no words."""
         dtype = self.out.weight.dtype
         batch, count = words.shape[:2]
         heads, width = self.heads, self.probe.shape[0]
-        tokens = self.standardise(words.to(dtype)).to(dtype)
+        heard = (torch.ones(batch, count, dtype=torch.bool, device=words.device) if padding is None
+                 else ~padding.to(words.device).bool())
+        # Each word against the others it was said with: the language cortex's word tokens are one
+        # vector (8 long) plus a word's own part a few hundredths of it, and that vector turns as
+        # reading trains the language cortex, faster than a running mean follows (it lagged it by
+        # half its length, and every sentence read alike). Taken from the sentence's own mean, what
+        # is left is which words, whatever the language cortex holds in common this week.
+        weight = heard.unsqueeze(-1).to(dtype)
+        words = words.to(dtype)
+        centre = (words * weight).sum(1, keepdim=True) / weight.sum(1, keepdim=True).clamp_min(1.0)
+        tokens = self.standardise(words - centre, mask=heard).to(dtype)
 
         def split(x: torch.Tensor) -> torch.Tensor:
             """``[B, T, width]`` to ``[B, heads, T, width / heads]``."""
             return x.view(batch, x.shape[1], heads, width // heads).transpose(1, 2)
 
         query = split((self.probe + self.query(state.to(dtype))).unsqueeze(1))
-        weights = torch.softmax(query @ split(self.key(tokens)).transpose(-1, -2)
-                                / math.sqrt(width // heads), dim=-1)
-        return self.out((weights @ split(self.value(tokens))).reshape(batch, width))
+        scores = (query @ split(self.key(tokens)).transpose(-1, -2) / math.sqrt(width // heads))
+        # A large negative, not -inf: a row of padding alone stays finite (and is zeroed below).
+        weights = torch.softmax(scores.masked_fill(~heard[:, None, None, :], -1e4), dim=-1)
+        found = (weights @ split(self.value(tokens))).reshape(batch, width)
+        # Nothing heard, nothing added (``out``'s bias included).
+        return self.out(found) * heard.any(dim=1, keepdim=True).to(dtype)
 
 
 class BasalGanglia(nn.Module):
@@ -151,9 +175,9 @@ class BasalGanglia(nn.Module):
         nn.init.zeros_(self.from_words.bias)
         # Which words: the mean of the workspace's word tokens carried the scene, not the sentence
         # (four situations over eight scenes were told apart at 0.00 by it, chance 0.25), so the
-        # striatum attends over the word tokens as they enter the workspace's stack, a query from
-        # its own state and one of its own (``hear``). Its output is zero at first; drawn from a
-        # generator of its own.
+        # striatum attends over the words as the language cortex hands them on (temporal cortex
+        # projects to the caudate: Yeterian & Van Hoesen 1978), a query from its own state and one
+        # of its own (``hear``). Its output is zero at first; drawn from a generator of its own.
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed((torch.initial_seed() + 0xB62) % 2**63)
             self.word_attention = WordAttention(dim, cfg.model_dim, cfg.transformer_heads)
@@ -194,14 +218,16 @@ class BasalGanglia(nn.Module):
             return None
         return self.from_words(latent.to(self.from_words.weight.dtype))
 
-    def hear(self, state: torch.Tensor, words: Optional[torch.Tensor]) -> Optional[torch.Tensor]:
+    def hear(self, state: torch.Tensor, words: Optional[torch.Tensor],
+             padding: Optional[torch.Tensor] = None) -> Optional[torch.Tensor]:
         """``[B, memory_dim]``: the striatum's input from which words were said — its attention over
-        ``words`` ``[B, Tw, model_dim]`` (the workspace's word tokens as they enter its stack) from
-        its input ``state`` ``[B, memory_dim]``; None without words or in a brain made before it."""
+        ``words`` ``[B, L, model_dim]`` (the language cortex's tokens; ``padding`` ``[B, L]``, true
+        where there is no word) from its input ``state`` ``[B, memory_dim]``; None without words
+        or in a brain made before it."""
         attention = getattr(self, "word_attention", None)
         if words is None or attention is None or words.shape[1] == 0:
             return None
-        return attention(state, words)
+        return attention(state, words, padding)
 
     @property
     def dtype(self) -> torch.dtype:

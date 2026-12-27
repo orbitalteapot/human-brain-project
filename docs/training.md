@@ -363,6 +363,35 @@ frozen inputs leave out: whatever trains the predictor also shapes what it reads
 was kept (the objectives test holds it in a lived step); whether it should reach the prediction
 is open.
 
+### Round six: the choice follows what it hears
+
+Round five's striatum received which of the four situations it heard, and chose the same in all
+four. Round six took that apart on round five's code: trained again from scratch (seed 0) with
+every lived moment recorded (its situation, the distribution its choice was drawn from, what it
+was paid, the distribution the loss scored and every gradient reaching the policy), and on the
+900-round brain's frozen inputs. Three things stood in the way, one after the other.
+
+| Found | Done |
+|---|---|
+| **How often each situation comes, and what it did there.** Over the first 250 rounds (4,500 lived moments): a question 3%, a page held out 14%, "where did you leave it?" 15%, a puzzle 15%, none 53% (a situation comes only into a quiet moment). The choice of mind is always drawn from the policy: the caregiver guides the body, never the mind. Thinking was drawn at 82% of the puzzles; replaying at 6% of the memories, reading at 0.9% of the pages and asking at 1 of the 135 questions | — |
+| **The loss trained a distribution the choice was not drawn from.** `epistemic.choose` drew at a temperature of one; the lived policy loss scored the choice at the felt temperature (the locus coeruleus's exploration outlet), which that same loss trained. It fell from 1.03 to 0.49 by round 50 and to its floor, 0.31, by round 100. At round 75 the distribution trained put 0.99 on thinking where the one drawn from put 0.84, and at every unrewarded moment (most of them) the difference pushed the top choice up, whatever the situation (a policy gradient is the gradient of what was drawn only under the distribution it was drawn from: Williams 1992). Thinking was 0.85 in every situation by round 75 and 0.98 by round 225; asking was drawn with probability 0.10 at round 25, 0.003 at round 75 and 0.001 after | **in a stretch of life the choice is scored under the distribution it was drawn from** (`LifespanTrainer._policy_loss`); the film's step, whose action is the argmax and not drawn, keeps the temperature. Trained so for 300 rounds the temperature stayed near one for a hundred rounds and the policy no longer collapsed (its top choice 0.3 to 0.5), but it still chose the same whatever it heard. `test_a_lived_choice_is_scored_under_the_distribution_it_was_drawn_from` |
+| **What the striatum heard of which words was a hundredth of what it received.** Round five's route read the workspace's word tokens as they enter its stack: the language cortex's tokens pooled by the workspace's four learnt queries, an average over the sentence. On round five's 900-round brain the four sentences differed there by 0.4% of those tokens' length (3% standardized); what the route handed on differed by 0.019, and the striatum's input by 0.028 between situations against 2.43 from scene to scene. On that brain's frozen inputs, a fresh route and policy learning on-policy from the situations' reward told none of the four apart in 600 updates (of 900, one per round) reading the pooled tokens, and three of the four within 300 reading the language cortex's own word tokens | **the striatum attends over the language cortex's word tokens** (`BasalGanglia.hear` reads Wernicke's area's output, its padding never attended to, a moment with no words adding nothing; Yeterian & Van Hoesen 1978). The workspace no longer hands back its entering word tokens, which nothing else read. `test_the_striatum_hears_the_words_the_language_cortex_hands_on_and_nothing_in_silence` |
+| **Those tokens are one vector that turns.** In the trained brains the language cortex's word tokens are nearly the same vector (a feature's spread 0.014 to 0.046 of a length of 8.2); they tell words apart only standardized against words, and that vector turns as reading trains the language cortex, faster than a running mean follows: on a 300-round pilot the running mean lagged the words' mean by 4.2 (half a token's length), every sentence was read alike and the attention was even over the words (its entropy the logarithm of their number). A first pilot also counted a silent moment's zeroed column as a word | **each word is taken against the mean of the sentence it came in**, then standardized against words alone (`RunningStandardiser`'s `mask`: never padding, never silence). `test_the_striatum_reads_each_word_against_its_sentence_never_padding_or_silence` |
+| **The body's terms taught the route.** 85% of the gradient reaching the route's output came from the body's (the striatum's values of the body's options 0.008 to 0.019, imitating the caregiver's aim through them 0.010 to 0.016, the motor policy 0.003) and 10 to 15% from the policy over its mind (0.002 to 0.004); under one Adam step per weight, the policy's share moved the route a tenth as far | **the body's option values read the same input, but which words it heard is learnt from what its choices of mind earn** (the route's part of their input carries no gradient back). Not tried apart from the centring |
+
+With all of these, on 300-round pilots, the policy began to follow what it heard by round 100 to
+200: a puzzle 0.84 to 0.99 (0.17 to 0.35 in the other three), a memory 0.59 to 0.88 (0.21 to
+0.34), a page 0.24 to 0.91 (0.05 to 0.35). Not steadily: in each pilot one situation now and then
+went over to another's action for 25 to 50 rounds (at round 250 of one, all four went to thinking,
+and back by round 275). Questions were learnt in none: one moment in fifty, with someone in view to
+answer, and asking drawn at 0.02 there, asking was paid twice in 300 rounds.
+
+**Tried and not kept** (300-round pilots, one seed each): an entropy bonus five times larger
+(0.05): the policies were broader and flipped as often, and leaned right in fewer windows; the
+film's step without its policy term (its argmax credited with the step's learning progress, which
+moved the action every situation favoured): three situations leaned right at rounds 200 to 275,
+and at round 300 the page went over to replaying (0.92). Neither was a clear gain on one seed.
+
 ### Sources
 
 - Bardes A, Ponce J, LeCun Y (2022) VICReg: variance-invariance-covariance regularization for
@@ -399,6 +428,10 @@ is open.
 - Sutton RS, Barto AG (2018) *Reinforcement Learning: An Introduction*, 2nd ed. MIT Press.
 - van den Oord A, Li Y, Vinyals O (2018) Representation learning with contrastive predictive
   coding. arXiv:1807.03748.
+- Williams RJ (1992) Simple statistical gradient-following algorithms for connectionist
+  reinforcement learning. *Mach Learn* 8:229-256.
+- Yeterian EH, Van Hoesen GW (1978) Cortico-striate projections in the rhesus monkey: the
+  organization of certain cortico-caudate connections. *Brain Res* 139:43-63.
 - Yu AJ, Dayan P (2005) Uncertainty, neuromodulation, and attention. *Neuron* 46:681-692.
 - Yu T, Kumar S, Gupta A, et al. (2020) Gradient surgery for multi-task learning. *NeurIPS*.
 - Zhang J, Berridge KC, Tindell AJ, Smith KS, Aldridge JW (2009) A neural computational model of

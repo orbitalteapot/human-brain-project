@@ -969,6 +969,10 @@ def draw_mind(data: Dict[str, Any], theme: str) -> Svg:
                         [pair("prefrontal_cortex", "basal_ganglia"), pair("basal_ganglia", "motor_cortex")])]
                       if m.has("prefrontal_cortex", "basal_ganglia") and m.has("basal_ganglia", "motor_cortex")
                       else []),
+                    *([(f"in: which words it heard, its attention over the language cortex's "
+                        f"{dims(m.shape('language_cortex', 'basal_ganglia', 'words'))} word tokens, each against "
+                        f"its sentence (zero at first)", "in", [pair("language_cortex", "basal_ganglia")])]
+                      if m.has("language_cortex", "basal_ganglia") else []),
                     m.status_line("basal_ganglia")]),
         dict(name="inquiry", x=352, w=140, title="Inquiry", kind=m.kind("inquiry"),
              lines=[("its most uncertain slot → a question prompt and its worth", "ink2"),

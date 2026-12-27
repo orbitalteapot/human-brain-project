@@ -543,6 +543,117 @@ def test_what_it_does_with_its_mind_has_its_consequence_in_a_lived_stretch():
     assert "policy" in seen[-1][0]
 
 
+def test_a_lived_choice_is_scored_under_the_distribution_it_was_drawn_from():
+    """A policy gradient is the gradient of what was drawn only under the distribution it was drawn
+    from. The lived loss scored each choice at the felt temperature while ``epistemic.choose`` drew it
+    at one; the temperature fell to its floor and every unrewarded moment pushed the top choice up
+    (docs/training.md, round six). The film's step, whose action is not drawn, keeps the temperature."""
+    from brain.embodiment import epistemic
+    from brain.regions.basal_ganglia import ACTIONS, LIVE_ONLY, mask_actions
+
+    trainer = trainer_for(tiny())
+    rows, ticks = 3, 4
+    generator = torch.Generator().manual_seed(0)
+    logits = torch.randn(rows, ticks, len(ACTIONS), generator=generator) * 3.0
+    value = torch.rand(rows, ticks, generator=generator) * 0.3
+    taken = torch.stack([epistemic.choose({"policy": {"probabilities": logits[:, t].softmax(-1)}}, generator)
+                         for t in range(ticks)], dim=1)
+    reward = torch.where(taken == ACTIONS.index("think"), epistemic.PAID, 0.0)
+    states = [{"action_logits": logits[:, t], "value": value[:, t]} for t in range(ticks)]
+    # Affect far from neutral: a temperature of 0.31, its floor.
+    felt = [{"temperature": torch.full((rows,), 0.31)} for _ in range(ticks)]
+    lived = trainer._policy_loss(states, felt, {"world": {"epistemic": taken, "epistemic_reward": reward,
+                                                          "reward": reward}})
+    # What choose drew from: the policy as it is, an instrument never.
+    drawn = mask_actions(logits, epistemic.UNAVAILABLE).log_softmax(-1).gather(-1, taken.unsqueeze(-1)).squeeze(-1)
+    assert torch.allclose(lived["policy"], -(drawn * (reward - value)).mean(), atol=1e-6)
+    # The film's argmax is not drawn: its loss reads the temperature.
+    film = trainer._policy_loss(states, felt, {})
+    scaled = mask_actions(logits / 0.31, LIVE_ONLY).log_softmax(-1)
+    chosen = scaled.gather(-1, scaled.argmax(-1, keepdim=True)).squeeze(-1)
+    progress = float(trainer._learning_progress)
+    assert torch.allclose(film["policy"], -(chosen * (progress - value)).mean(), atol=1e-6)
+
+
+def test_the_striatum_hears_the_words_the_language_cortex_hands_on_and_nothing_in_silence():
+    """Which words were said reach the striatum as the language cortex hands them on, one token per
+    word piece, never its padding: the workspace's pool of them, an average over the sentence once
+    trained, carried the four situations at 0.4% of its length and the policy could not learn which
+    it heard (docs/training.md, round six). A moment with no words adds nothing."""
+    from brain.data.tokenizer import tokenizer_for
+    from brain.embodiment.objective import window
+
+    cfg = tiny()
+    trainer = trainer_for(cfg)
+    batch = life_for(trainer).rollout()
+    model = trainer.model.eval()
+    striatum = model.basal_ganglia
+    with torch.no_grad():
+        striatum.word_attention.out.weight.normal_(0.0, 0.5)     # as if it had learnt something
+        striatum.word_attention.out.bias.fill_(0.3)
+    got = {}
+    hooks = [model.language_cortex.register_forward_hook(lambda m, a, o: got.update(language=o)),
+             striatum.word_attention.register_forward_hook(lambda m, a, o: got.update(heard=a, out=o))]
+    tokenizer = tokenizer_for(cfg)
+    text = torch.stack([tokenizer.encode("here, read this page")[: cfg.text_tokens],
+                        torch.full((cfg.text_tokens,), int(tokenizer.pad_id), dtype=torch.long)])
+    inputs = dict(video=None, audio=None, text=text, sensors=batch["sensors"][:, 0],
+                  telemetry=torch.zeros(2, cfg.telemetry_dim), drives=torch.zeros(2, cfg.drive_dim),
+                  age_fraction=torch.zeros(2, 1), language_gate=torch.ones(2, 1),
+                  **window(batch, 0, torch.device("cpu")))
+    with torch.no_grad():
+        model.encode(**inputs)
+    for hook in hooks:
+        hook.remove()
+    _, words, padding = got["heard"]
+    language = got["language"]
+    assert torch.equal(words, language["tokens"])
+    assert torch.equal(padding, language["padding_mask"] | language["empty"].unsqueeze(1))
+    assert padding[1].all() and not padding[0].all()
+    assert float(got["out"][0].abs().sum()) > 0 and torch.all(got["out"][1] == 0)
+    # Its words alone decide what it reads of them: the padding after them is never attended to.
+    longer = words.clone()
+    longer[0, padding[0]] = torch.randn_like(longer[0, padding[0]]) * 5.0
+    state = torch.zeros(2, cfg.memory_dim)
+    with torch.no_grad():
+        assert torch.allclose(striatum.hear(state, longer, padding), striatum.hear(state, words, padding), atol=1e-5)
+
+
+def test_the_striatum_reads_each_word_against_its_sentence_never_padding_or_silence():
+    """The language cortex's word tokens are nearly one vector (a feature's spread 0.01 to 0.05 of a
+    norm of 8 on the study's trained brains), and that vector turns as reading trains the language
+    cortex: a running mean lagged it by half its length and every sentence read alike. Each word is
+    taken against its sentence's own mean, and the scale is learnt from words, never from padding or
+    a silent moment's zeroed column (docs/training.md, round six)."""
+    from brain.regions.basal_ganglia import WordAttention
+
+    attention = WordAttention(8, 4, 2).train()
+    words = torch.randn(3, 5, 4) + 3.0
+    padding = torch.zeros(3, 5, dtype=torch.bool)
+    padding[0, 3:] = True
+    padding[2] = True                                   # a moment with no words
+    words[padding] = 100.0                              # what padding and silence hold never counts
+    with torch.no_grad():
+        attention.out.weight.fill_(0.1)
+        out = attention(torch.zeros(3, 8), words, padding)
+    heard = ~padding[:2]
+    centred = torch.cat([words[row][heard[row]] - words[row][heard[row]].mean(0) for row in range(2)])
+    first = 1.0 / attention.standardise.PRIOR           # the first update's rate
+    assert torch.allclose(attention.standardise.mean, torch.zeros(4).lerp(centred.mean(0), first), atol=1e-5)
+    assert torch.allclose(attention.standardise.square, torch.ones(4).lerp(centred.pow(2).mean(0), first), atol=1e-5)
+    assert torch.all(out[2] == 0) and float(out[0].abs().sum()) > 0
+    # Silence alone leaves what it knows of words as it was.
+    known = [b.clone() for b in attention.standardise.buffers()]
+    with torch.no_grad():
+        attention(torch.zeros(1, 8), words[2:], padding[2:])
+    assert all(torch.equal(a, b) for a, b in zip(known, attention.standardise.buffers()))
+    # What every word of a sentence holds in common does not change which words it heard.
+    attention.eval()
+    with torch.no_grad():
+        moved = attention(torch.zeros(3, 8), words + torch.randn(4) * 5.0, padding)
+        assert torch.allclose(moved, attention(torch.zeros(3, 8), words, padding), atol=1e-5)
+
+
 def test_its_foresight_learns_in_a_lived_stretch_and_keeps_only_the_lives_it_is_living():
     from collections import deque
 

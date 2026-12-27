@@ -175,8 +175,9 @@ python scripts/brain_map.py --preset spark-max --out /tmp/map/ --png  # another 
     relayed senses; the basal ganglia's last choice gates the relay too.
 - **Choosing and output.**
   - The basal ganglia read memory (2816), with the cingulate's control and the default
-    mode added and dopamine's gain, and give logits for eight actions: attend, ask,
-    consult, use_tool, read, replay, report, think.
+    mode added, which words it heard (its attention over Wernicke's area's word tokens,
+    each against the sentence it came in) and dopamine's gain, and give logits for eight
+    actions: attend, ask, consult, use_tool, read, replay, report, think.
   - Inquiry, speaking and the motor cortex act from memory's readout (2048).
   - Speaking also attends all 98 workspace tokens. Its logits are 257 × 248,320.
   - The motor cortex aims at one of 18 options (nothing, its body, 16 things), moves on

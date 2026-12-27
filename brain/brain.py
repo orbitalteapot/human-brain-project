@@ -816,15 +816,33 @@ class Brain(nn.Module):
             start, stop = workspace["spans"]["text"]
             choice_input = choice_input + heard_words(
                 workspace["tokens"][:, start:stop].mean(1)).to(choice_input.dtype)
-        # and which words they were: its attention over them as they enter the workspace's stack,
-        # queried from its own input (zero at first)
+        # and which words they were: its attention over them as the language cortex hands them on
+        # (the workspace's pool of them carried the sentence at 0.4% of its length), queried from
+        # its own input (zero at first); nothing while the language cortex does not run
         which = getattr(self.basal_ganglia, "hear", None)
-        which = None if which is None else which(striatal, workspace.get("words"))
+        if which is not None and gate_value > 0.0:
+            # A moment with no words keeps one zeroed column open for the language cortex's own
+            # attention (``LanguageCortex.forward``'s ``empty``): to the striatum it is silence.
+            # Its tokens as the language cortex made them: how open the gate into the workspace
+            # is says how much it perceives, not which words they were.
+            silent = language.get("empty")
+            which = which(striatal, language["tokens"],
+                          text_padding if silent is None else text_padding | silent.unsqueeze(1))
+        else:
+            which = None
         if which is not None:
             choice_input = choice_input + which.to(choice_input.dtype)
         vigor = self.vta.invigorate(dopamine, choice_input.dtype)
         if vigor is not None:
             choice_input = choice_input * vigor
+        # What the body's option values read below: the same input, but which words it heard is
+        # learnt from what its choices of mind earn, not from the body's aim. The body's terms (its
+        # values, and imitating the caregiver's aim through them) made 85% of the gradient the word
+        # route took, and under one Adam step per weight the policy's share moved it a tenth as far.
+        valued = choice_input
+        if which is not None:
+            words_in = which.to(choice_input.dtype) * (1.0 if vigor is None else vigor)
+            valued = choice_input - words_in + words_in.detach()
         # <<< anatomy
         action_logits, value = self.basal_ganglia(choice_input)
         drive = self.hypothalamus.regulate(
@@ -898,7 +916,7 @@ class Brain(nn.Module):
             # reference, worth zero): the basal ganglia's say in what the motor cortex aims at.
             options = torch.cat([output["scene_body"].unsqueeze(1), output["scene_things"]], dim=1)
             needs = self.hypothalamus.needs_of(interoception, batch, device, dtype)
-            values = self.basal_ganglia.option_values(choice_input, options, needs)
+            values = self.basal_ganglia.option_values(valued, options, needs)
             output["striatal_values"] = torch.cat([values.new_zeros(batch, 1), values], dim=1)
         social.finish(self, output, world)               # friendship: how they seem to feel
         # >>> connectome: what is read outside encode, and this moment's sources

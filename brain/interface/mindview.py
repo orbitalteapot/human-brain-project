@@ -107,6 +107,7 @@ EDGES: List[List[str]] = [
     ["hypothalamus", "brainstem"],                # the regulated drives, next moment
     ["hypothalamus", "basal_ganglia"],            # drives and felt needs pull on choosing
     ["prefrontal_cortex", "basal_ganglia"],       # the striatum values each option the workspace holds
+    ["language_cortex", "basal_ganglia"],         # which words it heard: the striatum's attention over them
     # asking and speaking
     ["visual_cortex", "inquiry"], ["prefrontal_cortex", "language_production"],
     # only a conversation's loop (LIVE_EDGES)

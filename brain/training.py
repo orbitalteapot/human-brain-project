@@ -1969,7 +1969,15 @@ class LifespanTrainer:
         # should not weigh its options the same way an engaged one does, and scaling
         # the logits is the whole of what that means here. It is also what puts the
         # temperature head on the loss path — an outlet nothing consumes is decoration.
-        if observations:
+        # Not in a stretch of life: there the choice was drawn from the policy as it is
+        # (``epistemic.choose``, at a temperature of one), and a policy gradient is the gradient
+        # of the choices drawn only under the distribution they were drawn from. Scored at the
+        # felt temperature, it trained one they were not drawn from: the temperature fell from
+        # 1.0 to its floor (0.31) within a hundred rounds, the distribution trained put 0.99 on
+        # thinking while the one drawn from put 0.85, every unrewarded moment pushed the top
+        # choice up, and after round 50 asking and reading were never drawn (docs/training.md,
+        # round six).
+        if observations and taken is None:
             temperature = torch.stack(
                 [o["temperature"] for o in observations], dim=1
             ).clamp(0.25, 4.0)

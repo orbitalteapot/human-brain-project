@@ -168,8 +168,7 @@ class PrefrontalCortex(nn.Module):
         [B]}``, acetylcholine's weight of each sense's tokens, as the workspace made them, added to
         the readout. None: the readout as it was.
 
-        Returns ``latent`` (the readout), ``tokens`` and ``spans``, and ``words`` ``[B, Tw, D]``: the
-        word tokens as they entered the stack (after the gains and control above)."""
+        Returns ``latent`` (the readout), ``tokens`` and ``spans``."""
         batch = text_tokens.shape[0]
         dtype = (slots if slots is not None else
                  audio_frames if audio_frames is not None else sensor).dtype
@@ -210,10 +209,6 @@ class PrefrontalCortex(nn.Module):
             tokens = (tokens * control_gain.to(tokens.dtype).unsqueeze(1)
                       + control_shift.to(tokens.dtype).unsqueeze(1))
         # <<< anatomy
-        # The words as they enter the stack (the striatum reads which were said from these,
-        # ``BasalGanglia.hear``): the stack adds the whole moment to every token, and in the tiny
-        # brain a word token leaving it carried twenty times more of the scene than of the words.
-        words = tokens[:, slice(*spans["text"])]
         # >>> embodiment
         padding = None
         if "scene" in spans and extra_padding is not None:
@@ -240,4 +235,4 @@ class PrefrontalCortex(nn.Module):
             if name in spans and weight is not None:
                 state = state + weight.to(state.dtype).unsqueeze(-1) * encoded[:, slice(*spans[name])].mean(1)
         # <<< anatomy
-        return {"latent": self.norm(state), "tokens": encoded, "spans": spans, "words": words}
+        return {"latent": self.norm(state), "tokens": encoded, "spans": spans}
