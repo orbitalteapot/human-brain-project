@@ -31,6 +31,14 @@ from ..periphery.ear import _resample, build_ear
 from .continuity import Continuity, Life                         # continuity
 
 
+def pad_memory(memory, size: int):
+    """A carried memory state narrower than ``size`` (made before its memory grew at night,
+    ``brain/growth/dimensions.py``), zero-padded: the new channels a grown memory holds at zero."""
+    if memory is None or not torch.is_tensor(memory) or memory.shape[-1] >= int(size):
+        return memory
+    return torch.nn.functional.pad(memory, (0, int(size) - memory.shape[-1]))
+
+
 class InteractionSession:
     """One live conversation with one brain."""
 
@@ -299,7 +307,8 @@ class InteractionSession:
             drives=carried["drives"],                            # continuity
             age_fraction=carried["age_fraction"],                # continuity
             language_gate=gate,
-            memory=self.state.memory,
+            # A memory carried from before its memory grew (brain/growth/dimensions.py): padded.
+            memory=pad_memory(self.state.memory, int(self.model.cfg.memory_dim)),
             episodic_store=self.episodic.active() if len(self.episodic) else None,
             narrative=carried["narrative"],                      # continuity
             # How it was a moment ago, perceived now — exactly as in training. Without

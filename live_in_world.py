@@ -1275,6 +1275,10 @@ class Living:
                                              stores=[getattr(self.session, "episodic", None)])
                     if grew:
                         print(f"[night] the living brain grew: {', '.join(grew)}")
+                        # What a moment carries to the next was made at the old shape: a new stretch.
+                        state = getattr(self.session, "state", None)
+                        if state is not None and hasattr(state, "sources"):
+                            state.sources = None
                     # <<< core
                 elif core is None or not core.across:
                     # >>> growth: a core that grew tonight gives the living brain its shape first
@@ -1285,6 +1289,10 @@ class Living:
                                   stores=[getattr(self.session, "episodic", None)])
                     if grew:
                         print(f"[night] the living brain grew: {', '.join(grew)}")
+                        # What a moment carries to the next was made at the old shape: a new stretch.
+                        state = getattr(self.session, "state", None)
+                        if state is not None and hasattr(state, "sources"):
+                            state.sources = None
                     # <<< growth
                     load_compatible(self.model, trainer.model.state_dict())
                 self.model.eval()

@@ -941,6 +941,28 @@ def follow_width(model: nn.Module, cfg, stores: Sequence = ()) -> List[str]:
     return [f"width {cfg.model_dim}"]
 
 
+def follow_dimensions(model: nn.Module, cfg) -> List[str]:
+    """The living brain at ``cfg``'s memory width and DeltaNet value heads when the night's grew them
+    (``dimensions.py``): grown as the night's were (its weights are loaded over it next)."""
+    from . import dimensions
+
+    held = getattr(model, "cfg", None)
+    if cfg is None or held is None:
+        return []
+    out = []
+    if int(getattr(cfg, "memory_dim", 0) or 0) > int(getattr(held, "memory_dim", 0) or 0):
+        dimensions.grow_memory(model, held, int(cfg.memory_dim), check=False)
+        out.append(f"memory {cfg.memory_dim}")
+    try:
+        want, have = dimensions.value_heads(cfg)[1], dimensions.value_heads(held)[1]
+    except dimensions.Refused:
+        want = have = 0
+    if want > have:
+        dimensions.grow_heads(model, held, want, check=False)
+        out.append(f"value heads {want}")
+    return out
+
+
 def follow_sight(model: nn.Module, cfg) -> List[str]:
     """The living brain's visual cortex at ``cfg``'s scene grid (a night's ``sharpen``, or
     its undoing): its grid and gate as the night's, so the grown weights load into it."""
@@ -990,6 +1012,7 @@ def follow(model: nn.Module, grown: nn.Module, cfg=None, stores: Sequence = ()) 
     widened, stores' capacity raised to ``cfg``'s, its scene grid ``cfg``'s. Returns what
     changed."""
     changed = follow_width(model, cfg, stores)
+    changed += follow_dimensions(model, cfg)
     changed += follow_sight(model, cfg)
     mine, theirs = workspace(model), workspace(grown)
     if len(mine.layers) < len(theirs.layers):
