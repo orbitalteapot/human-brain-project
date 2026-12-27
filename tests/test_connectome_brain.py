@@ -268,8 +268,13 @@ def test_a_conversation_carries_the_previous_moment(tiny, tmp_path):
     with torch.no_grad():
         brain.connectome.pathways["reading->production"].up.weight.normal_(0, 0.1)
         # The default mode also writes into speech's state, live from birth in a new brain
-        # (docs/brain-anatomy.md); quieted here, as in a life that gained it, to see the pathway.
+        # (docs/brain-anatomy.md), with the insula's feeling and the felt state beside it; quieted
+        # here, as in a life that gained them, to see the pathway.
         brain.default_mode.to_speech.weight.zero_()
+        for layer in (brain.default_mode.feeling, brain.default_mode.interoceptive):
+            last = layer if isinstance(layer, torch.nn.Linear) else layer[-1]
+            last.weight.zero_()
+            last.bias.zero_()
     session = InteractionSession(brain, tiny, torch.device("cpu"), ear_backend="learned",
                                  state_path=tmp_path / "mind.state")
     first = session.perceive("hello there")
